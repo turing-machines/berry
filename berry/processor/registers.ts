@@ -47,7 +47,7 @@ export const registers = (memory: Memory, history: Line): Registers => {
     state = { ...state, head: address }
   }
   if (state === undefined) throw new Error("execution line is empty")
-  return state
+  return Object.freeze(state)
 }
 
 export const contextInvocation = (memory: Memory, state: Registers): Readonly<{ request: string; target: Address; argument: Address }> => {

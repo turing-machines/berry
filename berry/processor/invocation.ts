@@ -1,14 +1,14 @@
 import { Address, ADDRESS_PATTERN } from "../memory/address.ts"
 import type { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
-import { toolDefinitionData } from "./context-descriptor.ts"
-import { decodeJson, encodeJson, isJsonObject, type Json } from "./json.ts"
+import { toolDefinition } from "./context-descriptor.ts"
+import { decodeJson, encodeJson, jsonObject, type Json } from "./json.ts"
 import type { Context, ToolDefinition } from "./model.ts"
 import type { Invocation } from "./record.ts"
 
 const OPERANDS = ["tool", "argument"] as const
 
-export const invocationDefinition: ToolDefinition = Object.freeze({
+export const invocationDefinition: ToolDefinition = toolDefinition({
   name: "call",
   description: "Invoke one visible tool Address with one visible argument Block.",
   parameters: {
@@ -17,7 +17,7 @@ export const invocationDefinition: ToolDefinition = Object.freeze({
     additionalProperties: false,
     properties: Object.fromEntries(OPERANDS.map((name) => [name, { type: "string", pattern: ADDRESS_PATTERN }])),
   },
-})
+}, "call definition")
 
 export const visibleAddress = (context: Context, value: Json | undefined, name: string): Address => {
   let address: Address
@@ -49,7 +49,13 @@ export interface Tool {
   execute(memory: Memory, invocation: ToolInvocation, signal?: AbortSignal): Promise<Address>
 }
 
-type ToolBinding = Readonly<{ address: Address; tool: Tool }>
+type ToolBinding = Readonly<{
+  address: Address
+  definition: ToolDefinition
+  encode: Tool["encode"]
+  project: Tool["project"]
+  execute: Tool["execute"]
+}>
 
 export class ToolSet {
   readonly bindings: readonly ToolBinding[]
@@ -57,17 +63,28 @@ export class ToolSet {
   constructor(memory: Memory, tools: readonly Tool[]) {
     const names = new Set<string>()
     this.bindings = Object.freeze(tools.map((tool): ToolBinding => {
-      const { name } = tool.definition
+      const definition = toolDefinition({
+        description: tool.definition.description,
+        name: tool.definition.name,
+        parameters: tool.definition.parameters,
+      }, "tool definition")
+      const address = memory.append(encodeJson(definition), [])
+      const { name } = definition
       if (name === invocationDefinition.name) throw new Error(`${invocationDefinition.name} is the raw invocation projection`)
       if (names.has(name)) throw new Error(`duplicate tool name: ${name}`)
       names.add(name)
-      const address = memory.append(toolDefinitionData(tool.definition), [])
-      return Object.freeze({ address, tool })
+      return Object.freeze({
+        address,
+        definition,
+        encode: tool.encode.bind(tool),
+        project: tool.project.bind(tool),
+        execute: tool.execute.bind(tool),
+      })
     }))
   }
 
   named(name: string): ToolBinding | undefined {
-    return this.bindings.find((binding) => binding.tool.definition.name === name)
+    return this.bindings.find((binding) => binding.definition.name === name)
   }
 
   addressed(address: Address): ToolBinding | undefined {
@@ -77,8 +94,7 @@ export class ToolSet {
 
 export const decodeArgument = (block: Block, name: string): Readonly<Record<string, Json>> => {
   const value = decodeJson(block.data())
-  if (!isJsonObject(value)) throw new Error(`${name} argument is not an object`)
-  return value
+  return jsonObject(value, `${name} argument`)
 }
 
 export const argumentObject = (memory: Memory, address: Address, name: string): Readonly<Record<string, Json>> => {

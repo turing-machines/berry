@@ -4,7 +4,7 @@ import type { Context, FinishReason, Generation, GenerationItem } from "./model.
 import { compile as compileContext, type Compiled } from "./compile.ts"
 import { appendEvent, isInvocation, readEvent, requestId, type Content, type Event, type Invocation, type OutputItem } from "./record.ts"
 import { line, predecessor, registers, type Line, type Registers } from "./registers.ts"
-import { encodeJson, isJsonObject, type Json } from "./json.ts"
+import { encodeJson, jsonObject } from "./json.ts"
 import { mediaType } from "./media.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
 import { decodeInvocation, invocationDefinition, ToolSet, visibleAddress, type Tool, type ToolInvocation } from "./invocation.ts"
@@ -39,23 +39,18 @@ export type ProcessorState = StandingState & (
 )
 
 export type Child = Readonly<{ frame: Address; head: Address }>
-export type PendingTool = ToolInvocation & Readonly<{ handler: Tool }>
+export type PendingTool = ToolInvocation & Readonly<{ execute: Tool["execute"] }>
 
 const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
 
-const jsonObject = (value: Json, name: string): Readonly<Record<string, Json>> => {
-  if (!isJsonObject(value)) throw new Error(`${name} arguments are not a JSON object`)
-  return value
-}
-
 const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem, { kind: "call" }>, compiled: Compiled): Invocation => {
   const context = compiled.context
-  const args = jsonObject(item.arguments, item.tool)
+  const args = jsonObject(item.arguments, `${item.tool} arguments`)
   if (item.tool === invocationDefinition.name) return decodeInvocation(context, args)
   const target = compiled.contexts.find((binding) => binding.definition.name === item.tool)?.address
   if (target !== undefined) return { kind: "invoke", tool: target, argument: memory.append(encodeJson(args), []) }
   const binding = tools.named(item.tool)
-  if (binding !== undefined) return { kind: "invoke", tool: binding.address, argument: binding.tool.encode(memory, context, args) }
+  if (binding !== undefined) return { kind: "invoke", tool: binding.address, argument: binding.encode(memory, context, args) }
   throw new Error(`unknown tool: ${item.tool}`)
 }
 
@@ -107,6 +102,7 @@ const pending = (memory: Memory, history: Line, state: Registers, tools: ToolSet
         if (!event.head.equals(frameAddress)) throw new Error("first selection does not name its frame")
         if (open.has(id)) throw new Error("selection does not advance its child line")
       } else {
+        if (event.head.equals(prior.head)) throw new Error("selection does not advance its child line")
         selected.delete(prior.head.toString())
       }
       open.set(id, Object.freeze({ frame: frameAddress, head: event.head }))
@@ -120,7 +116,7 @@ const pending = (memory: Memory, history: Line, state: Registers, tools: ToolSet
       open.delete(id)
     }
   }
-  const handlers: PendingTool[] = []
+  const pendingTools: PendingTool[] = []
   for (const [id, invocation] of unresolved) {
     const binding = tools.addressed(invocation.tool)
     const child = open.get(id)
@@ -129,13 +125,20 @@ const pending = (memory: Memory, history: Line, state: Registers, tools: ToolSet
       readContextDescriptor(memory, invocation.tool)
     } else {
       if (child !== undefined) throw new Error(`unresolved invocation ${id} has both a connected handler and a selected context frame`)
-      handlers.push(Object.freeze({ ...invocation, handler: binding.tool }))
+      pendingTools.push(Object.freeze({ ...invocation, execute: binding.execute }))
     }
   }
-  return Object.freeze({ children: Object.freeze([...open.values()]), tools: Object.freeze(handlers) })
+  return Object.freeze({ children: Object.freeze([...open.values()]), tools: Object.freeze(pendingTools) })
 }
 
-const invocationName = (memory: Memory, tools: ToolSet, held: Invocation): string => tools.addressed(held.tool)?.tool.definition.name ?? readContextDescriptor(memory, held.tool).name
+const execution = (memory: Memory, head: Address, tools: ToolSet) => {
+  const history = line(memory, head)
+  const current = registers(memory, history)
+  const unresolved = pending(memory, history, current, tools)
+  return { history, current, unresolved, terminal: stopped(history.at(-1)!.event) && unresolved.children.length === 0 && unresolved.tools.length === 0 }
+}
+
+const invocationName = (memory: Memory, tools: ToolSet, held: Pick<Invocation, "tool">): string => tools.addressed(held.tool)?.definition.name ?? readContextDescriptor(memory, held.tool).name
 
 /** The deterministic control unit over Memory. Model is its replaceable execution unit. */
 export class Processor {
@@ -172,10 +175,8 @@ export class Processor {
   }
 
   state(head: Address): ProcessorState {
-    const history = line(this.#memory, head)
-    const current = registers(this.#memory, history)
-    const unresolved = pending(this.#memory, history, current, this.#tools)
-    if (stopped(history.at(-1)!.event) && unresolved.children.length === 0 && unresolved.tools.length === 0) return Object.freeze({ history, registers: current, status: "terminal" })
+    const { history, current, unresolved, terminal } = execution(this.#memory, head, this.#tools)
+    if (terminal) return Object.freeze({ history, registers: current, status: "terminal" })
     if (unresolved.children.length > 0 || unresolved.tools.length > 0) return Object.freeze({ history, registers: current, status: "waiting", ...unresolved })
     const compiled = compileContext(this.#memory, history, current, this.#tools)
     this.#observe?.({ kind: "processor.context", head: current.head.toString(), messages: compiled.context.messages.length, visibleAddresses: compiled.context.addresses.length })
@@ -191,10 +192,7 @@ export class Processor {
   }
 
   terminal(head: Address): boolean {
-    const history = line(this.#memory, head)
-    const state = registers(this.#memory, history)
-    const unresolved = pending(this.#memory, history, state, this.#tools)
-    return stopped(history.at(-1)!.event) && unresolved.children.length === 0 && unresolved.tools.length === 0
+    return execution(this.#memory, head, this.#tools).terminal
   }
 
   step(state: ProcessorState, generation: Generation): Address {
@@ -246,7 +244,7 @@ export class Processor {
       if (invocation === undefined) throw new Error("tool invocation is not pending on the caller line")
       if (this.#memory.get(value) === undefined) throw new Error(`tool result does not stand: ${value}`)
       const result = appendEvent(this.#memory, { kind: "result", predecessor: caller, request, slot, value })
-      this.#observe?.({ kind: "processor.result", request: request.toString(), slot, tool: invocation.tool.toString(), name: invocation.handler.definition.name, value: value.toString() })
+      this.#observe?.({ kind: "processor.result", request: request.toString(), slot, tool: invocation.tool.toString(), name: invocationName(this.#memory, this.#tools, invocation), value: value.toString() })
       return result
     } catch (error) {
       this.#observe?.({ kind: "processor.fault", transition: "resolve", head: caller.toString(), reason: reason(error) })
@@ -284,11 +282,10 @@ export class Processor {
   }
 
   #join(caller: Address, child: Address): Address {
-    const childLine = line(this.#memory, child)
-    const state = registers(this.#memory, childLine)
+    const childExecution = execution(this.#memory, child, this.#tools)
+    const state = childExecution.current
     if (state.frame === undefined) throw new Error("returned head has no frame")
-    const childPending = pending(this.#memory, childLine, state, this.#tools)
-    if (!stopped(childLine.at(-1)!.event) || childPending.children.length > 0 || childPending.tools.length > 0) throw new Error("returned head is not terminal")
+    if (!childExecution.terminal) throw new Error("returned head is not terminal")
     const frame = readEvent(this.#memory, state.frame)
     if (frame.kind !== "frame") throw new Error("frame register does not name a frame")
     const callerLine = line(this.#memory, caller)

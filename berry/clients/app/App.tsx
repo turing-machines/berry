@@ -105,9 +105,7 @@ export default function App() {
               <View style={styles.entry}>
                 <Text style={styles.role}>entry</Text>
                 <Text selectable style={styles.content}>{machine.context.entry}</Text>
-                {machine.context.argument === undefined ? null : (
-                  <Text selectable style={styles.code}>{`---\n${JSON.stringify(machine.context.argument, null, 2)}`}</Text>
-                )}
+                <Text selectable style={styles.code}>{`---\n${machine.context.argument}`}</Text>
                 <Text selectable style={styles.code}>{`tools ${machine.context.tools.map((tool) => tool.name).join(" ")}\naddresses\n${machine.context.addresses.join("\n")}`}</Text>
               </View>
               {machine.context.messages.map((message, index) => <Message key={index} message={message} source={machine.data} />)}

@@ -17,9 +17,9 @@ import { Processor } from "../processor/processor.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
 import { executorData } from "../processor/executor.ts"
 import { encodeHex } from "../processor/hex.ts"
-import { encodeJson, type Json } from "../processor/json.ts"
+import { decodeJson, encodeJson, isJsonObject, type Json } from "../processor/json.ts"
 import type { Model } from "../processor/model.ts"
-import { invocationAt, readEvent, requestId } from "../processor/record.ts"
+import { appendEvent, invocationAt, readEvent, requestId } from "../processor/record.ts"
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
 const argument = (memory: Memory, value: Json = {}): Address => memory.append(encodeJson(value), [])
@@ -62,7 +62,7 @@ const resolve = async (processor: Processor, memory: Memory, caller: Address): P
   assert.equal(state.status, "waiting")
   const invocation = state.status === "waiting" ? state.tools[0] : undefined
   assert.ok(invocation !== undefined)
-  const value = await invocation.handler.execute(memory, invocation)
+  const value = await invocation.execute(memory, invocation)
   return processor.resolve(caller, invocation.request, invocation.slot, value)
 }
 
@@ -76,6 +76,17 @@ test("Memory is an append-only content-addressed DAG", () => {
   assert.deepEqual(memory.get(root)?.edges.map(String), [leaf.toString()])
   assert.equal(root.toString(), new Block(bytes("root"), [leaf]).address.toString())
   assert.throws(() => memory.append(bytes("invalid"), [new Block(bytes("absent"), []).address]), /does not stand/)
+})
+
+test("canonical JSON has portable ordering and immutable decoded values", () => {
+  assert.equal(new TextDecoder().decode(encodeJson({ "\ue000": 1, "😀": 2 })), "{\"😀\":2,\"\":1}")
+  const decoded = decodeJson(encodeJson({ nested: [{ value: 1 }] }))
+  assert.ok(isJsonObject(decoded))
+  const nested = decoded["nested"]
+  assert.ok(Array.isArray(nested))
+  assert.equal(Object.isFrozen(decoded), true)
+  assert.equal(Object.isFrozen(nested), true)
+  assert.equal(Object.isFrozen(nested[0]), true)
 })
 
 test("Bundle is the canonical byte form of one rooted closure", () => {
@@ -160,6 +171,8 @@ test("Processor lowers a ContextDescriptor tool to canonical invocation and pres
   const frame = waiting.status === "waiting" ? waiting.children[0]?.head : undefined
 
   assert.ok(frame !== undefined)
+  const redundant = appendEvent(memory, { kind: "selection", predecessor: caller, head: frame })
+  assert.throws(() => processor.state(redundant), /selection does not advance/)
   assert.equal(processor.compile(caller).addresses.includes(child.toString()), false)
   const childRegisters = processor.registers(frame)
   const frameEvent = readEvent(memory, frame)
@@ -168,7 +181,7 @@ test("Processor lowers a ContextDescriptor tool to canonical invocation and pres
   assert.equal(childRegisters.tag.toString(), origin.toString())
   assert.equal(childRegisters.base.toString(), frame.toString())
   const childContext = processor.compile(frame)
-  assert.deepEqual(childContext.argument.json, { job: "x" })
+  assert.equal(childContext.argument, argument(memory, { job: "x" }).toString())
   assert.match(messageText(childContext.messages[0]), /^argument \{"job":"x"\}/)
   assert.deepEqual(childContext.tools.map((tool) => tool.name), ["load", "store", "call"])
 
@@ -286,7 +299,7 @@ test("a child can return a newly stored program by reference and its caller can 
   assert.equal(messageText(context.messages.at(-1)), program.toString())
   assert.ok(context.addresses.includes(program.toString()))
 
-  const launched = processor.step(processor.state(joined), ScriptedModel.call("call", { tool: program.toString(), argument: processor.compile(joined).argument.address }))
+  const launched = processor.step(processor.state(joined), ScriptedModel.call("call", { tool: program.toString(), argument: processor.compile(joined).argument }))
   const running = processor.state(launched)
   assert.equal(running.status, "waiting")
   assert.equal(running.status === "waiting" ? processor.compile(running.children[0]!.head).entry : undefined, "PROGRAM")
@@ -329,7 +342,7 @@ test("an argument Address transfers one visible graph value into a child", async
   assert.ok(call?.kind === "invoke" && call.argument.equals(artifact))
   assert.ok(frame.kind === "frame" && memory.get(frame.request)?.edges.some((edge) => edge.equals(artifact)))
   const context = processor.compile(child)
-  assert.deepEqual(context.argument, { address: artifact.toString() })
+  assert.equal(context.argument, artifact.toString())
   assert.ok(context.addresses.includes(artifact.toString()))
 
   child = processor.step(processor.state(child), ScriptedModel.call("load", { from: artifact.toString() }))

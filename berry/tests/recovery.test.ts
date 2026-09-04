@@ -161,3 +161,53 @@ test("an unresolved invocation cannot disappear when its handler is absent after
   assert.equal(connected.state(head).status, "waiting")
   assert.throws(() => new Processor(memory).state(head), /neither a connected handler nor a selected context frame/)
 })
+
+test("completed tool history does not require its former handler", async () => {
+  const memory = volatileMemory()
+  const root = descriptor(memory, "root")
+  const definition = { name: "external", description: "external", parameters: schema }
+  const tool: Tool = {
+    definition,
+    encode: (standing, _context, args) => standing.append(encodeJson(args), []),
+    project: (argument) => decodeArgument(argument, "external"),
+    execute: (_standing, invocation) => Promise.resolve(invocation.argument),
+  }
+  const connected = new Processor(memory, [tool])
+  const origin = connected.origin(root, memory.append(encodeJson({}), []))
+  const request = connected.step(connected.state(origin), ScriptedModel.call("external", { value: 7 }))
+  const waiting = connected.state(request)
+  assert.equal(waiting.status, "waiting")
+  const invocation = waiting.status === "waiting" ? waiting.tools[0] : undefined
+  assert.ok(invocation !== undefined)
+  const result = connected.resolve(request, invocation.request, invocation.slot, await invocation.execute(memory, invocation))
+
+  const context = new Processor(memory).compile(result)
+  const call = context.messages.find((message) => message.role === "assistant" && message.calls !== undefined)
+  assert.equal(call?.role === "assistant" ? call.calls?.[0]?.tool : undefined, "call")
+  assert.equal(context.addresses.includes(invocation.tool.toString()), true)
+  assert.equal(context.addresses.includes(invocation.argument.toString()), true)
+  assert.equal(context.messages.at(-1)?.role, "tool")
+})
+
+test("Tool Address owns an immutable definition snapshot", () => {
+  const memory = volatileMemory()
+  const root = descriptor(memory, "root")
+  const definition = { name: "external", description: "external", parameters: schema }
+  const tool: Tool = {
+    definition,
+    encode: (standing, _context, args) => standing.append(encodeJson(args), []),
+    project: (argument) => decodeArgument(argument, "external"),
+    execute: (_standing, invocation) => Promise.resolve(invocation.argument),
+  }
+  const processor = new Processor(memory, [tool])
+  const origin = processor.origin(root, memory.append(encodeJson({}), []))
+  definition.name = "renamed"
+
+  const context = processor.compile(origin)
+  const exposed = context.tools.find((held) => held.name === "external")
+  assert.ok(exposed !== undefined)
+  assert.equal(Object.isFrozen(exposed), true)
+  assert.equal(Object.isFrozen(exposed.parameters), true)
+  assert.throws(() => processor.step(processor.state(origin), ScriptedModel.call("renamed", {})), /unknown tool/)
+  assert.equal(processor.state(processor.step(processor.state(origin), ScriptedModel.call("external", {}))).status, "waiting")
+})

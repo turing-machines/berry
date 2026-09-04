@@ -101,7 +101,7 @@ test("OpenAI adapter materializes provider-native multimodal parts", () => {
   const context: Context = {
     request: "request",
     entry: "SYSTEM",
-    argument: { address: "0".repeat(64), json: {} },
+    argument: "0".repeat(64),
     messages: [
       { role: "user", content: [{ kind: "text", text: `argument {}\nargument address ${"0".repeat(64)}` }] },
       { role: "user", content: [
@@ -134,7 +134,7 @@ test("OpenRouter adapter owns its video extension", async () => {
   const generation = await model.generate({
     request: "request",
     entry: "SYSTEM",
-    argument: { address: "0".repeat(64), json: {} },
+    argument: "0".repeat(64),
     messages: [
       { role: "user", content: [{ kind: "text", text: `argument {}\nargument address ${"0".repeat(64)}` }] },
       { role: "user", content: [{ kind: "data", address: "3".repeat(64), data: bytes(5, 6), mediaType: "video/mp4" }] },

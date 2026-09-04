@@ -199,7 +199,7 @@ export class Machine {
         for (const invocation of state.tools) {
           const key = requestId(invocation.request, invocation.slot)
           if (active.has(key)) continue
-          const running = invocation.handler.execute(this.#memory, invocation, controller.signal).then(
+          const running = invocation.execute(this.#memory, invocation, controller.signal).then(
             (value): Settlement => ({ ok: true, key, kind: "tool", request: invocation.request, slot: invocation.slot, value }),
             (error: unknown): Settlement => ({ ok: false, key, error }),
           )

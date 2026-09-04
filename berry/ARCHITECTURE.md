@@ -174,6 +174,13 @@ ordinary Block, normally a leaf. A media type is not a property of those bytes:
 it belongs to the particular event that uses their Address. Thus the same
 Block may be used under different interpretations without changing identity.
 
+Processor records use RFC 8785 JSON Canonicalization Scheme bytes. In
+particular, strings reject unpaired UTF-16 surrogates, object names sort by
+their raw UTF-16 code units, numbers use ECMAScript serialization with negative
+zero rendered as `0`, and no insignificant whitespace exists. Decode accepts a
+value only when re-encoding it produces the exact observed bytes. Decoded JSON
+is recursively immutable.
+
 ## 8. Context descriptor
 
 A ContextDescriptor is not a Memory species. It is the Processor's contextual decoding
@@ -289,16 +296,17 @@ into a context:
 ```text
 request  = origin Address, or the exact frame request:slot
 entry    = rendered text at the current ContextDescriptor's entry edge
-argument = Address and, when its Block is canonical JSON, that derived JSON value
+argument = Address
 messages = argument | input | output | result after base through head, compiled to model roles
 tools    = direct ContextDescriptors + connected tools + raw call
 ```
 
 The execution line is an event stream; the Model boundary is a message stream.
 Compilation first projects the invocation argument as one user message; this
-derived message is not an `input` event. It then maps each event after `base` to
-exactly one message: input becomes its user content, output becomes an assistant
-message with optional calls, and result becomes a tool message. The entry remains
+derived message is not an `input` event. It then maps each projected event after
+`base` to exactly one message: input becomes its user content, output becomes an
+assistant message with optional calls, and result becomes a tool message. Frame
+and selection are execution structure and remain unprojected. The entry remains
 the separate system projection. A call identifier is exactly `request:slot`; a
 result's `value` is its sole returned Address and is never duplicated in its content.
 These fields are the model message algebra, not provider identifiers.
@@ -339,7 +347,8 @@ connected pair through that inverse projection. A ContextDescriptor pair is
 rendered under its visible definition when the argument decodes to a JSON
 object; otherwise it renders raw `call {tool, argument}`. The transient
 name-to-Address bindings are derived afresh and are never stored as names in
-Memory.
+Memory. A raw projection makes both operand Addresses visible because it prints
+their exact spellings; a named projection exposes neither operand implicitly.
 
 An Address is accepted from a Model only when its exact 64-hex spelling was
 made visible in that context. There are no relative names, paths, aliases, or
@@ -370,10 +379,12 @@ A connected `Tool` is an explicitly composed vector entry:
 
 ```text
 Tool Address = Address(Block(canonical ToolDefinition JSON, {}))
-ToolSet       = finite map(Tool Address -> { definition, encode, project, execute })
+ToolSet       = finite map(Tool Address -> { immutable definition, encode, project, execute })
 ```
 
-The descriptor Block is ordinary Memory. The handler and authority are not.
+The descriptor Block is ordinary Memory. ToolSet constructs one immutable
+canonical definition, appends those exact bytes, and never uses the caller's
+mutable source object as identity. The handler and authority are not Memory.
 `encode` validates a named provider call and produces its one argument Address;
 `project` is the pure inverse from the already-read argument Block to the named
 JSON fields used for replay. Context compilation alone reads Memory; a projector
@@ -393,6 +404,10 @@ They differ in authority, not invocation mechanics. Source ContextDescriptors
 use the same invocation pair but are absent from `ToolSet`; that absence selects
 the frame mechanism below. Every unresolved invocation has exactly one of a
 connected handler and a selected context frame; neither or both is invalid.
+For completed history no handler is required. A ToolDefinition target is a leaf;
+a ContextDescriptor target necessarily has its entry/executor edges. This
+standing distinction determines result projection, so changing current
+authority cannot reinterpret an immutable historical result.
 
 ## 12. Context invocation
 

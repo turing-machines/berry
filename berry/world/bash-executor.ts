@@ -36,7 +36,7 @@ export class BashExecutor implements Executor {
   }
 
   async execute(context: Context, _target: Address, _registers: Registers, signal?: AbortSignal): Promise<Generation> {
-    const argumentAddress = Address.parse(context.argument.address)
+    const argumentAddress = Address.parse(context.argument)
     const argument = this.#memory.get(argumentAddress)
     if (argument === undefined) throw new Error(`Bash executor argument does not stand: ${argumentAddress}`)
     const argumentData = argument.data()

@@ -1,6 +1,6 @@
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import { decodeJson, encodeJson, isJsonObject } from "./json.ts"
+import { decodeJson, encodeJson, isJsonObject, jsonObject } from "./json.ts"
 import type { ToolDefinition } from "./model.ts"
 import { decodeText } from "./text.ts"
 
@@ -15,11 +15,24 @@ export type ContextDescriptor = ToolDefinition & Readonly<{
   tools: readonly Address[]
 }>
 
+export const toolDefinition = (value: unknown, subject: string): ToolDefinition => {
+  const object = jsonObject(value, subject)
+  const keys = Object.keys(object)
+  if (keys.length !== 3 || !keys.includes("description") || !keys.includes("name") || !keys.includes("parameters")) throw new Error(`${subject} is invalid`)
+  const name = object["name"]
+  const description = object["description"]
+  const parameters = object["parameters"]
+  if (typeof name !== "string" || !TOOL_NAME.test(name)) throw new Error(`${subject} name is invalid`)
+  if (typeof description !== "string" || description.trim() === "") throw new Error(`${subject} description is invalid`)
+  if (!isJsonObject(parameters) || parameters["type"] !== "object") throw new Error(`${subject} parameters are invalid`)
+  const snapshot = decodeJson(encodeJson(parameters))
+  if (!isJsonObject(snapshot)) throw new Error(`${subject} parameters are invalid`)
+  return Object.freeze({ name, description, parameters: snapshot })
+}
+
 export const toolDefinitionData = (definition: ToolDefinition): Uint8Array => {
-  if (!TOOL_NAME.test(definition.name)) throw new Error(`invalid tool name: ${definition.name}`)
-  if (definition.description.trim() === "") throw new Error(`${definition.name}: tool description is empty`)
-  if (!isJsonObject(definition.parameters) || definition.parameters["type"] !== "object") throw new Error(`${definition.name}: tool parameters are not an object JSON Schema`)
-  return encodeJson({ description: definition.description, name: definition.name, parameters: definition.parameters })
+  const value = toolDefinition({ description: definition.description, name: definition.name, parameters: definition.parameters }, "tool definition")
+  return encodeJson(value)
 }
 
 export const contextDescriptorData = (definition: ToolDefinition, executor: number, entry: number): Uint8Array => {
@@ -43,18 +56,7 @@ export const readContextDescriptor = (memory: Memory, address: Address): Context
   const view = new DataView(data.buffer, data.byteOffset, HEADER_BYTES)
   const executorIndex = view.getUint32(0)
   const entryIndex = view.getUint32(INDEX_BYTES)
-  const value = decodeJson(data.slice(HEADER_BYTES))
-  if (!isJsonObject(value)) throw new Error(`context descriptor is not a JSON object: ${address}`)
-  const keys = Object.keys(value)
-  if (keys.length !== 3 || !keys.includes("description") || !keys.includes("name") || !keys.includes("parameters")) {
-    throw new Error(`context descriptor tool definition is invalid: ${address}`)
-  }
-  const name = value["name"]
-  const description = value["description"]
-  const parameters = value["parameters"]
-  if (typeof name !== "string" || !TOOL_NAME.test(name)) throw new Error(`context descriptor name is invalid: ${address}`)
-  if (typeof description !== "string" || description.trim() === "") throw new Error(`context descriptor description is invalid: ${address}`)
-  if (!isJsonObject(parameters) || parameters["type"] !== "object") throw new Error(`context descriptor parameters are invalid: ${address}`)
+  const definition = toolDefinition(decodeJson(data.slice(HEADER_BYTES)), `context descriptor ${address}`)
   const executor = block.edges[executorIndex]
   if (executor === undefined) throw new Error(`context descriptor executor names no edge: ${address}`)
   if (memory.get(executor) === undefined) throw new Error(`context descriptor executor does not stand: ${executor}`)
@@ -64,9 +66,7 @@ export const readContextDescriptor = (memory: Memory, address: Address): Context
   if (text === undefined) throw new Error(`context descriptor entry does not stand: ${entry}`)
   decodeText(text)
   return Object.freeze({
-    name,
-    description,
-    parameters,
+    ...definition,
     executor,
     entry,
     tools: Object.freeze(block.edges.filter((_, index) => index !== executorIndex && index !== entryIndex)),

@@ -2,7 +2,7 @@ import { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { FinishReason } from "./model.ts"
-import { decodeJson, encodeJson, isJsonObject, type Json } from "./json.ts"
+import { decodeJson, encodeJson, jsonObject, type Json } from "./json.ts"
 import { mediaType } from "./media.ts"
 
 const same = (left: Uint8Array, right: Uint8Array): boolean => left.length === right.length && left.every((byte, at) => byte === right[at])
@@ -82,10 +82,6 @@ const eventJson = (event: Event, edges: readonly Address[]): Json => {
   }
 }
 
-const jsonObject = (value: Json | undefined, name: string): Readonly<Record<string, Json>> => {
-  if (!isJsonObject(value)) throw new Error(`${name} is not a JSON object`)
-  return value
-}
 const natural = (value: Json | undefined, name: string): number => {
   if (!Number.isSafeInteger(value) || (value as number) < 0) throw new Error(`${name} is not a natural number`)
   return value as number

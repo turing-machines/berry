@@ -14,17 +14,12 @@ const scalar = (value: string): string => {
   return JSON.stringify(value)
 }
 
-const compare = (left: string, right: string): number => {
-  const a = [...left]
-  const b = [...right]
-  for (let at = 0; at < Math.min(a.length, b.length); at += 1) {
-    const order = ((a[at] as string).codePointAt(0) as number) - ((b[at] as string).codePointAt(0) as number)
-    if (order !== 0) return order
-  }
-  return a.length - b.length
-}
-
 export const isJsonObject = (value: unknown): value is Readonly<Record<string, Json>> => typeof value === "object" && value !== null && !Array.isArray(value)
+
+export const jsonObject = (value: unknown, name: string): Readonly<Record<string, Json>> => {
+  if (!isJsonObject(value)) throw new Error(`${name} is not a JSON object`)
+  return value
+}
 
 const stringify = (value: Json): string => {
   if (value === null || typeof value === "boolean" || typeof value === "string") return typeof value === "string" ? scalar(value) : JSON.stringify(value)
@@ -34,7 +29,13 @@ const stringify = (value: Json): string => {
   }
   if (Array.isArray(value)) return `[${value.map(stringify).join(",")}]`
   if (!isJsonObject(value)) throw new Error("value is not canonical JSON")
-  return `{${Object.keys(value).sort(compare).map((key) => `${scalar(key)}:${stringify(value[key] as Json)}`).join(",")}}`
+  return `{${Object.keys(value).sort().map((key) => `${scalar(key)}:${stringify(value[key] as Json)}`).join(",")}}`
+}
+
+const immutable = (value: Json): Json => {
+  if (Array.isArray(value)) return Object.freeze(value.map(immutable))
+  if (isJsonObject(value)) return Object.freeze(Object.fromEntries(Object.entries(value).map(([key, held]) => [key, immutable(held)])))
+  return value
 }
 
 export const encodeJson = (value: Json): Uint8Array => encoder.encode(stringify(value))
@@ -45,5 +46,5 @@ export const decodeJson = (bytes: Uint8Array): Json => {
   const text = decoder.decode(bytes)
   const value = JSON.parse(text) as Json
   if (stringify(value) !== text) throw new Error("JSON is not canonical")
-  return value
+  return immutable(value)
 }

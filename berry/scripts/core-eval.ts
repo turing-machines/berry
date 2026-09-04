@@ -99,7 +99,7 @@ const cases: readonly Case[] = [
       const context = processor.compile(origin)
       assert.ok(context.addresses.includes(child.toString()))
       assert.equal(context.tools.some((tool) => tool.name === "child"), false)
-      const caller = processor.step(processor.state(origin), ScriptedModel.call("call", { tool: child.toString(), argument: context.argument.address }))
+      const caller = processor.step(processor.state(origin), ScriptedModel.call("call", { tool: child.toString(), argument: context.argument }))
       const state = processor.state(caller)
       assert.equal(state.status === "waiting" ? state.children.length : 0, 1)
     },
@@ -270,8 +270,8 @@ const cases: readonly Case[] = [
           if (context.entry.startsWith("FACTORY_B")) return { items: [{ kind: "reference", address: programB.toString() }], finishReason: "stop" }
           if (results === 0) return ScriptedModel.bundle({ tool: "factory_a", args: {} }, { tool: "factory_b", args: {} })
           if (results === 2) return ScriptedModel.bundle(
-            { tool: "call", args: { tool: programA.toString(), argument: context.argument.address } },
-            { tool: "call", args: { tool: programB.toString(), argument: context.argument.address } },
+            { tool: "call", args: { tool: programA.toString(), argument: context.argument } },
+            { tool: "call", args: { tool: programB.toString(), argument: context.argument } },
           )
           assert.match(context.messages.flatMap((message) => message.content).flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n"), /PROGRAM_A_OK/)
           assert.match(context.messages.flatMap((message) => message.content).flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n"), /PROGRAM_B_OK/)
