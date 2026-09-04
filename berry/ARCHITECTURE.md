@@ -228,10 +228,10 @@ Invocation = Tool Address x Argument Address
 ```
 
 The Address is held by an event edge and becomes visible to the callee without
-copying or recursively expanding its graph. A native direct-tool JSON object is
-first encoded canonically as an ordinary leaf Block; naming an existing visible
-Block passes that same Address. The execution record therefore retains no
-inline/reference provenance distinction. The same law applies to an origin
+copying or recursively expanding its graph. A tool's boundary encoder lowers
+its native JSON arguments directly to the graph value consumed by that tool;
+naming an existing visible Block passes that same Address. The execution record
+therefore retains no inline/reference provenance distinction. The same law applies to an origin
 argument at machine start, except that origin is a host transition and therefore
 has no calling Model whose visibility must be checked. There is no absent
 argument in Processor semantics. A source frontend that exposes a zero-argument
@@ -290,16 +290,18 @@ into a context:
 request  = origin Address, or the exact frame request:slot
 entry    = rendered text at the current ContextDescriptor's entry edge
 argument = Address and, when its Block is canonical JSON, that derived JSON value
-messages = input | output | result after base through head, compiled to model roles
+messages = argument | input | output | result after base through head, compiled to model roles
 tools    = direct ContextDescriptors + connected tools + raw call
 ```
 
 The execution line is an event stream; the Model boundary is a message stream.
-Compilation maps each event after `base` to exactly one message: input becomes
-its user content, output becomes an assistant message with optional calls, and
-result becomes a tool message. A call identifier is exactly `request:slot`; a
-result's `value` is its sole returned Address and is never duplicated in its
-content. These fields are the model message algebra, not provider identifiers.
+Compilation first projects the invocation argument as one user message; this
+derived message is not an `input` event. It then maps each event after `base` to
+exactly one message: input becomes its user content, output becomes an assistant
+message with optional calls, and result becomes a tool message. The entry remains
+the separate system projection. A call identifier is exactly `request:slot`; a
+result's `value` is its sole returned Address and is never duplicated in its content.
+These fields are the model message algebra, not provider identifiers.
 Text and addressed data remain ordered content parts. Compilation reads the
 addressed Block into a transient `{address, data, mediaType}` part; clients omit
 the bytes and providers encode them in their native multimodal wire shape.
@@ -329,10 +331,12 @@ line fold or Context compilation around an executor call.
 
 A provider tool call is a projection, not execution state. A call named for a
 direct ContextDescriptor encodes its JSON arguments as an ordinary leaf. A call
-named for a connected tool uses that tool's boundary encoder, which may put
-visible Address operands in the argument Block's edge set. Both lower to the
-same `invoke(tool Address, argument Address)` output item. Recompilation renders
-that pair under its visible definition when the argument decodes to a JSON
+named for a connected tool uses that tool's boundary encoder. Its inverse
+projection reconstructs the native JSON arguments from the argument Block, so
+the graph needs no second copy of those arguments. Both lower to the same
+`invoke(tool Address, argument Address)` output item. Recompilation renders a
+connected pair through that inverse projection. A ContextDescriptor pair is
+rendered under its visible definition when the argument decodes to a JSON
 object; otherwise it renders raw `call {tool, argument}`. The transient
 name-to-Address bindings are derived afresh and are never stored as names in
 Memory.
@@ -366,19 +370,24 @@ A connected `Tool` is an explicitly composed vector entry:
 
 ```text
 Tool Address = Address(Block(canonical ToolDefinition JSON, {}))
-ToolSet       = finite map(Tool Address -> { definition, encode, execute })
+ToolSet       = finite map(Tool Address -> { definition, encode, project, execute })
 ```
 
 The descriptor Block is ordinary Memory. The handler and authority are not.
-`encode` is the provider boundary that validates named JSON fields and produces
-one argument Address. `execute` consumes only the canonical `(request Address,
-slot)` identity and the two operand Addresses and returns one standing value
-Address. Equal descriptor
+`encode` validates a named provider call and produces its one argument Address;
+`project` is the pure inverse from the already-read argument Block to the named
+JSON fields used for replay. Context compilation alone reads Memory; a projector
+has no Memory authority.
+`execute` consumes only the canonical `(request Address, slot)` identity and the
+two operand Addresses and returns one standing value Address. Equal descriptor
 bytes with different handlers are rejected because one Address cannot denote
 two effects.
 
-`load` and `store` are the two connected Processor tools. `load` returns one
-addressed Block; `store` appends bytes and an explicit edge set. `spawn`,
+`load` and `store` are the two connected Processor tools. A `load` argument is
+the addressed Block itself and the result returns that same Address, making its
+contents and edges visible. A named `store` call appends exactly
+`Block(data, edges)` as its argument and returns that same Address. Neither
+operation creates a JSON argument envelope. `spawn`,
 `stdin`, and `stop` are independently connected World tools over `Computer`.
 They differ in authority, not invocation mechanics. Source ContextDescriptors
 use the same invocation pair but are absent from `ToolSet`; that absence selects
@@ -482,9 +491,9 @@ The vendor OpenAI SDK owns the Chat Completions transport, timeout, cancellation
 standard error decoding, and retries. The shared OpenAI-compatible codec only
 maps the common provider message and completion values. OpenAI and OpenRouter
 are separate Model adapters. Endpoint parameters, router host selection, schema
-completion, HTTP-200 embedded-error handling, and an empty-history carrier
-belong to the adapter whose provider requires them; no provider quirk enters
-Processor or the common message algebra.
+completion, and HTTP-200 embedded-error handling belong to the adapter whose
+provider requires them; no provider quirk enters Processor or the common message
+algebra.
 
 ## 15. World
 

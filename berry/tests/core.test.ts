@@ -124,6 +124,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   const context = new Processor(memory).compile(new Processor(memory).origin(root, argument(memory)))
   assert.deepEqual(context.tools.map((tool) => tool.name), ["workflow", "load", "store", "call"])
   assert.doesNotMatch(context.entry, /frontmatter|SKILL\.md|Programs:/)
+  assert.match(messageText(context.messages[0]), /^argument \{\}/)
 })
 
 test("source tool order has no linked meaning", () => {
@@ -166,8 +167,10 @@ test("Processor lowers a ContextDescriptor tool to canonical invocation and pres
   assert.equal(processor.compile(frame).request, frameEvent.kind === "frame" ? requestId(frameEvent.request, frameEvent.slot) : undefined)
   assert.equal(childRegisters.tag.toString(), origin.toString())
   assert.equal(childRegisters.base.toString(), frame.toString())
-  assert.deepEqual(processor.compile(frame).argument.json, { job: "x" })
-  assert.deepEqual(processor.compile(frame).tools.map((tool) => tool.name), ["load", "store", "call"])
+  const childContext = processor.compile(frame)
+  assert.deepEqual(childContext.argument.json, { job: "x" })
+  assert.match(messageText(childContext.messages[0]), /^argument \{"job":"x"\}/)
+  assert.deepEqual(childContext.tools.map((tool) => tool.name), ["load", "store", "call"])
 
   const returned = processor.step(processor.state(frame), ScriptedModel.say("done"))
   caller = processor.select(caller, returned)
@@ -195,6 +198,46 @@ test("Processor rejects raw text targets and ambiguous ContextDescriptor tool na
 
   assert.throws(() => processor.origin(text, argument(memory)), /JSON|context descriptor/)
   assert.throws(() => processor.compile(processor.origin(root, argument(memory))), /duplicate tool name/)
+})
+
+test("load and store invoke the graph values they expose", async () => {
+  const memory = volatileMemory()
+  const left = memory.append(bytes("left"), [])
+  const right = memory.append(bytes("right"), [])
+  const root = descriptor(memory, "root", `ROOT ${left} ${right}`, [], [left, right])
+  const processor = new Processor(memory)
+  const origin = processor.origin(root, argument(memory))
+  const data = bytes("joined")
+  const stored = new Block(data, [left, right]).address
+  const storeArgs = { data: encodeHex(data), edges: [right.toString(), left.toString()] }
+  const formerStoreEnvelope = new Block(encodeJson(storeArgs), [left, right]).address
+
+  let head = processor.step(processor.state(origin), ScriptedModel.call("store", storeArgs))
+  const storeInvocation = invocationAt(memory, head, 0)
+  assert.equal(storeInvocation.argument.toString(), stored.toString())
+  assert.equal(memory.get(formerStoreEnvelope), undefined)
+  assert.deepEqual(memory.get(stored)?.data(), data)
+  assert.deepEqual(memory.get(stored)?.edges.map(String), [left, right].sort((a, b) => Address.compare(a, b)).map(String))
+  const storeCall = processor.compile(head).messages.at(-1)
+  assert.deepEqual(storeCall?.role === "assistant" ? storeCall.calls?.[0] : undefined, {
+    id: `${head}:0`,
+    tool: "store",
+    args: { data: encodeHex(data), edges: memory.get(stored)?.edges.map(String) },
+  })
+  head = await resolve(processor, memory, head)
+
+  const loadRequest = processor.step(processor.state(head), ScriptedModel.call("load", { from: stored.toString() }))
+  const loadInvocation = invocationAt(memory, loadRequest, 0)
+  assert.equal(loadInvocation.argument.toString(), stored.toString())
+  assert.equal(memory.get(new Block(encodeJson({ from: stored.toString() }), [stored]).address), undefined)
+  const loadCall = processor.compile(loadRequest).messages.at(-1)
+  assert.deepEqual(loadCall?.role === "assistant" ? loadCall.calls?.[0] : undefined, {
+    id: `${loadRequest}:0`,
+    tool: "load",
+    args: { from: stored.toString() },
+  })
+  head = await resolve(processor, memory, loadRequest)
+  assert.equal(processor.compile(head).messages.at(-1)?.role, "tool")
 })
 
 test("a child can return a newly stored program by reference and its caller can invoke it", async () => {

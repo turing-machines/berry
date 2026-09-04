@@ -103,7 +103,7 @@ export class OpenRouterModel implements Model {
     const messages = compatibleMessages(context, { dataPart: openRouterDataPart, replayAssistantData: true })
     const request: OpenRouterRequest = {
       model: options.model,
-      messages: messages.length === 1 ? [...messages, { role: "user", content: "[]" }] : messages,
+      messages,
       tools: context.tools.map((tool) => compatibleTool(tool, explicitSchema(tool.parameters) as Readonly<Record<string, Json>>)),
       max_tokens: options.maxOutput,
       ...(options.reasoningEffort === undefined ? {} : { reasoning: { effort: options.reasoningEffort } }),

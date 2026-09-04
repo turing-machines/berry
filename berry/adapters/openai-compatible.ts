@@ -50,11 +50,7 @@ const contentText = (parts: readonly MessagePart[]): string => parts.map((part) 
 
 export const compatibleMessages = (context: Context, options: MessageOptions = {}): ChatCompletionMessageParam[] => {
   const encodeData = options.dataPart ?? openAIDataPart
-  const argument = context.argument.json === undefined
-    ? `reference ${context.argument.address}`
-    : `${jsonText(context.argument.json)}\nargument address ${context.argument.address}`
-  const system = `${context.entry}\n\n---\nargument ${argument}`
-  const messages: ChatCompletionMessageParam[] = [{ role: "system", content: system }]
+  const messages: ChatCompletionMessageParam[] = [{ role: "system", content: context.entry }]
   const callIds = new Map<string, string>()
   const pending = new Set<string>()
   let nextCall = 0

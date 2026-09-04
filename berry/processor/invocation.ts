@@ -1,4 +1,5 @@
 import { Address, ADDRESS_PATTERN } from "../memory/address.ts"
+import type { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { toolDefinitionData } from "./context-descriptor.ts"
 import { decodeJson, encodeJson, isJsonObject, type Json } from "./json.ts"
@@ -44,6 +45,7 @@ export type ToolInvocation = Pick<Invocation, "tool" | "argument"> & Readonly<{ 
 export interface Tool {
   readonly definition: ToolDefinition
   encode(memory: Memory, context: Context, args: Readonly<Record<string, Json>>): Address
+  project(argument: Block): Readonly<Record<string, Json>>
   execute(memory: Memory, invocation: ToolInvocation, signal?: AbortSignal): Promise<Address>
 }
 
@@ -73,12 +75,16 @@ export class ToolSet {
   }
 }
 
-export const argumentObject = (memory: Memory, address: Address, name: string): Readonly<Record<string, Json>> => {
-  const block = memory.get(address)
-  if (block === undefined) throw new Error(`${name} argument does not stand: ${address}`)
+export const decodeArgument = (block: Block, name: string): Readonly<Record<string, Json>> => {
   const value = decodeJson(block.data())
   if (!isJsonObject(value)) throw new Error(`${name} argument is not an object`)
   return value
+}
+
+export const argumentObject = (memory: Memory, address: Address, name: string): Readonly<Record<string, Json>> => {
+  const block = memory.get(address)
+  if (block === undefined) throw new Error(`${name} argument does not stand: ${address}`)
+  return decodeArgument(block, name)
 }
 
 export const encodeArgument = (memory: Memory, args: Readonly<Record<string, Json>>, edges: readonly Address[] = []): Address => memory.append(encodeJson(args), edges)

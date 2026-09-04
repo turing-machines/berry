@@ -11,14 +11,14 @@ import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { compileSeed } from "../composition/seed.ts"
 import type { OperatingSource } from "../composition/source.ts"
 import { Machine } from "../machine.ts"
-import { edgeSet } from "../memory/block.ts"
+import { Block, edgeSet } from "../memory/block.ts"
 import { exportBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData, toolDefinitionData } from "../processor/context-descriptor.ts"
 import { executorData } from "../processor/executor.ts"
 import { encodeJson } from "../processor/json.ts"
 import type { Context, Model } from "../processor/model.ts"
-import type { Tool } from "../processor/invocation.ts"
+import { decodeArgument, type Tool } from "../processor/invocation.ts"
 import type { Computer, ComputerEvent, ComputerProcess } from "../world/computer.ts"
 import { BashExecutor } from "../world/bash-executor.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
@@ -203,10 +203,15 @@ test("raw call addresses a connected tool without opening a frame", async () => 
     rootEdges.findIndex((edge) => edge.equals(executor)),
     rootEdges.findIndex((edge) => edge.equals(entry)),
   ), rootEdges)
+  let invokedArgument: string | undefined
   const echo: Tool = {
     definition,
     encode: () => { throw new Error("named projection was not expected") },
-    execute: (_memory, invocation) => Promise.resolve(invocation.argument),
+    project: (held) => decodeArgument(held, "echo"),
+    execute: (_memory, invocation) => {
+      invokedArgument = invocation.argument.toString()
+      return Promise.resolve(invocation.argument)
+    },
   }
   const model = new ScriptedModel([
     ScriptedModel.call("call", { tool: toolAddress.toString(), argument: argument.toString() }),
@@ -226,6 +231,11 @@ test("raw call addresses a connected tool without opening a frame", async () => 
   await machine.run(3)
 
   assert.equal(machine.terminal, true)
+  assert.equal(invokedArgument, argument.toString())
+  assert.equal(memory.get(new Block(encodeJson({ tool: toolAddress.toString(), argument: argument.toString() }), [toolAddress, argument]).address), undefined)
+  const replayed = model.contexts[1]?.messages.find((message) => message.role === "assistant" && message.calls !== undefined)
+  const replayedCall = replayed?.role === "assistant" ? replayed.calls?.[0] : undefined
+  assert.deepEqual(replayedCall === undefined ? undefined : { tool: replayedCall.tool, args: replayedCall.args }, { tool: "echo", args: { value: 7 } })
   assert.ok(transitions.includes("result"))
   assert.equal(transitions.includes("selection"), false)
   assert.equal(transitions.includes("join"), false)

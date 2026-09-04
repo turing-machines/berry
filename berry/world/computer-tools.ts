@@ -4,7 +4,7 @@ import { encodeHex } from "../processor/hex.ts"
 import { encodeJson, isJsonObject, type Json } from "../processor/json.ts"
 import type { Context, ToolDefinition } from "../processor/model.ts"
 import { requestId } from "../processor/record.ts"
-import { argumentObject, encodeArgument, exactArguments, type Tool, type ToolInvocation } from "../processor/invocation.ts"
+import { argumentObject, decodeArgument, encodeArgument, exactArguments, type Tool, type ToolInvocation } from "../processor/invocation.ts"
 import type { Computer, ComputerEvent, ComputerLaunch, ComputerProcess } from "./computer.ts"
 
 type Observation = Readonly<{ state: "running" | "exited"; events: readonly ComputerEvent[]; truncated: boolean }>
@@ -203,6 +203,7 @@ export class ComputerTools {
         spawnArguments(args)
         return encodeArgument(memory, args)
       },
+      project: (argument) => decodeArgument(argument, "spawn"),
       execute: (memory, invocation, signal) => this.#once(invocation, async () => {
         const args = spawnArguments(argumentObject(memory, invocation.argument, "spawn"))
         const id = requestId(invocation.request, invocation.slot)
@@ -245,6 +246,7 @@ export class ComputerTools {
         if (!context.addresses.includes(parsed.from.toString())) throw new Error(`stdin.from is not visible: ${parsed.from}`)
         return encodeArgument(memory, args, [parsed.from])
       },
+      project: (argument) => decodeArgument(argument, "stdin"),
       execute: (memory, invocation, signal) => this.#once(invocation, async () => {
         const args = stdinArguments(argumentObject(memory, invocation.argument, "stdin"))
         const session = this.#sessions.get(args.process)
@@ -276,6 +278,7 @@ export class ComputerTools {
         stopArguments(args)
         return encodeArgument(memory, args)
       },
+      project: (argument) => decodeArgument(argument, "stop"),
       execute: (memory, invocation) => this.#once(invocation, async () => {
         const process = stopArguments(argumentObject(memory, invocation.argument, "stop"))
         const session = this.#sessions.get(process)

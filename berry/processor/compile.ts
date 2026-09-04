@@ -44,7 +44,13 @@ export type Compiled = Readonly<{
 }>
 
 const toolCall = (memory: Memory, invocation: Invocation, contexts: Compiled["contexts"], tools: ToolSet): Readonly<{ tool: string; args: Json }> => {
-  const definition = tools.addressed(invocation.tool)?.tool.definition ?? contexts.find((binding) => binding.address.equals(invocation.tool))?.definition
+  const connected = tools.addressed(invocation.tool)?.tool
+  if (connected !== undefined) {
+    const argument = memory.get(invocation.argument)
+    if (argument === undefined) throw new Error(`tool argument does not stand: ${invocation.argument}`)
+    return { tool: connected.definition.name, args: connected.project(argument) }
+  }
+  const definition = contexts.find((binding) => binding.address.equals(invocation.tool))?.definition
   const argument = argumentValue(memory, invocation.argument).json
   if (definition !== undefined && isJsonObject(argument)) return { tool: definition.name, args: argument }
   return encodeInvocation(invocation)
@@ -87,7 +93,11 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   if (base < 0) throw new Error("base is not on the selected line")
   const addresses = new Set<string>(text.edges.filter((edge) => entry.includes(edge.toString())).map(String))
   addresses.add(invoked.argument.toString())
-  const messages: ContextMessage[] = []
+  const argument = argumentValue(memory, invoked.argument)
+  const messages: ContextMessage[] = [{
+    role: "user",
+    content: [{ kind: "text", text: argument.json === undefined ? `argument reference ${argument.address}` : `argument ${jsonText(argument.json)}\nargument address ${argument.address}` }],
+  }]
   for (let at = base + 1; at < history.length; at += 1) {
     const { address, event } = history[at] as Line[number]
     if (event.kind === "input") {
@@ -115,7 +125,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   const context = Object.freeze({
     request: invoked.request,
     entry,
-    argument: argumentValue(memory, invoked.argument),
+    argument,
     messages: Object.freeze(messages),
     tools: Object.freeze([...contexts.map((binding) => binding.definition), ...tools.bindings.map((binding) => binding.tool.definition), invocationDefinition]),
     addresses: Object.freeze([...addresses].sort()),

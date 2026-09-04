@@ -18,7 +18,7 @@ import { executorData } from "../processor/executor.ts"
 import type { Model } from "../processor/model.ts"
 import { Processor } from "../processor/processor.ts"
 import { encodeJson } from "../processor/json.ts"
-import type { Tool } from "../processor/invocation.ts"
+import { decodeArgument, type Tool } from "../processor/invocation.ts"
 import type { Computer, ComputerEvent } from "../world/computer.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 
@@ -151,6 +151,7 @@ test("an unresolved invocation cannot disappear when its handler is absent after
   const tool: Tool = {
     definition: { name: "external", description: "external", parameters: schema },
     encode: (standing, _context, args) => standing.append(encodeJson(args), []),
+    project: (argument) => decodeArgument(argument, "external"),
     execute: (_standing, invocation) => Promise.resolve(invocation.argument),
   }
   const connected = new Processor(memory, [tool])

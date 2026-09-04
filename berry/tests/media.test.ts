@@ -44,7 +44,7 @@ test("Processor records binary data as a leaf and projects its use-site media ty
   assert.deepEqual(memory.get(recorded.address)?.data(), bytes(0, 1, 2, 255))
   assert.deepEqual(memory.get(recorded.address)?.edges, [])
 
-  const projected = processor.compile(input).messages[0]
+  const projected = processor.compile(input).messages[1]
   assert.equal(projected?.role, "user")
   const data = projected?.role === "user" ? projected.content[1] : undefined
   assert.deepEqual(data, { kind: "data", address: recorded.address.toString(), data: bytes(0, 1, 2, 255), mediaType: "image/png" })
@@ -102,16 +102,21 @@ test("OpenAI adapter materializes provider-native multimodal parts", () => {
     request: "request",
     entry: "SYSTEM",
     argument: { address: "0".repeat(64), json: {} },
-    messages: [{ role: "user", content: [
-      { kind: "text", text: "inspect" },
-      { kind: "data", address: "1".repeat(64), data: bytes(1, 2), mediaType: "image/png" },
-      { kind: "data", address: "2".repeat(64), data: bytes(3, 4), mediaType: "audio/mpeg" },
-      { kind: "data", address: "3".repeat(64), data: bytes(5, 6), mediaType: "video/mp4" },
-    ] }],
+    messages: [
+      { role: "user", content: [{ kind: "text", text: `argument {}\nargument address ${"0".repeat(64)}` }] },
+      { role: "user", content: [
+        { kind: "text", text: "inspect" },
+        { kind: "data", address: "1".repeat(64), data: bytes(1, 2), mediaType: "image/png" },
+        { kind: "data", address: "2".repeat(64), data: bytes(3, 4), mediaType: "audio/mpeg" },
+        { kind: "data", address: "3".repeat(64), data: bytes(5, 6), mediaType: "video/mp4" },
+      ] },
+    ],
     tools: [],
     addresses: [],
   }
-  const openai = compatibleMessages(context)[1] as Readonly<{ content: readonly unknown[] }>
+  const projected = compatibleMessages(context)
+  assert.deepEqual(projected[0], { role: "system", content: "SYSTEM" })
+  const openai = projected[2] as Readonly<{ content: readonly unknown[] }>
   assert.deepEqual(openai.content[6], {
     type: "file",
     file: { file_data: "data:video/mp4;base64,BQY=", filename: `${"3".repeat(64)}.mp4` },
@@ -130,12 +135,15 @@ test("OpenRouter adapter owns its video extension", async () => {
     request: "request",
     entry: "SYSTEM",
     argument: { address: "0".repeat(64), json: {} },
-    messages: [{ role: "user", content: [{ kind: "data", address: "3".repeat(64), data: bytes(5, 6), mediaType: "video/mp4" }] }],
+    messages: [
+      { role: "user", content: [{ kind: "text", text: `argument {}\nargument address ${"0".repeat(64)}` }] },
+      { role: "user", content: [{ kind: "data", address: "3".repeat(64), data: bytes(5, 6), mediaType: "video/mp4" }] },
+    ],
     tools: [],
     addresses: [],
   })
   const messages = body?.["messages"] as readonly Readonly<{ content: unknown }>[]
-  assert.deepEqual(messages[1]?.content, [
+  assert.deepEqual(messages[2]?.content, [
     { type: "text", text: `data ${"3".repeat(64)} video/mp4` },
     { type: "video_url", video_url: { url: "data:video/mp4;base64,BQY=" } },
   ])
