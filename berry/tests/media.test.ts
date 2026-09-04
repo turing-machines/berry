@@ -15,8 +15,8 @@ import { inputContent } from "../server/input.ts"
 
 const bytes = (...values: number[]): Uint8Array => Uint8Array.from(values)
 const argument = (memory: Memory) => memory.append(encodeJson({}), [])
-const descriptor = (memory: Memory, name: string, system: string, tools: readonly ReturnType<Memory["append"]>[] = []) => {
-  const text = memory.append(new TextEncoder().encode(system), [])
+const descriptor = (memory: Memory, name: string, entry: string, tools: readonly ReturnType<Memory["append"]>[] = []) => {
+  const text = memory.append(new TextEncoder().encode(entry), [])
   const edges = edgeSet([text, ...tools])
   return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" } }, edges.findIndex((edge) => edge.equals(text))), edges)
 }
@@ -94,7 +94,7 @@ test("context result preserves binary output as tool-result content", () => {
 test("OpenAI adapter materializes provider-native multimodal parts", () => {
   const context: Context = {
     request: "request",
-    system: "SYSTEM",
+    entry: "SYSTEM",
     argument: { address: "0".repeat(64), json: {} },
     messages: [{ role: "user", content: [
       { kind: "text", text: "inspect" },
@@ -122,7 +122,7 @@ test("OpenRouter adapter owns its video extension", async () => {
   const model = new OpenRouterModel({ key: "key", model: "fixture", maxOutput: 8, maxAttempts: 1, timeoutMs: 1000, fetch })
   const generation = await model.generate({
     request: "request",
-    system: "SYSTEM",
+    entry: "SYSTEM",
     argument: { address: "0".repeat(64), json: {} },
     messages: [{ role: "user", content: [{ kind: "data", address: "3".repeat(64), data: bytes(5, 6), mediaType: "video/mp4" }] }],
     tools: [],

@@ -33,8 +33,8 @@ const factory = new ModelFactory({
   fetch: globalThis.fetch,
 })
 const models = process.argv.length > 2 ? process.argv.slice(2) : ["minimax-m3", "gpt-5-mini", "glm-5.3"]
-const linked = compileSeed(readSource(join(root, "seed")), "shell")
-const bundleHash = createHash("sha256").update(linked.bundle).digest("hex")
+const bundle = compileSeed(readSource(join(root, "seed")), "shell")
+const bundleHash = createHash("sha256").update(bundle).digest("hex")
 const ARTIFACT = "574f524b464c4f575f4152544946414354"
 
 class CountedModel implements Model {
@@ -73,7 +73,7 @@ for (const name of models) {
   const trace: (MachineTrace | ProcessorTrace)[] = []
   try {
     const memory = volatileMemory()
-    const graphRoot = importBundle(memory, linked.bundle)
+    const graphRoot = importBundle(memory, bundle)
     const graph = closure(memory, graphRoot)
     assert.equal(graph.length, 18)
     assert.equal(incomingShared(memory, graphRoot), 0)
@@ -85,7 +85,7 @@ for (const name of models) {
       selectModel: () => model,
       observe: (event) => trace.push(event),
     })
-    const initial = machine.start(linked.bundle, memory.append(encodeJson({}), []))
+    const initial = machine.start(bundle, memory.append(encodeJson({}), []))
     machine.input([{ kind: "text", text: "Run the linked workflow." }])
     const result = await machine.run(64, AbortSignal.timeout(900_000))
     const context = machine.compile()
@@ -133,7 +133,7 @@ for (const name of models) {
       milliseconds: Date.now() - started,
       bundleHash,
       root: graphRoot.toString(),
-      bundleBytes: linked.bundle.length,
+      bundleBytes: bundle.length,
       bundleBlocks: graph.length,
       sharedBlocks: 0,
       generations: model.calls,

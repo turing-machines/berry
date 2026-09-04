@@ -30,10 +30,22 @@ const definition = (name: string, tools: readonly string[] = []): ContextDescrip
   body: name.toUpperCase(),
 })
 
-const descriptor = (memory: Memory, name: string, system: string, tools: readonly ReturnType<Memory["append"]>[] = []) => {
-  const text = memory.append(bytes(system), [])
+const descriptor = (memory: Memory, name: string, entry: string, tools: readonly ReturnType<Memory["append"]>[] = []) => {
+  const text = memory.append(bytes(entry), [])
   const edges = edgeSet([text, ...tools])
   return memory.append(contextDescriptorData({ name, description: `${name} context descriptor`, parameters: schema }, edges.findIndex((edge) => edge.equals(text))), edges)
+}
+
+const linkedDescriptors = (bundle: Uint8Array): readonly (readonly [string, string])[] => {
+  const memory = volatileMemory()
+  const found = new Map<string, string>()
+  const visit = (address: Address): void => {
+    const descriptor = readContextDescriptor(memory, address)
+    found.set(descriptor.name, address.toString())
+    for (const tool of descriptor.tools) if (!found.has(readContextDescriptor(memory, tool).name)) visit(tool)
+  }
+  visit(importBundle(memory, bundle))
+  return [...found].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
 }
 
 const resultMessages = (context: Parameters<Model["generate"]>[0]) => context.messages.filter((message) => message.role === "tool")
@@ -92,11 +104,11 @@ test("link resolves a RelocatableGraph and erases symbols", () => {
 })
 
 test("source compilation emits ContextDescriptor closure and erases source syntax", () => {
-  const compiled = compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell")
+  const bundle = compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell")
   const memory = volatileMemory()
-  const root = importBundle(memory, compiled.bundle)
+  const root = importBundle(memory, bundle)
   const shell = readContextDescriptor(memory, root)
-  const workflow = compiled.descriptors.get("workflow")
+  const workflow = shell.tools[0]
 
   assert.ok(workflow !== undefined)
   assert.equal(shell.name, "shell")
@@ -104,7 +116,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   assert.equal(closure(memory, root).length, 18)
   const context = new Processor(memory).compile(new Processor(memory).origin(root, argument(memory)))
   assert.deepEqual(context.tools.map((tool) => tool.name), ["workflow", "load", "store", "call"])
-  assert.doesNotMatch(context.system, /frontmatter|SKILL\.md|Programs:/)
+  assert.doesNotMatch(context.entry, /frontmatter|SKILL\.md|Programs:/)
 })
 
 test("source tool order has no linked meaning", () => {
@@ -119,8 +131,8 @@ test("source tool order has no linked meaning", () => {
     ["a", definition("a")],
   ]), "root")
 
-  assert.deepEqual(left.bundle, right.bundle)
-  assert.deepEqual([...left.descriptors].map(([name, address]) => [name, address.toString()]).sort(), [...right.descriptors].map(([name, address]) => [name, address.toString()]).sort())
+  assert.deepEqual(left, right)
+  assert.deepEqual(linkedDescriptors(left), linkedDescriptors(right))
 })
 
 test("Processor lowers a ContextDescriptor tool to canonical invocation and preserves tag", () => {
@@ -154,7 +166,11 @@ test("Processor lowers a ContextDescriptor tool to canonical invocation and pres
   caller = processor.select(caller, returned)
   const joined = processor.join(caller, returned)
   assert.equal(processor.state(joined).status, "ready")
-  const projected = processor.compile(joined).messages.at(-1)
+  const context = processor.compile(joined)
+  const projected = context.messages.at(-1)
+  const returnedEvent = readEvent(memory, returned)
+  assert.ok(returnedEvent.kind === "output")
+  assert.equal(context.addresses.includes(returnedEvent.predecessor.toString()), false)
   assert.equal(projected?.role, "tool")
   assert.equal(projected?.role === "tool" ? projected.value : undefined, returned.toString())
   assert.equal(messageText(projected), "done")
@@ -217,7 +233,7 @@ test("a child can return a newly stored program by reference and its caller can 
   const launched = processor.step(processor.state(joined), ScriptedModel.call("call", { target: program.toString(), argument: processor.compile(joined).argument.address }))
   const running = processor.state(launched)
   assert.equal(running.status, "waiting")
-  assert.equal(running.status === "waiting" ? processor.compile(running.children[0]!.head).system : undefined, "PROGRAM")
+  assert.equal(running.status === "waiting" ? processor.compile(running.children[0]!.head).entry : undefined, "PROGRAM")
 })
 
 test("an argument Address transfers one visible graph value into a child", async () => {
@@ -338,13 +354,13 @@ test("nested ContextDescriptor visibility and scheduling derive only from direct
   const model: Model = {
     generate: async (context) => {
       const results = resultMessages(context).length
-      if (context.system === "A") return ScriptedModel.say("A_DONE")
-      if (context.system === "B") return ScriptedModel.say("B_DONE")
-      if (context.system === "MIDDLE" && results === 0) {
+      if (context.entry === "A") return ScriptedModel.say("A_DONE")
+      if (context.entry === "B") return ScriptedModel.say("B_DONE")
+      if (context.entry === "MIDDLE" && results === 0) {
         assert.deepEqual(context.tools.map((tool) => tool.name), ["a", "b", "load", "store", "call"])
         return ScriptedModel.bundle({ tool: "a", args: {} }, { tool: "b", args: {} })
       }
-      if (context.system === "MIDDLE") return ScriptedModel.say("MIDDLE_DONE")
+      if (context.entry === "MIDDLE") return ScriptedModel.say("MIDDLE_DONE")
       if (results === 0) return ScriptedModel.call("middle", {})
       return ScriptedModel.say("ROOT_DONE")
     },

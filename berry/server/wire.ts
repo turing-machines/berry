@@ -26,7 +26,7 @@ export type WireMessage =
   | Readonly<{ role: "tool"; call: string; value: string; content: readonly WirePart[] }>
 
 export type WireContext = Readonly<{
-  system: string
+  entry: string
   argument: Readonly<{ address: string; json?: WireJson }>
   messages: readonly WireMessage[]
   tools: readonly WireTool[]

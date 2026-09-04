@@ -2,7 +2,7 @@ import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Context, FinishReason, Generation, GenerationItem } from "./model.ts"
 import { compile as compileContext, type Compiled } from "./compile.ts"
-import { appendEvent, invocationAt, isInvocation, readEvent, requestId, type Content, type Event, type Invocation, type OutputItem } from "./record.ts"
+import { appendEvent, isInvocation, readEvent, requestId, type Content, type Event, type Invocation, type OutputItem } from "./record.ts"
 import { line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { encodeJson, isJsonObject, type Json } from "./json.ts"
 import { mediaType } from "./media.ts"
@@ -67,7 +67,7 @@ const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem
     exactArguments(args, ["target", "argument"])
     return { kind: "invoke", tool: visibleAddress(context, args["target"], "call.target"), argument: visibleAddress(context, args["argument"], "call.argument") }
   }
-  const target = compiled.contexts.find((binding) => binding.definition.name === item.tool)?.target
+  const target = compiled.contexts.find((binding) => binding.definition.name === item.tool)?.address
   if (target !== undefined) return { kind: "invoke", tool: target, argument: memory.append(encodeJson(args), []) }
   const binding = tools.named(item.tool)
   if (binding !== undefined) return { kind: "invoke", tool: binding.address, argument: binding.tool.encode(memory, context, args) }
@@ -83,14 +83,17 @@ const segment = (history: Line, state: Registers) => {
   return history.slice(start + 1)
 }
 
-const children = (memory: Memory, history: Line, state: Registers): readonly Child[] => {
-  const current = segment(history, state)
-  const requests = new Set<string>()
+const pending = (memory: Memory, history: Line, state: Registers, tools: ToolSet): Readonly<{ children: readonly Child[]; tools: readonly PendingTool[] }> => {
+  const unresolved = new Map<string, ToolInvocation>()
   const open = new Map<string, Child>()
   const selected = new Map<string, string>()
-  const settled = new Set<string>()
-  for (const { address, event } of current) {
-    if (event.kind === "output") requests.add(address.toString())
+  for (const { address, event } of segment(history, state)) {
+    if (event.kind === "output") {
+      event.items.filter(isInvocation).forEach((held, slot) => {
+        const id = requestId(address, slot)
+        unresolved.set(id, Object.freeze({ request: address, slot, tool: held.tool, argument: held.argument }))
+      })
+    }
     if (event.kind === "selection") {
       let cursor: Address | undefined = event.head
       let prior: Child | undefined
@@ -113,10 +116,8 @@ const children = (memory: Memory, history: Line, state: Registers): readonly Chi
       if (frameAddress === undefined) throw new Error("selection head has no frame")
       const frame = readEvent(memory, frameAddress)
       if (frame.kind !== "frame") throw new Error("selection frame is invalid")
-      if (!requests.has(frame.request.toString())) throw new Error("selection frame request is not earlier on the caller segment")
-      invocationAt(memory, frame.request, frame.slot)
       const id = requestId(frame.request, frame.slot)
-      if (settled.has(id)) throw new Error("selection follows its result")
+      if (!unresolved.has(id)) throw new Error("selection does not belong to an unresolved invocation on the caller segment")
       if (prior === undefined) {
         if (!event.head.equals(frameAddress)) throw new Error("first selection does not name its frame")
         if (open.has(id)) throw new Error("selection does not advance its child line")
@@ -128,29 +129,25 @@ const children = (memory: Memory, history: Line, state: Registers): readonly Chi
     }
     if (event.kind === "result") {
       const id = requestId(event.request, event.slot)
+      if (!unresolved.delete(id)) throw new Error("result does not belong to an unresolved invocation on the caller segment")
       const prior = open.get(id)
       if (prior !== undefined) selected.delete(prior.head.toString())
       open.delete(id)
-      settled.add(id)
     }
   }
-  return Object.freeze([...open.values()])
-}
-
-const pendingTools = (history: Line, state: Registers, tools: ToolSet): readonly PendingTool[] => {
-  const pending = new Map<string, PendingTool>()
-  for (const { address, event } of segment(history, state)) {
-    if (event.kind === "output") {
-      event.items.filter(isInvocation).forEach((held, slot) => {
-        const binding = tools.addressed(held.tool)
-        if (binding === undefined) return
-        const id = requestId(address, slot)
-        pending.set(id, Object.freeze({ request: address, slot, tool: held.tool, argument: held.argument, handler: binding.tool }))
-      })
+  const handlers: PendingTool[] = []
+  for (const [id, invocation] of unresolved) {
+    const binding = tools.addressed(invocation.tool)
+    const child = open.get(id)
+    if (binding === undefined) {
+      if (child === undefined) throw new Error(`unresolved invocation ${id} has neither a connected handler nor a selected context frame`)
+      readContextDescriptor(memory, invocation.tool)
+    } else {
+      if (child !== undefined) throw new Error(`unresolved invocation ${id} has both a connected handler and a selected context frame`)
+      handlers.push(Object.freeze({ ...invocation, handler: binding.tool }))
     }
-    if (event.kind === "result") pending.delete(requestId(event.request, event.slot))
   }
-  return Object.freeze([...pending.values()])
+  return Object.freeze({ children: Object.freeze([...open.values()]), tools: Object.freeze(handlers) })
 }
 
 const invocationName = (memory: Memory, tools: ToolSet, held: Invocation): string => tools.addressed(held.tool)?.tool.definition.name ?? readContextDescriptor(memory, held.tool).name
@@ -192,10 +189,9 @@ export class Processor {
   state(head: Address): ProcessorState {
     const history = line(this.#memory, head)
     const current = registers(this.#memory, history)
-    const open = children(this.#memory, history, current)
-    const tools = pendingTools(history, current, this.#tools)
-    if (stopped(history.at(-1)!.event) && open.length === 0 && tools.length === 0) return Object.freeze({ history, registers: current, status: "terminal" })
-    if (open.length > 0 || tools.length > 0) return Object.freeze({ history, registers: current, status: "waiting", children: open, tools })
+    const unresolved = pending(this.#memory, history, current, this.#tools)
+    if (stopped(history.at(-1)!.event) && unresolved.children.length === 0 && unresolved.tools.length === 0) return Object.freeze({ history, registers: current, status: "terminal" })
+    if (unresolved.children.length > 0 || unresolved.tools.length > 0) return Object.freeze({ history, registers: current, status: "waiting", ...unresolved })
     const compiled = compileContext(this.#memory, history, current, this.#tools)
     this.#observe?.({ kind: "processor.context", head: current.head.toString(), messages: compiled.context.messages.length, visibleAddresses: compiled.context.addresses.length })
     return Object.freeze({ history, registers: current, status: "ready", compiled })
@@ -212,7 +208,8 @@ export class Processor {
   terminal(head: Address): boolean {
     const history = line(this.#memory, head)
     const state = registers(this.#memory, history)
-    return stopped(history.at(-1)!.event) && children(this.#memory, history, state).length === 0 && pendingTools(history, state, this.#tools).length === 0
+    const unresolved = pending(this.#memory, history, state, this.#tools)
+    return stopped(history.at(-1)!.event) && unresolved.children.length === 0 && unresolved.tools.length === 0
   }
 
   step(state: ProcessorState, generation: Generation): Address {
@@ -260,11 +257,11 @@ export class Processor {
     try {
       const history = line(this.#memory, caller)
       const state = registers(this.#memory, history)
-      const pending = pendingTools(history, state, this.#tools).find((held) => held.request.equals(request) && held.slot === slot)
-      if (pending === undefined) throw new Error("tool invocation is not pending on the caller line")
+      const invocation = pending(this.#memory, history, state, this.#tools).tools.find((held) => held.request.equals(request) && held.slot === slot)
+      if (invocation === undefined) throw new Error("tool invocation is not pending on the caller line")
       if (this.#memory.get(value) === undefined) throw new Error(`tool result does not stand: ${value}`)
       const result = appendEvent(this.#memory, { kind: "result", predecessor: caller, request, slot, value })
-      this.#observe?.({ kind: "processor.result", request: request.toString(), slot, tool: pending.tool.toString(), name: pending.handler.definition.name, value: value.toString() })
+      this.#observe?.({ kind: "processor.result", request: request.toString(), slot, tool: invocation.tool.toString(), name: invocation.handler.definition.name, value: value.toString() })
       return result
     } catch (error) {
       this.#observe?.({ kind: "processor.fault", transition: "resolve", head: caller.toString(), reason: reason(error) })
@@ -275,7 +272,7 @@ export class Processor {
   select(caller: Address, child: Address): Address {
     try {
       const callerLine = line(this.#memory, caller)
-      const open = children(this.#memory, callerLine, registers(this.#memory, callerLine))
+      const open = pending(this.#memory, callerLine, registers(this.#memory, callerLine), this.#tools).children
       const childLine = line(this.#memory, child)
       const state = registers(this.#memory, childLine)
       if (state.frame === undefined) throw new Error("selected head has no frame")
@@ -305,17 +302,15 @@ export class Processor {
     const childLine = line(this.#memory, child)
     const state = registers(this.#memory, childLine)
     if (state.frame === undefined) throw new Error("returned head has no frame")
-    if (!stopped(childLine.at(-1)!.event) || children(this.#memory, childLine, state).length > 0 || pendingTools(childLine, state, this.#tools).length > 0) throw new Error("returned head is not terminal")
+    const childPending = pending(this.#memory, childLine, state, this.#tools)
+    if (!stopped(childLine.at(-1)!.event) || childPending.children.length > 0 || childPending.tools.length > 0) throw new Error("returned head is not terminal")
     const frame = readEvent(this.#memory, state.frame)
     if (frame.kind !== "frame") throw new Error("frame register does not name a frame")
     const callerLine = line(this.#memory, caller)
     const callerRegisters = registers(this.#memory, callerLine)
-    const current = segment(callerLine, callerRegisters)
-    if (!current.some(({ address }) => address.equals(frame.request))) throw new Error("caller segment does not contain the frame request")
-    const selected = children(this.#memory, callerLine, callerRegisters).find(({ frame: held }) => held.equals(state.frame as Address))
+    const selected = pending(this.#memory, callerLine, callerRegisters, this.#tools).children.find(({ frame: held }) => held.equals(state.frame as Address))
     if (selected === undefined) throw new Error("caller does not have the frame open")
     if (!selected.head.equals(child)) throw new Error("caller has not selected the returned head")
-    if (current.some(({ event }) => event.kind === "result" && event.request.equals(frame.request) && event.slot === frame.slot)) throw new Error("invocation already has a result")
     const result = appendEvent(this.#memory, { kind: "result", predecessor: caller, request: frame.request, slot: frame.slot, value: child })
     this.#observe?.({ kind: "processor.join", caller: caller.toString(), child: child.toString(), frame: state.frame.toString(), result: result.toString() })
     return result

@@ -57,7 +57,7 @@ export class Composition {
     this.#model = this.#factory.create(this.#modelName)
 
     const heads = new FileHead(directory)
-    const source = heads.read() === undefined ? compileSeed(readSource(join(ROOT, "seed")), "shell") : undefined
+    const bundle = heads.read() === undefined ? compileSeed(readSource(join(ROOT, "seed")), "shell") : undefined
     const computer = new HostComputer({
       root: workspace,
       temporary: join(workspace, ".tmp"),
@@ -80,8 +80,8 @@ export class Composition {
       tools: this.#computerTools.tools,
       observe: (event) => machineLog.trace(event.kind, event),
     })
-    if (source === undefined) machine.start()
-    else machine.start(source.bundle, memory.append(encodeJson(argument ?? {}), []))
+    if (bundle === undefined) machine.start()
+    else machine.start(bundle, memory.append(encodeJson(argument ?? {}), []))
     this.world = new World(machine, {
       maxSteps: this.environment.integer("BERRY_STEPS", 256),
       observe: (event) => this.logger.channel("world").trace(event.kind, event),

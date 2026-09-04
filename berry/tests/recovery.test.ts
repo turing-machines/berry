@@ -16,6 +16,7 @@ import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import type { Model } from "../processor/model.ts"
 import { Processor } from "../processor/processor.ts"
 import { encodeJson } from "../processor/json.ts"
+import type { Tool } from "../processor/tool.ts"
 import type { Computer, ComputerEvent } from "../world/computer.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 
@@ -23,9 +24,9 @@ const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
 const schema = Object.freeze({ type: "object" as const, additionalProperties: true })
 
 const descriptor = (memory: Memory, name: string, tools: readonly ReturnType<Memory["append"]>[] = []) => {
-  const system = memory.append(bytes(name), [])
-  const edges = edgeSet([system, ...tools])
-  return memory.append(contextDescriptorData({ name, description: name, parameters: schema }, edges.findIndex((edge) => edge.equals(system))), edges)
+  const entry = memory.append(bytes(name), [])
+  const edges = edgeSet([entry, ...tools])
+  return memory.append(contextDescriptorData({ name, description: name, parameters: schema }, edges.findIndex((edge) => edge.equals(entry))), edges)
 }
 
 const text = (context: Parameters<Model["generate"]>[0]): string => context.messages.at(-1)?.content
@@ -42,13 +43,13 @@ test("every selected child head survives restart through the root head", async (
     const requests = new Map<string, Set<string>>()
     const model: Model = {
       generate: async (context) => {
-        const seen = requests.get(context.system) ?? new Set<string>()
+        const seen = requests.get(context.entry) ?? new Set<string>()
         seen.add(context.request)
-        requests.set(context.system, seen)
+        requests.set(context.entry, seen)
         const results = context.messages.filter((message) => message.role === "tool").length
-        if (context.system === "root" && results === 0) return ScriptedModel.call("middle", {})
-        if (context.system === "middle" && results === 0) return ScriptedModel.call("leaf", {})
-        return ScriptedModel.say(`${context.system}:done`)
+        if (context.entry === "root" && results === 0) return ScriptedModel.call("middle", {})
+        if (context.entry === "middle" && results === 0) return ScriptedModel.call("leaf", {})
+        return ScriptedModel.say(`${context.entry}:done`)
       },
     }
     const choose = (): Model => model
@@ -135,4 +136,20 @@ test("an external effect receives the stable request and can deduplicate replay"
   assert.equal((await spawn.execute(memory, invocation)).toString(), (await spawn.execute(memory, invocation)).toString())
   assert.equal(effects, 1)
   await tools.shutdown()
+})
+
+test("an unresolved invocation cannot disappear when its handler is absent after restart", () => {
+  const memory = volatileMemory()
+  const root = descriptor(memory, "root")
+  const tool: Tool = {
+    definition: { name: "external", description: "external", parameters: schema },
+    encode: (standing, _context, args) => standing.append(encodeJson(args), []),
+    execute: (_standing, invocation) => Promise.resolve(invocation.argument),
+  }
+  const connected = new Processor(memory, [tool])
+  const origin = connected.origin(root, memory.append(encodeJson({}), []))
+  const head = connected.step(connected.state(origin), ScriptedModel.call("external", {}))
+
+  assert.equal(connected.state(head).status, "waiting")
+  assert.throws(() => new Processor(memory).state(head), /neither a connected handler nor a selected context frame/)
 })

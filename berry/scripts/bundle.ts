@@ -8,9 +8,7 @@ import { closure } from "../memory/graph.ts"
 const [operation, input, root, flag, output] = process.argv.slice(2)
 
 if (operation === "build" && input !== undefined && root !== undefined && flag === "--out" && output !== undefined) {
-  const compiled = compileSeed(readSource(input), root)
-  writeFileSync(output, compiled.bundle)
-  process.stdout.write(`${JSON.stringify(Object.fromEntries([...compiled.descriptors].map(([name, address]) => [name, address.toString()])))}\n`)
+  writeFileSync(output, compileSeed(readSource(input), root))
 } else if (operation === "inspect" && input !== undefined && root === undefined) {
   const memory = volatileMemory()
   const root = importBundle(memory, readFileSync(input))

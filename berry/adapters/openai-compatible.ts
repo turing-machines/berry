@@ -53,7 +53,7 @@ export const compatibleMessages = (context: Context, options: MessageOptions = {
   const argument = context.argument.json === undefined
     ? `reference ${context.argument.address}`
     : `${jsonText(context.argument.json)}\nargument address ${context.argument.address}`
-  const system = `${context.system}\n\n---\nargument ${argument}`
+  const system = `${context.entry}\n\n---\nargument ${argument}`
   const messages: ChatCompletionMessageParam[] = [{ role: "system", content: system }]
   const callIds = new Map<string, string>()
   const pending = new Set<string>()

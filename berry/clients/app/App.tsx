@@ -102,9 +102,9 @@ export default function App() {
         <ScrollView ref={scroll} contentContainerStyle={styles.feed}>
           {machine.context === undefined ? <Text style={styles.muted}>Loading machine context…</Text> : (
             <>
-              <View style={styles.system}>
-                <Text style={styles.role}>system</Text>
-                <Text selectable style={styles.content}>{machine.context.system}</Text>
+              <View style={styles.entry}>
+                <Text style={styles.role}>entry</Text>
+                <Text selectable style={styles.content}>{machine.context.entry}</Text>
                 {machine.context.argument === undefined ? null : (
                   <Text selectable style={styles.code}>{`---\n${JSON.stringify(machine.context.argument, null, 2)}`}</Text>
                 )}
@@ -166,7 +166,7 @@ const styles = StyleSheet.create({
   message: { borderRadius: 15, paddingHorizontal: 16, paddingVertical: 13, maxWidth: "88%", gap: 7 },
   user: { alignSelf: "flex-end", backgroundColor: "#22314a" },
   machine: { alignSelf: "flex-start", backgroundColor: "#171a20", borderWidth: 1, borderColor: "#262b34" },
-  system: { backgroundColor: "#111419", borderWidth: 1, borderColor: "#242932", borderRadius: 12, padding: 15, gap: 7 },
+  entry: { backgroundColor: "#111419", borderWidth: 1, borderColor: "#242932", borderRadius: 12, padding: 15, gap: 7 },
   role: { color: "#7f8b9b", textTransform: "uppercase", letterSpacing: 1.2, fontSize: 10, fontWeight: "700" },
   content: { color: "#e6e9ed", fontSize: 15, lineHeight: 22 },
   image: { width: 360, maxWidth: "100%", height: 260, borderRadius: 10, backgroundColor: "#0d1015" },

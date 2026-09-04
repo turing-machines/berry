@@ -26,11 +26,11 @@ const unit = (memory: Memory) => memory.append(encodeJson({}), [])
 const descriptor = (
   memory: Memory,
   name: string,
-  system: string,
+  entry: string,
   tools: readonly Address[] = [],
-  systemEdges: readonly Address[] = [],
+  entryEdges: readonly Address[] = [],
 ): Address => {
-  const text = memory.append(encoder.encode(system), systemEdges)
+  const text = memory.append(encoder.encode(entry), entryEdges)
   const edges = edgeSet([text, ...tools])
   return memory.append(contextDescriptorData({ name, description: `${name} context descriptor`, parameters: schema }, edges.findIndex((edge) => edge.equals(text))), edges)
 }
@@ -48,9 +48,8 @@ const cases: readonly Case[] = [
   {
     name: "source-context-descriptor-bundle",
     run: () => {
-      const compiled = compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell")
       const memory = volatileMemory()
-      const root = importBundle(memory, compiled.bundle)
+      const root = importBundle(memory, compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell"))
       assert.equal(readContextDescriptor(memory, root).name, "shell")
       assert.equal(closure(memory, root).length, 18)
       assert.deepEqual(new Processor(memory).compile(new Processor(memory).origin(root, unit(memory))).tools.map((tool) => tool.name), ["workflow", "load", "store", "call"])
@@ -160,14 +159,14 @@ const cases: readonly Case[] = [
       const model: Model = {
         generate: async (context) => {
           const results = context.messages.filter((message) => message.role === "tool").length
-          const leaf = Object.values(artifacts).find((address) => context.system === `RETURN ${address}`)
+          const leaf = Object.values(artifacts).find((address) => context.entry === `RETURN ${address}`)
           if (leaf !== undefined) return { items: [{ kind: "reference", address: leaf.toString() }], finishReason: "stop" }
-          if (context.system === "LEFT" && results === 0) return ScriptedModel.bundle({ tool: "left_a", args: {} }, { tool: "left_b", args: {} })
-          if (context.system === "RIGHT" && results === 0) return ScriptedModel.bundle({ tool: "right_a", args: {} }, { tool: "right_b", args: {} })
-          if (context.system === "LEFT" && results === 2) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("left")), edges: [artifacts["left_a"]!.toString(), artifacts["left_b"]!.toString()] })
-          if (context.system === "RIGHT" && results === 2) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("right")), edges: [artifacts["right_a"]!.toString(), artifacts["right_b"]!.toString()] })
-          if (context.system === "LEFT") return { items: [{ kind: "reference", address: leftAggregate.toString() }], finishReason: "stop" }
-          if (context.system === "RIGHT") return { items: [{ kind: "reference", address: rightAggregate.toString() }], finishReason: "stop" }
+          if (context.entry === "LEFT" && results === 0) return ScriptedModel.bundle({ tool: "left_a", args: {} }, { tool: "left_b", args: {} })
+          if (context.entry === "RIGHT" && results === 0) return ScriptedModel.bundle({ tool: "right_a", args: {} }, { tool: "right_b", args: {} })
+          if (context.entry === "LEFT" && results === 2) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("left")), edges: [artifacts["left_a"]!.toString(), artifacts["left_b"]!.toString()] })
+          if (context.entry === "RIGHT" && results === 2) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("right")), edges: [artifacts["right_a"]!.toString(), artifacts["right_b"]!.toString()] })
+          if (context.entry === "LEFT") return { items: [{ kind: "reference", address: leftAggregate.toString() }], finishReason: "stop" }
+          if (context.entry === "RIGHT") return { items: [{ kind: "reference", address: rightAggregate.toString() }], finishReason: "stop" }
           if (results === 0) return ScriptedModel.bundle({ tool: "left", args: {} }, { tool: "right", args: {} })
           if (results === 2) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("root")), edges: [leftAggregate.toString(), rightAggregate.toString()] })
           return { items: [{ kind: "reference", address: finalAggregate.toString() }], finishReason: "stop" }
@@ -218,14 +217,14 @@ const cases: readonly Case[] = [
       const model: Model = {
         generate: async (context) => {
           const results = context.messages.filter((message) => message.role === "tool").length
-          if (context.system === "PROGRAM_A") return ScriptedModel.say("PROGRAM_A_OK")
-          if (context.system === "PROGRAM_B") return ScriptedModel.say("PROGRAM_B_OK")
-          if (context.system === "FACTORY_A" && results === 0) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("PROGRAM_A")), edges: [] })
-          if (context.system === "FACTORY_B" && results === 0) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("PROGRAM_B")), edges: [] })
-          if (context.system === "FACTORY_A" && results === 1) return ScriptedModel.call("store", { data: encodeHex(programDataA), edges: [programTextA.toString()] })
-          if (context.system === "FACTORY_B" && results === 1) return ScriptedModel.call("store", { data: encodeHex(programDataB), edges: [programTextB.toString()] })
-          if (context.system === "FACTORY_A") return { items: [{ kind: "reference", address: programA.toString() }], finishReason: "stop" }
-          if (context.system === "FACTORY_B") return { items: [{ kind: "reference", address: programB.toString() }], finishReason: "stop" }
+          if (context.entry === "PROGRAM_A") return ScriptedModel.say("PROGRAM_A_OK")
+          if (context.entry === "PROGRAM_B") return ScriptedModel.say("PROGRAM_B_OK")
+          if (context.entry === "FACTORY_A" && results === 0) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("PROGRAM_A")), edges: [] })
+          if (context.entry === "FACTORY_B" && results === 0) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("PROGRAM_B")), edges: [] })
+          if (context.entry === "FACTORY_A" && results === 1) return ScriptedModel.call("store", { data: encodeHex(programDataA), edges: [programTextA.toString()] })
+          if (context.entry === "FACTORY_B" && results === 1) return ScriptedModel.call("store", { data: encodeHex(programDataB), edges: [programTextB.toString()] })
+          if (context.entry === "FACTORY_A") return { items: [{ kind: "reference", address: programA.toString() }], finishReason: "stop" }
+          if (context.entry === "FACTORY_B") return { items: [{ kind: "reference", address: programB.toString() }], finishReason: "stop" }
           if (results === 0) return ScriptedModel.bundle({ tool: "factory_a", args: {} }, { tool: "factory_b", args: {} })
           if (results === 2) return ScriptedModel.bundle(
             { tool: "call", args: { target: programA.toString(), argument: context.argument.address } },

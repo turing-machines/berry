@@ -162,7 +162,7 @@ linking merely writes their full hexadecimal spelling into the text where a
 symbolic reference occurred.
 
 Text is arbitrary textual data. It is not intrinsically code or executable.
-`system` is only the role of an Address in Processor state. Any Block whose
+`entry` is only the role of an Address selected by a ContextDescriptor. Any Block whose
 data is valid UTF-8 can occupy that role. A Model consumes compiled Context and
 produces a Generation outside the deterministic step; model identity is not
 embedded in the text or origin record.
@@ -178,11 +178,11 @@ A ContextDescriptor is not a Memory species. It is the Processor's contextual de
 of an ordinary Block selected as an execution target:
 
 ```text
-ContextDescriptor = ToolDefinition x system-edge x finite-set(ContextDescriptor Address)
+ContextDescriptor = ToolDefinition x entry-edge x finite-set(ContextDescriptor Address)
 ToolDefinition = { name, description, parameters }
 ```
 
-ContextDescriptor data is `u32be system-edge-index` followed by the canonical JSON form
+ContextDescriptor data is `u32be entry-edge-index` followed by the canonical JSON form
 of its ToolDefinition. No tag, magic, or version is present: selection as an
 execution target supplies the decoder. The indexed edge must stand as UTF-8
 text. Every other
@@ -241,8 +241,8 @@ text(value) | reference(address) | data(address, mediaType)
 
 `reference` records an edge and exposes its Address as text. A Model may output
 only a reference already visible in its compiled Context. A context result
-therefore transfers both reachability and addressability of that Block to its
-caller without copying it. `data` projects the addressed Block's
+exposes its terminal head and returned content Addresses to its caller without
+exposing the other edges of its execution record. `data` projects the addressed Block's
 bytes as a native model content part under a canonical lowercase IANA media
 type. On outside input, and on binary Model output, Processor first appends the
 bytes as a leaf and records only `data(address, mediaType)` in the event. The
@@ -284,7 +284,7 @@ into a context:
 
 ```text
 request  = origin Address, or the exact frame request:slot
-system   = rendered text at the current ContextDescriptor's system edge
+entry    = rendered text at the current ContextDescriptor's entry edge
 argument = Address and, when its Block is canonical JSON, that derived JSON value
 messages = input | output | result after base through head, compiled to model roles
 tools    = direct ContextDescriptors + connected tools + raw call
@@ -337,8 +337,8 @@ An Address is accepted from a Model only when its exact 64-hex spelling was
 made visible in that context. There are no relative names, paths, aliases, or
 implicit namespace lookup. A Block load renders its data and complete edge
 set; those addresses become available for later invocations. The projection
-does not recursively expand a closure. An edge of the system Block becomes
-addressable only when its exact spelling occurs in the rendered system text;
+does not recursively expand a closure. An edge of the entry Block becomes
+addressable only when its exact spelling occurs in the rendered entry text;
 an unprinted edge conveys no authority. ContextDescriptor and direct-tool Addresses are
 not made addressable merely because their ToolDefinitions became model tools.
 The visible set crosses the Model boundary as a canonically sorted frozen array,
@@ -378,7 +378,8 @@ addressed Block; `store` appends bytes and an explicit edge set. `spawn`,
 `stdin`, and `stop` are independently connected World tools over `Computer`.
 They differ in authority, not invocation mechanics. Source ContextDescriptors
 use the same invocation pair but are absent from `ToolSet`; that absence selects
-the frame mechanism below.
+the frame mechanism below. Every unresolved invocation has exactly one of a
+connected handler and a selected context frame; neither or both is invalid.
 
 ## 12. Context invocation
 
@@ -392,7 +393,7 @@ mechanism:
 3. A non-projected selection advances the caller line and names its selected
    child head. Its first value is the frame itself.
 4. The frame Address is the initial child head. Folding it selects the child
-   target and its ContextDescriptor system edge while inheriting the caller's
+   target and its ContextDescriptor entry edge while inheriting the caller's
    `tag`.
 5. Every child advance appends another selection to the caller. A nested advance
    copies this path once per ancestor until the new child head is reachable from

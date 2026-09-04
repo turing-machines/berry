@@ -142,16 +142,16 @@ for (const modelName of models) {
     const trace: (MachineTrace | ProcessorTrace)[] = []
     let model: CountedModel | undefined
     try {
-      const compiled = compileSeed(scenario.source, "root")
+      const bundle = compileSeed(scenario.source, "root")
       const memory = volatileMemory()
-      const root = importBundle(memory, compiled.bundle)
+      const root = importBundle(memory, bundle)
       const graph = closure(memory, root)
       if (graph.length !== scenario.bundleBlocks) throw new Error(`Bundle has ${graph.length} blocks, expected ${scenario.bundleBlocks}`)
       const shared = incomingShared(graph)
       if (shared !== scenario.sharedBlocks) throw new Error(`graph has ${shared} shared blocks, expected ${scenario.sharedBlocks}`)
       model = new CountedModel(factory.create(modelName, { maxOutput: 4_096 }))
       const machine = new Machine({ memory, heads: new VolatileHead(), selectModel: () => model as CountedModel, observe: (event) => trace.push(event) })
-      machine.start(compiled.bundle, memory.append(encodeJson({ scenario: scenario.name }), []))
+      machine.start(bundle, memory.append(encodeJson({ scenario: scenario.name }), []))
       const execution = await machine.run(128, AbortSignal.timeout(900_000))
       const terminal = readEvent(memory, execution.head)
       const final = terminal.kind === "output" ? terminal.items.flatMap((item) => item.kind === "text" ? [item.text] : []).join("\n") : ""

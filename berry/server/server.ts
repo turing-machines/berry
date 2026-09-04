@@ -27,7 +27,7 @@ export type ServerOptions = Readonly<{
 const contextPage = (world: World): WireContext => {
   const context = world.compile()
   return {
-    system: context.system,
+    entry: context.entry,
     argument: context.argument,
     messages: context.messages.map((message) => ({
       ...message,

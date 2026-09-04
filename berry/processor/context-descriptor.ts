@@ -6,10 +6,10 @@ import { decodeText } from "./text.ts"
 
 export const TOOL_NAME_PATTERN = "^[A-Za-z0-9_-]{1,64}$"
 const TOOL_NAME = new RegExp(TOOL_NAME_PATTERN)
-const SYSTEM_BYTES = 4
+const ENTRY_BYTES = 4
 
 export type ContextDescriptor = ToolDefinition & Readonly<{
-  system: Address
+  entry: Address
   tools: readonly Address[]
 }>
 
@@ -20,12 +20,12 @@ export const toolDefinitionData = (definition: ToolDefinition): Uint8Array => {
   return encodeJson({ description: definition.description, name: definition.name, parameters: definition.parameters })
 }
 
-export const contextDescriptorData = (definition: ToolDefinition, system: number): Uint8Array => {
-  if (!Number.isSafeInteger(system) || system < 0 || system > 0xffffffff) throw new Error(`${definition.name}: context descriptor system is not a u32`)
+export const contextDescriptorData = (definition: ToolDefinition, entry: number): Uint8Array => {
+  if (!Number.isSafeInteger(entry) || entry < 0 || entry > 0xffffffff) throw new Error(`${definition.name}: context descriptor entry is not a u32`)
   const encoded = toolDefinitionData(definition)
-  const data = new Uint8Array(SYSTEM_BYTES + encoded.length)
-  new DataView(data.buffer).setUint32(0, system)
-  data.set(encoded, SYSTEM_BYTES)
+  const data = new Uint8Array(ENTRY_BYTES + encoded.length)
+  new DataView(data.buffer).setUint32(0, entry)
+  data.set(encoded, ENTRY_BYTES)
   return data
 }
 
@@ -34,9 +34,9 @@ export const readContextDescriptor = (memory: Memory, address: Address): Context
   const block = memory.get(address)
   if (block === undefined) throw new Error(`context descriptor does not stand: ${address}`)
   const data = block.data()
-  if (data.length < SYSTEM_BYTES) throw new Error(`context descriptor data is truncated: ${address}`)
-  const systemIndex = new DataView(data.buffer, data.byteOffset, SYSTEM_BYTES).getUint32(0)
-  const value = decodeJson(data.slice(SYSTEM_BYTES))
+  if (data.length < ENTRY_BYTES) throw new Error(`context descriptor data is truncated: ${address}`)
+  const entryIndex = new DataView(data.buffer, data.byteOffset, ENTRY_BYTES).getUint32(0)
+  const value = decodeJson(data.slice(ENTRY_BYTES))
   if (!isJsonObject(value)) throw new Error(`context descriptor is not a JSON object: ${address}`)
   const keys = Object.keys(value)
   if (keys.length !== 3 || !keys.includes("description") || !keys.includes("name") || !keys.includes("parameters")) {
@@ -48,16 +48,16 @@ export const readContextDescriptor = (memory: Memory, address: Address): Context
   if (typeof name !== "string" || !TOOL_NAME.test(name)) throw new Error(`context descriptor name is invalid: ${address}`)
   if (typeof description !== "string" || description.trim() === "") throw new Error(`context descriptor description is invalid: ${address}`)
   if (!isJsonObject(parameters) || parameters["type"] !== "object") throw new Error(`context descriptor parameters are invalid: ${address}`)
-  const system = block.edges[systemIndex]
-  if (system === undefined) throw new Error(`context descriptor system names no edge: ${address}`)
-  const text = memory.get(system)
-  if (text === undefined) throw new Error(`context descriptor system does not stand: ${system}`)
+  const entry = block.edges[entryIndex]
+  if (entry === undefined) throw new Error(`context descriptor entry names no edge: ${address}`)
+  const text = memory.get(entry)
+  if (text === undefined) throw new Error(`context descriptor entry does not stand: ${entry}`)
   decodeText(text)
   return Object.freeze({
     name,
     description,
     parameters,
-    system,
-    tools: Object.freeze(block.edges.filter((_, index) => index !== systemIndex)),
+    entry,
+    tools: Object.freeze(block.edges.filter((_, index) => index !== entryIndex)),
   })
 }

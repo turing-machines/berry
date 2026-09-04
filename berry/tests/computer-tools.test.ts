@@ -66,9 +66,9 @@ class Process implements ComputerProcess {
 }
 
 const descriptor = (memory: Memory, payload: ReturnType<Memory["append"]>) => {
-  const system = memory.append(encoder.encode(`ROOT ${payload}`), [payload])
-  const edges = edgeSet([system])
-  return memory.append(contextDescriptorData({ name: "root", description: "root", parameters: schema }, edges.findIndex((edge) => edge.equals(system))), edges)
+  const entry = memory.append(encoder.encode(`ROOT ${payload}`), [payload])
+  const edges = edgeSet([entry])
+  return memory.append(contextDescriptorData({ name: "root", description: "root", parameters: schema }, edges.findIndex((edge) => edge.equals(entry))), edges)
 }
 
 const toolValue = (context: Context): Readonly<Record<string, unknown>> => {
@@ -138,7 +138,7 @@ test("one native batch waits for both a context frame and a world tool", async (
   const rootContexts: Context[] = []
   const model: Model = {
     generate: async (context) => {
-      if (context.system === "CHILD") {
+      if (context.entry === "CHILD") {
         await new Promise((resolve) => setTimeout(resolve, 5))
         return ScriptedModel.say("child done")
       }
@@ -175,8 +175,8 @@ test("raw call addresses a connected tool without opening a frame", async () => 
   const definition = { name: "echo", description: "return the argument", parameters: schema }
   const toolAddress = source.append(toolDefinitionData(definition), [])
   const argument = source.append(encodeJson({ value: 7 }), [])
-  const system = source.append(encoder.encode(`ECHO ${toolAddress} ${argument}`), [toolAddress, argument])
-  const root = source.append(contextDescriptorData({ name: "root", description: "root", parameters: schema }, 0), [system])
+  const entry = source.append(encoder.encode(`ECHO ${toolAddress} ${argument}`), [toolAddress, argument])
+  const root = source.append(contextDescriptorData({ name: "root", description: "root", parameters: schema }, 0), [entry])
   const echo: Tool = {
     definition,
     encode: () => { throw new Error("named projection was not expected") },

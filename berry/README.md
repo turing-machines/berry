@@ -28,7 +28,7 @@ Memory → Processor → Machine → World
   and erases every source symbol.
 - `composition/source.ts` is one operating-system source frontend. Every
   Markdown definition has exact frontmatter fields `name`, `description`,
-  `parameters`, and `tools`; its body is the system text. File names and
+  `parameters`, and `tools`; its body compiles to the entry Block. File names and
   directories are only source containers. The root ContextDescriptor is supplied
   explicitly to the compiler.
 
