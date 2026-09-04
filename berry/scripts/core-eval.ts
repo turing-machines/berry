@@ -2,10 +2,12 @@ import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { ChatModel } from "../adapters/chat-model.ts"
 import { CommandModel } from "../adapters/command-model.ts"
 import { FileHead, FileStorage } from "../adapters/file-storage.ts"
+import { OpenAIModel } from "../adapters/openai-model.ts"
+import { OpenRouterModel } from "../adapters/openrouter-model.ts"
 import { seed } from "../composition/seed.ts"
+import { readSeedSource } from "../composition/source.ts"
 import { link } from "../link.ts"
 import { Machine, type HeadStorage, type MachineTrace } from "../machine.ts"
 import { Address } from "../memory/address.ts"
@@ -75,6 +77,7 @@ const advance = async (processor: Processor, head: Address, model: Model): Promi
 }
 
 const bytes = (...values: number[]): Uint8Array => Uint8Array.from(values)
+const resultMessages = (context: Context) => context.messages.filter((message) => message.role === "tool")
 
 const joinBytes = (parts: readonly Uint8Array[]): Uint8Array => {
   const out = new Uint8Array(parts.reduce((size, part) => size + part.length, 0))
@@ -143,14 +146,20 @@ const cases: readonly Case[] = [
   {
     name: "seed-link-boundary",
     run: () => {
-      const compiled = seed("SYSTEM", "COMMAND")
+      const compiled = seed(readSeedSource(join(import.meta.dirname, "..", "seed")))
       const memory = new Memory(new ProbeStorage())
       const root = importBundle(memory, compiled.bundle)
-      assert.equal(closure(memory, root).length, 2)
+      const command = compiled.programs.get("command")
+      const workflow = compiled.programs.get("workflow")
+      assert.ok(command !== undefined && workflow !== undefined)
+      assert.equal(closure(memory, root).length, 16)
       const processor = new Processor(memory)
       const context = processor.compile(processor.boot(root))
-      assert.ok(context.system.includes(compiled.command.toString()))
-      assert.deepEqual([...context.addresses], [compiled.command.toString()])
+      assert.ok(context.system.includes(command.toString()))
+      assert.match(context.system, new RegExp(`workflow=${workflow} — Run the nested concurrent audit workflow`))
+      assert.doesNotMatch(context.system, /description:|imports:/)
+      assert.equal(context.addresses.size, 2)
+      assert.ok(context.addresses.has(command.toString()))
     },
   },
   {
@@ -186,7 +195,7 @@ const cases: readonly Case[] = [
       const rootModel = new ScriptedModel([
         (context) => {
           assert.ok(context.addresses.has(gate.toString()))
-          return [{ kind: "call", tool: "call", arguments: { system: gate.toString(), base: "head", argument: { command: "printf COMMAND_OK" } } }]
+          return [{ kind: "call", tool: "call", arguments: { system: gate.toString(), argument: { command: "printf COMMAND_OK" } } }]
         },
         (context) => {
           assert.match(context.messages.at(-1)?.content ?? "", /434f4d4d414e445f4f4b0a/)
@@ -209,39 +218,37 @@ const cases: readonly Case[] = [
     },
   },
   {
-    name: "chat-model-context-generation",
+    name: "openrouter-model-quirks",
     run: async () => {
       const requests: { url: string; body: Record<string, unknown> }[] = []
       let attempt = 0
       const transport = (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
         attempt += 1
         requests.push({ url: String(input), body: JSON.parse(String(init?.body)) as Record<string, unknown> })
-        if (attempt === 1) return new Response(JSON.stringify({ error: "transient" }), { status: 503 })
+        if (attempt === 1) return new Response(JSON.stringify({ error: { message: "transient", code: 502 } }), { status: 200, headers: { "content-type": "application/json" } })
         return new Response(JSON.stringify({
           choices: [{
-            message: { content: "thinking", tool_calls: [{ function: { name: "load", arguments: "{\"from\":\"abc\"}" } }] },
+            message: { content: "thinking", tool_calls: [{ id: "provider-call", type: "function", function: { name: "load", arguments: "{\"from\":\"abc\"}" } }] },
             finish_reason: "tool_calls",
           }],
-        }), { status: 200 })
+        }), { status: 200, headers: { "content-type": "application/json" } })
       }) as typeof globalThis.fetch
-      const model = new ChatModel({
-        protocol: "openrouter",
+      const model = new OpenRouterModel({
         key: "key",
-        model: "fixture",
+        model: "minimax/minimax-m3",
         endpoint: "https://model.invalid/v1",
         maxOutput: 32,
         upstream: ["host"],
         maxAttempts: 2,
         timeoutMs: 1_000,
-        retryDelayMs: 0,
         fetch: transport,
       })
       const result = await model.generate({
         system: "SYSTEM",
         argument: { b: 2, a: 1 },
         messages: [
-          { role: "assistant", content: "", calls: [{ id: `${"a".repeat(64)}:0`, tool: "store", arguments: { data: "", edges: [] } }] },
-          { role: "tool", content: "RESULT", call: `${"a".repeat(64)}:0` },
+          { role: "assistant", content: "OUTPUT", calls: [{ id: `${"a".repeat(64)}:0`, tool: "store", args: { data: "", edges: [] } }] },
+          { role: "tool", call: `${"a".repeat(64)}:0`, value: "c".repeat(64), content: "RESULT" },
         ],
         tools: [{ name: "load", description: "load", parameters: { anyOf: [{ enum: ["x"] }, { type: "number" }] } }],
         addresses: new Set(),
@@ -256,16 +263,56 @@ const cases: readonly Case[] = [
       })
       assert.equal(requests[0]?.url, "https://model.invalid/v1/chat/completions")
       const body = requests[1]?.body
-      assert.equal(body?.["model"], "fixture")
+      assert.equal(body?.["model"], "minimax/minimax-m3")
       assert.deepEqual(body?.["provider"], { order: ["host"], allow_fallbacks: false })
       const rendered = body?.["messages"] as readonly Record<string, unknown>[]
       assert.equal(rendered[0]?.["content"], "SYSTEM\n\n---\nargument {\"a\":1,\"b\":2}")
-      assert.equal(rendered[1]?.["content"], null)
+      assert.deepEqual(rendered[1], {
+        role: "assistant",
+        content: "OUTPUT",
+        tool_calls: [{ id: "call_0", type: "function", function: { name: "store", arguments: "{\"data\":\"\",\"edges\":[]}" } }],
+      })
+      assert.deepEqual(rendered[2], {
+        role: "tool",
+        tool_call_id: "call_0",
+        content: `{\"content\":\"RESULT\",\"value\":\"${"c".repeat(64)}\"}`,
+      })
+      await assert.rejects(() => model.generate({
+        system: "SYSTEM",
+        messages: [{ role: "assistant", content: "", calls: [{ id: "request:0", tool: "load", args: { from: "abc" } }] }],
+        tools: [],
+        addresses: new Set(),
+      }), /incomplete tool-call batch/)
       await model.generate({ system: "OPENING", messages: [], tools: [], addresses: new Set() })
-      assert.deepEqual(requests[2]?.body["messages"], [
-        { role: "system", content: "OPENING" },
-        { role: "user", content: "Begin." },
-      ])
+      const opening = requests[2]?.body["messages"] as readonly Record<string, unknown>[]
+      assert.equal(opening[0]?.["content"], "OPENING")
+      assert.deepEqual(opening[1], { role: "user", content: "[]" })
+    },
+  },
+  {
+    name: "openai-model-wire",
+    run: async () => {
+      const requests: Record<string, unknown>[] = []
+      const transport = (async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+        requests.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+        return new Response(JSON.stringify({ choices: [{ message: { content: "OPENAI_OK" }, finish_reason: "stop" }] }), { status: 200, headers: { "content-type": "application/json" } })
+      }) as typeof globalThis.fetch
+      const model = new OpenAIModel({
+        key: "key",
+        model: "fixture",
+        maxOutput: 64,
+        reasoningEffort: "high",
+        maxAttempts: 1,
+        timeoutMs: 1_000,
+        fetch: transport,
+      })
+      const result = await model.generate({ system: "SYSTEM", messages: [{ role: "user", content: "RUN" }], tools: [], addresses: new Set() })
+      assert.deepEqual(result, { items: [{ kind: "text", text: "OPENAI_OK" }], finishReason: "stop" })
+      assert.equal(requests[0]?.["max_completion_tokens"], 64)
+      assert.equal(requests[0]?.["max_tokens"], undefined)
+      assert.equal(requests[0]?.["reasoning_effort"], "high")
+      assert.equal(requests[0]?.["provider"], undefined)
+      assert.deepEqual(requests[0]?.["messages"], [{ role: "system", content: "SYSTEM" }, { role: "user", content: "RUN" }])
     },
   },
   {
@@ -351,7 +398,7 @@ const cases: readonly Case[] = [
     },
   },
   {
-    name: "processor-frames-windows-and-ordered-join",
+    name: "processor-frames-windows-and-arrival-join",
     run: async () => {
       const observations: (MemoryTrace | ProcessorTrace)[] = []
       const memory = new Memory(new ProbeStorage(), (event) => observations.push(event))
@@ -399,12 +446,11 @@ const cases: readonly Case[] = [
       const second = await advance(processor, receipts[1]!.frame, model)
       assert.throws(() => processor.join(caller, receipts[0]!.frame), /not terminal/)
       assert.throws(() => processor.join(processor.boot(root), first), /does not contain the frame request/)
-      assert.throws(() => processor.join(caller, second), /out of order/)
       const advanced = processor.input(caller, [{ kind: "text", text: "CALLER_ADVANCED" }])
-      const joinedFirst = processor.join(advanced, first)
-      const joinedSecond = processor.join(joinedFirst, second)
-      assert.throws(() => processor.join(joinedSecond, second), /already has a result/)
-      assert.ok(line(memory, joinedSecond).some(({ event }) => event.kind === "input" && event.content.some((part) => part.kind === "text" && part.text === "CALLER_ADVANCED")))
+      const joinedSecond = processor.join(advanced, second)
+      const joinedFirst = processor.join(joinedSecond, first)
+      assert.throws(() => processor.join(joinedFirst, second), /already has a result/)
+      assert.ok(line(memory, joinedFirst).some(({ event }) => event.kind === "input" && event.content.some((part) => part.kind === "text" && part.text === "CALLER_ADVANCED")))
       assert.ok(observations.some((event) => event.kind === "processor.fork"))
       assert.ok(observations.some((event) => event.kind === "processor.join"))
       assert.ok(observations.some((event) => event.kind === "processor.fault"))
@@ -435,16 +481,19 @@ const cases: readonly Case[] = [
           return systems.map((system) => ({ kind: "call" as const, tool: "call", arguments: { system, base: "head" } }))
         },
         (context) => {
-          assert.equal(context.messages.filter((message) => message.role === "tool").length, 2)
+          assert.equal(resultMessages(context).length, 2)
           return [{ kind: "text", text: "ROOT_OK" }]
         },
       ])
       const taskContexts: Context[] = []
       const taskModel: Model = {
-        generate: (context) => {
+        generate: async (context) => {
           taskContexts.push(context)
-          if (context.system === "LEFT_SYSTEM") return Promise.resolve({ items: [{ kind: "text", text: "LEFT_OK" }], finishReason: "stop" })
-          if (context.system === "RIGHT_SYSTEM") return Promise.resolve({ items: [{ kind: "text", text: "RIGHT_OK" }], finishReason: "stop" })
+          if (context.system === "LEFT_SYSTEM") {
+            await new Promise((resolve) => setTimeout(resolve, 10))
+            return { items: [{ kind: "text" as const, text: "LEFT_OK" }], finishReason: "stop" as const }
+          }
+          if (context.system === "RIGHT_SYSTEM") return { items: [{ kind: "text" as const, text: "RIGHT_OK" }], finishReason: "stop" as const }
           throw new Error(`unexpected task system: ${context.system}`)
         },
       }

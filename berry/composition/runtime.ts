@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { CommandModel } from "../adapters/command-model.ts"
 import { FileHead, FileStorage } from "../adapters/file-storage.ts"
@@ -13,6 +12,7 @@ import type { Json } from "../processor/json.ts"
 import type { Model } from "../processor/model.ts"
 import { World } from "../world/world.ts"
 import { seed } from "./seed.ts"
+import { readSeedSource } from "./source.ts"
 
 const ROOT = join(import.meta.dirname, "..")
 
@@ -49,17 +49,15 @@ export class Composition {
       environment: this.environment.snapshot(),
       maxAttempts: this.environment.integer("BERRY_MODEL_ATTEMPTS", 3),
       timeoutMs: this.environment.integer("BERRY_MODEL_TIMEOUT_MS", 600_000),
-      retryDelayMs: this.environment.integer("BERRY_MODEL_RETRY_MS", 1_000),
       fetch: globalThis.fetch,
       log: this.logger.channel("model"),
     })
     this.#modelName = this.environment.get("BERRY_MODEL") ?? "gpt-4o-mini"
     this.#model = this.#factory.create(this.#modelName)
 
-    const source = seed(
-      readFileSync(join(ROOT, "seed", "system.md"), "utf8"),
-      readFileSync(join(ROOT, "seed", "command.md"), "utf8"),
-    )
+    const source = seed(readSeedSource(join(ROOT, "seed")))
+    const commandSystem = source.programs.get("command")
+    if (commandSystem === undefined) throw new Error("operating source omits command program")
     const computer = new HostComputer({
       root: workspace,
       temporary: join(workspace, ".tmp"),
@@ -83,7 +81,7 @@ export class Composition {
     const machine = new Machine({
       memory,
       heads,
-      selectModel: (system) => system.equals(source.command) ? command : this.#model,
+      selectModel: (system) => system.equals(commandSystem) ? command : this.#model,
       observe: (event) => machineLog.trace(event.kind, event),
     })
     if (heads.read() === undefined) machine.start(source.bundle, argument)

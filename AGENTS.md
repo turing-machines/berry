@@ -65,8 +65,9 @@ by Git, and must never be committed or hand-edited.
 4. `FileGraph.read/write` is the sole normalization seam between external file
    trees and graph `Payload | Tree` values. `FileSystem` is graph-blind.
 5. Every closed `call`, including a scalar call, uses the same recorded
-   request → fork → ordered join mechanism. Only a processor-minted fork marker
-   opens a frame; syntax alone never does.
+   request → fork → join mechanism. Each terminal child joins exactly once as
+   it arrives and wakes its caller. Only a processor-minted fork marker opens a
+   frame; syntax alone never does.
 6. The first machine-start argument and each `call.argument` are arguments,
    rendered once at the end of the system projection after `---`. World input
    remains an ordinary message.

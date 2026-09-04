@@ -1,15 +1,17 @@
 import { existsSync, readFileSync } from "node:fs"
 import { loadEnvFile } from "node:process"
 import { ModelFactory } from "../adapters/model-factory.ts"
+import { VolatileHead } from "../adapters/volatile-head.ts"
 import { link, type Source } from "../link.ts"
+import { Machine, type MachineTrace } from "../machine.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import { closure } from "../memory/graph.ts"
-import type { Address } from "../memory/address.ts"
+import { Address } from "../memory/address.ts"
 import { Memory, type ByteStorage, type MemoryTrace } from "../memory/memory.ts"
 import { ModelCatalog } from "../model/catalog.ts"
 import { encodeHex } from "../processor/hex.ts"
 import type { Context, Generation, Model } from "../processor/model.ts"
-import { Processor, type ProcessorTrace } from "../processor/processor.ts"
+import type { ProcessorTrace } from "../processor/processor.ts"
 import { instructionAt, isInstruction, readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
 
@@ -24,9 +26,9 @@ const scenarioName = scenarioOption < 0 ? undefined : argv[scenarioOption + 1]
 const selected = scenarioOption < 0 ? argv : argv.filter((_, at) => at !== scenarioOption && at !== scenarioOption + 1)
 const models = selected.length === 0 ? [process.env["BERRY_MODEL"] ?? "minimax-m3"] : selected
 const traceEnabled = process.env["BERRY_EVAL_TRACE"] === "1"
-const factory = new ModelFactory({ catalog, environment: process.env, maxAttempts: 2, timeoutMs: 120_000, retryDelayMs: 1_000, fetch: globalThis.fetch })
+const factory = new ModelFactory({ catalog, environment: process.env, maxAttempts: 2, timeoutMs: 120_000, fetch: globalThis.fetch })
 
-type EvalTrace = Readonly<{ space: "source" | "runtime"; event: MemoryTrace | ProcessorTrace }>
+type EvalTrace = Readonly<{ space: "source" | "runtime"; event: MemoryTrace | ProcessorTrace | MachineTrace }>
 
 class VolatileStorage implements ByteStorage {
   readonly #bytes = new Map<string, Uint8Array>()
@@ -52,46 +54,6 @@ class CountedModel implements Model {
     this.generations += 1
     return this.#model.generate(context, signal)
   }
-}
-
-type Metrics = {
-  steps: number
-  maxDepth: number
-  instructions: string[]
-  callSystems: string[]
-  fanouts: number[]
-}
-
-const terminal = (head: Address, memory: Memory): boolean => {
-  const event = readEvent(memory, head)
-  return event.kind === "output" && event.finishReason === "stop"
-}
-
-const execute = async (processor: Processor, model: Model, memory: Memory, initial: Address, metrics: Metrics, depth = 0): Promise<Address> => {
-  if (depth > 8) throw new Error("frame depth exceeds 8")
-  metrics.maxDepth = Math.max(metrics.maxDepth, depth)
-  let head = initial
-  for (let count = 0; count < 12; count += 1) {
-    if (terminal(head, memory)) return head
-    const before = new Set(line(memory, head).map(({ address }) => address.toString()))
-    const context = processor.compile(head)
-    const generation = await model.generate(context, AbortSignal.timeout(120_000))
-    const advanced = processor.step(head, generation)
-    metrics.steps += 1
-    const added = line(memory, advanced).filter(({ address }) => !before.has(address.toString()))
-    for (const { event } of added) {
-      if (event.kind !== "output") continue
-      const instructions = event.items.filter(isInstruction)
-      metrics.instructions.push(...instructions.map((instruction) => instruction.kind))
-      metrics.callSystems.push(...instructions.flatMap((instruction) => instruction.kind === "call" ? [instruction.system.toString()] : []))
-      const calls = instructions.filter((instruction) => instruction.kind === "call").length
-      if (calls > 1) metrics.fanouts.push(calls)
-    }
-    const receipts = added.flatMap(({ event }) => event.kind === "receipt" ? [event] : [])
-    const children = await Promise.all(receipts.map((receipt) => execute(processor, model, memory, receipt.frame, metrics, depth + 1)))
-    head = children.reduce((caller, child) => processor.join(caller, child), advanced)
-  }
-  throw new Error("frame exceeds 12 processor steps")
 }
 
 type Scenario = Readonly<{
@@ -299,7 +261,7 @@ for (const name of models) {
     const started = Date.now()
     let model: CountedModel | undefined
     const trace: EvalTrace[] = []
-    const observe = (space: EvalTrace["space"]) => (event: MemoryTrace | ProcessorTrace): void => {
+    const observe = (space: EvalTrace["space"]) => (event: MemoryTrace | ProcessorTrace | MachineTrace): void => {
       const entry = { space, event } as const
       trace.push(entry)
       if (traceEnabled) console.log(JSON.stringify({ trace: entry }))
@@ -315,25 +277,33 @@ for (const name of models) {
       const memory = new Memory(new VolatileStorage(), observe("runtime"))
       const imported = importBundle(memory, bundle)
       if (!imported.equals(root)) throw new Error("Bundle import changed the root")
-      model = new CountedModel(factory.create(name, { maxOutput: 4_096 }))
-      const processor = new Processor(memory, observe("runtime"))
-      const metrics: Metrics = { steps: 0, maxDepth: 0, instructions: [], callSystems: [], fanouts: [] }
-      const boot = processor.boot(root, { scenario: scenario.name })
-      const initial = scenario.input === undefined ? boot : processor.input(boot, [{ kind: "text", text: scenario.input }])
-      const head = await execute(processor, model, memory, initial, metrics)
+      const counted = new CountedModel(factory.create(name, { maxOutput: 4_096 }))
+      model = counted
+      const machine = new Machine({ memory, heads: new VolatileHead(), selectModel: () => counted, observe: observe("runtime") })
+      machine.start(bundle, { scenario: scenario.name })
+      if (scenario.input !== undefined) machine.input([{ kind: "text", text: scenario.input }])
+      const execution = await machine.run(128, AbortSignal.timeout(900_000))
+      const head = execution.head
       const output = readEvent(memory, head)
       const final = output.kind === "output" ? output.items.filter((item) => !isInstruction(item)).map((item) => item.text).join("\n") : ""
-      const actualCounts = counts(metrics.instructions)
-      const actualFanouts = [...metrics.fanouts].sort((left, right) => left - right)
+      const runtime = trace.flatMap((entry) => entry.space === "runtime" ? [entry.event] : [])
+      const outputs = runtime.filter((event): event is Extract<ProcessorTrace, { kind: "processor.output" }> => event.kind === "processor.output")
+      const forks = runtime.filter((event): event is Extract<ProcessorTrace, { kind: "processor.fork" }> => event.kind === "processor.fork")
+      const actualCounts = counts(outputs.flatMap((event) => event.itemKinds.filter((kind) => kind !== "text")))
+      const forkCounts = new Map<string, number>()
+      for (const event of forks) forkCounts.set(event.request, (forkCounts.get(event.request) ?? 0) + 1)
+      const perRequest = [...forkCounts.values()]
+      const actualFanouts = perRequest.filter((calls) => calls > 1).sort((left, right) => left - right)
+      const maxDepth = Math.max(0, ...forks.map((event) => line(memory, Address.parse(event.frame)).filter(({ event: held }) => held.kind === "frame").length))
       if (final !== scenario.final) throw new Error(`final is ${JSON.stringify(final)}, expected ${JSON.stringify(scenario.final)}`)
       if (!sameCounts(actualCounts, scenario.instructions)) throw new Error(`instructions are ${JSON.stringify(actualCounts)}, expected ${JSON.stringify(scenario.instructions)}`)
-      if (metrics.maxDepth !== scenario.maxDepth) throw new Error(`depth is ${metrics.maxDepth}, expected ${scenario.maxDepth}`)
+      if (maxDepth !== scenario.maxDepth) throw new Error(`depth is ${maxDepth}, expected ${scenario.maxDepth}`)
       if (!same(actualFanouts, scenario.fanouts)) throw new Error(`fanouts are ${JSON.stringify(actualFanouts)}, expected ${JSON.stringify(scenario.fanouts)}`)
       const standing = new Set(linked.map((block) => block.address.toString()))
-      const externalCalls = metrics.callSystems.filter((system) => !standing.has(system)).length
+      const externalCalls = forks.filter((event) => !standing.has(event.system)).length
       if (externalCalls !== scenario.externalCalls) throw new Error(`calls outside the starting Bundle are ${externalCalls}, expected ${scenario.externalCalls}`)
       if (scenario.artifact !== undefined) verifyArtifact(memory, head, scenario.artifact)
-      const result = { model: name, scenario: scenario.name, ok: true, milliseconds: Date.now() - started, generations: model.generations, processorSteps: metrics.steps, bundleBytes: bundle.length, bundleBlocks: linked.length, sharedBlocks: shared, externalCalls, instructions: actualCounts, maxDepth: metrics.maxDepth, fanouts: actualFanouts, traceEvents: trace.length }
+      const result = { model: name, scenario: scenario.name, ok: true, milliseconds: Date.now() - started, generations: model.generations, processorSteps: execution.steps, bundleBytes: bundle.length, bundleBlocks: linked.length, sharedBlocks: shared, externalCalls, instructions: actualCounts, maxDepth, fanouts: actualFanouts, traceEvents: trace.length }
       results.push(result)
       console.log(JSON.stringify(result))
     } catch (error) {

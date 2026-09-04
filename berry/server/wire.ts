@@ -8,12 +8,14 @@ export type WireTool = Readonly<{
   parameters: WireJson
 }>
 
-export type WireMessage = Readonly<{
-  role: "user" | "assistant" | "tool"
-  content: string
-  calls?: readonly Readonly<{ id: string; tool: string; arguments: WireJson }>[]
-  call?: string
-}>
+export type WireMessage =
+  | Readonly<{ role: "user"; content: string }>
+  | Readonly<{
+      role: "assistant"
+      content: string
+      calls?: readonly Readonly<{ id: string; tool: string; args: WireJson }>[]
+    }>
+  | Readonly<{ role: "tool"; call: string; value: string; content: string }>
 
 export type WireContext = Readonly<{
   system: string

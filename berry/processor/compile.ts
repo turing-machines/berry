@@ -22,7 +22,7 @@ const INSTRUCTIONS: readonly ToolDefinition[] = Object.freeze([
   {
     name: "call",
     description: "Fork one visible text block by its exact address.",
-    parameters: { type: "object", required: ["system", "base"], additionalProperties: false, properties: { system: { type: "string", pattern: ADDRESS_PATTERN }, base: { anyOf: [{ enum: ["head", "base"] }, { type: "string", pattern: ADDRESS_PATTERN }] }, argument: {} } },
+    parameters: { type: "object", required: ["system"], additionalProperties: false, properties: { system: { type: "string", pattern: ADDRESS_PATTERN }, base: { anyOf: [{ enum: ["head", "base"] }, { type: "string", pattern: ADDRESS_PATTERN }] }, argument: {} } },
   },
 ])
 
@@ -43,11 +43,11 @@ const instructionAddresses = (item: Instruction): readonly Address[] => {
   return [item.system, ...(item.base instanceof Address ? [item.base] : [])]
 }
 
-const toolCall = (item: Instruction): Readonly<{ tool: string; arguments: Json }> => {
+const toolCall = (item: Instruction): Readonly<{ tool: string; args: Json }> => {
   switch (item.kind) {
-    case "load": return { tool: "load", arguments: { from: item.from.toString() } }
-    case "store": return { tool: "store", arguments: { data: item.data, edges: item.edges.map(String) } }
-    case "call": return { tool: "call", arguments: { system: item.system.toString(), base: item.base instanceof Address ? item.base.toString() : item.base, ...(item.argument === undefined ? {} : { argument: item.argument }) } }
+    case "load": return { tool: "load", args: { from: item.from.toString() } }
+    case "store": return { tool: "store", args: { data: item.data, edges: item.edges.map(String) } }
+    case "call": return { tool: "call", args: { system: item.system.toString(), base: item.base instanceof Address ? item.base.toString() : item.base, ...(item.argument === undefined ? {} : { argument: item.argument }) } }
   }
 }
 
@@ -57,7 +57,7 @@ const resultText = (memory: Memory, result: Extract<Event, { kind: "result" }>):
     if (!instruction.from.equals(result.value)) throw new Error("load result does not name its source")
     const block = memory.get(result.value)
     if (block === undefined) throw new Error(`load result does not stand: ${result.value}`)
-    return `${blockText(block)}\n${result.value}`
+    return blockText(block)
   }
   if (instruction.kind === "store") {
     const block = memory.get(result.value)
@@ -71,7 +71,7 @@ const resultText = (memory: Memory, result: Extract<Event, { kind: "result" }>):
   if (frame.kind !== "frame" || !frame.request.equals(result.request) || frame.slot !== result.slot) throw new Error("call result does not match its frame")
   const output = readEvent(memory, result.value)
   if (output.kind !== "output" || output.finishReason !== "stop" || output.items.some(isInstruction)) throw new Error("call result is not a terminal output")
-  return `${contentText(output.items as Content)}\n${result.value}`
+  return contentText(output.items as Content)
 }
 
 export const compile = (memory: Memory, history: Line, state: Registers): Context => {
@@ -106,7 +106,7 @@ export const compile = (memory: Memory, history: Line, state: Registers): Contex
         const loaded = memory.get(event.value)
         if (loaded !== undefined) for (const edge of loaded.edges) addresses.add(edge.toString())
       }
-      messages.push({ role: "tool", content: resultText(memory, event), call: `${event.request}:${event.slot}` })
+      messages.push({ role: "tool", call: `${event.request}:${event.slot}`, value: event.value.toString(), content: resultText(memory, event) })
     }
   }
   return Object.freeze({

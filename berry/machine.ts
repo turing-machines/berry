@@ -34,6 +34,10 @@ export type MachineOptions = Readonly<{
 
 export type RunResult = Readonly<{ head: Address; steps: number }>
 
+type ChildSettlement =
+  | Readonly<{ ok: true; frame: Address; head: Address }>
+  | Readonly<{ ok: false; frame: Address; error: unknown }>
+
 const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
 
 /** Owns the selected head and schedules Processor frames to completion. */
@@ -148,49 +152,56 @@ export class Machine {
 
   async #drive(initial: Address, budget: { steps: number; maxSteps: number }, selected: boolean, signal?: AbortSignal): Promise<Address> {
     let head = initial
-    while (!this.#processor.terminal(head)) {
-      signal?.throwIfAborted()
-      const frames = this.#processor.openFrames(head)
-      if (frames.length > 0) {
-        const children = await this.#parallel(frames, (frame, childSignal) => this.#drive(frame, budget, false, childSignal), signal)
-        for (const child of children) {
-          head = this.#processor.join(head, child)
-          if (selected) this.#commit(head, "join")
-        }
-        continue
-      }
-      if (budget.steps >= budget.maxSteps) throw new Error(`machine exceeded ${budget.maxSteps} processor steps`)
-      const registers = this.#processor.registers(head)
-      const system = this.#processor.system(head)
-      this.#observe?.({ kind: "machine.model", head: head.toString(), system: system.toString(), tag: registers.tag.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }) })
-      const model = this.#selectModel(system, registers)
-      budget.steps += 1
-      const generation = await model.generate(this.#processor.compile(head), signal)
-      head = this.#processor.step(head, generation)
-      if (selected) this.#commit(head, "step")
-    }
-    return head
-  }
-
-  async #parallel<T, R>(values: readonly T[], run: (value: T, signal: AbortSignal) => Promise<R>, parent?: AbortSignal): Promise<readonly R[]> {
     const controller = new AbortController()
-    const abort = (): void => controller.abort(parent?.reason)
-    if (parent?.aborted === true) abort()
-    else parent?.addEventListener("abort", abort, { once: true })
+    const abort = (): void => controller.abort(signal?.reason)
+    if (signal?.aborted === true) abort()
+    else signal?.addEventListener("abort", abort, { once: true })
+    const active = new Map<string, Promise<ChildSettlement>>()
     try {
-      const settled = await Promise.allSettled(values.map(async (value) => {
-        try {
-          return await run(value, controller.signal)
-        } catch (error) {
-          controller.abort(error)
-          throw error
+      for (;;) {
+        signal?.throwIfAborted()
+        for (const frame of this.#processor.openFrames(head)) {
+          const key = frame.toString()
+          if (active.has(key)) continue
+          const running = this.#drive(frame, budget, false, controller.signal).then(
+            (child): ChildSettlement => ({ ok: true, frame, head: child }),
+            (error: unknown): ChildSettlement => ({ ok: false, frame, error }),
+          )
+          active.set(key, running)
         }
-      }))
-      const failed = settled.find((result): result is PromiseRejectedResult => result.status === "rejected")
-      if (failed !== undefined) throw failed.reason
-      return settled.map((result) => (result as PromiseFulfilledResult<R>).value)
+
+        const open = this.#processor.openFrames(head)
+        if (this.#processor.terminal(head)) return head
+        if (open.length === 0) {
+          if (budget.steps >= budget.maxSteps) throw new Error(`machine exceeded ${budget.maxSteps} processor steps`)
+          const registers = this.#processor.registers(head)
+          const system = this.#processor.system(head)
+          this.#observe?.({ kind: "machine.model", head: head.toString(), system: system.toString(), tag: registers.tag.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }) })
+          const model = this.#selectModel(system, registers)
+          budget.steps += 1
+          const generation = await model.generate(this.#processor.compile(head), signal)
+          head = this.#processor.step(head, generation)
+          if (selected) this.#commit(head, "step")
+          continue
+        }
+
+        if (active.size === 0) throw new Error("process is waiting without an open frame")
+        const settled = await Promise.race(active.values())
+        active.delete(settled.frame.toString())
+        if (!settled.ok) {
+          controller.abort(settled.error)
+          await Promise.all(active.values())
+          throw settled.error
+        }
+        head = this.#processor.join(head, settled.head)
+        if (selected) this.#commit(head, "join")
+      }
     } finally {
-      parent?.removeEventListener("abort", abort)
+      signal?.removeEventListener("abort", abort)
+      if (active.size > 0) {
+        controller.abort(new DOMException("parent process ended", "AbortError"))
+        await Promise.all(active.values())
+      }
     }
   }
 

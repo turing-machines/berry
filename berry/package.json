@@ -11,6 +11,7 @@
     "indexer": "node indexer/main.ts",
     "eval:core": "node scripts/core-eval.ts",
     "eval:processor": "node scripts/core-eval.ts && node scripts/processor-eval.ts",
+    "eval:workflow": "node scripts/workflow-eval.ts",
     "dev": "bash scripts/dev.sh",
     "dev:fresh": "bash scripts/dev.sh --fresh",
     "test": "LOG=off node --test tests/*.test.ts",
@@ -24,8 +25,8 @@
     "predesktop": "npm run arch"
   },
   "dependencies": {
+    "openai": "^7.10.0",
     "ws": "^8.18.0",
     "yaml": "^2.9.0"
-  },
-  "devDependencies": {}
+  }
 }

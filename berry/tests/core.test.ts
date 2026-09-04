@@ -3,14 +3,18 @@ import test from "node:test"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
+import { seed } from "../composition/seed.ts"
+import { readSeedSource } from "../composition/source.ts"
 import { link } from "../link.ts"
 import { Machine } from "../machine.ts"
 import { Block } from "../memory/block.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import { closure } from "../memory/graph.ts"
 import { Processor } from "../processor/processor.ts"
+import type { Model } from "../processor/model.ts"
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
+const resultMessages = (context: Parameters<Model["generate"]>[0]) => context.messages.filter((message) => message.role === "tool")
 
 test("Memory is an append-only content-addressed DAG", () => {
   const memory = volatileMemory()
@@ -55,6 +59,24 @@ test("link resolves symbols before runtime and leaves only addresses", () => {
   assert.equal(closure(memory, root).length, 2)
 })
 
+test("the operating source frontend erases frontmatter and emits address catalogs", () => {
+  const compiled = seed(readSeedSource(new URL("../seed", import.meta.url).pathname))
+  const memory = volatileMemory()
+  const root = importBundle(memory, compiled.bundle)
+  const workflow = compiled.programs.get("workflow")
+  const command = compiled.programs.get("command")
+
+  assert.ok(workflow !== undefined && command !== undefined)
+  const system = new TextDecoder().decode(memory.get(root)?.data())
+  const entry = new TextDecoder().decode(memory.get(workflow)?.data())
+  assert.match(system, new RegExp(`Programs:\\ncommand=${command} — Execute one host command`))
+  assert.match(system, new RegExp(`workflow=${workflow} — Run the nested concurrent audit workflow`))
+  assert.match(entry, /Imports:\nmanifest\.md=[0-9a-f]{64}\nreducer\.md=[0-9a-f]{64}\n/)
+  assert.doesNotMatch(system, /description:|imports:/)
+  assert.doesNotMatch(entry, /^---|description:|imports:/)
+  assert.equal(closure(memory, root).length, 16)
+})
+
 test("Processor call derives a child frame and preserves tag", () => {
   const memory = volatileMemory()
   const childSystem = memory.append(bytes("CHILD"), [])
@@ -62,7 +84,7 @@ test("Processor call derives a child frame and preserves tag", () => {
   const processor = new Processor(memory)
   const boot = processor.boot(rootSystem)
   const input = processor.input(boot, [{ kind: "text", text: "run" }])
-  const caller = processor.step(input, ScriptedModel.call("call", { system: childSystem.toString(), base: "head", argument: { job: "x" } }))
+  const caller = processor.step(input, ScriptedModel.call("call", { system: childSystem.toString(), argument: { job: "x" } }))
   const frame = processor.openFrames(caller)[0]
 
   assert.ok(frame !== undefined)
@@ -74,10 +96,13 @@ test("Processor call derives a child frame and preserves tag", () => {
   const returned = processor.step(frame, ScriptedModel.say("done"))
   const joined = processor.join(caller, returned)
   assert.equal(processor.openFrames(joined).length, 0)
-  assert.match(processor.compile(joined).messages.at(-1)?.content ?? "", /done/)
+  const projected = processor.compile(joined).messages.at(-1)
+  assert.equal(projected?.role, "tool")
+  assert.equal(projected?.role === "tool" ? projected.value : undefined, returned.toString())
+  assert.equal(projected?.content, "done")
 })
 
-test("Machine executes fanout concurrently and joins in request order", async () => {
+test("Machine records each arrival and resumes the model after the call batch", async () => {
   const source = volatileMemory()
   const root = link(source, {
     root: "root",
@@ -96,7 +121,12 @@ test("Machine executes fanout concurrently and joins in request order", async ()
     ),
     ScriptedModel.say("ROOT_DONE"),
   ])
-  const childA = new ScriptedModel([ScriptedModel.say("A_DONE")])
+  const childA: Model = {
+    generate: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      return ScriptedModel.say("A_DONE")
+    },
+  }
   const childB = new ScriptedModel([ScriptedModel.say("B_DONE")])
   const machine = new Machine({
     memory: volatileMemory(),
@@ -111,6 +141,64 @@ test("Machine executes fanout concurrently and joins in request order", async ()
   assert.equal(machine.terminal, true)
   assert.equal(machine.registers.tag.toString(), boot.toString())
   assert.equal(machine.compile().messages.at(-1)?.content, "ROOT_DONE")
-  assert.match(machine.compile().messages.filter((message) => message.role === "tool")[0]?.content ?? "", /A_DONE/)
-  assert.match(machine.compile().messages.filter((message) => message.role === "tool")[1]?.content ?? "", /B_DONE/)
+  const results = resultMessages(machine.compile())
+  assert.match(results[0]?.content ?? "", /B_DONE/)
+  assert.match(results[1]?.content ?? "", /A_DONE/)
+  assert.equal(rootModel.contexts.length, 2)
+  assert.equal(resultMessages(rootModel.contexts[1]!).length, 2)
+})
+
+test("Machine schedules only frames in the current computation segment", async () => {
+  const source = volatileMemory()
+  const root = link(source, {
+    root: "root",
+    units: new Map([
+      ["root", ["middle=", { symbol: "middle" }]],
+      ["middle", ["a=", { symbol: "a" }, " b=", { symbol: "b" }]],
+      ["a", ["A"]],
+      ["b", ["B"]],
+    ]),
+  })
+  const middle = source.get(root)?.edges[0]
+  const leaves = middle === undefined ? [] : source.get(middle)?.edges ?? []
+  const [a, b] = leaves
+  assert.ok(middle !== undefined && a !== undefined && b !== undefined)
+  const selected = new Map<string, number>()
+  const model: Model = {
+    generate: async (context) => {
+      const results = resultMessages(context).length
+      if (context.system === "A") return ScriptedModel.say("A_DONE")
+      if (context.system === "B") {
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        return ScriptedModel.say("B_DONE")
+      }
+      if (context.system.includes("a=") && results === 0) {
+        return ScriptedModel.bundle(
+          { tool: "call", args: { system: a.toString(), base: "head" } },
+          { tool: "call", args: { system: b.toString(), base: "head" } },
+        )
+      }
+      if (context.system.includes("a=")) return ScriptedModel.say(results === 1 ? "MIDDLE_WAITING" : "MIDDLE_DONE")
+      if (results === 0) return ScriptedModel.call("call", { system: middle.toString(), base: "head" })
+      return ScriptedModel.say("ROOT_DONE")
+    },
+  }
+  const machine = new Machine({
+    memory: volatileMemory(),
+    heads: new VolatileHead(),
+    selectModel: (system) => {
+      const key = system.toString()
+      selected.set(key, (selected.get(key) ?? 0) + 1)
+      return model
+    },
+  })
+  machine.start(exportBundle(source, root))
+  const result = await machine.run(12)
+
+  assert.equal(machine.terminal, true)
+  assert.equal(result.steps, 6)
+  assert.equal(selected.get(root.toString()), 2)
+  assert.equal(selected.get(middle.toString()), 2)
+  assert.equal(selected.get(a.toString()), 1)
+  assert.equal(selected.get(b.toString()), 1)
 })

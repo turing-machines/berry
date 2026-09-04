@@ -138,11 +138,21 @@ construction under the standing-parent law.
 
 The linker returns only the Address of the linked root. Its name is absent
 from Memory. `exportBundle` is the separate composition that serializes its
-closure. The minimal seed frontend accepts the operating system text and one
-command-gate unit, links the gate Address into the system text, and returns the
-Bundle plus that Address for Machine scheduling. The source symbol and file
-location do not enter Memory. Richer source conventions remain outside this
-contract.
+closure. The operating-system frontend is one source language over this linker.
+Its root is `system.md`; each other first-level directory is a program whose
+sole entry convention is `SKILL.md`. A Markdown unit may have YAML frontmatter
+containing only a one-line `description` and relative `imports`. The entry
+description is required. Imports form the source dependency DAG and are
+compiled into an ordinary text catalog of file name, resolved Address, and
+optional description after that unit's body. The root similarly receives the
+sorted catalog of program name, entry Address, and description. Frontmatter
+itself is erased.
+
+The frontend returns the closed Bundle and the program-entry address map needed
+by composition-time model selection. Linker symbols and source locations are
+erased; names and descriptions deliberately emitted into a catalog are ordinary
+text bytes with no Memory or Processor semantics. No runtime layer knows files,
+directories, frontmatter, imports, programs, or `SKILL.md`.
 
 ## 7. Text
 
@@ -191,15 +201,18 @@ Registers = { head, base, tag, frame? }
 ```
 
 - `head` is the selected newest event.
-- `base` is the exclusive lower bound of the projected message line.
+- `base` is the exclusive lower bound of the projected event line.
 - `tag` identifies the computation space, analogous to a processor ASID. At
   initial boot it names that space's boot event; closed-call frames inherit it.
-- `frame`, when present, is its most recent closed-call frame.
+- `frame`, when present, is its most recent closed-call frame. The current
+  computation segment begins after `frame`, or after `tag` at the root.
+  Receipts and results in a shared ancestral prefix are history, never runnable
+  work of the current computation.
 - `system`, `base`, and `argument` of a frame are derived from the call at its
   request and slot; they are not repeated in the frame.
 
 Boot appends `boot(system=root)`. It has no predecessor and is the zero of its line.
-Its address becomes `head`, `base`, and `tag`, so the initial message window is
+Its address becomes `head`, `base`, and `tag`, so the initial event window is
 empty. The Model that produces the next Generation can be replaced without
 changing the imported Bundle.
 
@@ -211,16 +224,23 @@ into a context:
 ```text
 system   = rendered text at the derived system address
 argument = the boot or frame argument, when present
-messages = events after base through head
+messages = input | output | result after base through head, compiled to model roles
 tools    = load, store, call
 ```
 
-Every generation carries the normalized provider finish reason
-`stop`, `tool`, or `limit`, and the output event records it. Only `stop` closes
-the current computation. `tool` requires at least one instruction and continues
-through its results; `limit` records an incomplete call-free generation and
-leaves the computation live for another step. A call-free output is therefore
-not by itself a return.
+The execution line is an event stream; the Model boundary is a message stream.
+Compilation maps each event after `base` to exactly one message: input becomes
+its user content, output becomes an assistant message with optional calls, and
+result becomes a tool message. A call identifier is exactly `request:slot`; a
+result's `value` is its sole returned Address and is never duplicated in its
+content. These fields are the model message algebra, not provider identifiers.
+
+Every generation carries the normalized provider finish reason `stop`, `tool`,
+or `limit`, and the output event records it. `tool` requires at least one
+instruction. `limit` records an incomplete call-free generation. A computation
+is terminal exactly when its selected head is a `stop` output and its line has
+no open frame. Thus `stop` while children remain is a recorded wait state, not
+a return.
 
 Context compilation is not Memory and creates no Blocks. Recompiling the same head
 yields the same context.
@@ -240,14 +260,15 @@ The closed Processor instruction set is:
 ```text
 load(from)
 store(data, edges)
-call(system, base, argument?)
+call(system, base? = head, argument?)
 ```
 
 `load` observes exactly one visible Block. `store` appends lowercase
 hexadecimal bytes with an explicit finite set of visible edges. Both operands
 are mandatory, including the empty set. `call` accepts the direct Address of
-UTF-8 text. Its mandatory base operand is `head`, `base`, or a
-visible Address on the current primary line. No instruction accepts a path.
+UTF-8 text. An omitted base is `head`, selecting an empty child message window.
+An explicit base is `head`, `base`, or a visible Address on the current primary
+line. No instruction accepts a path.
 
 ## 11. Closed call
 
@@ -256,14 +277,19 @@ Every `call` follows one mechanism:
 1. The Model output records the request on the caller line.
 2. The Processor appends a frame containing only the request and slot. Its
    predecessor, system, base, and argument are derived from that call.
-3. A non-message receipt referring to the frame advances the caller line and
+3. A non-projected receipt referring to the frame advances the caller line and
    makes the child reachable from its head.
 4. The frame Address is the initial child head. Folding it selects the child
    system and base while inheriting the caller's `tag`.
 5. The scheduler may advance caller and child independently.
 6. A terminal child head becomes the result value matching the original
-   request and slot, appended to the caller's current head. Context compilation reads
-   the child's terminal output; the result does not copy it.
+   request and slot, appended exactly once to the caller's current head as that
+   child arrives. Slots identify calls but impose no join order. Context
+   compilation reads the child's terminal output; the result does not copy it.
+7. Every join advances the caller immediately even while sibling frames remain
+   open. The next Model step waits until every call from that assistant output
+   has a result, preserving the native assistant-tool message protocol. Only
+   `stop` with no open frame terminates the caller.
 
 Frame folding requires its request and slot to name a recorded call. Syntax
 alone cannot open a frame.
@@ -297,7 +323,7 @@ write(head)
 A fresh `Machine.start` requires a Bundle, imports it, and boots its derived
 root. A restored start takes neither Bundle nor argument and verifies the
 standing stored head. Machine commits the selected root head after every root
-input, step, and join. Child heads are execution-local until their ordered join
+input, step, and join. Child heads are execution-local until their join
 makes them reachable from the selected root.
 
 Machine chooses a Model for every step from the derived system Address and
@@ -305,12 +331,30 @@ registers. The choice is scheduling state, not an instruction, register,
 Block, or Bundle field. A closed call inherits `tag`, while the scheduler
 remains free to execute its frame with another Model. A host capability may
 therefore be a Model selected for one exact system Address: it enters through
-the same call, frame, terminal output, and ordered join laws as an LLM callee.
+the same call, frame, terminal output, and join laws as an LLM callee.
 
-Before generating again on a line, Machine drives every open frame concurrently
-to terminal `stop`, then joins results in recorded slot order. A run has an
-explicit positive step bound and optional caller cancellation. One Machine
-admits only one run at a time.
+Machine drives open frames concurrently. Each child is joined when it reaches
+terminal `stop`, so arrival order is recorded and observers see every new head.
+The caller's next Model step occurs after all calls in the assistant output are
+resolved: Chat Completions requires one tool result for every tool call before
+another assistant message. A provider `stop` cannot terminate a caller while
+an open frame remains. A run has an explicit positive step bound and optional
+caller cancellation. One Machine admits only one run at a time.
+
+Provider chat protocols do not define Processor history. The Processor compiles
+its event line to model messages; a provider adapter forwards those messages
+and offers the three current instructions as native provider tools. Assistant
+calls and tool results remain native calls and tool messages in provider
+history; the adapter only relocates their deterministic `request:slot`
+identifier into the provider's identifier spelling.
+
+The vendor OpenAI SDK owns the Chat Completions transport, timeout, cancellation,
+standard error decoding, and retries. The shared OpenAI-compatible codec only
+maps the common provider message and completion values. OpenAI and OpenRouter
+are separate Model adapters. Endpoint parameters, router host selection, schema
+completion, HTTP-200 embedded-error handling, and an empty-history carrier
+belong to the adapter whose provider requires them; no provider quirk enters
+Processor or the common message algebra.
 
 ## 14. World
 

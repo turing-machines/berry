@@ -63,8 +63,8 @@ const instruction = (item: Extract<GenerationItem, { kind: "call" }>, context: C
     return { kind: "store", data: args["data"], edges: edgeSet(edges) }
   }
   if (item.tool === "call") {
-    exactKeys(args, ["system", "base"], ["argument"])
-    const base = args["base"]
+    exactKeys(args, ["system"], ["base", "argument"])
+    const base = args["base"] ?? "head"
     if (base !== "head" && base !== "base" && addressOf(base) === undefined) throw new Error("call.base is neither head, base nor an address")
     return {
       kind: "call",
@@ -77,6 +77,14 @@ const instruction = (item: Extract<GenerationItem, { kind: "call" }>, context: C
 }
 
 const terminal = (event: Event): boolean => event.kind === "output" && event.finishReason === "stop"
+
+const segment = (memory: Memory, history: ReturnType<typeof line>) => {
+  const state = registers(memory, history)
+  const anchor = state.frame ?? state.tag
+  const start = history.findIndex(({ address }) => address.equals(anchor))
+  if (start < 0) throw new Error("computation anchor is not on its line")
+  return history.slice(start + 1)
+}
 
 /** The deterministic control unit over Memory. Model is its replaceable execution unit. */
 export class Processor {
@@ -122,14 +130,15 @@ export class Processor {
   }
 
   terminal(head: Address): boolean {
-    return terminal(readEvent(this.#memory, head))
+    return terminal(readEvent(this.#memory, head)) && this.openFrames(head).length === 0
   }
 
   /** Frames whose recorded call has no result on the selected line. */
   openFrames(head: Address): readonly Address[] {
     const history = line(this.#memory, head)
-    const settled = new Set(history.flatMap(({ event }) => event.kind === "result" ? [`${event.request}:${event.slot}`] : []))
-    return Object.freeze(history.flatMap(({ event }) => {
+    const current = segment(this.#memory, history)
+    const settled = new Set(current.flatMap(({ event }) => event.kind === "result" ? [`${event.request}:${event.slot}`] : []))
+    return Object.freeze(current.flatMap(({ event }) => {
       if (event.kind !== "receipt") return []
       const frame = readEvent(this.#memory, event.frame)
       if (frame.kind !== "frame") throw new Error("receipt does not name a frame")
@@ -200,15 +209,14 @@ export class Processor {
     const frame = readEvent(this.#memory, state.frame)
     if (frame.kind !== "frame") throw new Error("frame register does not name a frame")
     const callerLine = line(this.#memory, caller)
-    if (!callerLine.some(({ address }) => address.equals(frame.request))) throw new Error("caller does not contain the frame request")
-    if (!callerLine.some(({ event }) => event.kind === "receipt" && event.frame.equals(state.frame as Address))) throw new Error("caller does not contain the frame receipt")
-    if (callerLine.some(({ event }) => event.kind === "result" && event.request.equals(frame.request) && event.slot === frame.slot)) throw new Error("call already has a result")
+    const current = segment(this.#memory, callerLine)
+    if (!current.some(({ address }) => address.equals(frame.request))) throw new Error("caller segment does not contain the frame request")
+    if (!current.some(({ event }) => event.kind === "receipt" && event.frame.equals(state.frame as Address))) throw new Error("caller segment does not contain the frame receipt")
+    if (current.some(({ event }) => event.kind === "result" && event.request.equals(frame.request) && event.slot === frame.slot)) throw new Error("call already has a result")
     const request = readEvent(this.#memory, frame.request)
     if (request.kind !== "output") throw new Error("frame request is not an output")
-    const joined = new Set(callerLine.flatMap(({ event }) => event.kind === "result" && event.request.equals(frame.request) ? [event.slot] : []))
-    const pending = request.items.filter(isInstruction).map((item, slot) => ({ item, slot })).find(({ item, slot }) => item.kind === "call" && !joined.has(slot))
-    if (pending === undefined) throw new Error("call request has no pending result")
-    if (pending.slot !== frame.slot) throw new Error(`call result is out of order: expected slot ${pending.slot}, received ${frame.slot}`)
+    const called = request.items.filter(isInstruction)[frame.slot]
+    if (called?.kind !== "call") throw new Error("frame slot is not a call")
     const result = appendEvent(this.#memory, { kind: "result", predecessor: caller, request: frame.request, slot: frame.slot, value: child })
     this.#observe?.({ kind: "processor.join", caller: caller.toString(), child: child.toString(), frame: state.frame.toString(), result: result.toString() })
     return result

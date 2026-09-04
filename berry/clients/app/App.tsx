@@ -10,12 +10,12 @@ const Message = ({ message }: Readonly<{ message: WireMessage }>) => (
   <View style={[styles.message, message.role === "user" ? styles.user : styles.machine]}>
     <Text style={styles.role}>{message.role}</Text>
     {message.content === "" ? null : <Text selectable style={styles.content}>{message.content}</Text>}
-    {(message.calls ?? []).map((call) => (
+    {message.role !== "assistant" ? null : (message.calls ?? []).map((call) => (
       <View key={call.id} style={styles.call}>
-        <Text selectable style={styles.code}>{`${call.tool} ${JSON.stringify(call.arguments)}`}</Text>
+        <Text selectable style={styles.code}>{`${call.tool} ${JSON.stringify(call.args)}`}</Text>
       </View>
     ))}
-    {message.call === undefined ? null : <Text selectable style={styles.muted}>{`call ${message.call}`}</Text>}
+    {message.role !== "tool" ? null : <Text selectable style={styles.muted}>{`${message.call} → ${message.value}`}</Text>}
   </View>
 )
 
@@ -71,7 +71,7 @@ export default function App() {
                 )}
                 <Text selectable style={styles.code}>{`tools ${machine.context.tools.map((tool) => tool.name).join(" ")}\naddresses\n${machine.context.addresses.join("\n")}`}</Text>
               </View>
-              {machine.context.messages.map((message, index) => <Message key={`${message.role}:${index}`} message={message} />)}
+              {machine.context.messages.map((message, index) => <Message key={index} message={message} />)}
             </>
           )}
           {machine.error === undefined ? null : <Text selectable style={styles.error}>{machine.error}</Text>}

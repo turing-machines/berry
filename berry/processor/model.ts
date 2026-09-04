@@ -3,7 +3,7 @@ import type { Json } from "./json.ts"
 export type ToolDefinition = Readonly<{
   name: string
   description: string
-  parameters: Json
+  parameters: Readonly<Record<string, Json>>
 }>
 
 export type GenerationItem =
@@ -17,12 +17,14 @@ export type Generation = Readonly<{
   finishReason: FinishReason
 }>
 
-export type ContextMessage = Readonly<{
-  role: "user" | "assistant" | "tool"
-  content: string
-  calls?: readonly Readonly<{ id: string; tool: string; arguments: Json }>[]
-  call?: string
-}>
+export type ContextMessage =
+  | Readonly<{ role: "user"; content: string }>
+  | Readonly<{
+      role: "assistant"
+      content: string
+      calls?: readonly Readonly<{ id: string; tool: string; args: Json }>[]
+    }>
+  | Readonly<{ role: "tool"; call: string; value: string; content: string }>
 
 export type Context = Readonly<{
   system: string

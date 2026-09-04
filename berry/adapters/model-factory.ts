@@ -1,14 +1,14 @@
 import type { Logger } from "../infra/log.ts"
 import type { ModelCatalog, ReasoningEffort } from "../model/catalog.ts"
 import type { Model } from "../processor/model.ts"
-import { ChatModel } from "./chat-model.ts"
+import { OpenAIModel } from "./openai-model.ts"
+import { OpenRouterModel } from "./openrouter-model.ts"
 
 export type ModelFactoryOptions = Readonly<{
   catalog: ModelCatalog
   environment: Readonly<Record<string, string | undefined>>
   maxAttempts: number
   timeoutMs: number
-  retryDelayMs: number
   fetch: typeof globalThis.fetch
   log?: Logger
 }>
@@ -26,8 +26,7 @@ export class ModelFactory {
     const key = this.#options.environment[entry.provider.authEnv]
     if (key === undefined || key === "") throw new Error(`model ${name}: set ${entry.provider.authEnv}`)
     const reasoningEffort = overrides?.reasoningEffort ?? entry.reasoningEffort
-    return new ChatModel({
-      protocol: entry.provider.protocol,
+    const options = {
       key,
       model: entry.wire,
       ...(entry.provider.baseUrl === undefined ? {} : { endpoint: entry.provider.baseUrl }),
@@ -37,9 +36,9 @@ export class ModelFactory {
       ...(entry.upstream === undefined ? {} : { upstream: entry.upstream }),
       maxAttempts: this.#options.maxAttempts,
       timeoutMs: this.#options.timeoutMs,
-      retryDelayMs: this.#options.retryDelayMs,
       fetch: this.#options.fetch,
       ...(this.#options.log === undefined ? {} : { log: this.#options.log }),
-    })
+    }
+    return entry.provider.protocol === "openrouter" ? new OpenRouterModel(options) : new OpenAIModel(options)
   }
 }
