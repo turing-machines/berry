@@ -23,8 +23,8 @@ test("Processor records binary data as a leaf and projects its use-site media ty
   const memory = volatileMemory()
   const target = descriptor(memory, "root", "SYSTEM")
   const processor = new Processor(memory)
-  const boot = processor.boot(target)
-  const input = processor.input(boot, [
+  const origin = processor.origin(target)
+  const input = processor.input(origin, [
     { kind: "text", text: "inspect" },
     { kind: "data", data: bytes(0, 1, 2, 255), mediaType: "image/png" },
   ])
@@ -47,8 +47,8 @@ test("Processor stores binary model output in the same algebra", () => {
   const memory = volatileMemory()
   const target = descriptor(memory, "root", "SYSTEM")
   const processor = new Processor(memory)
-  const boot = processor.boot(target)
-  const output = processor.step(processor.state(boot), {
+  const origin = processor.origin(target)
+  const output = processor.step(processor.state(origin), {
     items: [{ kind: "data", data: bytes(9, 8, 7), mediaType: "audio/mpeg" }],
     finishReason: "stop",
   })
@@ -71,8 +71,8 @@ test("closed call preserves binary output as tool-result content", () => {
   const childSystem = descriptor(memory, "child", "CHILD")
   const rootSystem = descriptor(memory, "root", "ROOT", [childSystem])
   const processor = new Processor(memory)
-  const boot = processor.boot(rootSystem)
-  const caller = processor.step(processor.state(boot), {
+  const origin = processor.origin(rootSystem)
+  const caller = processor.step(processor.state(origin), {
     items: [{ kind: "call", tool: "child", arguments: {} }],
     finishReason: "tool",
   })

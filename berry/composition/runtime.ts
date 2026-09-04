@@ -88,9 +88,9 @@ export class Composition {
     })
     if (source === undefined) machine.start()
     else machine.start(source.bundle, argument)
-    const boot = readEvent(memory, machine.registers.tag)
-    if (boot.kind !== "boot") throw new Error("machine tag does not name boot")
-    const shell = readContextDescriptor(memory, boot.target)
+    const origin = readEvent(memory, machine.registers.tag)
+    if (origin.kind !== "origin") throw new Error("machine tag does not name origin")
+    const shell = readContextDescriptor(memory, origin.target)
     commandTarget = shell.tools.find((target) => readContextDescriptor(memory, target).name === "command")
     if (commandTarget === undefined) throw new Error("operating system omits command context descriptor")
     this.world = new World(machine, {

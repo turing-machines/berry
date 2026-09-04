@@ -13,7 +13,7 @@ export type Registers = Readonly<{
 export type Line = readonly Readonly<{ address: Address; event: Event }>[]
 
 const predecessorOf = (memory: Memory, event: Event): Address | undefined => {
-  if (event.kind === "boot") return undefined
+  if (event.kind === "origin") return undefined
   if (event.kind !== "frame") return event.predecessor
   const request = readEvent(memory, event.request)
   if (request.kind !== "output") throw new Error("frame request is not an output")
@@ -35,11 +35,11 @@ export const line = (memory: Memory, head: Address): Line => {
 export const registers = (memory: Memory, history: Line): Registers => {
   let state: Registers | undefined
   for (const [at, { address, event }] of history.entries()) {
-    if (event.kind === "boot") {
+    if (event.kind === "origin") {
       state = { head: address, base: address, tag: address }
       continue
     }
-    if (state === undefined) throw new Error("execution line has no boot")
+    if (state === undefined) throw new Error("execution line has no origin")
     if (event.kind === "frame") {
       const call = instructionAt(memory, event.request, event.slot)
       if (call.kind !== "call") throw new Error("frame slot is not a call")
@@ -63,6 +63,6 @@ export const invocation = (memory: Memory, state: Registers): Readonly<{ target:
     return { target: call.target, ...(call.argument === undefined ? {} : { argument: call.argument }) }
   }
   const event = readEvent(memory, state.tag)
-  if (event.kind !== "boot") throw new Error("tag register does not name a boot event")
+  if (event.kind !== "origin") throw new Error("tag register does not name an origin event")
   return { target: event.target, ...(event.argument === undefined ? {} : { argument: event.argument }) }
 }

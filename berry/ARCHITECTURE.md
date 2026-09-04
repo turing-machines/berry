@@ -164,7 +164,7 @@ Text is arbitrary textual data. It is not intrinsically code or executable.
 `system` is only the role of an Address in Processor state. Any Block whose
 data is valid UTF-8 can occupy that role. A Model consumes compiled Context and
 produces a Generation outside the deterministic step; model identity is not
-embedded in the text or boot record.
+embedded in the text or origin record.
 
 Binary data requires no second memory species. Its bytes are the `Data` of an
 ordinary Block, normally a leaf. A media type is not a property of those bytes:
@@ -208,7 +208,7 @@ line supplies the decoder, so events carry no magic or version prefix.
 The event algebra is:
 
 ```text
-boot(target, argument?)
+origin(target, argument?)
 frame(request, slot)
 receipt(predecessor, frame)
 input(predecessor, content)
@@ -243,7 +243,7 @@ Registers = { head, base, tag, frame? }
 - `head` is the selected newest event.
 - `base` is the exclusive lower bound of the projected event line.
 - `tag` identifies the computation space, analogous to a processor ASID. At
-  initial boot it names that space's boot event; closed-call frames inherit it.
+  initial origin it names that space's origin event; closed-call frames inherit it.
 - `frame`, when present, is its most recent closed-call frame. The current
   computation segment begins after `frame`, or after `tag` at the root.
   Receipts and results in a shared ancestral prefix are history, never runnable
@@ -251,7 +251,7 @@ Registers = { head, base, tag, frame? }
 - `target`, `base`, and `argument` of a frame are derived from the call at its
   request and slot; they are not repeated in the frame.
 
-Boot appends `boot(target=root)`. The target must decode as a ContextDescriptor. It has no predecessor and is the zero of its line.
+Machine start appends `origin(target=root)`. The target must decode as a ContextDescriptor. Origin has no predecessor and is the zero of its line.
 Its address becomes `head`, `base`, and `tag`, so the initial event window is
 empty. The Model that produces the next Generation can be replaced without
 changing the imported Bundle.
@@ -263,7 +263,7 @@ into a context:
 
 ```text
 system   = rendered text at the current ContextDescriptor's system edge
-argument = the boot or frame argument, when present
+argument = the origin or frame argument, when present
 messages = input | output | result after base through head, compiled to model roles
 tools    = load, store, call + direct tool definitions
 ```
@@ -386,7 +386,7 @@ read() -> Address | absent
 write(head)
 ```
 
-A fresh `Machine.start` requires a Bundle, imports it, and boots its derived
+A fresh `Machine.start` requires a Bundle, imports it, and creates an origin from its derived
 root. A restored start takes neither Bundle nor argument and verifies the
 standing stored head. Machine commits the selected root head after every root
 input, step, and join. Child heads are execution-local until their join

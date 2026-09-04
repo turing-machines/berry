@@ -26,7 +26,7 @@ export const isOutputContent = (item: OutputItem): item is Text | Data => item.k
 export const instructionId = (request: Address, slot: number): string => `${request}:${slot}`
 
 export type Event =
-  | Readonly<{ kind: "boot"; target: Address; argument?: Json }>
+  | Readonly<{ kind: "origin"; target: Address; argument?: Json }>
   | Readonly<{ kind: "frame"; request: Address; slot: number }>
   | Readonly<{ kind: "receipt"; predecessor: Address; frame: Address }>
   | Readonly<{ kind: "input"; predecessor: Address; content: Content }>
@@ -46,7 +46,7 @@ export const contentEdges = (content: Content): readonly Address[] => content.fl
 const eventEdges = (event: Event): readonly Address[] => {
   let values: readonly Address[]
   switch (event.kind) {
-    case "boot": values = [event.target]; break
+    case "origin": values = [event.target]; break
     case "frame": values = [event.request]; break
     case "receipt": values = [event.predecessor, event.frame]; break
     case "input": values = [event.predecessor, ...contentEdges(event.content)]; break
@@ -91,7 +91,7 @@ const validateOutput = (finishReason: FinishReason, items: readonly OutputItem[]
 const eventJson = (event: Event, edges: readonly Address[]): Json => {
   const edge = indexer(edges)
   switch (event.kind) {
-    case "boot": return { event: "boot", target: edge(event.target), ...(event.argument === undefined ? {} : { argument: event.argument }) }
+    case "origin": return { event: "origin", target: edge(event.target), ...(event.argument === undefined ? {} : { argument: event.argument }) }
     case "frame": return { event: "frame", request: edge(event.request), slot: event.slot }
     case "receipt": return { event: "receipt", predecessor: edge(event.predecessor), frame: edge(event.frame) }
     case "input": return { event: "input", predecessor: edge(event.predecessor), content: event.content.map((part) => contentJson(part, edge)) }
@@ -144,7 +144,7 @@ const parseInstruction = (value: Readonly<Record<string, Json>>, edges: readonly
 const parseEvent = (value: Json, edges: readonly Address[]): Event => {
   const event = jsonObject(value, "event")
   const kind = event["event"]
-  if (kind === "boot") return { kind, target: edgeAt(edges, event["target"], "boot target"), ...(event["argument"] === undefined ? {} : { argument: event["argument"] }) }
+  if (kind === "origin") return { kind, target: edgeAt(edges, event["target"], "origin target"), ...(event["argument"] === undefined ? {} : { argument: event["argument"] }) }
   if (kind === "frame") return { kind, request: edgeAt(edges, event["request"], "frame request"), slot: natural(event["slot"], "frame slot") }
   if (kind === "receipt") return { kind, predecessor: edgeAt(edges, event["predecessor"], "receipt predecessor"), frame: edgeAt(edges, event["frame"], "receipt frame") }
   if (kind === "input") return { kind, predecessor: edgeAt(edges, event["predecessor"], "input predecessor"), content: parseContent(event["content"], edges) }

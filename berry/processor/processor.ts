@@ -11,7 +11,7 @@ import { mediaType } from "./media.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
 
 export type ProcessorTrace =
-  | Readonly<{ kind: "processor.boot"; head: string; target: string; argument: boolean }>
+  | Readonly<{ kind: "processor.origin"; head: string; target: string; argument: boolean }>
   | Readonly<{ kind: "processor.input"; before: string; after: string }>
   | Readonly<{ kind: "processor.step.begin"; head: string; base: string; tag: string; frame?: string }>
   | Readonly<{ kind: "processor.context"; head: string; messages: number; visibleAddresses: number }>
@@ -123,10 +123,10 @@ export class Processor {
     this.#observe = observe
   }
 
-  boot(target: Address, argument?: Json): Address {
+  origin(target: Address, argument?: Json): Address {
     readContextDescriptor(this.#memory, target)
-    const head = appendEvent(this.#memory, { kind: "boot", target, ...(argument === undefined ? {} : { argument }) })
-    this.#observe?.({ kind: "processor.boot", head: head.toString(), target: target.toString(), argument: argument !== undefined })
+    const head = appendEvent(this.#memory, { kind: "origin", target, ...(argument === undefined ? {} : { argument }) })
+    this.#observe?.({ kind: "processor.origin", head: head.toString(), target: target.toString(), argument: argument !== undefined })
     return head
   }
 

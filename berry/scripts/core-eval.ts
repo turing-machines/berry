@@ -45,7 +45,7 @@ const cases: readonly Case[] = [
       const root = importBundle(memory, compiled.bundle)
       assert.equal(readContextDescriptor(memory, root).name, "shell")
       assert.equal(closure(memory, root).length, 20)
-      assert.deepEqual(new Processor(memory).compile(new Processor(memory).boot(root)).tools.map((tool) => tool.name), ["command", "workflow", "load", "store", "call"])
+      assert.deepEqual(new Processor(memory).compile(new Processor(memory).origin(root)).tools.map((tool) => tool.name), ["command", "workflow", "load", "store", "call"])
     },
   },
   {
@@ -55,8 +55,8 @@ const cases: readonly Case[] = [
       const child = descriptor(memory, "child", "CHILD")
       const root = descriptor(memory, "root", "ROOT", [child])
       const processor = new Processor(memory)
-      const boot = processor.boot(root)
-      const caller = processor.step(processor.state(boot), ScriptedModel.call("child", { token: 7 }))
+      const origin = processor.origin(root)
+      const caller = processor.step(processor.state(origin), ScriptedModel.call("child", { token: 7 }))
       const request = line(memory, caller).find(({ event }) => event.kind === "output")?.address
       assert.ok(request !== undefined)
       const call = instructionAt(memory, request, 0)
@@ -73,11 +73,11 @@ const cases: readonly Case[] = [
       const child = descriptor(memory, "child", "CHILD")
       const root = descriptor(memory, "root", `target=${child}`, [], [child])
       const processor = new Processor(memory)
-      const boot = processor.boot(root)
-      const context = processor.compile(boot)
+      const origin = processor.origin(root)
+      const context = processor.compile(origin)
       assert.ok(context.addresses.includes(child.toString()))
       assert.equal(context.tools.some((tool) => tool.name === "child"), false)
-      const caller = processor.step(processor.state(boot), ScriptedModel.call("call", { target: child.toString() }))
+      const caller = processor.step(processor.state(origin), ScriptedModel.call("call", { target: child.toString() }))
       assert.equal(processor.openFrames(caller).length, 1)
     },
   },

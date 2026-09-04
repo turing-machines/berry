@@ -16,7 +16,7 @@ export type ModelSelection = (target: Address, registers: Registers) => Model
 
 export type MachineTrace =
   | Readonly<{ kind: "machine.start"; head: string; restored: boolean }>
-  | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "boot" | "input" | "step" | "join" }>
+  | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "origin" | "input" | "step" | "join" }>
   | Readonly<{ kind: "machine.model"; head: string; target: string; tag: string; frame?: string }>
   | Readonly<{ kind: "machine.run.begin"; head: string; maxSteps: number }>
   | Readonly<{ kind: "machine.run.end"; head: string; steps: number }>
@@ -70,8 +70,8 @@ export class Machine {
     } else {
       if (bundle === undefined) throw new Error("fresh start requires a Bundle")
       const target = importBundle(this.#memory, bundle)
-      const head = this.#processor.boot(target, argument)
-      this.#commit(head, "boot")
+      const head = this.#processor.origin(target, argument)
+      this.#commit(head, "origin")
     }
     this.#observe?.({ kind: "machine.start", head: this.head.toString(), restored })
     return this.registers
@@ -192,7 +192,7 @@ export class Machine {
     }
   }
 
-  #commit(head: Address, transition: "boot" | "input" | "step" | "join"): void {
+  #commit(head: Address, transition: "origin" | "input" | "step" | "join"): void {
     const before = this.#head
     this.#heads.write(head)
     this.#head = head

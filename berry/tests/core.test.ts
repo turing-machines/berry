@@ -90,7 +90,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   assert.equal(shell.name, "shell")
   assert.deepEqual(shell.tools.map(String).sort(), [command.toString(), workflow.toString()].sort())
   assert.equal(closure(memory, root).length, 20)
-  const context = new Processor(memory).compile(new Processor(memory).boot(root))
+  const context = new Processor(memory).compile(new Processor(memory).origin(root))
   assert.deepEqual(context.tools.map((tool) => tool.name), ["command", "workflow", "load", "store", "call"])
   assert.doesNotMatch(context.system, /frontmatter|SKILL\.md|Programs:/)
 })
@@ -116,19 +116,19 @@ test("Processor lowers a ContextDescriptor tool to canonical call and preserves 
   const child = descriptor(memory, "child", "CHILD")
   const root = descriptor(memory, "root", "ROOT", [child])
   const processor = new Processor(memory)
-  const boot = processor.boot(root)
-  const initial = processor.compile(boot)
+  const origin = processor.origin(root)
+  const initial = processor.compile(origin)
   assert.ok(initial.tools.some((tool) => tool.name === "child"))
   assert.equal(Object.isFrozen(initial.addresses), true)
   assert.equal(initial.addresses.includes(child.toString()), false)
-  const input = processor.input(boot, [{ kind: "text", text: "run" }])
+  const input = processor.input(origin, [{ kind: "text", text: "run" }])
   const caller = processor.step(processor.state(input), ScriptedModel.call("child", { job: "x" }))
   const frame = processor.openFrames(caller)[0]
 
   assert.ok(frame !== undefined)
   assert.equal(processor.compile(caller).addresses.includes(child.toString()), false)
   const childRegisters = processor.registers(frame)
-  assert.equal(childRegisters.tag.toString(), boot.toString())
+  assert.equal(childRegisters.tag.toString(), origin.toString())
   assert.equal(childRegisters.base.toString(), frame.toString())
   assert.deepEqual(processor.compile(frame).argument, { job: "x" })
   assert.deepEqual(processor.compile(frame).tools.map((tool) => tool.name), ["load", "store", "call"])
@@ -152,8 +152,8 @@ test("Processor rejects raw text targets and ambiguous ContextDescriptor tool na
   const root = descriptor(memory, "root", "ROOT", [left, right])
   const processor = new Processor(memory)
 
-  assert.throws(() => processor.boot(text), /JSON|context descriptor/)
-  assert.throws(() => processor.compile(processor.boot(root)), /duplicate tool name/)
+  assert.throws(() => processor.origin(text), /JSON|context descriptor/)
+  assert.throws(() => processor.compile(processor.origin(root)), /duplicate tool name/)
 })
 
 test("Processor refuses to join a nonterminal child", () => {
@@ -162,8 +162,8 @@ test("Processor refuses to join a nonterminal child", () => {
   const child = descriptor(memory, "child", "CHILD", [grandchild])
   const root = descriptor(memory, "root", "ROOT", [child])
   const processor = new Processor(memory)
-  const boot = processor.boot(root)
-  const caller = processor.step(processor.state(boot), ScriptedModel.call("child", {}))
+  const origin = processor.origin(root)
+  const caller = processor.step(processor.state(origin), ScriptedModel.call("child", {}))
   const childFrame = processor.openFrames(caller)[0]
   assert.ok(childFrame !== undefined)
   const childWaiting = processor.step(processor.state(childFrame), ScriptedModel.call("grandchild", {}))
@@ -194,13 +194,13 @@ test("Machine records each arrival and resumes after a native ContextDescriptor 
     heads: new VolatileHead(),
     selectModel: (target) => target.equals(a) ? childA : target.equals(b) ? childB : rootModel,
   })
-  const boot = machine.start(exportBundle(source, root)).tag
+  const origin = machine.start(exportBundle(source, root)).tag
   machine.input([{ kind: "text", text: "run" }])
   const result = await machine.run(8)
 
   assert.equal(result.steps, 4)
   assert.equal(machine.terminal, true)
-  assert.equal(machine.registers.tag.toString(), boot.toString())
+  assert.equal(machine.registers.tag.toString(), origin.toString())
   assert.equal(messageText(machine.compile().messages.at(-1)), "ROOT_DONE")
   const results = resultMessages(machine.compile())
   assert.match(messageText(results[0]), /B_DONE/)
