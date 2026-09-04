@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { isCanonicalAddress } from "./feed.ts"
 
@@ -9,7 +9,7 @@ export type SemanticChunk = Readonly<{
   vector: Float32Array
 }>
 
-export type SemanticHit = Readonly<{
+type SemanticHit = Readonly<{
   address: string
   preview: string
   score: number
@@ -17,7 +17,7 @@ export type SemanticHit = Readonly<{
 
 type Meta = Readonly<{ scope: string; dimension: number; indexedHead?: string }>
 
-/** Disposable coverage proof and vectors for one machine × projector (§16). */
+/** Disposable coverage proof and vectors for one machine × projector. */
 export class SemanticSidecar {
   readonly #directory: string
   readonly #covered = new Set<string>()
@@ -47,8 +47,8 @@ export class SemanticSidecar {
       for (const line of readFileSync(join(directory, "vectors.jsonl"), "utf8").split("\n")) {
         if (line === "") continue
         const row = JSON.parse(line) as Omit<SemanticChunk, "vector"> & { vector: string }
-        const ordinal = isCanonicalAddress(row.address) ? sidecar.#ordinals.get(row.address) ?? 0 : -1
         if (!isCanonicalAddress(row.address) || typeof row.preview !== "string" || typeof row.vector !== "string") throw new Error("invalid semantic row")
+        const ordinal = sidecar.#ordinals.get(row.address) ?? 0
         sidecar.#ordinals.set(row.address, ordinal + 1)
         const bytes = Buffer.from(row.vector, "base64")
         if (bytes.byteLength === 0 || bytes.byteLength % 4 !== 0) throw new Error("invalid vector bytes")
@@ -160,6 +160,5 @@ export class SemanticSidecar {
     const staging = join(this.#directory, "meta.next")
     writeFileSync(staging, JSON.stringify(this.#meta), { flush: true })
     renameSync(staging, path)
-    if (!existsSync(path)) throw new Error("semantic sidecar did not preserve its checkpoint")
   }
 }

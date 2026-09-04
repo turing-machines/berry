@@ -6,9 +6,7 @@ import type { Memory } from "./memory.ts"
 const U32 = 4
 const MAX_U32 = 0xffffffff
 
-type Decoded = Readonly<{ root: Address; blocks: readonly Block[] }>
-
-const parse = (bytes: Uint8Array): Decoded => {
+const parse = (bytes: Uint8Array) => {
   if (bytes.length === 0) throw new Error("bundle is empty")
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   let cursor = 0

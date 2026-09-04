@@ -1,4 +1,4 @@
-// The preload is the WHOLE bridge (the legacy's security canon): the
+// The preload is the WHOLE bridge: the
 // product page runs sandboxed with context isolation, and the only
 // thing the shell hands it is this typed, read-only API surface.
 // Every method is a narrow ipc ask; nothing else from Electron ever

@@ -1,6 +1,6 @@
 import { HEARTBEAT_TIMEOUT_MS, type Notification, type TracePage, type WireBlock } from "../server/wire.ts"
 
-export type FeedSnapshot = Readonly<{ head: string }>
+type FeedSnapshot = Readonly<{ head: string }>
 
 export const isCanonicalAddress = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{64}$/.test(value)
 
@@ -20,14 +20,14 @@ export class GraphFeed {
   }
 
   async snapshot(signal?: AbortSignal): Promise<FeedSnapshot> {
-    const page = record(await this.#json<unknown>("/trace", signal)) as TracePage | undefined
+    const page = record(await this.#json("/trace", signal)) as TracePage | undefined
     if (page === undefined || !isCanonicalAddress(page.head) || typeof page.busy !== "boolean" || typeof page.terminal !== "boolean") throw new Error("machine trace is invalid")
     return { head: page.head }
   }
 
   async read(address: string, signal?: AbortSignal): Promise<WireBlock> {
     if (!isCanonicalAddress(address)) throw new Error(`indexer received a non-canonical address: ${address}`)
-    const value = await this.#json<unknown>(`/memory?address=${encodeURIComponent(address)}`, signal)
+    const value = await this.#json(`/memory?address=${encodeURIComponent(address)}`, signal)
     const block = record(value)
     if (block?.["address"] !== address || typeof block["data"] !== "string" || !/^(?:[0-9a-f]{2})*$/.test(block["data"]) || !Array.isArray(block["edges"]) || !block["edges"].every(isCanonicalAddress)) {
       throw new Error(`machine door returned an invalid block for ${address}`)
@@ -83,9 +83,9 @@ export class GraphFeed {
     }
   }
 
-  async #json<T>(path: string, signal?: AbortSignal): Promise<T> {
+  async #json(path: string, signal?: AbortSignal): Promise<unknown> {
     const response = await this.#fetch(`${this.#door}${path}`, signal === undefined ? {} : { signal })
     if (!response.ok) throw new Error(`machine door ${path} failed with HTTP ${response.status}`)
-    return response.json() as Promise<T>
+    return response.json() as Promise<unknown>
   }
 }

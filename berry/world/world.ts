@@ -29,7 +29,6 @@ export class World {
   readonly #activity = new Set<(busy: boolean) => void>()
   #tail: Promise<void> = Promise.resolve()
   #active: AbortController | undefined
-  #busy = false
 
   constructor(machine: Machine, options: WorldOptions) {
     if (!Number.isSafeInteger(options.maxSteps) || options.maxSteps <= 0) throw new Error("maxSteps must be a positive integer")
@@ -44,7 +43,7 @@ export class World {
   }
 
   get busy(): boolean {
-    return this.#busy
+    return this.#active !== undefined
   }
 
   get terminal(): boolean {
@@ -114,7 +113,7 @@ export class World {
   async #run(): Promise<RunResult> {
     const controller = new AbortController()
     this.#active = controller
-    this.#setBusy(true)
+    this.#notifyActivity(true)
     this.#observe?.({ kind: "world.run.begin", head: this.head.toString() })
     try {
       const result = await this.#machine.run(this.#maxSteps, controller.signal)
@@ -128,13 +127,11 @@ export class World {
       throw error
     } finally {
       if (this.#active === controller) this.#active = undefined
-      this.#setBusy(false)
+      this.#notifyActivity(false)
     }
   }
 
-  #setBusy(busy: boolean): void {
-    if (this.#busy === busy) return
-    this.#busy = busy
+  #notifyActivity(busy: boolean): void {
     for (const listener of this.#activity) {
       try { listener(busy) } catch { /* observation cannot change lifecycle */ }
     }

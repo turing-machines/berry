@@ -13,7 +13,7 @@ const CHUNK_SIZE = 1_500
 const PAYLOAD_LIMIT = 256 * 1024
 const PROJECTOR = `semantic-v2|min-${MIN_TEXT}|chunk-${CHUNK_SIZE}|payload-${PAYLOAD_LIMIT}`
 
-export const chunksOf = (text: string): readonly string[] => {
+const chunksOf = (text: string): readonly string[] => {
   const chunks: string[] = []
   let offset = 0
   while (offset < text.length) {
@@ -37,7 +37,7 @@ const blockText = (block: WireBlock): string | undefined => {
     return undefined
   }
   const normalized = text.trim()
-  return normalized !== undefined && normalized.length >= MIN_TEXT ? normalized : undefined
+  return normalized.length >= MIN_TEXT ? normalized : undefined
 }
 
 type Log = Readonly<{
@@ -58,9 +58,9 @@ export type SemanticIndexOptions = Readonly<{
 
 type WalkFrame = { address: string; block?: WireBlock; expanded: boolean }
 
-/** Semantic recall is one disposable projection over graph closure (§16).
+/** Semantic recall is one disposable projection over graph closure.
  * The class is the one owner of the projector's live state — coverage
- * cursor, retry patience, the level-triggered pump; §14's ownership law. */
+ * cursor, retry patience, and the level-triggered pump. */
 export class SemanticIndex {
   readonly #options: SemanticIndexOptions
   readonly #feed: GraphFeed

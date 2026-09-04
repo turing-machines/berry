@@ -17,7 +17,7 @@ export type Instruction =
 
 export type OutputItem = Text | Instruction
 
-export const isInstruction = (item: OutputItem): item is Instruction => item.kind === "load" || item.kind === "store" || item.kind === "call"
+export const isInstruction = (item: OutputItem): item is Instruction => item.kind !== "text"
 
 export const instructionId = (request: Address, slot: number): string => `${request}:${slot}`
 
@@ -37,13 +37,15 @@ export const instructionEdges = (instruction: Instruction): readonly Address[] =
   }
 }
 
+export const contentEdges = (content: Content): readonly Address[] => content.flatMap((part) => part.kind === "reference" ? [part.address] : [])
+
 const eventEdges = (event: Event): readonly Address[] => {
   let values: readonly Address[]
   switch (event.kind) {
     case "boot": values = [event.system]; break
     case "frame": values = [event.request]; break
     case "receipt": values = [event.predecessor, event.frame]; break
-    case "input": values = [event.predecessor, ...event.content.flatMap((part) => part.kind === "reference" ? [part.address] : [])]; break
+    case "input": values = [event.predecessor, ...contentEdges(event.content)]; break
     case "output": values = [event.predecessor, ...event.items.flatMap((item) => item.kind === "text" ? [] : instructionEdges(item))]; break
     case "result": values = [event.predecessor, event.request, event.value]; break
   }

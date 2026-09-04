@@ -49,7 +49,6 @@ export class Machine {
   readonly #processor: Processor
   readonly #listeners = new Set<(head: Address) => void>()
   #head: Address | undefined
-  #started = false
   #driving = false
 
   constructor(options: MachineOptions) {
@@ -61,7 +60,7 @@ export class Machine {
   }
 
   start(bundle?: Bundle, argument?: Json): Registers {
-    if (this.#started) throw new Error("machine is already started")
+    if (this.#head !== undefined) throw new Error("machine is already started")
     const standing = this.#heads.read()
     let restored = false
     if (standing !== undefined) {
@@ -75,20 +74,18 @@ export class Machine {
       const head = this.#processor.boot(system, argument)
       this.#commit(head, "boot")
     }
-    this.#started = true
     this.#observe?.({ kind: "machine.start", head: this.head.toString(), restored })
     return this.registers
   }
 
   stop(): void {
     if (this.#driving) throw new Error("cannot stop a running machine")
-    this.#started = false
     this.#head = undefined
   }
 
   get head(): Address {
     const head = this.#head
-    if (!this.#started || head === undefined) throw new Error("machine is not started")
+    if (head === undefined) throw new Error("machine is not started")
     return head
   }
 

@@ -10,7 +10,6 @@ export type OpenAIModelOptions = Readonly<{
   model: string
   endpoint?: string
   maxOutput: number
-  temperature?: number
   reasoningEffort?: ReasoningEffort
   maxAttempts: number
   timeoutMs: number
@@ -43,7 +42,6 @@ export class OpenAIModel implements Model {
       messages: compatibleMessages(context),
       tools: context.tools.map((tool) => compatibleTool(tool)),
       max_completion_tokens: options.maxOutput,
-      ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
       ...(options.reasoningEffort === undefined ? {} : { reasoning_effort: options.reasoningEffort }),
     }
     const started = Date.now()

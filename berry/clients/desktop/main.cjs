@@ -1,4 +1,4 @@
-// The desktop shell, the legacy's canon: hosts the exported universal
+// The desktop shell hosts the exported universal
 // web client and nothing more — one codebase serves web, mobile and
 // this window; the shell gives it a native frame and a clean origin.
 //
@@ -115,7 +115,7 @@ app.whenReady().then(() => {
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
-      // THE GUEST LIVES IN THE DOM (the legacy's canon): pane views are
+      // THE GUEST LIVES IN THE DOM: pane views are
       // <webview> elements the glass renders — OOPIF content that
       // composites INSIDE the page, under the page's own dialogs. The
       // will-attach-webview hook below forces every guest's shape.

@@ -3,7 +3,7 @@ import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { decodeHex } from "./hex.ts"
 import { decodeText } from "./text.ts"
-import type { Context, Generation, GenerationItem } from "./model.ts"
+import type { Context, FinishReason, Generation, GenerationItem } from "./model.ts"
 import { compile as compileContext } from "./compile.ts"
 import { appendEvent, instructionId, isInstruction, readEvent, type Content, type Event, type Instruction, type OutputItem } from "./record.ts"
 import { invocation, line, registers } from "./registers.ts"
@@ -14,7 +14,7 @@ export type ProcessorTrace =
   | Readonly<{ kind: "processor.input"; before: string; after: string }>
   | Readonly<{ kind: "processor.step.begin"; head: string; base: string; tag: string; frame?: string }>
   | Readonly<{ kind: "processor.context"; head: string; messages: number; visibleAddresses: number }>
-  | Readonly<{ kind: "processor.output"; address: string; itemKinds: readonly string[]; finishReason: "stop" | "tool" | "limit" }>
+  | Readonly<{ kind: "processor.output"; address: string; itemKinds: readonly string[]; finishReason: FinishReason }>
   | Readonly<{ kind: "processor.result"; instruction: "load" | "store"; request: string; slot: number; value: string }>
   | Readonly<{ kind: "processor.fork"; request: string; slot: number; system: string; base: "head" | "base" | string; frame: string; receipt: string }>
   | Readonly<{ kind: "processor.step.end"; before: string; after: string }>
@@ -65,11 +65,11 @@ const instruction = (item: Extract<GenerationItem, { kind: "call" }>, context: C
   if (item.tool === "call") {
     exactKeys(args, ["system"], ["base", "argument"])
     const base = args["base"] ?? "head"
-    if (base !== "head" && base !== "base" && addressOf(base) === undefined) throw new Error("call.base is neither head, base nor an address")
+    const resolvedBase = base === "head" || base === "base" ? base : visibleAddress(context, base, "call.base")
     return {
       kind: "call",
       system: visibleAddress(context, args["system"], "call.system"),
-      base: base === "head" || base === "base" ? base : visibleAddress(context, base, "call.base"),
+      base: resolvedBase,
       ...(args["argument"] === undefined ? {} : { argument: args["argument"] }),
     }
   }
@@ -217,10 +217,6 @@ export class Processor {
     if (!current.some(({ address }) => address.equals(frame.request))) throw new Error("caller segment does not contain the frame request")
     if (!current.some(({ event }) => event.kind === "receipt" && event.frame.equals(state.frame as Address))) throw new Error("caller segment does not contain the frame receipt")
     if (current.some(({ event }) => event.kind === "result" && event.request.equals(frame.request) && event.slot === frame.slot)) throw new Error("call already has a result")
-    const request = readEvent(this.#memory, frame.request)
-    if (request.kind !== "output") throw new Error("frame request is not an output")
-    const called = request.items.filter(isInstruction)[frame.slot]
-    if (called?.kind !== "call") throw new Error("frame slot is not a call")
     const result = appendEvent(this.#memory, { kind: "result", predecessor: caller, request: frame.request, slot: frame.slot, value: child })
     this.#observe?.({ kind: "processor.join", caller: caller.toString(), child: child.toString(), frame: state.frame.toString(), result: result.toString() })
     return result

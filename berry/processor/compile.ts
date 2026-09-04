@@ -5,7 +5,7 @@ import { decodeText } from "./text.ts"
 import { encodeHex, HEX_PATTERN } from "./hex.ts"
 import type { Context, ContextMessage, ToolDefinition } from "./model.ts"
 import { invocation, line, registers, type Line, type Registers } from "./registers.ts"
-import { instructionAt, instructionEdges, instructionId, isInstruction, readEvent, type Content, type Event, type Instruction } from "./record.ts"
+import { contentEdges, instructionAt, instructionEdges, instructionId, isInstruction, readEvent, type Content, type Event, type Instruction } from "./record.ts"
 import type { Json } from "./json.ts"
 
 const INSTRUCTIONS: readonly ToolDefinition[] = Object.freeze([
@@ -35,8 +35,6 @@ const contentText = (content: Content): string => content.map((part) => {
   return part.address.toString()
 }).join("\n")
 
-const contentAddresses = (content: Content): readonly Address[] => content.flatMap((part) => part.kind === "reference" ? [part.address] : [])
-
 const toolCall = (item: Instruction): Readonly<{ tool: string; args: Json }> => {
   switch (item.kind) {
     case "load": return { tool: "load", args: { from: item.from.toString() } }
@@ -45,8 +43,7 @@ const toolCall = (item: Instruction): Readonly<{ tool: string; args: Json }> => 
   }
 }
 
-const resultText = (memory: Memory, result: Extract<Event, { kind: "result" }>): string => {
-  const instruction = instructionAt(memory, result.request, result.slot)
+const resultText = (memory: Memory, result: Extract<Event, { kind: "result" }>, instruction: Instruction): string => {
   if (instruction.kind === "load") {
     if (!instruction.from.equals(result.value)) throw new Error("load result does not name its source")
     const block = memory.get(result.value)
@@ -81,7 +78,7 @@ export const compile = (memory: Memory, history: Line, state: Registers): Contex
   for (let at = base + 1; at < history.length; at += 1) {
     const { address, event } = history[at] as Line[number]
     if (event.kind === "input") {
-      for (const visible of contentAddresses(event.content)) addresses.add(visible.toString())
+      for (const visible of contentEdges(event.content)) addresses.add(visible.toString())
       messages.push({ role: "user", content: contentText(event.content) })
     }
     if (event.kind === "output") {
@@ -100,7 +97,7 @@ export const compile = (memory: Memory, history: Line, state: Registers): Contex
         const loaded = memory.get(event.value)
         if (loaded !== undefined) for (const edge of loaded.edges) addresses.add(edge.toString())
       }
-      messages.push({ role: "tool", call: instructionId(event.request, event.slot), value: event.value.toString(), content: resultText(memory, event) })
+      messages.push({ role: "tool", call: instructionId(event.request, event.slot), value: event.value.toString(), content: resultText(memory, event, requested) })
     }
   }
   return Object.freeze({

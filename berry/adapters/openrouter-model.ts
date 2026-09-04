@@ -11,7 +11,6 @@ export type OpenRouterModelOptions = Readonly<{
   model: string
   endpoint?: string
   maxOutput: number
-  temperature?: number
   reasoningEffort?: ReasoningEffort
   upstream?: readonly string[]
   maxAttempts: number
@@ -24,8 +23,6 @@ type OpenRouterRequest = ChatCompletionCreateParamsNonStreaming & Readonly<{
   reasoning?: Readonly<{ effort: ReasoningEffort }>
   provider?: Readonly<{ order: readonly string[]; allow_fallbacks: false }>
 }>
-
-type OpenRouterError = Readonly<{ error?: unknown }>
 
 const TYPES = ["null", "boolean", "number", "string", "array", "object"] as const
 
@@ -63,8 +60,6 @@ const explicitSchema = (schema: Json): Json => {
   return out
 }
 
-const embeddedError = (completion: ChatCompletion): unknown => (completion as OpenRouterError).error
-
 export class OpenRouterModel implements Model {
   readonly #options: OpenRouterModelOptions
   readonly #client: OpenAI
@@ -91,14 +86,13 @@ export class OpenRouterModel implements Model {
       messages: messages.length === 1 ? [...messages, { role: "user", content: "[]" }] : messages,
       tools: context.tools.map((tool) => compatibleTool(tool, explicitSchema(tool.parameters) as Readonly<Record<string, Json>>)),
       max_tokens: options.maxOutput,
-      ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
       ...(options.reasoningEffort === undefined ? {} : { reasoning: { effort: options.reasoningEffort } }),
       ...(options.upstream === undefined ? {} : { provider: { order: options.upstream, allow_fallbacks: false } }),
     }
     for (let attempt = 1; attempt <= options.maxAttempts; attempt += 1) {
       const started = Date.now()
       const completion = await this.#client.chat.completions.create(request, signal === undefined ? undefined : { signal })
-      const error = embeddedError(completion)
+      const error = (completion as ChatCompletion & Readonly<{ error?: unknown }>).error
       if (error === undefined) {
         const generation = compatibleGeneration(options.model, completion)
         options.log?.info("generate", { model: options.model, attempt, ms: Date.now() - started, finishReason: generation.finishReason })
