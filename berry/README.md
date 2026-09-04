@@ -60,7 +60,7 @@ npm run arch
 npm run check
 npm run eval:core
 npm run eval:processor -- minimax-m3
-npm run eval:workflow -- minimax-m3 gpt-5-mini
+npm run eval:workflow -- minimax-m3 gpt-5-mini glm-5.3
 ```
 
 `eval:core` is deterministic. `eval:processor` additionally exercises the same

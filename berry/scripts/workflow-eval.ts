@@ -31,7 +31,7 @@ const factory = new ModelFactory({
   timeoutMs: 180_000,
   fetch: globalThis.fetch,
 })
-const models = process.argv.length > 2 ? process.argv.slice(2) : ["minimax-m3", "gpt-5-mini"]
+const models = process.argv.length > 2 ? process.argv.slice(2) : ["minimax-m3", "gpt-5-mini", "glm-5.3"]
 const linked = seed(readSeedSource(join(root, "seed")))
 const bundleHash = createHash("sha256").update(linked.bundle).digest("hex")
 const ARTIFACT = "574f524b464c4f575f4152544946414354"
