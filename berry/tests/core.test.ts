@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { ModelExecutor } from "../adapters/model-executor.ts"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
@@ -14,6 +15,7 @@ import { closure } from "../memory/graph.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Processor } from "../processor/processor.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
+import { executorData } from "../processor/executor.ts"
 import { encodeHex } from "../processor/hex.ts"
 import { encodeJson, type Json } from "../processor/json.ts"
 import type { Model } from "../processor/model.ts"
@@ -30,10 +32,15 @@ const definition = (name: string, tools: readonly string[] = []): ContextDescrip
   body: name.toUpperCase(),
 })
 
-const descriptor = (memory: Memory, name: string, entry: string, tools: readonly ReturnType<Memory["append"]>[] = []) => {
-  const text = memory.append(bytes(entry), [])
-  const edges = edgeSet([text, ...tools])
-  return memory.append(contextDescriptorData({ name, description: `${name} context descriptor`, parameters: schema }, edges.findIndex((edge) => edge.equals(text))), edges)
+const descriptor = (memory: Memory, name: string, entry: string, tools: readonly ReturnType<Memory["append"]>[] = [], entryEdges: readonly Address[] = []) => {
+  const executor = memory.append(executorData("model"), [])
+  const text = memory.append(bytes(entry), entryEdges)
+  const edges = edgeSet([executor, text, ...tools])
+  return memory.append(contextDescriptorData(
+    { name, description: `${name} context descriptor`, parameters: schema },
+    edges.findIndex((edge) => edge.equals(executor)),
+    edges.findIndex((edge) => edge.equals(text)),
+  ), edges)
 }
 
 const linkedDescriptors = (bundle: Uint8Array): readonly (readonly [string, string])[] => {
@@ -113,7 +120,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   assert.ok(workflow !== undefined)
   assert.equal(shell.name, "shell")
   assert.deepEqual(shell.tools.map(String), [workflow.toString()])
-  assert.equal(closure(memory, root).length, 18)
+  assert.equal(closure(memory, root).length, 19)
   const context = new Processor(memory).compile(new Processor(memory).origin(root, argument(memory)))
   assert.deepEqual(context.tools.map((tool) => tool.name), ["workflow", "load", "store", "call"])
   assert.doesNotMatch(context.entry, /frontmatter|SKILL\.md|Programs:/)
@@ -192,7 +199,8 @@ test("Processor rejects raw text targets and ambiguous ContextDescriptor tool na
 
 test("a child can return a newly stored program by reference and its caller can invoke it", async () => {
   const memory = volatileMemory()
-  const compiler = descriptor(memory, "compiler", "COMPILER")
+  const executor = memory.append(executorData("model"), [])
+  const compiler = descriptor(memory, "compiler", `COMPILER ${executor}`, [], [executor])
   const root = descriptor(memory, "root", "ROOT", [compiler])
   const processor = new Processor(memory)
   const hidden = memory.append(bytes("hidden"), [])
@@ -214,9 +222,14 @@ test("a child can return a newly stored program by reference and its caller can 
   child = await resolve(processor, memory, child)
   caller = processor.select(caller, child)
 
-  const programData = contextDescriptorData({ name: "program", description: "program", parameters: schema }, 0)
-  const program = new Block(programData, [programText]).address
-  child = processor.step(processor.state(child), ScriptedModel.call("store", { data: encodeHex(programData), edges: [programText.toString()] }))
+  const programEdges = edgeSet([executor, programText])
+  const programData = contextDescriptorData(
+    { name: "program", description: "program", parameters: schema },
+    programEdges.findIndex((edge) => edge.equals(executor)),
+    programEdges.findIndex((edge) => edge.equals(programText)),
+  )
+  const program = new Block(programData, programEdges).address
+  child = processor.step(processor.state(child), ScriptedModel.call("store", { data: encodeHex(programData), edges: programEdges.map(String) }))
   child = await resolve(processor, memory, child)
   caller = processor.select(caller, child)
 
@@ -230,7 +243,7 @@ test("a child can return a newly stored program by reference and its caller can 
   assert.equal(messageText(context.messages.at(-1)), program.toString())
   assert.ok(context.addresses.includes(program.toString()))
 
-  const launched = processor.step(processor.state(joined), ScriptedModel.call("call", { target: program.toString(), argument: processor.compile(joined).argument.address }))
+  const launched = processor.step(processor.state(joined), ScriptedModel.call("call", { tool: program.toString(), argument: processor.compile(joined).argument.address }))
   const running = processor.state(launched)
   assert.equal(running.status, "waiting")
   assert.equal(running.status === "waiting" ? processor.compile(running.children[0]!.head).entry : undefined, "PROGRAM")
@@ -240,13 +253,9 @@ test("an argument Address transfers one visible graph value into a child", async
   const memory = volatileMemory()
   const payload = memory.append(bytes("payload"), [])
   const artifact = memory.append(bytes("artifact"), [payload])
-  const producerSystem = memory.append(bytes(`PRODUCER ${artifact}`), [artifact])
-  const producerEdges = [producerSystem]
-  const producer = memory.append(contextDescriptorData({ name: "producer", description: "producer", parameters: schema }, 0), producerEdges)
+  const producer = descriptor(memory, "producer", `PRODUCER ${artifact}`, [], [artifact])
   const consumer = descriptor(memory, "consumer", "CONSUMER")
-  const rootSystem = memory.append(bytes(`ROOT ${consumer}`), [consumer])
-  const rootEdges = edgeSet([rootSystem, producer])
-  const root = memory.append(contextDescriptorData({ name: "root", description: "root", parameters: schema }, rootEdges.findIndex((edge) => edge.equals(rootSystem))), rootEdges)
+  const root = descriptor(memory, "root", `ROOT ${consumer}`, [producer], [consumer])
   const processor = new Processor(memory)
   const origin = processor.origin(root, argument(memory))
 
@@ -260,12 +269,12 @@ test("an argument Address transfers one visible graph value into a child", async
   assert.ok(processor.compile(caller).addresses.includes(artifact.toString()))
   const hidden = memory.append(bytes("hidden"), [])
   assert.throws(() => processor.step(processor.state(caller), ScriptedModel.call("call", {
-    target: consumer.toString(),
+    tool: consumer.toString(),
     argument: hidden.toString(),
   })), /call\.argument is not visible/)
 
   caller = processor.step(processor.state(caller), ScriptedModel.call("call", {
-    target: consumer.toString(),
+    tool: consumer.toString(),
     argument: artifact.toString(),
   }))
   waiting = processor.state(caller)
@@ -327,7 +336,7 @@ test("Machine records each arrival and resumes after a native ContextDescriptor 
   const machine = new Machine({
     memory,
     heads: new VolatileHead(),
-    selectModel: (target) => target.equals(a) ? childA : target.equals(b) ? childB : rootModel,
+    executors: [new ModelExecutor((target) => target.equals(a) ? childA : target.equals(b) ? childB : rootModel)],
   })
   const origin = machine.start(exportBundle(source, root), argument(memory)).tag
   machine.input([{ kind: "text", text: "run" }])
@@ -369,11 +378,11 @@ test("nested ContextDescriptor visibility and scheduling derive only from direct
   const machine = new Machine({
     memory,
     heads: new VolatileHead(),
-    selectModel: (target) => {
+    executors: [new ModelExecutor((target) => {
       const key = target.toString()
       selected.set(key, (selected.get(key) ?? 0) + 1)
       return model
-    },
+    })],
   })
   machine.start(exportBundle(source, root), argument(memory))
   const result = await machine.run(12)

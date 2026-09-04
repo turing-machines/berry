@@ -2,10 +2,12 @@ import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { link, type RelocatableBlock, type RelocatableGraph } from "../link.ts"
 import { exportBundle, type Bundle } from "../memory/bundle.ts"
 import { toolDefinitionData } from "../processor/context-descriptor.ts"
+import { executorData } from "../processor/executor.ts"
 import type { ContextDescriptorSource, OperatingSource } from "./source.ts"
 
 const encoder = new TextEncoder()
 const entrySymbol = (name: string): string => `${name}\u0000entry`
+const executorSymbol = (name: string): string => `\u0000executor\u0000${name}`
 
 const text = (descriptor: ContextDescriptorSource): RelocatableBlock => Object.freeze({
   data: Object.freeze([encoder.encode(descriptor.body)]),
@@ -14,9 +16,10 @@ const text = (descriptor: ContextDescriptorSource): RelocatableBlock => Object.f
 
 const target = (descriptor: ContextDescriptorSource): RelocatableBlock => {
   const entry = entrySymbol(descriptor.name)
+  const executor = executorSymbol(descriptor.executor ?? "model")
   return Object.freeze({
-    data: Object.freeze([{ symbol: entry, value: "index" as const }, toolDefinitionData(descriptor)]),
-    edges: Object.freeze([entry, ...descriptor.tools]),
+    data: Object.freeze([{ symbol: executor, value: "index" as const }, { symbol: entry, value: "index" as const }, toolDefinitionData(descriptor)]),
+    edges: Object.freeze([executor, entry, ...descriptor.tools]),
   })
 }
 
@@ -43,6 +46,8 @@ export const compileSeed = (source: OperatingSource, root: string): Bundle => {
   }
   const blocks = new Map<string, RelocatableBlock>()
   for (const descriptor of source.values()) {
+    const executor = descriptor.executor ?? "model"
+    blocks.set(executorSymbol(executor), Object.freeze({ data: Object.freeze([executorData(executor)]), edges: Object.freeze([]) }))
     blocks.set(entrySymbol(descriptor.name), text(descriptor))
     blocks.set(descriptor.name, target(descriptor))
   }

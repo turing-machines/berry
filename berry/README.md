@@ -13,7 +13,7 @@ Memory → Processor → Machine → World
   exchanges rooted closures as canonical Bundles.
 - `processor/` compiles one selected execution line into an LLM Context and
   records the single form `invoke(tool Address, argument Address)`.
-- `machine.ts` owns the selected head, chooses a Model for every frame, drives
+- `machine.ts` owns the selected head, resolves each frame's Executor Address, drives
   fanout concurrently, joins each result as it arrives, and resumes a caller
   after its native tool-call batch is resolved.
 - `world/` is the serialized outside door for operator input, cancellation,
@@ -21,14 +21,17 @@ Memory → Processor → Machine → World
 - `adapters/openai-compatible.ts` owns the shared Chat Completions codec;
   `openai-model.ts` and `openrouter-model.ts` own their endpoints, parameters,
   and provider-specific behavior.
+- `ModelExecutor` delegates a frame step to a selected Model. `BashExecutor`
+  executes the same frame's entry through Computer and returns stdout without a
+  hidden tool invocation.
 - `load`, `store`, `spawn`, `stdin`, and `stop` are descriptor-addressed handlers,
   not Models. ContextDescriptor calls use the same invocation record and add a
   frame; connected handlers return one standing value Address directly.
 - `link.ts` exists before runtime: it resolves a RelocatableGraph into Addresses
   and erases every source symbol.
 - `composition/source.ts` is one operating-system source frontend. Every
-  Markdown definition has exact frontmatter fields `name`, `description`,
-  `parameters`, and `tools`; its body compiles to the entry Block. File names and
+  Markdown definition has `name`, `description`, `parameters`, `tools`, and an
+  optional `executor` that defaults to `model`; its body compiles to the entry Block. File names and
   directories are only source containers. The root ContextDescriptor is supplied
   explicitly to the compiler.
 
@@ -39,7 +42,7 @@ source --compile--> RelocatableGraph --link--> root ContextDescriptor
 root ContextDescriptor --exportBundle--> Bundle
 Bundle --Machine.start--> head
 head --Processor.compile--> Context
-Context --Model.generate--> Generation
+Context --Executor.execute--> Generation
 head --Processor.state--> terminal | waiting | ready
 ready + Generation --Processor.step--> head
 waiting + completed child/handler --Machine--> result + head
@@ -67,8 +70,9 @@ npm run eval:processor -- minimax-m3
 npm run eval:workflow -- minimax-m3 gpt-5-mini glm-5.3
 ```
 
-`eval:core` is deterministic. `eval:processor` additionally exercises the same
-Processor against configured live models. The seed frontend compiles the
+`eval:core` is deterministic and includes a root Bash entry with no Model.
+`eval:processor` additionally exercises configured live models, including a
+Model-to-Bash fanout whose code results return through ordinary frames. The seed frontend compiles the
 explicit `shell` root and its direct ContextDescriptor dependencies into the initial
 closed Bundle; source symbols and file locations do not enter runtime Memory.
 `eval:workflow` imports that same Bundle into a fresh Machine for every selected

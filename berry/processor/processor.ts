@@ -7,7 +7,7 @@ import { line, predecessor, registers, type Line, type Registers } from "./regis
 import { encodeJson, isJsonObject, type Json } from "./json.ts"
 import { mediaType } from "./media.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
-import { exactArguments, ToolSet, type Tool, type ToolInvocation } from "./tool.ts"
+import { decodeInvocation, invocationDefinition, ToolSet, visibleAddress, type Tool, type ToolInvocation } from "./invocation.ts"
 import { processorTools } from "./tools.ts"
 
 export type ProcessorTrace =
@@ -48,25 +48,10 @@ const jsonObject = (value: Json, name: string): Readonly<Record<string, Json>> =
   return value
 }
 
-const addressOf = (value: Json | undefined): Address | undefined => {
-  if (typeof value !== "string") return undefined
-  try { return Address.parse(value) } catch { return undefined }
-}
-
-const visibleAddress = (context: Context, value: Json | undefined, name: string): Address => {
-  const address = addressOf(value)
-  if (address === undefined) throw new Error(`${name} is not an address`)
-  if (!context.addresses.includes(address.toString())) throw new Error(`${name} is not visible: ${address}`)
-  return address
-}
-
 const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem, { kind: "call" }>, compiled: Compiled): Invocation => {
   const context = compiled.context
   const args = jsonObject(item.arguments, item.tool)
-  if (item.tool === "call") {
-    exactArguments(args, ["target", "argument"])
-    return { kind: "invoke", tool: visibleAddress(context, args["target"], "call.target"), argument: visibleAddress(context, args["argument"], "call.argument") }
-  }
+  if (item.tool === invocationDefinition.name) return decodeInvocation(context, args)
   const target = compiled.contexts.find((binding) => binding.definition.name === item.tool)?.address
   if (target !== undefined) return { kind: "invoke", tool: target, argument: memory.append(encodeJson(args), []) }
   const binding = tools.named(item.tool)

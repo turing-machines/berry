@@ -3,7 +3,7 @@ import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { decodeHex, HEX_PATTERN } from "./hex.ts"
 import type { Context, ToolDefinition } from "./model.ts"
-import { argumentObject, encodeArgument, exactArguments, type Tool, type ToolInvocation } from "./tool.ts"
+import { argumentObject, encodeArgument, exactArguments, type Tool, type ToolInvocation } from "./invocation.ts"
 import type { Json } from "./json.ts"
 
 const visible = (context: Context, value: Json | undefined, name: string): Address => {

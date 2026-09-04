@@ -1,14 +1,45 @@
-import type { Address } from "../memory/address.ts"
+import { Address, ADDRESS_PATTERN } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { toolDefinitionData } from "./context-descriptor.ts"
 import { decodeJson, encodeJson, isJsonObject, type Json } from "./json.ts"
 import type { Context, ToolDefinition } from "./model.ts"
 import type { Invocation } from "./record.ts"
 
-export type ToolInvocation = Pick<Invocation, "tool" | "argument"> & Readonly<{
-  request: Address
-  slot: number
-}>
+const OPERANDS = ["tool", "argument"] as const
+
+export const invocationDefinition: ToolDefinition = Object.freeze({
+  name: "call",
+  description: "Invoke one visible tool Address with one visible argument Block.",
+  parameters: {
+    type: "object",
+    required: OPERANDS,
+    additionalProperties: false,
+    properties: Object.fromEntries(OPERANDS.map((name) => [name, { type: "string", pattern: ADDRESS_PATTERN }])),
+  },
+})
+
+export const visibleAddress = (context: Context, value: Json | undefined, name: string): Address => {
+  let address: Address
+  try { address = Address.parse(typeof value === "string" ? value : "") } catch { throw new Error(`${name} is not an address`) }
+  if (!context.addresses.includes(address.toString())) throw new Error(`${name} is not visible: ${address}`)
+  return address
+}
+
+export const decodeInvocation = (context: Context, args: Readonly<Record<string, Json>>): Invocation => {
+  exactArguments(args, OPERANDS)
+  return {
+    kind: "invoke",
+    tool: visibleAddress(context, args.tool, `${invocationDefinition.name}.tool`),
+    argument: visibleAddress(context, args.argument, `${invocationDefinition.name}.argument`),
+  }
+}
+
+export const encodeInvocation = (invocation: Invocation): Readonly<{ tool: string; args: Json }> => ({
+  tool: invocationDefinition.name,
+  args: { tool: invocation.tool.toString(), argument: invocation.argument.toString() },
+})
+
+export type ToolInvocation = Pick<Invocation, "tool" | "argument"> & Readonly<{ request: Address; slot: number }>
 
 export interface Tool {
   readonly definition: ToolDefinition
@@ -16,22 +47,19 @@ export interface Tool {
   execute(memory: Memory, invocation: ToolInvocation, signal?: AbortSignal): Promise<Address>
 }
 
-export type ToolBinding = Readonly<{ address: Address; tool: Tool }>
+type ToolBinding = Readonly<{ address: Address; tool: Tool }>
 
 export class ToolSet {
   readonly bindings: readonly ToolBinding[]
 
   constructor(memory: Memory, tools: readonly Tool[]) {
     const names = new Set<string>()
-    const addresses = new Set<string>()
     this.bindings = Object.freeze(tools.map((tool): ToolBinding => {
       const { name } = tool.definition
-      if (name === "call") throw new Error("call is the raw invocation projection")
+      if (name === invocationDefinition.name) throw new Error(`${invocationDefinition.name} is the raw invocation projection`)
       if (names.has(name)) throw new Error(`duplicate tool name: ${name}`)
       names.add(name)
       const address = memory.append(toolDefinitionData(tool.definition), [])
-      if (addresses.has(address.toString())) throw new Error(`duplicate tool address: ${address}`)
-      addresses.add(address.toString())
       return Object.freeze({ address, tool })
     }))
   }

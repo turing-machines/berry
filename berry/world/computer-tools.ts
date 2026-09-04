@@ -4,7 +4,7 @@ import { encodeHex } from "../processor/hex.ts"
 import { encodeJson, isJsonObject, type Json } from "../processor/json.ts"
 import type { Context, ToolDefinition } from "../processor/model.ts"
 import { requestId } from "../processor/record.ts"
-import { argumentObject, encodeArgument, exactArguments, type Tool, type ToolInvocation } from "../processor/tool.ts"
+import { argumentObject, encodeArgument, exactArguments, type Tool, type ToolInvocation } from "../processor/invocation.ts"
 import type { Computer, ComputerEvent, ComputerLaunch, ComputerProcess } from "./computer.ts"
 
 type Observation = Readonly<{ state: "running" | "exited"; events: readonly ComputerEvent[]; truncated: boolean }>

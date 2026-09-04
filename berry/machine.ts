@@ -2,10 +2,11 @@ import { Address } from "./memory/address.ts"
 import type { Block } from "./memory/block.ts"
 import { exportBundle, importBundle, type Bundle } from "./memory/bundle.ts"
 import type { Memory } from "./memory/memory.ts"
-import type { Context, Model } from "./processor/model.ts"
+import { executorData } from "./processor/executor.ts"
+import type { Context, Generation } from "./processor/model.ts"
 import { Processor, type InputContent, type ProcessorTrace } from "./processor/processor.ts"
 import type { Registers } from "./processor/registers.ts"
-import type { Tool } from "./processor/tool.ts"
+import type { Tool } from "./processor/invocation.ts"
 import { requestId } from "./processor/record.ts"
 
 export interface HeadStorage {
@@ -13,12 +14,15 @@ export interface HeadStorage {
   compareExchange(expected: Address | undefined, replacement: Address): boolean
 }
 
-export type ModelSelection = (target: Address, registers: Registers) => Model
+export interface Executor {
+  readonly name: string
+  execute(context: Context, target: Address, registers: Registers, signal?: AbortSignal): Promise<Generation>
+}
 
 export type MachineTrace =
   | Readonly<{ kind: "machine.start"; head: string; restored: boolean }>
   | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "origin" | "input" | "step" | "selection" | "result" | "join" }>
-  | Readonly<{ kind: "machine.model"; head: string; target: string; tag: string; frame?: string }>
+  | Readonly<{ kind: "machine.executor"; head: string; executor: string; target: string; tag: string; frame?: string }>
   | Readonly<{ kind: "machine.run.begin"; head: string; maxSteps: number }>
   | Readonly<{ kind: "machine.run.end"; head: string; steps: number }>
   | Readonly<{ kind: "machine.fault"; head?: string; reason: string }>
@@ -28,7 +32,7 @@ export type MachineObserver = (event: MachineTrace | ProcessorTrace) => void
 export type MachineOptions = Readonly<{
   memory: Memory
   heads: HeadStorage
-  selectModel: ModelSelection
+  executors: readonly Executor[]
   tools?: readonly Tool[]
   observe?: MachineObserver
 }>
@@ -48,7 +52,7 @@ type Publish = (head: Address, transition: Transition) => void
 export class Machine {
   readonly #memory: Memory
   readonly #heads: HeadStorage
-  readonly #selectModel: ModelSelection
+  readonly #executors: readonly Readonly<{ address: Address; executor: Executor }>[]
   readonly #observe: MachineObserver | undefined
   readonly #processor: Processor
   readonly #listeners = new Set<(head: Address) => void>()
@@ -58,7 +62,16 @@ export class Machine {
   constructor(options: MachineOptions) {
     this.#memory = options.memory
     this.#heads = options.heads
-    this.#selectModel = options.selectModel
+    const names = new Set<string>()
+    const addresses = new Set<string>()
+    this.#executors = Object.freeze(options.executors.map((executor) => {
+      if (names.has(executor.name)) throw new Error(`duplicate executor name: ${executor.name}`)
+      names.add(executor.name)
+      const address = options.memory.append(executorData(executor.name), [])
+      if (addresses.has(address.toString())) throw new Error(`duplicate executor address: ${address}`)
+      addresses.add(address.toString())
+      return Object.freeze({ address, executor })
+    }))
     this.#observe = options.observe
     this.#processor = new Processor(options.memory, options.tools, options.observe)
   }
@@ -160,10 +173,11 @@ export class Machine {
         if (state.status === "ready") {
           if (budget.steps >= budget.maxSteps) throw new Error(`machine exceeded ${budget.maxSteps} processor steps`)
           const { registers, compiled } = state
-          this.#observe?.({ kind: "machine.model", head: head.toString(), target: compiled.target.toString(), tag: registers.tag.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }) })
-          const model = this.#selectModel(compiled.target, registers)
+          const binding = this.#executors.find(({ address }) => address.equals(compiled.executor))
+          if (binding === undefined) throw new Error(`context executor is not connected: ${compiled.executor}`)
+          this.#observe?.({ kind: "machine.executor", head: head.toString(), executor: compiled.executor.toString(), target: compiled.target.toString(), tag: registers.tag.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }) })
           budget.steps += 1
-          const generation = await model.generate(compiled.context, signal)
+          const generation = await binding.executor.execute(compiled.context, compiled.target, registers, signal)
           head = this.#processor.step(state, generation)
           publish(head, "step")
           continue

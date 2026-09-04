@@ -1,6 +1,7 @@
 import { join, resolve } from "node:path"
 import { FileHead, FileStorage } from "../adapters/file-storage.ts"
 import { HostComputer } from "../adapters/host-computer.ts"
+import { ModelExecutor } from "../adapters/model-executor.ts"
 import { ModelFactory } from "../adapters/model-factory.ts"
 import { Environment } from "../infra/env.ts"
 import { LogConfig, Logger, StderrSink } from "../infra/log.ts"
@@ -10,6 +11,7 @@ import { ModelCatalog } from "../model/catalog.ts"
 import { encodeJson, type Json } from "../processor/json.ts"
 import type { Model } from "../processor/model.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
+import { BashExecutor } from "../world/bash-executor.ts"
 import { World } from "../world/world.ts"
 import { compileSeed } from "./seed.ts"
 import { readSource } from "./source.ts"
@@ -71,12 +73,16 @@ export class Composition {
         LC_ALL: this.environment.get("LC_ALL"),
       },
     })
-    this.#computerTools = new ComputerTools(computer, this.environment.integer("BERRY_COMPUTER_OUTPUT_BYTES", 1_048_576))
+    const computerOutputBytes = this.environment.integer("BERRY_COMPUTER_OUTPUT_BYTES", 1_048_576)
+    this.#computerTools = new ComputerTools(computer, computerOutputBytes)
     const machineLog = this.logger.channel("machine")
     const machine = new Machine({
       memory,
       heads,
-      selectModel: () => this.#model,
+      executors: [
+        new ModelExecutor(() => this.#model),
+        new BashExecutor(memory, computer, this.environment.integer("BERRY_EXECUTOR_TIMEOUT_MS", 600_000), computerOutputBytes),
+      ],
       tools: this.#computerTools.tools,
       observe: (event) => machineLog.trace(event.kind, event),
     })

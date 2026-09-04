@@ -4,18 +4,23 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import { HostComputer } from "../adapters/host-computer.ts"
+import { ModelExecutor } from "../adapters/model-executor.ts"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
+import { compileSeed } from "../composition/seed.ts"
+import type { OperatingSource } from "../composition/source.ts"
 import { Machine } from "../machine.ts"
 import { edgeSet } from "../memory/block.ts"
 import { exportBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData, toolDefinitionData } from "../processor/context-descriptor.ts"
+import { executorData } from "../processor/executor.ts"
 import { encodeJson } from "../processor/json.ts"
 import type { Context, Model } from "../processor/model.ts"
-import type { Tool } from "../processor/tool.ts"
+import type { Tool } from "../processor/invocation.ts"
 import type { Computer, ComputerEvent, ComputerProcess } from "../world/computer.ts"
+import { BashExecutor } from "../world/bash-executor.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 
 const encoder = new TextEncoder()
@@ -66,9 +71,14 @@ class Process implements ComputerProcess {
 }
 
 const descriptor = (memory: Memory, payload: ReturnType<Memory["append"]>) => {
+  const executor = memory.append(executorData("model"), [])
   const entry = memory.append(encoder.encode(`ROOT ${payload}`), [payload])
-  const edges = edgeSet([entry])
-  return memory.append(contextDescriptorData({ name: "root", description: "root", parameters: schema }, edges.findIndex((edge) => edge.equals(entry))), edges)
+  const edges = edgeSet([executor, entry])
+  return memory.append(contextDescriptorData(
+    { name: "root", description: "root", parameters: schema },
+    edges.findIndex((edge) => edge.equals(executor)),
+    edges.findIndex((edge) => edge.equals(entry)),
+  ), edges)
 }
 
 const toolValue = (context: Context): Readonly<Record<string, unknown>> => {
@@ -107,7 +117,7 @@ test("spawn, stdin, and stop are independent addressed tools", async () => {
   const machine = new Machine({
     memory,
     heads: new VolatileHead(),
-    selectModel: () => model,
+    executors: [new ModelExecutor(() => model)],
     tools: tools.tools,
     observe: (event) => {
       if (event.kind === "processor.output") names.push(...event.invocations.map((invocation) => invocation.name))
@@ -130,11 +140,21 @@ test("one native batch waits for both a context frame and a world tool", async (
   const process = new Process()
   const tools = new ComputerTools({ spawn: () => Promise.resolve(process) }, 1_024)
   const source = volatileMemory()
-  const childSystem = source.append(encoder.encode("CHILD"), [])
-  const child = source.append(contextDescriptorData({ name: "child", description: "child", parameters: schema }, 0), [childSystem])
-  const rootSystem = source.append(encoder.encode("ROOT"), [])
-  const rootEdges = edgeSet([rootSystem, child])
-  const root = source.append(contextDescriptorData({ name: "root", description: "root", parameters: schema }, rootEdges.findIndex((edge) => edge.equals(rootSystem))), rootEdges)
+  const executor = source.append(executorData("model"), [])
+  const childEntry = source.append(encoder.encode("CHILD"), [])
+  const childEdges = edgeSet([executor, childEntry])
+  const child = source.append(contextDescriptorData(
+    { name: "child", description: "child", parameters: schema },
+    childEdges.findIndex((edge) => edge.equals(executor)),
+    childEdges.findIndex((edge) => edge.equals(childEntry)),
+  ), childEdges)
+  const rootEntry = source.append(encoder.encode("ROOT"), [])
+  const rootEdges = edgeSet([executor, rootEntry, child])
+  const root = source.append(contextDescriptorData(
+    { name: "root", description: "root", parameters: schema },
+    rootEdges.findIndex((edge) => edge.equals(executor)),
+    rootEdges.findIndex((edge) => edge.equals(rootEntry)),
+  ), rootEdges)
   const rootContexts: Context[] = []
   const model: Model = {
     generate: async (context) => {
@@ -154,7 +174,7 @@ test("one native batch waits for both a context frame and a world tool", async (
   const machine = new Machine({
     memory,
     heads: new VolatileHead(),
-    selectModel: () => model,
+    executors: [new ModelExecutor(() => model)],
     tools: tools.tools,
     observe: (event) => { if (event.kind === "machine.head") transitions.push(event.transition) },
   })
@@ -175,15 +195,21 @@ test("raw call addresses a connected tool without opening a frame", async () => 
   const definition = { name: "echo", description: "return the argument", parameters: schema }
   const toolAddress = source.append(toolDefinitionData(definition), [])
   const argument = source.append(encodeJson({ value: 7 }), [])
+  const executor = source.append(executorData("model"), [])
   const entry = source.append(encoder.encode(`ECHO ${toolAddress} ${argument}`), [toolAddress, argument])
-  const root = source.append(contextDescriptorData({ name: "root", description: "root", parameters: schema }, 0), [entry])
+  const rootEdges = edgeSet([executor, entry])
+  const root = source.append(contextDescriptorData(
+    { name: "root", description: "root", parameters: schema },
+    rootEdges.findIndex((edge) => edge.equals(executor)),
+    rootEdges.findIndex((edge) => edge.equals(entry)),
+  ), rootEdges)
   const echo: Tool = {
     definition,
     encode: () => { throw new Error("named projection was not expected") },
     execute: (_memory, invocation) => Promise.resolve(invocation.argument),
   }
   const model = new ScriptedModel([
-    ScriptedModel.call("call", { target: toolAddress.toString(), argument: argument.toString() }),
+    ScriptedModel.call("call", { tool: toolAddress.toString(), argument: argument.toString() }),
     ScriptedModel.say("done"),
   ])
   const memory = volatileMemory()
@@ -191,7 +217,7 @@ test("raw call addresses a connected tool without opening a frame", async () => 
   const machine = new Machine({
     memory,
     heads: new VolatileHead(),
-    selectModel: () => model,
+    executors: [new ModelExecutor(() => model)],
     tools: [echo],
     observe: (event) => { if (event.kind === "machine.head") transitions.push(event.transition) },
   })
@@ -203,6 +229,59 @@ test("raw call addresses a connected tool without opening a frame", async () => 
   assert.ok(transitions.includes("result"))
   assert.equal(transitions.includes("selection"), false)
   assert.equal(transitions.includes("join"), false)
+})
+
+test("Bash entry executes inside the invoked context frame", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-bash-frame-"))
+  try {
+    const source: OperatingSource = new Map([
+      ["root", {
+        name: "root",
+        description: "call code",
+        parameters: schema,
+        tools: ["code"],
+        body: "ROOT",
+      }],
+      ["code", {
+        name: "code",
+        description: "execute code",
+        parameters: schema,
+        executor: "bash",
+        tools: [],
+        body: "input=$(cat)\nprintf 'CODE:%s' \"$input\"",
+      }],
+    ])
+    const memory = volatileMemory()
+    const model: Model = {
+      generate: async (context) => {
+        const result = context.messages.find((message) => message.role === "tool")
+        if (result === undefined) return ScriptedModel.call("code", { token: "alpha" })
+        assert.match(result.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join(""), /CODE:\{"token":"alpha"\}/)
+        return ScriptedModel.say("DONE")
+      },
+    }
+    const trace: string[] = []
+    const machine = new Machine({
+      memory,
+      heads: new VolatileHead(),
+      executors: [
+        new ModelExecutor(() => model),
+        new BashExecutor(memory, new HostComputer({ root: workspace, environment: {}, isolated: false }), 5_000, 4_096),
+      ],
+      observe: (event) => trace.push(event.kind),
+    })
+    machine.start(compileSeed(source, "root"), memory.append(encodeJson({}), []))
+
+    const run = await machine.run(4)
+
+    assert.equal(run.steps, 3)
+    assert.equal(machine.terminal, true)
+    assert.equal(trace.filter((kind) => kind === "processor.fork").length, 1)
+    assert.equal(trace.filter((kind) => kind === "processor.join").length, 1)
+    assert.equal(trace.filter((kind) => kind === "machine.executor").length, 3)
+  } finally {
+    rmSync(workspace, { recursive: true, force: true })
+  }
 })
 
 test("HostComputer exposes process input and ordered output", async () => {

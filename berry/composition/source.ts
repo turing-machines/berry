@@ -4,10 +4,13 @@ import { parse } from "yaml"
 import { encodeJson, isJsonObject, type Json } from "../processor/json.ts"
 import type { ToolDefinition } from "../processor/model.ts"
 import { TOOL_NAME_PATTERN } from "../processor/context-descriptor.ts"
+import { EXECUTOR_NAME_PATTERN } from "../processor/executor.ts"
 
 const TOOL_NAME = new RegExp(TOOL_NAME_PATTERN)
+const EXECUTOR_NAME = new RegExp(EXECUTOR_NAME_PATTERN)
 
 export type ContextDescriptorSource = ToolDefinition & Readonly<{
+  executor?: string
   tools: readonly string[]
   body: string
 }>
@@ -25,19 +28,22 @@ const definition = (file: string): ContextDescriptorSource => {
   const end = text.indexOf("\n---\n", 4)
   if (end < 0) throw new Error(`${file}: unterminated frontmatter`)
   const fields = mapping(parse(text.slice(4, end)), file)
-  const admitted = new Set(["name", "description", "parameters", "tools"])
+  const admitted = new Set(["name", "description", "parameters", "executor", "tools"])
   const unknown = Object.keys(fields).find((field) => !admitted.has(field))
   if (unknown !== undefined) throw new Error(`${file}: unknown frontmatter field ${unknown}`)
-  const missing = [...admitted].find((field) => fields[field] === undefined)
+  const required = ["name", "description", "parameters", "tools"]
+  const missing = required.find((field) => fields[field] === undefined)
   if (missing !== undefined) throw new Error(`${file}: missing frontmatter field ${missing}`)
 
   const name = fields["name"]
   const description = fields["description"]
   const parameters = fields["parameters"]
+  const executor = fields["executor"] ?? "model"
   const tools = fields["tools"]
   if (typeof name !== "string" || !TOOL_NAME.test(name)) throw new Error(`${file}: invalid context descriptor name`)
   if (typeof description !== "string" || description.trim() === "") throw new Error(`${file}: context descriptor description is empty`)
   if (!isJsonObject(parameters) || parameters["type"] !== "object") throw new Error(`${file}: context descriptor parameters must be an object JSON Schema`)
+  if (typeof executor !== "string" || !EXECUTOR_NAME.test(executor)) throw new Error(`${file}: invalid executor name`)
   encodeJson(parameters as Json)
   if (!Array.isArray(tools) || tools.some((tool) => typeof tool !== "string" || !TOOL_NAME.test(tool))) throw new Error(`${file}: tools must be context descriptor names`)
   const names = tools as string[]
@@ -46,6 +52,7 @@ const definition = (file: string): ContextDescriptorSource => {
     name,
     description,
     parameters: parameters as Readonly<Record<string, Json>>,
+    ...(executor === "model" ? {} : { executor }),
     tools: Object.freeze([...names]),
     body: text.slice(end + 5),
   })

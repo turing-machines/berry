@@ -1,4 +1,9 @@
 import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { HostComputer } from "../adapters/host-computer.ts"
+import { ModelExecutor } from "../adapters/model-executor.ts"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
@@ -15,9 +20,11 @@ import { Processor } from "../processor/processor.ts"
 import { invocationAt, readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
+import { executorData } from "../processor/executor.ts"
 import { encodeHex } from "../processor/hex.ts"
 import { decodeJson, encodeJson } from "../processor/json.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
+import { BashExecutor } from "../world/bash-executor.ts"
 
 const encoder = new TextEncoder()
 const schema = Object.freeze({ type: "object" as const, additionalProperties: true })
@@ -29,10 +36,16 @@ const descriptor = (
   entry: string,
   tools: readonly Address[] = [],
   entryEdges: readonly Address[] = [],
+  executorName = "model",
 ): Address => {
+  const executor = memory.append(executorData(executorName), [])
   const text = memory.append(encoder.encode(entry), entryEdges)
-  const edges = edgeSet([text, ...tools])
-  return memory.append(contextDescriptorData({ name, description: `${name} context descriptor`, parameters: schema }, edges.findIndex((edge) => edge.equals(text))), edges)
+  const edges = edgeSet([executor, text, ...tools])
+  return memory.append(contextDescriptorData(
+    { name, description: `${name} context descriptor`, parameters: schema },
+    edges.findIndex((edge) => edge.equals(executor)),
+    edges.findIndex((edge) => edge.equals(text)),
+  ), edges)
 }
 
 const text = (context: Parameters<Model["generate"]>[0]): string => context.messages.at(-1)?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n") ?? ""
@@ -51,7 +64,7 @@ const cases: readonly Case[] = [
       const memory = volatileMemory()
       const root = importBundle(memory, compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell"))
       assert.equal(readContextDescriptor(memory, root).name, "shell")
-      assert.equal(closure(memory, root).length, 18)
+      assert.equal(closure(memory, root).length, 19)
       assert.deepEqual(new Processor(memory).compile(new Processor(memory).origin(root, unit(memory))).tools.map((tool) => tool.name), ["workflow", "load", "store", "call"])
     },
   },
@@ -86,7 +99,7 @@ const cases: readonly Case[] = [
       const context = processor.compile(origin)
       assert.ok(context.addresses.includes(child.toString()))
       assert.equal(context.tools.some((tool) => tool.name === "child"), false)
-      const caller = processor.step(processor.state(origin), ScriptedModel.call("call", { target: child.toString(), argument: context.argument.address }))
+      const caller = processor.step(processor.state(origin), ScriptedModel.call("call", { tool: child.toString(), argument: context.argument.address }))
       const state = processor.state(caller)
       assert.equal(state.status === "waiting" ? state.children.length : 0, 1)
     },
@@ -104,7 +117,7 @@ const cases: readonly Case[] = [
       ])
       const child = new ScriptedModel([ScriptedModel.say("CHILD_OK"), ScriptedModel.say("CHILD_OK")])
       const memory = volatileMemory()
-      const machine = new Machine({ memory, heads: new VolatileHead(), selectModel: (target) => target.equals(root) ? rootModel : child })
+      const machine = new Machine({ memory, heads: new VolatileHead(), executors: [new ModelExecutor((target) => target.equals(root) ? rootModel : child)] })
       machine.start(exportBundle(source, root), unit(memory))
       const result = await machine.run(8)
       assert.equal(result.steps, 4)
@@ -130,12 +143,39 @@ const cases: readonly Case[] = [
       }, 1_024)
       const model = new ScriptedModel([ScriptedModel.call("spawn", { command: "true", waitMs: 1_000 }), ScriptedModel.say("DONE")])
       const memory = volatileMemory()
-      const machine = new Machine({ memory, heads: new VolatileHead(), selectModel: () => model, tools: tools.tools })
+      const machine = new Machine({ memory, heads: new VolatileHead(), executors: [new ModelExecutor(() => model)], tools: tools.tools })
       machine.start(exportBundle(source, root), unit(memory))
       const result = await machine.run(5)
       await tools.shutdown()
       assert.equal(readEvent(memory, result.head).kind, "output")
       assert.equal(text(machine.compile()), "DONE")
+    },
+  },
+  {
+    name: "bash-entry-runs-as-root-computation",
+    run: async () => {
+      const workspace = mkdtempSync(join(tmpdir(), "berry-entry-eval-"))
+      try {
+        const source = volatileMemory()
+        const root = descriptor(source, "root", "input=$(cat)\nprintf 'CODE:%s:%s' \"$BERRY_ARGUMENT\" \"$input\"", [], [], "bash")
+        const memory = volatileMemory()
+        const argument = memory.append(encodeJson({ token: "alpha" }), [])
+        const executors: string[] = []
+        const machine = new Machine({
+          memory,
+          heads: new VolatileHead(),
+          executors: [new BashExecutor(memory, new HostComputer({ root: workspace, environment: {}, isolated: false }), 5_000, 4_096)],
+          observe: (event) => { if (event.kind === "machine.executor") executors.push(event.executor) },
+        })
+        machine.start(exportBundle(source, root), argument)
+        const result = await machine.run(2)
+        assert.equal(result.steps, 1)
+        assert.equal(machine.terminal, true)
+        assert.equal(text(machine.compile()), `CODE:${argument}:{"token":"alpha"}`)
+        assert.deepEqual(executors, [memory.append(executorData("bash"), []).toString()])
+      } finally {
+        rmSync(workspace, { recursive: true, force: true })
+      }
     },
   },
   {
@@ -176,7 +216,7 @@ const cases: readonly Case[] = [
       const machine = new Machine({
         memory,
         heads: new VolatileHead(),
-        selectModel: () => model,
+        executors: [new ModelExecutor(() => model)],
         observe: (event) => {
           if (event.kind === "processor.output") {
             kinds.push(...event.kinds)
@@ -202,15 +242,18 @@ const cases: readonly Case[] = [
     name: "reference-factory-fanout-invokes-returned-programs",
     run: async () => {
       const source = volatileMemory()
-      const factoryA = descriptor(source, "factory_a", "FACTORY_A")
-      const factoryB = descriptor(source, "factory_b", "FACTORY_B")
+      const executor = source.append(executorData("model"), [])
+      const factoryA = descriptor(source, "factory_a", `FACTORY_A ${executor}`, [], [executor])
+      const factoryB = descriptor(source, "factory_b", `FACTORY_B ${executor}`, [], [executor])
       const root = descriptor(source, "root", "ROOT", [factoryA, factoryB])
       const programTextA = new Block(encoder.encode("PROGRAM_A"), []).address
       const programTextB = new Block(encoder.encode("PROGRAM_B"), []).address
-      const programDataA = contextDescriptorData({ name: "program_a", description: "program a", parameters: schema }, 0)
-      const programDataB = contextDescriptorData({ name: "program_b", description: "program b", parameters: schema }, 0)
-      const programA = new Block(programDataA, [programTextA]).address
-      const programB = new Block(programDataB, [programTextB]).address
+      const programEdgesA = edgeSet([executor, programTextA])
+      const programEdgesB = edgeSet([executor, programTextB])
+      const programDataA = contextDescriptorData({ name: "program_a", description: "program a", parameters: schema }, programEdgesA.findIndex((edge) => edge.equals(executor)), programEdgesA.findIndex((edge) => edge.equals(programTextA)))
+      const programDataB = contextDescriptorData({ name: "program_b", description: "program b", parameters: schema }, programEdgesB.findIndex((edge) => edge.equals(executor)), programEdgesB.findIndex((edge) => edge.equals(programTextB)))
+      const programA = new Block(programDataA, programEdgesA).address
+      const programB = new Block(programDataB, programEdgesB).address
       const kinds: string[] = []
       const invocationNames: string[] = []
       const forks: string[] = []
@@ -219,16 +262,16 @@ const cases: readonly Case[] = [
           const results = context.messages.filter((message) => message.role === "tool").length
           if (context.entry === "PROGRAM_A") return ScriptedModel.say("PROGRAM_A_OK")
           if (context.entry === "PROGRAM_B") return ScriptedModel.say("PROGRAM_B_OK")
-          if (context.entry === "FACTORY_A" && results === 0) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("PROGRAM_A")), edges: [] })
-          if (context.entry === "FACTORY_B" && results === 0) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("PROGRAM_B")), edges: [] })
-          if (context.entry === "FACTORY_A" && results === 1) return ScriptedModel.call("store", { data: encodeHex(programDataA), edges: [programTextA.toString()] })
-          if (context.entry === "FACTORY_B" && results === 1) return ScriptedModel.call("store", { data: encodeHex(programDataB), edges: [programTextB.toString()] })
-          if (context.entry === "FACTORY_A") return { items: [{ kind: "reference", address: programA.toString() }], finishReason: "stop" }
-          if (context.entry === "FACTORY_B") return { items: [{ kind: "reference", address: programB.toString() }], finishReason: "stop" }
+          if (context.entry.startsWith("FACTORY_A") && results === 0) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("PROGRAM_A")), edges: [] })
+          if (context.entry.startsWith("FACTORY_B") && results === 0) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("PROGRAM_B")), edges: [] })
+          if (context.entry.startsWith("FACTORY_A") && results === 1) return ScriptedModel.call("store", { data: encodeHex(programDataA), edges: programEdgesA.map(String) })
+          if (context.entry.startsWith("FACTORY_B") && results === 1) return ScriptedModel.call("store", { data: encodeHex(programDataB), edges: programEdgesB.map(String) })
+          if (context.entry.startsWith("FACTORY_A")) return { items: [{ kind: "reference", address: programA.toString() }], finishReason: "stop" }
+          if (context.entry.startsWith("FACTORY_B")) return { items: [{ kind: "reference", address: programB.toString() }], finishReason: "stop" }
           if (results === 0) return ScriptedModel.bundle({ tool: "factory_a", args: {} }, { tool: "factory_b", args: {} })
           if (results === 2) return ScriptedModel.bundle(
-            { tool: "call", args: { target: programA.toString(), argument: context.argument.address } },
-            { tool: "call", args: { target: programB.toString(), argument: context.argument.address } },
+            { tool: "call", args: { tool: programA.toString(), argument: context.argument.address } },
+            { tool: "call", args: { tool: programB.toString(), argument: context.argument.address } },
           )
           assert.match(context.messages.flatMap((message) => message.content).flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n"), /PROGRAM_A_OK/)
           assert.match(context.messages.flatMap((message) => message.content).flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n"), /PROGRAM_B_OK/)
@@ -239,7 +282,7 @@ const cases: readonly Case[] = [
       const machine = new Machine({
         memory,
         heads: new VolatileHead(),
-        selectModel: () => model,
+        executors: [new ModelExecutor(() => model)],
         observe: (event) => {
           if (event.kind === "processor.output") {
             kinds.push(...event.kinds)

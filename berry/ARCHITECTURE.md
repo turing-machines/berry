@@ -13,7 +13,7 @@ Memory + root --exportBundle--> Bundle
 Bundle --import--> Memory + root
 Memory + Bundle + HeadStorage --Machine.start--> computation
 Memory + head --Processor.compile--> Context
-Context + Model --generate--> Generation
+Context + Executor --execute--> Generation
 head --Processor.state--> terminal | waiting(children, tools) | ready(Compiled)
 ready(Compiled) + Generation --Processor.step--> head
 Tool invocation + handler --Machine--> result Address
@@ -21,8 +21,8 @@ Tool invocation + handler --Machine--> result Address
 
 Compilation and linking happen before execution. The Processor never reads a source tree,
 resolves a source symbol, parses a path, discovers an entry file, or applies a
-source convention. The same Bundle is independent of the Model that later
-executes it.
+source convention. The same Bundle is independent of the executor implementation
+and Model that later execute it.
 
 `seed/`, file names, directories, frontmatter, manifests, namespaces, tool
 declarations, and entry-file conventions are possible source-language layers.
@@ -144,8 +144,10 @@ The linker returns only the Address of the linked root. Its source name is
 absent from Memory. `exportBundle` is the separate composition that serializes
 its closure.
 
-Berry's first source frontend reads Markdown definitions with exactly `name`,
-`description`, `parameters`, and `tools` in YAML frontmatter and a text body.
+Berry's first source frontend reads Markdown definitions with `name`,
+`description`, `parameters`, `tools`, optional `executor`, and a text body.
+An absent `executor` compiles as `model`; this default exists only in the source
+frontend, never in Processor state.
 The root name is supplied explicitly to the compiler. `tools` names direct
 ContextDescriptor dependencies. Files and directories are merely source containers: no
 file name or entry-file convention has runtime meaning. The compiler emits one
@@ -163,9 +165,9 @@ symbolic reference occurred.
 
 Text is arbitrary textual data. It is not intrinsically code or executable.
 `entry` is only the role of an Address selected by a ContextDescriptor. Any Block whose
-data is valid UTF-8 can occupy that role. A Model consumes compiled Context and
-produces a Generation outside the deterministic step; model identity is not
-embedded in the text or origin record.
+data is valid UTF-8 can occupy that role. A connected Executor consumes compiled
+Context and produces a Generation outside the deterministic step. Executor
+implementation and model identity are not embedded in the entry or origin record.
 
 Binary data requires no second memory species. Its bytes are the `Data` of an
 ordinary Block, normally a leaf. A media type is not a property of those bytes:
@@ -178,14 +180,16 @@ A ContextDescriptor is not a Memory species. It is the Processor's contextual de
 of an ordinary Block selected as an execution target:
 
 ```text
-ContextDescriptor = ToolDefinition x entry-edge x finite-set(ContextDescriptor Address)
+ContextDescriptor = ToolDefinition x Executor Address x entry-edge x finite-set(ContextDescriptor Address)
 ToolDefinition = { name, description, parameters }
 ```
 
-ContextDescriptor data is `u32be entry-edge-index` followed by the canonical JSON form
+ContextDescriptor data is `u32be executor-edge-index`, `u32be entry-edge-index`,
+then the canonical JSON form
 of its ToolDefinition. No tag, magic, or version is present: selection as an
 execution target supplies the decoder. The indexed edge must stand as UTF-8
-text. Every other
+text. An Executor Address is the Address of an ordinary UTF-8 name leaf. It is
+resolved only against the executors explicitly connected to Machine. Every other
 edge is a directly available ContextDescriptor. Their ToolDefinitions supply their names,
 descriptions, and JSON Schemas. Direct tool names are unique and cannot equal
 a connected tool name or the raw `call` projection. There is no separate Program, Scope,
@@ -274,12 +278,12 @@ Registers = { head, base, tag, frame? }
 Machine start appends `origin(target=root, argument)`. Both operands must stand,
 and the target must decode as a ContextDescriptor. Origin has no predecessor and is the zero of its line.
 Its address becomes `head`, `base`, and `tag`, so the initial event window is
-empty. The Model that produces the next Generation can be replaced without
-changing the imported Bundle.
+empty. Connected executor implementations and any Model that produces a
+Generation can be replaced without changing the imported Bundle.
 
 ## 10. Context compilation and addressability
 
-Before a Model step, the Processor deterministically compiles the selected line
+Before an executor step, the Processor deterministically compiles the selected line
 into a context:
 
 ```text
@@ -321,7 +325,7 @@ invocations, or ready with the registers and one compiled Context plus its
 transient bindings. `Processor.step` consumes that
 ready state and one Generation. The binding used to validate a Generation is
 therefore the same binding that produced its Context; Machine does not repeat the
-line fold or Context compilation around a Model call.
+line fold or Context compilation around an executor call.
 
 A provider tool call is a projection, not execution state. A call named for a
 direct ContextDescriptor encodes its JSON arguments as an ordinary leaf. A call
@@ -329,7 +333,7 @@ named for a connected tool uses that tool's boundary encoder, which may put
 visible Address operands in the argument Block's edge set. Both lower to the
 same `invoke(tool Address, argument Address)` output item. Recompilation renders
 that pair under its visible definition when the argument decodes to a JSON
-object; otherwise it renders raw `call {target, argument}`. The transient
+object; otherwise it renders raw `call {tool, argument}`. The transient
 name-to-Address bindings are derived afresh and are never stored as names in
 Memory.
 
@@ -353,7 +357,7 @@ invoke(tool Address, argument Address)
 ```
 
 Both Addresses must stand. A Model may originate either Address only through a
-definition visible in its exact compiled Context. `call {target, argument}` is
+definition visible in its exact compiled Context. `call {tool, argument}` is
 the raw provider projection of the same pair, not a second recorded operation.
 It requires two exact visible Addresses and performs no path, alias, relative
 lookup, implicit argument construction, or context inheritance.
@@ -420,8 +424,8 @@ therefore determine scheduling and replay for both cases.
 
 Memory owns immutable values and hash verification. Processor owns event
 meaning, register derivation, context compilation, tool binding, and transitions.
-Model supplies one proposed generation to one step. Machine owns the selected
-head, model scheduling, frame and handler scheduling, and Bundle import. World
+Executor supplies one proposed generation to one step. Machine owns the selected
+head, executor scheduling, frame and handler scheduling, and Bundle import. World
 owns outside input serialization, cancellation, and host-effect adapters. None
 may move linking, source-name resolution, or source conventions into Processor.
 
@@ -450,12 +454,14 @@ head. Each durable child selection makes all preceding work in that child
 recoverable solely from the root head; no task journal or mutable child registry
 exists.
 
-Machine chooses a Model for every step from the derived ContextDescriptor target and
-registers. The choice is scheduling state, not an invocation, register, Block,
-or Bundle field. A context frame inherits `tag`, while the scheduler remains
-free to execute it with another Model. A host capability is never a Model or
-ContextDescriptor; it is a connected Tool handler selected by its exact
-descriptor Address.
+Machine resolves every ready ContextDescriptor's Executor Address against its
+explicit executor bindings. The binding is authority, not an invocation,
+register, or Block. A context frame inherits `tag`. `ModelExecutor` delegates
+one step to a Model selected from the target and registers, so model choice
+remains scheduling state. `BashExecutor` instead runs the textual entry through
+Computer and returns its stdout as the frame's Generation. A host capability is
+never a Model or ContextDescriptor; it is a connected Tool handler selected by
+its exact descriptor Address.
 
 Machine drives open frames and unresolved connected tools concurrently. Each
 result is recorded when it arrives and observers see every new head. The
@@ -499,6 +505,14 @@ process, `stdin` writes text or bytes from an argument edge and observes bounded
 output, and `stop` terminates and removes it. Every wait has either an explicit
 positive timeout, immediate observation, caller cancellation, or process
 termination as its bound.
+
+`BashExecutor` is a separate composition over the same Computer port. It launches
+the Context entry as Bash under the stable Context request, writes the argument
+Block's bytes to stdin, exposes its Address as `BERRY_ARGUMENT`, and closes stdin.
+A successful UTF-8 stdout becomes text output; other stdout becomes
+`application/octet-stream` data. Empty stdout is an empty terminal output.
+Nonzero exit, signal termination, timeout, and output overflow fault the step.
+It creates no hidden invocation: the existing context frame is the process frame.
 
 For any invocation, request identity is exactly `(request Address, slot)`. Its
 boundary spelling is `request-address:slot`, already used by the provider tool

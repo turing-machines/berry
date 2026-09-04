@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { loadEnvFile } from "node:process"
 import { ModelFactory } from "../adapters/model-factory.ts"
+import { ModelExecutor } from "../adapters/model-executor.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { compileSeed } from "../composition/seed.ts"
@@ -75,14 +76,14 @@ for (const name of models) {
     const memory = volatileMemory()
     const graphRoot = importBundle(memory, bundle)
     const graph = closure(memory, graphRoot)
-    assert.equal(graph.length, 18)
-    assert.equal(incomingShared(memory, graphRoot), 0)
+    assert.equal(graph.length, 19)
+    assert.equal(incomingShared(memory, graphRoot), 1)
 
     const model = new CountedModel(factory.create(name, { maxOutput: 4_096 }))
     const machine = new Machine({
       memory,
       heads: new VolatileHead(),
-      selectModel: () => model,
+      executors: [new ModelExecutor(() => model)],
       observe: (event) => trace.push(event),
     })
     const initial = machine.start(bundle, memory.append(encodeJson({}), []))
@@ -135,7 +136,7 @@ for (const name of models) {
       root: graphRoot.toString(),
       bundleBytes: bundle.length,
       bundleBlocks: graph.length,
-      sharedBlocks: 0,
+      sharedBlocks: 1,
       generations: model.calls,
       processorSteps: result.steps,
       invocations,

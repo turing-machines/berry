@@ -1,4 +1,4 @@
-import { Address, ADDRESS_PATTERN } from "../memory/address.ts"
+import { Address } from "../memory/address.ts"
 import type { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { decodeText } from "./text.ts"
@@ -8,21 +8,7 @@ import { contextInvocation, line, registers, type Line, type Registers } from ".
 import { contentEdges, invocationAt, isInvocation, isOutputContent, readEvent, requestId, type Content, type Event, type Invocation } from "./record.ts"
 import { decodeJson, isJsonObject, jsonText, type Json } from "./json.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
-import type { ToolSet } from "./tool.ts"
-
-const rawCall: ToolDefinition = {
-  name: "call",
-  description: "Invoke one visible tool Address with one visible argument Block.",
-  parameters: {
-    type: "object",
-    required: ["target", "argument"],
-    additionalProperties: false,
-    properties: {
-      target: { type: "string", pattern: ADDRESS_PATTERN },
-      argument: { type: "string", pattern: ADDRESS_PATTERN },
-    },
-  },
-}
+import { encodeInvocation, invocationDefinition, type ToolSet } from "./invocation.ts"
 
 const blockText = (block: Block): string => {
   let data: string
@@ -52,6 +38,7 @@ const argumentValue = (memory: Memory, argument: Address) => {
 
 export type Compiled = Readonly<{
   target: Address
+  executor: Address
   context: Context
   contexts: readonly Readonly<{ address: Address; definition: ToolDefinition }>[]
 }>
@@ -60,7 +47,7 @@ const toolCall = (memory: Memory, invocation: Invocation, contexts: Compiled["co
   const definition = tools.addressed(invocation.tool)?.tool.definition ?? contexts.find((binding) => binding.address.equals(invocation.tool))?.definition
   const argument = argumentValue(memory, invocation.argument).json
   if (definition !== undefined && isJsonObject(argument)) return { tool: definition.name, args: argument }
-  return { tool: "call", args: { target: invocation.tool.toString(), argument: invocation.argument.toString() } }
+  return encodeInvocation(invocation)
 }
 
 const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result" }>, connected: boolean): Readonly<{ content: readonly MessagePart[]; addresses: readonly Address[] }> => {
@@ -91,7 +78,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   const contexts = descriptor.tools.map((address) => {
     const definition = readContextDescriptor(memory, address)
     const name = definition.name
-    if (name === rawCall.name || tools.named(name) !== undefined) throw new Error(`context descriptor name collides with tool: ${name}`)
+    if (name === invocationDefinition.name || tools.named(name) !== undefined) throw new Error(`context descriptor name collides with tool: ${name}`)
     if (names.has(name)) throw new Error(`duplicate tool name: ${name}`)
     names.add(name)
     return { address, definition }
@@ -130,8 +117,8 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     entry,
     argument: argumentValue(memory, invoked.argument),
     messages: Object.freeze(messages),
-    tools: Object.freeze([...contexts.map((binding) => binding.definition), ...tools.bindings.map((binding) => binding.tool.definition), rawCall]),
+    tools: Object.freeze([...contexts.map((binding) => binding.definition), ...tools.bindings.map((binding) => binding.tool.definition), invocationDefinition]),
     addresses: Object.freeze([...addresses].sort()),
   })
-  return Object.freeze({ target: invoked.target, context, contexts: Object.freeze(contexts) })
+  return Object.freeze({ target: invoked.target, executor: descriptor.executor, context, contexts: Object.freeze(contexts) })
 }
