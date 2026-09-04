@@ -6,7 +6,7 @@ import { encodeHex, HEX_PATTERN } from "./hex.ts"
 import type { Context, ContextMessage, MessagePart, ToolDefinition } from "./model.ts"
 import { invocation, line, registers, type Line, type Registers } from "./registers.ts"
 import { contentEdges, instructionAt, instructionId, isInstruction, isOutputContent, readEvent, type Content, type Event, type Instruction } from "./record.ts"
-import { isJsonObject, type Json } from "./json.ts"
+import { decodeJson, isJsonObject, type Json } from "./json.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
 
 const instructions = (): readonly ToolDefinition[] => [
@@ -23,7 +23,16 @@ const instructions = (): readonly ToolDefinition[] => [
   {
     name: "call",
     description: "Fork one visible context descriptor by its exact address.",
-    parameters: { type: "object", required: ["target"], additionalProperties: false, properties: { target: { type: "string", pattern: ADDRESS_PATTERN }, base: { anyOf: [{ enum: ["head", "base"] }, { type: "string", pattern: ADDRESS_PATTERN }] }, argument: {} } },
+    parameters: {
+      type: "object",
+      required: ["target", "argument"],
+      additionalProperties: false,
+      properties: {
+        target: { type: "string", pattern: ADDRESS_PATTERN },
+        base: { anyOf: [{ enum: ["head", "base"] }, { type: "string", pattern: ADDRESS_PATTERN }] },
+        argument: { type: "string", pattern: ADDRESS_PATTERN },
+      },
+    },
   },
 ]
 
@@ -39,17 +48,27 @@ const contentParts = (memory: Memory, content: Content): readonly MessagePart[] 
   return { kind: "data", address: part.address.toString(), data: block.data(), mediaType: part.mediaType }
 })
 
+const argumentValue = (memory: Memory, argument: Address) => {
+  const block = memory.get(argument)
+  if (block === undefined) throw new Error(`argument does not stand: ${argument}`)
+  try {
+    return { address: argument.toString(), json: decodeJson(block.data()) }
+  } catch {
+    return { address: argument.toString() }
+  }
+}
+
 export type ToolBinding = Readonly<{ target: Address; definition: ToolDefinition }>
 
-const toolCall = (item: Instruction, bindings: readonly ToolBinding[]): Readonly<{ tool: string; args: Json }> => {
+const toolCall = (memory: Memory, item: Instruction, bindings: readonly ToolBinding[]): Readonly<{ tool: string; args: Json }> => {
   switch (item.kind) {
     case "load": return { tool: "load", args: { from: item.from.toString() } }
     case "store": return { tool: "store", args: { data: item.data, edges: item.edges.map(String) } }
     case "call": {
       const name = bindings.find((binding) => binding.target.equals(item.target))?.definition.name
-      const argument = item.argument ?? {}
+      const argument = argumentValue(memory, item.argument).json
       if (name !== undefined && item.base === "head" && isJsonObject(argument)) return { tool: name, args: argument }
-      return { tool: "call", args: { target: item.target.toString(), base: item.base instanceof Address ? item.base.toString() : item.base, ...(item.argument === undefined ? {} : { argument: item.argument }) } }
+      return { tool: "call", args: { target: item.target.toString(), base: item.base instanceof Address ? item.base.toString() : item.base, argument: item.argument.toString() } }
     }
   }
 }
@@ -102,6 +121,7 @@ export const compile = (memory: Memory, history: Line, state: Registers): Compil
   const base = history.findIndex(({ address }) => address.equals(state.base))
   if (base < 0) throw new Error("base is not on the selected line")
   const addresses = new Set<string>(text.edges.filter((edge) => system.includes(edge.toString())).map(String))
+  addresses.add(invoked.argument.toString())
   const messages: ContextMessage[] = []
   for (let at = base + 1; at < history.length; at += 1) {
     const { address, event } = history[at] as Line[number]
@@ -113,7 +133,7 @@ export const compile = (memory: Memory, history: Line, state: Registers): Compil
       const words = event.items.filter(isOutputContent)
       const instructions = event.items.filter(isInstruction)
       for (const visible of contentEdges(words)) addresses.add(visible.toString())
-      const calls = instructions.map((item, slot) => ({ id: instructionId(address, slot), ...toolCall(item, bindings) }))
+      const calls = instructions.map((item, slot) => ({ id: instructionId(address, slot), ...toolCall(memory, item, bindings) }))
       if (calls.length > 0) addresses.add(address.toString())
       messages.push({ role: "assistant", content: contentParts(memory, words), ...(calls.length === 0 ? {} : { calls }) })
     }
@@ -135,7 +155,7 @@ export const compile = (memory: Memory, history: Line, state: Registers): Compil
   const context = Object.freeze({
     request: invoked.request,
     system,
-    ...(invoked.argument === undefined ? {} : { argument: invoked.argument }),
+    argument: argumentValue(memory, invoked.argument),
     messages: Object.freeze(messages),
     tools: Object.freeze([...bindings.map((binding) => binding.definition), ...processorInstructions]),
     addresses: Object.freeze([...addresses].sort()),

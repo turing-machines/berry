@@ -113,18 +113,19 @@ def replay() -> tuple[dict[str, str], bytes, dict[str, str], dict[str, str]]:
     memory = Memory()
     root = memory.append(b"root", ())
     child = memory.append(b"child", ())
+    argument = memory.append(b"argument", ())
 
     def record(edges: tuple[str, ...], semantic: dict[str, Any], body: Callable[[dict[str, int]], dict[str, object]]) -> str:
         ordered = tuple(sorted(set(edges)))
         indices = {address: at for at, address in enumerate(ordered)}
         return memory.event(ordered, semantic, body(indices))
 
-    origin = record((root,), {"event": "origin", "target": root}, lambda edge: {"event": "origin", "target": edge[root]})
-    call = {"kind": "call", "target": child, "base": "head", "argument": {"job": "x"}}
+    origin = record((root, argument), {"event": "origin", "target": root, "argument": argument}, lambda edge: {"event": "origin", "target": edge[root], "argument": edge[argument]})
+    call = {"kind": "call", "target": child, "base": "head", "argument": argument}
     request = record(
-        (origin, child),
+        (origin, child, argument),
         {"event": "output", "predecessor": origin, "call": call},
-        lambda edge: {"event": "output", "finishReason": "tool", "items": [{"argument": {"job": "x"}, "base": "head", "call": edge[child]}], "predecessor": edge[origin]},
+        lambda edge: {"event": "output", "finishReason": "tool", "items": [{"argument": edge[argument], "base": "head", "call": edge[child]}], "predecessor": edge[origin]},
     )
     frame = record((request,), {"event": "frame", "request": request, "slot": 0}, lambda edge: {"event": "frame", "request": edge[request], "slot": 0})
     selected = record((request, frame), {"event": "selection", "predecessor": request, "head": frame}, lambda edge: {"event": "selection", "head": edge[frame], "predecessor": edge[request]})
@@ -132,7 +133,7 @@ def replay() -> tuple[dict[str, str], bytes, dict[str, str], dict[str, str]]:
     advanced = record((selected, returned), {"event": "selection", "predecessor": selected, "head": returned}, lambda edge: {"event": "selection", "head": edge[returned], "predecessor": edge[selected]})
     result = record((advanced, request, returned), {"event": "result", "predecessor": advanced, "request": request, "slot": 0, "value": returned}, lambda edge: {"event": "result", "predecessor": edge[advanced], "request": edge[request], "slot": 0, "value": edge[returned]})
     final = record((result,), {"event": "output", "predecessor": result}, lambda edge: {"event": "output", "finishReason": "stop", "items": [{"text": "root:done"}], "predecessor": edge[result]})
-    addresses = {"root": root, "child": child, "origin": origin, "request": request, "frame": frame, "selected": selected, "returned": returned, "advanced": advanced, "result": result, "final": final}
+    addresses = {"root": root, "child": child, "argument": argument, "origin": origin, "request": request, "frame": frame, "selected": selected, "returned": returned, "advanced": advanced, "result": result, "final": final}
     return addresses, memory.bundle(final), memory.registers(final), memory.registers(returned)
 
 

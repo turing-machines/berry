@@ -15,6 +15,7 @@ import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import type { Model } from "../processor/model.ts"
 import { Processor } from "../processor/processor.ts"
+import { encodeJson } from "../processor/json.ts"
 import type { Computer, ComputerEvent } from "../world/computer.ts"
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
@@ -51,7 +52,7 @@ test("every selected child head survives restart through the root head", async (
     }
     const choose = (): Model => model
     const failed = new Machine({ memory, heads, selectModel: choose })
-    failed.start(exportBundle(source, root))
+    failed.start(exportBundle(source, root), memory.append(encodeJson({}), []))
     await assert.rejects(failed.run(cut), new RegExp(`exceeded ${cut} processor steps`))
 
     const restoredHead = heads.read()
@@ -96,7 +97,7 @@ test("Machine rejects a stale selected-head owner", () => {
   const memory = volatileMemory()
   const heads = new VolatileHead()
   const first = new Machine({ memory, heads, selectModel: () => new ScriptedModel([]) })
-  first.start(exportBundle(source, root))
+  first.start(exportBundle(source, root), memory.append(encodeJson({}), []))
   const second = new Machine({ memory, heads, selectModel: () => new ScriptedModel([]) })
   second.start()
 
@@ -125,7 +126,7 @@ test("an external effect receives the stable request and can deduplicate replay"
   const context = {
     request: `${"a".repeat(64)}:0`,
     system: "command",
-    argument: { command: "effect" },
+    argument: { address: "b".repeat(64), json: { command: "effect" } },
     messages: [],
     tools: [],
     addresses: [],

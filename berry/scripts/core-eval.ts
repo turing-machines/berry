@@ -17,9 +17,11 @@ import { instructionAt, readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
 import { encodeHex } from "../processor/hex.ts"
+import { decodeJson, encodeJson } from "../processor/json.ts"
 
 const encoder = new TextEncoder()
 const schema = Object.freeze({ type: "object" as const, additionalProperties: true })
+const unit = (memory: Memory) => memory.append(encodeJson({}), [])
 
 const descriptor = (
   memory: Memory,
@@ -51,7 +53,7 @@ const cases: readonly Case[] = [
       const root = importBundle(memory, compiled.bundle)
       assert.equal(readContextDescriptor(memory, root).name, "shell")
       assert.equal(closure(memory, root).length, 20)
-      assert.deepEqual(new Processor(memory).compile(new Processor(memory).origin(root)).tools.map((tool) => tool.name), ["command", "workflow", "load", "store", "call"])
+      assert.deepEqual(new Processor(memory).compile(new Processor(memory).origin(root, unit(memory))).tools.map((tool) => tool.name), ["command", "workflow", "load", "store", "call"])
     },
   },
   {
@@ -61,14 +63,17 @@ const cases: readonly Case[] = [
       const child = descriptor(memory, "child", "CHILD")
       const root = descriptor(memory, "root", "ROOT", [child])
       const processor = new Processor(memory)
-      const origin = processor.origin(root)
+      const origin = processor.origin(root, unit(memory))
       const caller = processor.step(processor.state(origin), ScriptedModel.call("child", { token: 7 }))
       const request = line(memory, caller).find(({ event }) => event.kind === "output")?.address
       assert.ok(request !== undefined)
       const call = instructionAt(memory, request, 0)
-      assert.equal(call.kind, "call")
-      assert.equal(call.kind === "call" ? call.target.toString() : "", child.toString())
-      assert.deepEqual(call.kind === "call" ? call.argument : undefined, { token: 7 })
+      if (call.kind !== "call") assert.fail("direct tool did not lower to call")
+      assert.equal(call.target.toString(), child.toString())
+      const argument = memory.get(call.argument)
+      assert.ok(argument !== undefined)
+      assert.deepEqual(decodeJson(argument.data()), { token: 7 })
+      assert.deepEqual(argument.edges, [])
       assert.deepEqual(processor.compile(caller).messages.at(-1)?.role, "assistant")
     },
   },
@@ -79,11 +84,11 @@ const cases: readonly Case[] = [
       const child = descriptor(memory, "child", "CHILD")
       const root = descriptor(memory, "root", `target=${child}`, [], [child])
       const processor = new Processor(memory)
-      const origin = processor.origin(root)
+      const origin = processor.origin(root, unit(memory))
       const context = processor.compile(origin)
       assert.ok(context.addresses.includes(child.toString()))
       assert.equal(context.tools.some((tool) => tool.name === "child"), false)
-      const caller = processor.step(processor.state(origin), ScriptedModel.call("call", { target: child.toString() }))
+      const caller = processor.step(processor.state(origin), ScriptedModel.call("call", { target: child.toString(), argument: context.argument.address }))
       const state = processor.state(caller)
       assert.equal(state.status === "waiting" ? state.children.length : 0, 1)
     },
@@ -100,8 +105,9 @@ const cases: readonly Case[] = [
         ScriptedModel.say("ROOT_OK"),
       ])
       const child = new ScriptedModel([ScriptedModel.say("CHILD_OK"), ScriptedModel.say("CHILD_OK")])
-      const machine = new Machine({ memory: volatileMemory(), heads: new VolatileHead(), selectModel: (target) => target.equals(root) ? rootModel : child })
-      machine.start(exportBundle(source, root))
+      const memory = volatileMemory()
+      const machine = new Machine({ memory, heads: new VolatileHead(), selectModel: (target) => target.equals(root) ? rootModel : child })
+      machine.start(exportBundle(source, root), unit(memory))
       const result = await machine.run(8)
       assert.equal(result.steps, 4)
       assert.equal(machine.terminal, true)
@@ -130,7 +136,7 @@ const cases: readonly Case[] = [
       const model = new ScriptedModel([ScriptedModel.call("command", { command: "true" }), ScriptedModel.say("DONE")])
       const memory = volatileMemory()
       const machine = new Machine({ memory, heads: new VolatileHead(), selectModel: (target) => target.equals(command) ? capability : model })
-      machine.start(exportBundle(source, root))
+      machine.start(exportBundle(source, root), unit(memory))
       const result = await machine.run(5)
       assert.equal(readEvent(memory, result.head).kind, "output")
       assert.equal(text(machine.compile()), "DONE")
@@ -179,7 +185,7 @@ const cases: readonly Case[] = [
           if (event.kind === "processor.fork") forks.push(event.request)
         },
       })
-      machine.start(exportBundle(source, root))
+      machine.start(exportBundle(source, root), unit(memory))
       const result = await machine.run(32)
       const terminal = readEvent(memory, result.head)
       assert.equal(terminal.kind === "output" && terminal.items[0]?.kind === "reference" ? terminal.items[0].address.toString() : undefined, finalAggregate.toString())
@@ -220,8 +226,8 @@ const cases: readonly Case[] = [
           if (context.system === "FACTORY_B") return { items: [{ kind: "reference", address: programB.toString() }], finishReason: "stop" }
           if (results === 0) return ScriptedModel.bundle({ tool: "factory_a", args: {} }, { tool: "factory_b", args: {} })
           if (results === 2) return ScriptedModel.bundle(
-            { tool: "call", args: { target: programA.toString() } },
-            { tool: "call", args: { target: programB.toString() } },
+            { tool: "call", args: { target: programA.toString(), argument: context.argument.address } },
+            { tool: "call", args: { target: programB.toString(), argument: context.argument.address } },
           )
           assert.match(context.messages.flatMap((message) => message.content).flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n"), /PROGRAM_A_OK/)
           assert.match(context.messages.flatMap((message) => message.content).flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n"), /PROGRAM_B_OK/)
@@ -238,7 +244,7 @@ const cases: readonly Case[] = [
           if (event.kind === "processor.fork") forks.push(event.request)
         },
       })
-      machine.start(exportBundle(source, root))
+      machine.start(exportBundle(source, root), unit(memory))
       await machine.run(32)
       assert.equal(machine.terminal, true)
       assert.equal(text(machine.compile()), "FACTORY_FANOUT_OK")

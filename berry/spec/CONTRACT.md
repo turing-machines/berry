@@ -25,7 +25,7 @@ Run the independent witness with:
 python3 spec/berry.py check spec/kit
 ```
 
-`replay.json` pins one closed-call graph containing origin, request, frame,
+`replay.json` pins one closed-call graph containing an addressed argument, origin, request, frame,
 child-head selections, result, and terminal output. The TypeScript runtime and
 the independent Python witness construct it from semantic events and must derive
 the same Addresses, register folds, and complete Bundle bytes.

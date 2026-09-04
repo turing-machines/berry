@@ -17,7 +17,7 @@ The processor instruction set is closed:
 - `load {from}` reads one visible Block by exact Address.
 - `store {data, edges}` appends lowercase hexadecimal bytes and an explicit set
   of visible edge Addresses.
-- `call {target, base?, argument?}` starts a visible context descriptor by exact Address.
+- `call {target, argument, base?}` starts a visible context descriptor by exact Address. Argument is the exact Address of one standing Block.
   Omitted `base` means `head` and gives the child an empty message window.
 
 Independent calls belong in one response and run concurrently. Each child

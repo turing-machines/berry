@@ -10,9 +10,11 @@ import type { Context } from "../processor/model.ts"
 import { Processor } from "../processor/processor.ts"
 import { readEvent } from "../processor/record.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
+import { encodeJson } from "../processor/json.ts"
 import { inputContent } from "../server/input.ts"
 
 const bytes = (...values: number[]): Uint8Array => Uint8Array.from(values)
+const argument = (memory: Memory) => memory.append(encodeJson({}), [])
 const descriptor = (memory: Memory, name: string, system: string, tools: readonly ReturnType<Memory["append"]>[] = []) => {
   const text = memory.append(new TextEncoder().encode(system), [])
   const edges = edgeSet([text, ...tools])
@@ -23,7 +25,7 @@ test("Processor records binary data as a leaf and projects its use-site media ty
   const memory = volatileMemory()
   const target = descriptor(memory, "root", "SYSTEM")
   const processor = new Processor(memory)
-  const origin = processor.origin(target)
+  const origin = processor.origin(target, argument(memory))
   const input = processor.input(origin, [
     { kind: "text", text: "inspect" },
     { kind: "data", data: bytes(0, 1, 2, 255), mediaType: "image/png" },
@@ -47,7 +49,7 @@ test("Processor stores binary model output in the same algebra", () => {
   const memory = volatileMemory()
   const target = descriptor(memory, "root", "SYSTEM")
   const processor = new Processor(memory)
-  const origin = processor.origin(target)
+  const origin = processor.origin(target, argument(memory))
   const output = processor.step(processor.state(origin), {
     items: [{ kind: "data", data: bytes(9, 8, 7), mediaType: "audio/mpeg" }],
     finishReason: "stop",
@@ -71,7 +73,7 @@ test("closed call preserves binary output as tool-result content", () => {
   const childSystem = descriptor(memory, "child", "CHILD")
   const rootSystem = descriptor(memory, "root", "ROOT", [childSystem])
   const processor = new Processor(memory)
-  const origin = processor.origin(rootSystem)
+  const origin = processor.origin(rootSystem, argument(memory))
   const caller = processor.step(processor.state(origin), {
     items: [{ kind: "call", tool: "child", arguments: {} }],
     finishReason: "tool",
@@ -93,6 +95,7 @@ test("OpenAI adapter materializes provider-native multimodal parts", () => {
   const context: Context = {
     request: "request",
     system: "SYSTEM",
+    argument: { address: "0".repeat(64), json: {} },
     messages: [{ role: "user", content: [
       { kind: "text", text: "inspect" },
       { kind: "data", address: "1".repeat(64), data: bytes(1, 2), mediaType: "image/png" },
@@ -120,6 +123,7 @@ test("OpenRouter adapter owns its video extension", async () => {
   const generation = await model.generate({
     request: "request",
     system: "SYSTEM",
+    argument: { address: "0".repeat(64), json: {} },
     messages: [{ role: "user", content: [{ kind: "data", address: "3".repeat(64), data: bytes(5, 6), mediaType: "video/mp4" }] }],
     tools: [],
     addresses: [],

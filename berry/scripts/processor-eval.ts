@@ -11,6 +11,7 @@ import { importBundle } from "../memory/bundle.ts"
 import { closure } from "../memory/graph.ts"
 import { ModelCatalog } from "../model/catalog.ts"
 import type { Context, Generation, Model } from "../processor/model.ts"
+import { encodeJson } from "../processor/json.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"
 import { readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
@@ -150,7 +151,7 @@ for (const modelName of models) {
       if (shared !== scenario.sharedBlocks) throw new Error(`graph has ${shared} shared blocks, expected ${scenario.sharedBlocks}`)
       model = new CountedModel(factory.create(modelName, { maxOutput: 4_096 }))
       const machine = new Machine({ memory, heads: new VolatileHead(), selectModel: () => model as CountedModel, observe: (event) => trace.push(event) })
-      machine.start(compiled.bundle, { scenario: scenario.name })
+      machine.start(compiled.bundle, memory.append(encodeJson({ scenario: scenario.name }), []))
       const execution = await machine.run(128, AbortSignal.timeout(900_000))
       const terminal = readEvent(memory, execution.head)
       const final = terminal.kind === "output" ? terminal.items.flatMap((item) => item.kind === "text" ? [item.text] : []).join("\n") : ""

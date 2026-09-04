@@ -1,7 +1,6 @@
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { instructionAt, instructionId, readEvent, type Event } from "./record.ts"
-import type { Json } from "./json.ts"
 
 export type Registers = Readonly<{
   head: Address
@@ -54,15 +53,15 @@ export const registers = (memory: Memory, history: Line): Registers => {
   return state
 }
 
-export const invocation = (memory: Memory, state: Registers): Readonly<{ request: string; target: Address; argument?: Json }> => {
+export const invocation = (memory: Memory, state: Registers): Readonly<{ request: string; target: Address; argument: Address }> => {
   if (state.frame !== undefined) {
     const event = readEvent(memory, state.frame)
     if (event.kind !== "frame") throw new Error("frame register does not name a frame")
     const call = instructionAt(memory, event.request, event.slot)
     if (call.kind !== "call") throw new Error("frame slot is not a call")
-    return { request: instructionId(event.request, event.slot), target: call.target, ...(call.argument === undefined ? {} : { argument: call.argument }) }
+    return { request: instructionId(event.request, event.slot), target: call.target, argument: call.argument }
   }
   const event = readEvent(memory, state.tag)
   if (event.kind !== "origin") throw new Error("tag register does not name an origin event")
-  return { request: state.tag.toString(), target: event.target, ...(event.argument === undefined ? {} : { argument: event.argument }) }
+  return { request: state.tag.toString(), target: event.target, argument: event.argument }
 }

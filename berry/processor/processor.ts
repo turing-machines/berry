@@ -6,12 +6,12 @@ import type { Context, FinishReason, Generation, GenerationItem } from "./model.
 import { compile as compileContext, type Compiled } from "./compile.ts"
 import { appendEvent, instructionAt, instructionId, isInstruction, readEvent, type Content, type Event, type Instruction, type OutputItem } from "./record.ts"
 import { line, predecessor, registers, type Line, type Registers } from "./registers.ts"
-import { isJsonObject, type Json } from "./json.ts"
+import { encodeJson, isJsonObject, type Json } from "./json.ts"
 import { mediaType } from "./media.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
 
 export type ProcessorTrace =
-  | Readonly<{ kind: "processor.origin"; head: string; target: string; argument: boolean }>
+  | Readonly<{ kind: "processor.origin"; head: string; target: string; argument: string }>
   | Readonly<{ kind: "processor.input"; before: string; after: string }>
   | Readonly<{ kind: "processor.step.begin"; head: string; base: string; tag: string; frame?: string }>
   | Readonly<{ kind: "processor.context"; head: string; messages: number; visibleAddresses: number }>
@@ -65,7 +65,7 @@ const visibleAddress = (context: Context, value: Json | undefined, name: string)
   return address
 }
 
-const instruction = (item: Extract<GenerationItem, { kind: "call" }>, compiled: Compiled): Instruction => {
+const instruction = (memory: Memory, item: Extract<GenerationItem, { kind: "call" }>, compiled: Compiled): Instruction => {
   const context = compiled.context
   const args = jsonObject(item.arguments, item.tool)
   if (item.tool === "load") {
@@ -81,18 +81,18 @@ const instruction = (item: Extract<GenerationItem, { kind: "call" }>, compiled: 
     return { kind: "store", data: args["data"], edges: edgeSet(edges) }
   }
   if (item.tool === "call") {
-    exactKeys(args, ["target"], ["base", "argument"])
+    exactKeys(args, ["target", "argument"], ["base"])
     const base = args["base"] ?? "head"
     const resolvedBase = base === "head" || base === "base" ? base : visibleAddress(context, base, "call.base")
     return {
       kind: "call",
       target: visibleAddress(context, args["target"], "call.target"),
       base: resolvedBase,
-      ...(args["argument"] === undefined ? {} : { argument: args["argument"] }),
+      argument: visibleAddress(context, args["argument"], "call.argument"),
     }
   }
   const target = compiled.bindings.find((binding) => binding.definition.name === item.tool)?.target
-  if (target !== undefined) return { kind: "call", target, base: "head", argument: args }
+  if (target !== undefined) return { kind: "call", target, base: "head", argument: memory.append(encodeJson(args), []) }
   throw new Error(`unknown instruction: ${item.tool}`)
 }
 
@@ -170,10 +170,10 @@ export class Processor {
     this.#observe = observe
   }
 
-  origin(target: Address, argument?: Json): Address {
+  origin(target: Address, argument: Address): Address {
     readContextDescriptor(this.#memory, target)
-    const head = appendEvent(this.#memory, { kind: "origin", target, ...(argument === undefined ? {} : { argument }) })
-    this.#observe?.({ kind: "processor.origin", head: head.toString(), target: target.toString(), argument: argument !== undefined })
+    const head = appendEvent(this.#memory, { kind: "origin", target, argument })
+    this.#observe?.({ kind: "processor.origin", head: head.toString(), target: target.toString(), argument: argument.toString() })
     return head
   }
 
@@ -235,7 +235,7 @@ export class Processor {
         return { kind: "data", address: this.#memory.append(item.data, []), mediaType: mediaType(item.mediaType) }
       }
       if (item.kind === "reference") return { kind: "reference", address: visibleAddress(compiled.context, item.address, "reference.address") }
-      return instruction(item, compiled)
+      return instruction(this.#memory, item, compiled)
     })
     const output = appendEvent(this.#memory, { kind: "output", predecessor: before.head, items, finishReason: generation.finishReason })
     this.#observe?.({ kind: "processor.output", address: output.toString(), itemKinds: items.map((item) => item.kind), finishReason: generation.finishReason })

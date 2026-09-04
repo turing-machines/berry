@@ -2,7 +2,6 @@ import { Address } from "./memory/address.ts"
 import type { Block } from "./memory/block.ts"
 import { exportBundle, importBundle, type Bundle } from "./memory/bundle.ts"
 import type { Memory } from "./memory/memory.ts"
-import type { Json } from "./processor/json.ts"
 import type { Context, Model } from "./processor/model.ts"
 import { Processor, type InputContent, type ProcessorTrace } from "./processor/processor.ts"
 import type { Registers } from "./processor/registers.ts"
@@ -60,7 +59,9 @@ export class Machine {
     this.#processor = new Processor(options.memory, options.observe)
   }
 
-  start(bundle?: Bundle, argument?: Json): Registers {
+  start(): Registers
+  start(bundle: Bundle, argument: Address): Registers
+  start(bundle?: Bundle, argument?: Address): Registers {
     if (this.#head !== undefined) throw new Error("machine is already started")
     const standing = this.#heads.read()
     let restored = false
@@ -70,7 +71,7 @@ export class Machine {
       this.#head = standing
       restored = true
     } else {
-      if (bundle === undefined) throw new Error("fresh start requires a Bundle")
+      if (bundle === undefined || argument === undefined) throw new Error("fresh start requires a Bundle and argument Address")
       const target = importBundle(this.#memory, bundle)
       const head = this.#processor.origin(target, argument)
       this.#commit(head, "origin")

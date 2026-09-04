@@ -9,7 +9,7 @@ import { Machine } from "../machine.ts"
 import type { Address } from "../memory/address.ts"
 import { Memory } from "../memory/memory.ts"
 import { ModelCatalog } from "../model/catalog.ts"
-import type { Json } from "../processor/json.ts"
+import { encodeJson, type Json } from "../processor/json.ts"
 import type { Model } from "../processor/model.ts"
 import { readEvent } from "../processor/record.ts"
 import { readContextDescriptor } from "../processor/context-descriptor.ts"
@@ -87,7 +87,7 @@ export class Composition {
       observe: (event) => machineLog.trace(event.kind, event),
     })
     if (source === undefined) machine.start()
-    else machine.start(source.bundle, argument)
+    else machine.start(source.bundle, memory.append(encodeJson(argument ?? {}), []))
     const origin = readEvent(memory, machine.registers.tag)
     if (origin.kind !== "origin") throw new Error("machine tag does not name origin")
     const shell = readContextDescriptor(memory, origin.target)

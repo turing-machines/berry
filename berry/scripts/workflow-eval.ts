@@ -14,6 +14,7 @@ import { importBundle } from "../memory/bundle.ts"
 import { closure } from "../memory/graph.ts"
 import { ModelCatalog } from "../model/catalog.ts"
 import { encodeHex } from "../processor/hex.ts"
+import { encodeJson } from "../processor/json.ts"
 import type { Context, Generation, Model } from "../processor/model.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"
 import { isInstruction, readEvent } from "../processor/record.ts"
@@ -80,7 +81,7 @@ for (const name of models) {
       selectModel: () => model,
       observe: (event) => trace.push(event),
     })
-    const initial = machine.start(linked.bundle)
+    const initial = machine.start(linked.bundle, memory.append(encodeJson({}), []))
     machine.input([{ kind: "text", text: "Run the linked workflow." }])
     const result = await machine.run(64, AbortSignal.timeout(900_000))
     const context = machine.compile()

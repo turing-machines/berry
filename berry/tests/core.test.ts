@@ -7,6 +7,7 @@ import { compileSeed } from "../composition/seed.ts"
 import { readSource, type ContextDescriptorSource } from "../composition/source.ts"
 import { link } from "../link.ts"
 import { Machine } from "../machine.ts"
+import { Address } from "../memory/address.ts"
 import { Block, edgeSet } from "../memory/block.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import { closure } from "../memory/graph.ts"
@@ -14,10 +15,12 @@ import type { Memory } from "../memory/memory.ts"
 import { Processor } from "../processor/processor.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
 import { encodeHex } from "../processor/hex.ts"
+import { encodeJson, type Json } from "../processor/json.ts"
 import type { Model } from "../processor/model.ts"
-import { instructionId, readEvent } from "../processor/record.ts"
+import { instructionAt, instructionId, readEvent } from "../processor/record.ts"
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
+const argument = (memory: Memory, value: Json = {}): Address => memory.append(encodeJson(value), [])
 const schema = Object.freeze({ type: "object" as const, additionalProperties: true })
 const definition = (name: string, tools: readonly string[] = []): ContextDescriptorSource => Object.freeze({
   name,
@@ -92,7 +95,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   assert.equal(shell.name, "shell")
   assert.deepEqual(shell.tools.map(String).sort(), [command.toString(), workflow.toString()].sort())
   assert.equal(closure(memory, root).length, 20)
-  const context = new Processor(memory).compile(new Processor(memory).origin(root))
+  const context = new Processor(memory).compile(new Processor(memory).origin(root, argument(memory)))
   assert.deepEqual(context.tools.map((tool) => tool.name), ["command", "workflow", "load", "store", "call"])
   assert.doesNotMatch(context.system, /frontmatter|SKILL\.md|Programs:/)
 })
@@ -118,7 +121,7 @@ test("Processor lowers a ContextDescriptor tool to canonical call and preserves 
   const child = descriptor(memory, "child", "CHILD")
   const root = descriptor(memory, "root", "ROOT", [child])
   const processor = new Processor(memory)
-  const origin = processor.origin(root)
+  const origin = processor.origin(root, argument(memory))
   const initial = processor.compile(origin)
   assert.ok(initial.tools.some((tool) => tool.name === "child"))
   assert.equal(Object.isFrozen(initial.addresses), true)
@@ -137,7 +140,7 @@ test("Processor lowers a ContextDescriptor tool to canonical call and preserves 
   assert.equal(processor.compile(frame).request, frameEvent.kind === "frame" ? instructionId(frameEvent.request, frameEvent.slot) : undefined)
   assert.equal(childRegisters.tag.toString(), origin.toString())
   assert.equal(childRegisters.base.toString(), frame.toString())
-  assert.deepEqual(processor.compile(frame).argument, { job: "x" })
+  assert.deepEqual(processor.compile(frame).argument.json, { job: "x" })
   assert.deepEqual(processor.compile(frame).tools.map((tool) => tool.name), ["load", "store", "call"])
 
   const returned = processor.step(processor.state(frame), ScriptedModel.say("done"))
@@ -160,8 +163,8 @@ test("Processor rejects raw text targets and ambiguous ContextDescriptor tool na
   const root = descriptor(memory, "root", "ROOT", [left, right])
   const processor = new Processor(memory)
 
-  assert.throws(() => processor.origin(text), /JSON|context descriptor/)
-  assert.throws(() => processor.compile(processor.origin(root)), /duplicate tool name/)
+  assert.throws(() => processor.origin(text, argument(memory)), /JSON|context descriptor/)
+  assert.throws(() => processor.compile(processor.origin(root, argument(memory))), /duplicate tool name/)
 })
 
 test("a child can return a newly stored program by reference and its caller can invoke it", () => {
@@ -170,7 +173,7 @@ test("a child can return a newly stored program by reference and its caller can 
   const root = descriptor(memory, "root", "ROOT", [compiler])
   const processor = new Processor(memory)
   const hidden = memory.append(bytes("hidden"), [])
-  const origin = processor.origin(root)
+  const origin = processor.origin(root, argument(memory))
 
   assert.throws(() => processor.step(processor.state(origin), {
     items: [{ kind: "reference", address: hidden.toString() }],
@@ -202,10 +205,61 @@ test("a child can return a newly stored program by reference and its caller can 
   assert.equal(messageText(context.messages.at(-1)), program.toString())
   assert.ok(context.addresses.includes(program.toString()))
 
-  const launched = processor.step(processor.state(joined), ScriptedModel.call("call", { target: program.toString() }))
+  const launched = processor.step(processor.state(joined), ScriptedModel.call("call", { target: program.toString(), argument: processor.compile(joined).argument.address }))
   const running = processor.state(launched)
   assert.equal(running.status, "waiting")
   assert.equal(running.status === "waiting" ? processor.compile(running.children[0]!.head).system : undefined, "PROGRAM")
+})
+
+test("an argument Address transfers one visible graph value into a child", () => {
+  const memory = volatileMemory()
+  const payload = memory.append(bytes("payload"), [])
+  const artifact = memory.append(bytes("artifact"), [payload])
+  const producerSystem = memory.append(bytes(`PRODUCER ${artifact}`), [artifact])
+  const producerEdges = [producerSystem]
+  const producer = memory.append(contextDescriptorData({ name: "producer", description: "producer", parameters: schema }, 0), producerEdges)
+  const consumer = descriptor(memory, "consumer", "CONSUMER")
+  const rootSystem = memory.append(bytes(`ROOT ${consumer}`), [consumer])
+  const rootEdges = edgeSet([rootSystem, producer])
+  const root = memory.append(contextDescriptorData({ name: "root", description: "root", parameters: schema }, rootEdges.findIndex((edge) => edge.equals(rootSystem))), rootEdges)
+  const processor = new Processor(memory)
+  const origin = processor.origin(root, argument(memory))
+
+  let caller = processor.step(processor.state(origin), ScriptedModel.call("producer", {}))
+  let waiting = processor.state(caller)
+  let child = waiting.status === "waiting" ? waiting.children[0]?.head : undefined
+  assert.ok(child !== undefined)
+  child = processor.step(processor.state(child), { items: [{ kind: "reference", address: artifact.toString() }], finishReason: "stop" })
+  caller = processor.select(caller, child)
+  caller = processor.join(caller, child)
+  assert.ok(processor.compile(caller).addresses.includes(artifact.toString()))
+  const hidden = memory.append(bytes("hidden"), [])
+  assert.throws(() => processor.step(processor.state(caller), ScriptedModel.call("call", {
+    target: consumer.toString(),
+    argument: hidden.toString(),
+  })), /call\.argument is not visible/)
+
+  caller = processor.step(processor.state(caller), ScriptedModel.call("call", {
+    target: consumer.toString(),
+    argument: artifact.toString(),
+  }))
+  waiting = processor.state(caller)
+  child = waiting.status === "waiting" ? waiting.children[0]?.head : undefined
+  assert.ok(child !== undefined)
+  const frame = readEvent(memory, child)
+  assert.equal(frame.kind, "frame")
+  const call = frame.kind === "frame" ? instructionAt(memory, frame.request, frame.slot) : undefined
+  assert.ok(call?.kind === "call" && call.argument instanceof Address && call.argument.equals(artifact))
+  assert.ok(frame.kind === "frame" && memory.get(frame.request)?.edges.some((edge) => edge.equals(artifact)))
+  const context = processor.compile(child)
+  assert.deepEqual(context.argument, { address: artifact.toString() })
+  assert.ok(context.addresses.includes(artifact.toString()))
+
+  child = processor.step(processor.state(child), ScriptedModel.call("load", { from: artifact.toString() }))
+  assert.match(messageText(processor.compile(child).messages.at(-1)), new RegExp(encodeHex(bytes("artifact"))))
+  assert.ok(processor.compile(child).addresses.includes(payload.toString()))
+  child = processor.step(processor.state(child), ScriptedModel.call("load", { from: payload.toString() }))
+  assert.match(messageText(processor.compile(child).messages.at(-1)), new RegExp(encodeHex(bytes("payload"))))
 })
 
 test("Processor refuses to join a nonterminal child", () => {
@@ -214,7 +268,7 @@ test("Processor refuses to join a nonterminal child", () => {
   const child = descriptor(memory, "child", "CHILD", [grandchild])
   const root = descriptor(memory, "root", "ROOT", [child])
   const processor = new Processor(memory)
-  const origin = processor.origin(root)
+  const origin = processor.origin(root, argument(memory))
   const caller = processor.step(processor.state(origin), ScriptedModel.call("child", {}))
   const waiting = processor.state(caller)
   const childFrame = waiting.status === "waiting" ? waiting.children[0]?.head : undefined
@@ -242,12 +296,13 @@ test("Machine records each arrival and resumes after a native ContextDescriptor 
     },
   }
   const childB = new ScriptedModel([ScriptedModel.say("B_DONE")])
+  const memory = volatileMemory()
   const machine = new Machine({
-    memory: volatileMemory(),
+    memory,
     heads: new VolatileHead(),
     selectModel: (target) => target.equals(a) ? childA : target.equals(b) ? childB : rootModel,
   })
-  const origin = machine.start(exportBundle(source, root)).tag
+  const origin = machine.start(exportBundle(source, root), argument(memory)).tag
   machine.input([{ kind: "text", text: "run" }])
   const result = await machine.run(8)
 
@@ -283,8 +338,9 @@ test("nested ContextDescriptor visibility and scheduling derive only from direct
       return ScriptedModel.say("ROOT_DONE")
     },
   }
+  const memory = volatileMemory()
   const machine = new Machine({
-    memory: volatileMemory(),
+    memory,
     heads: new VolatileHead(),
     selectModel: (target) => {
       const key = target.toString()
@@ -292,7 +348,7 @@ test("nested ContextDescriptor visibility and scheduling derive only from direct
       return model
     },
   })
-  machine.start(exportBundle(source, root))
+  machine.start(exportBundle(source, root), argument(memory))
   const result = await machine.run(12)
 
   assert.equal(machine.terminal, true)

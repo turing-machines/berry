@@ -53,7 +53,7 @@ export class CommandModel implements Model {
   }
 
   async generate(context: Context, signal?: AbortSignal): Promise<Generation> {
-    const request = launch(context.request, context.argument)
+    const request = launch(context.request, context.argument.json)
     const local = new AbortController()
     const timer = setTimeout(() => local.abort(new DOMException("command timed out", "TimeoutError")), this.#timeoutMs)
     const lifetime = signal === undefined ? local.signal : AbortSignal.any([signal, local.signal])

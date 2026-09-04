@@ -208,13 +208,29 @@ line supplies the decoder, so events carry no magic or version prefix.
 The event algebra is:
 
 ```text
-origin(target, argument?)
+origin(target, argument)
 frame(request, slot)
 selection(predecessor, head)
 input(predecessor, content)
 output(predecessor, items, finishReason)
 result(predecessor, request, slot, value)
 ```
+
+An invocation is exactly two standing graph values:
+
+```text
+Invocation = Target Address x Argument Address
+```
+
+The Address is held by an event edge and becomes visible to the callee without
+copying or recursively expanding its graph. A native direct-tool JSON object is
+first encoded canonically as an ordinary leaf Block; naming an existing visible
+Block passes that same Address. The execution record therefore retains no
+inline/reference provenance distinction. The same law applies to an origin
+argument at machine start, except that origin is a host transition and therefore
+has no calling Model whose visibility must be checked. There is no absent
+argument in Processor semantics. A source frontend that exposes a zero-argument
+entry supplies the Address of its ordinary unit value.
 
 Input content and non-instruction output items use this algebra:
 
@@ -254,7 +270,8 @@ Registers = { head, base, tag, frame? }
 - `target`, `base`, and `argument` of a frame are derived from the call at its
   request and slot; they are not repeated in the frame.
 
-Machine start appends `origin(target=root)`. The target must decode as a ContextDescriptor. Origin has no predecessor and is the zero of its line.
+Machine start appends `origin(target=root, argument)`. Both operands must stand,
+and the target must decode as a ContextDescriptor. Origin has no predecessor and is the zero of its line.
 Its address becomes `head`, `base`, and `tag`, so the initial event window is
 empty. The Model that produces the next Generation can be replaced without
 changing the imported Bundle.
@@ -267,7 +284,7 @@ into a context:
 ```text
 request  = origin Address, or the exact frame request:slot
 system   = rendered text at the current ContextDescriptor's system edge
-argument = the origin or frame argument, when present
+argument = Address and, when its Block is canonical JSON, that derived JSON value
 messages = input | output | result after base through head, compiled to model roles
 tools    = load, store, call + direct tool definitions
 ```
@@ -306,7 +323,7 @@ line fold or Context compilation around a Model call.
 
 ContextDescriptor tools are a model projection, not another instruction family. A native
 model call named for a direct tool lowers to the one canonical Processor
-instruction `call(target=tool, base=head, argument=args)`. When history is
+instruction `call(target=tool, base=head, argument=Address(canonical Json(args)))`. When history is
 projected again, that canonical call is rendered under the direct tool name
 whenever it has the local-call shape; otherwise it is rendered as raw `call`.
 The transient name-to-Address binding is derived afresh from the current
@@ -330,7 +347,7 @@ The closed Processor instruction set is:
 ```text
 load(from)
 store(data, edges)
-call(target, base? = head, argument?)
+call(target, argument, base? = head)
 ```
 
 `load` observes exactly one visible Block. `store` appends lowercase
@@ -338,7 +355,9 @@ hexadecimal bytes with an explicit finite set of visible edges. Both operands
 are mandatory, including the empty set. `call` accepts the direct visible
 Address of a ContextDescriptor. An omitted base is `head`, selecting an empty child message window.
 An explicit base is `head`, `base`, or a visible Address on the current primary
-line. No instruction accepts a path.
+line. The argument is mandatory. A raw Model call supplies only the exact visible Address of an argument
+Block. No instruction accepts a path, retains inline/reference provenance, or
+infers an Address from a JSON string.
 
 ## 12. Closed call
 

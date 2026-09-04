@@ -35,7 +35,7 @@ export type ContextMessage =
 export type Context = Readonly<{
   request: string
   system: string
-  argument?: Json
+  argument: Readonly<{ address: string; json?: Json }>
   messages: readonly ContextMessage[]
   tools: readonly ToolDefinition[]
   addresses: readonly string[]
