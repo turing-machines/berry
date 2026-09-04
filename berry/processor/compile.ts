@@ -13,7 +13,7 @@ import { encodeInvocation, invocationDefinition, type ToolSet } from "./invocati
 const blockText = (block: Block): string => {
   let data: string
   try { data = decodeText(block) } catch { data = encodeHex(block.data()) }
-  return `${data}\nedges {${block.edges.map(String).join(", ")}}`
+  return `${data}\nedges {${block.edges.map((edge, index) => `${index}: ${edge}`).join(", ")}}`
 }
 
 const contentParts = (memory: Memory, content: Content): readonly MessagePart[] => content.map((part) => {
@@ -42,7 +42,9 @@ const toolCall = (memory: Memory, invocation: Invocation, contexts: Compiled["co
   if (connected !== undefined) {
     const argument = memory.get(invocation.argument)
     if (argument === undefined) throw new Error(`tool argument does not stand: ${invocation.argument}`)
-    return { call: { tool: connected.definition.name, args: connected.project(argument) }, addresses: [] }
+    const args = connected.project(argument)
+    const rendered = jsonText(args)
+    return { call: { tool: connected.definition.name, args }, addresses: argument.edges.filter((edge) => rendered.includes(edge.toString())) }
   }
   const definition = contexts.find((binding) => binding.address.equals(invocation.tool))?.definition
   const block = memory.get(invocation.argument)

@@ -1,0 +1,186 @@
+import { closeSync, constants, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeSync } from "node:fs"
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path"
+import type { Files, FileValue } from "../world/files.ts"
+
+export type FileSystemOptions = Readonly<{
+  root: string
+  create?: boolean
+  spellings?: Readonly<Record<string, string>>
+}>
+
+const compare = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0
+
+/** Confined host filesystem mechanics. Graph encoding belongs to World. */
+export class FileSystem implements Files {
+  readonly #root: string
+  readonly #spellings: readonly (readonly [string, string])[]
+  #temporary = 0
+
+  constructor(options: FileSystemOptions) {
+    const root = resolve(options.root)
+    if (options.create === true) mkdirSync(root, { recursive: true })
+    const stat = lstatSync(root)
+    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error("filesystem root must be a directory")
+    this.#root = realpathSync(root)
+    this.#spellings = Object.freeze(Object.entries(options.spellings ?? {}).map(([spoken, host]) => {
+      const target = resolve(host)
+      this.#confined(target, spoken)
+      return Object.freeze([spoken.replace(/\/+$/, ""), target] as const)
+    }).sort(([left], [right]) => right.length - left.length))
+  }
+
+  read(path: string): FileValue | undefined {
+    const target = this.#target(path)
+    try { return this.#read(target, path) } catch (error) {
+      if (FileSystem.#missing(error)) return undefined
+      throw error
+    }
+  }
+
+  write(path: string, value: FileValue): void {
+    const target = this.#target(path)
+    const parent = dirname(target)
+    this.#parents(parent, path)
+    const standing = existsSync(target) ? lstatSync(target) : undefined
+    if (standing?.isSymbolicLink() === true) throw new Error(`filesystem destination is a symbolic link: ${path}`)
+    if (value.kind === "file") {
+      if (standing !== undefined && !standing.isFile()) throw new Error(`filesystem destination is not a file: ${path}`)
+      const temporary = this.#temporaryPath(parent)
+      try {
+        const bytes = value.read()
+        if (bytes.length !== value.size) throw new Error(`filesystem file changed while writing: expected ${value.size} bytes, read ${bytes.length}`)
+        this.#writeBytes(temporary, bytes)
+        renameSync(temporary, target)
+      } catch (error) {
+        rmSync(temporary, { force: true })
+        throw error
+      }
+      return
+    }
+    if (standing !== undefined) throw new Error(`filesystem directory destination already stands: ${path}`)
+    const temporary = this.#temporaryPath(parent)
+    try {
+      mkdirSync(temporary)
+      this.#writeDirectory(temporary, value)
+      renameSync(temporary, target)
+    } catch (error) {
+      rmSync(temporary, { recursive: true, force: true })
+      throw error
+    }
+  }
+
+  #read(path: string, spoken: string): FileValue {
+    this.#ancestors(path, spoken)
+    const stat = lstatSync(path)
+    if (stat.isSymbolicLink()) throw new Error(`filesystem value is a symbolic link: ${spoken}`)
+    if (stat.isFile()) {
+      return Object.freeze({ kind: "file", size: stat.size, read: () => this.#readBytes(path, spoken, stat.size) })
+    }
+    if (!stat.isDirectory()) throw new Error(`filesystem value has unsupported kind: ${spoken}`)
+    const entries = readdirSync(path, { withFileTypes: true }).sort((left, right) => compare(left.name, right.name)).map((entry) => {
+      this.#segment(entry.name)
+      const child = `${spoken.replace(/\/$/, "")}/${entry.name}`
+      return Object.freeze({ name: entry.name, value: this.#read(resolve(path, entry.name), child) })
+    })
+    return Object.freeze({ kind: "directory", entries: Object.freeze(entries) })
+  }
+
+  #writeDirectory(path: string, value: Extract<FileValue, { kind: "directory" }>): void {
+    const names = new Set<string>()
+    for (const entry of [...value.entries].sort((left, right) => compare(left.name, right.name))) {
+      this.#segment(entry.name)
+      if (names.has(entry.name)) throw new Error(`filesystem directory contains duplicate name: ${entry.name}`)
+      names.add(entry.name)
+      const target = resolve(path, entry.name)
+      if (entry.value.kind === "file") {
+        const bytes = entry.value.read()
+        if (bytes.length !== entry.value.size) throw new Error(`filesystem file changed while writing: expected ${entry.value.size} bytes, read ${bytes.length}`)
+        this.#writeBytes(target, bytes)
+      }
+      else {
+        mkdirSync(target)
+        this.#writeDirectory(target, entry.value)
+      }
+    }
+  }
+
+  #writeBytes(path: string, bytes: Uint8Array): void {
+    const handle = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)
+    try {
+      let at = 0
+      while (at < bytes.length) at += writeSync(handle, bytes, at)
+      fsyncSync(handle)
+    } finally {
+      closeSync(handle)
+    }
+  }
+
+  #readBytes(path: string, spoken: string, size: number): Uint8Array {
+    this.#ancestors(path, spoken)
+    const stat = lstatSync(path)
+    if (stat.isSymbolicLink() || !stat.isFile()) throw new Error(`filesystem value is no longer a file: ${spoken}`)
+    if (stat.size !== size) throw new Error(`filesystem file changed before reading: ${spoken}`)
+    const handle = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+    try {
+      const bytes = new Uint8Array(readFileSync(handle))
+      if (bytes.length !== size) throw new Error(`filesystem file changed while reading: ${spoken}`)
+      return bytes
+    } finally {
+      closeSync(handle)
+    }
+  }
+
+  #temporaryPath(parent: string): string {
+    let path: string
+    do {
+      this.#temporary += 1
+      path = resolve(parent, `.berry-write-${process.pid}-${this.#temporary}`)
+    } while (existsSync(path))
+    return path
+  }
+
+  #target(path: string): string {
+    if (path === "") throw new Error("filesystem path must be non-empty")
+    const taught = this.#spellings.find(([spoken]) => path === spoken || path.startsWith(`${spoken}/`))
+    const translated = taught === undefined ? path : `${taught[1]}${path.slice(taught[0].length)}`
+    const target = isAbsolute(translated) ? resolve(translated) : resolve(this.#root, translated)
+    this.#confined(target, path)
+    return target
+  }
+
+  #confined(target: string, spoken: string): void {
+    if (target !== this.#root && !target.startsWith(`${this.#root}${sep}`)) throw new Error(`filesystem path escapes its root: ${spoken}`)
+  }
+
+  #ancestors(target: string, spoken: string): void {
+    const trail = relative(this.#root, target).split(sep).filter((part) => part !== "")
+    let cursor = this.#root
+    for (const part of trail.slice(0, -1)) {
+      cursor = resolve(cursor, part)
+      const stat = lstatSync(cursor)
+      if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(`filesystem parent is not a directory: ${spoken}`)
+    }
+  }
+
+  #parents(target: string, spoken: string): void {
+    const trail = relative(this.#root, target).split(sep).filter((part) => part !== "")
+    let cursor = this.#root
+    for (const part of trail) {
+      this.#segment(part)
+      cursor = resolve(cursor, part)
+      if (!existsSync(cursor)) mkdirSync(cursor)
+      const stat = lstatSync(cursor)
+      if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(`filesystem parent is not a directory: ${spoken}`)
+    }
+  }
+
+  #segment(name: string): void {
+    if (name === "" || name === "." || name === ".." || name.includes("/") || name.includes("\\") || name.includes("\0")) throw new Error(`filesystem name is not one segment: ${name}`)
+  }
+
+  static #missing(error: unknown): boolean {
+    if (typeof error !== "object" || error === null || !("code" in error)) return false
+    const code = (error as Readonly<{ code?: unknown }>).code
+    return code === "ENOENT" || code === "ENOTDIR"
+  }
+}

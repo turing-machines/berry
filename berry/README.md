@@ -24,7 +24,8 @@ Memory → Processor → Machine → World
 - `ModelExecutor` delegates a frame step to a selected Model. `BashExecutor`
   executes the same frame's entry through Computer and returns stdout without a
   hidden tool invocation.
-- `load`, `store`, `spawn`, `stdin`, and `stop` are descriptor-addressed handlers,
+- `load`, `store`, `spawn`, `stdin`, `stop`, the five filesystem tools, and the
+  configured Web tools are descriptor-addressed handlers,
   not Models. ContextDescriptor calls use the same invocation record and add a
   frame; connected handlers return one standing value Address directly.
 - `link.ts` exists before runtime: it resolves a RelocatableGraph into Addresses
@@ -57,6 +58,15 @@ Processor registers are derived from the selected graph line:
 `tag` is the computation-space identifier analogous to an ASID. Context frames
 inherit it. Model selection is Machine scheduling state and is never embedded
 in a Block, Bundle, register, or invocation.
+
+## Host boundaries
+
+`BERRY_DIR` selects durable machine state and `BERRY_WORKSPACE` selects the
+filesystem root exposed to Computer and file tools. File admission is bounded
+by `BERRY_FILE_BYTES` (default 16777216), `BERRY_FILE_ENTRIES` (10000), and
+`BERRY_FILE_DEPTH` (64). HTTP waits use `BERRY_WEB_TIMEOUT_MS` (30000) and GET
+bodies use `BERRY_WEB_BYTES` (16777216). `web_fetch` is always connected;
+`web_search` is connected only when `SERPER_API_KEY` stands.
 
 ## Verification
 

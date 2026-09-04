@@ -1,8 +1,11 @@
 import { join, resolve } from "node:path"
 import { FileHead, FileStorage } from "../adapters/file-storage.ts"
+import { FileSystem } from "../adapters/file-system.ts"
 import { HostComputer } from "../adapters/host-computer.ts"
 import { ModelExecutor } from "../adapters/model-executor.ts"
 import { ModelFactory } from "../adapters/model-factory.ts"
+import { WebFetch } from "../adapters/web-fetch.ts"
+import { WebSearch } from "../adapters/web-search.ts"
 import { Environment } from "../infra/env.ts"
 import { LogConfig, Logger, StderrSink } from "../infra/log.ts"
 import { Machine } from "../machine.ts"
@@ -11,6 +14,7 @@ import { ModelCatalog } from "../model/catalog.ts"
 import { encodeJson, type Json } from "../processor/json.ts"
 import type { Model } from "../processor/model.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
+import { FileTools } from "../world/files.ts"
 import { BashExecutor } from "../world/bash-executor.ts"
 import { World } from "../world/world.ts"
 import { compileSeed } from "./seed.ts"
@@ -60,6 +64,11 @@ export class Composition {
 
     const heads = new FileHead(directory)
     const bundle = heads.read() === undefined ? compileSeed(readSource(join(ROOT, "seed")), "shell") : undefined
+    const files = new FileSystem({
+      root: workspace,
+      create: true,
+      spellings: { "/workspace": workspace, "/tmp": join(workspace, ".tmp") },
+    })
     const computer = new HostComputer({
       root: workspace,
       temporary: join(workspace, ".tmp"),
@@ -75,6 +84,26 @@ export class Composition {
     })
     const computerOutputBytes = this.environment.integer("BERRY_COMPUTER_OUTPUT_BYTES", 1_048_576)
     this.#computerTools = new ComputerTools(computer, computerOutputBytes)
+    const fileTools = new FileTools(files, {
+      bytes: this.environment.integer("BERRY_FILE_BYTES", 16 * 1024 * 1024),
+      entries: this.environment.integer("BERRY_FILE_ENTRIES", 10_000),
+      depth: this.environment.integer("BERRY_FILE_DEPTH", 64),
+    })
+    const connected = [
+      ...this.#computerTools.tools,
+      ...fileTools.tools,
+      new WebFetch({
+        files,
+        timeoutMs: this.environment.integer("BERRY_WEB_TIMEOUT_MS", 30_000),
+        maxBytes: this.environment.integer("BERRY_WEB_BYTES", 16 * 1024 * 1024),
+      }),
+    ]
+    const searchKey = this.environment.get("SERPER_API_KEY")
+    if (searchKey !== undefined && searchKey !== "") connected.push(new WebSearch({
+      key: searchKey,
+      timeoutMs: this.environment.integer("BERRY_WEB_TIMEOUT_MS", 30_000),
+      maxBytes: this.environment.integer("BERRY_WEB_BYTES", 16 * 1024 * 1024),
+    }))
     const machineLog = this.logger.channel("machine")
     const machine = new Machine({
       memory,
@@ -83,7 +112,7 @@ export class Composition {
         new ModelExecutor(() => this.#model),
         new BashExecutor(memory, computer, this.environment.integer("BERRY_EXECUTOR_TIMEOUT_MS", 600_000), computerOutputBytes),
       ],
-      tools: this.#computerTools.tools,
+      tools: connected,
       observe: (event) => machineLog.trace(event.kind, event),
     })
     if (bundle === undefined) machine.start()

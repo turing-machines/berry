@@ -181,6 +181,14 @@ zero rendered as `0`, and no insignificant whitespace exists. Decode accepts a
 value only when re-encoding it produces the exact observed bytes. Decoded JSON
 is recursively immutable.
 
+External files require no Memory species either. A file admitted by a connected
+tool is the exact byte data of an ordinary leaf Block. A directory is an
+application graph protocol: its ordinary Block data is canonical JSON
+`{entries:[{name,kind,edge}]}`, and each `edge` integer selects one member of
+that Block's canonical edge set. The parent entry supplies whether the selected
+child is another directory manifest or file bytes; selecting a directory root
+is supplied by the operation. This encoding is outside Memory and Processor.
+
 ## 8. Context descriptor
 
 A ContextDescriptor is not a Memory species. It is the Processor's contextual decoding
@@ -340,7 +348,8 @@ line fold or Context compilation around an executor call.
 A provider tool call is a projection, not execution state. A call named for a
 direct ContextDescriptor encodes its JSON arguments as an ordinary leaf. A call
 named for a connected tool uses that tool's boundary encoder. Its inverse
-projection reconstructs the native JSON arguments from the argument Block, so
+projection reconstructs the canonical named arguments from the argument Block;
+equivalent input forms may therefore replay under one normalized spelling, and
 the graph needs no second copy of those arguments. Both lower to the same
 `invoke(tool Address, argument Address)` output item. Recompilation renders a
 connected pair through that inverse projection. A ContextDescriptor pair is
@@ -348,7 +357,9 @@ rendered under its visible definition when the argument decodes to a JSON
 object; otherwise it renders raw `call {tool, argument}`. The transient
 name-to-Address bindings are derived afresh and are never stored as names in
 Memory. A raw projection makes both operand Addresses visible because it prints
-their exact spellings; a named projection exposes neither operand implicitly.
+their exact spellings. A named projection exposes no operand implicitly; when
+its projector explicitly prints an argument edge's exact Address, that printed
+edge becomes visible by the same rule as every other printed Address.
 
 An Address is accepted from a Model only when its exact 64-hex spelling was
 made visible in that context. There are no relative names, paths, aliases, or
@@ -408,6 +419,16 @@ For completed history no handler is required. A ToolDefinition target is a leaf;
 a ContextDescriptor target necessarily has its entry/executor edges. This
 standing distinction determines result projection, so changing current
 authority cannot reinterpret an immutable historical result.
+
+`read_file`, `write_file`, `edit_file`, `read_directory`, and
+`write_directory` are independently connected World tools over a confined
+filesystem port. Paths remain external arguments. File bytes become ordinary
+Blocks; directory structure uses the application graph protocol in section 7.
+`web_search` and `web_fetch` are connected adapter tools over HTTP. Search
+results and finite HTTP observations are canonical JSON leaf Blocks; every
+successful GET returns the exact response bytes in an ordinary leaf Block.
+A destination adds a filesystem effect without changing that result. None
+changes invocation, result, or Memory semantics.
 
 ## 12. Context invocation
 
@@ -529,6 +550,22 @@ process, `stdin` writes text or bytes from an argument edge and observes bounded
 output, and `stop` terminates and removes it. Every wait has either an explicit
 positive timeout, immediate observation, caller cancellation, or process
 termination as its bound.
+
+The filesystem port observes and reproduces the external value algebra
+`file(size, read-bytes) | directory(name -> value)` beneath one confined root. It knows
+nothing about Address or Block. File tools alone translate that algebra to and
+from ordinary graph values, enforce explicit byte, entry, and depth limits,
+and reject symbolic-link escape. Whole-file replacement and a new directory
+write use an adapter-side atomic rename. `edit_file` requires the Address of a
+prior file observation as its compare value, refuses a different value observed
+before replacement, and recognizes the already written result on replay. The
+successful whole-file replacement itself is atomic.
+
+Web tools are explicit connected effects, not Processor operations. Their
+network client, credentials, HTTP rules, timeout, and response-size bound live
+in adapters. `web_fetch` may write exact response bytes through the same
+filesystem port; it does not introduce a second file authority or data format.
+The stable `request:slot` identity is forwarded as the HTTP idempotency key.
 
 `BashExecutor` is a separate composition over the same Computer port. It launches
 the Context entry as Bash under the stable Context request, writes the argument
