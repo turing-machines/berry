@@ -3,14 +3,12 @@ import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { link, type SourcePart } from "../link.ts"
 import type { Address } from "../memory/address.ts"
 import { exportBundle, type Bundle } from "../memory/bundle.ts"
-import type { ProgramSource, SeedSource, SourceUnit } from "./source.ts"
+import { PROGRAM_ENTRY, type ProgramSource, type SeedSource, type SourceUnit } from "./source.ts"
 
 export type Seed = Readonly<{
   bundle: Bundle
   programs: ReadonlyMap<string, Address>
 }>
-
-const ENTRY = "SKILL.md"
 
 const symbol = (program: string, file: string): string => `${program}/${file}`
 
@@ -39,11 +37,10 @@ export const seed = (source: SeedSource): Seed => {
   units.set("system", [source.system, "\n\nPrograms:\n", ...[...source.programs].flatMap(([name, program]): SourcePart[] => [
     name,
     "=",
-    { symbol: symbol(name, ENTRY) },
+    { symbol: symbol(name, PROGRAM_ENTRY) },
     ` — ${program.description}\n`,
   ])])
-  const linked = { units, root: "" }
-  const programs = new Map([...source.programs.keys()].map((name) => [name, link(memory, { ...linked, root: symbol(name, ENTRY) })]))
-  const root = link(memory, { ...linked, root: "system" })
+  const programs = new Map([...source.programs.keys()].map((name) => [name, link(memory, { units, root: symbol(name, PROGRAM_ENTRY) })]))
+  const root = link(memory, { units, root: "system" })
   return Object.freeze({ bundle: exportBundle(memory, root), programs })
 }

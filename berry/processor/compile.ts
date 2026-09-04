@@ -5,7 +5,7 @@ import { decodeText } from "./text.ts"
 import { encodeHex, HEX_PATTERN } from "./hex.ts"
 import type { Context, ContextMessage, ToolDefinition } from "./model.ts"
 import { invocation, line, registers, type Line, type Registers } from "./registers.ts"
-import { instructionAt, isInstruction, readEvent, type Content, type Event, type Instruction } from "./record.ts"
+import { instructionAt, instructionEdges, instructionId, isInstruction, readEvent, type Content, type Event, type Instruction } from "./record.ts"
 import type { Json } from "./json.ts"
 
 const INSTRUCTIONS: readonly ToolDefinition[] = Object.freeze([
@@ -36,12 +36,6 @@ const contentText = (content: Content): string => content.map((part) => {
 }).join("\n")
 
 const contentAddresses = (content: Content): readonly Address[] => content.flatMap((part) => part.kind === "reference" ? [part.address] : [])
-
-const instructionAddresses = (item: Instruction): readonly Address[] => {
-  if (item.kind === "load") return [item.from]
-  if (item.kind === "store") return item.edges
-  return [item.system, ...(item.base instanceof Address ? [item.base] : [])]
-}
 
 const toolCall = (item: Instruction): Readonly<{ tool: string; args: Json }> => {
   switch (item.kind) {
@@ -93,8 +87,8 @@ export const compile = (memory: Memory, history: Line, state: Registers): Contex
     if (event.kind === "output") {
       const words = event.items.filter((item) => !isInstruction(item))
       const instructions = event.items.filter(isInstruction)
-      for (const item of instructions) for (const visible of instructionAddresses(item)) addresses.add(visible.toString())
-      const calls = instructions.map((item, slot) => ({ id: `${address}:${slot}`, ...toolCall(item) }))
+      for (const item of instructions) for (const visible of instructionEdges(item)) addresses.add(visible.toString())
+      const calls = instructions.map((item, slot) => ({ id: instructionId(address, slot), ...toolCall(item) }))
       if (calls.length > 0) addresses.add(address.toString())
       messages.push({ role: "assistant", content: contentText(words), ...(calls.length === 0 ? {} : { calls }) })
     }
@@ -106,7 +100,7 @@ export const compile = (memory: Memory, history: Line, state: Registers): Contex
         const loaded = memory.get(event.value)
         if (loaded !== undefined) for (const edge of loaded.edges) addresses.add(edge.toString())
       }
-      messages.push({ role: "tool", call: `${event.request}:${event.slot}`, value: event.value.toString(), content: resultText(memory, event) })
+      messages.push({ role: "tool", call: instructionId(event.request, event.slot), value: event.value.toString(), content: resultText(memory, event) })
     }
   }
   return Object.freeze({

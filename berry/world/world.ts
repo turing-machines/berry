@@ -59,12 +59,8 @@ export class World {
     return this.#machine.read(address)
   }
 
-  export(root: Address = this.head): Bundle {
-    return this.#machine.export(root)
-  }
-
-  import(bundle: Bundle): Address {
-    return this.#machine.import(bundle)
+  export(): Bundle {
+    return this.#machine.export()
   }
 
   subscribe(listener: (head: Address) => void): () => void {

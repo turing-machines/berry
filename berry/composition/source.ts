@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs"
-import { join, posix, relative } from "node:path"
+import { join, relative } from "node:path"
 import { parse } from "yaml"
 
 export type SourceUnit = Readonly<{
@@ -18,7 +18,7 @@ export type SeedSource = Readonly<{
   programs: ReadonlyMap<string, ProgramSource>
 }>
 
-const ENTRY = "SKILL.md"
+export const PROGRAM_ENTRY = "SKILL.md"
 
 const record = (value: unknown, source: string): Readonly<Record<string, unknown>> => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${source}: frontmatter must be a mapping`)
@@ -66,15 +66,9 @@ const files = (root: string): readonly string[] => {
 
 const program = (directory: string): ProgramSource => {
   const units = new Map(files(directory).map((name) => [name, readUnit(join(directory, name), name)]))
-  const entry = units.get(ENTRY)
-  if (entry === undefined) throw new Error(`${directory}: program omits ${ENTRY}`)
-  if (entry.description === undefined) throw new Error(`${directory}/${ENTRY}: program description is required`)
-  for (const [name, unit] of units) {
-    for (const imported of unit.imports) {
-      const target = posix.normalize(posix.join(posix.dirname(name), imported))
-      if (target.startsWith("../") || posix.isAbsolute(target) || !units.has(target)) throw new Error(`${directory}/${name}: unresolved import ${imported}`)
-    }
-  }
+  const entry = units.get(PROGRAM_ENTRY)
+  if (entry === undefined) throw new Error(`${directory}: program omits ${PROGRAM_ENTRY}`)
+  if (entry.description === undefined) throw new Error(`${directory}/${PROGRAM_ENTRY}: program description is required`)
   return Object.freeze({ description: entry.description, units })
 }
 

@@ -1,5 +1,5 @@
 import type { Logger } from "../infra/log.ts"
-import type { ModelCatalog, ReasoningEffort } from "../model/catalog.ts"
+import type { ModelCatalog } from "../model/catalog.ts"
 import type { Model } from "../processor/model.ts"
 import { OpenAIModel } from "./openai-model.ts"
 import { OpenRouterModel } from "./openrouter-model.ts"
@@ -21,18 +21,17 @@ export class ModelFactory {
     this.#options = options
   }
 
-  create(name: string, overrides?: Readonly<{ reasoningEffort?: ReasoningEffort; maxOutput?: number }>): Model {
+  create(name: string, overrides?: Readonly<{ maxOutput?: number }>): Model {
     const entry = this.#options.catalog.entry(name)
     const key = this.#options.environment[entry.provider.authEnv]
     if (key === undefined || key === "") throw new Error(`model ${name}: set ${entry.provider.authEnv}`)
-    const reasoningEffort = overrides?.reasoningEffort ?? entry.reasoningEffort
     const options = {
       key,
       model: entry.wire,
       ...(entry.provider.baseUrl === undefined ? {} : { endpoint: entry.provider.baseUrl }),
       maxOutput: overrides?.maxOutput ?? entry.maxOutput,
       ...(entry.temperature === undefined ? {} : { temperature: entry.temperature }),
-      ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+      ...(entry.reasoningEffort === undefined ? {} : { reasoningEffort: entry.reasoningEffort }),
       ...(entry.upstream === undefined ? {} : { upstream: entry.upstream }),
       maxAttempts: this.#options.maxAttempts,
       timeoutMs: this.#options.timeoutMs,

@@ -5,7 +5,7 @@ import { decodeHex } from "./hex.ts"
 import { decodeText } from "./text.ts"
 import type { Context, Generation, GenerationItem } from "./model.ts"
 import { compile as compileContext } from "./compile.ts"
-import { appendEvent, isInstruction, readEvent, type Content, type Event, type Instruction, type OutputItem } from "./record.ts"
+import { appendEvent, instructionId, isInstruction, readEvent, type Content, type Event, type Instruction, type OutputItem } from "./record.ts"
 import { invocation, line, registers } from "./registers.ts"
 import { isJsonObject, type Json } from "./json.ts"
 
@@ -76,7 +76,7 @@ const instruction = (item: Extract<GenerationItem, { kind: "call" }>, context: C
   throw new Error(`unknown instruction: ${item.tool}`)
 }
 
-const terminal = (event: Event): boolean => event.kind === "output" && event.finishReason === "stop"
+const stopped = (event: Event): boolean => event.kind === "output" && event.finishReason === "stop"
 
 const segment = (memory: Memory, history: ReturnType<typeof line>) => {
   const state = registers(memory, history)
@@ -84,6 +84,17 @@ const segment = (memory: Memory, history: ReturnType<typeof line>) => {
   const start = history.findIndex(({ address }) => address.equals(anchor))
   if (start < 0) throw new Error("computation anchor is not on its line")
   return history.slice(start + 1)
+}
+
+const openFrames = (memory: Memory, history: ReturnType<typeof line>): readonly Address[] => {
+  const current = segment(memory, history)
+  const settled = new Set(current.flatMap(({ event }) => event.kind === "result" ? [instructionId(event.request, event.slot)] : []))
+  return Object.freeze(current.flatMap(({ event }) => {
+    if (event.kind !== "receipt") return []
+    const frame = readEvent(memory, event.frame)
+    if (frame.kind !== "frame") throw new Error("receipt does not name a frame")
+    return settled.has(instructionId(frame.request, frame.slot)) ? [] : [event.frame]
+  }))
 }
 
 /** The deterministic control unit over Memory. Model is its replaceable execution unit. */
@@ -130,20 +141,13 @@ export class Processor {
   }
 
   terminal(head: Address): boolean {
-    return terminal(readEvent(this.#memory, head)) && this.openFrames(head).length === 0
+    const history = line(this.#memory, head)
+    return stopped(history.at(-1)!.event) && openFrames(this.#memory, history).length === 0
   }
 
   /** Frames whose recorded call has no result on the selected line. */
   openFrames(head: Address): readonly Address[] {
-    const history = line(this.#memory, head)
-    const current = segment(this.#memory, history)
-    const settled = new Set(current.flatMap(({ event }) => event.kind === "result" ? [`${event.request}:${event.slot}`] : []))
-    return Object.freeze(current.flatMap(({ event }) => {
-      if (event.kind !== "receipt") return []
-      const frame = readEvent(this.#memory, event.frame)
-      if (frame.kind !== "frame") throw new Error("receipt does not name a frame")
-      return settled.has(`${frame.request}:${frame.slot}`) ? [] : [event.frame]
-    }))
+    return openFrames(this.#memory, line(this.#memory, head))
   }
 
   step(headAt: Address, generation: Generation): Address {
@@ -158,7 +162,7 @@ export class Processor {
   #step(headAt: Address, generation: Generation): Address {
     const history = line(this.#memory, headAt)
     const before = registers(this.#memory, history)
-    if (terminal(history.at(-1)!.event)) return before.head
+    if (stopped(history.at(-1)!.event)) return before.head
     this.#observe?.({ kind: "processor.step.begin", head: before.head.toString(), base: before.base.toString(), tag: before.tag.toString(), ...(before.frame === undefined ? {} : { frame: before.frame.toString() }) })
     const context = compileContext(this.#memory, history, before)
     const items: OutputItem[] = generation.items.map((item) => item.kind === "text" ? { kind: "text", text: item.text } : instruction(item, context))
@@ -205,7 +209,7 @@ export class Processor {
     const childLine = line(this.#memory, child)
     const state = registers(this.#memory, childLine)
     if (state.frame === undefined) throw new Error("returned head has no frame")
-    if (!terminal(childLine.at(-1)!.event)) throw new Error("returned head is not terminal")
+    if (!stopped(childLine.at(-1)!.event) || openFrames(this.#memory, childLine).length > 0) throw new Error("returned head is not terminal")
     const frame = readEvent(this.#memory, state.frame)
     if (frame.kind !== "frame") throw new Error("frame register does not name a frame")
     const callerLine = line(this.#memory, caller)

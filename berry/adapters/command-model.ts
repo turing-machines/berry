@@ -1,6 +1,6 @@
 import type { Computer, ComputerEvent, ComputerLaunch, ComputerProcess } from "../world/computer.ts"
 import { encodeHex } from "../processor/hex.ts"
-import { encodeJson, isJsonObject, type Json } from "../processor/json.ts"
+import { isJsonObject, jsonText, type Json } from "../processor/json.ts"
 import type { Context, Generation, Model } from "../processor/model.ts"
 
 export type CommandModelOptions = Readonly<{
@@ -8,8 +8,6 @@ export type CommandModelOptions = Readonly<{
   timeoutMs: number
   maxOutputBytes: number
 }>
-
-const jsonText = (value: Json): string => new TextDecoder().decode(encodeJson(value))
 
 const launch = (argument: Json | undefined): ComputerLaunch => {
   if (!isJsonObject(argument)) throw new Error("command argument is not an object")

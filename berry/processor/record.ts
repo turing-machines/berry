@@ -19,6 +19,8 @@ export type OutputItem = Text | Instruction
 
 export const isInstruction = (item: OutputItem): item is Instruction => item.kind === "load" || item.kind === "store" || item.kind === "call"
 
+export const instructionId = (request: Address, slot: number): string => `${request}:${slot}`
+
 export type Event =
   | Readonly<{ kind: "boot"; system: Address; argument?: Json }>
   | Readonly<{ kind: "frame"; request: Address; slot: number }>
@@ -27,7 +29,7 @@ export type Event =
   | Readonly<{ kind: "output"; predecessor: Address; items: readonly OutputItem[]; finishReason: FinishReason }>
   | Readonly<{ kind: "result"; predecessor: Address; request: Address; slot: number; value: Address }>
 
-const instructionEdges = (instruction: Instruction): readonly Address[] => {
+export const instructionEdges = (instruction: Instruction): readonly Address[] => {
   switch (instruction.kind) {
     case "load": return [instruction.from]
     case "store": return instruction.edges

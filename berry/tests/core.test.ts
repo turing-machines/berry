@@ -102,6 +102,22 @@ test("Processor call derives a child frame and preserves tag", () => {
   assert.equal(projected?.content, "done")
 })
 
+test("Processor refuses to join a stopped child with an open frame", () => {
+  const memory = volatileMemory()
+  const grandchild = memory.append(bytes("GRANDCHILD"), [])
+  const child = memory.append(bytes(`grandchild=${grandchild}`), [grandchild])
+  const root = memory.append(bytes(`child=${child}`), [child])
+  const processor = new Processor(memory)
+  const caller = processor.step(processor.boot(root), ScriptedModel.call("call", { system: child.toString() }))
+  const childFrame = processor.openFrames(caller)[0]
+  assert.ok(childFrame !== undefined)
+  const childWaiting = processor.step(childFrame, ScriptedModel.call("call", { system: grandchild.toString() }))
+  const childStopped = processor.step(childWaiting, ScriptedModel.say("too early"))
+
+  assert.equal(processor.terminal(childStopped), false)
+  assert.throws(() => processor.join(caller, childStopped), /not terminal/)
+})
+
 test("Machine records each arrival and resumes the model after the call batch", async () => {
   const source = volatileMemory()
   const root = link(source, {

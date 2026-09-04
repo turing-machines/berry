@@ -17,7 +17,7 @@ Memory → Processor → Machine → World
   fanout concurrently, joins each result as it arrives, and resumes a caller
   after its native tool-call batch is resolved.
 - `world/world.ts` is the serialized outside door for operator input,
-  cancellation, observation, and graph exchange.
+  cancellation, observation, and selected-head Bundle export.
 - `adapters/openai-compatible.ts` owns the shared Chat Completions codec;
   `openai-model.ts` and `openrouter-model.ts` own their endpoints, parameters,
   and provider-specific behavior.

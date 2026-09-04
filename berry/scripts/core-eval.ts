@@ -608,7 +608,6 @@ const cases: readonly Case[] = [
       machine.start(exportBundle(source, root))
       await assert.rejects(() => machine.run(8), /left failed/)
       assert.equal(siblingDrained, true)
-      assert.equal(machine.running, false)
       machine.stop()
     },
   },
@@ -623,7 +622,6 @@ const cases: readonly Case[] = [
       machine.start(exportBundle(source, root))
       await assert.rejects(() => machine.run(2), /exceeded 2 processor steps/)
       assert.equal(machine.terminal, false)
-      assert.equal(machine.running, false)
       machine.stop()
     },
   },

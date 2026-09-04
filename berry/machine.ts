@@ -100,10 +100,6 @@ export class Machine {
     return this.#processor.terminal(this.head)
   }
 
-  get running(): boolean {
-    return this.#driving
-  }
-
   compile(): Context {
     return this.#processor.compile(this.head)
   }
@@ -119,12 +115,8 @@ export class Machine {
     return this.#memory.get(address)
   }
 
-  export(root: Address = this.head): Bundle {
-    return exportBundle(this.#memory, root)
-  }
-
-  import(bundle: Bundle): Address {
-    return importBundle(this.#memory, bundle)
+  export(): Bundle {
+    return exportBundle(this.#memory, this.head)
   }
 
   subscribe(listener: (head: Address) => void): () => void {
@@ -160,7 +152,8 @@ export class Machine {
     try {
       for (;;) {
         signal?.throwIfAborted()
-        for (const frame of this.#processor.openFrames(head)) {
+        const open = this.#processor.openFrames(head)
+        for (const frame of open) {
           const key = frame.toString()
           if (active.has(key)) continue
           const running = this.#drive(frame, budget, false, controller.signal).then(
@@ -170,7 +163,6 @@ export class Machine {
           active.set(key, running)
         }
 
-        const open = this.#processor.openFrames(head)
         if (this.#processor.terminal(head)) return head
         if (open.length === 0) {
           if (budget.steps >= budget.maxSteps) throw new Error(`machine exceeded ${budget.maxSteps} processor steps`)

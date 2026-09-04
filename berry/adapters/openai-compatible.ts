@@ -3,10 +3,8 @@ import type {
   ChatCompletionMessageParam,
   ChatCompletionTool,
 } from "openai/resources/chat/completions"
-import { encodeJson, type Json } from "../processor/json.ts"
+import { encodeJson, jsonText, type Json } from "../processor/json.ts"
 import type { Context, FinishReason, Generation, GenerationItem, ToolDefinition } from "../processor/model.ts"
-
-export const jsonText = (value: Json): string => new TextDecoder().decode(encodeJson(value))
 
 export const compatibleMessages = (context: Context): ChatCompletionMessageParam[] => {
   const system = context.argument === undefined ? context.system : `${context.system}\n\n---\nargument ${jsonText(context.argument)}`
@@ -78,7 +76,6 @@ export const compatibleGeneration = (model: string, completion: ChatCompletion):
   const reasons: Readonly<Record<string, FinishReason>> = {
     stop: "stop",
     tool_calls: "tool",
-    function_call: "tool",
     length: "limit",
   }
   const finishReason = choice.finish_reason === null ? undefined : reasons[choice.finish_reason]

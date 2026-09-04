@@ -10,7 +10,6 @@ type Decoded = Readonly<{ root: Address; blocks: readonly Block[] }>
 
 const parse = (bytes: Uint8Array): Decoded => {
   if (bytes.length === 0) throw new Error("bundle is empty")
-  if (bytes.length < U32) throw new Error("bundle is truncated")
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   let cursor = 0
   const blocks: Block[] = []

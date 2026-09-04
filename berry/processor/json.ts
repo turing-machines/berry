@@ -39,6 +39,8 @@ const stringify = (value: Json): string => {
 
 export const encodeJson = (value: Json): Uint8Array => encoder.encode(stringify(value))
 
+export const jsonText = (value: Json): string => stringify(value)
+
 export const decodeJson = (bytes: Uint8Array): Json => {
   const text = decoder.decode(bytes)
   const value = JSON.parse(text) as Json
