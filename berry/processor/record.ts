@@ -28,7 +28,7 @@ export const instructionId = (request: Address, slot: number): string => `${requ
 export type Event =
   | Readonly<{ kind: "origin"; target: Address; argument?: Json }>
   | Readonly<{ kind: "frame"; request: Address; slot: number }>
-  | Readonly<{ kind: "receipt"; predecessor: Address; frame: Address }>
+  | Readonly<{ kind: "selection"; predecessor: Address; head: Address }>
   | Readonly<{ kind: "input"; predecessor: Address; content: Content }>
   | Readonly<{ kind: "output"; predecessor: Address; items: readonly OutputItem[]; finishReason: FinishReason }>
   | Readonly<{ kind: "result"; predecessor: Address; request: Address; slot: number; value: Address }>
@@ -48,7 +48,7 @@ const eventEdges = (event: Event): readonly Address[] => {
   switch (event.kind) {
     case "origin": values = [event.target]; break
     case "frame": values = [event.request]; break
-    case "receipt": values = [event.predecessor, event.frame]; break
+    case "selection": values = [event.predecessor, event.head]; break
     case "input": values = [event.predecessor, ...contentEdges(event.content)]; break
     case "output": values = [event.predecessor, ...event.items.flatMap((item) => item.kind === "data" ? [item.address] : isInstruction(item) ? instructionEdges(item) : [])]; break
     case "result": values = [event.predecessor, event.request, event.value]; break
@@ -93,7 +93,7 @@ const eventJson = (event: Event, edges: readonly Address[]): Json => {
   switch (event.kind) {
     case "origin": return { event: "origin", target: edge(event.target), ...(event.argument === undefined ? {} : { argument: event.argument }) }
     case "frame": return { event: "frame", request: edge(event.request), slot: event.slot }
-    case "receipt": return { event: "receipt", predecessor: edge(event.predecessor), frame: edge(event.frame) }
+    case "selection": return { event: "selection", predecessor: edge(event.predecessor), head: edge(event.head) }
     case "input": return { event: "input", predecessor: edge(event.predecessor), content: event.content.map((part) => contentJson(part, edge)) }
     case "output": {
       validateOutput(event.finishReason, event.items)
@@ -146,7 +146,7 @@ const parseEvent = (value: Json, edges: readonly Address[]): Event => {
   const kind = event["event"]
   if (kind === "origin") return { kind, target: edgeAt(edges, event["target"], "origin target"), ...(event["argument"] === undefined ? {} : { argument: event["argument"] }) }
   if (kind === "frame") return { kind, request: edgeAt(edges, event["request"], "frame request"), slot: natural(event["slot"], "frame slot") }
-  if (kind === "receipt") return { kind, predecessor: edgeAt(edges, event["predecessor"], "receipt predecessor"), frame: edgeAt(edges, event["frame"], "receipt frame") }
+  if (kind === "selection") return { kind, predecessor: edgeAt(edges, event["predecessor"], "selection predecessor"), head: edgeAt(edges, event["head"], "selection head") }
   if (kind === "input") return { kind, predecessor: edgeAt(edges, event["predecessor"], "input predecessor"), content: parseContent(event["content"], edges) }
   if (kind === "output" && Array.isArray(event["items"])) {
     const finishReason = event["finishReason"]

@@ -4,8 +4,8 @@ import type { Memory } from "../memory/memory.ts"
 import { decodeHex } from "./hex.ts"
 import type { Context, FinishReason, Generation, GenerationItem } from "./model.ts"
 import { compile as compileContext, type Compiled } from "./compile.ts"
-import { appendEvent, instructionId, isInstruction, readEvent, type Content, type Event, type Instruction, type OutputItem } from "./record.ts"
-import { line, registers, type Line, type Registers } from "./registers.ts"
+import { appendEvent, instructionAt, instructionId, isInstruction, readEvent, type Content, type Event, type Instruction, type OutputItem } from "./record.ts"
+import { line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { isJsonObject, type Json } from "./json.ts"
 import { mediaType } from "./media.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
@@ -17,10 +17,11 @@ export type ProcessorTrace =
   | Readonly<{ kind: "processor.context"; head: string; messages: number; visibleAddresses: number }>
   | Readonly<{ kind: "processor.output"; address: string; itemKinds: readonly string[]; finishReason: FinishReason }>
   | Readonly<{ kind: "processor.result"; instruction: "load" | "store"; request: string; slot: number; value: string }>
-  | Readonly<{ kind: "processor.fork"; request: string; slot: number; target: string; base: "head" | "base" | string; frame: string; receipt: string }>
+  | Readonly<{ kind: "processor.fork"; request: string; slot: number; target: string; base: "head" | "base" | string; frame: string; selection: string }>
+  | Readonly<{ kind: "processor.select"; caller: string; child: string; frame: string; selection: string }>
   | Readonly<{ kind: "processor.step.end"; before: string; after: string }>
   | Readonly<{ kind: "processor.join"; caller: string; child: string; frame: string; result: string }>
-  | Readonly<{ kind: "processor.fault"; transition: "step" | "join"; head: string; reason: string }>
+  | Readonly<{ kind: "processor.fault"; transition: "step" | "select" | "join"; head: string; reason: string }>
 
 export type ProcessorObserver = (event: ProcessorTrace) => void
 
@@ -33,9 +34,11 @@ type StandingState = Readonly<{ history: Line; registers: Registers }>
 
 export type ProcessorState = StandingState & (
   | Readonly<{ status: "terminal" }>
-  | Readonly<{ status: "waiting"; frames: readonly Address[] }>
+  | Readonly<{ status: "waiting"; children: readonly Child[] }>
   | Readonly<{ status: "ready"; compiled: Compiled }>
 )
+
+export type Child = Readonly<{ frame: Address; head: Address }>
 
 const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
 
@@ -102,15 +105,59 @@ const segment = (history: Line, state: Registers) => {
   return history.slice(start + 1)
 }
 
-const openFrames = (memory: Memory, history: Line, state: Registers): readonly Address[] => {
+const children = (memory: Memory, history: Line, state: Registers): readonly Child[] => {
   const current = segment(history, state)
-  const settled = new Set(current.flatMap(({ event }) => event.kind === "result" ? [instructionId(event.request, event.slot)] : []))
-  return Object.freeze(current.flatMap(({ event }) => {
-    if (event.kind !== "receipt") return []
-    const frame = readEvent(memory, event.frame)
-    if (frame.kind !== "frame") throw new Error("receipt does not name a frame")
-    return settled.has(instructionId(frame.request, frame.slot)) ? [] : [event.frame]
-  }))
+  const requests = new Set<string>()
+  const open = new Map<string, Child>()
+  const selected = new Map<string, string>()
+  const settled = new Set<string>()
+  for (const { address, event } of current) {
+    if (event.kind === "output") requests.add(address.toString())
+    if (event.kind === "selection") {
+      let cursor: Address | undefined = event.head
+      let prior: Child | undefined
+      let frameAddress: Address | undefined
+      while (cursor !== undefined) {
+        const id = selected.get(cursor.toString())
+        if (id !== undefined) {
+          prior = open.get(id)
+          if (prior === undefined) throw new Error("selected child is not open")
+          frameAddress = prior.frame
+          break
+        }
+        const held = readEvent(memory, cursor)
+        if (held.kind === "frame") {
+          frameAddress = cursor
+          break
+        }
+        cursor = predecessor(memory, held)
+      }
+      if (frameAddress === undefined) throw new Error("selection head has no frame")
+      const frame = readEvent(memory, frameAddress)
+      if (frame.kind !== "frame") throw new Error("selection frame is invalid")
+      if (!requests.has(frame.request.toString())) throw new Error("selection frame request is not earlier on the caller segment")
+      const call = instructionAt(memory, frame.request, frame.slot)
+      if (call.kind !== "call") throw new Error("selection frame slot is not a call")
+      const id = instructionId(frame.request, frame.slot)
+      if (settled.has(id)) throw new Error("selection follows its result")
+      if (prior === undefined) {
+        if (!event.head.equals(frameAddress)) throw new Error("first selection does not name its frame")
+        if (open.has(id)) throw new Error("selection does not advance its child line")
+      } else {
+        selected.delete(prior.head.toString())
+      }
+      open.set(id, Object.freeze({ frame: frameAddress, head: event.head }))
+      selected.set(event.head.toString(), id)
+    }
+    if (event.kind === "result") {
+      const id = instructionId(event.request, event.slot)
+      const prior = open.get(id)
+      if (prior !== undefined) selected.delete(prior.head.toString())
+      open.delete(id)
+      settled.add(id)
+    }
+  }
+  return Object.freeze([...open.values()])
 }
 
 /** The deterministic control unit over Memory. Model is its replaceable execution unit. */
@@ -148,9 +195,9 @@ export class Processor {
   state(head: Address): ProcessorState {
     const history = line(this.#memory, head)
     const current = registers(this.#memory, history)
-    const frames = openFrames(this.#memory, history, current)
-    if (stopped(history.at(-1)!.event) && frames.length === 0) return Object.freeze({ history, registers: current, status: "terminal" })
-    if (frames.length > 0) return Object.freeze({ history, registers: current, status: "waiting", frames })
+    const open = children(this.#memory, history, current)
+    if (stopped(history.at(-1)!.event) && open.length === 0) return Object.freeze({ history, registers: current, status: "terminal" })
+    if (open.length > 0) return Object.freeze({ history, registers: current, status: "waiting", children: open })
     const compiled = compileContext(this.#memory, history, current)
     this.#observe?.({ kind: "processor.context", head: current.head.toString(), messages: compiled.context.messages.length, visibleAddresses: compiled.context.addresses.length })
     return Object.freeze({ history, registers: current, status: "ready", compiled })
@@ -166,13 +213,7 @@ export class Processor {
 
   terminal(head: Address): boolean {
     const history = line(this.#memory, head)
-    return stopped(history.at(-1)!.event) && openFrames(this.#memory, history, registers(this.#memory, history)).length === 0
-  }
-
-  /** Frames whose recorded call has no result on the selected line. */
-  openFrames(head: Address): readonly Address[] {
-    const history = line(this.#memory, head)
-    return openFrames(this.#memory, history, registers(this.#memory, history))
+    return stopped(history.at(-1)!.event) && children(this.#memory, history, registers(this.#memory, history)).length === 0
   }
 
   step(state: ProcessorState, generation: Generation): Address {
@@ -214,13 +255,33 @@ export class Processor {
         readContextDescriptor(this.#memory, item.target)
         if (item.base instanceof Address && !history.some(({ address }) => address.equals(item.base as Address))) throw new Error(`call base is not on the selected line: ${item.base}`)
         const frame = appendEvent(this.#memory, { kind: "frame", request: output, slot })
-        head = appendEvent(this.#memory, { kind: "receipt", predecessor: head, frame })
-        this.#observe?.({ kind: "processor.fork", request: output.toString(), slot, target: item.target.toString(), base: item.base instanceof Address ? item.base.toString() : item.base, frame: frame.toString(), receipt: head.toString() })
+        head = appendEvent(this.#memory, { kind: "selection", predecessor: head, head: frame })
+        this.#observe?.({ kind: "processor.fork", request: output.toString(), slot, target: item.target.toString(), base: item.base instanceof Address ? item.base.toString() : item.base, frame: frame.toString(), selection: head.toString() })
       }
       slot += 1
     }
     this.#observe?.({ kind: "processor.step.end", before: before.head.toString(), after: head.toString() })
     return head
+  }
+
+  select(caller: Address, child: Address): Address {
+    try {
+      const callerLine = line(this.#memory, caller)
+      const open = children(this.#memory, callerLine, registers(this.#memory, callerLine))
+      const childLine = line(this.#memory, child)
+      const state = registers(this.#memory, childLine)
+      if (state.frame === undefined) throw new Error("selected head has no frame")
+      const standing = open.find(({ frame }) => frame.equals(state.frame as Address))
+      if (standing === undefined) throw new Error("selected frame is not open on the caller line")
+      if (standing.head.equals(child)) return caller
+      if (!childLine.some(({ address }) => address.equals(standing.head))) throw new Error("selected head does not advance its child line")
+      const selection = appendEvent(this.#memory, { kind: "selection", predecessor: caller, head: child })
+      this.#observe?.({ kind: "processor.select", caller: caller.toString(), child: child.toString(), frame: state.frame.toString(), selection: selection.toString() })
+      return selection
+    } catch (error) {
+      this.#observe?.({ kind: "processor.fault", transition: "select", head: caller.toString(), reason: reason(error) })
+      throw error
+    }
   }
 
   join(caller: Address, child: Address): Address {
@@ -236,13 +297,16 @@ export class Processor {
     const childLine = line(this.#memory, child)
     const state = registers(this.#memory, childLine)
     if (state.frame === undefined) throw new Error("returned head has no frame")
-    if (!stopped(childLine.at(-1)!.event) || openFrames(this.#memory, childLine, state).length > 0) throw new Error("returned head is not terminal")
+    if (!stopped(childLine.at(-1)!.event) || children(this.#memory, childLine, state).length > 0) throw new Error("returned head is not terminal")
     const frame = readEvent(this.#memory, state.frame)
     if (frame.kind !== "frame") throw new Error("frame register does not name a frame")
     const callerLine = line(this.#memory, caller)
-    const current = segment(callerLine, registers(this.#memory, callerLine))
+    const callerRegisters = registers(this.#memory, callerLine)
+    const current = segment(callerLine, callerRegisters)
     if (!current.some(({ address }) => address.equals(frame.request))) throw new Error("caller segment does not contain the frame request")
-    if (!current.some(({ event }) => event.kind === "receipt" && event.frame.equals(state.frame as Address))) throw new Error("caller segment does not contain the frame receipt")
+    const selected = children(this.#memory, callerLine, callerRegisters).find(({ frame: held }) => held.equals(state.frame as Address))
+    if (selected === undefined) throw new Error("caller does not have the frame open")
+    if (!selected.head.equals(child)) throw new Error("caller has not selected the returned head")
     if (current.some(({ event }) => event.kind === "result" && event.request.equals(frame.request) && event.slot === frame.slot)) throw new Error("call already has a result")
     const result = appendEvent(this.#memory, { kind: "result", predecessor: caller, request: frame.request, slot: frame.slot, value: child })
     this.#observe?.({ kind: "processor.join", caller: caller.toString(), child: child.toString(), frame: state.frame.toString(), result: result.toString() })

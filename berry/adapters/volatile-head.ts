@@ -9,7 +9,10 @@ export class VolatileHead implements HeadStorage {
     return this.#address
   }
 
-  write(address: Address): void {
-    this.#address = address
+  compareExchange(expected: Address | undefined, replacement: Address): boolean {
+    const equal = expected === undefined ? this.#address === undefined : this.#address?.equals(expected) === true
+    if (!equal) return false
+    this.#address = replacement
+    return true
   }
 }

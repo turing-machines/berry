@@ -1,4 +1,4 @@
-export type ComputerLaunch = Readonly<{ command: string; cwd?: string; environment?: Readonly<Record<string, string>> }>
+export type ComputerLaunch = Readonly<{ request: string; command: string; cwd?: string; environment?: Readonly<Record<string, string>> }>
 
 export type ComputerEvent =
   | Readonly<{ kind: "stdout" | "stderr"; bytes: Uint8Array }>
@@ -9,7 +9,7 @@ export interface ComputerProcess {
   stop(): Promise<void>
 }
 
-/** The external computer boundary. */
+/** The external computer boundary. Equal request values identify one effect. */
 export interface Computer {
   spawn(launch: ComputerLaunch, lifetime: AbortSignal): Promise<ComputerProcess>
 }

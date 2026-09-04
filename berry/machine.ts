@@ -9,14 +9,14 @@ import type { Registers } from "./processor/registers.ts"
 
 export interface HeadStorage {
   read(): Address | undefined
-  write(head: Address): void
+  compareExchange(expected: Address | undefined, replacement: Address): boolean
 }
 
 export type ModelSelection = (target: Address, registers: Registers) => Model
 
 export type MachineTrace =
   | Readonly<{ kind: "machine.start"; head: string; restored: boolean }>
-  | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "origin" | "input" | "step" | "join" }>
+  | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "origin" | "input" | "step" | "selection" | "join" }>
   | Readonly<{ kind: "machine.model"; head: string; target: string; tag: string; frame?: string }>
   | Readonly<{ kind: "machine.run.begin"; head: string; maxSteps: number }>
   | Readonly<{ kind: "machine.run.end"; head: string; steps: number }>
@@ -38,6 +38,8 @@ type ChildSettlement =
   | Readonly<{ ok: false; frame: Address; error: unknown }>
 
 const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
+type Transition = Extract<MachineTrace, { kind: "machine.head" }>["transition"]
+type Publish = (head: Address, transition: Transition) => void
 
 /** Owns the selected head and schedules Processor frames to completion. */
 export class Machine {
@@ -127,7 +129,7 @@ export class Machine {
     this.#driving = true
     this.#observe?.({ kind: "machine.run.begin", head: this.head.toString(), maxSteps })
     try {
-      const head = await this.#drive(this.head, budget, true, signal)
+      const head = await this.#drive(this.head, budget, (advanced, transition) => this.#commit(advanced, transition), signal)
       this.#observe?.({ kind: "machine.run.end", head: head.toString(), steps: budget.steps })
       return Object.freeze({ head, steps: budget.steps })
     } catch (error) {
@@ -138,7 +140,7 @@ export class Machine {
     }
   }
 
-  async #drive(initial: Address, budget: { steps: number; maxSteps: number }, selected: boolean, signal?: AbortSignal): Promise<Address> {
+  async #drive(initial: Address, budget: { steps: number; maxSteps: number }, publish: Publish, signal?: AbortSignal): Promise<Address> {
     let head = initial
     const controller = new AbortController()
     const abort = (): void => controller.abort(signal?.reason)
@@ -158,15 +160,19 @@ export class Machine {
           budget.steps += 1
           const generation = await model.generate(compiled.context, signal)
           head = this.#processor.step(state, generation)
-          if (selected) this.#commit(head, "step")
+          publish(head, "step")
           continue
         }
 
-        for (const frame of state.frames) {
+        for (const child of state.children) {
+          const { frame } = child
           const key = frame.toString()
           if (active.has(key)) continue
-          const running = this.#drive(frame, budget, false, controller.signal).then(
-            (child): ChildSettlement => ({ ok: true, frame, head: child }),
+          const running = this.#drive(child.head, budget, (advanced) => {
+            head = this.#processor.select(head, advanced)
+            publish(head, "selection")
+          }, controller.signal).then(
+            (completed): ChildSettlement => ({ ok: true, frame, head: completed }),
             (error: unknown): ChildSettlement => ({ ok: false, frame, error }),
           )
           active.set(key, running)
@@ -181,7 +187,7 @@ export class Machine {
           throw settled.error
         }
         head = this.#processor.join(head, settled.head)
-        if (selected) this.#commit(head, "join")
+        publish(head, "join")
       }
     } finally {
       signal?.removeEventListener("abort", abort)
@@ -192,9 +198,9 @@ export class Machine {
     }
   }
 
-  #commit(head: Address, transition: "origin" | "input" | "step" | "join"): void {
+  #commit(head: Address, transition: Transition): void {
     const before = this.#head
-    this.#heads.write(head)
+    if (!this.#heads.compareExchange(before, head)) throw new Error("selected head changed concurrently")
     this.#head = head
     this.#observe?.({ kind: "machine.head", ...(before === undefined ? {} : { before: before.toString() }), after: head.toString(), transition })
     for (const listener of this.#listeners) {

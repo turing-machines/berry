@@ -76,10 +76,12 @@ test("closed call preserves binary output as tool-result content", () => {
     items: [{ kind: "call", tool: "child", arguments: {} }],
     finishReason: "tool",
   })
-  const frame = processor.openFrames(caller)[0]
+  const waiting = processor.state(caller)
+  const frame = waiting.status === "waiting" ? waiting.children[0]?.head : undefined
   assert.ok(frame !== undefined)
   const child = processor.step(processor.state(frame), { items: [{ kind: "data", data: bytes(4, 5, 6), mediaType: "image/png" }], finishReason: "stop" })
-  const joined = processor.join(caller, child)
+  const selected = processor.select(caller, child)
+  const joined = processor.join(selected, child)
   const result = processor.compile(joined).messages.at(-1)
   assert.equal(result?.role, "tool")
   const part = result?.role === "tool" ? result.content[0] : undefined
@@ -89,6 +91,7 @@ test("closed call preserves binary output as tool-result content", () => {
 
 test("OpenAI adapter materializes provider-native multimodal parts", () => {
   const context: Context = {
+    request: "request",
     system: "SYSTEM",
     messages: [{ role: "user", content: [
       { kind: "text", text: "inspect" },
@@ -115,6 +118,7 @@ test("OpenRouter adapter owns its video extension", async () => {
   }) as typeof globalThis.fetch
   const model = new OpenRouterModel({ key: "key", model: "fixture", maxOutput: 8, maxAttempts: 1, timeoutMs: 1000, fetch })
   const generation = await model.generate({
+    request: "request",
     system: "SYSTEM",
     messages: [{ role: "user", content: [{ kind: "data", address: "3".repeat(64), data: bytes(5, 6), mediaType: "video/mp4" }] }],
     tools: [],

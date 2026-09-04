@@ -14,6 +14,7 @@ import type { Memory } from "../memory/memory.ts"
 import { Processor } from "../processor/processor.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
 import type { Model } from "../processor/model.ts"
+import { instructionId, readEvent } from "../processor/record.ts"
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
 const schema = Object.freeze({ type: "object" as const, additionalProperties: true })
@@ -122,20 +123,26 @@ test("Processor lowers a ContextDescriptor tool to canonical call and preserves 
   assert.equal(Object.isFrozen(initial.addresses), true)
   assert.equal(initial.addresses.includes(child.toString()), false)
   const input = processor.input(origin, [{ kind: "text", text: "run" }])
-  const caller = processor.step(processor.state(input), ScriptedModel.call("child", { job: "x" }))
-  const frame = processor.openFrames(caller)[0]
+  let caller = processor.step(processor.state(input), ScriptedModel.call("child", { job: "x" }))
+  const waiting = processor.state(caller)
+  assert.equal(waiting.status, "waiting")
+  const frame = waiting.status === "waiting" ? waiting.children[0]?.head : undefined
 
   assert.ok(frame !== undefined)
   assert.equal(processor.compile(caller).addresses.includes(child.toString()), false)
   const childRegisters = processor.registers(frame)
+  const frameEvent = readEvent(memory, frame)
+  assert.equal(frameEvent.kind, "frame")
+  assert.equal(processor.compile(frame).request, frameEvent.kind === "frame" ? instructionId(frameEvent.request, frameEvent.slot) : undefined)
   assert.equal(childRegisters.tag.toString(), origin.toString())
   assert.equal(childRegisters.base.toString(), frame.toString())
   assert.deepEqual(processor.compile(frame).argument, { job: "x" })
   assert.deepEqual(processor.compile(frame).tools.map((tool) => tool.name), ["load", "store", "call"])
 
   const returned = processor.step(processor.state(frame), ScriptedModel.say("done"))
+  caller = processor.select(caller, returned)
   const joined = processor.join(caller, returned)
-  assert.equal(processor.openFrames(joined).length, 0)
+  assert.equal(processor.state(joined).status, "ready")
   const projected = processor.compile(joined).messages.at(-1)
   assert.equal(projected?.role, "tool")
   assert.equal(projected?.role === "tool" ? projected.value : undefined, returned.toString())
@@ -164,7 +171,8 @@ test("Processor refuses to join a nonterminal child", () => {
   const processor = new Processor(memory)
   const origin = processor.origin(root)
   const caller = processor.step(processor.state(origin), ScriptedModel.call("child", {}))
-  const childFrame = processor.openFrames(caller)[0]
+  const waiting = processor.state(caller)
+  const childFrame = waiting.status === "waiting" ? waiting.children[0]?.head : undefined
   assert.ok(childFrame !== undefined)
   const childWaiting = processor.step(processor.state(childFrame), ScriptedModel.call("grandchild", {}))
 

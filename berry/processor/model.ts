@@ -32,6 +32,7 @@ export type ContextMessage =
   | Readonly<{ role: "tool"; call: string; value: string; content: readonly MessagePart[] }>
 
 export type Context = Readonly<{
+  request: string
   system: string
   argument?: Json
   messages: readonly ContextMessage[]

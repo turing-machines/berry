@@ -78,7 +78,8 @@ const cases: readonly Case[] = [
       assert.ok(context.addresses.includes(child.toString()))
       assert.equal(context.tools.some((tool) => tool.name === "child"), false)
       const caller = processor.step(processor.state(origin), ScriptedModel.call("call", { target: child.toString() }))
-      assert.equal(processor.openFrames(caller).length, 1)
+      const state = processor.state(caller)
+      assert.equal(state.status === "waiting" ? state.children.length : 0, 1)
     },
   },
   {

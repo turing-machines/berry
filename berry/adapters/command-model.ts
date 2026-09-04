@@ -9,7 +9,7 @@ export type CommandModelOptions = Readonly<{
   maxOutputBytes: number
 }>
 
-const launch = (argument: Json | undefined): ComputerLaunch => {
+const launch = (request: string, argument: Json | undefined): ComputerLaunch => {
   if (!isJsonObject(argument)) throw new Error("command argument is not an object")
   const admitted = new Set(["command", "cwd", "environment"])
   for (const name of Object.keys(argument)) if (!admitted.has(name)) throw new Error(`unknown command argument: ${name}`)
@@ -22,6 +22,7 @@ const launch = (argument: Json | undefined): ComputerLaunch => {
     throw new Error("command environment is not a string map")
   }
   return {
+    request,
     command,
     ...(cwd === undefined ? {} : { cwd }),
     ...(environment === undefined ? {} : { environment: environment as Readonly<Record<string, string>> }),
@@ -52,7 +53,7 @@ export class CommandModel implements Model {
   }
 
   async generate(context: Context, signal?: AbortSignal): Promise<Generation> {
-    const request = launch(context.argument)
+    const request = launch(context.request, context.argument)
     const local = new AbortController()
     const timer = setTimeout(() => local.abort(new DOMException("command timed out", "TimeoutError")), this.#timeoutMs)
     const lifetime = signal === undefined ? local.signal : AbortSignal.any([signal, local.signal])

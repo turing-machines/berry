@@ -132,6 +132,7 @@ export const compile = (memory: Memory, history: Line, state: Registers): Compil
     }
   }
   const context = Object.freeze({
+    request: invoked.request,
     system,
     ...(invoked.argument === undefined ? {} : { argument: invoked.argument }),
     messages: Object.freeze(messages),

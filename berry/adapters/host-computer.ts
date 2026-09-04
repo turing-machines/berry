@@ -61,8 +61,8 @@ export class HostComputer implements Computer {
     const child = spawn(isolated === undefined ? argv[0] as string : ISOLATOR, isolated === undefined ? argv.slice(1) : ["--args", String(ISOLATOR_ARGS_FD), "--", ...isolated.command], {
       cwd,
       env: this.#isolated
-        ? { ...this.#environment, HOME: SANDBOX_WORKSPACE, ...(this.#temporary === undefined ? {} : { TMPDIR: "/tmp" }), ...launch.environment }
-        : { ...this.#environment, ...launch.environment },
+        ? { ...this.#environment, HOME: SANDBOX_WORKSPACE, ...(this.#temporary === undefined ? {} : { TMPDIR: "/tmp" }), ...launch.environment, BERRY_REQUEST: launch.request }
+        : { ...this.#environment, ...launch.environment, BERRY_REQUEST: launch.request },
       detached: true,
       stdio: isolated === undefined ? ["pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe", "pipe"],
     }) as ChildProcessByStdio<Writable, Readable, Readable>

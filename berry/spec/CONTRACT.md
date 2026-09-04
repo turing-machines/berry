@@ -1,7 +1,8 @@
-# Berry Memory interoperability contract
+# Berry interoperability contract
 
-This directory pins the byte identity shared by independent Berry
-implementations. Runtime behavior is governed by `ARCHITECTURE.md`.
+This directory pins Block, Bundle, and execution replay identity shared by
+independent Berry implementations. Runtime behavior is governed by
+`ARCHITECTURE.md`.
 
 An address is exactly 32 bytes and is written as 64 lowercase hexadecimal
 digits at boundaries. It is SHA-256 of the complete canonical Block bytes.
@@ -23,3 +24,8 @@ Run the independent witness with:
 ```sh
 python3 spec/berry.py check spec/kit
 ```
+
+`replay.json` pins one closed-call graph containing origin, request, frame,
+child-head selections, result, and terminal output. The TypeScript runtime and
+the independent Python witness construct it from semantic events and must derive
+the same Addresses, register folds, and complete Bundle bytes.

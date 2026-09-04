@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
+import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
 import { randomBytes } from "node:crypto"
 import { join } from "node:path"
 import type { HeadStorage } from "../machine.ts"
@@ -47,31 +47,52 @@ export class FileStorage implements ByteStorage {
   }
 }
 
-/** Durable mutable selection of one standing computation head. */
+/** Durable compare-and-swap selection encoded as an append-only chain. */
 export class FileHead implements HeadStorage {
   readonly #directory: string
-  readonly #path: string
+  #current: Address | undefined
+  #loaded = false
 
   constructor(directory: string) {
-    this.#directory = directory
-    this.#path = join(directory, "head")
-    mkdirSync(directory, { recursive: true })
+    this.#directory = join(directory, "heads")
+    mkdirSync(this.#directory, { recursive: true })
   }
 
   read(): Address | undefined {
-    if (!existsSync(this.#path)) return undefined
-    return Address.parse(readFileSync(this.#path, "utf8"))
+    let cursor = this.#loaded ? this.#current : undefined
+    const seen = new Set<string>()
+    for (;;) {
+      const name = cursor?.toString() ?? "empty"
+      if (seen.has(name)) throw new Error("selected-head chain contains a cycle")
+      seen.add(name)
+      const path = join(this.#directory, name)
+      if (!existsSync(path)) {
+        this.#current = cursor
+        this.#loaded = true
+        return cursor
+      }
+      cursor = Address.parse(readFileSync(path, "utf8"))
+    }
   }
 
-  write(head: Address): void {
+  compareExchange(expected: Address | undefined, replacement: Address): boolean {
+    const current = this.read()
+    const equal = expected === undefined ? current === undefined : current?.equals(expected) === true
+    if (!equal) return false
+    if (current?.equals(replacement) === true) return true
     const staging = temporary(this.#directory)
-    writeFileSync(staging, head.toString(), { flag: "wx", flush: true })
+    writeFileSync(staging, replacement.toString(), { flag: "wx", flush: true })
     try {
-      renameSync(staging, this.#path)
+      linkSync(staging, join(this.#directory, expected?.toString() ?? "empty"))
       synchronize(this.#directory)
+      this.#current = replacement
+      this.#loaded = true
+      return true
     } catch (error) {
-      if (existsSync(staging)) unlinkSync(staging)
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false
       throw error
+    } finally {
+      if (existsSync(staging)) unlinkSync(staging)
     }
   }
 }

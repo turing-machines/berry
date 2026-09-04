@@ -14,7 +14,7 @@ Bundle --import--> Memory + root
 Memory + Bundle + HeadStorage --Machine.start--> computation
 Memory + head --Processor.compile--> Context
 Context + Model --generate--> Generation
-head --Processor.state--> terminal | waiting(frames) | ready(Compiled)
+head --Processor.state--> terminal | waiting(children) | ready(Compiled)
 ready(Compiled) + Generation --Processor.step--> head
 ```
 
@@ -210,7 +210,7 @@ The event algebra is:
 ```text
 origin(target, argument?)
 frame(request, slot)
-receipt(predecessor, frame)
+selection(predecessor, head)
 input(predecessor, content)
 output(predecessor, items, finishReason)
 result(predecessor, request, slot, value)
@@ -246,7 +246,7 @@ Registers = { head, base, tag, frame? }
   initial origin it names that space's origin event; closed-call frames inherit it.
 - `frame`, when present, is its most recent closed-call frame. The current
   computation segment begins after `frame`, or after `tag` at the root.
-  Receipts and results in a shared ancestral prefix are history, never runnable
+  Selections and results in a shared ancestral prefix are history, never runnable
   work of the current computation.
 - `target`, `base`, and `argument` of a frame are derived from the call at its
   request and slot; they are not repeated in the frame.
@@ -262,6 +262,7 @@ Before a Model step, the Processor deterministically compiles the selected line
 into a context:
 
 ```text
+request  = origin Address, or the exact frame request:slot
 system   = rendered text at the current ContextDescriptor's system edge
 argument = the origin or frame argument, when present
 messages = input | output | result after base through head, compiled to model roles
@@ -294,7 +295,7 @@ Context compilation is not Memory and creates no Blocks. Recompiling the same he
 yields the same context.
 
 For execution, `Processor.state(head)` folds the line once. It returns terminal,
-waiting with the exact open frames, or ready with the registers and one compiled
+waiting with the exact open `{frame, head}` children, or ready with the registers and one compiled
 Context plus its transient direct-tool bindings. `Processor.step` consumes that
 ready state and one Generation. The binding used to validate a Generation is
 therefore the same binding that produced its Context; Machine does not repeat the
@@ -343,11 +344,14 @@ Every `call` follows one mechanism:
 1. The Model output records the request on the caller line.
 2. The Processor appends a frame containing only the request and slot. Its
    predecessor, target, base, and argument are derived from that call.
-3. A non-projected receipt referring to the frame advances the caller line and
-   makes the child reachable from its head.
+3. A non-projected selection advances the caller line and names its selected
+   child head. Its first value is the frame itself.
 4. The frame Address is the initial child head. Folding it selects the child
    target, its ContextDescriptor system edge, and base while inheriting the caller's `tag`.
-5. The scheduler may advance caller and child independently.
+5. Every child advance appends another selection to the caller. A nested advance
+   copies this path once per ancestor until the new child head is reachable from
+   the selected root. Folding the caller segment retains only the latest selection
+   for each request and slot.
 6. A terminal child head becomes the result value matching the original
    request and slot, appended exactly once to the caller's current head as that
    child arrives. Slots identify calls but impose no join order. Context
@@ -383,14 +387,16 @@ only when it cannot be expressed as a finite composition of these laws.
 
 ```text
 read() -> Address | absent
-write(head)
+compareExchange(expected, replacement) -> boolean
 ```
 
 A fresh `Machine.start` requires a Bundle, imports it, and creates an origin from its derived
 root. A restored start takes neither Bundle nor argument and verifies the
-standing stored head. Machine commits the selected root head after every root
-input, step, and join. Child heads are execution-local until their join
-makes them reachable from the selected root.
+standing stored head. Every root input, step, child selection, and join replaces
+the selected root with compare-and-swap. A stale owner cannot overwrite a newer
+head. Each durable child selection makes all preceding work in that child
+recoverable solely from the root head; no task journal or mutable child registry
+exists.
 
 Machine chooses a Model for every step from the derived ContextDescriptor target and
 registers. The choice is scheduling state, not an instruction, register,
@@ -433,12 +439,19 @@ World may expose read-only context, Block, Bundle, head, and activity
 projections. It does not interpret Block data, mutate registers, choose Models,
 link source symbols, or maintain a second head. Host capabilities such as a
 Computer remain explicit graph-blind ports. Computer has exactly one launch
-operation over `command`, optional `cwd`, and optional `environment`; the
+operation over stable `request`, `command`, optional `cwd`, and optional `environment`; the
 returned process exposes only output events and `stop`. A capability enters
 execution only as a Model explicitly selected for one exact ContextDescriptor Address. It
 receives the frame Context and returns a Generation; Processor records the
 ordinary closed call and knows neither the capability nor another instruction
 family.
+
+For a closed call, `request` is exactly the canonical `request-address:slot`
+already used by its tool message. Replaying a frame therefore supplies the same
+identifier to an external effect. Delivery across a crash is at least once;
+idempotency follows when the Computer implementation or the addressed external
+system honors equal requests as one effect. Berry cannot manufacture exactly-once
+semantics for an arbitrary outside system that does not accept such an identity.
 
 ## 16. Transport
 
