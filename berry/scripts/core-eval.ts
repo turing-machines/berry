@@ -15,21 +15,21 @@ import type { Model } from "../processor/model.ts"
 import { Processor } from "../processor/processor.ts"
 import { instructionAt, readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
-import { readRoutine, routineData } from "../processor/routine.ts"
+import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
 
 const encoder = new TextEncoder()
 const schema = Object.freeze({ type: "object" as const, additionalProperties: true })
 
-const routine = (
+const descriptor = (
   memory: Memory,
   name: string,
   system: string,
-  callees: readonly Address[] = [],
+  tools: readonly Address[] = [],
   systemEdges: readonly Address[] = [],
 ): Address => {
   const text = memory.append(encoder.encode(system), systemEdges)
-  const edges = edgeSet([text, ...callees])
-  return memory.append(routineData({ name, description: `${name} routine`, parameters: schema }, edges.findIndex((edge) => edge.equals(text))), edges)
+  const edges = edgeSet([text, ...tools])
+  return memory.append(contextDescriptorData({ name, description: `${name} context descriptor`, parameters: schema }, edges.findIndex((edge) => edge.equals(text))), edges)
 }
 
 const text = (context: Parameters<Model["generate"]>[0]): string => context.messages.at(-1)?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n") ?? ""
@@ -38,12 +38,12 @@ type Case = Readonly<{ name: string; run(): void | Promise<void> }>
 
 const cases: readonly Case[] = [
   {
-    name: "source-routine-bundle",
+    name: "source-context-descriptor-bundle",
     run: () => {
       const compiled = compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell")
       const memory = volatileMemory()
       const root = importBundle(memory, compiled.bundle)
-      assert.equal(readRoutine(memory, root).name, "shell")
+      assert.equal(readContextDescriptor(memory, root).name, "shell")
       assert.equal(closure(memory, root).length, 20)
       assert.deepEqual(new Processor(memory).compile(new Processor(memory).boot(root)).tools.map((tool) => tool.name), ["command", "workflow", "load", "store", "call"])
     },
@@ -52,8 +52,8 @@ const cases: readonly Case[] = [
     name: "native-tool-lowers-to-call",
     run: () => {
       const memory = volatileMemory()
-      const child = routine(memory, "child", "CHILD")
-      const root = routine(memory, "root", "ROOT", [child])
+      const child = descriptor(memory, "child", "CHILD")
+      const root = descriptor(memory, "root", "ROOT", [child])
       const processor = new Processor(memory)
       const boot = processor.boot(root)
       const caller = processor.step(processor.state(boot), ScriptedModel.call("child", { token: 7 }))
@@ -70,8 +70,8 @@ const cases: readonly Case[] = [
     name: "raw-call-remains-addressed-instruction",
     run: () => {
       const memory = volatileMemory()
-      const child = routine(memory, "child", "CHILD")
-      const root = routine(memory, "root", `target=${child}`, [], [child])
+      const child = descriptor(memory, "child", "CHILD")
+      const root = descriptor(memory, "root", `target=${child}`, [], [child])
       const processor = new Processor(memory)
       const boot = processor.boot(root)
       const context = processor.compile(boot)
@@ -85,9 +85,9 @@ const cases: readonly Case[] = [
     name: "nested-fanout-and-join",
     run: async () => {
       const source = volatileMemory()
-      const left = routine(source, "left", "LEFT")
-      const right = routine(source, "right", "RIGHT")
-      const root = routine(source, "root", "ROOT", [left, right])
+      const left = descriptor(source, "left", "LEFT")
+      const right = descriptor(source, "right", "RIGHT")
+      const root = descriptor(source, "root", "ROOT", [left, right])
       const rootModel = new ScriptedModel([
         ScriptedModel.bundle({ tool: "left", args: {} }, { tool: "right", args: {} }),
         ScriptedModel.say("ROOT_OK"),
@@ -102,11 +102,11 @@ const cases: readonly Case[] = [
     },
   },
   {
-    name: "routine-selected-host-capability",
+    name: "context-descriptor-selected-host-capability",
     run: async () => {
       const source = volatileMemory()
-      const command = routine(source, "command", "COMMAND")
-      const root = routine(source, "root", "ROOT", [command])
+      const command = descriptor(source, "command", "COMMAND")
+      const root = descriptor(source, "root", "ROOT", [command])
       const capability = new CommandModel({
         computer: {
           spawn: () => Promise.resolve({

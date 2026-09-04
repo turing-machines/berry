@@ -17,5 +17,5 @@ parameters:
         type: string
 tools: []
 ---
-Execute the command supplied in the Routine argument and return its ordered
+Execute the command supplied in the context descriptor argument and return its ordered
 stdout, stderr, and exit events.

@@ -8,7 +8,7 @@ not from former APIs or their names.
 Berry crosses these boundaries:
 
 ```text
-source --compile--> RelocatableGraph --link(Memory)--> root Routine
+source --compile--> RelocatableGraph --link(Memory)--> root ContextDescriptor
 Memory + root --exportBundle--> Bundle
 Bundle --import--> Memory + root
 Memory + Bundle + HeadStorage --Machine.start--> computation
@@ -146,9 +146,9 @@ its closure.
 Berry's first source frontend reads Markdown definitions with exactly `name`,
 `description`, `parameters`, and `tools` in YAML frontmatter and a text body.
 The root name is supplied explicitly to the compiler. `tools` names direct
-Routine dependencies. Files and directories are merely source containers: no
+ContextDescriptor dependencies. Files and directories are merely source containers: no
 file name or entry-file convention has runtime meaning. The compiler emits one
-text Block and one Routine Block per definition. Frontmatter, source locations,
+text Block and one ContextDescriptor Block per definition. Frontmatter, source locations,
 and source symbols are erased. Another source grammar may compile to the same
 RelocatableGraph; it does not require another linker.
 
@@ -171,28 +171,28 @@ ordinary Block, normally a leaf. A media type is not a property of those bytes:
 it belongs to the particular event that uses their Address. Thus the same
 Block may be used under different interpretations without changing identity.
 
-## 8. Routine
+## 8. Context descriptor
 
-A Routine is not a Memory species. It is the Processor's contextual decoding
+A ContextDescriptor is not a Memory species. It is the Processor's contextual decoding
 of an ordinary Block selected as an execution target:
 
 ```text
-Routine = ToolDefinition x system-edge x finite-set(callee Routine Address)
+ContextDescriptor = ToolDefinition x system-edge x finite-set(tool ContextDescriptor Address)
 ToolDefinition = { name, description, parameters }
 ```
 
-Routine data is `u32be system-edge-index` followed by the canonical JSON form
+ContextDescriptor data is `u32be system-edge-index` followed by the canonical JSON form
 of its ToolDefinition. No tag, magic, or version is present: selection as an
 execution target supplies the decoder. The indexed edge must stand as UTF-8
 text. Every other
-edge is a directly callable Routine. Their ToolDefinitions supply their names,
-descriptions, and JSON Schemas. Direct callee names are unique and cannot equal
+edge is an available tool ContextDescriptor. Their ToolDefinitions supply their names,
+descriptions, and JSON Schemas. Direct tool names are unique and cannot equal
 a Processor instruction name. There is no separate Program, Scope,
 Environment, Namespace, Gate, function table, or named edge in Memory.
 
-The program denoted by a root Routine is exactly its graph closure. Sharing is
-ordinary DAG sharing. Lexical visibility is the finite direct callee set of the
-currently selected Routine; a callee sees only its own direct callees. Recursion
+The program denoted by a root ContextDescriptor is exactly its graph closure. Sharing is
+ordinary DAG sharing. Lexical visibility is the finite direct tool set of the
+currently selected ContextDescriptor; a called descriptor sees only its own direct tools. Recursion
 requires a dependency cycle and is therefore rejected by the linker.
 
 ## 9. Execution record
@@ -251,7 +251,7 @@ Registers = { head, base, tag, frame? }
 - `target`, `base`, and `argument` of a frame are derived from the call at its
   request and slot; they are not repeated in the frame.
 
-Boot appends `boot(target=root)`. The target must decode as a Routine. It has no predecessor and is the zero of its line.
+Boot appends `boot(target=root)`. The target must decode as a ContextDescriptor. It has no predecessor and is the zero of its line.
 Its address becomes `head`, `base`, and `tag`, so the initial event window is
 empty. The Model that produces the next Generation can be replaced without
 changing the imported Bundle.
@@ -262,10 +262,10 @@ Before a Model step, the Processor deterministically compiles the selected line
 into a context:
 
 ```text
-system   = rendered text at the current Routine's system edge
+system   = rendered text at the current ContextDescriptor's system edge
 argument = the boot or frame argument, when present
 messages = input | output | result after base through head, compiled to model roles
-tools    = load, store, call + direct callee ToolDefinitions
+tools    = load, store, call + direct tool definitions
 ```
 
 The execution line is an event stream; the Model boundary is a message stream.
@@ -295,18 +295,18 @@ yields the same context.
 
 For execution, `Processor.state(head)` folds the line once. It returns terminal,
 waiting with the exact open frames, or ready with the registers and one compiled
-Context plus its transient direct-callee bindings. `Processor.step` consumes that
+Context plus its transient direct-tool bindings. `Processor.step` consumes that
 ready state and one Generation. The binding used to validate a Generation is
 therefore the same binding that produced its Context; Machine does not repeat the
 line fold or Context compilation around a Model call.
 
-Routine tools are a model projection, not another instruction family. A native
-model call named for a direct callee lowers to the one canonical Processor
-instruction `call(target=callee, base=head, argument=args)`. When history is
-projected again, that canonical call is rendered under the direct callee name
+ContextDescriptor tools are a model projection, not another instruction family. A native
+model call named for a direct tool lowers to the one canonical Processor
+instruction `call(target=tool, base=head, argument=args)`. When history is
+projected again, that canonical call is rendered under the direct tool name
 whenever it has the local-call shape; otherwise it is rendered as raw `call`.
 The transient name-to-Address binding is derived afresh from the current
-Routine and is never stored in Memory.
+ContextDescriptor and is never stored in Memory.
 
 An Address is accepted from a Model only when its exact 64-hex spelling was
 made visible in that context. There are no relative names, paths, aliases, or
@@ -314,7 +314,7 @@ implicit namespace lookup. A Block load renders its data and complete edge
 set; those addresses become available for later instructions. The projection
 does not recursively expand a closure. An edge of the system Block becomes
 addressable only when its exact spelling occurs in the rendered system text;
-an unprinted edge conveys no authority. Routine and direct-callee Addresses are
+an unprinted edge conveys no authority. ContextDescriptor and direct-tool Addresses are
 not made addressable merely because their ToolDefinitions became model tools.
 The visible set crosses the Model boundary as a canonically sorted frozen array,
 so the Context used to validate a Generation cannot be widened by the Model.
@@ -332,7 +332,7 @@ call(target, base? = head, argument?)
 `load` observes exactly one visible Block. `store` appends lowercase
 hexadecimal bytes with an explicit finite set of visible edges. Both operands
 are mandatory, including the empty set. `call` accepts the direct visible
-Address of a Routine. An omitted base is `head`, selecting an empty child message window.
+Address of a ContextDescriptor. An omitted base is `head`, selecting an empty child message window.
 An explicit base is `head`, `base`, or a visible Address on the current primary
 line. No instruction accepts a path.
 
@@ -346,7 +346,7 @@ Every `call` follows one mechanism:
 3. A non-projected receipt referring to the frame advances the caller line and
    makes the child reachable from its head.
 4. The frame Address is the initial child head. Folding it selects the child
-   target, its Routine system edge, and base while inheriting the caller's `tag`.
+   target, its ContextDescriptor system edge, and base while inheriting the caller's `tag`.
 5. The scheduler may advance caller and child independently.
 6. A terminal child head becomes the result value matching the original
    request and slot, appended exactly once to the caller's current head as that
@@ -392,12 +392,12 @@ standing stored head. Machine commits the selected root head after every root
 input, step, and join. Child heads are execution-local until their join
 makes them reachable from the selected root.
 
-Machine chooses a Model for every step from the derived Routine target and
+Machine chooses a Model for every step from the derived ContextDescriptor target and
 registers. The choice is scheduling state, not an instruction, register,
 Block, or Bundle field. A closed call inherits `tag`, while the scheduler
 remains free to execute its frame with another Model. A host capability may
-therefore be a Model selected for one exact Routine Address: it enters through
-the same call, frame, terminal output, and join laws as an LLM callee.
+therefore be a Model selected for one exact ContextDescriptor Address: it enters through
+the same call, frame, terminal output, and join laws as an LLM-driven target.
 
 Machine drives open frames concurrently. Each child is joined when it reaches
 terminal `stop`, so arrival order is recorded and observers see every new head.
@@ -435,7 +435,7 @@ link source symbols, or maintain a second head. Host capabilities such as a
 Computer remain explicit graph-blind ports. Computer has exactly one launch
 operation over `command`, optional `cwd`, and optional `environment`; the
 returned process exposes only output events and `stop`. A capability enters
-execution only as a Model explicitly selected for one exact Routine Address. It
+execution only as a Model explicitly selected for one exact ContextDescriptor Address. It
 receives the frame Context and returns a Generation; Processor records the
 ordinary closed call and knows neither the capability nor another instruction
 family.

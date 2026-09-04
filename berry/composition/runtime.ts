@@ -12,7 +12,7 @@ import { ModelCatalog } from "../model/catalog.ts"
 import type { Json } from "../processor/json.ts"
 import type { Model } from "../processor/model.ts"
 import { readEvent } from "../processor/record.ts"
-import { readRoutine } from "../processor/routine.ts"
+import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import { World } from "../world/world.ts"
 import { compileSeed } from "./seed.ts"
 import { readSource } from "./source.ts"
@@ -90,9 +90,9 @@ export class Composition {
     else machine.start(source.bundle, argument)
     const boot = readEvent(memory, machine.registers.tag)
     if (boot.kind !== "boot") throw new Error("machine tag does not name boot")
-    const shell = readRoutine(memory, boot.target)
-    commandTarget = shell.callees.find((target) => readRoutine(memory, target).name === "command")
-    if (commandTarget === undefined) throw new Error("operating system omits command routine")
+    const shell = readContextDescriptor(memory, boot.target)
+    commandTarget = shell.tools.find((target) => readContextDescriptor(memory, target).name === "command")
+    if (commandTarget === undefined) throw new Error("operating system omits command context descriptor")
     this.world = new World(machine, {
       maxSteps: this.environment.integer("BERRY_STEPS", 256),
       observe: (event) => this.logger.channel("world").trace(event.kind, event),

@@ -4,7 +4,7 @@ import { ModelFactory } from "../adapters/model-factory.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { compileSeed } from "../composition/seed.ts"
-import type { OperatingSource, RoutineSource } from "../composition/source.ts"
+import type { ContextDescriptorSource, OperatingSource } from "../composition/source.ts"
 import { Machine, type MachineTrace } from "../machine.ts"
 import { Address } from "../memory/address.ts"
 import { importBundle } from "../memory/bundle.ts"
@@ -28,14 +28,14 @@ const selectedModels = scenarioAt < 0 ? argv : argv.filter((_, at) => at !== sce
 const models = selectedModels.length === 0 ? [process.env["BERRY_MODEL"] ?? "minimax-m3"] : selectedModels
 
 const parameters = Object.freeze({ type: "object" as const, additionalProperties: true })
-const routine = (name: string, body: string, tools: readonly string[] = []): RoutineSource => Object.freeze({
+const descriptor = (name: string, body: string, tools: readonly string[] = []): ContextDescriptorSource => Object.freeze({
   name,
-  description: `${name} evaluation routine`,
+  description: `${name} evaluation context descriptor`,
   parameters,
   tools: Object.freeze([...tools]),
   body,
 })
-const source = (...routines: readonly RoutineSource[]): OperatingSource => new Map(routines.map((held) => [held.name, held]))
+const source = (...descriptors: readonly ContextDescriptorSource[]): OperatingSource => new Map(descriptors.map((held) => [held.name, held]))
 
 type Scenario = Readonly<{
   name: string
@@ -50,12 +50,12 @@ type Scenario = Readonly<{
 
 const scenarios: readonly Scenario[] = [
   {
-    name: "instructions-and-routine",
+    name: "instructions-and-context-descriptor",
     source: source(
-      routine("root", "Use one action per turn. First store data=68656c6c6f and edges=[]. After its result load the returned Address. After the load result call `child` with {\"token\":\"alpha\"}. After CHILD_OK returns answer exactly ISA_OK.", ["child"]),
-      routine("child", "If argument.token is alpha answer exactly CHILD_OK without tools."),
+      descriptor("root", "Use one action per turn. First store data=68656c6c6f and edges=[]. After its result load the returned Address. After the load result call `child` with {\"token\":\"alpha\"}. After CHILD_OK returns answer exactly PROCESSOR_OK.", ["child"]),
+      descriptor("child", "If argument.token is alpha answer exactly CHILD_OK without tools."),
     ),
-    final: "ISA_OK",
+    final: "PROCESSOR_OK",
     instructions: { store: 1, load: 1, call: 1 },
     maxDepth: 1,
     fanouts: [],
@@ -65,9 +65,9 @@ const scenarios: readonly Scenario[] = [
   {
     name: "nested",
     source: source(
-      routine("root", "If no result is visible call `middle` once with {\"level\":1}. After MIDDLE_OK returns answer exactly NESTED_OK.", ["middle"]),
-      routine("middle", "If no result is visible call `leaf` once with {\"level\":2}. After LEAF_OK returns answer exactly MIDDLE_OK.", ["leaf"]),
-      routine("leaf", "If argument.level is 2 answer exactly LEAF_OK without tools."),
+      descriptor("root", "If no result is visible call `middle` once with {\"level\":1}. After MIDDLE_OK returns answer exactly NESTED_OK.", ["middle"]),
+      descriptor("middle", "If no result is visible call `leaf` once with {\"level\":2}. After LEAF_OK returns answer exactly MIDDLE_OK.", ["leaf"]),
+      descriptor("leaf", "If argument.level is 2 answer exactly LEAF_OK without tools."),
     ),
     final: "NESTED_OK",
     instructions: { call: 2 },
@@ -79,13 +79,13 @@ const scenarios: readonly Scenario[] = [
   {
     name: "nested-fanout",
     source: source(
-      routine("root", "Call `left` and `right` in the SAME response with {}. After both results answer exactly FANOUT_OK.", ["left", "right"]),
-      routine("left", "Call `left_a` and `left_b` in the SAME response with {}. After both results answer exactly LEFT_OK.", ["left_a", "left_b"]),
-      routine("right", "Call `right_a` and `right_b` in the SAME response with {}. After both results answer exactly RIGHT_OK.", ["right_a", "right_b"]),
-      routine("left_a", "Answer exactly LEFT_A_OK without tools."),
-      routine("left_b", "Answer exactly LEFT_B_OK without tools."),
-      routine("right_a", "Answer exactly RIGHT_A_OK without tools."),
-      routine("right_b", "Answer exactly RIGHT_B_OK without tools."),
+      descriptor("root", "Call `left` and `right` in the SAME response with {}. After both results answer exactly FANOUT_OK.", ["left", "right"]),
+      descriptor("left", "Call `left_a` and `left_b` in the SAME response with {}. After both results answer exactly LEFT_OK.", ["left_a", "left_b"]),
+      descriptor("right", "Call `right_a` and `right_b` in the SAME response with {}. After both results answer exactly RIGHT_OK.", ["right_a", "right_b"]),
+      descriptor("left_a", "Answer exactly LEFT_A_OK without tools."),
+      descriptor("left_b", "Answer exactly LEFT_B_OK without tools."),
+      descriptor("right_a", "Answer exactly RIGHT_A_OK without tools."),
+      descriptor("right_b", "Answer exactly RIGHT_B_OK without tools."),
     ),
     final: "FANOUT_OK",
     instructions: { call: 6 },
@@ -95,12 +95,12 @@ const scenarios: readonly Scenario[] = [
     sharedBlocks: 0,
   },
   {
-    name: "shared-callee",
+    name: "shared-tool",
     source: source(
-      routine("root", "Call `left` and `right` in the SAME response with {}. After both results answer exactly SHARED_OK.", ["left", "right"]),
-      routine("left", "Call `shared` once with {\"branch\":\"left\"}. After its result answer exactly LEFT_OK.", ["shared"]),
-      routine("right", "Call `shared` once with {\"branch\":\"right\"}. After its result answer exactly RIGHT_OK.", ["shared"]),
-      routine("shared", "Answer exactly LEAF_OK without tools."),
+      descriptor("root", "Call `left` and `right` in the SAME response with {}. After both results answer exactly SHARED_OK.", ["left", "right"]),
+      descriptor("left", "Call `shared` once with {\"branch\":\"left\"}. After its result answer exactly LEFT_OK.", ["shared"]),
+      descriptor("right", "Call `shared` once with {\"branch\":\"right\"}. After its result answer exactly RIGHT_OK.", ["shared"]),
+      descriptor("shared", "Answer exactly LEAF_OK without tools."),
     ),
     final: "SHARED_OK",
     instructions: { call: 4 },

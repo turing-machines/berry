@@ -21,7 +21,7 @@ Memory → Processor → Machine → World
 - `adapters/openai-compatible.ts` owns the shared Chat Completions codec;
   `openai-model.ts` and `openrouter-model.ts` own their endpoints, parameters,
   and provider-specific behavior.
-- A host capability can implement the same Model port for one exact Routine
+- A host capability can implement the same Model port for one exact ContextDescriptor
   Address, so external work uses the existing closed-call law rather than a
   second instruction family.
 - `link.ts` exists before runtime: it resolves a RelocatableGraph into Addresses
@@ -29,14 +29,14 @@ Memory → Processor → Machine → World
 - `composition/source.ts` is one operating-system source frontend. Every
   Markdown definition has exact frontmatter fields `name`, `description`,
   `parameters`, and `tools`; its body is the system text. File names and
-  directories are only source containers. The root Routine is supplied
+  directories are only source containers. The root ContextDescriptor is supplied
   explicitly to the compiler.
 
 ## Execution
 
 ```text
-source --compile--> RelocatableGraph --link--> root Routine
-root Routine --exportBundle--> Bundle
+source --compile--> RelocatableGraph --link--> root ContextDescriptor
+root ContextDescriptor --exportBundle--> Bundle
 Bundle --Machine.start--> head
 head --Processor.compile--> Context
 Context --Model.generate--> Generation
@@ -68,7 +68,7 @@ npm run eval:workflow -- minimax-m3 gpt-5-mini glm-5.3
 
 `eval:core` is deterministic. `eval:processor` additionally exercises the same
 Processor against configured live models. The seed frontend compiles the
-explicit `shell` root and its direct Routine dependencies into the initial
+explicit `shell` root and its direct ContextDescriptor dependencies into the initial
 closed Bundle; source symbols and file locations do not enter runtime Memory.
 `eval:workflow` imports that same Bundle into a fresh Machine for every selected
 model and verifies nested fanout, incremental joins, load, store, terminal

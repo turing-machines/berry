@@ -7,7 +7,7 @@ import type { Context, ContextMessage, MessagePart, ToolDefinition } from "./mod
 import { invocation, line, registers, type Line, type Registers } from "./registers.ts"
 import { contentEdges, instructionAt, instructionId, isInstruction, isOutputContent, readEvent, type Content, type Event, type Instruction } from "./record.ts"
 import { isJsonObject, type Json } from "./json.ts"
-import { readRoutine } from "./routine.ts"
+import { readContextDescriptor } from "./context-descriptor.ts"
 
 const instructions = (): readonly ToolDefinition[] => [
   {
@@ -22,7 +22,7 @@ const instructions = (): readonly ToolDefinition[] => [
   },
   {
     name: "call",
-    description: "Fork one visible Routine by its exact address.",
+    description: "Fork one visible context descriptor by its exact address.",
     parameters: { type: "object", required: ["target"], additionalProperties: false, properties: { target: { type: "string", pattern: ADDRESS_PATTERN }, base: { anyOf: [{ enum: ["head", "base"] }, { type: "string", pattern: ADDRESS_PATTERN }] }, argument: {} } },
   },
 ]
@@ -39,14 +39,14 @@ const contentParts = (memory: Memory, content: Content): readonly MessagePart[] 
   return { kind: "data", address: part.address.toString(), data: block.data(), mediaType: part.mediaType }
 })
 
-export type Callee = Readonly<{ target: Address; tool: ToolDefinition }>
+export type ToolBinding = Readonly<{ target: Address; definition: ToolDefinition }>
 
-const toolCall = (item: Instruction, callees: readonly Callee[]): Readonly<{ tool: string; args: Json }> => {
+const toolCall = (item: Instruction, bindings: readonly ToolBinding[]): Readonly<{ tool: string; args: Json }> => {
   switch (item.kind) {
     case "load": return { tool: "load", args: { from: item.from.toString() } }
     case "store": return { tool: "store", args: { data: item.data, edges: item.edges.map(String) } }
     case "call": {
-      const name = callees.find((callee) => callee.target.equals(item.target))?.tool.name
+      const name = bindings.find((binding) => binding.target.equals(item.target))?.definition.name
       const argument = item.argument ?? {}
       if (name !== undefined && item.base === "head" && isJsonObject(argument)) return { tool: name, args: argument }
       return { tool: "call", args: { target: item.target.toString(), base: item.base instanceof Address ? item.base.toString() : item.base, ...(item.argument === undefined ? {} : { argument: item.argument }) } }
@@ -79,26 +79,26 @@ const resultContent = (memory: Memory, result: Extract<Event, { kind: "result" }
 export type Compiled = Readonly<{
   target: Address
   context: Context
-  callees: readonly Callee[]
+  bindings: readonly ToolBinding[]
 }>
 
 export const compile = (memory: Memory, history: Line, state: Registers): Compiled => {
   const invoked = invocation(memory, state)
-  const routine = readRoutine(memory, invoked.target)
-  const systemAddress = routine.system
+  const descriptor = readContextDescriptor(memory, invoked.target)
+  const systemAddress = descriptor.system
   const text = memory.get(systemAddress)
   if (text === undefined) throw new Error(`system does not stand: ${systemAddress}`)
   const system = decodeText(text)
   const processorInstructions = instructions()
   const names = new Set<string>()
-  const callees = routine.callees.map((address): Callee => {
-    const callee = readRoutine(memory, address)
-    const name = callee.name
-    if (processorInstructions.some((instruction) => instruction.name === name)) throw new Error(`routine name collides with instruction: ${name}`)
-    if (names.has(name)) throw new Error(`duplicate callee name: ${name}`)
+  const bindings = descriptor.tools.map((address): ToolBinding => {
+    const tool = readContextDescriptor(memory, address)
+    const name = tool.name
+    if (processorInstructions.some((instruction) => instruction.name === name)) throw new Error(`context descriptor name collides with instruction: ${name}`)
+    if (names.has(name)) throw new Error(`duplicate tool name: ${name}`)
     names.add(name)
-    return { target: address, tool: { name, description: callee.description, parameters: callee.parameters } }
-  }).sort((left, right) => left.tool.name < right.tool.name ? -1 : left.tool.name > right.tool.name ? 1 : 0)
+    return { target: address, definition: { name, description: tool.description, parameters: tool.parameters } }
+  }).sort((left, right) => left.definition.name < right.definition.name ? -1 : left.definition.name > right.definition.name ? 1 : 0)
   const base = history.findIndex(({ address }) => address.equals(state.base))
   if (base < 0) throw new Error("base is not on the selected line")
   const addresses = new Set<string>(text.edges.filter((edge) => system.includes(edge.toString())).map(String))
@@ -112,7 +112,7 @@ export const compile = (memory: Memory, history: Line, state: Registers): Compil
     if (event.kind === "output") {
       const words = event.items.filter(isOutputContent)
       const instructions = event.items.filter(isInstruction)
-      const calls = instructions.map((item, slot) => ({ id: instructionId(address, slot), ...toolCall(item, callees) }))
+      const calls = instructions.map((item, slot) => ({ id: instructionId(address, slot), ...toolCall(item, bindings) }))
       if (calls.length > 0) addresses.add(address.toString())
       messages.push({ role: "assistant", content: contentParts(memory, words), ...(calls.length === 0 ? {} : { calls }) })
     }
@@ -135,8 +135,8 @@ export const compile = (memory: Memory, history: Line, state: Registers): Compil
     system,
     ...(invoked.argument === undefined ? {} : { argument: invoked.argument }),
     messages: Object.freeze(messages),
-    tools: Object.freeze([...callees.map((callee) => callee.tool), ...processorInstructions]),
+    tools: Object.freeze([...bindings.map((binding) => binding.definition), ...processorInstructions]),
     addresses: Object.freeze([...addresses].sort()),
   })
-  return Object.freeze({ target: invoked.target, context, callees: Object.freeze(callees) })
+  return Object.freeze({ target: invoked.target, context, bindings: Object.freeze(bindings) })
 }

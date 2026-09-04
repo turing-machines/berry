@@ -4,7 +4,7 @@ import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { compileSeed } from "../composition/seed.ts"
-import { readSource, type RoutineSource } from "../composition/source.ts"
+import { readSource, type ContextDescriptorSource } from "../composition/source.ts"
 import { link } from "../link.ts"
 import { Machine } from "../machine.ts"
 import { Block, edgeSet } from "../memory/block.ts"
@@ -12,12 +12,12 @@ import { exportBundle, importBundle } from "../memory/bundle.ts"
 import { closure } from "../memory/graph.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Processor } from "../processor/processor.ts"
-import { routineData, readRoutine } from "../processor/routine.ts"
+import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
 import type { Model } from "../processor/model.ts"
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
 const schema = Object.freeze({ type: "object" as const, additionalProperties: true })
-const definition = (name: string, tools: readonly string[] = []): RoutineSource => Object.freeze({
+const definition = (name: string, tools: readonly string[] = []): ContextDescriptorSource => Object.freeze({
   name,
   description: name,
   parameters: schema,
@@ -25,10 +25,10 @@ const definition = (name: string, tools: readonly string[] = []): RoutineSource 
   body: name.toUpperCase(),
 })
 
-const routine = (memory: Memory, name: string, system: string, callees: readonly ReturnType<Memory["append"]>[] = []) => {
+const descriptor = (memory: Memory, name: string, system: string, tools: readonly ReturnType<Memory["append"]>[] = []) => {
   const text = memory.append(bytes(system), [])
-  const edges = edgeSet([text, ...callees])
-  return memory.append(routineData({ name, description: `${name} routine`, parameters: schema }, edges.findIndex((edge) => edge.equals(text))), edges)
+  const edges = edgeSet([text, ...tools])
+  return memory.append(contextDescriptorData({ name, description: `${name} context descriptor`, parameters: schema }, edges.findIndex((edge) => edge.equals(text))), edges)
 }
 
 const resultMessages = (context: Parameters<Model["generate"]>[0]) => context.messages.filter((message) => message.role === "tool")
@@ -78,17 +78,17 @@ test("link resolves a RelocatableGraph and erases symbols", () => {
   assert.equal(closure(memory, root).length, 2)
 })
 
-test("source compilation emits Routine closure and erases source syntax", () => {
+test("source compilation emits ContextDescriptor closure and erases source syntax", () => {
   const compiled = compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell")
   const memory = volatileMemory()
   const root = importBundle(memory, compiled.bundle)
-  const shell = readRoutine(memory, root)
-  const workflow = compiled.routines.get("workflow")
-  const command = compiled.routines.get("command")
+  const shell = readContextDescriptor(memory, root)
+  const workflow = compiled.descriptors.get("workflow")
+  const command = compiled.descriptors.get("command")
 
   assert.ok(workflow !== undefined && command !== undefined)
   assert.equal(shell.name, "shell")
-  assert.deepEqual(shell.callees.map(String).sort(), [command.toString(), workflow.toString()].sort())
+  assert.deepEqual(shell.tools.map(String).sort(), [command.toString(), workflow.toString()].sort())
   assert.equal(closure(memory, root).length, 20)
   const context = new Processor(memory).compile(new Processor(memory).boot(root))
   assert.deepEqual(context.tools.map((tool) => tool.name), ["command", "workflow", "load", "store", "call"])
@@ -108,13 +108,13 @@ test("source tool order has no linked meaning", () => {
   ]), "root")
 
   assert.deepEqual(left.bundle, right.bundle)
-  assert.deepEqual([...left.routines].map(([name, address]) => [name, address.toString()]).sort(), [...right.routines].map(([name, address]) => [name, address.toString()]).sort())
+  assert.deepEqual([...left.descriptors].map(([name, address]) => [name, address.toString()]).sort(), [...right.descriptors].map(([name, address]) => [name, address.toString()]).sort())
 })
 
-test("Processor lowers a Routine tool to canonical call and preserves tag", () => {
+test("Processor lowers a ContextDescriptor tool to canonical call and preserves tag", () => {
   const memory = volatileMemory()
-  const child = routine(memory, "child", "CHILD")
-  const root = routine(memory, "root", "ROOT", [child])
+  const child = descriptor(memory, "child", "CHILD")
+  const root = descriptor(memory, "root", "ROOT", [child])
   const processor = new Processor(memory)
   const boot = processor.boot(root)
   const initial = processor.compile(boot)
@@ -144,23 +144,23 @@ test("Processor lowers a Routine tool to canonical call and preserves tag", () =
   assert.equal(request?.role === "assistant" ? request.calls?.[0]?.tool : undefined, "child")
 })
 
-test("Processor rejects raw text targets and ambiguous Routine tool names", () => {
+test("Processor rejects raw text targets and ambiguous ContextDescriptor tool names", () => {
   const memory = volatileMemory()
   const text = memory.append(bytes("TEXT"), [])
-  const left = routine(memory, "duplicate", "LEFT")
-  const right = routine(memory, "duplicate", "RIGHT")
-  const root = routine(memory, "root", "ROOT", [left, right])
+  const left = descriptor(memory, "duplicate", "LEFT")
+  const right = descriptor(memory, "duplicate", "RIGHT")
+  const root = descriptor(memory, "root", "ROOT", [left, right])
   const processor = new Processor(memory)
 
-  assert.throws(() => processor.boot(text), /JSON|routine/)
-  assert.throws(() => processor.compile(processor.boot(root)), /duplicate callee name/)
+  assert.throws(() => processor.boot(text), /JSON|context descriptor/)
+  assert.throws(() => processor.compile(processor.boot(root)), /duplicate tool name/)
 })
 
 test("Processor refuses to join a nonterminal child", () => {
   const memory = volatileMemory()
-  const grandchild = routine(memory, "grandchild", "GRANDCHILD")
-  const child = routine(memory, "child", "CHILD", [grandchild])
-  const root = routine(memory, "root", "ROOT", [child])
+  const grandchild = descriptor(memory, "grandchild", "GRANDCHILD")
+  const child = descriptor(memory, "child", "CHILD", [grandchild])
+  const root = descriptor(memory, "root", "ROOT", [child])
   const processor = new Processor(memory)
   const boot = processor.boot(root)
   const caller = processor.step(processor.state(boot), ScriptedModel.call("child", {}))
@@ -173,11 +173,11 @@ test("Processor refuses to join a nonterminal child", () => {
   assert.throws(() => processor.join(caller, childWaiting), /not terminal/)
 })
 
-test("Machine records each arrival and resumes after a native Routine call batch", async () => {
+test("Machine records each arrival and resumes after a native ContextDescriptor call batch", async () => {
   const source = volatileMemory()
-  const a = routine(source, "a", "A")
-  const b = routine(source, "b", "B")
-  const root = routine(source, "root", "ROOT", [a, b])
+  const a = descriptor(source, "a", "A")
+  const b = descriptor(source, "b", "B")
+  const root = descriptor(source, "root", "ROOT", [a, b])
   const rootModel = new ScriptedModel([
     ScriptedModel.bundle({ tool: "a", args: {} }, { tool: "b", args: {} }),
     ScriptedModel.say("ROOT_DONE"),
@@ -209,12 +209,12 @@ test("Machine records each arrival and resumes after a native Routine call batch
   assert.equal(resultMessages(rootModel.contexts[1]!).length, 2)
 })
 
-test("nested Routine visibility and scheduling derive only from direct edges", async () => {
+test("nested ContextDescriptor visibility and scheduling derive only from direct edges", async () => {
   const source = volatileMemory()
-  const a = routine(source, "a", "A")
-  const b = routine(source, "b", "B")
-  const middle = routine(source, "middle", "MIDDLE", [a, b])
-  const root = routine(source, "root", "ROOT", [middle])
+  const a = descriptor(source, "a", "A")
+  const b = descriptor(source, "b", "B")
+  const middle = descriptor(source, "middle", "MIDDLE", [a, b])
+  const root = descriptor(source, "root", "ROOT", [middle])
   const selected = new Map<string, number>()
   const model: Model = {
     generate: async (context) => {

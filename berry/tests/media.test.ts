@@ -9,19 +9,19 @@ import type { Memory } from "../memory/memory.ts"
 import type { Context } from "../processor/model.ts"
 import { Processor } from "../processor/processor.ts"
 import { readEvent } from "../processor/record.ts"
-import { routineData } from "../processor/routine.ts"
+import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { inputContent } from "../server/input.ts"
 
 const bytes = (...values: number[]): Uint8Array => Uint8Array.from(values)
-const routine = (memory: Memory, name: string, system: string, callees: readonly ReturnType<Memory["append"]>[] = []) => {
+const descriptor = (memory: Memory, name: string, system: string, tools: readonly ReturnType<Memory["append"]>[] = []) => {
   const text = memory.append(new TextEncoder().encode(system), [])
-  const edges = edgeSet([text, ...callees])
-  return memory.append(routineData({ name, description: name, parameters: { type: "object" } }, edges.findIndex((edge) => edge.equals(text))), edges)
+  const edges = edgeSet([text, ...tools])
+  return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" } }, edges.findIndex((edge) => edge.equals(text))), edges)
 }
 
 test("Processor records binary data as a leaf and projects its use-site media type", () => {
   const memory = volatileMemory()
-  const target = routine(memory, "root", "SYSTEM")
+  const target = descriptor(memory, "root", "SYSTEM")
   const processor = new Processor(memory)
   const boot = processor.boot(target)
   const input = processor.input(boot, [
@@ -45,7 +45,7 @@ test("Processor records binary data as a leaf and projects its use-site media ty
 
 test("Processor stores binary model output in the same algebra", () => {
   const memory = volatileMemory()
-  const target = routine(memory, "root", "SYSTEM")
+  const target = descriptor(memory, "root", "SYSTEM")
   const processor = new Processor(memory)
   const boot = processor.boot(target)
   const output = processor.step(processor.state(boot), {
@@ -68,8 +68,8 @@ test("Processor stores binary model output in the same algebra", () => {
 
 test("closed call preserves binary output as tool-result content", () => {
   const memory = volatileMemory()
-  const childSystem = routine(memory, "child", "CHILD")
-  const rootSystem = routine(memory, "root", "ROOT", [childSystem])
+  const childSystem = descriptor(memory, "child", "CHILD")
+  const rootSystem = descriptor(memory, "root", "ROOT", [childSystem])
   const processor = new Processor(memory)
   const boot = processor.boot(rootSystem)
   const caller = processor.step(processor.state(boot), {

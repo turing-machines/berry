@@ -8,7 +8,7 @@ import { appendEvent, instructionId, isInstruction, readEvent, type Content, typ
 import { line, registers, type Line, type Registers } from "./registers.ts"
 import { isJsonObject, type Json } from "./json.ts"
 import { mediaType } from "./media.ts"
-import { readRoutine } from "./routine.ts"
+import { readContextDescriptor } from "./context-descriptor.ts"
 
 export type ProcessorTrace =
   | Readonly<{ kind: "processor.boot"; head: string; target: string; argument: boolean }>
@@ -88,7 +88,7 @@ const instruction = (item: Extract<GenerationItem, { kind: "call" }>, compiled: 
       ...(args["argument"] === undefined ? {} : { argument: args["argument"] }),
     }
   }
-  const target = compiled.callees.find((callee) => callee.tool.name === item.tool)?.target
+  const target = compiled.bindings.find((binding) => binding.definition.name === item.tool)?.target
   if (target !== undefined) return { kind: "call", target, base: "head", argument: args }
   throw new Error(`unknown instruction: ${item.tool}`)
 }
@@ -124,7 +124,7 @@ export class Processor {
   }
 
   boot(target: Address, argument?: Json): Address {
-    readRoutine(this.#memory, target)
+    readContextDescriptor(this.#memory, target)
     const head = appendEvent(this.#memory, { kind: "boot", target, ...(argument === undefined ? {} : { argument }) })
     this.#observe?.({ kind: "processor.boot", head: head.toString(), target: target.toString(), argument: argument !== undefined })
     return head
@@ -211,7 +211,7 @@ export class Processor {
         head = appendEvent(this.#memory, { kind: "result", predecessor: head, request: output, slot, value: stored })
         this.#observe?.({ kind: "processor.result", instruction: "store", request: output.toString(), slot, value: stored.toString() })
       } else if (item.kind === "call") {
-        readRoutine(this.#memory, item.target)
+        readContextDescriptor(this.#memory, item.target)
         if (item.base instanceof Address && !history.some(({ address }) => address.equals(item.base as Address))) throw new Error(`call base is not on the selected line: ${item.base}`)
         const frame = appendEvent(this.#memory, { kind: "frame", request: output, slot })
         head = appendEvent(this.#memory, { kind: "receipt", predecessor: head, frame })
