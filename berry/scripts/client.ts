@@ -12,7 +12,7 @@ export class MachineClient {
   }
 
   async send(text: string): Promise<string> {
-    const value = await this.#json(await fetch(`${this.#base}/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) })) as { head: string }
+    const value = await this.#json(await fetch(`${this.#base}/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content: [{ kind: "text", text }] }) })) as { head: string }
     return value.head
   }
 

@@ -1,0 +1,133 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { compatibleMessages } from "../adapters/openai-compatible.ts"
+import { OpenRouterModel } from "../adapters/openrouter-model.ts"
+import { volatileMemory } from "../adapters/volatile-storage.ts"
+import { exportBundle, importBundle } from "../memory/bundle.ts"
+import type { Context } from "../processor/model.ts"
+import { Processor } from "../processor/processor.ts"
+import { readEvent } from "../processor/record.ts"
+import { inputContent } from "../server/input.ts"
+
+const bytes = (...values: number[]): Uint8Array => Uint8Array.from(values)
+
+test("Processor records binary data as a leaf and projects its use-site media type", () => {
+  const memory = volatileMemory()
+  const system = memory.append(new TextEncoder().encode("SYSTEM"), [])
+  const processor = new Processor(memory)
+  const boot = processor.boot(system)
+  const input = processor.input(boot, [
+    { kind: "text", text: "inspect" },
+    { kind: "data", data: bytes(0, 1, 2, 255), mediaType: "image/png" },
+  ])
+  const inputEvent = readEvent(memory, input)
+  assert.equal(inputEvent.kind, "input")
+  const recorded = inputEvent.kind === "input" ? inputEvent.content[1] : undefined
+  assert.equal(recorded?.kind, "data")
+  assert.ok(recorded?.kind === "data")
+  assert.deepEqual(memory.get(recorded.address)?.data(), bytes(0, 1, 2, 255))
+  assert.deepEqual(memory.get(recorded.address)?.edges, [])
+
+  const projected = processor.compile(input).messages[0]
+  assert.equal(projected?.role, "user")
+  const data = projected?.role === "user" ? projected.content[1] : undefined
+  assert.deepEqual(data, { kind: "data", address: recorded.address.toString(), data: bytes(0, 1, 2, 255), mediaType: "image/png" })
+  assert.throws(() => processor.input(input, [{ kind: "data", data: bytes(1), mediaType: "Image/PNG" }]), /invalid media type/)
+})
+
+test("Processor stores binary model output in the same algebra", () => {
+  const memory = volatileMemory()
+  const system = memory.append(new TextEncoder().encode("SYSTEM"), [])
+  const processor = new Processor(memory)
+  const output = processor.step(processor.boot(system), {
+    items: [{ kind: "data", data: bytes(9, 8, 7), mediaType: "audio/mpeg" }],
+    finishReason: "stop",
+  })
+  const event = readEvent(memory, output)
+  assert.equal(event.kind, "output")
+  const data = event.kind === "output" ? event.items[0] : undefined
+  assert.ok(data?.kind === "data")
+  assert.deepEqual(memory.get(data.address)?.data(), bytes(9, 8, 7))
+  assert.equal(processor.terminal(output), true)
+  const restored = volatileMemory()
+  const restoredHead = importBundle(restored, exportBundle(memory, output))
+  const restoredEvent = readEvent(restored, restoredHead)
+  const restoredData = restoredEvent.kind === "output" ? restoredEvent.items[0] : undefined
+  assert.ok(restoredData?.kind === "data")
+  assert.deepEqual(restored.get(restoredData.address)?.data(), bytes(9, 8, 7))
+})
+
+test("closed call preserves binary output as tool-result content", () => {
+  const memory = volatileMemory()
+  const childSystem = memory.append(new TextEncoder().encode("CHILD"), [])
+  const rootSystem = memory.append(new TextEncoder().encode(`child=${childSystem}`), [childSystem])
+  const processor = new Processor(memory)
+  const caller = processor.step(processor.boot(rootSystem), {
+    items: [{ kind: "call", tool: "call", arguments: { system: childSystem.toString() } }],
+    finishReason: "tool",
+  })
+  const frame = processor.openFrames(caller)[0]
+  assert.ok(frame !== undefined)
+  const child = processor.step(frame, { items: [{ kind: "data", data: bytes(4, 5, 6), mediaType: "image/png" }], finishReason: "stop" })
+  const joined = processor.join(caller, child)
+  const result = processor.compile(joined).messages.at(-1)
+  assert.equal(result?.role, "tool")
+  const part = result?.role === "tool" ? result.content[0] : undefined
+  assert.ok(part?.kind === "data")
+  assert.deepEqual(part.data, bytes(4, 5, 6))
+})
+
+test("OpenAI adapter materializes provider-native multimodal parts", () => {
+  const context: Context = {
+    system: "SYSTEM",
+    messages: [{ role: "user", content: [
+      { kind: "text", text: "inspect" },
+      { kind: "data", address: "1".repeat(64), data: bytes(1, 2), mediaType: "image/png" },
+      { kind: "data", address: "2".repeat(64), data: bytes(3, 4), mediaType: "audio/mpeg" },
+      { kind: "data", address: "3".repeat(64), data: bytes(5, 6), mediaType: "video/mp4" },
+    ] }],
+    tools: [],
+    addresses: new Set(),
+  }
+  const openai = compatibleMessages(context)[1] as Readonly<{ content: readonly unknown[] }>
+  assert.deepEqual(openai.content[6], {
+    type: "file",
+    file: { file_data: "data:video/mp4;base64,BQY=", filename: `${"3".repeat(64)}.mp4` },
+  })
+
+})
+
+test("OpenRouter adapter owns its video extension", async () => {
+  let body: Readonly<Record<string, unknown>> | undefined
+  const fetch = (async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    body = JSON.parse(String(init?.body)) as Readonly<Record<string, unknown>>
+    return new Response(JSON.stringify({ choices: [{ message: { content: "done", images: [{ image_url: { url: "data:image/webp;base64,CQg=" } }] }, finish_reason: "stop" }] }), { headers: { "content-type": "application/json" } })
+  }) as typeof globalThis.fetch
+  const model = new OpenRouterModel({ key: "key", model: "fixture", maxOutput: 8, maxAttempts: 1, timeoutMs: 1000, fetch })
+  const generation = await model.generate({
+    system: "SYSTEM",
+    messages: [{ role: "user", content: [{ kind: "data", address: "3".repeat(64), data: bytes(5, 6), mediaType: "video/mp4" }] }],
+    tools: [],
+    addresses: new Set(),
+  })
+  const messages = body?.["messages"] as readonly Readonly<{ content: unknown }>[]
+  assert.deepEqual(messages[1]?.content, [
+    { type: "text", text: `data ${"3".repeat(64)} video/mp4` },
+    { type: "video_url", video_url: { url: "data:video/mp4;base64,BQY=" } },
+  ])
+  assert.deepEqual(generation, {
+    items: [{ kind: "text", text: "done" }, { kind: "data", data: bytes(9, 8), mediaType: "image/webp" }],
+    finishReason: "stop",
+  })
+})
+
+test("server boundary decodes attachment base64 only at ingress", () => {
+  assert.deepEqual(inputContent([
+    { kind: "text", text: "inspect" },
+    { kind: "data", data: "AAEC/w==", mediaType: "image/png" },
+  ]), [
+    { kind: "text", text: "inspect" },
+    { kind: "data", data: bytes(0, 1, 2, 255), mediaType: "image/png" },
+  ])
+  assert.throws(() => inputContent([{ kind: "data", data: "A", mediaType: "image/png" }]), /canonical base64/)
+})

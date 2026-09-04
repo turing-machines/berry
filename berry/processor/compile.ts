@@ -3,9 +3,9 @@ import type { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { decodeText } from "./text.ts"
 import { encodeHex, HEX_PATTERN } from "./hex.ts"
-import type { Context, ContextMessage, ToolDefinition } from "./model.ts"
+import type { Context, ContextMessage, MessagePart, ToolDefinition } from "./model.ts"
 import { invocation, line, registers, type Line, type Registers } from "./registers.ts"
-import { contentEdges, instructionAt, instructionEdges, instructionId, isInstruction, readEvent, type Content, type Event, type Instruction } from "./record.ts"
+import { contentEdges, instructionAt, instructionEdges, instructionId, isInstruction, isOutputContent, readEvent, type Content, type Event, type Instruction } from "./record.ts"
 import type { Json } from "./json.ts"
 
 const INSTRUCTIONS: readonly ToolDefinition[] = Object.freeze([
@@ -30,10 +30,13 @@ const blockText = (block: Block): string => {
   return `data ${encodeHex(block.data())}\nedges {${block.edges.map(String).join(", ")}}`
 }
 
-const contentText = (content: Content): string => content.map((part) => {
-  if (part.kind === "text") return part.text
-  return part.address.toString()
-}).join("\n")
+const contentParts = (memory: Memory, content: Content): readonly MessagePart[] => content.map((part) => {
+  if (part.kind === "text") return part
+  if (part.kind === "reference") return { kind: "text", text: part.address.toString() }
+  const block = memory.get(part.address)
+  if (block === undefined) throw new Error(`content data does not stand: ${part.address}`)
+  return { kind: "data", address: part.address.toString(), data: block.data(), mediaType: part.mediaType }
+})
 
 const toolCall = (item: Instruction): Readonly<{ tool: string; args: Json }> => {
   switch (item.kind) {
@@ -43,17 +46,17 @@ const toolCall = (item: Instruction): Readonly<{ tool: string; args: Json }> => 
   }
 }
 
-const resultText = (memory: Memory, result: Extract<Event, { kind: "result" }>, instruction: Instruction): string => {
+const resultContent = (memory: Memory, result: Extract<Event, { kind: "result" }>, instruction: Instruction): readonly MessagePart[] => {
   if (instruction.kind === "load") {
     if (!instruction.from.equals(result.value)) throw new Error("load result does not name its source")
     const block = memory.get(result.value)
     if (block === undefined) throw new Error(`load result does not stand: ${result.value}`)
-    return blockText(block)
+    return [{ kind: "text", text: blockText(block) }]
   }
   if (instruction.kind === "store") {
     const block = memory.get(result.value)
     if (block === undefined || encodeHex(block.data()) !== instruction.data || !Address.same(block.edges, instruction.edges)) throw new Error("store result does not name its value")
-    return result.value.toString()
+    return [{ kind: "text", text: result.value.toString() }]
   }
   const history = line(memory, result.value)
   const state = registers(memory, history)
@@ -62,7 +65,7 @@ const resultText = (memory: Memory, result: Extract<Event, { kind: "result" }>, 
   if (frame.kind !== "frame" || !frame.request.equals(result.request) || frame.slot !== result.slot) throw new Error("call result does not match its frame")
   const output = readEvent(memory, result.value)
   if (output.kind !== "output" || output.finishReason !== "stop" || output.items.some(isInstruction)) throw new Error("call result is not a terminal output")
-  return contentText(output.items as Content)
+  return contentParts(memory, output.items.filter(isOutputContent))
 }
 
 export const compile = (memory: Memory, history: Line, state: Registers): Context => {
@@ -79,15 +82,15 @@ export const compile = (memory: Memory, history: Line, state: Registers): Contex
     const { address, event } = history[at] as Line[number]
     if (event.kind === "input") {
       for (const visible of contentEdges(event.content)) addresses.add(visible.toString())
-      messages.push({ role: "user", content: contentText(event.content) })
+      messages.push({ role: "user", content: contentParts(memory, event.content) })
     }
     if (event.kind === "output") {
-      const words = event.items.filter((item) => !isInstruction(item))
+      const words = event.items.filter(isOutputContent)
       const instructions = event.items.filter(isInstruction)
       for (const item of instructions) for (const visible of instructionEdges(item)) addresses.add(visible.toString())
       const calls = instructions.map((item, slot) => ({ id: instructionId(address, slot), ...toolCall(item) }))
       if (calls.length > 0) addresses.add(address.toString())
-      messages.push({ role: "assistant", content: contentText(words), ...(calls.length === 0 ? {} : { calls }) })
+      messages.push({ role: "assistant", content: contentParts(memory, words), ...(calls.length === 0 ? {} : { calls }) })
     }
     if (event.kind === "result") {
       const requested = instructionAt(memory, event.request, event.slot)
@@ -97,7 +100,11 @@ export const compile = (memory: Memory, history: Line, state: Registers): Contex
         const loaded = memory.get(event.value)
         if (loaded !== undefined) for (const edge of loaded.edges) addresses.add(edge.toString())
       }
-      messages.push({ role: "tool", call: instructionId(event.request, event.slot), value: event.value.toString(), content: resultText(memory, event, requested) })
+      if (requested.kind === "call") {
+        const returned = readEvent(memory, event.value)
+        if (returned.kind === "output") for (const edge of contentEdges(returned.items.filter(isOutputContent))) addresses.add(edge.toString())
+      }
+      messages.push({ role: "tool", call: instructionId(event.request, event.slot), value: event.value.toString(), content: resultContent(memory, event, requested) })
     }
   }
   return Object.freeze({

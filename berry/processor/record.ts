@@ -4,20 +4,24 @@ import type { Memory } from "../memory/memory.ts"
 import { isHex } from "./hex.ts"
 import type { FinishReason } from "./model.ts"
 import { decodeJson, encodeJson, isJsonObject, type Json } from "./json.ts"
+import { mediaType } from "./media.ts"
 
 const same = (left: Uint8Array, right: Uint8Array): boolean => left.length === right.length && left.every((byte, at) => byte === right[at])
 
 type Text = Readonly<{ kind: "text"; text: string }>
-export type Content = readonly (Text | Readonly<{ kind: "reference"; address: Address }>)[]
+export type Data = Readonly<{ kind: "data"; address: Address; mediaType: string }>
+export type ContentItem = Text | Data | Readonly<{ kind: "reference"; address: Address }>
+export type Content = readonly ContentItem[]
 
 export type Instruction =
   | Readonly<{ kind: "load"; from: Address }>
   | Readonly<{ kind: "store"; data: string; edges: readonly Address[] }>
   | Readonly<{ kind: "call"; system: Address; base: "head" | "base" | Address; argument?: Json }>
 
-export type OutputItem = Text | Instruction
+export type OutputItem = Text | Data | Instruction
 
-export const isInstruction = (item: OutputItem): item is Instruction => item.kind !== "text"
+export const isInstruction = (item: OutputItem): item is Instruction => item.kind === "load" || item.kind === "store" || item.kind === "call"
+export const isOutputContent = (item: OutputItem): item is Text | Data => item.kind === "text" || item.kind === "data"
 
 export const instructionId = (request: Address, slot: number): string => `${request}:${slot}`
 
@@ -37,7 +41,7 @@ export const instructionEdges = (instruction: Instruction): readonly Address[] =
   }
 }
 
-export const contentEdges = (content: Content): readonly Address[] => content.flatMap((part) => part.kind === "reference" ? [part.address] : [])
+export const contentEdges = (content: Content): readonly Address[] => content.flatMap((part) => part.kind === "text" ? [] : [part.address])
 
 const eventEdges = (event: Event): readonly Address[] => {
   let values: readonly Address[]
@@ -46,7 +50,7 @@ const eventEdges = (event: Event): readonly Address[] => {
     case "frame": values = [event.request]; break
     case "receipt": values = [event.predecessor, event.frame]; break
     case "input": values = [event.predecessor, ...contentEdges(event.content)]; break
-    case "output": values = [event.predecessor, ...event.items.flatMap((item) => item.kind === "text" ? [] : instructionEdges(item))]; break
+    case "output": values = [event.predecessor, ...event.items.flatMap((item) => item.kind === "data" ? [item.address] : isInstruction(item) ? instructionEdges(item) : [])]; break
     case "result": values = [event.predecessor, event.request, event.value]; break
   }
   return edgeSet(values)
@@ -72,6 +76,12 @@ const instructionJson = (instruction: Instruction, edge: (address: Address) => n
   }
 }
 
+const contentJson = (part: ContentItem, edge: (address: Address) => number): Json => {
+  if (part.kind === "text") return { text: part.text }
+  if (part.kind === "reference") return { reference: edge(part.address) }
+  return { data: edge(part.address), mediaType: mediaType(part.mediaType) }
+}
+
 const validateOutput = (finishReason: FinishReason, items: readonly OutputItem[]): void => {
   const instructions = items.some(isInstruction)
   if (finishReason === "tool" && !instructions) throw new Error("model finish reason tool has no instruction")
@@ -84,10 +94,10 @@ const eventJson = (event: Event, edges: readonly Address[]): Json => {
     case "boot": return { event: "boot", system: edge(event.system), ...(event.argument === undefined ? {} : { argument: event.argument }) }
     case "frame": return { event: "frame", request: edge(event.request), slot: event.slot }
     case "receipt": return { event: "receipt", predecessor: edge(event.predecessor), frame: edge(event.frame) }
-    case "input": return { event: "input", predecessor: edge(event.predecessor), content: event.content.map((part) => part.kind === "text" ? { text: part.text } : { reference: edge(part.address) }) }
+    case "input": return { event: "input", predecessor: edge(event.predecessor), content: event.content.map((part) => contentJson(part, edge)) }
     case "output": {
       validateOutput(event.finishReason, event.items)
-      return { event: "output", predecessor: edge(event.predecessor), items: event.items.map((item) => item.kind === "text" ? { text: item.text } : instructionJson(item, edge)), finishReason: event.finishReason }
+      return { event: "output", predecessor: edge(event.predecessor), items: event.items.map((item) => isInstruction(item) ? instructionJson(item, edge) : contentJson(item, edge)), finishReason: event.finishReason }
     }
     case "result": return { event: "result", predecessor: edge(event.predecessor), request: edge(event.request), slot: event.slot, value: edge(event.value) }
   }
@@ -113,6 +123,9 @@ const parseContent = (value: Json | undefined, edges: readonly Address[]): Conte
     const part = jsonObject(held, "content part")
     if (typeof part["text"] === "string" && Object.keys(part).length === 1) return { kind: "text" as const, text: part["text"] }
     if (part["reference"] !== undefined && Object.keys(part).length === 1) return { kind: "reference" as const, address: edgeAt(edges, part["reference"], "content reference") }
+    if (part["data"] !== undefined && typeof part["mediaType"] === "string" && Object.keys(part).length === 2) {
+      return { kind: "data" as const, address: edgeAt(edges, part["data"], "content data"), mediaType: mediaType(part["mediaType"]) }
+    }
     throw new Error("content part is invalid")
   })
 }
@@ -142,7 +155,8 @@ const parseEvent = (value: Json, edges: readonly Address[]): Event => {
       const item = jsonObject(held, "output item")
       const instruction = parseInstruction(item, edges)
       if (instruction !== undefined) return instruction
-      if (typeof item["text"] === "string" && Object.keys(item).length === 1) return { kind: "text", text: item["text"] }
+      const content = parseContent([item], edges)[0]
+      if (content !== undefined && content.kind !== "reference") return content
       throw new Error("output item is invalid")
     })
     validateOutput(finishReason, items)

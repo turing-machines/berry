@@ -8,6 +8,7 @@ export type ToolDefinition = Readonly<{
 
 export type GenerationItem =
   | Readonly<{ kind: "text"; text: string }>
+  | Readonly<{ kind: "data"; data: Uint8Array; mediaType: string }>
   | Readonly<{ kind: "call"; tool: string; arguments: Json }>
 
 export type FinishReason = "stop" | "tool" | "limit"
@@ -17,14 +18,18 @@ export type Generation = Readonly<{
   finishReason: FinishReason
 }>
 
+export type MessagePart =
+  | Readonly<{ kind: "text"; text: string }>
+  | Readonly<{ kind: "data"; address: string; data: Uint8Array; mediaType: string }>
+
 export type ContextMessage =
-  | Readonly<{ role: "user"; content: string }>
+  | Readonly<{ role: "user"; content: readonly MessagePart[] }>
   | Readonly<{
       role: "assistant"
-      content: string
+      content: readonly MessagePart[]
       calls?: readonly Readonly<{ id: string; tool: string; args: Json }>[]
     }>
-  | Readonly<{ role: "tool"; call: string; value: string; content: string }>
+  | Readonly<{ role: "tool"; call: string; value: string; content: readonly MessagePart[] }>
 
 export type Context = Readonly<{
   system: string

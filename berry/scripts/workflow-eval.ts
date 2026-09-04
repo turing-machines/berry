@@ -84,7 +84,9 @@ for (const name of models) {
     machine.input([{ kind: "text", text: "Run the linked workflow." }])
     const result = await machine.run(64, AbortSignal.timeout(900_000))
     const context = machine.compile()
-    assert.match(context.messages.at(-1)?.content ?? "", /\bWORKFLOW_COMPLETE\b/)
+    const last = context.messages.at(-1)
+    const text = last?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n") ?? ""
+    assert.match(text, /\bWORKFLOW_COMPLETE\b/)
     assert.equal(machine.terminal, true)
     assert.equal(machine.registers.tag.toString(), initial.tag.toString())
     const rootResult = line(memory, result.head).find(({ event }) => event.kind === "result")?.event

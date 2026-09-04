@@ -168,6 +168,11 @@ data is valid UTF-8 can occupy that role. A Model consumes compiled Context and
 produces a Generation outside the deterministic step; model identity is not
 embedded in the text or boot record.
 
+Binary data requires no second memory species. Its bytes are the `Data` of an
+ordinary Block, normally a leaf. A media type is not a property of those bytes:
+it belongs to the particular event that uses their Address. Thus the same
+Block may be used under different interpretations without changing identity.
+
 ## 8. Execution record
 
 Processor state is itself appended as ordinary Blocks. Their data uses the
@@ -188,6 +193,19 @@ input(predecessor, content)
 output(predecessor, items, finishReason)
 result(predecessor, request, slot, value)
 ```
+
+Input content and non-instruction output items use this algebra:
+
+```text
+text(value) | reference(address) | data(address, mediaType)
+```
+
+`reference` exposes an Address as text. `data` projects the addressed Block's
+bytes as a native model content part under a canonical lowercase IANA media
+type. On outside input, and on binary Model output, Processor first appends the
+bytes as a leaf and records only `data(address, mediaType)` in the event. The
+event edge makes the bytes part of the execution closure. There is no Blob,
+Attachment, Media Block, registry, URL, filename, or encoding in Memory.
 
 There is no mutable event. A later fact is another Block whose `predecessor`
 names the earlier head. Several successors of one head form a cactus stack
@@ -234,6 +252,14 @@ its user content, output becomes an assistant message with optional calls, and
 result becomes a tool message. A call identifier is exactly `request:slot`; a
 result's `value` is its sole returned Address and is never duplicated in its
 content. These fields are the model message algebra, not provider identifiers.
+Text and addressed data remain ordered content parts. Compilation reads the
+addressed Block into a transient `{address, data, mediaType}` part; clients omit
+the bytes and providers encode them in their native multimodal wire shape.
+Base64, data URLs, image/audio/video/file discriminators, and previews exist
+only in transports and adapters. A closed-call result projects the terminal
+child output as the same ordered parts. A provider protocol that restricts tool
+results to text may render data parts as `data ADDRESS MEDIA-TYPE`, but that
+wire limitation does not erase them from Context or Memory.
 
 Every generation carries the normalized provider finish reason `stop`, `tool`,
 or `limit`, and the output event records it. `tool` requires at least one
@@ -378,10 +404,13 @@ family.
 
 Server is a stateless transport over World. Its complete current read surface
 is the selected head and activity, the exact compiled Context, one Block by
-Address, and the Bundle rooted at the selected head. Its write surface is
-operator input, resume, interrupt, and optional model selection. Address text
-is parsed only at this boundary. WebSocket notifications are wakeups for head
-or activity changes; they are never another state channel.
+Address in structured or raw-byte form, and the Bundle rooted at the selected
+head. Its write surface is operator input, resume, interrupt, and optional
+model selection. Address text and input base64 are parsed only at this
+boundary. WebSocket notifications are wakeups for head or activity changes;
+they are never another state channel. Requests admit absent origins, loopback,
+`file:`, the exact privileged Desktop origin `berry://app`, and explicitly
+configured origins; no other `berry:` authority is admitted.
 
 The public wire contains plain JSON and imports no runtime type. It exposes no
 source symbols, paths, namespace, payload type, process registry, or mutable

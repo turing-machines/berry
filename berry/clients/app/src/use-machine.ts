@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import type { Notification, TracePage, WireContext } from "../../../server/wire.ts"
+import type { Notification, TracePage, WireContext, WireInputPart } from "../../../server/wire.ts"
 import { Api } from "./api.ts"
 
 export type MachineHandle = Readonly<{
@@ -9,7 +9,8 @@ export type MachineHandle = Readonly<{
   terminal: boolean
   context: WireContext | undefined
   error: string | undefined
-  send(text: string): Promise<void>
+  data(address: string): string
+  send(content: readonly WireInputPart[]): Promise<void>
   resume(): Promise<void>
   interrupt(): Promise<void>
 }>
@@ -81,7 +82,8 @@ export const useMachine = (url: string): MachineHandle => {
     terminal: trace.terminal,
     context,
     error,
-    send: (text) => perform(() => api.send(text)),
+    data: (address) => api.data(address),
+    send: (content) => perform(() => api.send(content)),
     resume: () => perform(() => api.resume()),
     interrupt: () => perform(() => api.interrupt()),
   }

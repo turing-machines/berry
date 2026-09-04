@@ -6,8 +6,10 @@ import type { Logger } from "../infra/log.ts"
 import { Address } from "../memory/address.ts"
 import { encodeHex } from "../processor/hex.ts"
 import { isJsonObject, type Json } from "../processor/json.ts"
+import type { InputContent } from "../processor/processor.ts"
 import type { World } from "../world/world.ts"
 import { answer, fault, headers } from "./answer.ts"
+import { inputContent } from "./input.ts"
 import { HEARTBEAT_MS, type Notification, type TracePage, type WireBlock, type WireContext } from "./wire.ts"
 
 export type ModelSelectionPort = Readonly<{
@@ -27,7 +29,10 @@ const contextPage = (world: World): WireContext => {
   return {
     system: context.system,
     ...(context.argument === undefined ? {} : { argument: context.argument }),
-    messages: context.messages,
+    messages: context.messages.map((message) => ({
+      ...message,
+      content: message.content.map((part) => part.kind === "text" ? part : { kind: "data" as const, address: part.address, mediaType: part.mediaType }),
+    })),
     tools: context.tools,
     addresses: [...context.addresses].sort(),
   }
@@ -61,7 +66,7 @@ export class BerryServer {
     this.#models = options.models
     this.#logger = options.logger
     this.#origins = options.origins ?? []
-    this.#requestBytes = options.requestBytes ?? 1_048_576
+    this.#requestBytes = options.requestBytes ?? 33_554_432
     if (!Number.isSafeInteger(this.#requestBytes) || this.#requestBytes <= 0) throw new Error("requestBytes must be a positive integer")
     this.#http = createServer((request, response) => {
       this.#handle(request, response).catch((error: unknown) => {
@@ -143,6 +148,21 @@ export class BerryServer {
       else answer(response, 200, block, { "cache-control": "public, max-age=31536000, immutable" })
       return
     }
+    if (route === "GET /data") {
+      let address: Address
+      try { address = Address.parse(url.searchParams.get("address") ?? "") } catch {
+        fault(response, 400, "invalid_address")
+        return
+      }
+      const block = this.#world.read(address)
+      if (block === undefined) {
+        fault(response, 404, "address_absent")
+        return
+      }
+      response.writeHead(200, headers({ "content-type": "application/octet-stream", "content-length": String(block.data().length), "cache-control": "public, max-age=31536000, immutable" }))
+      response.end(block.data())
+      return
+    }
     if (route === "GET /bundle") {
       const bundle = this.#world.export()
       response.writeHead(200, headers({ "content-type": "application/octet-stream", "content-length": String(bundle.length) }))
@@ -151,11 +171,16 @@ export class BerryServer {
     }
     if (route === "POST /send") {
       const body = await this.#body(request)
-      if (!isJsonObject(body) || typeof body["text"] !== "string" || Object.keys(body).length !== 1) {
+      if (!isJsonObject(body) || Object.keys(body).length !== 1) {
         fault(response, 400, "invalid_input")
         return
       }
-      const result = await this.#world.input([{ kind: "text", text: body["text"] }])
+      let content: InputContent
+      try { content = inputContent(body["content"] as Json) } catch (error) {
+        fault(response, 400, "invalid_input", error instanceof Error ? error.message : String(error))
+        return
+      }
+      const result = await this.#world.input(content)
       answer(response, 200, { head: result.head.toString(), steps: result.steps })
       return
     }
@@ -204,6 +229,7 @@ export class BerryServer {
 
   #originAllowed(origin: string | undefined): boolean {
     if (origin === undefined) return true
+    if (origin === "berry://app") return true
     try {
       const url = new URL(origin)
       return url.protocol === "file:" || url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "::1" || this.#origins.includes(origin)

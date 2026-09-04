@@ -4,8 +4,7 @@ import { exportBundle, importBundle, type Bundle } from "./memory/bundle.ts"
 import type { Memory } from "./memory/memory.ts"
 import type { Json } from "./processor/json.ts"
 import type { Context, Model } from "./processor/model.ts"
-import { Processor, type ProcessorTrace } from "./processor/processor.ts"
-import type { Content } from "./processor/record.ts"
+import { Processor, type InputContent, type ProcessorTrace } from "./processor/processor.ts"
 import type { Registers } from "./processor/registers.ts"
 
 export interface HeadStorage {
@@ -101,7 +100,7 @@ export class Machine {
     return this.#processor.compile(this.head)
   }
 
-  input(content: Content): Address {
+  input(content: InputContent): Address {
     if (this.#driving) throw new Error("input cannot overtake a running step")
     const head = this.#processor.input(this.head, content)
     this.#commit(head, "input")

@@ -1,10 +1,10 @@
 import OpenAI from "openai"
-import type { ChatCompletion, ChatCompletionCreateParamsNonStreaming } from "openai/resources/chat/completions"
+import type { ChatCompletion, ChatCompletionContentPart, ChatCompletionCreateParamsNonStreaming } from "openai/resources/chat/completions"
 import type { Logger } from "../infra/log.ts"
 import type { ReasoningEffort } from "../model/catalog.ts"
 import { isJsonObject, type Json } from "../processor/json.ts"
-import type { Context, Generation, Model } from "../processor/model.ts"
-import { compatibleGeneration, compatibleMessages, compatibleTool } from "./openai-compatible.ts"
+import type { Context, Generation, MessagePart, Model } from "../processor/model.ts"
+import { base64, compatibleGeneration, compatibleMessages, compatibleTool, dataUrl, openAIDataPart, parseDataUrl } from "./openai-compatible.ts"
 
 export type OpenRouterModelOptions = Readonly<{
   key: string
@@ -60,6 +60,26 @@ const explicitSchema = (schema: Json): Json => {
   return out
 }
 
+const audioFormat = (mediaType: string): string => ({
+  "audio/mpeg": "mp3",
+  "audio/mp4": "m4a",
+  "audio/wav": "wav",
+  "audio/x-wav": "wav",
+}[mediaType] ?? mediaType.split("/")[1] ?? "")
+
+const openRouterDataPart = (part: Extract<MessagePart, { kind: "data" }>): ChatCompletionContentPart => {
+  if (part.mediaType.startsWith("audio/")) return { type: "input_audio", input_audio: { data: base64(part.data), format: audioFormat(part.mediaType) } } as ChatCompletionContentPart
+  if (part.mediaType.startsWith("video/")) return { type: "video_url", video_url: { url: dataUrl(part) } } as unknown as ChatCompletionContentPart
+  return openAIDataPart(part)
+}
+
+const openRouterGeneration = (model: string, completion: ChatCompletion): Generation => {
+  const generation = compatibleGeneration(model, completion)
+  const message = completion.choices[0]?.message as (ChatCompletion["choices"][number]["message"] & Readonly<{ images?: readonly Readonly<{ image_url?: Readonly<{ url?: unknown }> }>[] }>) | undefined
+  const images = (message?.images ?? []).map((image) => parseDataUrl(image.image_url?.url, model))
+  return images.length === 0 ? generation : Object.freeze({ ...generation, items: Object.freeze([...generation.items, ...images]) })
+}
+
 export class OpenRouterModel implements Model {
   readonly #options: OpenRouterModelOptions
   readonly #client: OpenAI
@@ -80,7 +100,7 @@ export class OpenRouterModel implements Model {
 
   async generate(context: Context, signal?: AbortSignal): Promise<Generation> {
     const options = this.#options
-    const messages = compatibleMessages(context)
+    const messages = compatibleMessages(context, { dataPart: openRouterDataPart, replayAssistantData: true })
     const request: OpenRouterRequest = {
       model: options.model,
       messages: messages.length === 1 ? [...messages, { role: "user", content: "[]" }] : messages,
@@ -94,7 +114,7 @@ export class OpenRouterModel implements Model {
       const completion = await this.#client.chat.completions.create(request, signal === undefined ? undefined : { signal })
       const error = (completion as ChatCompletion & Readonly<{ error?: unknown }>).error
       if (error === undefined) {
-        const generation = compatibleGeneration(options.model, completion)
+        const generation = openRouterGeneration(options.model, completion)
         options.log?.info("generate", { model: options.model, attempt, ms: Date.now() - started, finishReason: generation.finishReason })
         return generation
       }

@@ -1,4 +1,4 @@
-import type { TracePage, WireContext, WireFault } from "../../../server/wire.ts"
+import type { TracePage, WireContext, WireFault, WireInputPart } from "../../../server/wire.ts"
 
 export class Api {
   readonly #base: string
@@ -9,6 +9,10 @@ export class Api {
 
   events(): string {
     return `${this.#base.replace(/^http/, "ws")}/events`
+  }
+
+  data(address: string): string {
+    return `${this.#base}/data?address=${encodeURIComponent(address)}`
   }
 
   async #request(path: string, body?: unknown): Promise<unknown> {
@@ -32,8 +36,8 @@ export class Api {
     return this.#request("/compile") as Promise<WireContext>
   }
 
-  async send(text: string): Promise<void> {
-    await this.#request("/send", { text })
+  async send(content: readonly WireInputPart[]): Promise<void> {
+    await this.#request("/send", { content })
   }
 
   async resume(): Promise<void> {

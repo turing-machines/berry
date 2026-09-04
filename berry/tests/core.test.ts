@@ -15,6 +15,7 @@ import type { Model } from "../processor/model.ts"
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
 const resultMessages = (context: Parameters<Model["generate"]>[0]) => context.messages.filter((message) => message.role === "tool")
+const messageText = (message: Parameters<Model["generate"]>[0]["messages"][number] | undefined): string => message?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n") ?? ""
 
 test("Memory is an append-only content-addressed DAG", () => {
   const memory = volatileMemory()
@@ -99,7 +100,7 @@ test("Processor call derives a child frame and preserves tag", () => {
   const projected = processor.compile(joined).messages.at(-1)
   assert.equal(projected?.role, "tool")
   assert.equal(projected?.role === "tool" ? projected.value : undefined, returned.toString())
-  assert.equal(projected?.content, "done")
+  assert.equal(messageText(projected), "done")
 })
 
 test("Processor refuses to join a stopped child with an open frame", () => {
@@ -156,10 +157,10 @@ test("Machine records each arrival and resumes the model after the call batch", 
   assert.equal(result.steps, 4)
   assert.equal(machine.terminal, true)
   assert.equal(machine.registers.tag.toString(), boot.toString())
-  assert.equal(machine.compile().messages.at(-1)?.content, "ROOT_DONE")
+  assert.equal(messageText(machine.compile().messages.at(-1)), "ROOT_DONE")
   const results = resultMessages(machine.compile())
-  assert.match(results[0]?.content ?? "", /B_DONE/)
-  assert.match(results[1]?.content ?? "", /A_DONE/)
+  assert.match(messageText(results[0]), /B_DONE/)
+  assert.match(messageText(results[1]), /A_DONE/)
   assert.equal(rootModel.contexts.length, 2)
   assert.equal(resultMessages(rootModel.contexts[1]!).length, 2)
 })

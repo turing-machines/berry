@@ -8,6 +8,7 @@ import { compile as compileContext } from "./compile.ts"
 import { appendEvent, instructionId, isInstruction, readEvent, type Content, type Event, type Instruction, type OutputItem } from "./record.ts"
 import { invocation, line, registers } from "./registers.ts"
 import { isJsonObject, type Json } from "./json.ts"
+import { mediaType } from "./media.ts"
 
 export type ProcessorTrace =
   | Readonly<{ kind: "processor.boot"; head: string; system: string; argument: boolean }>
@@ -22,6 +23,11 @@ export type ProcessorTrace =
   | Readonly<{ kind: "processor.fault"; transition: "step" | "join"; head: string; reason: string }>
 
 export type ProcessorObserver = (event: ProcessorTrace) => void
+
+export type InputContent = readonly (
+  | Content[number]
+  | Readonly<{ kind: "data"; data: Uint8Array; mediaType: string }>
+)[]
 
 const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
 
@@ -116,9 +122,13 @@ export class Processor {
     return head
   }
 
-  input(head: Address, content: Content): Address {
+  input(head: Address, content: InputContent): Address {
     registers(this.#memory, line(this.#memory, head))
-    const after = appendEvent(this.#memory, { kind: "input", predecessor: head, content })
+    const recorded: Content = content.map((part) => {
+      if (part.kind !== "data" || "address" in part) return part
+      return { kind: "data", address: this.#memory.append(part.data, []), mediaType: mediaType(part.mediaType) }
+    })
+    const after = appendEvent(this.#memory, { kind: "input", predecessor: head, content: recorded })
     this.#observe?.({ kind: "processor.input", before: head.toString(), after: after.toString() })
     return after
   }
@@ -165,7 +175,13 @@ export class Processor {
     if (stopped(history.at(-1)!.event)) return before.head
     this.#observe?.({ kind: "processor.step.begin", head: before.head.toString(), base: before.base.toString(), tag: before.tag.toString(), ...(before.frame === undefined ? {} : { frame: before.frame.toString() }) })
     const context = compileContext(this.#memory, history, before)
-    const items: OutputItem[] = generation.items.map((item) => item.kind === "text" ? { kind: "text", text: item.text } : instruction(item, context))
+    const items: OutputItem[] = generation.items.map((item) => {
+      if (item.kind === "text") return item
+      if (item.kind === "data") {
+        return { kind: "data", address: this.#memory.append(item.data, []), mediaType: mediaType(item.mediaType) }
+      }
+      return instruction(item, context)
+    })
     const output = appendEvent(this.#memory, { kind: "output", predecessor: before.head, items, finishReason: generation.finishReason })
     this.#observe?.({ kind: "processor.output", address: output.toString(), itemKinds: items.map((item) => item.kind), finishReason: generation.finishReason })
     let head = output

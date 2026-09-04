@@ -12,7 +12,7 @@ import { ModelCatalog } from "../model/catalog.ts"
 import { encodeHex } from "../processor/hex.ts"
 import type { Context, Generation, Model } from "../processor/model.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"
-import { instructionAt, isInstruction, readEvent } from "../processor/record.ts"
+import { instructionAt, readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
 
 const environment = new URL("../../.env", import.meta.url)
@@ -285,7 +285,7 @@ for (const name of models) {
       const execution = await machine.run(128, AbortSignal.timeout(900_000))
       const head = execution.head
       const output = readEvent(memory, head)
-      const final = output.kind === "output" ? output.items.filter((item) => !isInstruction(item)).map((item) => item.text).join("\n") : ""
+      const final = output.kind === "output" ? output.items.flatMap((item) => item.kind === "text" ? [item.text] : []).join("\n") : ""
       const runtime = trace.flatMap((entry) => entry.space === "runtime" ? [entry.event] : [])
       const outputs = runtime.filter((event): event is Extract<ProcessorTrace, { kind: "processor.output" }> => event.kind === "processor.output")
       const forks = runtime.filter((event): event is Extract<ProcessorTrace, { kind: "processor.fork" }> => event.kind === "processor.fork")

@@ -78,6 +78,7 @@ const advance = async (processor: Processor, head: Address, model: Model): Promi
 
 const bytes = (...values: number[]): Uint8Array => Uint8Array.from(values)
 const resultMessages = (context: Context) => context.messages.filter((message) => message.role === "tool")
+const messageText = (message: Context["messages"][number] | undefined): string => message?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n") ?? ""
 
 const joinBytes = (parts: readonly Uint8Array[]): Uint8Array => {
   const out = new Uint8Array(parts.reduce((size, part) => size + part.length, 0))
@@ -125,12 +126,19 @@ const cases: readonly Case[] = [
         const before = await (await fetch(`${door}/trace`)).json() as { head: string; terminal: boolean }
         assert.equal(before.head, world.head.toString())
         assert.equal(before.terminal, false)
-        const context = await (await fetch(`${door}/compile`)).json() as { system: string; messages: unknown[] }
+        const contextResponse = await fetch(`${door}/compile`, { headers: { origin: "berry://app" } })
+        assert.equal(contextResponse.status, 200)
+        const context = await contextResponse.json() as { system: string; messages: unknown[] }
         assert.equal(context.system, "SERVER_SYSTEM")
         assert.equal(context.messages.length, 0)
-        const sent = await (await fetch(`${door}/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "RUN" }) })).json() as { head: string; steps: number }
+        assert.equal((await fetch(`${door}/compile`, { headers: { origin: "berry://evil" } })).status, 403)
+        const sent = await (await fetch(`${door}/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content: [{ kind: "text", text: "RUN" }, { kind: "data", data: "AQID", mediaType: "image/png" }] }) })).json() as { head: string; steps: number }
         assert.equal(sent.steps, 1)
         assert.equal(sent.head, world.head.toString())
+        const generatedFrom = model.contexts[0]?.messages[0]
+        const data = generatedFrom?.role === "user" ? generatedFrom.content.find((part) => part.kind === "data") : undefined
+        assert.ok(data?.kind === "data")
+        assert.deepEqual(new Uint8Array(await (await fetch(`${door}/data?address=${data.address}`)).arrayBuffer()), bytes(1, 2, 3))
         const block = await (await fetch(`${door}/memory?address=${sent.head}`)).json() as { address: string; data: string; edges: string[] }
         assert.equal(block.address, sent.head)
         assert.ok(block.data.length > 0)
@@ -198,7 +206,7 @@ const cases: readonly Case[] = [
           return [{ kind: "call", tool: "call", arguments: { system: gate.toString(), argument: { command: "printf COMMAND_OK" } } }]
         },
         (context) => {
-          assert.match(context.messages.at(-1)?.content ?? "", /434f4d4d414e445f4f4b0a/)
+          assert.match(messageText(context.messages.at(-1)), /434f4d4d414e445f4f4b0a/)
           return [{ kind: "text", text: "GATE_OK" }]
         },
       ])
@@ -247,8 +255,8 @@ const cases: readonly Case[] = [
         system: "SYSTEM",
         argument: { b: 2, a: 1 },
         messages: [
-          { role: "assistant", content: "OUTPUT", calls: [{ id: `${"a".repeat(64)}:0`, tool: "store", args: { data: "", edges: [] } }] },
-          { role: "tool", call: `${"a".repeat(64)}:0`, value: "c".repeat(64), content: "RESULT" },
+          { role: "assistant", content: [{ kind: "text", text: "OUTPUT" }], calls: [{ id: `${"a".repeat(64)}:0`, tool: "store", args: { data: "", edges: [] } }] },
+          { role: "tool", call: `${"a".repeat(64)}:0`, value: "c".repeat(64), content: [{ kind: "text", text: "RESULT" }] },
         ],
         tools: [{ name: "load", description: "load", parameters: { anyOf: [{ enum: ["x"] }, { type: "number" }] } }],
         addresses: new Set(),
@@ -279,7 +287,7 @@ const cases: readonly Case[] = [
       })
       await assert.rejects(() => model.generate({
         system: "SYSTEM",
-        messages: [{ role: "assistant", content: "", calls: [{ id: "request:0", tool: "load", args: { from: "abc" } }] }],
+        messages: [{ role: "assistant", content: [], calls: [{ id: "request:0", tool: "load", args: { from: "abc" } }] }],
         tools: [],
         addresses: new Set(),
       }), /incomplete tool-call batch/)
@@ -306,7 +314,7 @@ const cases: readonly Case[] = [
         timeoutMs: 1_000,
         fetch: transport,
       })
-      const result = await model.generate({ system: "SYSTEM", messages: [{ role: "user", content: "RUN" }], tools: [], addresses: new Set() })
+      const result = await model.generate({ system: "SYSTEM", messages: [{ role: "user", content: [{ kind: "text", text: "RUN" }] }], tools: [], addresses: new Set() })
       assert.deepEqual(result, { items: [{ kind: "text", text: "OPENAI_OK" }], finishReason: "stop" })
       assert.equal(requests[0]?.["max_completion_tokens"], 64)
       assert.equal(requests[0]?.["max_tokens"], undefined)
@@ -413,7 +421,7 @@ const cases: readonly Case[] = [
       assert.ok(child !== undefined)
       const model = new ScriptedModel([
         (context) => {
-          assert.equal(context.messages.at(-1)?.content, "INHERITED_TOKEN")
+          assert.equal(messageText(context.messages.at(-1)), "INHERITED_TOKEN")
           return [
             { kind: "call", tool: "load", arguments: { from: child.toString() } },
             { kind: "call", tool: "call", arguments: { system: child.toString(), base: "base", argument: { mode: "inherit" } } },
@@ -423,7 +431,7 @@ const cases: readonly Case[] = [
         },
         (context) => {
           assert.deepEqual(context.argument, { mode: "inherit" })
-          assert.equal(context.messages.at(-1)?.content, "INHERITED_TOKEN")
+          assert.equal(messageText(context.messages.at(-1)), "INHERITED_TOKEN")
           return [{ kind: "text", text: "INHERITED_OK" }]
         },
         (context) => {
@@ -475,7 +483,7 @@ const cases: readonly Case[] = [
       const worldTrace: WorldTrace[] = []
       const rootModel = new ScriptedModel([
         (context) => {
-          assert.equal(context.messages.at(-1)?.content, "RUN")
+          assert.equal(messageText(context.messages.at(-1)), "RUN")
           const systems = [...context.addresses].sort()
           assert.equal(systems.length, 2)
           return systems.map((system) => ({ kind: "call" as const, tool: "call", arguments: { system, base: "head" } }))
@@ -554,7 +562,7 @@ const cases: readonly Case[] = [
               else signal?.addEventListener("abort", abort, { once: true })
             })
           }
-          assert.equal(context.messages.at(-1)?.content, "SECOND")
+          assert.equal(messageText(context.messages.at(-1)), "SECOND")
           return Promise.resolve({ items: [{ kind: "text", text: "SECOND_OK" }], finishReason: "stop" })
         },
       }
@@ -649,7 +657,7 @@ const cases: readonly Case[] = [
       const model = new ScriptedModel([
         () => ({ items: [{ kind: "text", text: "PARTIAL" }], finishReason: "limit" }),
         (context) => {
-          assert.equal(context.messages.at(-1)?.content, "PARTIAL")
+          assert.equal(messageText(context.messages.at(-1)), "PARTIAL")
           return { items: [{ kind: "text", text: "COMPLETE" }], finishReason: "stop" }
         },
       ])

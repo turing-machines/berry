@@ -5,6 +5,7 @@
   "main": "index.ts",
   "dependencies": {
     "expo": "~57.0.14",
+    "expo-document-picker": "~57.0.1",
     "expo-status-bar": "~57.0.1",
     "react": "19.2.3",
     "react-dom": "19.2.3",

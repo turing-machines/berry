@@ -3,7 +3,7 @@ import type { Block } from "../memory/block.ts"
 import type { Bundle } from "../memory/bundle.ts"
 import type { Machine, RunResult } from "../machine.ts"
 import type { Context } from "../processor/model.ts"
-import type { Content } from "../processor/record.ts"
+import type { InputContent } from "../processor/processor.ts"
 
 export type WorldTrace =
   | Readonly<{ kind: "world.input"; head: string }>
@@ -72,7 +72,7 @@ export class World {
   }
 
   /** Operator input is committed only after the superseded generation drains. */
-  input(content: Content): Promise<RunResult> {
+  input(content: InputContent): Promise<RunResult> {
     this.#abort("input")
     return this.#enqueue(async () => {
       const head = this.#machine.input(content)

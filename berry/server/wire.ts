@@ -8,14 +8,22 @@ export type WireTool = Readonly<{
   parameters: WireJson
 }>
 
+export type WirePart =
+  | Readonly<{ kind: "text"; text: string }>
+  | Readonly<{ kind: "data"; address: string; mediaType: string }>
+
+export type WireInputPart =
+  | Readonly<{ kind: "text"; text: string }>
+  | Readonly<{ kind: "data"; data: string; mediaType: string }>
+
 export type WireMessage =
-  | Readonly<{ role: "user"; content: string }>
+  | Readonly<{ role: "user"; content: readonly WirePart[] }>
   | Readonly<{
       role: "assistant"
-      content: string
+      content: readonly WirePart[]
       calls?: readonly Readonly<{ id: string; tool: string; args: WireJson }>[]
     }>
-  | Readonly<{ role: "tool"; call: string; value: string; content: string }>
+  | Readonly<{ role: "tool"; call: string; value: string; content: readonly WirePart[] }>
 
 export type WireContext = Readonly<{
   system: string
