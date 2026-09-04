@@ -13,7 +13,7 @@ clients/desktop/release/
 .env
 
 # private research stays local
-research/
+/research/
 __pycache__/
 
 # benchmark run artifacts are local; keep only the reproducible harness
