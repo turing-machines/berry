@@ -11,9 +11,10 @@ import { Machine } from "../machine.ts"
 import { edgeSet } from "../memory/block.ts"
 import { exportBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
-import { contextDescriptorData } from "../processor/context-descriptor.ts"
+import { contextDescriptorData, toolDefinitionData } from "../processor/context-descriptor.ts"
 import { encodeJson } from "../processor/json.ts"
 import type { Context, Model } from "../processor/model.ts"
+import type { Tool } from "../processor/tool.ts"
 import type { Computer, ComputerEvent, ComputerProcess } from "../world/computer.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 
@@ -167,6 +168,41 @@ test("one native batch waits for both a context frame and a world tool", async (
   assert.ok(transitions.includes("result"))
   assert.ok(transitions.includes("join"))
   await tools.shutdown()
+})
+
+test("raw call addresses a connected tool without opening a frame", async () => {
+  const source = volatileMemory()
+  const definition = { name: "echo", description: "return the argument", parameters: schema }
+  const toolAddress = source.append(toolDefinitionData(definition), [])
+  const argument = source.append(encodeJson({ value: 7 }), [])
+  const system = source.append(encoder.encode(`ECHO ${toolAddress} ${argument}`), [toolAddress, argument])
+  const root = source.append(contextDescriptorData({ name: "root", description: "root", parameters: schema }, 0), [system])
+  const echo: Tool = {
+    definition,
+    encode: () => { throw new Error("named projection was not expected") },
+    execute: (_memory, invocation) => Promise.resolve(invocation.argument),
+  }
+  const model = new ScriptedModel([
+    ScriptedModel.call("call", { target: toolAddress.toString(), argument: argument.toString() }),
+    ScriptedModel.say("done"),
+  ])
+  const memory = volatileMemory()
+  const transitions: string[] = []
+  const machine = new Machine({
+    memory,
+    heads: new VolatileHead(),
+    selectModel: () => model,
+    tools: [echo],
+    observe: (event) => { if (event.kind === "machine.head") transitions.push(event.transition) },
+  })
+  machine.start(exportBundle(source, root), memory.append(encodeJson({}), []))
+
+  await machine.run(3)
+
+  assert.equal(machine.terminal, true)
+  assert.ok(transitions.includes("result"))
+  assert.equal(transitions.includes("selection"), false)
+  assert.equal(transitions.includes("join"), false)
 })
 
 test("HostComputer exposes process input and ordered output", async () => {
