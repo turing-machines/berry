@@ -1,0 +1,182 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { OpenAIModel } from "../adapters/openai-model.ts"
+import { OpenRouterModel } from "../adapters/openrouter-model.ts"
+import { ScriptedModel } from "../adapters/scripted-model.ts"
+import { VolatileHead } from "../adapters/volatile-head.ts"
+import { VolatileStorage } from "../adapters/volatile-storage.ts"
+import { Diagnostics } from "../composition/diagnostics.ts"
+import { compileSeed } from "../composition/seed.ts"
+import { readSource } from "../composition/source.ts"
+import { LogConfig, Logger } from "../infra/log.ts"
+import { Machine, type MachineTrace } from "../machine.ts"
+import { Memory } from "../memory/memory.ts"
+import { readContextDescriptor } from "../processor/context-descriptor.ts"
+import { materialize, reference, visibleAddress } from "../processor/invocation.ts"
+import { encodeJson } from "../processor/json.ts"
+import type { Context, Model } from "../processor/model.ts"
+import { Processor, type ProcessorTrace } from "../processor/processor.ts"
+import { readEvent } from "../processor/record.ts"
+import { checkWorkflow } from "../scripts/workflow-check.ts"
+import { World } from "../world/world.ts"
+
+const context = (request: string): Context => ({ request, system: "PRIVATE_PROMPT", messages: [], tools: [], addresses: [] })
+
+test("address rejection suggests a unique visible transcription repair without resolving it", () => {
+  const correct = "fd8cb11b623ced60dbcbc21773be2a9480cac3c44261f4f9059c5f82e85c561f"
+  const wrong = "fd8cb11b623ced60dbcbc21773be2a9480cac3c44261f4f905c5f82e85c561f0"
+  const visible = { ...context("transcription"), addresses: [correct] }
+  assert.throws(() => materialize(new Memory(new VolatileStorage()), visible, { from: `sha256:${wrong}` }, "load arguments"), (error) => {
+    assert.ok(error instanceof Error)
+    assert.match(error.message, /load arguments\.from is not visible/)
+    assert.ok(error.message.includes(`A nearby visible reference is sha256:${correct}`))
+    assert.match(error.message, /No invocation was recorded/)
+    return true
+  })
+  assert.equal(visibleAddress(visible, `sha256:${correct}`, "load.from").toString(), correct)
+  assert.deepEqual(visible.addresses, [correct])
+  for (const addresses of [[], [`${"a".repeat(63)}b`, `${"a".repeat(63)}c`]]) {
+    assert.throws(() => visibleAddress({ ...context("ambiguous"), addresses }, `sha256:${"a".repeat(64)}`, "load.from"), (error) => {
+      assert.ok(error instanceof Error)
+      assert.ok(!error.message.includes("nearby visible reference"))
+      assert.match(error.message, /Copy the exact sha256:/)
+      return true
+    })
+  }
+})
+
+test("structured diagnostics route faults above trace and skip disabled serialization", () => {
+  const lines: string[] = []
+  const log = new Logger("eval", new LogConfig("warn,machine=debug"), { write: (line) => lines.push(line) }, () => 0).with({ evaluation: "fixture" })
+  const diagnostics = new Diagnostics(log, () => 5)
+  diagnostics.observe({ kind: "memory.get", address: "address", outcome: "absent" })
+  diagnostics.observe({ kind: "memory.fault", address: "address", operation: "get", reason: "broken\nrecord" })
+  diagnostics.observe({ kind: "processor.rejection", before: "before", after: "after", reason: "invalid generation" })
+  diagnostics.observe({ kind: "machine.run.begin", head: "head", maxSteps: 2 })
+  diagnostics.observe({ kind: "machine.run.end", head: "head", steps: 1 })
+  log.trace("hidden", () => { assert.fail("disabled data must remain unevaluated") })
+  assert.equal(lines.length, 4)
+  const records = lines.map((line) => JSON.parse(line))
+  assert.deepEqual(records.map((record) => [record.level, record.channel]), [["fault", "memory"], ["warn", "processor"], ["info", "machine"], ["info", "machine"]])
+  assert.ok(records.every((record) => record.time === "1970-01-01T00:00:00.000Z" && record.evaluation === "fixture"))
+  assert.ok(lines.every((line) => !line.includes("\n")))
+  assert.equal(diagnostics.summary().timings["machine.run.end"]?.count, 1)
+  const broken = new Logger("broken", new LogConfig("trace"), { write: () => { throw new Error("disk full") } })
+  assert.doesNotThrow(() => broken.fault("failure", { nested: "value" }))
+  assert.doesNotThrow(() => broken.trace("failure", () => { throw new Error("cannot serialize") }))
+})
+
+test("throwing observers cannot change Memory, Processor errors, or Machine and World lifecycle", async () => {
+  const observe = (): never => { throw new Error("observer exploded") }
+  const memory = new Memory(new VolatileStorage(), observe)
+  const bundle = compileSeed(new Map([["main", { name: "main", description: "main", parameters: { type: "object" }, tools: [], body: "SYSTEM" }]]), "main")
+  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 1_000, model: () => new ScriptedModel([ScriptedModel.say("done")]), observe })
+  await assert.rejects(machine.run(2), /not started/)
+  const initial = machine.start(bundle, memory.append(encodeJson({}), []))
+  const world = new World(machine, { maxSteps: 2, observe, fault: observe })
+  await world.resume()
+  assert.equal(machine.status, "terminal")
+  const processor = new Processor(memory, { resultBytes: 1_000, observe })
+  assert.throws(() => processor.step(processor.state(machine.head), ScriptedModel.say("invalid")), /terminal/)
+  assert.ok(machine.registers.tag.equals(initial.tag))
+  assert.equal(world.busy, false)
+  await world.shutdown()
+})
+
+test("a visible argument used as call.tool yields an actionable rejection without an invocation", () => {
+  const memory = new Memory(new VolatileStorage())
+  const bundle = compileSeed(new Map([["main", { name: "main", description: "main", parameters: { type: "object" }, tools: [], body: "SYSTEM" }]]), "main")
+  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 1_000, model: () => new ScriptedModel([]) })
+  const argument = memory.append(encodeJson({ job: "audit" }), [])
+  machine.start(bundle, argument)
+  const processor = new Processor(memory, { resultBytes: 1_000 })
+  const rejected = processor.step(processor.state(machine.head), ScriptedModel.call("call", { tool: reference(argument), argument: {} }))
+  const event = readEvent(memory, rejected)
+  assert.equal(event.kind, "rejection")
+  assert.match(event.kind === "rejection" ? event.reason : "", new RegExp(`call.tool is not callable: ${reference(argument)}`))
+  assert.equal(processor.state(rejected).status, "ready")
+  assert.ok(!processor.trace(rejected).events.some(({ event }) => event.kind === "output" || event.kind === "frame"))
+})
+
+test("provider logs correlate concurrent generations and SDK retries without recording payloads", async () => {
+  for (const Adapter of [OpenAIModel, OpenRouterModel]) {
+    const lines: string[] = []
+    const attempts = new Map<string, number>()
+    const log = new Logger("model", new LogConfig("trace"), { write: (line) => lines.push(line) })
+    const fetch: typeof globalThis.fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body))
+      const id = body.messages[1].content
+      const attempt = (attempts.get(id) ?? 0) + 1
+      attempts.set(id, attempt)
+      if (id === "a" && attempt === 1) return new Response(JSON.stringify({ error: { message: "PRIVATE_KEY PRIVATE_PROMPT" } }), { status: 429, headers: { "content-type": "application/json", "retry-after-ms": "1" } })
+      return new Response(JSON.stringify({ id, choices: [{ message: { content: "PRIVATE_RESPONSE" }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12, completion_tokens_details: { reasoning_tokens: 1 }, private: "PRIVATE_USAGE" } }), { headers: { "content-type": "application/json", "x-request-id": id } })
+    }
+    const model = new Adapter({ key: "PRIVATE_KEY", model: "fixture", maxOutput: 8, maxAttempts: 2, timeoutMs: 1_000, fetch, log })
+    await Promise.all(["a", "b"].map((id) => model.generate({ ...context(id), messages: [{ role: "user", content: [{ kind: "text", text: id }] }] })))
+    const records = lines.map((line) => JSON.parse(line))
+    const ends = records.filter((record) => record.event === "model.generate.end")
+    assert.deepEqual(ends.map((record) => [record.request, record.data.attempts]).sort(), [["a", 2], ["b", 1]])
+    assert.ok(ends.every((record) => record.data.usage.totalTokens === 12 && record.data.usage.reasoningTokens === 1))
+    assert.equal(records.filter((record) => record.event === "model.http.retry").length, 1)
+    assert.ok(!lines.join("\n").includes("PRIVATE_"))
+  }
+})
+
+test("provider failure and cancellation are distinguishable and preserve original failures", async () => {
+  const lines: string[] = []
+  const log = new Logger("model", new LogConfig("trace"), { write: (line) => lines.push(line) })
+  const model = new OpenAIModel({ key: "PRIVATE_KEY", model: "fixture", maxOutput: 8, maxAttempts: 1, timeoutMs: 1_000, log, fetch: async () => new Response(JSON.stringify({ error: { message: "PRIVATE_KEY PRIVATE_PROMPT" } }), { status: 400, headers: { "content-type": "application/json" } }) })
+  await assert.rejects(model.generate(context("failure")), /400/)
+  await assert.rejects(model.generate(context("cancelled"), AbortSignal.abort()), /abort/i)
+  const records = lines.map((line) => JSON.parse(line))
+  assert.equal(records.find((record) => record.event === "model.generate.failed")?.data.status, 400)
+  assert.equal(records.find((record) => record.event === "model.generate.cancelled")?.level, "info")
+  assert.ok(!lines.join("\n").includes("PRIVATE_"))
+  const network = new OpenAIModel({ key: "PRIVATE_KEY", model: "fixture", maxOutput: 8, maxAttempts: 1, timeoutMs: 1_000, log, fetch: async () => {
+    throw new TypeError("PRIVATE_URL", { cause: Object.assign(new Error("PRIVATE_NETWORK"), { code: "UND_ERR_CONNECT_TIMEOUT" }) })
+  } })
+  await assert.rejects(network.generate(context("network")))
+  assert.equal(lines.map((line) => JSON.parse(line)).find((record) => record.event === "model.http.failed")?.data.causeCode, "UND_ERR_CONNECT_TIMEOUT")
+  assert.ok(!lines.join("\n").includes("PRIVATE_"))
+})
+
+test("workflow accepts alternate paths and wording but rejects an incorrect final artifact", async () => {
+  for (const variant of ["sequential", "parallel", "wrong-bytes", "wrong-edges"]) {
+    const parallel = variant === "parallel"
+    const memory = new Memory(new VolatileStorage())
+    const trace: (MachineTrace | ProcessorTrace)[] = []
+    const bundle = compileSeed(readSource(new URL("./fixtures/workflow", import.meta.url).pathname), "workflow")
+    const choose = (name: string): Model => ({ generate: async (context) => {
+      const results = context.messages.filter((message) => message.role === "tool")
+      if (name === "workflow") {
+        if (results.length === 0) return ScriptedModel.bundle({ tool: "alpha_worker", args: {} }, { tool: "beta_worker", args: {} })
+        if (results.length === 2) return ScriptedModel.call("reducer", { results: ["ALPHA_COMPLETE", "BETA_COMPLETE"] })
+        if (results.length === 3) return ScriptedModel.call("store", { data: variant === "wrong-bytes" ? "00" : "574f524b464c4f575f4152544946414354", edges: variant === "wrong-edges" ? [] : results.map((result) => result.value) })
+        return ScriptedModel.say("Extra explanation. WORKFLOW_COMPLETE")
+      }
+      if (name === "reducer") return ScriptedModel.say("REDUCER_COMPLETE")
+      if (name.endsWith("_worker")) {
+        const branch = name.split("_")[0]!
+        return results.length === 0 ? ScriptedModel.bundle({ tool: `${branch}_shared`, args: {} }, { tool: `${branch}_private`, args: {} }) : ScriptedModel.say(`${branch.toUpperCase()}_COMPLETE`)
+      }
+      if (results.length === 0) {
+        const store = { tool: "store", args: { data: Buffer.from(name.toUpperCase()).toString("hex"), edges: [] } }
+        return parallel ? ScriptedModel.bundle(store, { tool: "load", args: { from: `sha256:${context.addresses[0]}` } }) : ScriptedModel.call(store.tool, store.args)
+      }
+      if (results.length === 1) return ScriptedModel.call("load", { from: results[0]!.value })
+      return ScriptedModel.say(`${name.toUpperCase()}_OK`)
+    } })
+    const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, model: (target) => choose(readContextDescriptor(memory, target).name), observe: (event) => trace.push(event) })
+    const initial = machine.start(bundle, memory.append(encodeJson({}), []))
+    await machine.run(32)
+    const report = checkWorkflow(memory, machine, initial.tag, trace)
+    assert.equal(report.mechanicsOk, true)
+    assert.equal(report.artifactOk, !variant.startsWith("wrong-"))
+    assert.equal(report.signals.exactResponse, false)
+    assert.equal(report.ok, !variant.startsWith("wrong-"))
+    assert.equal(report.checks["resultsExactlyOnce"]?.ok, true)
+    assert.equal(trace.filter((event) => event.kind === "machine.model").length, trace.filter((event) => event.kind === "machine.model.end").length)
+    assert.equal(trace.filter((event) => event.kind === "machine.tool.begin").length, 9)
+    assert.equal(trace.filter((event) => event.kind === "machine.tool.end").length, 9)
+  }
+})

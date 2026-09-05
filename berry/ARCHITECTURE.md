@@ -93,8 +93,13 @@ does not choose or construct a storage adapter.
 Memory may emit structured diagnostic observations for `get`, `append`, and
 faults through an explicitly supplied observer. Observation creates no Block,
 cannot change an Address, and is not another Memory operation or state channel.
+Observer exceptions are isolated at each emitting owner: they cannot interrupt
+a transition, replace its original failure, or leave lifecycle ownership held.
 
-Graph operations are derived solely from `get` and Block edges. The current
+Graph operations are derived solely from `get` and Block edges. The
+closure traversal uses an explicit work stack: finite graph depth is not bounded
+by the host language's call stack. Bundle validation uses the same canonical
+postorder over its already decoded Blocks. The current
 primitive derived operation is:
 
 ```text
@@ -247,8 +252,12 @@ Environment, Namespace, Gate, function table, or named edge in Memory.
 
 The program denoted by a root ContextDescriptor is exactly its graph closure. Sharing is
 ordinary DAG sharing. Lexical visibility is the finite direct tool set of the
-currently selected ContextDescriptor; a called descriptor sees only its own direct tools. Recursion
-requires a dependency cycle and is therefore rejected by the linker.
+currently selected ContextDescriptor; a called descriptor sees only its own direct tools.
+The linker rejects cycles in these static descriptor dependencies. Runtime
+recursion needs no such cycle: an already-standing ContextDescriptor Address
+may be passed in an argument and invoked through raw `call` when visible.
+Each invocation opens a new frame; its argument and execution events refer to
+already-standing Blocks, so Memory remains a DAG.
 
 ## 9. Execution record
 
@@ -382,6 +391,9 @@ A Generation that cannot be lowered to the standing algebra appends
 `rejection(predecessor, reason)` instead of an output. This makes the proposal's
 failure and its correction durable and immediately schedules the same Model
 again under the ordinary step bound. It never fabricates an invocation. A
+raw call whose visible target cannot decode as a ContextDescriptor and is not
+a connected tool identifies that target in its rejection, rather than exposing
+an incidental byte-decoder failure as the Model's correction. A
 failure returned by either invocation executor, Model or connected handler, is
 an ordinary JSON value `{error}` completed through that invocation. It never
 cancels sibling invocations. Cancellation and failures outside an executor
@@ -389,6 +401,25 @@ boundary still abort the run.
 
 Context compilation is not Memory and creates no Blocks. Recompiling the same head
 yields the same context.
+
+Within one synchronous Processor observation, verified Blocks and their event
+decodings are shared and discarded after the operation. An indexed request can
+be reverified without decoding its already projected calls again. Processor also owns
+a disposable execution index: register metadata, line length, and unresolved
+invocations for at most 4096 recently observed computations. Advancing a cached
+head folds only its new suffix; misses replay standing events. Joined child
+projections are released. The index retains no Block bytes or decoded history,
+and is neither persisted nor another authority over head or invocation state.
+
+Every index observation reads and verifies its requested head, any cached prefix
+head it consumes, unresolved request Blocks, and distinct executable context
+targets through Memory. Context compilation reads complete computation segments
+from their base; inherited caller prefixes are not rendered in child Contexts.
+Explicit register folds and trace read complete selected histories; closure and
+Bundle export read the full reachable graph.
+Index reuse is not a full storage audit of unread historical ancestors. Corrupt
+bytes are never accepted when read, and an index failure discards its projections.
+Discarding the index changes work only, not the meaning of a valid standing graph.
 
 Projection of a connected-tool result is uniformly bounded by the positive
 `resultBytes` limit supplied when Processor is composed. A result Block no
@@ -399,7 +430,7 @@ unchanged in Memory. This law depends only on Block size, never on which Tool
 returned it; adapter-specific representations may improve semantics but cannot
 widen the Context boundary.
 
-For execution, `Processor.state(head)` folds the line once. It returns terminal,
+For execution, `Processor.state(head)` obtains the indexed fold. It returns terminal,
 waiting with the exact open `{frame, head}` children and connected tool
 invocations, or ready with the registers and one compiled Context plus its
 transient bindings. `Processor.step` consumes that
@@ -433,6 +464,11 @@ an unprinted edge conveys no authority. ContextDescriptor and direct-tool Addres
 not made addressable merely because their ToolDefinitions became model tools.
 The visible set crosses the Model boundary as a canonically sorted frozen array,
 so the Context used to validate a Generation cannot be widened by the Model.
+An invisible-reference rejection names the operand path and instructs the Model
+to copy an exact reference. If exactly one already-visible Address is within
+two character insertions, deletions, or substitutions, the diagnostic names it
+as a possible transcription repair. This is a hint only: no Address is silently
+substituted, no invocation is recorded, and visibility remains unchanged.
 
 ## 11. Invocation and tools
 
@@ -555,6 +591,19 @@ Processor may likewise emit structured observations of registers, compiled conte
 output, results, fork, join, and faults through an explicitly
 supplied observer. These observations are derived from transitions and never
 participate in register restoration or execution semantics.
+Machine observations also delimit state folds, model generations, connected
+handlers, and runs. Composition assigns severity and measures elapsed time with
+an explicitly supplied host clock. Timing and counters are disposable diagnostic
+projections, never graph facts or scheduling inputs. Cancellation is a lifecycle
+outcome; rejected proposals and contained executor failures are warnings;
+storage, transition, and uncaught run failures are faults.
+
+Host diagnostics use one structured JSON record per line with a timestamp,
+level, channel, event, optional correlation fields, and event data. Thresholds
+are `trace`, `debug`, `info`, `warn`, `fault`, and `off`, globally or per channel.
+Provider diagnostics retain request identity, HTTP attempts, status, durations,
+finish reason, sizes, and allowlisted usage counts. They do not record request
+bodies, response bodies, credentials, or arbitrary provider error objects.
 
 There are intentionally no compatibility aliases. New structure is admitted
 only when it cannot be expressed as a finite composition of these laws.
@@ -573,8 +622,9 @@ root. A restored start takes neither Bundle nor argument and verifies the
 standing stored head. Every root input, step, child selection, and join replaces
 the selected root with compare-and-swap. A stale owner cannot overwrite a newer
 head. Each durable child selection makes all preceding work in that child
-recoverable solely from the root head; no task journal or mutable child registry
-exists.
+recoverable solely from the root head. Processor's disposable execution index
+is reconstructed from that graph; no independent task journal or authoritative
+child registry exists.
 
 For every ready ContextDescriptor, Machine asks the Model selected from the
 target and registers for one Generation. Model choice remains scheduling state
@@ -583,13 +633,41 @@ never a Model or ContextDescriptor; it is a connected Tool handler selected by
 its exact descriptor Address.
 
 Machine drives open frames and unresolved connected tools concurrently. Each
-result, including an executor failure value, is recorded when it arrives and
+result, including an executor failure value, is recorded in settlement order and
 observers see every new head; no completion cancels a sibling. The
 caller's next Model step occurs after the complete assistant tool-call batch is
 resolved: provider chat protocols require one tool result for every tool call
 before another assistant message. A provider `stop` cannot terminate a caller
 while either kind remains. A run has an explicit positive step bound and
 optional caller cancellation. One Machine admits only one run at a time.
+Composition may also bound Model steps in each child frame for one run. The
+counter is scheduling budget, resets on a resumed run, and is not graph state.
+Exhaustion is an invocation failure recorded on its caller, so one unproductive
+worker cannot consume the entire global budget while siblings have completed.
+The Node default is 256 (BERRY_FRAME_STEPS); the root retains the global run
+bound. This budget counts the frame's own Model steps, not its descendants.
+Each executor installs one completion callback. A transient FIFO retains
+settlements while the caller yields; re-racing already-settled Promises would
+reorder completions by dispatch order and accumulate callbacks quadratically.
+The queue is scheduling state only; after restart the standing graph determines
+which invocations still need results.
+
+Composition may supply a cancellable host-yield function to Machine. When
+present, each scheduling pass yields before observing state and before applying
+a Model response or executor settlement, allowing host I/O and cancellation
+timers to progress during large batches of already-ready work or simultaneous
+responses.
+The Node composition supplies a per-Machine FIFO immediate-task adapter, giving
+each queued scheduling pass a separate host turn; the core owns no host timer.
+Parent and local cancellation compose through AbortSignal.any without
+one explicit parent abort listener per child frame. Neither facility adds graph
+events or a second owner of pending work.
+
+Composition bounds active provider generations with a factory-owned FIFO pool
+(default 64, configured by BERRY_MODEL_CONCURRENCY). Logical frames may exceed
+this bound. Queued requests remain cancellable and failures release admission;
+the same pool serves every Model created by that factory. This is provider
+scheduling policy, not a limit on invocation batches or graph parallelism.
 
 Provider chat protocols do not define Processor history. The Processor compiles
 its event line to model messages; a provider adapter forwards those messages

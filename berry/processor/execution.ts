@@ -1,0 +1,198 @@
+import type { Address } from "../memory/address.ts"
+import type { Memory } from "../memory/memory.ts"
+import { readContextDescriptor } from "./context-descriptor.ts"
+import type { Tool, ToolInvocation, ToolSet } from "./invocation.ts"
+import { isInvocation, requestId, type Event, type EventReader } from "./record.ts"
+import { advanceRegisters, predecessor, type Line, type Registers } from "./registers.ts"
+
+export type Child = ToolInvocation & Readonly<{ frame: Address; head: Address }>
+export type PendingTool = ToolInvocation & Readonly<{ execute: Tool["execute"] }>
+export type ProcessorStatus = "terminal" | "waiting" | "ready"
+type Execution = Readonly<{
+  current: Registers
+  length: number
+  status: ProcessorStatus
+  unresolved: ReadonlyMap<string, ToolInvocation>
+  children: ReadonlyMap<string, Child>
+  tools: ReadonlyMap<string, PendingTool>
+}>
+
+type Request = { address: Address; count: number; prefix: Registers; length: number }
+type Target = { address: Address; count: number }
+
+class Projection {
+  current: Registers
+  length: number
+  last: Event["kind"]
+  readonly unresolved = new Map<string, ToolInvocation>()
+  readonly children = new Map<string, Child>()
+  readonly tools = new Map<string, PendingTool>()
+  readonly selected = new Map<string, string>()
+  readonly requests = new Map<string, Request>()
+  readonly targets = new Map<string, Target>()
+
+  constructor(current: Registers, length: number, last: Event["kind"]) {
+    this.current = current
+    this.length = length
+    this.last = last
+  }
+
+  get status(): ProcessorStatus {
+    return this.unresolved.size > 0 ? "waiting" : this.last === "return" ? "terminal" : "ready"
+  }
+}
+
+/** Disposable folds, indexed by their exact head and computation base. No bytes,
+ * Blocks, decoded history, or independently authoritative state are retained. */
+export class ExecutionIndex {
+  readonly #memory: Memory
+  readonly #tools: ToolSet
+  readonly #heads = new Map<string, Projection>()
+  readonly #bases = new Map<string, Projection>()
+
+  constructor(memory: Memory, tools: ToolSet) {
+    this.#memory = memory
+    this.#tools = tools
+  }
+
+  observe(head: Address, read: EventReader): Execution {
+    try {
+      read(head)
+      const path: Line[number][] = []
+      const targets = new Set<string>()
+      let cursor: Address | undefined = head
+      let projection: Projection | undefined
+      while (cursor !== undefined) {
+        projection = this.#heads.get(cursor.toString())
+        if (projection !== undefined) { read(cursor); break }
+        const event = read(cursor)
+        path.push({ address: cursor, event })
+        cursor = predecessor(this.#memory, event, read)
+      }
+      if (projection !== undefined) this.#verify(projection, read, targets)
+      for (const entry of path.reverse()) projection = this.#advance(projection, entry, read)
+      if (projection === undefined) throw new Error("execution line is empty")
+      this.#verify(projection, read, targets)
+      this.#remember(projection)
+      return projection
+    } catch (error) {
+      // A rejected suffix must never leave a partly advanced cached prefix.
+      this.#heads.clear()
+      this.#bases.clear()
+      throw error
+    }
+  }
+
+  #verify(projection: Projection, read: EventReader, targets: Set<string>): void {
+    // Verify a reused prefix before a result can remove its request from the
+    // derived pending set. Resolved ancestors remain the full trace's concern.
+    for (const request of projection.requests.values()) read.verify(request.address)
+    if (projection.unresolved.size !== projection.children.size + projection.tools.size) {
+      const missing = [...projection.unresolved.keys()].find((key) => !projection.children.has(key) && !projection.tools.has(key))
+      throw new Error(`unresolved invocation ${missing} has neither a connected handler nor a selected context frame`)
+    }
+    for (const [key, target] of projection.targets) if (!targets.has(key)) {
+      readContextDescriptor(this.#memory, target.address)
+      targets.add(key)
+    }
+  }
+
+  #remember(projection: Projection): void {
+    const base = projection.current.base.toString()
+    const previous = this.#bases.get(base)
+    if (previous !== undefined) this.#heads.delete(previous.current.head.toString())
+    this.#bases.set(base, projection)
+    this.#heads.set(projection.current.head.toString(), projection)
+    // Eviction changes work, never meaning; every miss replays standing events.
+    if (this.#heads.size > 4096) this.#forget(this.#heads.values().next().value!.current.base)
+  }
+
+  #forget(base: Address): void {
+    const previous = this.#bases.get(base.toString())
+    if (previous !== undefined) this.#heads.delete(previous.current.head.toString())
+    this.#bases.delete(base.toString())
+  }
+
+  #advance(prior: Projection | undefined, entry: Line[number], read: EventReader): Projection {
+    const { address, event } = entry
+    const current = advanceRegisters(this.#memory, prior?.current, entry, read)
+    if (event.kind === "origin" || event.kind === "frame") return new Projection(current, event.kind === "origin" ? 1 : prior!.length + 1, event.kind)
+    if (prior === undefined) throw new Error("execution line has no origin")
+    this.#heads.delete(prior.current.head.toString())
+    if (event.kind === "output") {
+      const calls = event.items.filter(isInvocation)
+      if (calls.length > 0) prior.requests.set(address.toString(), { address, count: calls.length, prefix: prior.current, length: prior.length })
+      calls.forEach((call, slot) => {
+        const id = requestId(address, slot)
+        const invocation = Object.freeze({ request: address, slot, tool: call.tool, argument: call.argument })
+        prior.unresolved.set(id, invocation)
+        const binding = this.#tools.addressed(call.tool)
+        if (binding !== undefined) prior.tools.set(id, Object.freeze({ ...invocation, execute: binding.execute }))
+        else {
+          const key = call.tool.toString()
+          const target = prior.targets.get(key)
+          if (target === undefined) prior.targets.set(key, { address: call.tool, count: 1 })
+          else target.count += 1
+        }
+      })
+    }
+    if (event.kind === "selection") this.#select(prior, event.head, read)
+    if (event.kind === "result") {
+      const id = requestId(event.request, event.slot)
+      const invocation = prior.unresolved.get(id)
+      if (invocation === undefined) throw new Error("result does not belong to an unresolved invocation on the caller segment")
+      prior.unresolved.delete(id)
+      prior.tools.delete(id)
+      const child = prior.children.get(id)
+      if (child !== undefined) {
+        prior.selected.delete(child.head.toString())
+        this.#forget(child.frame)
+        prior.children.delete(id)
+      }
+      const request = prior.requests.get(event.request.toString())!
+      if (--request.count === 0) prior.requests.delete(event.request.toString())
+      const target = prior.targets.get(invocation.tool.toString())
+      if (target !== undefined && --target.count === 0) prior.targets.delete(invocation.tool.toString())
+    }
+    prior.current = current
+    prior.length += 1
+    prior.last = event.kind
+    return prior
+  }
+
+  #select(projection: Projection, head: Address, read: EventReader): void {
+    let cursor: Address | undefined = head
+    let previous: Child | undefined
+    let frameAddress: Address | undefined
+    while (cursor !== undefined) {
+      const id = projection.selected.get(cursor.toString())
+      if (id !== undefined) {
+        previous = projection.children.get(id)
+        if (previous === undefined) throw new Error("selected child is not open")
+        frameAddress = previous.frame
+        break
+      }
+      const held = read(cursor)
+      if (held.kind === "frame") { frameAddress = cursor; break }
+      cursor = predecessor(this.#memory, held, read)
+    }
+    if (frameAddress === undefined) throw new Error("selection head has no frame")
+    const frame = read(frameAddress)
+    if (frame.kind !== "frame") throw new Error("selection frame is invalid")
+    const id = requestId(frame.request, frame.slot)
+    const invocation = projection.unresolved.get(id)
+    if (invocation === undefined) throw new Error("selection does not belong to an unresolved invocation on the caller segment")
+    if (projection.tools.has(id)) throw new Error(`unresolved invocation ${id} has both a connected handler and a selected context frame`)
+    if (previous === undefined) {
+      if (!head.equals(frameAddress)) throw new Error("first selection does not name its frame")
+      if (projection.children.has(id)) throw new Error("selection does not advance its child line")
+      const request = projection.requests.get(frame.request.toString())!
+      if (!this.#bases.has(frameAddress.toString())) this.#remember(new Projection(advanceRegisters(this.#memory, request.prefix, { address: frameAddress, event: frame }, read), request.length + 1, "frame"))
+    } else {
+      if (head.equals(previous.head)) throw new Error("selection does not advance its child line")
+      projection.selected.delete(previous.head.toString())
+    }
+    projection.children.set(id, Object.freeze({ ...invocation, frame: frameAddress, head }))
+    projection.selected.set(head.toString(), id)
+  }
+}

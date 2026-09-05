@@ -46,8 +46,29 @@ export const parseReference = (value: Json | undefined, name: string): Address =
 
 export const visibleAddress = (context: Context, value: Json | undefined, name: string): Address => {
   const address = parseReference(value, name)
-  if (!context.addresses.includes(address.toString())) throw new Error(`${name} is not visible: ${address}`)
+  if (!context.addresses.includes(address.toString())) {
+    const nearby = context.addresses.filter((candidate) => transcriptionDistance(address.toString(), candidate) <= 2)
+    const hint = nearby.length === 1 ? ` A nearby visible reference is ${REFERENCE_PREFIX}${nearby[0]}.` : ""
+    throw new Error(`${name} is not visible: ${address}.${hint} Copy the exact sha256: reference from your invocation argument or tool results. Addresses are opaque: do not guess, increment, or repair their digits. No invocation was recorded; retry with the intended visible reference.`)
+  }
   return address
+}
+
+/** A dropped digit shifts the whole suffix: character substitutions alone miss
+ * the observed failure. Hints never resolve an Address or widen visibility. */
+const transcriptionDistance = (left: string, right: string): number => {
+  let row = Array.from({ length: right.length + 1 }, (_, index) => index)
+  for (let i = 1; i <= left.length; i++) {
+    const next = [i]
+    let minimum = i
+    for (let j = 1; j <= right.length; j++) {
+      next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (left[i - 1] === right[j - 1] ? 0 : 1))
+      minimum = Math.min(minimum, next[j]!)
+    }
+    if (minimum > 2) return minimum
+    row = next
+  }
+  return row[right.length]!
 }
 
 export const argumentEdge = (memory: Memory, argument: Address, value: Json | undefined, name: string): Address => {
@@ -62,15 +83,15 @@ export const reference = (address: Address): string => `${REFERENCE_PREFIX}${add
 
 const referenceEdges = (context: Context, value: Json, name: string): readonly Address[] => {
   const found: Address[] = []
-  const visit = (held: Json): void => {
+  const visit = (held: Json, path: string): void => {
     if (typeof held === "string") {
-      if (REFERENCE.test(held)) found.push(visibleAddress(context, held, name))
+      if (REFERENCE.test(held)) found.push(visibleAddress(context, held, path))
       return
     }
-    if (Array.isArray(held)) for (const item of held) visit(item)
-    else if (held !== null && typeof held === "object") for (const item of Object.values(held)) visit(item)
+    if (Array.isArray(held)) held.forEach((item, index) => visit(item, `${path}[${index}]`))
+    else if (held !== null && typeof held === "object") for (const [key, item] of Object.entries(held)) visit(item, `${path}.${key}`)
   }
-  visit(value)
+  visit(value, name)
   return found
 }
 
@@ -82,7 +103,11 @@ export const materialize = (memory: Memory, context: Context, value: Json, name:
 export const decodeInvocation = (memory: Memory, context: Context, tools: ToolSet, args: Readonly<Record<string, Json>>): Invocation => {
   exactArguments(args, CALL_OPERANDS)
   const tool = visibleAddress(context, args.tool, `${invocationDefinition.name}.tool`)
-  if (tools.addressed(tool) === undefined) readContextDescriptor(memory, tool)
+  if (tools.addressed(tool) === undefined) {
+    try { readContextDescriptor(memory, tool) } catch (cause) {
+      throw new Error(`call.tool is not callable: ${reference(tool)}. Expected a connected tool or valid ContextDescriptor. Invoke an available named tool directly when its name is known.`, { cause })
+    }
+  }
   const supplied = args.argument
   if (supplied === undefined) throw new Error(`${invocationDefinition.name}.argument is missing`)
   return {

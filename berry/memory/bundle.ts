@@ -28,20 +28,9 @@ const parse = (bytes: Uint8Array) => {
   }
   const root = blocks.at(-1)!.address
 
-  const reached = new Set<string>()
-  const expected: Address[] = []
-  const visit = (address: Address): void => {
-    const key = address.toString()
-    if (reached.has(key)) return
-    const block = standing.get(key)
-    if (block === undefined) throw new Error(`bundle omits block ${address}`)
-    reached.add(key)
-    for (const edge of block.edges) visit(edge)
-    expected.push(address)
-  }
-  visit(root)
-  if (reached.size !== blocks.length) throw new Error("bundle contains blocks outside the root closure")
-  if (!Address.same(expected, blocks.map((block) => block.address))) throw new Error("bundle block order is not canonical")
+  const expected = closure({ get: (address) => standing.get(address.toString()) }, root)
+  if (expected.length !== blocks.length) throw new Error("bundle contains blocks outside the root closure")
+  if (!Address.same(expected.map((block) => block.address), blocks.map((block) => block.address))) throw new Error("bundle block order is not canonical")
   return Object.freeze({ root, blocks: Object.freeze(blocks) })
 }
 

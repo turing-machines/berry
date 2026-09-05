@@ -1,0 +1,172 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { ScriptedModel } from "../adapters/scripted-model.ts"
+import { VolatileHead } from "../adapters/volatile-head.ts"
+import { VolatileStorage, volatileMemory } from "../adapters/volatile-storage.ts"
+import { compileSeed } from "../composition/seed.ts"
+import { readSource } from "../composition/source.ts"
+import { Machine, type MachineObserver } from "../machine.ts"
+import { Address } from "../memory/address.ts"
+import { Memory } from "../memory/memory.ts"
+import { readContextDescriptor } from "../processor/context-descriptor.ts"
+import { reference } from "../processor/invocation.ts"
+import { encodeJson } from "../processor/json.ts"
+import type { Generation, Model } from "../processor/model.ts"
+import { checkFanout, checkStress } from "../scripts/fanout-check.ts"
+import { stressExpected, stressJobs } from "../scripts/stress-workload.ts"
+
+test("a repeating invalid worker exhausts its own budget without aborting its caller or sibling", async () => {
+  const memory = volatileMemory()
+  const jobs = stressJobs(memory, 2)
+  const trace: Parameters<MachineObserver>[0][] = []
+  const bundle = compileSeed(readSource(new URL("./fixtures/stress", import.meta.url).pathname), "main")
+  const worker: Model = { generate: async (context) => {
+    const first = context.messages[0]!.content[0]!
+    assert.ok(first.kind === "text")
+    const argument = JSON.parse(first.text.slice("argument ".length).split("\n")[0]!) as { id: string }
+    return argument.id === "job-1"
+      ? ScriptedModel.call("load", { from: `sha256:${"f".repeat(64)}` })
+      : ScriptedModel.call("return", { value: { id: argument.id, value: 0 } })
+  } }
+  const main: Model = { generate: async (context) => {
+    const results = context.messages.filter((message) => message.role === "tool")
+    if (results.length === 0) return ScriptedModel.bundle(...jobs.map((job) => ({ tool: "worker", args: job })))
+    assert.equal(results.length, 2)
+    const values = results.map((result) => JSON.parse(new TextDecoder().decode(memory.get(Address.parse(result.value.slice(7)))!.data())) as Record<string, unknown>)
+    assert.equal(values.filter((value) => value["error"] === "frame exceeded 3 processor steps").length, 1)
+    return ScriptedModel.call("return", { value: { results: results.map((result) => result.value), total: 0 } })
+  } }
+  const machine = new Machine({ memory, heads: new VolatileHead(), frameSteps: 3, resultBytes: 10_000, model: (target) => readContextDescriptor(memory, target).name === "worker" ? worker : main, observe: (event) => trace.push(event) })
+  const initial = machine.start(bundle, memory.append(encodeJson({ jobs }), jobs.map((job) => Address.parse(job.task.slice(7)))))
+  await machine.run(16)
+  const report = checkStress(memory, machine, initial.tag, trace)
+  assert.equal(report.ok, true)
+  assert.equal(report.signals.rejections, 3)
+  assert.equal(report.signals.executorFailures, 1)
+  assert.equal(trace.filter((event) => event.kind === "machine.model").length, 6)
+})
+
+test("ledger oracle excludes void and nonpositive rows and retains integer cents", () => {
+  const memory = volatileMemory()
+  const task = memory.append(encodeJson({ records: [
+    { state: "paid", quantity: 3, unitCents: 17 },
+    { state: "void", quantity: 6, unitCents: 101 },
+    { state: "paid", quantity: 0, unitCents: 85 },
+    { state: "paid", quantity: -2, unitCents: 37 },
+    { state: "paid", quantity: 2, unitCents: 99 },
+  ] }), [])
+  assert.deepEqual(stressExpected(memory, [{ id: "example", task: reference(task) }]), [{ id: "example", value: 249 }])
+  assert.throws(() => stressJobs(memory, 1_001), /1 through 1000/)
+})
+
+test("one hundred identical workers read distinct ledgers and join after reverse completion", { timeout: 60_000 }, async () => {
+  let reads = 0
+  const memory = new Memory(new VolatileStorage(), (event) => { if (event.kind === "memory.get") reads += 1 })
+  const jobs = stressJobs(memory, 100)
+  const bundle = compileSeed(readSource(new URL("./fixtures/stress", import.meta.url).pathname), "main")
+  const trace: Parameters<MachineObserver>[0][] = []
+  const loaded = new Set<string>()
+  const pending: (() => void)[] = []
+  const worker: Model = { generate: async (context) => {
+    const first = context.messages[0]?.content[0]
+    assert.ok(first?.kind === "text")
+    const job = JSON.parse(first.text.slice("argument ".length).split("\n")[0]!) as { id: string; task: string }
+    assert.ok(context.addresses.includes(job.task.slice(7)))
+    const results = context.messages.filter((message) => message.role === "tool")
+    if (results.length === 0) return ScriptedModel.call("load", { from: job.task })
+    assert.equal(results.length, 1)
+    assert.equal(results[0]!.value, job.task)
+    loaded.add(job.id)
+    const block = memory.get(Address.parse(results[0]!.value.slice(7)))!
+    const { records } = JSON.parse(new TextDecoder().decode(block.data())) as { records: { state: string; quantity: number; unitCents: number }[] }
+    let value = 0
+    for (const record of records) if (record.state === "paid" && record.quantity > 0) value += record.quantity * record.unitCents
+    return new Promise<Generation>((resolve) => {
+      pending.push(() => resolve(ScriptedModel.call("return", { value: { id: job.id, value } })))
+      if (pending.length === jobs.length) pending.pop()!()
+    })
+  } }
+  const main: Model = { generate: async (context) => {
+    const results = context.messages.filter((message) => message.role === "tool")
+    if (results.length === 0) return ScriptedModel.bundle(...jobs.map((job) => ({ tool: "worker", args: job })))
+    assert.equal(results.length, jobs.length)
+    const total = results.reduce((sum, result) => {
+      const block = memory.get(Address.parse(result.value.slice(7)))!
+      return sum + (JSON.parse(new TextDecoder().decode(block.data())) as { value: number }).value
+    }, 0)
+    return ScriptedModel.call("return", { value: { results: results.map((result) => result.value), total } })
+  } }
+  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, model: (target) => readContextDescriptor(memory, target).name === "worker" ? worker : main, observe: (event) => {
+    trace.push(event)
+    if (event.kind === "processor.join") pending.pop()?.()
+  } })
+  const argument = memory.append(encodeJson({ jobs }), jobs.map((job) => Address.parse(job.task.slice(7))))
+  const initial = machine.start(bundle, argument)
+  reads = 0
+  await machine.run(250)
+  // Full-history folds used hundreds of thousands of reads for this batch.
+  // Leave room for integrity checks while guarding the incremental execution path.
+  assert.ok(reads < jobs.length * 200, `execution reread ${reads} Blocks for ${jobs.length} workers`)
+  const report = checkFanout(memory, machine, initial.tag, trace)
+  assert.equal(report.ok, true, JSON.stringify(report.checks))
+  assert.equal(loaded.size, 100)
+  assert.equal(report.workerFrames, 100)
+  assert.equal(report.peakWorkerGenerations, 100)
+  assert.deepEqual(report.batchWidths, [100])
+  assert.deepEqual(report.completionOrder, jobs.map((job) => job.id).reverse())
+  assert.equal(trace.filter((event) => event.kind === "machine.tool.begin").length, 100)
+})
+
+test("a hundred-worker batch contains one executor failure and drains cancellation before resuming", { timeout: 60_000 }, async () => {
+  for (const scenario of ["failure", "cancellation"]) {
+    const memory = volatileMemory()
+    const jobs = stressJobs(memory, 100)
+    const bundle = compileSeed(readSource(new URL("./fixtures/stress", import.meta.url).pathname), "main")
+    const trace: Parameters<MachineObserver>[0][] = []
+    const cancellation = new AbortController()
+    let started = 0
+    let drained = 0
+    let resume = false
+    const worker: Model = { generate: async (context, signal) => {
+      const first = context.messages[0]?.content[0]
+      assert.ok(first?.kind === "text")
+      const job = JSON.parse(first.text.slice("argument ".length).split("\n")[0]!) as { id: string }
+      if (!resume) {
+        started += 1
+        if (scenario === "cancellation") {
+          assert.ok(signal !== undefined)
+          try {
+            await new Promise<never>((_resolve, reject) => {
+              signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+              if (started === 100) queueMicrotask(() => cancellation.abort(new Error("cancelled workload")))
+            })
+          } finally { drained += 1 }
+        }
+        if (job.id === "job-17") throw new Error("injected worker failure")
+      }
+      return ScriptedModel.call("return", { value: { id: job.id, value: 0 } })
+    } }
+    const main: Model = { generate: async (context) => {
+      const results = context.messages.filter((message) => message.role === "tool")
+      if (results.length === 0) return ScriptedModel.bundle(...jobs.map((job) => ({ tool: "worker", args: job })))
+      assert.equal(results.length, 100)
+      return ScriptedModel.call("return", { value: { results: results.map((result) => result.value), total: 0 } })
+    } }
+    const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, model: (target) => readContextDescriptor(memory, target).name === "worker" ? worker : main, observe: (event) => trace.push(event) })
+    const initial = machine.start(bundle, memory.append(encodeJson({ jobs }), jobs.map((job) => Address.parse(job.task.slice(7)))))
+    if (scenario === "cancellation") {
+      await assert.rejects(machine.run(250, cancellation.signal), /cancelled workload/)
+      assert.equal(started, 100)
+      assert.equal(drained, 100)
+      assert.equal(machine.status, "waiting")
+      resume = true
+    }
+    await machine.run(250)
+    const report = checkStress(memory, machine, initial.tag, trace)
+    assert.equal(report.ok, true, JSON.stringify(report.checks))
+    assert.equal(report.artifactOk, false, "synthetic worker values do not define stress success")
+    assert.equal(report.workerFrames, 100)
+    assert.equal(report.signals.executorFailures, scenario === "failure" ? 1 : 0)
+    assert.equal(trace.filter((event) => event.kind === "processor.join").length, scenario === "failure" ? 99 : 100)
+  }
+})

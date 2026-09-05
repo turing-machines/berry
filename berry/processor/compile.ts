@@ -4,8 +4,8 @@ import type { Memory } from "../memory/memory.ts"
 import { decodeText } from "./text.ts"
 import { encodeHex } from "./hex.ts"
 import type { Context, ContextMessage, MessagePart, ToolDefinition } from "./model.ts"
-import { contextInvocation, line, registers, type Line, type Registers } from "./registers.ts"
-import { contentEdges, invocationAt, isInvocation, isOutputContent, readEvent, requestId, type Content, type Event, type Invocation } from "./record.ts"
+import { contextInvocation, line, type Line, type Registers } from "./registers.ts"
+import { contentEdges, eventReader, invocationAt, isInvocation, isOutputContent, requestId, type Content, type Event, type EventReader, type Invocation } from "./record.ts"
 import { decodeJson, isJsonObject, jsonText, type Json } from "./json.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
 import { encodeInvocation, invocationDefinition, reference, returnDefinition, type ToolSet } from "./invocation.ts"
@@ -57,16 +57,20 @@ const toolCall = (memory: Memory, invocation: Invocation, contexts: Compiled["co
   return { call: encodeInvocation(invocation), addresses: [invocation.tool, invocation.argument] }
 }
 
-const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result" }>, terminal: Address | undefined, resultBytes: number): Readonly<{ content: readonly MessagePart[]; addresses: readonly Address[] }> => {
+const contextFrame = (memory: Memory, head: Address, read: EventReader) => {
+  const frame = line(memory, head, read, "computation")[0]?.event
+  if (frame?.kind !== "frame") throw new Error("selected context has no frame")
+  invocationAt(memory, frame.request, frame.slot, read)
+  return frame
+}
+
+const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result" }>, terminal: Address | undefined, resultBytes: number, read: EventReader): Readonly<{ content: readonly MessagePart[]; addresses: readonly Address[] }> => {
   const block = memory.get(result.value)
   if (block === undefined) throw new Error(`tool result does not stand: ${result.value}`)
   if (terminal !== undefined) {
-    const returned = readEvent(memory, terminal)
-    const history = line(memory, terminal)
-    const state = registers(memory, history)
-    if (state.frame === undefined) throw new Error("context result has no frame")
-    const frame = readEvent(memory, state.frame)
-    if (frame.kind !== "frame" || !frame.request.equals(result.request) || frame.slot !== result.slot) throw new Error("context result does not match its frame")
+    const returned = read(terminal)
+    const frame = contextFrame(memory, terminal, read)
+    if (!frame.request.equals(result.request) || frame.slot !== result.slot) throw new Error("context result does not match its frame")
     if (returned.kind === "return" && returned.value.equals(result.value) && returned.content.length > 0) {
       return { content: contentParts(memory, returned.content), addresses: contentEdges(returned.content) }
     }
@@ -74,8 +78,8 @@ const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result
   return { content: [{ kind: "text", text: blockText(block, resultBytes) }], addresses: block.edges }
 }
 
-export const compile = (memory: Memory, history: Line, state: Registers, tools: ToolSet, resultBytes: number): Compiled => {
-  const invoked = contextInvocation(memory, state)
+export const compile = (memory: Memory, history: Line, state: Registers, tools: ToolSet, resultBytes: number, read: EventReader = eventReader(memory)): Compiled => {
+  const invoked = contextInvocation(memory, state, read)
   const descriptor = readContextDescriptor(memory, invoked.target)
   const systemAddress = descriptor.system
   const text = memory.get(systemAddress)
@@ -130,15 +134,11 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       messages.push({ role: "assistant", content: contentParts(memory, event.content) })
     }
     if (event.kind === "selection") {
-      const selectedHistory = line(memory, event.head)
-      const selectedState = registers(memory, selectedHistory)
-      if (selectedState.frame === undefined) throw new Error("selected context has no frame")
-      const frame = readEvent(memory, selectedState.frame)
-      if (frame.kind !== "frame") throw new Error("selected context frame is invalid")
+      const frame = contextFrame(memory, event.head, read)
       selected.set(requestId(frame.request, frame.slot), event.head)
     }
     if (event.kind === "result") {
-      const requested = invocationAt(memory, event.request, event.slot)
+      const requested = invocationAt(memory, event.request, event.slot, read)
       const target = memory.get(requested.tool)
       if (target === undefined) throw new Error(`invocation tool does not stand: ${requested.tool}`)
       addresses.add(event.request.toString())
@@ -146,7 +146,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       const id = requestId(event.request, event.slot)
       const terminal = target.edges.length === 0 ? undefined : selected.get(id)
       if (target.edges.length !== 0 && terminal === undefined) throw new Error("context result has no selected return")
-      const projection = resultProjection(memory, event, terminal, resultBytes)
+      const projection = resultProjection(memory, event, terminal, resultBytes, read)
       for (const address of projection.addresses) addresses.add(address.toString())
       messages.push({ role: "tool", call: requestId(event.request, event.slot), value: reference(event.value), content: projection.content })
       selected.delete(id)

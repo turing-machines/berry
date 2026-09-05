@@ -106,6 +106,9 @@ npm run check
 npm run eval:core
 npm run eval:processor -- minimax-m3
 npm run eval:workflow -- minimax-m3 gpt-5-mini glm-5.3
+LOG=trace npm run eval:recursion -- minimax-m3 gpt-5-mini glm-5.3
+LOG=trace npm run eval:fanout -- minimax-m3 gpt-5-mini glm-5.3
+LOG=trace EVAL_WORKERS=100 npm run eval:stress -- minimax-m3 gpt-5-mini glm-5.3
 ```
 
 `eval:core` is deterministic and includes runtime source compilation followed
@@ -115,6 +118,135 @@ frontend compiles the explicit `shell` root and its direct OS ContextDescriptor
 dependencies into the initial closed Bundle; source symbols and file locations
 do not enter runtime Memory. `eval:workflow` separately compiles the isolated
 `tests/fixtures/workflow` program and starts its `workflow` root in a fresh
-Machine for every selected model. It verifies nested fanout, incremental joins,
-load, store, terminal return, and the artifact without adding evaluation code
-to the operating-system seed.
+Machine for every selected model. It verifies the final artifact, terminal state,
+and machine invariants while measuring fanout, joins, load, and store without
+requiring a particular stochastic execution path or changing the OS seed.
+
+`eval:recursion` uses the same runner and diagnostics with the isolated
+`tests/fixtures/recursion` program. Its single definition has `tools: []` and
+receives its own already-built Address in `{self, n: 4}`. It computes factorial
+through raw `call` with the same target and a decreasing argument. Acceptance
+requires the semantic numeric result 24, terminal state, exactly one result
+per invocation, and evidence of an actual self-recursive frame. Wording, extra
+reads, retries, and exact call counts are not gates. The summary records every
+frame's target, argument, and depth. Deterministic witnesses additionally cover
+the base case and restoring an unfinished depth-eight computation from a Bundle.
+
+`eval:fanout` compiles two definitions, `main` and `worker`. Main receives ten
+distinct jobs and invokes the same worker Address ten times in one native batch.
+Each worker squares its assigned number and returns an identified result. Main
+returns all ten results (references or inline values) and their total, 385.
+Acceptance checks the final aggregate, ten distinct jobs dispatched together,
+separate frames, and exactly one result per invocation.
+Completion order, additional reads, and repaired attempts are unrestricted.
+Intermediate worker value deviations and numeric strings are diagnostic signals;
+main may normalize or repair them before returning the required final aggregate.
+The summary reports batch widths, completion order, and peak overlapping worker
+model requests. A deterministic barrier witness forces all ten workers to start
+before any finishes, then verifies collection after reverse completion order.
+
+`eval:stress` exercises the same single-worker fanout with 1 through 1000 jobs
+(`EVAL_WORKERS`, default 100). Each worker loads its own addressed ledger of 12
+rows, filters paid rows with positive quantity, and sums quantity times unitCents.
+Main is asked to dispatch all jobs together and return every partition value
+plus the total. Stress acceptance requires terminal state, separate frames,
+exactly one result per invocation, and all jobs dispatched in one batch. Model
+arithmetic or aggregate mistakes do not fail this stability evaluation. The
+verifier independently derives expected values from the actual input ledger
+Blocks and reports artifactOk separately from mechanicsOk and parallelismOk.
+Main receives max(32,768, 128 times the worker count), capped at 128,000 output
+tokens, to express the full dispatch and aggregate;
+workers receive 4,096 each. The run is bounded by 4 times the worker count plus
+64 model steps and 15 minutes (EVAL_TIMEOUT_MS). Each provider attempt is bounded
+by EVAL_REQUEST_TIMEOUT_MS, default three minutes. Large main generations may
+need longer explicit limits; all selected limits are retained in the summary.
+Stress summaries retain partial-run measurements
+after execution failure. EVAL_FRAME_STEPS (default 64) separately bounds each
+child frame's own Model steps per run; exhaustion becomes an error result for
+the parent to handle. The runtime uses BERRY_FRAME_STEPS (default 256). These
+budgets reset when a run is resumed. Summaries add observed provider token usage, HTTP errors,
+retries, CPU time, and process peak RSS. EVAL_MODEL_CONCURRENCY bounds provider
+generations (default 64); logical frames still dispatch in one batch. The runtime
+uses BERRY_MODEL_CONCURRENCY with the same default. Summaries distinguish logical
+worker overlap from provider.peakGenerations. Provider usage is observed through
+the log; use LOG=trace to retain admission and completion metrics. Saved
+traces are read incrementally for verification. The deterministic 100-worker
+witness includes real Memory loads and reverse-order completion.
+
+EVAL_INJECT_ADDRESS_TYPO=1 replaces each stress worker's first generation with
+a scripted load containing a dropped-and-appended digit. Subsequent generations
+use the real Model. This fault-injection variant requires a visible-reference
+hint, recovery to a valid invocation, and a correct final artifact. It is
+reported separately from fully Model-generated stress runs.
+
+`EVAL_WORKERS=500 npm run eval:stress:mechanics` runs the same workload with a
+deterministic Model and reports CPU, RSS, Memory operations, and event-loop delay.
+Add `-- --durable` to exercise FileStorage and FileHead. To test process loss,
+set EVAL_DIR to a fresh directory and EVAL_CRASH_AFTER to a completed-worker
+count below EVAL_WORKERS. The process kills itself after committing that many
+joins (exit 137). Rerun with the same directory and worker count, omitting
+EVAL_CRASH_AFTER, to recover from the persisted head and verify the whole graph.
+Alternatively use EVAL_CRASH_SELECTIONS to cut after a number of durable child
+advances, before workers finish, and omit that variable on restart.
+Adding `--before-commit` to that crash run kills after the selection Block is
+persisted but before HeadStorage publishes it, exercising an unpublished tail.
+Omit this flag as well when restarting.
+This witnesses process-crash recovery; external effects still require request
+idempotency, and power-loss guarantees depend on filesystem durability.
+
+Processor keeps a disposable execution index for up to 4096 computations.
+`state`, `status`, `select`, `result`, and `join` fold new events after an
+indexed head instead of repeatedly scanning its entire ancestry. Worker Context
+compilation starts at its frame, so a long caller prefix adds no child messages
+or repeated prefix reads. Eviction and process restart rebuild the same state
+from the graph; no index files or additional persisted state are required.
+
+Each indexed observation still verifies the requested head, reused prefix head,
+unresolved request Blocks, and executable context targets through Memory.
+It does not audit every unread historical ancestor. Explicit trace, graph closure,
+and Bundle export retain their full traversal and integrity checks.
+
+## Diagnostics
+
+`LOG` selects `trace`, `debug`, `info`, `warn` (default), `fault`, or `off`.
+Channel overrides use the same syntax: `LOG=info,memory=off,processor=debug`.
+JSONL records contain `time`, `level`, `channel`, `event`, and `data`.
+`LOG_FILE` additionally appends runtime diagnostics to a file; stderr remains
+the normal output. Sink failures cannot interrupt machine transitions.
+
+- `info`: lifecycle and model completions, elapsed time and token usage.
+- `warn`: rejected generations, output limits, retries and contained executor failures.
+- `fault`: storage integrity, transition and uncaught run failures.
+- `debug`: scheduling, request/turn correlation, HTTP metadata and tool results by Address.
+- `trace`: individual Memory operations, state folds and Processor transitions.
+
+Provider logs omit prompt text, call arguments, response text, raw error bodies
+and credentials at every level. `request` and `turn` connect provider calls to
+`machine.model`; request/slot and frame Addresses connect invocations to results.
+Provider queue records expose active requests, queued requests, admission wait,
+and queued cancellation; allowlisted transport error codes distinguish network
+failures without logging raw exception messages.
+Trace timings include diagnostic overhead and concurrent durations overlap;
+their sum is not wall time. Use a lower level when benchmarking throughput.
+
+```sh
+LOG=trace EVAL_DIR=/tmp/berry-eval npm run eval:workflow -- minimax-m3 gpt-5-mini glm-5.3
+```
+
+Workflow eval writes a per-model `.jsonl`, `.summary.json`, and selected-head
+`.bundle` into `EVAL_DIR` (a fresh temporary directory by default). Use a fresh
+directory for each evaluation. The Bundle preserves execution data for offline
+inspection, including when a run fails. Success requires terminal state with
+the original tag, one result per recorded invocation, and the correct final
+artifact bytes with the three root invocation result edges. The path to that
+result is stochastic: call counts, fanout, depth, retries, intermediate wording,
+and exact final-response spelling are not acceptance gates. Recoverable errors,
+output limits and response spelling remain diagnostic signals. Memory counters and
+timings in the summary cover setup and execution, excluding verification and
+Bundle export. All artifacts remain outside the source tree.
+
+`npm run eval:inspect -- /tmp/berry-eval/1-minimax-m3.summary.json` reruns the
+workflow, recursion, or fanout checks against the saved Bundle and trace log without calling a Model.
+It writes a separate `.verified.json` and preserves the original report. Capture
+at least `LOG=debug` so the invocation and join observations needed for inspection
+are retained; `LOG=trace` additionally supports Memory and fold analysis.

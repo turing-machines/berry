@@ -6,6 +6,7 @@ import type { ReasoningEffort } from "../model/catalog.ts"
 import { isJsonObject, type Json } from "../processor/json.ts"
 import type { Context, Generation, MessagePart, Model } from "../processor/model.ts"
 import { base64, compatibleGeneration, compatibleMessages, compatibleTool, dataUrl, openAIDataPart, parseDataUrl } from "./openai-compatible.ts"
+import { observeGeneration } from "./model-diagnostics.ts"
 
 export type OpenRouterModelOptions = Readonly<{
   key: string
@@ -100,41 +101,38 @@ export class OpenRouterModel implements Model {
       maxRetries: options.maxAttempts - 1,
       timeout: options.timeoutMs,
       fetch: options.fetch,
-      logLevel: "error",
+      logLevel: "off",
     })
   }
 
   async generate(context: Context, signal?: AbortSignal): Promise<Generation> {
     const options = this.#options
-    const messages = compatibleMessages(context, { dataPart: openRouterDataPart, replayAssistantData: true })
-    const request: OpenRouterRequest = {
-      model: options.model,
-      messages,
-      tools: context.tools.map((tool) => compatibleTool(tool, explicitSchema(tool.parameters) as Readonly<Record<string, Json>>)),
-      max_tokens: options.maxOutput,
-      ...(options.reasoningEffort === undefined ? {} : { reasoning: { effort: options.reasoningEffort } }),
-      ...(options.upstream === undefined ? {} : { provider: { order: options.upstream, allow_fallbacks: false } }),
-    }
-    for (let attempt = 1; attempt <= options.maxAttempts; attempt += 1) {
-      const started = Date.now()
-      let completion: ChatCompletion
-      try {
-        completion = await this.#client.chat.completions.create(request, signal === undefined ? undefined : { signal })
-      } catch (error) {
-        if (signal?.aborted === true || !unavailableUpstream(error) || attempt === options.maxAttempts) throw error
-        options.log?.warn("retry unavailable upstream", { model: options.model, attempt, reason: error instanceof Error ? error.message : String(error) })
-        await delay(500 * 2 ** (attempt - 1), undefined, signal === undefined ? undefined : { signal })
-        continue
+    return observeGeneration({ ...options, provider: "openrouter", context, ...(signal === undefined ? {} : { signal }) }, async (fetch, log) => {
+      const request: OpenRouterRequest = {
+        model: options.model,
+        messages: compatibleMessages(context, { dataPart: openRouterDataPart, replayAssistantData: true }),
+        tools: context.tools.map((tool) => compatibleTool(tool, explicitSchema(tool.parameters) as Readonly<Record<string, Json>>)),
+        max_tokens: options.maxOutput,
+        ...(options.reasoningEffort === undefined ? {} : { reasoning: { effort: options.reasoningEffort } }),
+        ...(options.upstream === undefined ? {} : { provider: { order: options.upstream, allow_fallbacks: false } }),
       }
-      const error = (completion as ChatCompletion & Readonly<{ error?: unknown }>).error
-      if (error === undefined) {
-        const generation = openRouterGeneration(options.model, completion)
-        options.log?.info("generate", { model: options.model, attempt, ms: Date.now() - started, finishReason: generation.finishReason })
-        return generation
+      const client = this.#client.withOptions({ fetch })
+      for (let attempt = 1; attempt <= options.maxAttempts; attempt += 1) {
+        let completion: ChatCompletion
+        try {
+          completion = await client.chat.completions.create(request, signal === undefined ? undefined : { signal })
+        } catch (error) {
+          if (signal?.aborted === true || !unavailableUpstream(error) || attempt === options.maxAttempts) throw error
+          log.warn("model.route.retry", { attempt, maxAttempts: options.maxAttempts, waitMs: 500 * 2 ** (attempt - 1) })
+          await delay(500 * 2 ** (attempt - 1), undefined, signal === undefined ? undefined : { signal })
+          continue
+        }
+        const error = (completion as ChatCompletion & Readonly<{ error?: unknown }>).error
+        if (error === undefined) return { completion, generation: openRouterGeneration(options.model, completion) }
+        if (attempt === options.maxAttempts) throw new Error(`${options.model} wire error: ${JSON.stringify(error).slice(0, 300)}`)
+        log.warn("model.embedded.retry", { attempt, maxAttempts: options.maxAttempts })
       }
-      if (attempt === options.maxAttempts) throw new Error(`${options.model} wire error: ${JSON.stringify(error).slice(0, 300)}`)
-      options.log?.warn("retry embedded error", { model: options.model, attempt, reason: error })
-    }
-    throw new Error("unreachable model attempt boundary")
+      throw new Error("unreachable model attempt boundary")
+    })
   }
 }

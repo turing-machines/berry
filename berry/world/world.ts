@@ -1,6 +1,7 @@
 import type { Address } from "../memory/address.ts"
 import type { Block } from "../memory/block.ts"
 import type { Bundle } from "../memory/bundle.ts"
+import { observeSafely } from "../memory/observation.ts"
 import type { Machine, RunResult } from "../machine.ts"
 import type { Context } from "../processor/model.ts"
 import type { ExecutionTrace, InputContent, ProcessorStatus } from "../processor/processor.ts"
@@ -34,8 +35,8 @@ export class World {
     if (!Number.isSafeInteger(options.maxSteps) || options.maxSteps <= 0) throw new Error("maxSteps must be a positive integer")
     this.#machine = machine
     this.#maxSteps = options.maxSteps
-    this.#observe = options.observe
-    this.#fault = options.fault ?? (() => undefined)
+    this.#observe = observeSafely(options.observe)
+    this.#fault = observeSafely(options.fault) ?? (() => undefined)
   }
 
   get head(): Address {

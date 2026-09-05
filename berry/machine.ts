@@ -1,5 +1,6 @@
 import { Address } from "./memory/address.ts"
 import type { Block } from "./memory/block.ts"
+import { observeSafely } from "./memory/observation.ts"
 import { exportBundle, importBundle, type Bundle } from "./memory/bundle.ts"
 import type { Memory } from "./memory/memory.ts"
 import type { Context, Model } from "./processor/model.ts"
@@ -19,9 +20,17 @@ export type ModelSelection = (target: Address, registers: Registers) => Model
 export type MachineTrace =
   | Readonly<{ kind: "machine.start"; head: string; restored: boolean }>
   | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "origin" | "input" | "step" | "selection" | "result" }>
-  | Readonly<{ kind: "machine.model"; head: string; target: string; tag: string; frame?: string }>
+  | Readonly<{ kind: "machine.model"; head: string; target: string; tag: string; frame?: string; request: string; turn: number; step: number }>
+  | Readonly<{ kind: "machine.model.end"; head: string; step: number; finishReason: string; items: number }>
+  | Readonly<{ kind: "machine.model.failed"; head: string; step: number; cancelled: boolean }>
+  | Readonly<{ kind: "machine.state.begin"; head: string }>
+  | Readonly<{ kind: "machine.state.end"; head: string; status: ProcessorStatus; history: number; children: number; tools: number }>
+  | Readonly<{ kind: "machine.tool.begin"; request: string; slot: number; tool: string; argument: string }>
+  | Readonly<{ kind: "machine.tool.end"; request: string; slot: number; outcome: "success" | "failure" | "cancelled" }>
+  | Readonly<{ kind: "machine.invocation.failure"; request: string; slot: number; reason: string }>
   | Readonly<{ kind: "machine.run.begin"; head: string; maxSteps: number }>
   | Readonly<{ kind: "machine.run.end"; head: string; steps: number }>
+  | Readonly<{ kind: "machine.run.cancelled"; head: string; steps: number }>
   | Readonly<{ kind: "machine.fault"; head?: string; reason: string }>
 
 export type MachineObserver = (event: MachineTrace | ProcessorTrace) => void
@@ -33,6 +42,8 @@ export type MachineOptions = Readonly<{
   resultBytes: number
   tools?: readonly Tool[]
   observe?: MachineObserver
+  yield?: (signal?: AbortSignal) => Promise<void>
+  frameSteps?: number
 }>
 
 export type RunResult = Readonly<{ head: Address; steps: number }>
@@ -59,16 +70,21 @@ export class Machine {
   readonly #heads: HeadStorage
   readonly #model: ModelSelection
   readonly #observe: MachineObserver | undefined
+  readonly #yield: MachineOptions["yield"]
+  readonly #frameSteps: number | undefined
   readonly #processor: Processor
   readonly #listeners = new Set<(head: Address) => void>()
   #head: Address | undefined
   #driving = false
 
   constructor(options: MachineOptions) {
+    if (options.frameSteps !== undefined && (!Number.isSafeInteger(options.frameSteps) || options.frameSteps < 1)) throw new Error("frameSteps must be a positive integer")
     this.#memory = options.memory
     this.#heads = options.heads
     this.#model = options.model
-    this.#observe = options.observe
+    this.#observe = observeSafely(options.observe)
+    this.#yield = options.yield
+    this.#frameSteps = options.frameSteps
     this.#processor = new Processor(options.memory, { resultBytes: options.resultBytes, ...(options.tools === undefined ? {} : { tools: options.tools }), ...(options.observe === undefined ? {} : { observe: options.observe }) })
   }
 
@@ -144,14 +160,16 @@ export class Machine {
     if (this.#driving) throw new Error("machine is already running")
     if (!Number.isSafeInteger(maxSteps) || maxSteps <= 0) throw new Error("maxSteps must be a positive integer")
     const budget = { steps: 0, maxSteps }
+    const initial = this.head
     this.#driving = true
     this.#observe?.({ kind: "machine.run.begin", head: this.head.toString(), maxSteps })
     try {
-      const head = await this.#drive(this.head, budget, (advanced, transition) => this.#commit(advanced, transition), signal)
+      const head = await this.#drive(initial, budget, (advanced, transition) => this.#commit(advanced, transition), signal)
       this.#observe?.({ kind: "machine.run.end", head: head.toString(), steps: budget.steps })
       return Object.freeze({ head, steps: budget.steps })
     } catch (error) {
-      this.#observe?.({ kind: "machine.fault", ...(this.#head === undefined ? {} : { head: this.#head.toString() }), reason: reason(error) })
+      if (signal?.aborted === true) this.#observe?.({ kind: "machine.run.cancelled", head: this.head.toString(), steps: budget.steps })
+      else this.#observe?.({ kind: "machine.fault", ...(this.#head === undefined ? {} : { head: this.#head.toString() }), reason: reason(error) })
       throw error
     } finally {
       this.#driving = false
@@ -160,24 +178,43 @@ export class Machine {
 
   async #drive(initial: Address, budget: { steps: number; maxSteps: number }, publish: Publish, signal?: AbortSignal): Promise<Address> {
     let head = initial
+    let frameSteps = 0
     const controller = new AbortController()
-    const abort = (): void => controller.abort(signal?.reason)
-    if (signal?.aborted === true) abort()
-    else signal?.addEventListener("abort", abort, { once: true })
+    const cancellation = signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal])
     const active = new Map<string, Promise<Settlement>>()
+    const completed: Settlement[] = []
+    let receive: ((settled: Settlement) => void) | undefined
+    const track = (key: string, running: Promise<Settlement>): void => {
+      active.set(key, running.then((settled) => {
+        const waiting = receive
+        receive = undefined
+        if (waiting === undefined) completed.push(settled)
+        else waiting(settled)
+        return settled
+      }))
+    }
     try {
       for (;;) {
-        signal?.throwIfAborted()
+        cancellation.throwIfAborted()
+        if (this.#yield !== undefined) await this.#yield(cancellation)
+        this.#observe?.({ kind: "machine.state.begin", head: head.toString() })
         const state = this.#processor.state(head)
+        this.#observe?.({ kind: "machine.state.end", head: head.toString(), status: state.status, history: state.historyLength, children: state.status === "waiting" ? state.children.length : 0, tools: state.status === "waiting" ? state.tools.length : 0 })
         if (state.status === "terminal") return head
         if (state.status === "ready") {
+          if (state.registers.frame !== undefined && this.#frameSteps !== undefined && frameSteps >= this.#frameSteps) throw new InvocationFailure(new Error(`frame exceeded ${this.#frameSteps} processor steps`))
           if (budget.steps >= budget.maxSteps) throw new Error(`machine exceeded ${budget.maxSteps} processor steps`)
           const { registers, compiled } = state
-          this.#observe?.({ kind: "machine.model", head: head.toString(), target: compiled.target.toString(), tag: registers.tag.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }) })
           budget.steps += 1
+          frameSteps += 1
+          const step = budget.steps
+          this.#observe?.({ kind: "machine.model", head: head.toString(), target: compiled.target.toString(), tag: registers.tag.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }), request: compiled.context.request, turn: compiled.context.messages.length, step })
           const generation = await Promise.resolve().then(() => this.#model(compiled.target, registers).generate(compiled.context, signal)).catch((error: unknown) => {
+            this.#observe?.({ kind: "machine.model.failed", head: head.toString(), step, cancelled: signal?.aborted === true })
             throw new InvocationFailure(error)
           })
+          this.#observe?.({ kind: "machine.model.end", head: head.toString(), step, finishReason: generation.finishReason, items: generation.items.length })
+          if (this.#yield !== undefined) await this.#yield(cancellation)
           head = this.#processor.step(state, generation)
           publish(head, "step")
           continue
@@ -190,31 +227,40 @@ export class Machine {
           const running = this.#drive(child.head, budget, (advanced) => {
             head = this.#processor.select(head, advanced)
             publish(head, "selection")
-          }, controller.signal).then(
+          }, cancellation).then(
             (completed): Settlement => ({ ok: true, key, kind: "child", head: completed }),
             (error: unknown): Settlement => ({ ok: false, key, request, slot, error }),
           )
-          active.set(key, running)
+          track(key, running)
         }
         for (const invocation of state.tools) {
           const key = requestId(invocation.request, invocation.slot)
           if (active.has(key)) continue
-          const running = Promise.resolve().then(() => invocation.execute(this.#memory, invocation, controller.signal)).then(
-            (value): Settlement => ({ ok: true, key, kind: "tool", request: invocation.request, slot: invocation.slot, value }),
-            (error: unknown): Settlement => ({ ok: false, key, request: invocation.request, slot: invocation.slot, error: new InvocationFailure(error) }),
+          this.#observe?.({ kind: "machine.tool.begin", request: invocation.request.toString(), slot: invocation.slot, tool: invocation.tool.toString(), argument: invocation.argument.toString() })
+          const running = Promise.resolve().then(() => invocation.execute(this.#memory, invocation, cancellation)).then(
+            (value): Settlement => {
+              this.#observe?.({ kind: "machine.tool.end", request: invocation.request.toString(), slot: invocation.slot, outcome: "success" })
+              return { ok: true, key, kind: "tool", request: invocation.request, slot: invocation.slot, value }
+            },
+            (error: unknown): Settlement => {
+              this.#observe?.({ kind: "machine.tool.end", request: invocation.request.toString(), slot: invocation.slot, outcome: cancellation.aborted ? "cancelled" : "failure" })
+              return { ok: false, key, request: invocation.request, slot: invocation.slot, error: new InvocationFailure(error) }
+            },
           )
-          active.set(key, running)
+          track(key, running)
         }
 
         if (active.size === 0) throw new Error("process is waiting without an open frame")
-        const settled = await Promise.race(active.values())
+        const settled = completed.shift() ?? await new Promise<Settlement>((resolve) => { receive = resolve })
+        if (this.#yield !== undefined) await this.#yield(cancellation)
         active.delete(settled.key)
         if (!settled.ok) {
-          if (controller.signal.aborted || !(settled.error instanceof InvocationFailure)) {
+          if (cancellation.aborted || !(settled.error instanceof InvocationFailure)) {
             controller.abort(settled.error)
             await Promise.all(active.values())
             throw settled.error
           }
+          this.#observe?.({ kind: "machine.invocation.failure", request: settled.request.toString(), slot: settled.slot, reason: reason(settled.error) })
           const value = this.#memory.append(encodeJson({ error: reason(settled.error) }), [])
           head = this.#processor.result(head, settled.request, settled.slot, value)
           publish(head, "result")
@@ -229,7 +275,6 @@ export class Machine {
         }
       }
     } finally {
-      signal?.removeEventListener("abort", abort)
       if (active.size > 0) {
         controller.abort(new DOMException("parent process ended", "AbortError"))
         await Promise.all(active.values())

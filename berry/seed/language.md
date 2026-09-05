@@ -78,6 +78,10 @@ Exactly one definition is named `main`; `build` always links it as the program
 root. Definition names are unique across all supplied source Blocks. Every
 definition must be reachable from `main` by following `tools`, and dependency
 cycles are rejected. The compiler removes source names after resolving them.
+This limits static dependencies, not runtime recursion: a definition may receive
+its own already-built Address in an argument and invoke it through raw `call`.
+Pass that reference onward in each recursive argument to preserve visibility
+in the child's clean frame, and provide a base case and a decreasing measure.
 File names, directories, source order, and whether definitions share a file have
 no program meaning. A single final line feed is source-container layout and is
 not included in the compiled body.

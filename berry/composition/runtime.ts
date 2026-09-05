@@ -2,6 +2,7 @@ import { join, resolve } from "node:path"
 import { FileHead, FileStorage } from "../adapters/file-storage.ts"
 import { FileSystem } from "../adapters/file-system.ts"
 import { HostComputer } from "../adapters/host-computer.ts"
+import { createHostYield } from "../adapters/host-yield.ts"
 import { ModelFactory } from "../adapters/model-factory.ts"
 import { WebFetch } from "../adapters/web-fetch.ts"
 import { WebSearch } from "../adapters/web-search.ts"
@@ -16,6 +17,7 @@ import { ComputerTools } from "../world/computer-tools.ts"
 import { FileTools } from "../world/files.ts"
 import { World } from "../world/world.ts"
 import { Build } from "./build.ts"
+import { Diagnostics } from "./diagnostics.ts"
 import { compileSeed } from "./seed.ts"
 import { readSource } from "./source.ts"
 
@@ -48,8 +50,8 @@ export class Composition {
 
     const directory = resolve(this.environment.get("BERRY_DIR") ?? join(ROOT, ".berry"))
     const workspace = resolve(this.environment.get("BERRY_WORKSPACE") ?? join(directory, "workspace"))
-    const memoryLog = this.logger.channel("memory")
-    const memory = new Memory(new FileStorage(join(directory, "blocks")), (event) => memoryLog.trace(event.kind, event))
+    const diagnostics = new Diagnostics(this.logger, () => performance.now())
+    const memory = new Memory(new FileStorage(join(directory, "blocks")), diagnostics.observe)
     const catalog = ModelCatalog.fromFile(join(ROOT, "catalog", "models.yaml"))
     this.modelNames = catalog.names()
     this.#factory = new ModelFactory({
@@ -57,6 +59,7 @@ export class Composition {
       environment: this.environment.snapshot(),
       maxAttempts: this.environment.integer("BERRY_MODEL_ATTEMPTS", 3),
       timeoutMs: this.environment.integer("BERRY_MODEL_TIMEOUT_MS", 600_000),
+      maxConcurrency: this.environment.integer("BERRY_MODEL_CONCURRENCY", 64),
       fetch: globalThis.fetch,
       log: this.logger.channel("model"),
     })
@@ -109,21 +112,21 @@ export class Composition {
       timeoutMs: this.environment.integer("BERRY_WEB_TIMEOUT_MS", 30_000),
       maxBytes: this.environment.integer("BERRY_WEB_BYTES", 16 * 1024 * 1024),
     }))
-    const machineLog = this.logger.channel("machine")
     const machine = new Machine({
       memory,
       heads,
       model: () => this.#model,
       resultBytes: this.environment.integer("BERRY_RESULT_BYTES", 16 * 1024),
       tools: connected,
-      observe: (event) => machineLog.trace(event.kind, event),
+      observe: diagnostics.observe,
+      yield: createHostYield(),
+      frameSteps: this.environment.integer("BERRY_FRAME_STEPS", 256),
     })
     if (bundle === undefined) machine.start()
     else machine.start(bundle, memory.append(encodeJson(argument ?? {}), []))
     this.world = new World(machine, {
       maxSteps: this.environment.integer("BERRY_STEPS", 256),
-      observe: (event) => this.logger.channel("world").trace(event.kind, event),
-      fault: (error) => this.logger.channel("world").fault("run", { reason: error instanceof Error ? error.message : String(error) }),
+      observe: diagnostics.observe,
     })
   }
 

@@ -3,12 +3,14 @@ import type { ModelCatalog } from "../model/catalog.ts"
 import type { Model } from "../processor/model.ts"
 import { OpenAIModel } from "./openai-model.ts"
 import { OpenRouterModel } from "./openrouter-model.ts"
+import { ModelScheduler } from "./model-scheduler.ts"
 
 export type ModelFactoryOptions = Readonly<{
   catalog: ModelCatalog
   environment: Readonly<Record<string, string | undefined>>
   maxAttempts: number
   timeoutMs: number
+  maxConcurrency?: number
   fetch: typeof globalThis.fetch
   log?: Logger
 }>
@@ -16,9 +18,11 @@ export type ModelFactoryOptions = Readonly<{
 /** Constructs a Model from one catalog row and explicit host configuration. */
 export class ModelFactory {
   readonly #options: ModelFactoryOptions
+  readonly #scheduler: ModelScheduler | undefined
 
   constructor(options: ModelFactoryOptions) {
     this.#options = options
+    this.#scheduler = options.maxConcurrency === undefined ? undefined : new ModelScheduler(options.maxConcurrency, options.log)
   }
 
   create(name: string, overrides?: Readonly<{ maxOutput?: number }>): Model {
@@ -37,6 +41,8 @@ export class ModelFactory {
       fetch: this.#options.fetch,
       ...(this.#options.log === undefined ? {} : { log: this.#options.log }),
     }
-    return entry.provider.protocol === "openrouter" ? new OpenRouterModel(options) : new OpenAIModel(options)
+    const model = entry.provider.protocol === "openrouter" ? new OpenRouterModel(options) : new OpenAIModel(options)
+    const scheduler = this.#scheduler
+    return scheduler === undefined ? model : { generate: (context, signal) => scheduler.generate(model, context, signal) }
   }
 }

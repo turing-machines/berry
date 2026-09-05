@@ -1,5 +1,6 @@
 import { Address } from "./address.ts"
 import { Block } from "./block.ts"
+import { observeSafely } from "./observation.ts"
 
 export interface ByteStorage {
   read(address: Address): Uint8Array | undefined
@@ -23,7 +24,7 @@ export class Memory {
 
   constructor(storage: ByteStorage, observe?: MemoryObserver) {
     this.#storage = storage
-    this.#observe = observe
+    this.#observe = observeSafely(observe)
   }
 
   append(data: Uint8Array, edges: Iterable<Address>): Address {

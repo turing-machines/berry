@@ -4,7 +4,15 @@ export const ADDRESS_BYTES = 32
 export const ADDRESS_PATTERN = `^[0-9a-f]{${ADDRESS_BYTES * 2}}$`
 const TEXT = new RegExp(ADDRESS_PATTERN)
 
-const hex = (bytes: Uint8Array): string => [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")
+const HEX = Object.freeze(Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, "0")))
+
+// Address spellings dominate large graph folds; avoid a temporary array and
+// repeated number formatting for every observed edge.
+const hex = (bytes: Uint8Array): string => {
+  let text = ""
+  for (const byte of bytes) text += HEX[byte]!
+  return text
+}
 
 const unhex = (text: string): Uint8Array => {
   if (!TEXT.test(text)) throw new Error(`invalid address: ${text}`)

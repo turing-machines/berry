@@ -1,7 +1,8 @@
 import { appendFileSync } from "node:fs"
 
-type Level = "trace" | "info" | "warn" | "fault"
-const RANK: Readonly<Record<string, number>> = { trace: 0, info: 1, warn: 2, fault: 3, off: 4 }
+export type LogLevel = "trace" | "debug" | "info" | "warn" | "fault"
+const RANK: Readonly<Record<string, number>> = { trace: 0, debug: 1, info: 2, warn: 3, fault: 4, off: 5 }
+type Fields = Readonly<Record<string, unknown>>
 
 export interface LogSink {
   write(line: string): void
@@ -38,7 +39,7 @@ export class StderrSink implements LogSink {
   }
 
   write(line: string): void {
-    process.stderr.write(`${line}\n`)
+    try { process.stderr.write(`${line}\n`) } catch { /* the file sink remains independent */ }
     if (this.#file !== undefined && this.#file !== "") {
       try {
         appendFileSync(this.#file, `${line}\n`, "utf8")
@@ -54,13 +55,17 @@ export class Logger {
   readonly #config: LogConfig
   readonly #floor: number
   readonly #sink: LogSink
+  readonly #fields: Fields
+  readonly #now: () => number
 
-  constructor(channel: string, config: LogConfig, sink: LogSink) {
+  constructor(channel: string, config: LogConfig, sink: LogSink, now: () => number = Date.now, fields: Fields = {}) {
     if (channel === "") throw new Error("log channel must not be empty")
     this.#channel = channel
     this.#config = config
-    this.#floor = RANK[config.channels[channel] ?? config.base] ?? 2
+    this.#floor = RANK[config.channels[channel] ?? config.base] ?? RANK["warn"]!
     this.#sink = sink
+    this.#now = now
+    this.#fields = Object.freeze({ ...fields })
   }
 
   static silent(channel = "silent"): Logger {
@@ -70,18 +75,26 @@ export class Logger {
   /** One sink and one threshold table, named at each architectural boundary.
    * A channel is a projection of the logger, never another diagnostics path. */
   channel(name: string): Logger {
-    return new Logger(name, this.#config, this.#sink)
+    return new Logger(name, this.#config, this.#sink, this.#now, this.#fields)
   }
 
+  with(fields: Fields): Logger {
+    return new Logger(this.#channel, this.#config, this.#sink, this.#now, { ...this.#fields, ...fields })
+  }
+
+  enabled(level: LogLevel): boolean { return RANK[level]! >= this.#floor }
+
   trace(message: string, data?: unknown): void { this.#write("trace", message, data) }
+  debug(message: string, data?: unknown): void { this.#write("debug", message, data) }
   info(message: string, data?: unknown): void { this.#write("info", message, data) }
   warn(message: string, data?: unknown): void { this.#write("warn", message, data) }
   fault(message: string, data?: unknown): void { this.#write("fault", message, data) }
 
-  #write(level: Level, message: string, data?: unknown): void {
-    if ((RANK[level] ?? 4) < this.#floor) return
+  #write(level: LogLevel, message: string, data?: unknown): void {
+    if (!this.enabled(level)) return
     try {
-      this.#sink.write(`${new Date().toISOString()} ${level} ${this.#channel} ${message}${data === undefined ? "" : ` ${JSON.stringify(data)}`}`)
+      const value = typeof data === "function" ? (data as () => unknown)() : data
+      this.#sink.write(JSON.stringify({ ...this.#fields, time: new Date(this.#now()).toISOString(), level, channel: this.#channel, event: message, ...(value === undefined ? {} : { data: value }) }))
     } catch {
       /* diagnostics never participate in the observed transition */
     }

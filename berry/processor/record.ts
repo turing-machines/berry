@@ -1,6 +1,7 @@
 import { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
+import type { Block } from "../memory/block.ts"
 import { decodeJson, encodeJson, jsonObject, type Json } from "./json.ts"
 import { mediaType } from "./media.ts"
 
@@ -145,9 +146,7 @@ export const appendEvent = (memory: Memory, event: Event): Address => {
   return memory.append(body, edges)
 }
 
-export const readEvent = (memory: Memory, address: Address): Event => {
-  const block = memory.get(address)
-  if (block === undefined) throw new Error(`event does not stand: ${address}`)
+const decodedEvent = (block: Block, address: Address): Event => {
   const body = block.data()
   const event = parseEvent(decodeJson(body), block.edges)
   const expected = eventEdges(event)
@@ -156,8 +155,43 @@ export const readEvent = (memory: Memory, address: Address): Event => {
   return event
 }
 
-export const invocationAt = (memory: Memory, request: Address, slot: number): Invocation => {
-  const event = readEvent(memory, request)
+export const readEvent = (memory: Memory, address: Address): Event => {
+  const block = memory.get(address)
+  if (block === undefined) throw new Error(`event does not stand: ${address}`)
+  return decodedEvent(block, address)
+}
+
+export type EventReader = ((address: Address) => Event) & Readonly<{ verify: (address: Address) => void }>
+
+/** One synchronous observation shares validated events, including wide requests.
+ * A new observation starts empty and revalidates storage through Memory.get. */
+export const eventReader = (memory: Memory): EventReader => {
+  const blocks = new Map<string, Block>()
+  const observed = new Map<string, Event>()
+  const get = (address: Address): Block => {
+    const key = address.toString()
+    let block = blocks.get(key)
+    if (block === undefined) {
+      block = memory.get(address)
+      if (block === undefined) throw new Error(`event does not stand: ${address}`)
+      blocks.set(key, block)
+    }
+    return block
+  }
+  const read = (address: Address): Event => {
+    const key = address.toString()
+    let event = observed.get(key)
+    if (event === undefined) {
+      event = decodedEvent(get(address), address)
+      observed.set(key, event)
+    }
+    return event
+  }
+  return Object.assign(read, { verify: (address: Address): void => { get(address) } })
+}
+
+export const invocationAt = (memory: Memory, request: Address, slot: number, read?: EventReader): Invocation => {
+  const event = read === undefined ? readEvent(memory, request) : read(request)
   if (event.kind !== "output") throw new Error("request is not an output")
   const invocation = event.items.filter(isInvocation)[slot]
   if (invocation === undefined) throw new Error("request slot is not an invocation")
