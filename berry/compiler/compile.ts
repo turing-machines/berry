@@ -18,7 +18,7 @@ const reachable = (source: SourceSet, root: string): ReadonlySet<string> => {
   const visit = (name: string): void => {
     if (found.has(name)) return
     const descriptor = source.get(name)
-    if (descriptor === undefined) throw new Error(`context descriptor does not stand in source: ${name}`)
+    if (descriptor === undefined) throw new Error(`source dependency is unresolved: ${name}`)
     found.add(name)
     for (const tool of descriptor.tools) visit(tool)
   }
@@ -29,6 +29,7 @@ const reachable = (source: SourceSet, root: string): ReadonlySet<string> => {
 /** Erase one closed source program into a relocatable graph. */
 export const compileSource = (source: SourceSet, root: string): RelocatableGraph => {
   for (const [symbol, descriptor] of source) if (symbol !== descriptor.name) throw new Error(`${symbol}: source key differs from context descriptor name ${descriptor.name}`)
+  if (!source.has(root)) throw new Error(`source root is missing: ${root}`)
   const live = reachable(source, root)
   if (live.size !== source.size) {
     const dead = [...source.keys()].filter((name) => !live.has(name)).sort()

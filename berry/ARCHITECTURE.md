@@ -243,7 +243,7 @@ execution target supplies the decoder. The indexed edge must stand as UTF-8
 text. Every other
 edge is a directly available ContextDescriptor. Their ToolDefinitions supply their names,
 descriptions, and JSON Schemas. Direct tool names are unique and cannot equal
-a connected tool name or the raw `call` projection. There is no separate Program, Scope,
+a connected tool name or the Processor's `call` or `return` projections. There is no separate Program, Scope,
 Environment, Namespace, Gate, function table, or named edge in Memory.
 
 The program denoted by a root ContextDescriptor is exactly its graph closure. Sharing is
@@ -269,7 +269,8 @@ frame(request, slot)
 selection(predecessor, head)
 input(predecessor, content)
 rejection(predecessor, reason)
-output(predecessor, items, finishReason)
+output(predecessor, items)
+return(predecessor, content, value)
 result(predecessor, request, slot, value)
 ```
 
@@ -289,16 +290,13 @@ has no calling Model whose visibility must be checked. There is no absent
 argument in Processor semantics. A source frontend that exposes a zero-argument
 entry supplies the Address of its ordinary unit value.
 
-Input content and non-invocation output items use this algebra:
+Input, output, and return content use this algebra:
 
 ```text
-text(value) | reference(address) | data(address, mediaType)
+text(value) | data(address, mediaType)
 ```
 
-`reference` records an edge and exposes its Address as text. A Model may output
-only a reference already visible in its compiled Context. A context result
-exposes its terminal head and returned content Addresses to its caller without
-exposing the other edges of its execution record. `data` projects the addressed Block's
+`data` projects the addressed Block's
 bytes as a native model content part under a canonical lowercase IANA media
 type. On outside input, and on binary Model output, Processor first appends the
 bytes as a leaf and records only `data(address, mediaType)` in the event. The
@@ -343,7 +341,7 @@ request  = origin Address, or the exact frame request:slot
 system   = rendered text at the current ContextDescriptor's system edge
 argument = Address
 messages = argument | input | rejection | output | result after base through head, compiled to model roles
-tools    = direct ContextDescriptors + connected tools + raw call
+tools    = direct ContextDescriptors + connected tools + raw call + return
 ```
 
 The execution line is an event stream; the Model boundary is a message stream.
@@ -361,25 +359,34 @@ Text and addressed data remain ordered content parts. Compilation reads the
 addressed Block into a transient `{address, data, mediaType}` part; clients omit
 the bytes and providers encode them in their native multimodal wire shape.
 Base64, data URLs, image/audio/video/file discriminators, and previews exist
-only in transports and adapters. A context result projects the terminal
-child output as the same ordered parts. A provider protocol that restricts tool
+only in transports and adapters. A context result projects the child's terminal
+return content while its independently selected `value` remains the result Address.
+When the child supplies no return content, its value is projected instead. A JSON
+string projects as text; every other Block uses the same bounded byte projection
+as a connected result. An empty presentation never hides a nonempty semantic result.
+A provider protocol that restricts tool
 results to text may render data parts as `data ADDRESS MEDIA-TYPE`, but that
 wire limitation does not erase them from Context or Memory.
 
-Every generation carries the normalized provider finish reason `stop`, `tool`,
-or `limit`, and the output event records it. `tool` requires at least one
-invocation. `limit` records an incomplete invocation-free generation. A computation
-is terminal exactly when its selected head is a `stop` output and its segment has
-neither an open frame nor an unresolved connected tool. Thus provider `stop`
-while either remains is a recorded wait state, not a return.
+Every generation carries the normalized model finish reason `stop`, `tool`, or
+`limit`. Processor lowers `tool` to a nonterminal output containing at least one
+invocation and lowers `limit` to a nonterminal invocation-free output. `stop`
+lowers to `return(content, value)`, where the default value is the canonical
+by-value Content Block. The Processor projection `return` instead selects either
+a visible Block Address or any JSON value lowered to a new Block, exactly as raw
+`call` selects an Address or lowers its JSON argument. Canonical 64-hex strings
+select Addresses; every other JSON value is data. A return cannot accompany
+an invocation. A computation is terminal exactly when its selected head is a
+return and its segment has no unresolved invocation.
 
 A Generation that cannot be lowered to the standing algebra appends
 `rejection(predecessor, reason)` instead of an output. This makes the proposal's
 failure and its correction durable and immediately schedules the same Model
-again under the ordinary step bound. It never fabricates an invocation. Once a
-connected handler has a recorded invocation, its ordinary domain failure is an
-ordinary JSON value `{error}` resolved through that invocation; cancellation
-and broken runtime invariants still abort the run.
+again under the ordinary step bound. It never fabricates an invocation. A
+failure returned by either invocation executor, Model or connected handler, is
+an ordinary JSON value `{error}` completed through that invocation. It never
+cancels sibling invocations. Cancellation and failures outside an executor
+boundary still abort the run.
 
 Context compilation is not Memory and creates no Blocks. Recompiling the same head
 yields the same context.
@@ -441,13 +448,12 @@ invoke(tool Address, argument Address)
 ```
 
 Both Addresses must stand. A Model may originate either Address only through a
-definition or value visible in its exact compiled Context; an object operand is
+definition or value visible in its exact compiled Context; a JSON operand is
 materialized by the Processor projection and therefore derives its Address.
 `call {tool, argument}` is the raw provider projection of the same pair, not a
-second recorded operation. `tool` must be an exact visible Address. An
-object-valued `argument` is canonical JSON materialized as a leaf; an
-Address-valued argument must be exact and visible and selects an existing
-Block. Neither form performs path, alias, relative lookup, or context
+second recorded operation. `tool` must be an exact visible Address. A canonical
+64-hex `argument` is an Address and must be visible; every other JSON value is
+materialized as a canonical leaf. Neither form performs path, alias, relative lookup, or context
 inheritance.
 
 A connected `Tool` is an explicitly composed vector entry:
@@ -523,10 +529,14 @@ mechanism:
    copies this path once per ancestor until the new child head is reachable from
    the selected root. Folding the caller segment retains only the latest selection
    for each request and slot.
-6. A terminal child head becomes the result value matching the original
-   request and slot, appended exactly once to the caller's current head as that
-   child arrives. Slots identify invocations but impose no join order. Context
-   compilation reads the child's terminal output; the result does not copy it.
+6. A terminal child return supplies the result value matching the original
+   request and slot; its head remains execution state and is never substituted
+   for that value. The result is appended exactly once to the caller's current
+   head as that child arrives. An executor failure instead becomes an ordinary `{error}`
+   value through the same result transition. Neither outcome cancels siblings.
+   Slots identify invocations but impose no join order. Context compilation
+   reads a successful child's terminal return content and renders an error as an
+   ordinary Block; the result copies neither.
 7. Every join advances the caller immediately even while sibling frames remain
    open. The next Model step waits until every invocation from that assistant
    output has a result, preserving the native assistant-tool message protocol.
@@ -536,9 +546,10 @@ Syntax alone cannot open a frame.
 
 An invocation whose tool Address is present in `ToolSet` opens no frame. Machine
 runs its handler, then appends the same `result(request, slot, value)` used by a
-joined child. A complete provider tool-call batch resumes its Model only after
-every invocation has one result. The output event and stable `request:slot`
-therefore determine scheduling and replay for both cases.
+joined child. `Processor.result` is the sole result transition for either
+executor. A complete provider tool-call batch resumes its Model only after every
+invocation has one result. The output event and stable `request:slot` therefore
+determine scheduling and replay for both cases.
 
 ## 13. Ownership
 
@@ -581,7 +592,8 @@ never a Model or ContextDescriptor; it is a connected Tool handler selected by
 its exact descriptor Address.
 
 Machine drives open frames and unresolved connected tools concurrently. Each
-result is recorded when it arrives and observers see every new head. The
+result, including an executor failure value, is recorded when it arrives and
+observers see every new head; no completion cancels a sibling. The
 caller's next Model step occurs after the complete assistant tool-call batch is
 resolved: provider chat protocols require one tool result for every tool call
 before another assistant message. A provider `stop` cannot terminate a caller

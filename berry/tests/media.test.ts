@@ -59,15 +59,15 @@ test("Processor stores binary model output in the same algebra", () => {
     finishReason: "stop",
   })
   const event = readEvent(memory, output)
-  assert.equal(event.kind, "output")
-  const data = event.kind === "output" ? event.items[0] : undefined
+  assert.equal(event.kind, "return")
+  const data = event.kind === "return" ? event.content[0] : undefined
   assert.ok(data?.kind === "data")
   assert.deepEqual(memory.get(data.address)?.data(), bytes(9, 8, 7))
   assert.equal(processor.status(output), "terminal")
   const restored = volatileMemory()
   const restoredHead = importBundle(restored, exportBundle(memory, output))
   const restoredEvent = readEvent(restored, restoredHead)
-  const restoredData = restoredEvent.kind === "output" ? restoredEvent.items[0] : undefined
+  const restoredData = restoredEvent.kind === "return" ? restoredEvent.content[0] : undefined
   assert.ok(restoredData?.kind === "data")
   assert.deepEqual(restored.get(restoredData.address)?.data(), bytes(9, 8, 7))
 })

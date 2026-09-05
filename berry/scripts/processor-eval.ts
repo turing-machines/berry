@@ -162,7 +162,7 @@ for (const modelName of models) {
       machine.start(bundle, memory.append(encodeJson({ scenario: scenario.name }), []))
       const execution = await machine.run(128, AbortSignal.timeout(900_000))
       const terminal = readEvent(memory, execution.head)
-      const final = terminal.kind === "output" ? terminal.items.flatMap((item) => item.kind === "text" ? [item.text] : []).join("\n") : ""
+      const final = terminal.kind === "return" ? terminal.content.flatMap((item) => item.kind === "text" ? [item.text] : []).join("\n") : ""
       const outputs = trace.filter((event): event is Extract<ProcessorTrace, { kind: "processor.output" }> => event.kind === "processor.output")
       const actualInvocations = count(outputs.flatMap((event) => event.invocations.map((invocation) => invocation.name)))
       const forks = trace.filter((event): event is Extract<ProcessorTrace, { kind: "processor.fork" }> => event.kind === "processor.fork")

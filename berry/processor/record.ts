@@ -1,7 +1,6 @@
 import { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
-import type { FinishReason } from "./model.ts"
 import { decodeJson, encodeJson, jsonObject, type Json } from "./json.ts"
 import { mediaType } from "./media.ts"
 
@@ -9,7 +8,7 @@ const same = (left: Uint8Array, right: Uint8Array): boolean => left.length === r
 
 type Text = Readonly<{ kind: "text"; text: string }>
 export type Data = Readonly<{ kind: "data"; address: Address; mediaType: string }>
-export type ContentItem = Text | Data | Readonly<{ kind: "reference"; address: Address }>
+export type ContentItem = Text | Data
 export type Content = readonly ContentItem[]
 
 export type Invocation = Readonly<{ kind: "invoke"; tool: Address; argument: Address }>
@@ -27,7 +26,8 @@ export type Event =
   | Readonly<{ kind: "selection"; predecessor: Address; head: Address }>
   | Readonly<{ kind: "input"; predecessor: Address; content: Content }>
   | Readonly<{ kind: "rejection"; predecessor: Address; reason: string }>
-  | Readonly<{ kind: "output"; predecessor: Address; items: readonly OutputItem[]; finishReason: FinishReason }>
+  | Readonly<{ kind: "output"; predecessor: Address; items: readonly OutputItem[] }>
+  | Readonly<{ kind: "return"; predecessor: Address; content: Content; value: Address }>
   | Readonly<{ kind: "result"; predecessor: Address; request: Address; slot: number; value: Address }>
 
 export const contentEdges = (content: Content): readonly Address[] => content.flatMap((part) => part.kind === "text" ? [] : [part.address])
@@ -41,6 +41,7 @@ const eventEdges = (event: Event): readonly Address[] => {
     case "input": values = [event.predecessor, ...contentEdges(event.content)]; break
     case "rejection": values = [event.predecessor]; break
     case "output": values = [event.predecessor, ...event.items.flatMap((item) => isInvocation(item) ? [item.tool, item.argument] : contentEdges([item]))]; break
+    case "return": values = [event.predecessor, event.value, ...contentEdges(event.content)]; break
     case "result": values = [event.predecessor, event.request, event.value]; break
   }
   return edgeSet(values)
@@ -59,14 +60,7 @@ const invocationJson = (invocation: Invocation, edge: (address: Address) => numb
 
 const contentJson = (part: ContentItem, edge: (address: Address) => number): Json => {
   if (part.kind === "text") return { text: part.text }
-  if (part.kind === "reference") return { reference: edge(part.address) }
   return { data: edge(part.address), mediaType: mediaType(part.mediaType) }
-}
-
-export const validateOutput = (finishReason: FinishReason, items: readonly OutputItem[]): void => {
-  const invocations = items.some(isInvocation)
-  if (finishReason === "tool" && !invocations) throw new Error("model finish reason tool has no invocation")
-  if (finishReason !== "tool" && invocations) throw new Error(`model finish reason ${finishReason} has an invocation`)
 }
 
 const eventJson = (event: Event, edges: readonly Address[]): Json => {
@@ -77,10 +71,8 @@ const eventJson = (event: Event, edges: readonly Address[]): Json => {
     case "selection": return { event: "selection", predecessor: edge(event.predecessor), head: edge(event.head) }
     case "input": return { event: "input", predecessor: edge(event.predecessor), content: event.content.map((part) => contentJson(part, edge)) }
     case "rejection": return { event: "rejection", predecessor: edge(event.predecessor), reason: event.reason }
-    case "output": {
-      validateOutput(event.finishReason, event.items)
-      return { event: "output", predecessor: edge(event.predecessor), items: event.items.map((item) => isInvocation(item) ? invocationJson(item, edge) : contentJson(item, edge)), finishReason: event.finishReason }
-    }
+    case "output": return { event: "output", predecessor: edge(event.predecessor), items: event.items.map((item) => isInvocation(item) ? invocationJson(item, edge) : contentJson(item, edge)) }
+    case "return": return { event: "return", predecessor: edge(event.predecessor), content: event.content.map((part) => contentJson(part, edge)), value: edge(event.value) }
     case "result": return { event: "result", predecessor: edge(event.predecessor), request: edge(event.request), slot: event.slot, value: edge(event.value) }
   }
 }
@@ -100,7 +92,6 @@ const parseContent = (value: Json | undefined, edges: readonly Address[]): Conte
   return value.map((held) => {
     const part = jsonObject(held, "content part")
     if (typeof part["text"] === "string" && Object.keys(part).length === 1) return { kind: "text" as const, text: part["text"] }
-    if (part["reference"] !== undefined && Object.keys(part).length === 1) return { kind: "reference" as const, address: edgeAt(edges, part["reference"], "content reference") }
     if (part["data"] !== undefined && typeof part["mediaType"] === "string" && Object.keys(part).length === 2) {
       return { kind: "data" as const, address: edgeAt(edges, part["data"], "content data"), mediaType: mediaType(part["mediaType"]) }
     }
@@ -123,8 +114,6 @@ const parseEvent = (value: Json, edges: readonly Address[]): Event => {
     return { kind, predecessor: edgeAt(edges, event["predecessor"], "rejection predecessor"), reason: event["reason"] }
   }
   if (kind === "output" && Array.isArray(event["items"])) {
-    const finishReason = event["finishReason"]
-    if (finishReason !== "stop" && finishReason !== "tool" && finishReason !== "limit") throw new Error("output finish reason is invalid")
     const items = event["items"].map((held): OutputItem => {
       const item = jsonObject(held, "output item")
       const invocation = parseInvocation(item, edges)
@@ -133,8 +122,16 @@ const parseEvent = (value: Json, edges: readonly Address[]): Event => {
       if (content !== undefined) return content
       throw new Error("output item is invalid")
     })
-    validateOutput(finishReason, items)
-    return { kind, predecessor: edgeAt(edges, event["predecessor"], "output predecessor"), items, finishReason }
+    if (Object.keys(event).length !== 3) throw new Error("output has unknown fields")
+    return { kind, predecessor: edgeAt(edges, event["predecessor"], "output predecessor"), items }
+  }
+  if (kind === "return" && Array.isArray(event["content"]) && Object.keys(event).length === 4) {
+    return {
+      kind,
+      predecessor: edgeAt(edges, event["predecessor"], "return predecessor"),
+      content: parseContent(event["content"], edges),
+      value: edgeAt(edges, event["value"], "return value"),
+    }
   }
   if (kind === "result") {
     return { kind, predecessor: edgeAt(edges, event["predecessor"], "result predecessor"), request: edgeAt(edges, event["request"], "result request"), slot: natural(event["slot"], "result slot"), value: edgeAt(edges, event["value"], "result value") }
@@ -165,4 +162,11 @@ export const invocationAt = (memory: Memory, request: Address, slot: number): In
   const invocation = event.items.filter(isInvocation)[slot]
   if (invocation === undefined) throw new Error("request slot is not an invocation")
   return invocation
+}
+
+/** Canonical by-value representation of one model Content value. */
+export const appendContent = (memory: Memory, content: Content): Address => {
+  const edges = edgeSet(contentEdges(content))
+  const edge = indexer(edges)
+  return memory.append(encodeJson(content.map((part) => contentJson(part, edge))), edges)
 }

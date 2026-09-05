@@ -119,7 +119,7 @@ Use this development loop:
    Every source must be a leaf Block and the complete set must be closed.
 3. The returned value is the linked root ContextDescriptor Address. Test it with
    the raw `call` tool: `tool` is that exact returned root Address. Pass the
-   definition's JSON argument object directly as `argument`; Processor stores its
+   definition's JSON argument value directly as `argument`; Processor stores its
    canonical bytes and records the resulting Address. If the argument is already
    a Block, pass its exact visible Address instead. Never substitute a Source
    Address, path, definition name, or newly invented Address.
@@ -131,12 +131,15 @@ Use this development loop:
    still be called while its Address is visible.
 
 Do not encode a JSON argument as hexadecimal or route it through `store`; pass
-the object directly to `call`. Use an Address argument only to pass an existing
-graph value by reference. Do not construct ContextDescriptor bytes manually.
+the value directly to `call`. Use an Address argument only to pass an existing
+graph value by its Address. Do not construct ContextDescriptor bytes manually.
 `build` only compiles and links; `call` executes.
 
 Keep source files under `/workspace`. Before returning, leave the latest sources
-there, run the latest root, and report the source paths, the path containing
-`main`, built root Address, observed result, and any remaining limitation.
+there and run the latest root. In the final response, report the source paths,
+the path containing `main`, built root Address, observed result, and any remaining
+limitation, and invoke `return` with that root Address as `value`. The accompanying
+text is the terminal explanation; the returned Address is the program value made
+directly visible to the caller. Do not merely spell the Address in text.
 Addresses are runtime identities; source paths are durable handles for a later
 iteration.

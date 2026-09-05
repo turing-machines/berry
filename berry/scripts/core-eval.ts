@@ -67,7 +67,7 @@ const cases: readonly Case[] = [
       assert.equal(readContextDescriptor(memory, root).name, "shell")
       assert.equal(closure(memory, root).length, 4)
       const processor = new Processor(memory, { resultBytes })
-      assert.deepEqual(processor.compile(processor.origin(root, unit(memory))).tools.map((tool) => tool.name), ["language", "load", "store", "call"])
+      assert.deepEqual(processor.compile(processor.origin(root, unit(memory))).tools.map((tool) => tool.name), ["language", "load", "store", "call", "return"])
     },
   },
   {
@@ -85,7 +85,7 @@ const cases: readonly Case[] = [
       assert.ok(pending !== undefined)
       const program = await pending.execute(memory, pending)
       assert.equal((await pending.execute(memory, pending)).toString(), program.toString())
-      head = processor.resolve(head, pending.request, pending.slot, program)
+      head = processor.result(head, pending.request, pending.slot, program)
       assert.ok(processor.compile(head).addresses.includes(program.toString()))
       head = processor.step(processor.state(head), ScriptedModel.call("call", { tool: program.toString(), argument: { job: "smoke" } }))
       const running = processor.state(head)
@@ -174,7 +174,7 @@ const cases: readonly Case[] = [
       machine.start(exportBundle(source, root), unit(memory))
       const result = await machine.run(5)
       await tools.shutdown()
-      assert.equal(readEvent(memory, result.head).kind, "output")
+      assert.equal(readEvent(memory, result.head).kind, "return")
       assert.equal(text(machine.compile()), "DONE")
     },
   },
@@ -203,7 +203,7 @@ const cases: readonly Case[] = [
     },
   },
   {
-    name: "reference-nested-fanout-builds-dag",
+    name: "returned-value-nested-fanout-builds-dag",
     run: async () => {
       const source = volatileMemory()
       const artifacts = Object.fromEntries(["left_a", "left_b", "right_a", "right_b"].map((name) => [name, source.append(encoder.encode(name), [])])) as Record<string, Address>
@@ -220,20 +220,21 @@ const cases: readonly Case[] = [
       const kinds: string[] = []
       const invocationNames: string[] = []
       const forks: string[] = []
+      const returns: string[] = []
       const model: Model = {
         generate: async (context) => {
           const results = context.messages.filter((message) => message.role === "tool").length
           const leaf = Object.values(artifacts).find((address) => context.system === `RETURN ${address}`)
-          if (leaf !== undefined) return { items: [{ kind: "reference", address: leaf.toString() }], finishReason: "stop" }
+          if (leaf !== undefined) return ScriptedModel.call("return", { value: leaf.toString() })
           if (context.system === "LEFT" && results === 0) return ScriptedModel.bundle({ tool: "left_a", args: {} }, { tool: "left_b", args: {} })
           if (context.system === "RIGHT" && results === 0) return ScriptedModel.bundle({ tool: "right_a", args: {} }, { tool: "right_b", args: {} })
           if (context.system === "LEFT" && results === 2) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("left")), edges: [artifacts["left_a"]!.toString(), artifacts["left_b"]!.toString()] })
           if (context.system === "RIGHT" && results === 2) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("right")), edges: [artifacts["right_a"]!.toString(), artifacts["right_b"]!.toString()] })
-          if (context.system === "LEFT") return { items: [{ kind: "reference", address: leftAggregate.toString() }], finishReason: "stop" }
-          if (context.system === "RIGHT") return { items: [{ kind: "reference", address: rightAggregate.toString() }], finishReason: "stop" }
+          if (context.system === "LEFT") return ScriptedModel.call("return", { value: leftAggregate.toString() })
+          if (context.system === "RIGHT") return ScriptedModel.call("return", { value: rightAggregate.toString() })
           if (results === 0) return ScriptedModel.bundle({ tool: "left", args: {} }, { tool: "right", args: {} })
           if (results === 2) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("root")), edges: [leftAggregate.toString(), rightAggregate.toString()] })
-          return { items: [{ kind: "reference", address: finalAggregate.toString() }], finishReason: "stop" }
+          return ScriptedModel.call("return", { value: finalAggregate.toString() })
         },
       }
       const memory = volatileMemory()
@@ -248,23 +249,24 @@ const cases: readonly Case[] = [
             invocationNames.push(...event.invocations.map((invocation) => invocation.name))
           }
           if (event.kind === "processor.fork") forks.push(event.request)
+          if (event.kind === "processor.return") returns.push(event.value)
         },
       })
       machine.start(exportBundle(source, root), unit(memory))
       const result = await machine.run(32)
       const terminal = readEvent(memory, result.head)
-      assert.equal(terminal.kind === "output" && terminal.items[0]?.kind === "reference" ? terminal.items[0].address.toString() : undefined, finalAggregate.toString())
+      assert.equal(terminal.kind === "return" ? terminal.value.toString() : undefined, finalAggregate.toString())
       assert.deepEqual(memory.get(finalAggregate)?.edges.map(String), [leftAggregate, rightAggregate].sort((a, b) => Address.compare(a, b)).map(String))
       assert.deepEqual(memory.get(leftAggregate)?.edges.map(String), [artifacts["left_a"]!, artifacts["left_b"]!].sort((a, b) => Address.compare(a, b)).map(String))
       assert.deepEqual(memory.get(rightAggregate)?.edges.map(String), [artifacts["right_a"]!, artifacts["right_b"]!].sort((a, b) => Address.compare(a, b)).map(String))
-      assert.equal(kinds.filter((kind) => kind === "reference").length, 7)
       assert.equal(invocationNames.filter((name) => name !== "store").length, 6)
       assert.equal(invocationNames.filter((name) => name === "store").length, 3)
+      assert.equal(returns.length, 7)
       assert.deepEqual(fanouts(forks), [2, 2, 2])
     },
   },
   {
-    name: "reference-factory-fanout-invokes-returned-programs",
+    name: "returned-program-fanout-invokes-results",
     run: async () => {
       const source = volatileMemory()
       const factoryA = descriptor(source, "factory_a", "FACTORY_A")
@@ -290,8 +292,8 @@ const cases: readonly Case[] = [
           if (context.system.startsWith("FACTORY_B") && results === 0) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("PROGRAM_B")), edges: [] })
           if (context.system.startsWith("FACTORY_A") && results === 1) return ScriptedModel.call("store", { data: encodeHex(programDataA), edges: programEdgesA.map(String) })
           if (context.system.startsWith("FACTORY_B") && results === 1) return ScriptedModel.call("store", { data: encodeHex(programDataB), edges: programEdgesB.map(String) })
-          if (context.system.startsWith("FACTORY_A")) return { items: [{ kind: "reference", address: programA.toString() }], finishReason: "stop" }
-          if (context.system.startsWith("FACTORY_B")) return { items: [{ kind: "reference", address: programB.toString() }], finishReason: "stop" }
+          if (context.system.startsWith("FACTORY_A")) return ScriptedModel.call("return", { value: programA.toString() })
+          if (context.system.startsWith("FACTORY_B")) return ScriptedModel.call("return", { value: programB.toString() })
           if (results === 0) return ScriptedModel.bundle({ tool: "factory_a", args: {} }, { tool: "factory_b", args: {} })
           if (results === 2) return ScriptedModel.bundle(
             { tool: "call", args: { tool: programA.toString(), argument: context.argument } },
@@ -320,7 +322,6 @@ const cases: readonly Case[] = [
       await machine.run(32)
       assert.equal(machine.status, "terminal")
       assert.equal(text(machine.compile()), "FACTORY_FANOUT_OK")
-      assert.equal(kinds.filter((kind) => kind === "reference").length, 2)
       assert.equal(invocationNames.filter((name) => name !== "store").length, 4)
       assert.equal(invocationNames.filter((name) => name === "store").length, 4)
       assert.deepEqual(fanouts(forks), [2, 2])

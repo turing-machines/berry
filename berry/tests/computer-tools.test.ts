@@ -178,8 +178,7 @@ test("one native batch waits for both a context frame and a world tool", async (
   assert.equal(run.steps, 3)
   assert.equal(rootContexts.length, 2)
   assert.equal(rootContexts[1]?.messages.filter((message) => message.role === "tool").length, 2)
-  assert.ok(transitions.includes("result"))
-  assert.ok(transitions.includes("join"))
+  assert.equal(transitions.filter((transition) => transition === "result").length, 2)
   await tools.shutdown()
 })
 

@@ -65,7 +65,8 @@ const traceEvent = (event: Event): WireTraceEvent => {
   if (event.kind === "selection") return { kind: event.kind, predecessor: event.predecessor.toString(), head: event.head.toString() }
   if (event.kind === "input") return { kind: event.kind, predecessor: event.predecessor.toString(), content: event.content.map(traceContentItem) }
   if (event.kind === "rejection") return { kind: event.kind, predecessor: event.predecessor.toString(), reason: event.reason }
-  if (event.kind === "output") return { kind: event.kind, predecessor: event.predecessor.toString(), items: event.items.map(traceItem), finishReason: event.finishReason }
+  if (event.kind === "output") return { kind: event.kind, predecessor: event.predecessor.toString(), items: event.items.map(traceItem) }
+  if (event.kind === "return") return { kind: event.kind, predecessor: event.predecessor.toString(), content: event.content.map(traceContentItem), value: event.value.toString() }
   return { kind: event.kind, predecessor: event.predecessor.toString(), request: event.request.toString(), slot: event.slot, value: event.value.toString() }
 }
 

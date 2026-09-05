@@ -152,7 +152,7 @@ test("a named file call projects its explicit argument edge as visible authority
     assert.equal(waiting.status, "waiting")
     const pending = waiting.status === "waiting" ? waiting.tools[0] : undefined
     assert.ok(pending !== undefined)
-    const result = processor.resolve(request, pending.request, pending.slot, await pending.execute(memory, pending))
+    const result = processor.result(request, pending.request, pending.slot, await pending.execute(memory, pending))
     const compiled = processor.compile(result)
     const call = compiled.messages.find((message) => message.role === "assistant")
     const args = call?.role === "assistant" ? call.calls?.[0]?.args : undefined

@@ -18,7 +18,7 @@ export type ModelSelection = (target: Address, registers: Registers) => Model
 
 export type MachineTrace =
   | Readonly<{ kind: "machine.start"; head: string; restored: boolean }>
-  | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "origin" | "input" | "step" | "selection" | "result" | "join" }>
+  | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "origin" | "input" | "step" | "selection" | "result" }>
   | Readonly<{ kind: "machine.model"; head: string; target: string; tag: string; frame?: string }>
   | Readonly<{ kind: "machine.run.begin"; head: string; maxSteps: number }>
   | Readonly<{ kind: "machine.run.end"; head: string; steps: number }>
@@ -40,10 +40,16 @@ export type RunResult = Readonly<{ head: Address; steps: number }>
 type Settlement =
   | Readonly<{ ok: true; key: string; kind: "child"; head: Address }>
   | Readonly<{ ok: true; key: string; kind: "tool"; request: Address; slot: number; value: Address }>
-  | Readonly<{ ok: false; key: string; kind: "child"; error: unknown }>
-  | Readonly<{ ok: false; key: string; kind: "tool"; request: Address; slot: number; error: unknown }>
+  | Readonly<{ ok: false; key: string; request: Address; slot: number; error: unknown }>
 
 const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
+
+class InvocationFailure extends Error {
+  constructor(error: unknown) {
+    super(reason(error), { cause: error })
+  }
+}
+
 type Transition = Extract<MachineTrace, { kind: "machine.head" }>["transition"]
 type Publish = (head: Address, transition: Transition) => void
 
@@ -169,14 +175,16 @@ export class Machine {
           const { registers, compiled } = state
           this.#observe?.({ kind: "machine.model", head: head.toString(), target: compiled.target.toString(), tag: registers.tag.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }) })
           budget.steps += 1
-          const generation = await this.#model(compiled.target, registers).generate(compiled.context, signal)
+          const generation = await Promise.resolve().then(() => this.#model(compiled.target, registers).generate(compiled.context, signal)).catch((error: unknown) => {
+            throw new InvocationFailure(error)
+          })
           head = this.#processor.step(state, generation)
           publish(head, "step")
           continue
         }
 
         for (const child of state.children) {
-          const { frame } = child
+          const { frame, request, slot } = child
           const key = frame.toString()
           if (active.has(key)) continue
           const running = this.#drive(child.head, budget, (advanced) => {
@@ -184,16 +192,16 @@ export class Machine {
             publish(head, "selection")
           }, controller.signal).then(
             (completed): Settlement => ({ ok: true, key, kind: "child", head: completed }),
-            (error: unknown): Settlement => ({ ok: false, key, kind: "child", error }),
+            (error: unknown): Settlement => ({ ok: false, key, request, slot, error }),
           )
           active.set(key, running)
         }
         for (const invocation of state.tools) {
           const key = requestId(invocation.request, invocation.slot)
           if (active.has(key)) continue
-          const running = invocation.execute(this.#memory, invocation, controller.signal).then(
+          const running = Promise.resolve().then(() => invocation.execute(this.#memory, invocation, controller.signal)).then(
             (value): Settlement => ({ ok: true, key, kind: "tool", request: invocation.request, slot: invocation.slot, value }),
-            (error: unknown): Settlement => ({ ok: false, key, kind: "tool", request: invocation.request, slot: invocation.slot, error }),
+            (error: unknown): Settlement => ({ ok: false, key, request: invocation.request, slot: invocation.slot, error: new InvocationFailure(error) }),
           )
           active.set(key, running)
         }
@@ -202,21 +210,21 @@ export class Machine {
         const settled = await Promise.race(active.values())
         active.delete(settled.key)
         if (!settled.ok) {
-          if (controller.signal.aborted || settled.kind === "child") {
+          if (controller.signal.aborted || !(settled.error instanceof InvocationFailure)) {
             controller.abort(settled.error)
             await Promise.all(active.values())
             throw settled.error
           }
           const value = this.#memory.append(encodeJson({ error: reason(settled.error) }), [])
-          head = this.#processor.resolve(head, settled.request, settled.slot, value)
+          head = this.#processor.result(head, settled.request, settled.slot, value)
           publish(head, "result")
           continue
         }
         if (settled.kind === "child") {
           head = this.#processor.join(head, settled.head)
-          publish(head, "join")
+          publish(head, "result")
         } else {
-          head = this.#processor.resolve(head, settled.request, settled.slot, settled.value)
+          head = this.#processor.result(head, settled.request, settled.slot, settled.value)
           publish(head, "result")
         }
       }

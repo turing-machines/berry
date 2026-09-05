@@ -74,7 +74,7 @@ test("build links visible source Blocks reproducibly and preserves prior version
 
   const noMain = memory.append(encoder.encode(source("worker", "WORKER")), [])
   const noMainArgument = build.encode(memory, context([noMain]), { sources: [noMain.toString()] })
-  await assert.rejects(build.execute(memory, { ...invocation, argument: noMainArgument }), /context descriptor does not stand in source: main/)
+  await assert.rejects(build.execute(memory, { ...invocation, argument: noMainArgument }), /source root is missing: main/)
 
   const rootV2 = memory.append(encoder.encode(`${source("main", "PROGRAM_V2", ["left", "right"])}\n${source("left", "LEFT")}`), [])
   const argumentV2 = build.encode(memory, context([rootV2, right]), {

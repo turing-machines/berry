@@ -12,10 +12,14 @@ Memory → Processor → Machine → World
 - `memory/` stores immutable `Block = bytes + set<Address>` values and
   exchanges rooted closures as canonical Bundles.
 - `processor/` compiles one selected execution line into an LLM Context and
-  records the single form `invoke(tool Address, argument Address)`.
+  records symmetric `invoke(tool Address, argument Address)` and
+  `result(request, value Address)` transitions. A context return selects a JSON
+  value or an existing visible Block by Address; its terminal head remains only
+  execution state.
 - `machine.ts` owns the selected head, asks the selected Model for each ready
-  frame's next generation, drives fanout concurrently, joins each result as it
-  arrives, and resumes a caller after its native tool-call batch is resolved.
+  frame's next generation, drives fanout concurrently, records each success or
+  executor failure through one result transition without cancelling siblings,
+  and resumes a caller after its native tool-call batch is resolved.
 - `world/` is the serialized outside door for operator input, cancellation,
   observation, selected-head Bundle export, and explicitly connected host tools.
 - `adapters/openai-compatible.ts` owns the shared Chat Completions codec;
@@ -40,7 +44,8 @@ machine:
 ```text
 write_file(source text) -> Source Address
 build(all Source Addresses) -> main ContextDescriptor Address
-call(root ContextDescriptor Address, JSON object | argument Address) -> frame
+call(root ContextDescriptor Address, JSON value | argument Address) -> frame
+return(JSON value | result Address) -> caller result
 ```
 
 `build` links directly into the standing append-only Memory. It creates no

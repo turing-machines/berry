@@ -1,13 +1,13 @@
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import type { Context, FinishReason, Generation, GenerationItem } from "./model.ts"
+import type { Context, Generation, GenerationItem } from "./model.ts"
 import { compile as compileContext, type Compiled } from "./compile.ts"
-import { appendEvent, isInvocation, readEvent, requestId, validateOutput, type Content, type Event, type Invocation, type OutputItem } from "./record.ts"
+import { appendContent, appendEvent, isInvocation, readEvent, requestId, type Content, type Event, type Invocation, type OutputItem } from "./record.ts"
 import { line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { encodeJson, jsonObject } from "./json.ts"
 import { mediaType } from "./media.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
-import { decodeInvocation, invocationDefinition, ToolSet, visibleAddress, type Tool, type ToolInvocation } from "./invocation.ts"
+import { decodeInvocation, decodeReturn, invocationDefinition, returnDefinition, ToolSet, type Tool, type ToolInvocation } from "./invocation.ts"
 import { processorTools } from "./tools.ts"
 
 export type ProcessorTrace =
@@ -15,14 +15,15 @@ export type ProcessorTrace =
   | Readonly<{ kind: "processor.input"; before: string; after: string }>
   | Readonly<{ kind: "processor.step.begin"; head: string; base: string; tag: string; frame?: string }>
   | Readonly<{ kind: "processor.context"; head: string; messages: number; visibleAddresses: number }>
-  | Readonly<{ kind: "processor.output"; address: string; kinds: readonly string[]; invocations: readonly Readonly<{ tool: string; argument: string; name: string }>[]; finishReason: FinishReason }>
+  | Readonly<{ kind: "processor.output"; address: string; kinds: readonly string[]; invocations: readonly Readonly<{ tool: string; argument: string; name: string }>[] }>
+  | Readonly<{ kind: "processor.return"; address: string; value: string; explicit: boolean }>
   | Readonly<{ kind: "processor.rejection"; before: string; after: string; reason: string }>
   | Readonly<{ kind: "processor.result"; request: string; slot: number; tool: string; name: string; value: string }>
   | Readonly<{ kind: "processor.fork"; request: string; slot: number; target: string; frame: string; selection: string }>
   | Readonly<{ kind: "processor.select"; caller: string; child: string; frame: string; selection: string }>
   | Readonly<{ kind: "processor.step.end"; before: string; after: string }>
   | Readonly<{ kind: "processor.join"; caller: string; child: string; frame: string; result: string }>
-  | Readonly<{ kind: "processor.fault"; transition: "step" | "select" | "resolve" | "join"; head: string; reason: string }>
+  | Readonly<{ kind: "processor.fault"; transition: "step" | "select" | "result" | "join"; head: string; reason: string }>
 
 export type ProcessorObserver = (event: ProcessorTrace) => void
 
@@ -49,7 +50,7 @@ export type ProcessorState = StandingState & (
 
 export type ExecutionTrace = Readonly<{ registers: Registers; events: Line }>
 
-export type Child = Readonly<{ frame: Address; head: Address }>
+export type Child = ToolInvocation & Readonly<{ frame: Address; head: Address }>
 export type PendingTool = ToolInvocation & Readonly<{ execute: Tool["execute"] }>
 
 const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
@@ -65,7 +66,7 @@ const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem
   throw new Error(`unknown tool: ${item.tool}`)
 }
 
-const stopped = (event: Event): boolean => event.kind === "output" && event.finishReason === "stop"
+const stopped = (event: Event): boolean => event.kind === "return"
 
 const segment = (history: Line, state: Registers) => {
   const anchor = state.frame ?? state.tag
@@ -108,7 +109,8 @@ const pending = (memory: Memory, history: Line, state: Registers, tools: ToolSet
       const frame = readEvent(memory, frameAddress)
       if (frame.kind !== "frame") throw new Error("selection frame is invalid")
       const id = requestId(frame.request, frame.slot)
-      if (!unresolved.has(id)) throw new Error("selection does not belong to an unresolved invocation on the caller segment")
+      const invocation = unresolved.get(id)
+      if (invocation === undefined) throw new Error("selection does not belong to an unresolved invocation on the caller segment")
       if (prior === undefined) {
         if (!event.head.equals(frameAddress)) throw new Error("first selection does not name its frame")
         if (open.has(id)) throw new Error("selection does not advance its child line")
@@ -116,7 +118,7 @@ const pending = (memory: Memory, history: Line, state: Registers, tools: ToolSet
         if (event.head.equals(prior.head)) throw new Error("selection does not advance its child line")
         selected.delete(prior.head.toString())
       }
-      open.set(id, Object.freeze({ frame: frameAddress, head: event.head }))
+      open.set(id, Object.freeze({ ...invocation, frame: frameAddress, head: event.head }))
       selected.set(event.head.toString(), id)
     }
     if (event.kind === "result") {
@@ -244,16 +246,29 @@ export class Processor {
     const { registers: before, compiled } = state
     this.#observe?.({ kind: "processor.step.begin", head: before.head.toString(), base: before.base.toString(), tag: before.tag.toString(), ...(before.frame === undefined ? {} : { frame: before.frame.toString() }) })
     let items: OutputItem[]
+    let returned: Address | undefined
     try {
-      items = generation.items.map((item) => {
-        if (item.kind === "text") return item
+      items = generation.items.flatMap((item): OutputItem[] => {
+        if (item.kind === "text") return [item]
         if (item.kind === "data") {
-          return { kind: "data", address: this.#memory.append(item.data, []), mediaType: mediaType(item.mediaType) }
+          return [{ kind: "data", address: this.#memory.append(item.data, []), mediaType: mediaType(item.mediaType) }]
         }
-        if (item.kind === "reference") return { kind: "reference", address: visibleAddress(compiled.context, item.address, "reference.address") }
-        return invocation(this.#memory, this.#tools, item, compiled)
+        if (item.tool === returnDefinition.name) {
+          if (returned !== undefined) throw new Error("generation has more than one return")
+          returned = decodeReturn(this.#memory, compiled.context, jsonObject(item.arguments, `${item.tool} arguments`))
+          return []
+        }
+        return [invocation(this.#memory, this.#tools, item, compiled)]
       })
-      validateOutput(generation.finishReason, items)
+      const invocations = items.filter(isInvocation)
+      if (returned !== undefined) {
+        if (generation.finishReason !== "tool") throw new Error(`return has model finish reason ${generation.finishReason}`)
+        if (invocations.length !== 0) throw new Error("return cannot accompany an invocation")
+      } else if (generation.finishReason === "tool" && invocations.length === 0) {
+        throw new Error("model finish reason tool has no invocation")
+      } else if (generation.finishReason !== "tool" && invocations.length !== 0) {
+        throw new Error(`model finish reason ${generation.finishReason} has an invocation`)
+      }
     } catch (error) {
       const why = reason(error)
       const rejected = appendEvent(this.#memory, { kind: "rejection", predecessor: before.head, reason: why })
@@ -261,13 +276,22 @@ export class Processor {
       this.#observe?.({ kind: "processor.step.end", before: before.head.toString(), after: rejected.toString() })
       return rejected
     }
-    const output = appendEvent(this.#memory, { kind: "output", predecessor: before.head, items, finishReason: generation.finishReason })
+
+    const content = items.filter((item) => !isInvocation(item))
+    if (returned !== undefined || generation.finishReason === "stop") {
+      const value = returned ?? appendContent(this.#memory, content)
+      const completed = appendEvent(this.#memory, { kind: "return", predecessor: before.head, content, value })
+      this.#observe?.({ kind: "processor.return", address: completed.toString(), value: value.toString(), explicit: returned !== undefined })
+      this.#observe?.({ kind: "processor.step.end", before: before.head.toString(), after: completed.toString() })
+      return completed
+    }
+
+    const output = appendEvent(this.#memory, { kind: "output", predecessor: before.head, items })
     this.#observe?.({
       kind: "processor.output",
       address: output.toString(),
       kinds: items.map((item) => item.kind),
       invocations: items.filter(isInvocation).map((held) => ({ tool: held.tool.toString(), argument: held.argument.toString(), name: invocationName(this.#memory, this.#tools, held) })),
-      finishReason: generation.finishReason,
     })
     let head = output
     items.filter(isInvocation).forEach((item, slot) => {
@@ -280,20 +304,25 @@ export class Processor {
     return head
   }
 
-  resolve(caller: Address, request: Address, slot: number, value: Address): Address {
+  result(caller: Address, request: Address, slot: number, value: Address): Address {
     try {
-      const history = line(this.#memory, caller)
-      const state = registers(this.#memory, history)
-      const invocation = pending(this.#memory, history, state, this.#tools).tools.find((held) => held.request.equals(request) && held.slot === slot)
-      if (invocation === undefined) throw new Error("tool invocation is not pending on the caller line")
-      if (this.#memory.get(value) === undefined) throw new Error(`tool result does not stand: ${value}`)
-      const result = appendEvent(this.#memory, { kind: "result", predecessor: caller, request, slot, value })
-      this.#observe?.({ kind: "processor.result", request: request.toString(), slot, tool: invocation.tool.toString(), name: invocationName(this.#memory, this.#tools, invocation), value: value.toString() })
-      return result
+      return this.#result(caller, request, slot, value)
     } catch (error) {
-      this.#observe?.({ kind: "processor.fault", transition: "resolve", head: caller.toString(), reason: reason(error) })
+      this.#observe?.({ kind: "processor.fault", transition: "result", head: caller.toString(), reason: reason(error) })
       throw error
     }
+  }
+
+  #result(caller: Address, request: Address, slot: number, value: Address): Address {
+    const history = line(this.#memory, caller)
+    const state = registers(this.#memory, history)
+    const waiting = pending(this.#memory, history, state, this.#tools)
+    const invocation = [...waiting.children, ...waiting.tools].find((held) => held.request.equals(request) && held.slot === slot)
+    if (invocation === undefined) throw new Error("invocation is not pending on the caller line")
+    if (this.#memory.get(value) === undefined) throw new Error(`result value does not stand: ${value}`)
+    const result = appendEvent(this.#memory, { kind: "result", predecessor: caller, request, slot, value })
+    this.#observe?.({ kind: "processor.result", request: request.toString(), slot, tool: invocation.tool.toString(), name: invocationName(this.#memory, this.#tools, invocation), value: value.toString() })
+    return result
   }
 
   select(caller: Address, child: Address): Address {
@@ -337,7 +366,9 @@ export class Processor {
     const selected = pending(this.#memory, callerLine, callerRegisters, this.#tools).children.find(({ frame: held }) => held.equals(state.frame as Address))
     if (selected === undefined) throw new Error("caller does not have the frame open")
     if (!selected.head.equals(child)) throw new Error("caller has not selected the returned head")
-    const result = appendEvent(this.#memory, { kind: "result", predecessor: caller, request: frame.request, slot: frame.slot, value: child })
+    const terminal = childExecution.history.at(-1)?.event
+    if (terminal?.kind !== "return") throw new Error("terminal child has no return")
+    const result = this.#result(caller, frame.request, frame.slot, terminal.value)
     this.#observe?.({ kind: "processor.join", caller: caller.toString(), child: child.toString(), frame: state.frame.toString(), result: result.toString() })
     return result
   }

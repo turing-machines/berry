@@ -50,7 +50,6 @@ export type StatePage = Readonly<{
 export type WireTraceContentItem =
   | Readonly<{ kind: "text"; text: string }>
   | Readonly<{ kind: "data"; address: string; mediaType: string }>
-  | Readonly<{ kind: "reference"; address: string }>
 
 export type WireTraceItem =
   | WireTraceContentItem
@@ -62,7 +61,8 @@ export type WireTraceEvent =
   | Readonly<{ kind: "selection"; predecessor: string; head: string }>
   | Readonly<{ kind: "input"; predecessor: string; content: readonly WireTraceContentItem[] }>
   | Readonly<{ kind: "rejection"; predecessor: string; reason: string }>
-  | Readonly<{ kind: "output"; predecessor: string; items: readonly WireTraceItem[]; finishReason: "stop" | "tool" | "limit" }>
+  | Readonly<{ kind: "output"; predecessor: string; items: readonly WireTraceItem[] }>
+  | Readonly<{ kind: "return"; predecessor: string; content: readonly WireTraceContentItem[]; value: string }>
   | Readonly<{ kind: "result"; predecessor: string; request: string; slot: number; value: string }>
 
 export type TracePage = Readonly<{

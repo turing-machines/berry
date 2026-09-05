@@ -176,7 +176,7 @@ test("completed tool history does not require its former handler", async () => {
   assert.equal(waiting.status, "waiting")
   const invocation = waiting.status === "waiting" ? waiting.tools[0] : undefined
   assert.ok(invocation !== undefined)
-  const result = connected.resolve(request, invocation.request, invocation.slot, await invocation.execute(memory, invocation))
+  const result = connected.result(request, invocation.request, invocation.slot, await invocation.execute(memory, invocation))
 
   const context = new Processor(memory, processorOptions).compile(result)
   const call = context.messages.find((message) => message.role === "assistant" && message.calls !== undefined)
