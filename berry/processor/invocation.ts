@@ -2,6 +2,7 @@ import { decodeJson, encodeJson, isJsonObject, jsonObject, type Json } from "../
 import { boundedEditDistance } from "../utils/text.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { Address } from "../memory/address.ts"
+import { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { readContextDescriptor, toolDefinition } from "./context-descriptor.ts"
 import type { Context, ToolDefinition } from "./model.ts"
@@ -69,11 +70,8 @@ export const argumentEdge = (memory: Memory, argument: Address, value: Json | un
 
 export const reference = (address: Address): string => `${REFERENCE_PREFIX}${address}`
 
-/** One value notation at host, invocation, store and return boundaries. */
-export const appendValue = (memory: Memory, value: Json, name = "value", check = (value: string, path: string): void => {
-  const address = parseReference(value, path)
-  if (memory.get(address) === undefined) throw new Error(`${path} does not stand: ${address}`)
-}): Address => {
+/** Encoding is pure so historical call projection can verify the same value law. */
+export const encodeValue = (value: Json, name = "value", check = (_value: string, _path: string): void => {}): Address | Block => {
   const data = encodeJson(value)
   const found: Address[] = []
   const visit = (held: Json, path: string): Address | undefined => {
@@ -88,7 +86,16 @@ export const appendValue = (memory: Memory, value: Json, name = "value", check =
     return undefined
   }
   const selected = visit(value, name)
-  return selected ?? memory.append(data, found)
+  return selected ?? new Block(data, found)
+}
+
+/** One value notation at host, invocation, store and return boundaries. */
+export const appendValue = (memory: Memory, value: Json, name = "value", check = (value: string, path: string): void => {
+  const address = parseReference(value, path)
+  if (memory.get(address) === undefined) throw new Error(`${path} does not stand: ${address}`)
+}): Address => {
+  const encoded = encodeValue(value, name, check)
+  return encoded instanceof Address ? encoded : memory.append(encoded.data(), encoded.edges)
 }
 
 export const materialize = (memory: Memory, context: Context, value: Json, name: string): Address =>

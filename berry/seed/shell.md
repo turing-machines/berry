@@ -26,6 +26,11 @@ Provider `stop` is terminal only when no invocation remains unresolved. Do not
 announce an action without issuing it in the same response.
 
 Operator input is an ordinary user message. Answer in the operator's language.
-After a callable context descriptor returns, use its `content` as the semantic result and
-return that content verbatim when the descriptor requires an exact answer. Never
-substitute or expose its returned `value` Address as the answer.
+Keep the current objective and unfinished work distinct from delegated subtasks.
+Give each child the information it needs and consume its result before deciding
+what remains. Tool-result `content` presents the returned value; `value` is its
+memory address. Use the presented value or load that address when more bytes are
+needed. Return the requested answer, preserving exact text when required.
+For extended work, store established results and remaining work with references
+to their evidence. Resume from those results after an interruption or failed
+attempt; a repeated invocation is a new attempt, not proof of progress.

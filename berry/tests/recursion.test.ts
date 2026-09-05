@@ -6,16 +6,15 @@ import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { compileSeed } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
 import { Machine } from "../machine.ts"
-import { Address } from "../memory/address.ts"
 import { importBundle } from "../memory/bundle.ts"
-import type { Memory } from "../memory/memory.ts"
+import { parseJson } from "../utils/parse-json.cjs"
 import { appendValue, reference } from "../processor/invocation.ts"
 import type { Model } from "../processor/model.ts"
 import { checkRecursion } from "../scripts/recursion-check.ts"
 
 const bundle = compileSeed(readSource(new URL("./fixtures/recursion", import.meta.url).pathname), "main")
 
-const recursiveModel = (memory: Memory, variant = "normal"): Model => ({ generate: async (context) => {
+const recursiveModel = (variant = "normal"): Model => ({ generate: async (context) => {
   const first = context.messages[0]?.content[0]
   assert.ok(first?.kind === "text")
   const argument = JSON.parse(first.text.slice("argument ".length).split("\n")[0]!) as { self: string; n: number }
@@ -32,9 +31,11 @@ const recursiveModel = (memory: Memory, variant = "normal"): Model => ({ generat
   } else if (call !== undefined) {
     const result = context.messages.find((message) => message.role === "tool" && message.call === call.id)
     assert.ok(result?.role === "tool")
-    const block = memory.get(Address.parse(result.value.slice("sha256:".length)))
-    assert.ok(block !== undefined)
-    value = argument.n * Number(JSON.parse(new TextDecoder().decode(block.data())))
+    assert.deepEqual(call.args, { tool: argument.self, argument: { self: argument.self, n: argument.n - 1 } })
+    const presented = result.content[0]
+    assert.ok(presented?.kind === "text")
+    assert.doesNotMatch(presented.text, /Computed factorial/)
+    value = argument.n * Number(parseJson(presented.text))
   }
   if (variant === "wrong" && argument.n === 4) value += 1
   return { finishReason: "tool", items: [{ kind: "text", text: `Computed factorial for ${argument.n}: ${value}.` }, { kind: "call", tool: "return", arguments: { value: variant === "numeric-string" ? String(value) : value } }] }
@@ -43,7 +44,7 @@ const recursiveModel = (memory: Memory, variant = "normal"): Model => ({ generat
 test("runtime self recursion preserves visibility, returns values and survives Bundle restoration", async () => {
   const memory = volatileMemory()
   const target = importBundle(memory, bundle)
-  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, model: () => recursiveModel(memory) })
+  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, model: () => recursiveModel() })
   const initial = machine.start(bundle, appendValue(memory, { self: reference(target), n: 8 }))
   await assert.rejects(machine.run(3), /exceeded 3 processor steps/)
   assert.equal(machine.status, "waiting")
@@ -52,7 +53,7 @@ test("runtime self recursion preserves visibility, returns values and survives B
   const head = importBundle(restoredMemory, machine.export())
   const heads = new VolatileHead()
   assert.ok(heads.compareExchange(undefined, head))
-  const restored = new Machine({ memory: restoredMemory, heads, resultBytes: 10_000, model: () => recursiveModel(restoredMemory) })
+  const restored = new Machine({ memory: restoredMemory, heads, resultBytes: 10_000, model: () => recursiveModel() })
   restored.start()
   await restored.run(32)
   const report = checkRecursion(restoredMemory, restored, initial.tag, [], 8)
@@ -67,7 +68,7 @@ test("recursion eval accepts extra reads and prose, rejects wrong arithmetic and
   for (const variant of ["normal", "read", "numeric-string", "wrong", "direct"]) {
     const memory = volatileMemory()
     const target = importBundle(memory, bundle)
-    const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, model: () => recursiveModel(memory, variant) })
+    const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, model: () => recursiveModel(variant) })
     const initial = machine.start(bundle, appendValue(memory, { self: reference(target), n: 4 }))
     await machine.run(32)
     const report = checkRecursion(memory, machine, initial.tag, [], 4)
@@ -81,7 +82,7 @@ test("recursion eval accepts extra reads and prose, rejects wrong arithmetic and
 test("the zero factorial terminates without opening a recursive frame", async () => {
   const memory = volatileMemory()
   const target = importBundle(memory, bundle)
-  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, model: () => recursiveModel(memory) })
+  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, model: () => recursiveModel() })
   const initial = machine.start(bundle, appendValue(memory, { self: reference(target), n: 0 }))
   await machine.run(2)
   const report = checkRecursion(memory, machine, initial.tag, [], 0)

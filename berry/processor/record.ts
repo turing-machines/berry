@@ -4,7 +4,7 @@ import { mediaType } from "../utils/media.ts"
 import { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
-import type { Block } from "../memory/block.ts"
+import { Block } from "../memory/block.ts"
 
 
 type Text = Readonly<{ kind: "text"; text: string }>
@@ -199,8 +199,13 @@ export const invocationAt = (memory: Memory, request: Address, slot: number, rea
 }
 
 /** Canonical by-value representation of one model Content value. */
-export const appendContent = (memory: Memory, content: Content): Address => {
+export const contentBlock = (content: Content): Block => {
   const edges = edgeSet(contentEdges(content))
   const edge = indexer(edges)
-  return memory.append(encodeJson(content.map((part) => contentJson(part, edge))), edges)
+  return new Block(encodeJson(content.map((part) => contentJson(part, edge))), edges)
+}
+
+export const appendContent = (memory: Memory, content: Content): Address => {
+  const block = contentBlock(content)
+  return memory.append(block.data(), block.edges)
 }

@@ -254,7 +254,7 @@ test("Processor lowers a ContextDescriptor tool to canonical invocation and pres
   assert.equal(request?.role === "assistant" ? request.calls?.[0]?.tool : undefined, "child")
 })
 
-test("raw call retains one visible Address argument", () => {
+test("raw call retains its argument identity and projects its exact JSON operands", () => {
   const memory = volatileMemory()
   const child = descriptor(memory, "child", "CHILD")
   const supplied = argument(memory, { query: "value" })
@@ -276,7 +276,28 @@ test("raw call retains one visible Address argument", () => {
   assert.ok(held?.kind === "invoke" && held.argument.equals(supplied))
   assert.match(messageText(processor.compile(frame).messages[0]), /^argument \{"query":"value"\}/)
   const replay = processor.compile(caller).messages.at(-1)
-  assert.deepEqual(replay?.role === "assistant" ? replay.calls?.[0]?.args : undefined, { tool: reference(child), argument: reference(supplied) })
+  assert.deepEqual(replay?.role === "assistant" ? replay.calls?.[0]?.args : undefined, { tool: reference(child), argument: { query: "value" } })
+})
+
+test("historical raw arguments retain references when JSON would change bytes or edges", () => {
+  const memory = volatileMemory()
+  const child = descriptor(memory, "child", "CHILD")
+  const edge = memory.append(bytes("carried evidence"), [])
+  const values = [
+    memory.append(encodeJson({ edge: 0 }), [edge]),
+    memory.append(encodeJson(reference(edge)), []),
+    memory.append(bytes('{ "value": 1 }'), []),
+    memory.append(bytes("raw text"), []),
+  ]
+  for (const supplied of values) {
+    const root = descriptor(memory, "root", `ROOT ${reference(child)} ${reference(supplied)}`, [], [child, supplied])
+    const processor = new Processor(memory, processorOptions)
+    const origin = processor.origin(root, argument(memory))
+    const caller = processor.step(processor.state(origin), ScriptedModel.call("call", { tool: reference(child), argument: reference(supplied) }))
+    const replay = processor.compile(caller).messages.at(-1)
+    assert.deepEqual(replay?.role === "assistant" ? replay.calls?.[0]?.args : undefined, { tool: reference(child), argument: reference(supplied) })
+    assert.equal(processor.compile(caller).addresses.includes(edge.toString()), false)
+  }
 })
 
 test("a noncallable target rejection hints only a unique already-visible callable", () => {
@@ -427,7 +448,10 @@ test("call and return symmetrically retain visible Addresses", async () => {
   const joined = processor.join(caller, child)
   const context = processor.compile(joined)
   const returnedProgram = context.messages.at(-1)
-  assert.equal(messageText(returnedProgram), "PROGRAM_BUILT")
+  assert.doesNotMatch(messageText(returnedProgram), /PROGRAM_BUILT/)
+  assert.match(messageText(returnedProgram), /edges/)
+  const terminal = readEvent(memory, child)
+  assert.deepEqual(terminal.kind === "return" ? terminal.content : undefined, [{ kind: "text", text: "PROGRAM_BUILT" }])
   assert.equal(returnedProgram?.role === "tool" ? returnedProgram.value : undefined, reference(program))
   assert.ok(context.addresses.includes(program.toString()))
 

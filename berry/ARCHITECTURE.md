@@ -413,11 +413,18 @@ only in transports and adapters. Provider adapters render addressed UTF-8
 text/plain and application/json data as native text content while preserving
 the addressed content part in Context and the graph. This permits structured
 outside evidence to retain graph edges without requiring a binary-file modality.
-A context result projects the child's terminal
-return content while its independently selected `value` remains the result Address.
-When the child supplies no return content, its value uses the same bounded Block
-projection as a connected result. An empty presentation never hides a nonempty
-semantic result.
+A context result projects its selected value through the same bounded Block
+projection as a connected result. A child's commentary cannot replace that value.
+When the selected value is exactly the canonical Content Block of the terminal
+return, compilation renders its native content parts, preserving text and media
+without duplicating their encoding. Other return commentary remains on the
+child's event line and is not substituted into the parent's tool result.
+Historical calls inline JSON arguments only when applying the standing value
+notation reconstructs the exact argument Block, including its edges. Named calls
+require such an object argument; raw calls can inline any such JSON value.
+Otherwise the raw call retains its exact argument reference. This preserves
+visible operands across resumption without copying a child's execution history
+or creating a second task-state channel.
 A provider protocol that restricts tool
 results to text may render data parts as `data ADDRESS MEDIA-TYPE`, but that
 wire limitation does not erase them from Context or Memory.
@@ -619,8 +626,8 @@ mechanism:
    head as that child arrives. An executor failure instead becomes an ordinary `{error}`
    value through the same result transition. Neither outcome cancels siblings.
    Slots identify invocations but impose no join order. Context compilation
-   reads a successful child's terminal return content and renders an error as an
-   ordinary Block; the result copies neither.
+   projects the returned value under section 10 and renders an error as an
+   ordinary Block; the result copies neither content nor value bytes.
 7. Every join advances the caller immediately even while sibling frames remain
    open. The next Model step waits until every invocation from that assistant
    output has a result, preserving the native assistant-tool message protocol.

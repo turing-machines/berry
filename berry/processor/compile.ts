@@ -7,9 +7,9 @@ import type { Memory } from "../memory/memory.ts"
 import { decodeText } from "./text.ts"
 import type { Context, ContextMessage, MessagePart, ToolDefinition } from "./model.ts"
 import { contextInvocation, line, type Line, type Registers } from "./registers.ts"
-import { contentEdges, eventReader, invocationAt, isInvocation, isOutputContent, requestId, type Content, type Event, type EventReader, type Invocation } from "./record.ts"
+import { contentBlock, contentEdges, eventReader, invocationAt, isInvocation, isOutputContent, requestId, type Content, type Event, type EventReader, type Invocation } from "./record.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
-import { encodeInvocation, invocationDefinition, reference, returnDefinition, type ToolSet } from "./invocation.ts"
+import { encodeInvocation, encodeValue, invocationDefinition, reference, returnDefinition, type ToolSet } from "./invocation.ts"
 
 const blockText = (block: Block, resultBytes: number): string => {
   const bytes = block.data()
@@ -37,6 +37,17 @@ const jsonValue = (block: Block): Json | undefined => {
   try { return decodeJson(block.data()) } catch { return undefined }
 }
 
+// Inline only notation that reconstructs the exact operand, including its edges.
+const argumentValue = (block: Block): Json | undefined => {
+  const value = jsonValue(block)
+  if (value === undefined) return undefined
+  try {
+    const encoded = encodeValue(value)
+    const address = encoded instanceof Address ? encoded : encoded.address
+    return address.equals(block.address) ? value : undefined
+  } catch { return undefined }
+}
+
 export type Compiled = Readonly<{
   target: Address
   context: Context
@@ -50,10 +61,12 @@ const toolCall = (memory: Memory, invocation: Invocation, contexts: Compiled["co
   const definition = connected?.definition ?? contexts.find((binding) => binding.address.equals(invocation.tool))?.definition
   const block = memory.get(invocation.argument)
   if (block === undefined) throw new Error(`argument does not stand: ${invocation.argument}`)
-  const argument = jsonValue(block)
+  const argument = argumentValue(block)
   if (definition !== undefined && isJsonObject(argument)) {
-    const rendered = jsonText(argument)
-    return { call: { tool: definition.name, args: argument }, addresses: block.edges.filter((edge) => rendered.includes(reference(edge))) }
+    return { call: { tool: definition.name, args: argument }, addresses: block.edges }
+  }
+  if (argument !== undefined) {
+    return { call: { tool: invocationDefinition.name, args: { tool: reference(invocation.tool), argument } }, addresses: [invocation.tool, ...block.edges] }
   }
   return { call: encodeInvocation(invocation), addresses: [invocation.tool, invocation.argument] }
 }
@@ -72,7 +85,7 @@ const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result
     const returned = read(terminal)
     const frame = contextFrame(memory, terminal, read)
     if (!frame.request.equals(result.request) || frame.slot !== result.slot) throw new Error("context result does not match its frame")
-    if (returned.kind === "return" && returned.value.equals(result.value) && returned.content.length > 0) {
+    if (returned.kind === "return" && returned.value.equals(result.value) && contentBlock(returned.content).address.equals(result.value)) {
       return { content: contentParts(memory, returned.content), addresses: contentEdges(returned.content) }
     }
   }
