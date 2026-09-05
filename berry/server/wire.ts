@@ -26,7 +26,7 @@ export type WireMessage =
   | Readonly<{ role: "tool"; call: string; value: string; content: readonly WirePart[] }>
 
 export type WireContext = Readonly<{
-  entry: string
+  system: string
   argument: string
   messages: readonly WireMessage[]
   tools: readonly WireTool[]
@@ -39,10 +39,42 @@ export type WireBlock = Readonly<{
   edges: readonly string[]
 }>
 
-export type TracePage = Readonly<{
+export type StatePage = Readonly<{
   head: string
   busy: boolean
-  terminal: boolean
+  status: "terminal" | "waiting" | "ready"
+  model: string | null
+  models: readonly string[]
+}>
+
+export type WireTraceContentItem =
+  | Readonly<{ kind: "text"; text: string }>
+  | Readonly<{ kind: "data"; address: string; mediaType: string }>
+  | Readonly<{ kind: "reference"; address: string }>
+
+export type WireTraceItem =
+  | WireTraceContentItem
+  | Readonly<{ kind: "invoke"; tool: string; argument: string }>
+
+export type WireTraceEvent =
+  | Readonly<{ kind: "origin"; target: string; argument: string }>
+  | Readonly<{ kind: "frame"; request: string; slot: number }>
+  | Readonly<{ kind: "selection"; predecessor: string; head: string }>
+  | Readonly<{ kind: "input"; predecessor: string; content: readonly WireTraceContentItem[] }>
+  | Readonly<{ kind: "rejection"; predecessor: string; reason: string }>
+  | Readonly<{ kind: "output"; predecessor: string; items: readonly WireTraceItem[]; finishReason: "stop" | "tool" | "limit" }>
+  | Readonly<{ kind: "result"; predecessor: string; request: string; slot: number; value: string }>
+
+export type TracePage = Readonly<{
+  head: string
+  base: string
+  tag: string
+  frame?: string
+  busy: boolean
+  status: "terminal" | "waiting" | "ready"
+  model: string | null
+  models: readonly string[]
+  events: readonly Readonly<{ address: string; event: WireTraceEvent }>[]
 }>
 
 export type Notification =

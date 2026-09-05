@@ -14,9 +14,10 @@ import { encodeJson } from "../processor/json.ts"
 import { inputContent } from "../server/input.ts"
 
 const bytes = (...values: number[]): Uint8Array => Uint8Array.from(values)
+const processorOptions = Object.freeze({ resultBytes: 1_000_000 })
 const argument = (memory: Memory) => memory.append(encodeJson({}), [])
-const descriptor = (memory: Memory, name: string, entry: string, tools: readonly ReturnType<Memory["append"]>[] = []) => {
-  const text = memory.append(new TextEncoder().encode(entry), [])
+const descriptor = (memory: Memory, name: string, system: string, tools: readonly ReturnType<Memory["append"]>[] = []) => {
+  const text = memory.append(new TextEncoder().encode(system), [])
   const edges = edgeSet([text, ...tools])
   return memory.append(contextDescriptorData(
     { name, description: name, parameters: { type: "object" } },
@@ -27,7 +28,7 @@ const descriptor = (memory: Memory, name: string, entry: string, tools: readonly
 test("Processor records binary data as a leaf and projects its use-site media type", () => {
   const memory = volatileMemory()
   const target = descriptor(memory, "root", "SYSTEM")
-  const processor = new Processor(memory)
+  const processor = new Processor(memory, processorOptions)
   const origin = processor.origin(target, argument(memory))
   const input = processor.input(origin, [
     { kind: "text", text: "inspect" },
@@ -51,7 +52,7 @@ test("Processor records binary data as a leaf and projects its use-site media ty
 test("Processor stores binary model output in the same algebra", () => {
   const memory = volatileMemory()
   const target = descriptor(memory, "root", "SYSTEM")
-  const processor = new Processor(memory)
+  const processor = new Processor(memory, processorOptions)
   const origin = processor.origin(target, argument(memory))
   const output = processor.step(processor.state(origin), {
     items: [{ kind: "data", data: bytes(9, 8, 7), mediaType: "audio/mpeg" }],
@@ -62,7 +63,7 @@ test("Processor stores binary model output in the same algebra", () => {
   const data = event.kind === "output" ? event.items[0] : undefined
   assert.ok(data?.kind === "data")
   assert.deepEqual(memory.get(data.address)?.data(), bytes(9, 8, 7))
-  assert.equal(processor.terminal(output), true)
+  assert.equal(processor.status(output), "terminal")
   const restored = volatileMemory()
   const restoredHead = importBundle(restored, exportBundle(memory, output))
   const restoredEvent = readEvent(restored, restoredHead)
@@ -75,7 +76,7 @@ test("context result preserves binary output as tool-result content", () => {
   const memory = volatileMemory()
   const childSystem = descriptor(memory, "child", "CHILD")
   const rootSystem = descriptor(memory, "root", "ROOT", [childSystem])
-  const processor = new Processor(memory)
+  const processor = new Processor(memory, processorOptions)
   const origin = processor.origin(rootSystem, argument(memory))
   const caller = processor.step(processor.state(origin), {
     items: [{ kind: "call", tool: "child", arguments: {} }],
@@ -97,7 +98,7 @@ test("context result preserves binary output as tool-result content", () => {
 test("OpenAI adapter materializes provider-native multimodal parts", () => {
   const context: Context = {
     request: "request",
-    entry: "SYSTEM",
+    system: "SYSTEM",
     argument: "0".repeat(64),
     messages: [
       { role: "user", content: [{ kind: "text", text: `argument {}\nargument address ${"0".repeat(64)}` }] },
@@ -130,7 +131,7 @@ test("OpenRouter adapter owns its video extension", async () => {
   const model = new OpenRouterModel({ key: "key", model: "fixture", maxOutput: 8, maxAttempts: 1, timeoutMs: 1000, fetch })
   const generation = await model.generate({
     request: "request",
-    entry: "SYSTEM",
+    system: "SYSTEM",
     argument: "0".repeat(64),
     messages: [
       { role: "user", content: [{ kind: "text", text: `argument {}\nargument address ${"0".repeat(64)}` }] },
@@ -148,6 +149,28 @@ test("OpenRouter adapter owns its video extension", async () => {
     items: [{ kind: "text", text: "done" }, { kind: "data", data: bytes(9, 8), mediaType: "image/webp" }],
     finishReason: "stop",
   })
+})
+
+test("OpenRouter retries its transient no-endpoints routing failure", async () => {
+  let requests = 0
+  const fetch = (async (): Promise<Response> => {
+    requests += 1
+    if (requests === 1) return new Response(JSON.stringify({ error: { message: "No endpoints found for fixture." } }), { status: 404, headers: { "content-type": "application/json" } })
+    return new Response(JSON.stringify({ choices: [{ message: { content: "recovered" }, finish_reason: "stop" }] }), { headers: { "content-type": "application/json" } })
+  }) as typeof globalThis.fetch
+  const model = new OpenRouterModel({ key: "key", model: "fixture", maxOutput: 8, maxAttempts: 2, timeoutMs: 1000, fetch })
+
+  const generation = await model.generate({
+    request: "request",
+    system: "SYSTEM",
+    argument: "0".repeat(64),
+    messages: [{ role: "user", content: [{ kind: "text", text: `argument {}\nargument address ${"0".repeat(64)}` }] }],
+    tools: [],
+    addresses: [],
+  })
+
+  assert.equal(requests, 2)
+  assert.deepEqual(generation, { items: [{ kind: "text", text: "recovered" }], finishReason: "stop" })
 })
 
 test("server boundary decodes attachment base64 only at ingress", () => {

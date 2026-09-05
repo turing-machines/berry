@@ -7,6 +7,8 @@ const server = new BerryServer({
   logger: composition.logger.channel("server"),
   origins: (composition.environment.get("BERRY_ORIGINS") ?? "").split(",").map((origin) => origin.trim()).filter((origin) => origin !== ""),
   models: {
+    current: () => composition.modelName,
+    names: () => composition.modelNames,
     select: (name) => composition.select(name),
   },
 })

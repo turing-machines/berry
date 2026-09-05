@@ -1,25 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import type { Notification, TracePage, WireContext, WireInputPart } from "../../../server/wire.ts"
+import type { Notification, StatePage, WireContext, WireInputPart } from "../../../server/wire.ts"
 import { Api } from "./api.ts"
 
 export type MachineHandle = Readonly<{
   live: boolean
   head: string
   busy: boolean
-  terminal: boolean
+  status: StatePage["status"]
+  currentModel: string | null
+  models: readonly string[]
   context: WireContext | undefined
   error: string | undefined
   data(address: string): string
-  send(content: readonly WireInputPart[]): Promise<void>
+  send(content: readonly WireInputPart[]): Promise<boolean>
   resume(): Promise<void>
   interrupt(): Promise<void>
+  selectModel(name: string): Promise<void>
 }>
 
-const empty: TracePage = { head: "", busy: false, terminal: false }
+const empty: StatePage = { head: "", busy: false, status: "ready", model: null, models: [] }
 
 export const useMachine = (url: string): MachineHandle => {
   const api = useMemo(() => new Api(url), [url])
-  const [trace, setTrace] = useState<TracePage>(empty)
+  const [state, setState] = useState<StatePage>(empty)
   const [context, setContext] = useState<WireContext>()
   const [live, setLive] = useState(false)
   const [error, setError] = useState<string>()
@@ -28,12 +31,12 @@ export const useMachine = (url: string): MachineHandle => {
   const refresh = useCallback(async (): Promise<void> => {
     const number = ++refreshNumber.current
     try {
-      const before = await api.trace()
+      const before = await api.state()
       const nextContext = await api.compile()
-      const nextTrace = await api.trace()
+      const nextState = await api.state()
       if (number !== refreshNumber.current) return
-      if (before.head !== nextTrace.head) return
-      setTrace(nextTrace)
+      if (before.head !== nextState.head) return
+      setState(nextState)
       setContext(nextContext)
       setError(undefined)
     } catch (fault) {
@@ -52,8 +55,8 @@ export const useMachine = (url: string): MachineHandle => {
     }
     socket.onmessage = (event) => {
       try {
-        const notification = JSON.parse(String(event.data)) as Notification | TracePage
-        if ("kind" in notification && notification.kind === "activity") setTrace((held) => ({ ...held, busy: notification.busy }))
+        const notification = JSON.parse(String(event.data)) as Notification | StatePage
+        if ("kind" in notification && notification.kind === "activity") setState((held) => ({ ...held, busy: notification.busy }))
         void refresh()
       } catch {
         void refresh()
@@ -64,12 +67,14 @@ export const useMachine = (url: string): MachineHandle => {
     return () => socket.close()
   }, [api, refresh])
 
-  const perform = useCallback(async (operation: () => Promise<void>): Promise<void> => {
+  const perform = useCallback(async (operation: () => Promise<void>): Promise<boolean> => {
     setError(undefined)
     try {
       await operation()
+      return true
     } catch (fault) {
       setError(fault instanceof Error ? fault.message : String(fault))
+      return false
     } finally {
       await refresh()
     }
@@ -77,14 +82,17 @@ export const useMachine = (url: string): MachineHandle => {
 
   return {
     live,
-    head: trace.head,
-    busy: trace.busy,
-    terminal: trace.terminal,
+    head: state.head,
+    busy: state.busy,
+    status: state.status,
+    currentModel: state.model,
+    models: state.models,
     context,
     error,
     data: (address) => api.data(address),
     send: (content) => perform(() => api.send(content)),
-    resume: () => perform(() => api.resume()),
-    interrupt: () => perform(() => api.interrupt()),
+    resume: async () => { await perform(() => api.resume()) },
+    interrupt: async () => { await perform(() => api.interrupt()) },
+    selectModel: async (name) => { await perform(() => api.selectModel(name)) },
   }
 }

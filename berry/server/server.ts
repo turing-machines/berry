@@ -6,13 +6,16 @@ import type { Logger } from "../infra/log.ts"
 import { Address } from "../memory/address.ts"
 import { encodeHex } from "../processor/hex.ts"
 import { isJsonObject, type Json } from "../processor/json.ts"
+import type { ContentItem, Event, OutputItem } from "../processor/record.ts"
 import type { InputContent } from "../processor/processor.ts"
 import type { World } from "../world/world.ts"
 import { answer, fault, headers } from "./answer.ts"
 import { inputContent } from "./input.ts"
-import { HEARTBEAT_MS, type Notification, type TracePage, type WireBlock, type WireContext } from "./wire.ts"
+import { HEARTBEAT_MS, type Notification, type StatePage, type TracePage, type WireBlock, type WireContext, type WireTraceContentItem, type WireTraceEvent, type WireTraceItem } from "./wire.ts"
 
 export type ModelSelectionPort = Readonly<{
+  current(): string
+  names(): readonly string[]
   select(name: string): void
 }>
 
@@ -27,7 +30,7 @@ export type ServerOptions = Readonly<{
 const contextPage = (world: World): WireContext => {
   const context = world.compile()
   return {
-    entry: context.entry,
+    system: context.system,
     argument: context.argument,
     messages: context.messages.map((message) => ({
       ...message,
@@ -45,6 +48,25 @@ const blockPage = (world: World, address: Address): WireBlock | undefined => {
     data: encodeHex(block.data()),
     edges: block.edges.map(String),
   }
+}
+
+const traceContentItem = (item: ContentItem): WireTraceContentItem => {
+  if (item.kind === "text") return item
+  return { ...item, address: item.address.toString() }
+}
+
+const traceItem = (item: OutputItem): WireTraceItem => item.kind === "invoke"
+  ? { kind: item.kind, tool: item.tool.toString(), argument: item.argument.toString() }
+  : traceContentItem(item)
+
+const traceEvent = (event: Event): WireTraceEvent => {
+  if (event.kind === "origin") return { kind: event.kind, target: event.target.toString(), argument: event.argument.toString() }
+  if (event.kind === "frame") return { kind: event.kind, request: event.request.toString(), slot: event.slot }
+  if (event.kind === "selection") return { kind: event.kind, predecessor: event.predecessor.toString(), head: event.head.toString() }
+  if (event.kind === "input") return { kind: event.kind, predecessor: event.predecessor.toString(), content: event.content.map(traceContentItem) }
+  if (event.kind === "rejection") return { kind: event.kind, predecessor: event.predecessor.toString(), reason: event.reason }
+  if (event.kind === "output") return { kind: event.kind, predecessor: event.predecessor.toString(), items: event.items.map(traceItem), finishReason: event.finishReason }
+  return { kind: event.kind, predecessor: event.predecessor.toString(), request: event.request.toString(), slot: event.slot, value: event.value.toString() }
 }
 
 /** HTTP and WebSocket transport over the public World door. */
@@ -129,8 +151,12 @@ export class BerryServer {
     }
     const route = `${request.method} ${url.pathname}`
     this.#logger?.trace("request", { route })
+    if (route === "GET /state") {
+      answer(response, 200, this.#state(), { "cache-control": "no-store" })
+      return
+    }
     if (route === "GET /trace") {
-      answer(response, 200, this.#page(), { "cache-control": "no-store" })
+      answer(response, 200, this.#trace(), { "cache-control": "no-store" })
       return
     }
     if (route === "GET /compile") {
@@ -205,14 +231,33 @@ export class BerryServer {
         return
       }
       models.select(body["name"])
-      answer(response, 200, this.#page())
+      answer(response, 200, this.#state())
       return
     }
     fault(response, 404, "route_absent")
   }
 
-  #page(): TracePage {
-    return { head: this.#world.head.toString(), busy: this.#world.busy, terminal: this.#world.terminal }
+  #state(): StatePage {
+    return {
+      head: this.#world.head.toString(),
+      busy: this.#world.busy,
+      status: this.#world.status,
+      model: this.#models?.current() ?? null,
+      models: this.#models?.names() ?? [],
+    }
+  }
+
+  #trace(): TracePage {
+    const trace = this.#world.trace()
+    const state = this.#state()
+    return {
+      ...state,
+      head: trace.registers.head.toString(),
+      base: trace.registers.base.toString(),
+      tag: trace.registers.tag.toString(),
+      ...(trace.registers.frame === undefined ? {} : { frame: trace.registers.frame.toString() }),
+      events: trace.events.map(({ address, event }) => ({ address: address.toString(), event: traceEvent(event) })),
+    }
   }
 
   async #body(request: IncomingMessage): Promise<Json> {
@@ -241,7 +286,7 @@ export class BerryServer {
   #connected(socket: WebSocket): void {
     this.#sockets.add(socket)
     socket.once("close", () => this.#sockets.delete(socket))
-    socket.send(JSON.stringify(this.#page()))
+    socket.send(JSON.stringify(this.#state()))
   }
 
   #broadcast(notification: Notification): void {

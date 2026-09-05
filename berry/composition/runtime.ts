@@ -32,6 +32,7 @@ export class Composition {
   readonly port: number
   readonly door: string
   readonly world: World
+  readonly modelNames: readonly string[]
   readonly #factory: ModelFactory
   readonly #computerTools: ComputerTools
   #model: Model
@@ -50,6 +51,7 @@ export class Composition {
     const memoryLog = this.logger.channel("memory")
     const memory = new Memory(new FileStorage(join(directory, "blocks")), (event) => memoryLog.trace(event.kind, event))
     const catalog = ModelCatalog.fromFile(join(ROOT, "catalog", "models.yaml"))
+    this.modelNames = catalog.names()
     this.#factory = new ModelFactory({
       catalog,
       environment: this.environment.snapshot(),
@@ -112,6 +114,7 @@ export class Composition {
       memory,
       heads,
       model: () => this.#model,
+      resultBytes: this.environment.integer("BERRY_RESULT_BYTES", 16 * 1024),
       tools: connected,
       observe: (event) => machineLog.trace(event.kind, event),
     })

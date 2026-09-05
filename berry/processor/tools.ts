@@ -3,27 +3,63 @@ import type { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { decodeHex, encodeHex, HEX_PATTERN } from "./hex.ts"
 import type { Context, ToolDefinition } from "./model.ts"
-import { exactArguments, visibleAddress, type Tool, type ToolInvocation } from "./invocation.ts"
+import { decodeArgument, encodeArgument, exactArguments, visibleAddress, type Tool, type ToolInvocation } from "./invocation.ts"
 import type { Json } from "./json.ts"
 
+type LoadArguments = Readonly<{ from: Address; offset: number; length: number }>
+
+const loadArguments = (args: Readonly<Record<string, Json>>, context: Context, maxBytes: number): LoadArguments => {
+  exactArguments(args, ["from"], ["offset", "length"])
+  const from = visibleAddress(context, args["from"], "load.from")
+  const offset = args["offset"] ?? 0
+  const length = args["length"] ?? maxBytes
+  if (!Number.isSafeInteger(offset) || (offset as number) < 0) throw new Error("load.offset must be a non-negative integer")
+  if (!Number.isSafeInteger(length) || (length as number) <= 0 || (length as number) > maxBytes) throw new Error(`load.length must be an integer from 1 through ${maxBytes}`)
+  return { from, offset: offset as number, length: length as number }
+}
+
 class Load implements Tool {
-  readonly definition: ToolDefinition = {
-    name: "load",
-    description: "Read one visible block by its exact 64-hex address.",
-    parameters: { type: "object", required: ["from"], additionalProperties: false, properties: { from: { type: "string", pattern: ADDRESS_PATTERN } } },
+  readonly definition: ToolDefinition
+  readonly #maxBytes: number
+
+  constructor(maxBytes: number) {
+    this.#maxBytes = maxBytes
+    this.definition = {
+      name: "load",
+      description: `Read at most ${maxBytes} bytes from one visible Block. offset defaults to 0 and length defaults to ${maxBytes}.`,
+      parameters: { type: "object", required: ["from"], additionalProperties: false, properties: { from: { type: "string", pattern: ADDRESS_PATTERN }, offset: { type: "integer", minimum: 0 }, length: { type: "integer", minimum: 1, maximum: maxBytes } } },
+    }
   }
 
-  encode(_memory: Memory, context: Context, args: Readonly<Record<string, Json>>): Address {
-    exactArguments(args, ["from"])
-    return visibleAddress(context, args["from"], "load.from")
+  encode(memory: Memory, context: Context, args: Readonly<Record<string, Json>>): Address {
+    const { from, offset, length } = loadArguments(args, context, this.#maxBytes)
+    return encodeArgument(memory, { offset, length }, [from])
   }
 
   project(argument: Block): Readonly<Record<string, Json>> {
-    return { from: argument.address.toString() }
+    if (argument.edges.length !== 1) throw new Error("load argument must have one source edge")
+    const args = decodeArgument(argument, "load")
+    exactArguments(args, ["offset", "length"])
+    const offset = args["offset"]
+    const length = args["length"]
+    if (!Number.isSafeInteger(offset) || (offset as number) < 0) throw new Error("load offset is invalid")
+    if (!Number.isSafeInteger(length) || (length as number) <= 0 || (length as number) > this.#maxBytes) throw new Error("load length is invalid")
+    return { from: argument.edges[0]!.toString(), offset: offset as number, length: length as number }
   }
 
-  execute(_memory: Memory, invocation: ToolInvocation): Promise<Address> {
-    return Promise.resolve(invocation.argument)
+  execute(memory: Memory, invocation: ToolInvocation): Promise<Address> {
+    const argument = memory.get(invocation.argument)
+    if (argument === undefined) throw new Error("load argument does not stand")
+    const args = this.project(argument)
+    const sourceAddress = argument.edges[0]!
+    const source = memory.get(sourceAddress)
+    if (source === undefined) throw new Error("load source does not stand")
+    const offset = args["offset"] as number
+    const length = args["length"] as number
+    const data = source.data()
+    if (offset > data.length) throw new Error("load.offset exceeds source size")
+    if (offset === 0 && length >= data.length) return Promise.resolve(sourceAddress)
+    return Promise.resolve(memory.append(data.slice(offset, offset + length), source.edges))
   }
 }
 
@@ -51,4 +87,4 @@ class Store implements Tool {
   }
 }
 
-export const processorTools = (): readonly Tool[] => Object.freeze([new Load(), new Store()])
+export const processorTools = (resultBytes: number): readonly Tool[] => Object.freeze([new Load(resultBytes), new Store()])

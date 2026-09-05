@@ -1,8 +1,8 @@
 import { Address, ADDRESS_PATTERN } from "../memory/address.ts"
 import type { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
-import { toolDefinition } from "./context-descriptor.ts"
-import { decodeJson, encodeJson, jsonObject, type Json } from "./json.ts"
+import { readContextDescriptor, toolDefinition } from "./context-descriptor.ts"
+import { decodeJson, encodeJson, isJsonObject, jsonObject, type Json } from "./json.ts"
 import type { Context, ToolDefinition } from "./model.ts"
 import type { Invocation } from "./record.ts"
 
@@ -10,12 +10,15 @@ const OPERANDS = ["tool", "argument"] as const
 
 export const invocationDefinition: ToolDefinition = toolDefinition({
   name: "call",
-  description: "Invoke one visible tool Address with one visible argument Block.",
+  description: "Invoke one visible tool Address with a JSON object by value or a visible argument Block by Address.",
   parameters: {
     type: "object",
     required: OPERANDS,
     additionalProperties: false,
-    properties: Object.fromEntries(OPERANDS.map((name) => [name, { type: "string", pattern: ADDRESS_PATTERN }])),
+    properties: {
+      tool: { type: "string", pattern: ADDRESS_PATTERN },
+      argument: { anyOf: [{ type: "object" }, { type: "string", pattern: ADDRESS_PATTERN }] },
+    },
   },
 }, "call definition")
 
@@ -26,19 +29,35 @@ export const visibleAddress = (context: Context, value: Json | undefined, name: 
   return address
 }
 
-export const decodeInvocation = (context: Context, args: Readonly<Record<string, Json>>): Invocation => {
+export const decodeInvocation = (memory: Memory, context: Context, tools: ToolSet, args: Readonly<Record<string, Json>>): Invocation => {
   exactArguments(args, OPERANDS)
+  const tool = visibleAddress(context, args.tool, `${invocationDefinition.name}.tool`)
+  const binding = tools.addressed(tool)
+  if (binding === undefined) readContextDescriptor(memory, tool)
+  const supplied = args.argument
+  let argument: Address
+  if (typeof supplied === "string") argument = visibleAddress(context, supplied, `${invocationDefinition.name}.argument`)
+  else {
+    const object = jsonObject(supplied, `${invocationDefinition.name}.argument`)
+    argument = binding?.encode(memory, context, object) ?? memory.append(encodeJson(object), [])
+  }
   return {
     kind: "invoke",
-    tool: visibleAddress(context, args.tool, `${invocationDefinition.name}.tool`),
-    argument: visibleAddress(context, args.argument, `${invocationDefinition.name}.argument`),
+    tool,
+    argument,
   }
 }
 
-export const encodeInvocation = (invocation: Invocation): Readonly<{ tool: string; args: Json }> => ({
-  tool: invocationDefinition.name,
-  args: { tool: invocation.tool.toString(), argument: invocation.argument.toString() },
-})
+export const encodeInvocation = (memory: Memory, invocation: Invocation): Readonly<{ tool: string; args: Json }> => {
+  const block = memory.get(invocation.argument)
+  if (block === undefined) throw new Error(`argument does not stand: ${invocation.argument}`)
+  let argument: Json = invocation.argument.toString()
+  try {
+    const value = decodeJson(block.data())
+    if (isJsonObject(value) && block.edges.length === 0) argument = value
+  } catch {}
+  return { tool: invocationDefinition.name, args: { tool: invocation.tool.toString(), argument } }
+}
 
 export type ToolInvocation = Pick<Invocation, "tool" | "argument"> & Readonly<{ request: Address; slot: number }>
 

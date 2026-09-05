@@ -1,3 +1,4 @@
+import { convert } from "html-to-text"
 import { Address } from "../memory/address.ts"
 import type { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
@@ -42,10 +43,27 @@ const cause = (error: unknown): string => {
   return text.length <= 512 ? text : `${text.slice(0, 512)}…`
 }
 
+const htmlText = (bytes: Uint8Array): Uint8Array => new TextEncoder().encode(convert(new TextDecoder("utf-8").decode(bytes), {
+  wordwrap: false,
+  selectors: [
+    { selector: "script", format: "skip" },
+    { selector: "style", format: "skip" },
+    { selector: "noscript", format: "skip" },
+    { selector: "svg", format: "skip" },
+    { selector: "nav", format: "skip" },
+  ],
+}))
+
+const textual = (mediaType: string): boolean => mediaType.startsWith("text/")
+  || mediaType === "application/json"
+  || mediaType.endsWith("+json")
+  || mediaType === "application/xml"
+  || mediaType.endsWith("+xml")
+
 export class WebFetch implements Tool {
   readonly definition: ToolDefinition = {
     name: "web_fetch",
-    description: "Fetch one HTTP(S) resource. GET returns the exact response bytes as one immutable Block; to additionally writes those same bytes to the workspace. HEAD and non-success responses return an immutable JSON observation.",
+    description: "Fetch one HTTP(S) resource. HTML returns readable text with one edge to its exact bytes; other text returns exact bytes; binary returns metadata with one edge to exact bytes. to writes exact bytes and returns a compact receipt. HEAD and non-success responses return JSON observations.",
     parameters: { type: "object", required: ["url"], additionalProperties: false, properties: { url: { type: "string" }, method: { enum: ["GET", "HEAD"] }, to: { type: "string" } } },
   }
   readonly #files: Files
@@ -99,8 +117,16 @@ export class WebFetch implements Tool {
       if (!timeout.aborted) throw error
       return memory.append(encodeJson({ outcome: "timeout" }), [])
     }
-    const value = memory.append(bytes, [])
-    if (args.to !== undefined) this.#files.write(args.to, Object.freeze({ kind: "file", size: bytes.length, read: () => bytes.slice() }))
-    return value
+    if (args.to !== undefined) {
+      this.#files.write(args.to, Object.freeze({ kind: "file", size: bytes.length, read: () => bytes.slice() }))
+      return memory.append(encodeJson({ status: response.status, mediaType, size: bytes.length, path: args.to, ...(responseUrl === args.url.href ? {} : { url: responseUrl }) }), [])
+    }
+    if (mediaType === "text/html" || mediaType === "application/xhtml+xml") {
+      const source = memory.append(bytes, [])
+      return memory.append(htmlText(bytes), [source])
+    }
+    if (textual(mediaType)) return memory.append(bytes, [])
+    const source = memory.append(bytes, [])
+    return memory.append(encodeJson({ status: response.status, mediaType, size: bytes.length, ...(responseUrl === args.url.href ? {} : { url: responseUrl }) }), [source])
   }
 }

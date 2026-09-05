@@ -28,6 +28,7 @@ if (scenarioAt >= 0 && argv[scenarioAt + 1] === undefined) throw new Error("--sc
 const selectedScenario = scenarioAt < 0 ? undefined : argv[scenarioAt + 1]
 const selectedModels = scenarioAt < 0 ? argv : argv.filter((_, at) => at !== scenarioAt && at !== scenarioAt + 1)
 const models = selectedModels.length === 0 ? [process.env["BERRY_MODEL"] ?? "minimax-m3"] : selectedModels
+const resultBytes = 1_000_000
 
 const parameters = Object.freeze({ type: "object" as const, additionalProperties: true })
 const descriptor = (name: string, body: string, tools: readonly string[] = []): ContextDescriptorSource => Object.freeze({
@@ -154,6 +155,7 @@ for (const modelName of models) {
       const machine = new Machine({
         memory,
         heads: new VolatileHead(),
+        resultBytes,
         model: () => model as CountedModel,
         observe: (event) => trace.push(event),
       })

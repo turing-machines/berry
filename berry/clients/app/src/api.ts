@@ -1,4 +1,4 @@
-import type { TracePage, WireContext, WireFault, WireInputPart } from "../../../server/wire.ts"
+import type { StatePage, WireContext, WireFault, WireInputPart } from "../../../server/wire.ts"
 
 export class Api {
   readonly #base: string
@@ -28,8 +28,8 @@ export class Api {
     return value
   }
 
-  trace(): Promise<TracePage> {
-    return this.#request("/trace") as Promise<TracePage>
+  state(): Promise<StatePage> {
+    return this.#request("/state") as Promise<StatePage>
   }
 
   compile(): Promise<WireContext> {
@@ -46,5 +46,9 @@ export class Api {
 
   async interrupt(): Promise<void> {
     await this.#request("/interrupt", {})
+  }
+
+  async selectModel(name: string): Promise<void> {
+    await this.#request("/model", { name })
   }
 }

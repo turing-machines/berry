@@ -12,7 +12,7 @@ import type { Files, FileValue } from "../world/files.ts"
 
 const bytes = (value: string): Uint8Array => new TextEncoder().encode(value)
 const text = (value: Uint8Array): string => new TextDecoder().decode(value)
-const context: Context = Object.freeze({ request: "request", entry: "", argument: "", messages: [], tools: [], addresses: [] })
+const context: Context = Object.freeze({ request: "request", system: "", argument: "", messages: [], tools: [], addresses: [] })
 const invocation = (memory: Memory, tool: Tool, argument: Address): ToolInvocation => Object.freeze({
   request: memory.append(bytes("request"), []),
   slot: 0,
@@ -49,7 +49,7 @@ test("web_search lowers arguments and returns one normalized immutable value", a
   })
 })
 
-test("web_fetch returns exact bytes or writes those same bytes through Files", async () => {
+test("web_fetch projects readable and binary responses without losing exact bytes", async () => {
   const fetcher: typeof globalThis.fetch = async () => new Response(bytes("body\0bytes"), { status: 200, headers: { "content-type": "application/octet-stream" } })
   const files = new MemoryFiles()
   const memory = volatileMemory()
@@ -57,13 +57,25 @@ test("web_fetch returns exact bytes or writes those same bytes through Files", a
 
   const argument = tool.encode(memory, context, { url: "https://example.test/value" })
   const result = await tool.execute(memory, invocation(memory, tool, argument))
-  assert.equal(text(memory.get(result)!.data()), "body\0bytes")
+  const binary = memory.get(result)!
+  assert.deepEqual(decodeJson(binary.data()), { mediaType: "application/octet-stream", size: 10, status: 200 })
+  assert.equal(binary.edges.length, 1)
+  assert.equal(text(memory.get(binary.edges[0]!)!.data()), "body\0bytes")
 
   const downloadArgument = tool.encode(memory, context, { url: "https://example.test/value", to: "download.bin" })
   const downloadedResult = await tool.execute(memory, invocation(memory, tool, downloadArgument))
   const downloaded = files.read("download.bin")
   assert.equal(downloaded?.kind === "file" ? text(downloaded.read()) : undefined, "body\0bytes")
-  assert.equal(text(memory.get(downloadedResult)!.data()), "body\0bytes")
+  assert.deepEqual(decodeJson(memory.get(downloadedResult)!.data()), { mediaType: "application/octet-stream", path: "download.bin", size: 10, status: 200 })
+
+  const html = new WebFetch({ files, fetch: async () => new Response(bytes("<html><nav>menu</nav><main><h1>Title</h1><p>Body</p></main><script>noise()</script></html>"), { status: 200, headers: { "content-type": "text/html" } }), timeoutMs: 1_000, maxBytes: 1_000 })
+  const htmlArgument = html.encode(memory, context, { url: "https://example.test/page" })
+  const htmlResult = await html.execute(memory, invocation(memory, html, htmlArgument))
+  const representation = memory.get(htmlResult)!
+  assert.match(text(representation.data()), /Title[\s\S]*Body/i)
+  assert.doesNotMatch(text(representation.data()), /menu|noise/)
+  assert.equal(representation.edges.length, 1)
+  assert.match(text(memory.get(representation.edges[0]!)!.data()), /<html>/)
 })
 
 test("web_fetch bounds bodies and records unreachable doors as data", async () => {

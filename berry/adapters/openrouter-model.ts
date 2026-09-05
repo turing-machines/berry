@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises"
 import OpenAI from "openai"
 import type { ChatCompletion, ChatCompletionContentPart, ChatCompletionCreateParamsNonStreaming } from "openai/resources/chat/completions"
 import type { Logger } from "../infra/log.ts"
@@ -80,6 +81,11 @@ const openRouterGeneration = (model: string, completion: ChatCompletion): Genera
   return images.length === 0 ? generation : Object.freeze({ ...generation, items: Object.freeze([...generation.items, ...images]) })
 }
 
+const unavailableUpstream = (error: unknown): boolean => error instanceof Error
+  && "status" in error
+  && error.status === 404
+  && /no endpoints found/i.test(error.message)
+
 export class OpenRouterModel implements Model {
   readonly #options: OpenRouterModelOptions
   readonly #client: OpenAI
@@ -111,7 +117,15 @@ export class OpenRouterModel implements Model {
     }
     for (let attempt = 1; attempt <= options.maxAttempts; attempt += 1) {
       const started = Date.now()
-      const completion = await this.#client.chat.completions.create(request, signal === undefined ? undefined : { signal })
+      let completion: ChatCompletion
+      try {
+        completion = await this.#client.chat.completions.create(request, signal === undefined ? undefined : { signal })
+      } catch (error) {
+        if (signal?.aborted === true || !unavailableUpstream(error) || attempt === options.maxAttempts) throw error
+        options.log?.warn("retry unavailable upstream", { model: options.model, attempt, reason: error instanceof Error ? error.message : String(error) })
+        await delay(500 * 2 ** (attempt - 1), undefined, signal === undefined ? undefined : { signal })
+        continue
+      }
       const error = (completion as ChatCompletion & Readonly<{ error?: unknown }>).error
       if (error === undefined) {
         const generation = openRouterGeneration(options.model, completion)

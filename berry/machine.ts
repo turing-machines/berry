@@ -3,9 +3,10 @@ import type { Block } from "./memory/block.ts"
 import { exportBundle, importBundle, type Bundle } from "./memory/bundle.ts"
 import type { Memory } from "./memory/memory.ts"
 import type { Context, Model } from "./processor/model.ts"
-import { Processor, type InputContent, type ProcessorTrace } from "./processor/processor.ts"
+import { Processor, type ExecutionTrace, type InputContent, type ProcessorStatus, type ProcessorTrace } from "./processor/processor.ts"
 import type { Registers } from "./processor/registers.ts"
 import type { Tool } from "./processor/invocation.ts"
+import { encodeJson } from "./processor/json.ts"
 import { requestId } from "./processor/record.ts"
 
 export interface HeadStorage {
@@ -29,6 +30,7 @@ export type MachineOptions = Readonly<{
   memory: Memory
   heads: HeadStorage
   model: ModelSelection
+  resultBytes: number
   tools?: readonly Tool[]
   observe?: MachineObserver
 }>
@@ -38,7 +40,8 @@ export type RunResult = Readonly<{ head: Address; steps: number }>
 type Settlement =
   | Readonly<{ ok: true; key: string; kind: "child"; head: Address }>
   | Readonly<{ ok: true; key: string; kind: "tool"; request: Address; slot: number; value: Address }>
-  | Readonly<{ ok: false; key: string; error: unknown }>
+  | Readonly<{ ok: false; key: string; kind: "child"; error: unknown }>
+  | Readonly<{ ok: false; key: string; kind: "tool"; request: Address; slot: number; error: unknown }>
 
 const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
 type Transition = Extract<MachineTrace, { kind: "machine.head" }>["transition"]
@@ -60,7 +63,7 @@ export class Machine {
     this.#heads = options.heads
     this.#model = options.model
     this.#observe = options.observe
-    this.#processor = new Processor(options.memory, options.tools, options.observe)
+    this.#processor = new Processor(options.memory, { resultBytes: options.resultBytes, ...(options.tools === undefined ? {} : { tools: options.tools }), ...(options.observe === undefined ? {} : { observe: options.observe }) })
   }
 
   start(): Registers
@@ -99,8 +102,12 @@ export class Machine {
     return this.#processor.registers(this.head)
   }
 
-  get terminal(): boolean {
-    return this.#processor.terminal(this.head)
+  get status(): ProcessorStatus {
+    return this.#processor.status(this.head)
+  }
+
+  trace(): ExecutionTrace {
+    return this.#processor.trace(this.head)
   }
 
   compile(): Context {
@@ -177,7 +184,7 @@ export class Machine {
             publish(head, "selection")
           }, controller.signal).then(
             (completed): Settlement => ({ ok: true, key, kind: "child", head: completed }),
-            (error: unknown): Settlement => ({ ok: false, key, error }),
+            (error: unknown): Settlement => ({ ok: false, key, kind: "child", error }),
           )
           active.set(key, running)
         }
@@ -186,7 +193,7 @@ export class Machine {
           if (active.has(key)) continue
           const running = invocation.execute(this.#memory, invocation, controller.signal).then(
             (value): Settlement => ({ ok: true, key, kind: "tool", request: invocation.request, slot: invocation.slot, value }),
-            (error: unknown): Settlement => ({ ok: false, key, error }),
+            (error: unknown): Settlement => ({ ok: false, key, kind: "tool", request: invocation.request, slot: invocation.slot, error }),
           )
           active.set(key, running)
         }
@@ -195,9 +202,15 @@ export class Machine {
         const settled = await Promise.race(active.values())
         active.delete(settled.key)
         if (!settled.ok) {
-          controller.abort(settled.error)
-          await Promise.all(active.values())
-          throw settled.error
+          if (controller.signal.aborted || settled.kind === "child") {
+            controller.abort(settled.error)
+            await Promise.all(active.values())
+            throw settled.error
+          }
+          const value = this.#memory.append(encodeJson({ error: reason(settled.error) }), [])
+          head = this.#processor.resolve(head, settled.request, settled.slot, value)
+          publish(head, "result")
+          continue
         }
         if (settled.kind === "child") {
           head = this.#processor.join(head, settled.head)

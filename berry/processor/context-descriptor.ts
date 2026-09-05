@@ -9,7 +9,7 @@ const TOOL_NAME = new RegExp(TOOL_NAME_PATTERN)
 const INDEX_BYTES = 4
 
 export type ContextDescriptor = ToolDefinition & Readonly<{
-  entry: Address
+  system: Address
   tools: readonly Address[]
 }>
 
@@ -33,12 +33,12 @@ export const toolDefinitionData = (definition: ToolDefinition): Uint8Array => {
   return encodeJson(value)
 }
 
-export const contextDescriptorData = (definition: ToolDefinition, entry: number): Uint8Array => {
-  if (!Number.isSafeInteger(entry) || entry < 0 || entry > 0xffffffff) throw new Error(`${definition.name}: context descriptor entry is not a u32`)
+export const contextDescriptorData = (definition: ToolDefinition, system: number): Uint8Array => {
+  if (!Number.isSafeInteger(system) || system < 0 || system > 0xffffffff) throw new Error(`${definition.name}: context descriptor system is not a u32`)
   const encoded = toolDefinitionData(definition)
   const data = new Uint8Array(INDEX_BYTES + encoded.length)
   const view = new DataView(data.buffer)
-  view.setUint32(0, entry)
+  view.setUint32(0, system)
   data.set(encoded, INDEX_BYTES)
   return data
 }
@@ -50,16 +50,16 @@ export const readContextDescriptor = (memory: Memory, address: Address): Context
   const data = block.data()
   if (data.length < INDEX_BYTES) throw new Error(`context descriptor data is truncated: ${address}`)
   const view = new DataView(data.buffer, data.byteOffset, INDEX_BYTES)
-  const entryIndex = view.getUint32(0)
+  const systemIndex = view.getUint32(0)
   const definition = toolDefinition(decodeJson(data.slice(INDEX_BYTES)), `context descriptor ${address}`)
-  const entry = block.edges[entryIndex]
-  if (entry === undefined) throw new Error(`context descriptor entry names no edge: ${address}`)
-  const text = memory.get(entry)
-  if (text === undefined) throw new Error(`context descriptor entry does not stand: ${entry}`)
+  const system = block.edges[systemIndex]
+  if (system === undefined) throw new Error(`context descriptor system names no edge: ${address}`)
+  const text = memory.get(system)
+  if (text === undefined) throw new Error(`context descriptor system does not stand: ${system}`)
   decodeText(text)
   return Object.freeze({
     ...definition,
-    entry,
-    tools: Object.freeze(block.edges.filter((_, index) => index !== entryIndex)),
+    system,
+    tools: Object.freeze(block.edges.filter((_, index) => index !== systemIndex)),
   })
 }

@@ -30,7 +30,7 @@ Memory → Processor → Machine → World
 - `compiler/source-format.ts` is one source frontend; `composition/source.ts`
   only reads its boot containers. Every
   Markdown source Block contains one or more definitions with `name`,
-  `description`, `parameters`, and `tools`; its body compiles to the model entry Block. File names and
+  `description`, `parameters`, and `tools`; its body compiles to the model system Block. File names and
   directories are only source containers. The root ContextDescriptor is supplied
   explicitly to the compiler.
 
@@ -40,13 +40,13 @@ machine:
 ```text
 write_file(source text) -> Source Address
 build(all Source Addresses) -> main ContextDescriptor Address
-call(root ContextDescriptor Address, argument Address) -> frame
+call(root ContextDescriptor Address, JSON object | argument Address) -> frame
 ```
 
 `build` links directly into the standing append-only Memory. It creates no
 runtime Bundle or program registry. Equal sources derive the same root Address;
 an edit derives a new closure, and both versions remain callable while reachable.
-The seed exposes an ordinary `language` ContextDescriptor whose entry is the
+The seed exposes an ordinary `language` ContextDescriptor whose system is the
 on-demand guide for this cycle; its source name is resolved and erased by the
 same linker as every other direct tool.
 
@@ -83,6 +83,9 @@ by `BERRY_FILE_BYTES` (default 16777216), `BERRY_FILE_ENTRIES` (10000), and
 `BERRY_WEB_TIMEOUT_MS` (30000) and GET
 bodies use `BERRY_WEB_BYTES` (16777216). `web_fetch` is always connected;
 `web_search` is connected only when `SERPER_API_KEY` stands.
+Connected-tool result projection and each `load` span are bounded by
+`BERRY_RESULT_BYTES` (16384); larger immutable Blocks remain addressable and
+are read through successive offsets.
 
 ## Verification
 

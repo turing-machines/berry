@@ -21,6 +21,7 @@ import type { Computer, ComputerEvent } from "../world/computer.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
+const processorOptions = Object.freeze({ resultBytes: 1_000_000 })
 const schema = Object.freeze({ type: "object" as const, additionalProperties: true })
 
 const descriptor = (memory: Memory, name: string, tools: readonly ReturnType<Memory["append"]>[] = []) => {
@@ -46,29 +47,29 @@ test("every selected child head survives restart through the root head", async (
     const requests = new Map<string, Set<string>>()
     const model: Model = {
       generate: async (context) => {
-        const seen = requests.get(context.entry) ?? new Set<string>()
+        const seen = requests.get(context.system) ?? new Set<string>()
         seen.add(context.request)
-        requests.set(context.entry, seen)
+        requests.set(context.system, seen)
         const results = context.messages.filter((message) => message.role === "tool").length
-        if (context.entry === "root" && results === 0) return ScriptedModel.call("middle", {})
-        if (context.entry === "middle" && results === 0) return ScriptedModel.call("leaf", {})
-        return ScriptedModel.say(`${context.entry}:done`)
+        if (context.system === "root" && results === 0) return ScriptedModel.call("middle", {})
+        if (context.system === "middle" && results === 0) return ScriptedModel.call("leaf", {})
+        return ScriptedModel.say(`${context.system}:done`)
       },
     }
     const choose = (): Model => model
-    const failed = new Machine({ memory, heads, model: choose })
+    const failed = new Machine({ memory, heads, model: choose, resultBytes: processorOptions.resultBytes })
     failed.start(exportBundle(source, root), memory.append(encodeJson({}), []))
     await assert.rejects(failed.run(cut), new RegExp(`exceeded ${cut} processor steps`))
 
     const restoredHead = heads.read()
     assert.ok(restoredHead !== undefined)
     assert.equal(restoredHead.toString(), failed.head.toString())
-    new Processor(memory).registers(restoredHead)
+    new Processor(memory, processorOptions).registers(restoredHead)
 
-    const restored = new Machine({ memory, heads, model: choose })
+    const restored = new Machine({ memory, heads, model: choose, resultBytes: processorOptions.resultBytes })
     restored.start()
     await restored.run(8)
-    assert.equal(restored.terminal, true)
+    assert.equal(restored.status, "terminal")
     assert.equal(text(restored.compile()), "root:done")
     for (const identities of requests.values()) assert.equal(identities.size, 1)
   }
@@ -101,9 +102,9 @@ test("Machine rejects a stale selected-head owner", () => {
   const root = descriptor(source, "root")
   const memory = volatileMemory()
   const heads = new VolatileHead()
-  const first = new Machine({ memory, heads, model: () => new ScriptedModel([]) })
+  const first = new Machine({ memory, heads, model: () => new ScriptedModel([]), resultBytes: processorOptions.resultBytes })
   first.start(exportBundle(source, root), memory.append(encodeJson({}), []))
-  const second = new Machine({ memory, heads, model: () => new ScriptedModel([]) })
+  const second = new Machine({ memory, heads, model: () => new ScriptedModel([]), resultBytes: processorOptions.resultBytes })
   second.start()
 
   first.input([{ kind: "text", text: "first" }])
@@ -150,12 +151,12 @@ test("an unresolved invocation cannot disappear when its handler is absent after
     project: (argument) => decodeArgument(argument, "external"),
     execute: (_standing, invocation) => Promise.resolve(invocation.argument),
   }
-  const connected = new Processor(memory, [tool])
+  const connected = new Processor(memory, { ...processorOptions, tools: [tool] })
   const origin = connected.origin(root, memory.append(encodeJson({}), []))
   const head = connected.step(connected.state(origin), ScriptedModel.call("external", {}))
 
   assert.equal(connected.state(head).status, "waiting")
-  assert.throws(() => new Processor(memory).state(head), /neither a connected handler nor a selected context frame/)
+  assert.throws(() => new Processor(memory, processorOptions).state(head), /neither a connected handler nor a selected context frame/)
 })
 
 test("completed tool history does not require its former handler", async () => {
@@ -168,7 +169,7 @@ test("completed tool history does not require its former handler", async () => {
     project: (argument) => decodeArgument(argument, "external"),
     execute: (_standing, invocation) => Promise.resolve(invocation.argument),
   }
-  const connected = new Processor(memory, [tool])
+  const connected = new Processor(memory, { ...processorOptions, tools: [tool] })
   const origin = connected.origin(root, memory.append(encodeJson({}), []))
   const request = connected.step(connected.state(origin), ScriptedModel.call("external", { value: 7 }))
   const waiting = connected.state(request)
@@ -177,7 +178,7 @@ test("completed tool history does not require its former handler", async () => {
   assert.ok(invocation !== undefined)
   const result = connected.resolve(request, invocation.request, invocation.slot, await invocation.execute(memory, invocation))
 
-  const context = new Processor(memory).compile(result)
+  const context = new Processor(memory, processorOptions).compile(result)
   const call = context.messages.find((message) => message.role === "assistant" && message.calls !== undefined)
   assert.equal(call?.role === "assistant" ? call.calls?.[0]?.tool : undefined, "call")
   assert.equal(context.addresses.includes(invocation.tool.toString()), true)
@@ -195,7 +196,7 @@ test("Tool Address owns an immutable definition snapshot", () => {
     project: (argument) => decodeArgument(argument, "external"),
     execute: (_standing, invocation) => Promise.resolve(invocation.argument),
   }
-  const processor = new Processor(memory, [tool])
+  const processor = new Processor(memory, { ...processorOptions, tools: [tool] })
   const origin = processor.origin(root, memory.append(encodeJson({}), []))
   definition.name = "renamed"
 
@@ -204,6 +205,7 @@ test("Tool Address owns an immutable definition snapshot", () => {
   assert.ok(exposed !== undefined)
   assert.equal(Object.isFrozen(exposed), true)
   assert.equal(Object.isFrozen(exposed.parameters), true)
-  assert.throws(() => processor.step(processor.state(origin), ScriptedModel.call("renamed", {})), /unknown tool/)
-  assert.equal(processor.state(processor.step(processor.state(origin), ScriptedModel.call("external", {}))).status, "waiting")
+  const rejected = processor.step(processor.state(origin), ScriptedModel.call("renamed", {}))
+  assert.match(text(processor.compile(rejected)), /unknown tool: renamed/)
+  assert.equal(processor.state(processor.step(processor.state(rejected), ScriptedModel.call("external", {}))).status, "waiting")
 })

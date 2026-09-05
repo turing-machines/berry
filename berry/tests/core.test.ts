@@ -16,11 +16,13 @@ import type { Memory } from "../memory/memory.ts"
 import { Processor } from "../processor/processor.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
 import { encodeHex } from "../processor/hex.ts"
+import type { Tool } from "../processor/invocation.ts"
 import { decodeJson, encodeJson, isJsonObject, type Json } from "../processor/json.ts"
 import type { Model } from "../processor/model.ts"
 import { appendEvent, invocationAt, readEvent, requestId } from "../processor/record.ts"
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
+const processorOptions = Object.freeze({ resultBytes: 1_000_000 })
 const argument = (memory: Memory, value: Json = {}): Address => memory.append(encodeJson(value), [])
 const schema = Object.freeze({ type: "object" as const, additionalProperties: true })
 const definition = (name: string, tools: readonly string[] = []): ContextDescriptorSource => Object.freeze({
@@ -31,8 +33,8 @@ const definition = (name: string, tools: readonly string[] = []): ContextDescrip
   body: name.toUpperCase(),
 })
 
-const descriptor = (memory: Memory, name: string, entry: string, tools: readonly ReturnType<Memory["append"]>[] = [], entryEdges: readonly Address[] = []) => {
-  const text = memory.append(bytes(entry), entryEdges)
+const descriptor = (memory: Memory, name: string, system: string, tools: readonly ReturnType<Memory["append"]>[] = [], systemEdges: readonly Address[] = []) => {
+  const text = memory.append(bytes(system), systemEdges)
   const edges = edgeSet([text, ...tools])
   return memory.append(contextDescriptorData(
     { name, description: `${name} context descriptor`, parameters: schema },
@@ -130,21 +132,22 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   assert.equal(shell.name, "shell")
   assert.deepEqual(tools.map((tool) => tool.name), ["language"])
   assert.equal(language.tools.length, 0)
-  const languageEntry = memory.get(language.entry)
-  assert.ok(languageEntry !== undefined)
-  assert.match(new TextDecoder().decode(languageEntry.data()), /write_file[\s\S]*build[\s\S]*call/)
+  assert.deepEqual(language.parameters["required"], ["task"])
+  const languageSystem = memory.get(language.system)
+  assert.ok(languageSystem !== undefined)
+  assert.match(new TextDecoder().decode(languageSystem.data()), /write_file[\s\S]*build[\s\S]*call/)
   assert.equal(closure(memory, root).length, 4)
-  const processor = new Processor(memory)
+  const processor = new Processor(memory, processorOptions)
   const origin = processor.origin(root, argument(memory))
   const context = processor.compile(origin)
   assert.deepEqual(context.tools.map((tool) => tool.name), ["language", "load", "store", "call"])
-  assert.doesNotMatch(context.entry, /frontmatter|SKILL\.md|Programs:/)
+  assert.doesNotMatch(context.system, /frontmatter|SKILL\.md|Programs:/)
   assert.match(messageText(context.messages[0]), /^argument \{\}/)
   const caller = processor.step(processor.state(origin), ScriptedModel.call("language", { task: "create a program" }))
   const waiting = processor.state(caller)
   const child = waiting.status === "waiting" ? waiting.children[0]?.head : undefined
   assert.ok(child !== undefined)
-  const guide = processor.compile(child).entry
+  const guide = processor.compile(child).system
   assert.match(guide, /source Block may contain one\s+definition or several/)
   assert.match(guide, /There is no\s+execution-selector field/)
   assert.match(guide, /Classical computer execution remains a world-tool action/)
@@ -175,7 +178,7 @@ test("Processor lowers a ContextDescriptor tool to canonical invocation and pres
   const memory = volatileMemory()
   const child = descriptor(memory, "child", "CHILD")
   const root = descriptor(memory, "root", "ROOT", [child])
-  const processor = new Processor(memory)
+  const processor = new Processor(memory, processorOptions)
   const origin = processor.origin(root, argument(memory))
   const initial = processor.compile(origin)
   assert.ok(initial.tools.some((tool) => tool.name === "child"))
@@ -218,13 +221,37 @@ test("Processor lowers a ContextDescriptor tool to canonical invocation and pres
   assert.equal(request?.role === "assistant" ? request.calls?.[0]?.tool : undefined, "child")
 })
 
+test("raw call materializes a JSON argument while retaining Address arguments", () => {
+  const memory = volatileMemory()
+  const child = descriptor(memory, "child", "CHILD")
+  const root = descriptor(memory, "root", `ROOT ${child}`, [], [child])
+  const processor = new Processor(memory, processorOptions)
+  const origin = processor.origin(root, argument(memory))
+  const caller = processor.step(processor.state(origin), ScriptedModel.call("call", {
+    tool: child.toString(),
+    argument: { query: "value" },
+  }))
+  const waiting = processor.state(caller)
+  assert.equal(waiting.status, "waiting")
+  const frame = waiting.status === "waiting" ? waiting.children[0]?.head : undefined
+  assert.ok(frame !== undefined)
+  const opened = readEvent(memory, frame)
+  assert.equal(opened.kind, "frame")
+  const held = opened.kind === "frame" ? invocationAt(memory, opened.request, opened.slot) : undefined
+  assert.ok(held?.kind === "invoke")
+  assert.deepEqual(held?.kind === "invoke" ? decodeJson(memory.get(held.argument)!.data()) : undefined, { query: "value" })
+  assert.match(messageText(processor.compile(frame).messages[0]), /^argument \{"query":"value"\}/)
+  const replay = processor.compile(caller).messages.at(-1)
+  assert.deepEqual(replay?.role === "assistant" ? replay.calls?.[0]?.args : undefined, { tool: child.toString(), argument: { query: "value" } })
+})
+
 test("Processor rejects raw text targets and ambiguous ContextDescriptor tool names", () => {
   const memory = volatileMemory()
   const text = memory.append(bytes("TEXT"), [])
   const left = descriptor(memory, "duplicate", "LEFT")
   const right = descriptor(memory, "duplicate", "RIGHT")
   const root = descriptor(memory, "root", "ROOT", [left, right])
-  const processor = new Processor(memory)
+  const processor = new Processor(memory, processorOptions)
 
   assert.throws(() => processor.origin(text, argument(memory)), /JSON|context descriptor/)
   assert.throws(() => processor.compile(processor.origin(root, argument(memory))), /duplicate tool name/)
@@ -235,7 +262,7 @@ test("load and store invoke the graph values they expose", async () => {
   const left = memory.append(bytes("left"), [])
   const right = memory.append(bytes("right"), [])
   const root = descriptor(memory, "root", `ROOT ${left} ${right}`, [], [left, right])
-  const processor = new Processor(memory)
+  const processor = new Processor(memory, processorOptions)
   const origin = processor.origin(root, argument(memory))
   const data = bytes("joined")
   const stored = new Block(data, [left, right]).address
@@ -258,32 +285,54 @@ test("load and store invoke the graph values they expose", async () => {
 
   const loadRequest = processor.step(processor.state(head), ScriptedModel.call("load", { from: stored.toString() }))
   const loadInvocation = invocationAt(memory, loadRequest, 0)
-  assert.equal(loadInvocation.argument.toString(), stored.toString())
-  assert.equal(memory.get(new Block(encodeJson({ from: stored.toString() }), [stored]).address), undefined)
+  const loadArgument = new Block(encodeJson({ offset: 0, length: processorOptions.resultBytes }), [stored]).address
+  assert.equal(loadInvocation.argument.toString(), loadArgument.toString())
   const loadCall = processor.compile(loadRequest).messages.at(-1)
   assert.deepEqual(loadCall?.role === "assistant" ? loadCall.calls?.[0] : undefined, {
     id: `${loadRequest}:0`,
     tool: "load",
-    args: { from: stored.toString() },
+    args: { from: stored.toString(), offset: 0, length: processorOptions.resultBytes },
   })
   head = await resolve(processor, memory, loadRequest)
-  assert.equal(processor.compile(head).messages.at(-1)?.role, "tool")
+  const loaded = processor.compile(head).messages.at(-1)
+  assert.equal(loaded?.role === "tool" ? loaded.value : undefined, stored.toString())
+})
+
+test("result projection folds every large Block and load reads bounded spans", async () => {
+  const memory = volatileMemory()
+  const root = descriptor(memory, "root", "ROOT")
+  const processor = new Processor(memory, { resultBytes: 4 })
+  const origin = processor.origin(root, argument(memory))
+  let head = processor.step(processor.state(origin), ScriptedModel.call("store", { data: encodeHex(bytes("abcdefgh")), edges: [] }))
+  const stored = invocationAt(memory, head, 0).argument
+  head = await resolve(processor, memory, head)
+  const folded = messageText(processor.compile(head).messages.at(-1))
+  assert.match(folded, /^abcd\nvalue [0-9a-f]{64} · 8 bytes · showing 0:4; continue with load/)
+  assert.ok(processor.compile(head).addresses.includes(stored.toString()))
+
+  head = processor.step(processor.state(head), ScriptedModel.call("load", { from: stored.toString(), offset: 4, length: 4 }))
+  head = await resolve(processor, memory, head)
+  assert.equal(messageText(processor.compile(head).messages.at(-1)), "efgh")
+  assert.equal(new TextDecoder().decode(memory.get(stored)!.data()), "abcdefgh")
 })
 
 test("a child can return a newly stored program by reference and its caller can invoke it", async () => {
   const memory = volatileMemory()
   const compiler = descriptor(memory, "compiler", "COMPILER")
   const root = descriptor(memory, "root", "ROOT", [compiler])
-  const processor = new Processor(memory)
+  const processor = new Processor(memory, processorOptions)
   const hidden = memory.append(bytes("hidden"), [])
   const origin = processor.origin(root, argument(memory))
 
-  assert.throws(() => processor.step(processor.state(origin), {
+  const rejected = processor.step(processor.state(origin), {
     items: [{ kind: "reference", address: hidden.toString() }],
     finishReason: "stop",
-  }), /not visible/)
+  })
+  const rejection = readEvent(memory, rejected)
+  assert.equal(rejection.kind, "rejection")
+  assert.match(rejection.kind === "rejection" ? rejection.reason : "", /not visible/)
 
-  let caller = processor.step(processor.state(origin), ScriptedModel.call("compiler", {}))
+  let caller = processor.step(processor.state(rejected), ScriptedModel.call("compiler", {}))
   const waiting = processor.state(caller)
   assert.equal(waiting.status, "waiting")
   let child = waiting.status === "waiting" ? waiting.children[0]?.head : undefined
@@ -317,7 +366,7 @@ test("a child can return a newly stored program by reference and its caller can 
   const launched = processor.step(processor.state(joined), ScriptedModel.call("call", { tool: program.toString(), argument: processor.compile(joined).argument }))
   const running = processor.state(launched)
   assert.equal(running.status, "waiting")
-  assert.equal(running.status === "waiting" ? processor.compile(running.children[0]!.head).entry : undefined, "PROGRAM")
+  assert.equal(running.status === "waiting" ? processor.compile(running.children[0]!.head).system : undefined, "PROGRAM")
 })
 
 test("an argument Address transfers one visible graph value into a child", async () => {
@@ -327,7 +376,7 @@ test("an argument Address transfers one visible graph value into a child", async
   const producer = descriptor(memory, "producer", `PRODUCER ${artifact}`, [], [artifact])
   const consumer = descriptor(memory, "consumer", "CONSUMER")
   const root = descriptor(memory, "root", `ROOT ${consumer}`, [producer], [consumer])
-  const processor = new Processor(memory)
+  const processor = new Processor(memory, processorOptions)
   const origin = processor.origin(root, argument(memory))
 
   let caller = processor.step(processor.state(origin), ScriptedModel.call("producer", {}))
@@ -339,12 +388,15 @@ test("an argument Address transfers one visible graph value into a child", async
   caller = processor.join(caller, child)
   assert.ok(processor.compile(caller).addresses.includes(artifact.toString()))
   const hidden = memory.append(bytes("hidden"), [])
-  assert.throws(() => processor.step(processor.state(caller), ScriptedModel.call("call", {
+  const rejected = processor.step(processor.state(caller), ScriptedModel.call("call", {
     tool: consumer.toString(),
     argument: hidden.toString(),
-  })), /call\.argument is not visible/)
+  }))
+  const rejection = readEvent(memory, rejected)
+  assert.equal(rejection.kind, "rejection")
+  assert.match(rejection.kind === "rejection" ? rejection.reason : "", /call\.argument is not visible/)
 
-  caller = processor.step(processor.state(caller), ScriptedModel.call("call", {
+  caller = processor.step(processor.state(rejected), ScriptedModel.call("call", {
     tool: consumer.toString(),
     argument: artifact.toString(),
   }))
@@ -374,7 +426,7 @@ test("Processor refuses to join a nonterminal child", () => {
   const grandchild = descriptor(memory, "grandchild", "GRANDCHILD")
   const child = descriptor(memory, "child", "CHILD", [grandchild])
   const root = descriptor(memory, "root", "ROOT", [child])
-  const processor = new Processor(memory)
+  const processor = new Processor(memory, processorOptions)
   const origin = processor.origin(root, argument(memory))
   const caller = processor.step(processor.state(origin), ScriptedModel.call("child", {}))
   const waiting = processor.state(caller)
@@ -382,7 +434,7 @@ test("Processor refuses to join a nonterminal child", () => {
   assert.ok(childFrame !== undefined)
   const childWaiting = processor.step(processor.state(childFrame), ScriptedModel.call("grandchild", {}))
 
-  assert.equal(processor.terminal(childWaiting), false)
+  assert.equal(processor.status(childWaiting), "waiting")
   assert.throws(() => processor.step(processor.state(childWaiting), ScriptedModel.say("too early")), /waiting/)
   assert.throws(() => processor.join(caller, childWaiting), /not terminal/)
 })
@@ -407,6 +459,7 @@ test("Machine records each arrival and resumes after a native ContextDescriptor 
   const machine = new Machine({
     memory,
     heads: new VolatileHead(),
+    resultBytes: processorOptions.resultBytes,
     model: (target) => target.equals(a) ? childA : target.equals(b) ? childB : rootModel,
   })
   const origin = machine.start(exportBundle(source, root), argument(memory)).tag
@@ -414,7 +467,7 @@ test("Machine records each arrival and resumes after a native ContextDescriptor 
   const result = await machine.run(8)
 
   assert.equal(result.steps, 4)
-  assert.equal(machine.terminal, true)
+  assert.equal(machine.status, "terminal")
   assert.equal(machine.registers.tag.toString(), origin.toString())
   assert.equal(messageText(machine.compile().messages.at(-1)), "ROOT_DONE")
   const results = resultMessages(machine.compile())
@@ -422,6 +475,11 @@ test("Machine records each arrival and resumes after a native ContextDescriptor 
   assert.match(messageText(results[1]), /A_DONE/)
   assert.equal(rootModel.contexts.length, 2)
   assert.equal(resultMessages(rootModel.contexts[1]!).length, 2)
+  const trace = machine.trace()
+  assert.ok(trace.events.some(({ event }) => event.kind === "frame"))
+  assert.ok(trace.events.some(({ event }) => event.kind === "selection"))
+  assert.ok(trace.events.some(({ event }) => event.kind === "result"))
+  assert.equal(new Set(trace.events.map(({ address }) => address.toString())).size, trace.events.length)
 })
 
 test("nested ContextDescriptor visibility and scheduling derive only from direct edges", async () => {
@@ -434,13 +492,13 @@ test("nested ContextDescriptor visibility and scheduling derive only from direct
   const model: Model = {
     generate: async (context) => {
       const results = resultMessages(context).length
-      if (context.entry === "A") return ScriptedModel.say("A_DONE")
-      if (context.entry === "B") return ScriptedModel.say("B_DONE")
-      if (context.entry === "MIDDLE" && results === 0) {
+      if (context.system === "A") return ScriptedModel.say("A_DONE")
+      if (context.system === "B") return ScriptedModel.say("B_DONE")
+      if (context.system === "MIDDLE" && results === 0) {
         assert.deepEqual(context.tools.map((tool) => tool.name), ["a", "b", "load", "store", "call"])
         return ScriptedModel.bundle({ tool: "a", args: {} }, { tool: "b", args: {} })
       }
-      if (context.entry === "MIDDLE") return ScriptedModel.say("MIDDLE_DONE")
+      if (context.system === "MIDDLE") return ScriptedModel.say("MIDDLE_DONE")
       if (results === 0) return ScriptedModel.call("middle", {})
       return ScriptedModel.say("ROOT_DONE")
     },
@@ -449,6 +507,7 @@ test("nested ContextDescriptor visibility and scheduling derive only from direct
   const machine = new Machine({
     memory,
     heads: new VolatileHead(),
+    resultBytes: processorOptions.resultBytes,
     model: (target) => {
       const key = target.toString()
       selected.set(key, (selected.get(key) ?? 0) + 1)
@@ -458,10 +517,37 @@ test("nested ContextDescriptor visibility and scheduling derive only from direct
   machine.start(exportBundle(source, root), argument(memory))
   const result = await machine.run(12)
 
-  assert.equal(machine.terminal, true)
+  assert.equal(machine.status, "terminal")
   assert.equal(result.steps, 6)
   assert.equal(selected.get(root.toString()), 2)
   assert.equal(selected.get(middle.toString()), 2)
   assert.equal(selected.get(a.toString()), 1)
   assert.equal(selected.get(b.toString()), 1)
+})
+
+test("Machine feeds rejected generations and connected-tool failures back to the Model", async () => {
+  const source = volatileMemory()
+  const root = descriptor(source, "root", "ROOT")
+  const memory = volatileMemory()
+  const failing: Tool = {
+    definition: { name: "failing", description: "fails", parameters: schema },
+    encode: (standing, _context, args) => standing.append(encodeJson(args), []),
+    project: (held) => decodeJson(held.data()) as Readonly<Record<string, Json>>,
+    execute: () => Promise.reject(new Error("expected domain failure")),
+  }
+  const model = new ScriptedModel([
+    ScriptedModel.call("call", { tool: "not-an-address", argument: "also-not-an-address" }),
+    ScriptedModel.call("failing", {}),
+    ScriptedModel.say("recovered"),
+  ])
+  const machine = new Machine({ memory, heads: new VolatileHead(), model: () => model, resultBytes: processorOptions.resultBytes, tools: [failing] })
+  machine.start(exportBundle(source, root), argument(memory))
+
+  const result = await machine.run(6)
+
+  assert.equal(result.steps, 3)
+  assert.equal(machine.status, "terminal")
+  assert.match(messageText(model.contexts[1]?.messages.at(-1)), /generation rejected: call\.tool is not an address/)
+  assert.match(messageText(model.contexts[2]?.messages.at(-1)), /expected domain failure/)
+  assert.deepEqual(machine.trace().events.map(({ event }) => event.kind), ["origin", "rejection", "output", "result", "output"])
 })

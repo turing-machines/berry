@@ -1,0 +1,50 @@
+import { Ionicons } from "@expo/vector-icons"
+import { Pressable, StyleSheet, Text, View } from "react-native"
+import { MediaPane, type MediaEntry } from "./attachments.tsx"
+import { StatePanel } from "./state-panel.tsx"
+import { color } from "./theme.ts"
+import type { MachineHandle } from "./use-machine.ts"
+
+export type DockContent = Readonly<{ kind: "state" }> | Readonly<{ kind: "media"; entries: readonly MediaEntry[]; index: number }>
+
+export const AuxDock = ({ content, machine, onClose, onContent }: Readonly<{
+  content: DockContent
+  machine: MachineHandle
+  onClose(): void
+  onContent(content: DockContent): void
+}>) => (
+  <View style={styles.pane}>
+    <View style={styles.tabs}>
+      <View style={styles.tab}>
+        <Ionicons name={content.kind === "state" ? "options-outline" : "document-outline"} size={13} color={color.inkSecondary} />
+        <Text numberOfLines={1} style={styles.tabText}>{content.kind === "state" ? "State" : content.entries[content.index]?.mediaType ?? "Data"}</Text>
+      </View>
+      <Pressable accessibilityLabel="Close side dock" onPress={onClose} hitSlop={7} style={styles.close}>
+        <Ionicons name="chevron-forward" size={16} color={color.inkSecondary} />
+      </Pressable>
+    </View>
+    {content.kind === "state" ? <StatePanel machine={machine} /> : (
+      <View style={styles.media}>
+        {content.entries[content.index] === undefined ? null : <MediaPane entry={content.entries[content.index]} />}
+        {content.entries.length > 1 && (
+          <View style={styles.pager}>
+            <Pressable disabled={content.index === 0} onPress={() => onContent({ ...content, index: content.index - 1 })}><Ionicons name="chevron-back" size={18} color={color.inkSecondary} /></Pressable>
+            <Text style={styles.count}>{`${content.index + 1} / ${content.entries.length}`}</Text>
+            <Pressable disabled={content.index === content.entries.length - 1} onPress={() => onContent({ ...content, index: content.index + 1 })}><Ionicons name="chevron-forward" size={18} color={color.inkSecondary} /></Pressable>
+          </View>
+        )}
+      </View>
+    )}
+  </View>
+)
+
+const styles = StyleSheet.create({
+  pane: { flex: 1, backgroundColor: color.panel },
+  tabs: { flexDirection: "row", alignItems: "center", gap: 4, paddingLeft: 8, paddingRight: 7, paddingTop: 6, borderBottomWidth: 1, borderBottomColor: color.border },
+  tab: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", borderTopLeftRadius: 8, borderTopRightRadius: 8, borderWidth: 1, borderBottomWidth: 0, borderColor: color.border, backgroundColor: color.surface, paddingHorizontal: 10, paddingVertical: 5 },
+  tabText: { flex: 1, color: color.ink, fontSize: 11, fontWeight: "600" },
+  close: { padding: 6 },
+  media: { flex: 1, minHeight: 0, alignItems: "center", justifyContent: "center", padding: 14, gap: 12 },
+  pager: { flexDirection: "row", alignItems: "center", gap: 18 },
+  count: { color: color.inkMuted, fontSize: 11 },
+})

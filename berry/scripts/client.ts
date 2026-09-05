@@ -1,10 +1,14 @@
-import type { TracePage, WireContext, WireFault } from "../server/wire.ts"
+import type { StatePage, TracePage, WireContext, WireFault } from "../server/wire.ts"
 
 export class MachineClient {
   readonly #base: string
 
   constructor(base: string) {
     this.#base = base.replace(/\/$/, "")
+  }
+
+  async state(): Promise<StatePage> {
+    return await this.#json(await fetch(`${this.#base}/state`)) as StatePage
   }
 
   async trace(): Promise<TracePage> {
@@ -20,10 +24,10 @@ export class MachineClient {
     return await this.#json(await fetch(`${this.#base}/compile`)) as WireContext
   }
 
-  async settle(timeoutMs = 600_000): Promise<TracePage> {
+  async settle(timeoutMs = 600_000): Promise<StatePage> {
     const limit = Date.now() + timeoutMs
     for (;;) {
-      const page = await this.trace()
+      const page = await this.state()
       if (!page.busy) return page
       if (Date.now() >= limit) throw new Error(`machine did not settle within ${timeoutMs}ms`)
       await new Promise((resolve) => setTimeout(resolve, 250))

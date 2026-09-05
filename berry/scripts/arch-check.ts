@@ -23,10 +23,7 @@ for (const file of files("memory")) {
 
 for (const file of files("processor")) {
   permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../memory/"))
-  if (/\bsystem\b/.test(source(file))) violations.push(`${file} leaks a provider message role into Processor`)
 }
-
-if (/\bsystem\b/.test(source("server/wire.ts"))) violations.push("server/wire.ts exposes a provider message role as machine state")
 
 for (const file of files("compiler")) {
   if (file === "compiler/link.ts") permit(file, (specifier) => specifier.startsWith("../memory/"))

@@ -134,4 +134,8 @@ export class ModelCatalog {
     if (entry === undefined) throw new Error(`model ${name} is not in the catalog — listed: ${[...this.#models.keys()].join(", ")}`)
     return entry
   }
+
+  names(): readonly string[] {
+    return Object.freeze([...this.#models.keys()])
+  }
 }

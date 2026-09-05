@@ -19,7 +19,7 @@ import { FileTools, type FileValue } from "../world/files.ts"
 const bytes = (value: string): Uint8Array => new TextEncoder().encode(value)
 const text = (value: Uint8Array): string => new TextDecoder().decode(value)
 const limits = Object.freeze({ bytes: 1_000_000, entries: 1_000, depth: 32 })
-const context = (addresses: readonly Address[] = []): Context => Object.freeze({ request: "request", entry: "", argument: "", messages: [], tools: [], addresses: addresses.map(String) })
+const context = (addresses: readonly Address[] = []): Context => Object.freeze({ request: "request", system: "", argument: "", messages: [], tools: [], addresses: addresses.map(String) })
 const selected = (tools: FileTools, name: string): Tool => {
   const tool = tools.tools.find((held) => held.definition.name === name)
   assert.ok(tool !== undefined)
@@ -145,7 +145,7 @@ test("a named file call projects its explicit argument edge as visible authority
   try {
     const memory = volatileMemory()
     const tools = new FileTools(new FileSystem({ root }), limits)
-    const processor = new Processor(memory, tools.tools)
+    const processor = new Processor(memory, { resultBytes: 1_000_000, tools: tools.tools })
     const origin = processor.origin(descriptor(memory), memory.append(encodeJson({}), []))
     const request = processor.step(processor.state(origin), ScriptedModel.call("write_file", { path: "value.txt", text: "value" }))
     const waiting = processor.state(request)
@@ -159,6 +159,9 @@ test("a named file call projects its explicit argument edge as visible authority
     const from = isJsonObject(args) ? args["from"] : undefined
     assert.equal(typeof from, "string")
     assert.equal(compiled.addresses.includes(from as string), true)
+    const projected = compiled.messages.at(-1)
+    assert.equal(projected?.role, "tool")
+    assert.equal(projected?.content[0]?.kind === "text" ? projected.content[0].text : undefined, "value")
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

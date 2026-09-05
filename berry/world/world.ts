@@ -3,7 +3,7 @@ import type { Block } from "../memory/block.ts"
 import type { Bundle } from "../memory/bundle.ts"
 import type { Machine, RunResult } from "../machine.ts"
 import type { Context } from "../processor/model.ts"
-import type { InputContent } from "../processor/processor.ts"
+import type { ExecutionTrace, InputContent, ProcessorStatus } from "../processor/processor.ts"
 
 export type WorldTrace =
   | Readonly<{ kind: "world.input"; head: string }>
@@ -46,8 +46,12 @@ export class World {
     return this.#active !== undefined
   }
 
-  get terminal(): boolean {
-    return this.#machine.terminal
+  get status(): ProcessorStatus {
+    return this.#machine.status
+  }
+
+  trace(): ExecutionTrace {
+    return this.#machine.trace()
   }
 
   compile(): Context {

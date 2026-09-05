@@ -26,6 +26,7 @@ export type Event =
   | Readonly<{ kind: "frame"; request: Address; slot: number }>
   | Readonly<{ kind: "selection"; predecessor: Address; head: Address }>
   | Readonly<{ kind: "input"; predecessor: Address; content: Content }>
+  | Readonly<{ kind: "rejection"; predecessor: Address; reason: string }>
   | Readonly<{ kind: "output"; predecessor: Address; items: readonly OutputItem[]; finishReason: FinishReason }>
   | Readonly<{ kind: "result"; predecessor: Address; request: Address; slot: number; value: Address }>
 
@@ -38,6 +39,7 @@ const eventEdges = (event: Event): readonly Address[] => {
     case "frame": values = [event.request]; break
     case "selection": values = [event.predecessor, event.head]; break
     case "input": values = [event.predecessor, ...contentEdges(event.content)]; break
+    case "rejection": values = [event.predecessor]; break
     case "output": values = [event.predecessor, ...event.items.flatMap((item) => isInvocation(item) ? [item.tool, item.argument] : contentEdges([item]))]; break
     case "result": values = [event.predecessor, event.request, event.value]; break
   }
@@ -61,7 +63,7 @@ const contentJson = (part: ContentItem, edge: (address: Address) => number): Jso
   return { data: edge(part.address), mediaType: mediaType(part.mediaType) }
 }
 
-const validateOutput = (finishReason: FinishReason, items: readonly OutputItem[]): void => {
+export const validateOutput = (finishReason: FinishReason, items: readonly OutputItem[]): void => {
   const invocations = items.some(isInvocation)
   if (finishReason === "tool" && !invocations) throw new Error("model finish reason tool has no invocation")
   if (finishReason !== "tool" && invocations) throw new Error(`model finish reason ${finishReason} has an invocation`)
@@ -74,6 +76,7 @@ const eventJson = (event: Event, edges: readonly Address[]): Json => {
     case "frame": return { event: "frame", request: edge(event.request), slot: event.slot }
     case "selection": return { event: "selection", predecessor: edge(event.predecessor), head: edge(event.head) }
     case "input": return { event: "input", predecessor: edge(event.predecessor), content: event.content.map((part) => contentJson(part, edge)) }
+    case "rejection": return { event: "rejection", predecessor: edge(event.predecessor), reason: event.reason }
     case "output": {
       validateOutput(event.finishReason, event.items)
       return { event: "output", predecessor: edge(event.predecessor), items: event.items.map((item) => isInvocation(item) ? invocationJson(item, edge) : contentJson(item, edge)), finishReason: event.finishReason }
@@ -116,6 +119,9 @@ const parseEvent = (value: Json, edges: readonly Address[]): Event => {
   if (kind === "frame") return { kind, request: edgeAt(edges, event["request"], "frame request"), slot: natural(event["slot"], "frame slot") }
   if (kind === "selection") return { kind, predecessor: edgeAt(edges, event["predecessor"], "selection predecessor"), head: edgeAt(edges, event["head"], "selection head") }
   if (kind === "input") return { kind, predecessor: edgeAt(edges, event["predecessor"], "input predecessor"), content: parseContent(event["content"], edges) }
+  if (kind === "rejection" && typeof event["reason"] === "string" && Object.keys(event).length === 3) {
+    return { kind, predecessor: edgeAt(edges, event["predecessor"], "rejection predecessor"), reason: event["reason"] }
+  }
   if (kind === "output" && Array.isArray(event["items"])) {
     const finishReason = event["finishReason"]
     if (finishReason !== "stop" && finishReason !== "tool" && finishReason !== "limit") throw new Error("output finish reason is invalid")

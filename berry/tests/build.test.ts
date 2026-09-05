@@ -18,6 +18,7 @@ import { decodeText } from "../processor/text.ts"
 import { FileTools, type Files, type FileValue } from "../world/files.ts"
 
 const encoder = new TextEncoder()
+const resultBytes = 1_000_000
 const limits = Object.freeze({ sources: 32, bytes: 1_000_000 })
 const source = (name: string, body: string, tools: readonly string[] = []): string => `---
 name: ${name}
@@ -31,16 +32,16 @@ ${body}`
 
 const context = (addresses: readonly Address[]): Context => Object.freeze({
   request: "request",
-  entry: "",
+  system: "",
   argument: "",
   messages: [],
   tools: [],
   addresses: Object.freeze(addresses.map(String)),
 })
 
-const entry = (memory: Memory, target: Address): string => {
+const system = (memory: Memory, target: Address): string => {
   const descriptor = readContextDescriptor(memory, target)
-  const block = memory.get(descriptor.entry)
+  const block = memory.get(descriptor.system)
   assert.ok(block !== undefined)
   return decodeText(block)
 }
@@ -64,7 +65,7 @@ test("build links visible source Blocks reproducibly and preserves prior version
   const programV1 = await build.execute(memory, invocation)
   assert.equal((await build.execute(memory, invocation)).toString(), programV1.toString())
   assert.equal(readContextDescriptor(memory, programV1).name, "main")
-  assert.equal(entry(memory, programV1), "PROGRAM_V1")
+  assert.equal(system(memory, programV1), "PROGRAM_V1")
   assert.deepEqual(readContextDescriptor(memory, programV1).tools.map((tool) => readContextDescriptor(memory, tool).name).sort(), ["left", "right"])
 
   const combined = memory.append(encoder.encode(`${source("main", "PROGRAM_V1", ["left", "right"])}\n${source("left", "LEFT")}\n${source("right", "RIGHT")}`), [])
@@ -81,8 +82,8 @@ test("build links visible source Blocks reproducibly and preserves prior version
   })
   const programV2 = await build.execute(memory, { ...invocation, argument: argumentV2 })
   assert.equal(programV2.equals(programV1), false)
-  assert.equal(entry(memory, programV1), "PROGRAM_V1")
-  assert.equal(entry(memory, programV2), "PROGRAM_V2")
+  assert.equal(system(memory, programV1), "PROGRAM_V1")
+  assert.equal(system(memory, programV2), "PROGRAM_V2")
 })
 
 const descriptor = (memory: Memory): Address => {
@@ -120,9 +121,10 @@ test("a running shell builds and immediately calls a nested fanout program", asy
     generate: async (compiled) => {
       const results = compiled.messages.filter((message) => message.role === "tool")
       const calls = compiled.messages.flatMap((message) => message.role === "assistant" ? message.calls ?? [] : [])
-      if (compiled.entry === "LEFT") return ScriptedModel.say("LEFT_OK")
-      if (compiled.entry === "RIGHT") return ScriptedModel.say("RIGHT_OK")
-      if (compiled.entry === "PROGRAM") {
+      if (compiled.system === "LEFT") return ScriptedModel.say("LEFT_OK")
+      if (compiled.system === "RIGHT") return ScriptedModel.say("RIGHT_OK")
+      if (compiled.system === "PROGRAM") {
+        assert.match(compiled.messages[0]?.content[0]?.kind === "text" ? compiled.messages[0].content[0].text : "", /^argument \{"job":"smoke"\}/)
         if (results.length === 0) return ScriptedModel.bundle({ tool: "left", args: {} }, { tool: "right", args: {} })
         return ScriptedModel.say("PROGRAM_OK")
       }
@@ -147,7 +149,7 @@ test("a running shell builds and immediately calls a nested fanout program", asy
         const value = result((builds[0] as typeof builds[number]).id)
         built = Address.parse(value)
         assert.ok(compiled.addresses.includes(value))
-        return ScriptedModel.call("call", { tool: value, argument: compiled.argument })
+        return ScriptedModel.call("call", { tool: value, argument: { job: "smoke" } })
       }
       return ScriptedModel.say("SHELL_OK")
     },
@@ -156,6 +158,7 @@ test("a running shell builds and immediately calls a nested fanout program", asy
   const machine = new Machine({
     memory,
     heads: new VolatileHead(),
+    resultBytes,
     model: () => model,
     tools: [build, ...files.tools],
   })
@@ -163,13 +166,13 @@ test("a running shell builds and immediately calls a nested fanout program", asy
   const result = await machine.run(16)
 
   assert.equal(result.steps, 8)
-  assert.equal(machine.terminal, true)
+  assert.equal(machine.status, "terminal")
   assert.equal(messageText(machine.compile()), "SHELL_OK")
   assert.ok(built !== undefined)
-  assert.equal(entry(memory, built), "PROGRAM")
+  assert.equal(system(memory, built), "PROGRAM")
   const restored = volatileMemory()
   importBundle(restored, machine.export())
-  assert.equal(entry(restored, built), "PROGRAM")
+  assert.equal(system(restored, built), "PROGRAM")
 })
 
 test("the seed language context receives the live development tools on demand", async () => {
@@ -178,7 +181,7 @@ test("the seed language context receives the live development tools on demand", 
   const files = new FileTools(new VolatileFiles(), { bytes: 1_000_000, entries: 32, depth: 8 })
   const model: Model = {
     generate: async (compiled) => {
-      if (compiled.entry.includes("You develop programs for the Berry language machine")) {
+      if (compiled.system.includes("You develop programs for the Berry language machine")) {
         const names = compiled.tools.map((tool) => tool.name)
         for (const name of ["build", "read_file", "write_file", "edit_file", "load", "store", "call"]) assert.ok(names.includes(name), `${name} is absent from language context`)
         return ScriptedModel.say("LANGUAGE_READY")
@@ -190,6 +193,7 @@ test("the seed language context receives the live development tools on demand", 
   const machine = new Machine({
     memory,
     heads: new VolatileHead(),
+    resultBytes,
     model: () => model,
     tools: [build, ...files.tools],
   })
@@ -197,6 +201,6 @@ test("the seed language context receives the live development tools on demand", 
   const result = await machine.run(8)
 
   assert.equal(result.steps, 3)
-  assert.equal(machine.terminal, true)
+  assert.equal(machine.status, "terminal")
   assert.equal(messageText(machine.compile()), "SHELL_OK")
 })

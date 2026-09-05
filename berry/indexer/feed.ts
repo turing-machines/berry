@@ -1,4 +1,4 @@
-import { HEARTBEAT_TIMEOUT_MS, type Notification, type TracePage, type WireBlock } from "../server/wire.ts"
+import { HEARTBEAT_TIMEOUT_MS, type Notification, type StatePage, type WireBlock } from "../server/wire.ts"
 
 type FeedSnapshot = Readonly<{ head: string }>
 
@@ -20,8 +20,8 @@ export class GraphFeed {
   }
 
   async snapshot(signal?: AbortSignal): Promise<FeedSnapshot> {
-    const page = record(await this.#json("/trace", signal)) as TracePage | undefined
-    if (page === undefined || !isCanonicalAddress(page.head) || typeof page.busy !== "boolean" || typeof page.terminal !== "boolean") throw new Error("machine trace is invalid")
+    const page = record(await this.#json("/state", signal)) as StatePage | undefined
+    if (page === undefined || !isCanonicalAddress(page.head) || typeof page.busy !== "boolean" || !["terminal", "waiting", "ready"].includes(page.status)) throw new Error("machine state is invalid")
     return { head: page.head }
   }
 
@@ -57,7 +57,7 @@ export class GraphFeed {
       held.addEventListener("message", (event) => {
         arm()
         try {
-          const notification = JSON.parse(String(event.data)) as Notification | TracePage
+          const notification = JSON.parse(String(event.data)) as Notification | StatePage
           if (!("kind" in notification) || notification.kind === "head") wake()
         } catch (error) {
           fault(error)

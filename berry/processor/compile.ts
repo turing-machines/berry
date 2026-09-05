@@ -10,10 +10,19 @@ import { decodeJson, isJsonObject, jsonText, type Json } from "./json.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
 import { encodeInvocation, invocationDefinition, type ToolSet } from "./invocation.ts"
 
-const blockText = (block: Block): string => {
+const blockText = (block: Block, resultBytes: number): string => {
+  const bytes = block.data()
+  const shown = bytes.slice(0, resultBytes)
   let data: string
-  try { data = decodeText(block) } catch { data = encodeHex(block.data()) }
-  return `${data}\nedges {${block.edges.map((edge, index) => `${index}: ${edge}`).join(", ")}}`
+  try {
+    decodeText(block)
+    data = new TextDecoder("utf-8").decode(shown)
+  } catch {
+    data = encodeHex(shown)
+  }
+  const clipped = bytes.length <= resultBytes ? "" : `${data === "" ? "" : "\n"}value ${block.address} · ${bytes.length} bytes · showing 0:${shown.length}; continue with load {"from":"${block.address}","offset":${shown.length},"length":${resultBytes}}`
+  const edges = block.edges.length === 0 ? "" : `${data === "" && clipped === "" ? "" : "\n"}edges {${block.edges.map((edge, index) => `${index}: ${edge}`).join(", ")}}`
+  return `${data}${clipped}${edges}`
 }
 
 const contentParts = (memory: Memory, content: Content): readonly MessagePart[] => content.map((part) => {
@@ -50,14 +59,16 @@ const toolCall = (memory: Memory, invocation: Invocation, contexts: Compiled["co
   if (block === undefined) throw new Error(`argument does not stand: ${invocation.argument}`)
   const argument = jsonValue(block)
   if (definition !== undefined && isJsonObject(argument)) return { call: { tool: definition.name, args: argument }, addresses: [] }
-  return { call: encodeInvocation(invocation), addresses: [invocation.tool, invocation.argument] }
+  const call = encodeInvocation(memory, invocation)
+  const addressed = isJsonObject(call.args) && typeof call.args["argument"] === "string"
+  return { call, addresses: addressed ? [invocation.tool, invocation.argument] : [invocation.tool] }
 }
 
-const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result" }>, context: boolean): Readonly<{ content: readonly MessagePart[]; addresses: readonly Address[] }> => {
+const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result" }>, context: boolean, resultBytes: number): Readonly<{ content: readonly MessagePart[]; addresses: readonly Address[] }> => {
   if (!context) {
     const block = memory.get(result.value)
     if (block === undefined) throw new Error(`tool result does not stand: ${result.value}`)
-    return { content: [{ kind: "text", text: blockText(block) }], addresses: block.edges }
+    return { content: [{ kind: "text", text: blockText(block, resultBytes) }], addresses: block.edges }
   }
   const history = line(memory, result.value)
   const state = registers(memory, history)
@@ -70,13 +81,13 @@ const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result
   return { content: contentParts(memory, content), addresses: contentEdges(content) }
 }
 
-export const compile = (memory: Memory, history: Line, state: Registers, tools: ToolSet): Compiled => {
+export const compile = (memory: Memory, history: Line, state: Registers, tools: ToolSet, resultBytes: number): Compiled => {
   const invoked = contextInvocation(memory, state)
   const descriptor = readContextDescriptor(memory, invoked.target)
-  const entryAddress = descriptor.entry
-  const text = memory.get(entryAddress)
-  if (text === undefined) throw new Error(`entry does not stand: ${entryAddress}`)
-  const entry = decodeText(text)
+  const systemAddress = descriptor.system
+  const text = memory.get(systemAddress)
+  if (text === undefined) throw new Error(`system does not stand: ${systemAddress}`)
+  const system = decodeText(text)
   const names = new Set<string>()
   const contexts = descriptor.tools.map((address) => {
     const definition = readContextDescriptor(memory, address)
@@ -88,7 +99,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   }).sort((left, right) => left.definition.name < right.definition.name ? -1 : left.definition.name > right.definition.name ? 1 : 0)
   const base = history.findIndex(({ address }) => address.equals(state.base))
   if (base < 0) throw new Error("base is not on the selected line")
-  const addresses = new Set<string>(text.edges.filter((edge) => entry.includes(edge.toString())).map(String))
+  const addresses = new Set<string>(text.edges.filter((edge) => system.includes(edge.toString())).map(String))
   addresses.add(invoked.argument.toString())
   const argument = memory.get(invoked.argument)
   if (argument === undefined) throw new Error(`argument does not stand: ${invoked.argument}`)
@@ -103,6 +114,9 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     if (event.kind === "input") {
       for (const visible of contentEdges(event.content)) addresses.add(visible.toString())
       messages.push({ role: "user", content: contentParts(memory, event.content) })
+    }
+    if (event.kind === "rejection") {
+      messages.push({ role: "user", content: [{ kind: "text", text: `generation rejected: ${event.reason}\nProduce a corrected response.` }] })
     }
     if (event.kind === "output") {
       const words = event.items.filter(isOutputContent)
@@ -120,14 +134,14 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       if (target === undefined) throw new Error(`invocation tool does not stand: ${requested.tool}`)
       addresses.add(event.request.toString())
       addresses.add(event.value.toString())
-      const projection = resultProjection(memory, event, target.edges.length !== 0)
+      const projection = resultProjection(memory, event, target.edges.length !== 0, resultBytes)
       for (const address of projection.addresses) addresses.add(address.toString())
       messages.push({ role: "tool", call: requestId(event.request, event.slot), value: event.value.toString(), content: projection.content })
     }
   }
   const context = Object.freeze({
     request: invoked.request,
-    entry,
+    system,
     argument: argumentAddress,
     messages: Object.freeze(messages),
     tools: Object.freeze([...contexts.map((binding) => binding.definition), ...tools.bindings.map((binding) => binding.definition), invocationDefinition]),

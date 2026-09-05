@@ -3,11 +3,16 @@ name: language
 description: Create, test, and iterate Berry language programs when the operator explicitly asks for program development.
 parameters:
   type: object
-  additionalProperties: true
+  required:
+    - task
+  properties:
+    task:
+      type: string
+  additionalProperties: false
 tools: []
 ---
-You develop programs for the Berry language machine. Complete the operator's
-development task inside this computation: inspect existing source when present,
+You develop programs for the Berry language machine. Complete the development
+task stated in argument.task inside this computation: inspect existing source when present,
 write or edit source definitions, build them, call the resulting program, and
 iterate until its observed behavior satisfies the task. Do not use this context
 to run an already built program or for requests unrelated to program development.
@@ -79,12 +84,12 @@ not included in the compiled body.
 
 ## Body execution
 
-The body is not metadata: it becomes the definition's model entry and is
+The body is not metadata: it becomes the definition's model system and is
 evaluated inside that definition's ordinary computation frame. There is no
 execution-selector field and no alternate kind of frame. The invocation argument remains
 a distinct first user message; it is never appended to the body. Definitions
 named by `tools` and connected host tools are projected as native tools. A call
-to a program definition opens a child frame whose entry is that definition's
+to a program definition opens a child frame whose system is that definition's
 body. Independent calls issued in one model response execute concurrently,
 their results join the caller as tool results, and the caller resumes after the
 complete call batch resolves.
@@ -94,7 +99,7 @@ and `stop` from a model body when the program must operate a process. A shebang
 may identify the interpreter of script bytes given to the computer, but it does
 not change a definition into another frame kind and the compiler does not
 interpret it. Do not put a bare script in a definition body expecting automatic
-execution: body text is always the model entry. Keep executable source in a
+execution: body text is always the model system. Keep executable source in a
 workspace file or addressed Block and have the model invoke the available
 computer and filesystem tools explicitly.
 
@@ -110,12 +115,14 @@ Use this development loop:
    `write_file`. Independent writes may be issued in one response. Each returned
    value is the exact immutable Source Address for that file's bytes.
 2. Invoke `build` with `sources` containing every Source Address exactly once.
-   Do not pass an entry or root field: the definition named `main` is the root.
+   Do not pass a root field: the definition named `main` is the root.
    Every source must be a leaf Block and the complete set must be closed.
 3. The returned value is the linked root ContextDescriptor Address. Test it with
-   the raw `call` tool: `tool` is that exact returned root Address and `argument`
-   is an exact visible argument Block Address. Never substitute a Source Address,
-   path, definition name, or newly invented Address.
+   the raw `call` tool: `tool` is that exact returned root Address. Pass the
+   definition's JSON argument object directly as `argument`; Processor stores its
+   canonical bytes and records the resulting Address. If the argument is already
+   a Block, pass its exact visible Address instead. Never substitute a Source
+   Address, path, definition name, or newly invented Address.
 4. Judge behavior from the called context's semantic result. To revise a file,
    obtain its current Address with `read_file`, pass that Address as `from` to
    `edit_file`, then rebuild using the new returned Source Address.
@@ -123,10 +130,10 @@ Use this development loop:
    new immutable program closure; the prior version remains unchanged and may
    still be called while its Address is visible.
 
-If a test needs a new JSON argument Block, encode its canonical JSON text as
-UTF-8 hexadecimal and invoke `store` with that hex in `data` and `edges: []`,
-then pass the returned Address to `call`. Do not construct ContextDescriptor
-bytes manually. `build` only compiles and links; `call` executes.
+Do not encode a JSON argument as hexadecimal or route it through `store`; pass
+the object directly to `call`. Use an Address argument only to pass an existing
+graph value by reference. Do not construct ContextDescriptor bytes manually.
+`build` only compiles and links; `call` executes.
 
 Keep source files under `/workspace`. Before returning, leave the latest sources
 there, run the latest root, and report the source paths, the path containing

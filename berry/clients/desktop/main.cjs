@@ -89,7 +89,7 @@ app.whenReady().then(() => {
 
   protocol.handle("berry", (request) => {
     const url = new URL(request.url)
-    const file = url.pathname === "/" || url.pathname === "" || url.pathname === "/memory" ? "/index.html" : decodeURIComponent(url.pathname)
+    const file = url.pathname === "/" || url.pathname === "" ? "/index.html" : decodeURIComponent(url.pathname)
     return net.fetch(pathToFileURL(path.join(RENDERER, file)).toString())
   })
 

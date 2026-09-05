@@ -33,6 +33,7 @@ const factory = new ModelFactory({
   fetch: globalThis.fetch,
 })
 const models = process.argv.length > 2 ? process.argv.slice(2) : ["minimax-m3", "gpt-5-mini", "glm-5.3"]
+const resultBytes = 1_000_000
 const bundle = compileSeed(readSource(join(root, "tests", "fixtures", "workflow")), "workflow")
 const bundleHash = createHash("sha256").update(bundle).digest("hex")
 const ARTIFACT = "574f524b464c4f575f4152544946414354"
@@ -82,6 +83,7 @@ for (const name of models) {
     const machine = new Machine({
       memory,
       heads: new VolatileHead(),
+      resultBytes,
       model: () => model,
       observe: (event) => trace.push(event),
     })
@@ -91,7 +93,7 @@ for (const name of models) {
     const last = context.messages.at(-1)
     const text = last?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n") ?? ""
     assert.match(text, /\bWORKFLOW_COMPLETE\b/)
-    assert.equal(machine.terminal, true)
+    assert.equal(machine.status, "terminal")
     assert.equal(machine.registers.tag.toString(), initial.tag.toString())
     const terminal = readEvent(memory, result.head)
     assert.equal(terminal.kind, "output")

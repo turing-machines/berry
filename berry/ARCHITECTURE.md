@@ -164,9 +164,11 @@ RelocatableGraph; it does not require another linker.
 The seed is operating-system source, not an evaluation fixture. Its `language`
 definition is an ordinary ContextDescriptor linked as one of `shell`'s direct
 tools. Only its ToolDefinition is projected in the shell;
-its full language and development guide becomes entry text only after the model
+its full language and development guide becomes system text only after the model
 invokes it. The source name `language` is erased by linking: runtime invocation
 records its descriptor Address, not a name-to-address table.
+Its required `task` argument carries the operator's development request across
+the clean frame boundary; a child never relies on its caller's unprojected input.
 
 The same parser, compiler, and linker serve first start and a running machine.
 The filesystem reader is only a boot-source container adapter. At runtime
@@ -199,10 +201,10 @@ linking merely writes their full hexadecimal spelling into the text where a
 symbolic reference occurred.
 
 Text is arbitrary textual data. It is not intrinsically code or executable.
-`entry` is only the role of an Address selected by a ContextDescriptor. Any Block whose
+`system` is only the role of an Address selected by a ContextDescriptor. Any Block whose
 data is valid UTF-8 can occupy that role. A selected Model consumes compiled
 Context and produces a Generation outside the deterministic step. Model identity
-is not embedded in the entry or origin record. A shebang has no Processor
+is not embedded in the system Block or origin record. A shebang has no Processor
 meaning; classical code runs only through an explicitly invoked World tool.
 
 Binary data requires no second memory species. Its bytes are the `Data` of an
@@ -231,11 +233,11 @@ A ContextDescriptor is not a Memory species. It is the Processor's contextual de
 of an ordinary Block selected as an execution target:
 
 ```text
-ContextDescriptor = ToolDefinition x entry-edge x finite-set(ContextDescriptor Address)
+ContextDescriptor = ToolDefinition x system-edge x finite-set(ContextDescriptor Address)
 ToolDefinition = { name, description, parameters }
 ```
 
-ContextDescriptor data is `u32be entry-edge-index`, then the canonical JSON form
+ContextDescriptor data is `u32be system-edge-index`, then the canonical JSON form
 of its ToolDefinition. No tag, magic, or version is present: selection as an
 execution target supplies the decoder. The indexed edge must stand as UTF-8
 text. Every other
@@ -266,6 +268,7 @@ origin(target, argument)
 frame(request, slot)
 selection(predecessor, head)
 input(predecessor, content)
+rejection(predecessor, reason)
 output(predecessor, items, finishReason)
 result(predecessor, request, slot, value)
 ```
@@ -337,9 +340,9 @@ into a context:
 
 ```text
 request  = origin Address, or the exact frame request:slot
-entry    = rendered text at the current ContextDescriptor's entry edge
+system   = rendered text at the current ContextDescriptor's system edge
 argument = Address
-messages = argument | input | output | result after base through head, compiled to model roles
+messages = argument | input | rejection | output | result after base through head, compiled to model roles
 tools    = direct ContextDescriptors + connected tools + raw call
 ```
 
@@ -347,8 +350,10 @@ The execution line is an event stream; the Model boundary is a message stream.
 Compilation first projects the invocation argument as one user message; this
 derived message is not an `input` event. It then maps each projected event after
 `base` to exactly one message: input becomes its user content, output becomes an
-assistant message with optional calls, and result becomes a tool message. Frame
-and selection are execution structure and remain unprojected. The entry remains
+assistant message with optional calls, result becomes a tool message, and a
+rejected invalid Generation becomes one user-role correction for the next Model
+step without becoming operator input. Frame
+and selection are execution structure and remain unprojected. The system remains
 the separate system projection. A call identifier is exactly `request:slot`; a
 result's `value` is its sole returned Address and is never duplicated in its content.
 These fields are the model message algebra, not provider identifiers.
@@ -368,8 +373,25 @@ is terminal exactly when its selected head is a `stop` output and its segment ha
 neither an open frame nor an unresolved connected tool. Thus provider `stop`
 while either remains is a recorded wait state, not a return.
 
+A Generation that cannot be lowered to the standing algebra appends
+`rejection(predecessor, reason)` instead of an output. This makes the proposal's
+failure and its correction durable and immediately schedules the same Model
+again under the ordinary step bound. It never fabricates an invocation. Once a
+connected handler has a recorded invocation, its ordinary domain failure is an
+ordinary JSON value `{error}` resolved through that invocation; cancellation
+and broken runtime invariants still abort the run.
+
 Context compilation is not Memory and creates no Blocks. Recompiling the same head
 yields the same context.
+
+Projection of a connected-tool result is uniformly bounded by the positive
+`resultBytes` limit supplied when Processor is composed. A result Block no
+larger than that limit is rendered completely. For a larger Block the compiler
+renders its first `resultBytes`, its exact Address and total byte length, and a
+canonical `load {from, offset, length}` continuation. Its complete bytes remain
+unchanged in Memory. This law depends only on Block size, never on which Tool
+returned it; adapter-specific representations may improve semantics but cannot
+widen the Context boundary.
 
 For execution, `Processor.state(head)` folds the line once. It returns terminal,
 waiting with the exact open `{frame, head}` children and connected tool
@@ -388,19 +410,23 @@ the graph needs no second copy of those arguments. Both lower to the same
 `invoke(tool Address, argument Address)` output item. Recompilation renders a
 connected pair through that inverse projection. A ContextDescriptor pair is
 rendered under its visible definition when the argument decodes to a JSON
-object; otherwise it renders raw `call {tool, argument}`. The transient
+object; otherwise it renders raw `call {tool, argument}`. An object supplied to
+raw `call` is encoded as that same canonical leaf; an Address selects an
+already-standing argument Block without copying it. The transient
 name-to-Address bindings are derived afresh and are never stored as names in
-Memory. A raw projection makes both operand Addresses visible because it prints
-their exact spellings. A named projection exposes no operand implicitly; when
+Memory. A raw projection always makes its tool Address visible and makes the
+argument Address visible only when it prints that exact spelling. A named
+projection exposes no operand implicitly; when
 its projector explicitly prints an argument edge's exact Address, that printed
 edge becomes visible by the same rule as every other printed Address.
 
 An Address is accepted from a Model only when its exact 64-hex spelling was
 made visible in that context. There are no relative names, paths, aliases, or
 implicit namespace lookup. A Block load renders its data and complete edge
-set; those addresses become available for later invocations. The projection
-does not recursively expand a closure. An edge of the entry Block becomes
-addressable only when its exact spelling occurs in the rendered entry text;
+set; those addresses become available for later invocations. An empty edge set
+has no rendering because it carries no address or authority. The projection does
+not recursively expand a closure. An edge of the system Block becomes
+addressable only when its exact spelling occurs in the rendered system text;
 an unprinted edge conveys no authority. ContextDescriptor and direct-tool Addresses are
 not made addressable merely because their ToolDefinitions became model tools.
 The visible set crosses the Model boundary as a canonically sorted frozen array,
@@ -415,10 +441,14 @@ invoke(tool Address, argument Address)
 ```
 
 Both Addresses must stand. A Model may originate either Address only through a
-definition visible in its exact compiled Context. `call {tool, argument}` is
-the raw provider projection of the same pair, not a second recorded operation.
-It requires two exact visible Addresses and performs no path, alias, relative
-lookup, implicit argument construction, or context inheritance.
+definition or value visible in its exact compiled Context; an object operand is
+materialized by the Processor projection and therefore derives its Address.
+`call {tool, argument}` is the raw provider projection of the same pair, not a
+second recorded operation. `tool` must be an exact visible Address. An
+object-valued `argument` is canonical JSON materialized as a leaf; an
+Address-valued argument must be exact and visible and selects an existing
+Block. Neither form performs path, alias, relative lookup, or context
+inheritance.
 
 A connected `Tool` is an explicitly composed vector entry:
 
@@ -439,18 +469,20 @@ two operand Addresses and returns one standing value Address. Equal descriptor
 bytes with different handlers are rejected because one Address cannot denote
 two effects.
 
-`load` and `store` are the two connected Processor tools. A `load` argument is
-the addressed Block itself and the result returns that same Address, making its
-contents and edges visible. A named `store` call appends exactly
+`load` and `store` are the two connected Processor tools. A `load` argument
+contains one source edge plus canonical offset and length data. Length cannot
+exceed the same composed `resultBytes` limit. A complete read returns the source
+Address; a partial read appends the selected bytes with the source edge set as
+an ordinary Block. A named `store` call appends exactly
 `Block(data, edges)` as its argument and returns that same Address. Neither
-operation creates a JSON argument envelope. `spawn`,
+operation creates a destination. `spawn`,
 `stdin`, and `stop` are independently connected World tools over `Computer`.
 They differ in authority, not invocation mechanics. Source ContextDescriptors
 use the same invocation pair but are absent from `ToolSet`; that absence selects
 the frame mechanism below. Every unresolved invocation has exactly one of a
 connected handler and a selected context frame; neither or both is invalid.
 For completed history no handler is required. A ToolDefinition target is a leaf;
-a ContextDescriptor target necessarily has its entry edge. This
+a ContextDescriptor target necessarily has its system edge. This
 standing distinction determines result projection, so changing current
 authority cannot reinterpret an immutable historical result.
 
@@ -460,8 +492,11 @@ filesystem port. Paths remain external arguments. File bytes become ordinary
 Blocks; directory structure uses the application graph protocol in section 7.
 `web_search` and `web_fetch` are connected adapter tools over HTTP. Search
 results and finite HTTP observations are canonical JSON leaf Blocks; every
-successful GET returns the exact response bytes in an ordinary leaf Block.
-A destination adds a filesystem effect without changing that result. None
+successful GET admits the exact response bytes as an ordinary leaf Block.
+HTML returns a readable text Block with one edge to those source bytes; a
+binary response returns a compact JSON Block with the same edge; already
+textual data returns its bytes directly. A destination writes the exact bytes
+and returns a compact receipt instead of injecting the body into Model context. None
 changes invocation, result, or Memory semantics.
 
 `build` is another connected tool, but it has no outside effect: composition
@@ -482,7 +517,7 @@ mechanism:
 3. A non-projected selection advances the caller line and names its selected
    child head. Its first value is the frame itself.
 4. The frame Address is the initial child head. Folding it selects the child
-   target and its ContextDescriptor entry edge while inheriting the caller's
+   target and its ContextDescriptor system edge while inheriting the caller's
    `tag`.
 5. Every child advance appends another selection to the caller. A nested advance
    copies this path once per ancestor until the new child head is reachable from
@@ -601,7 +636,8 @@ successful whole-file replacement itself is atomic.
 Web tools are explicit connected effects, not Processor operations. Their
 network client, credentials, HTTP rules, timeout, and response-size bound live
 in adapters. `web_fetch` may write exact response bytes through the same
-filesystem port; it does not introduce a second file authority or data format.
+filesystem port; readable and compact response projections are ordinary graph
+values and introduce neither a second file authority nor a Memory species.
 The stable `request:slot` identity is forwarded as the HTTP idempotency key.
 
 For any invocation, request identity is exactly `(request Address, slot)`. Its
@@ -615,7 +651,8 @@ semantics for an arbitrary outside system that does not accept such an identity.
 ## 16. Transport
 
 Server is a stateless transport over World. Its complete current read surface
-is the selected head and activity, the exact compiled Context, one Block by
+is the lightweight selected state, the complete selected execution trace,
+composition's selected Model and available Model catalog, the exact compiled Context, one Block by
 Address in structured or raw-byte form, and the Bundle rooted at the selected
 head. Its write surface is operator input, resume, interrupt, and optional
 model selection. Address text and input base64 are parsed only at this
@@ -623,6 +660,12 @@ boundary. WebSocket notifications are wakeups for head or activity changes;
 they are never another state channel. Requests admit absent origins, loopback,
 `file:`, the exact privileged Desktop origin `berry://app`, and explicitly
 configured origins; no other `berry:` authority is admitted.
+
+The state page contains only head, activity, graph-derived Processor status, and Model selection
+so polling never transfers history. The trace page contains the root registers
+and every uniquely addressed event reachable through the selected line and its
+selection edges; event operands remain exact Addresses and Blocks remain
+available separately by Address.
 
 The public wire contains plain JSON and imports no runtime type. It exposes no
 source symbols, paths, namespace, payload type, process registry, or mutable

@@ -19,6 +19,7 @@ import type { Computer, ComputerEvent, ComputerProcess } from "../world/computer
 import { ComputerTools } from "../world/computer-tools.ts"
 
 const encoder = new TextEncoder()
+const resultBytes = 1_000_000
 const decoder = new TextDecoder()
 const schema = Object.freeze({ type: "object" as const, additionalProperties: true })
 
@@ -110,6 +111,7 @@ test("spawn, stdin, and stop are independent addressed tools", async () => {
   const machine = new Machine({
     memory,
     heads: new VolatileHead(),
+    resultBytes,
     model: () => model,
     tools: tools.tools,
     observe: (event) => {
@@ -121,7 +123,7 @@ test("spawn, stdin, and stop are independent addressed tools", async () => {
   const run = await machine.run(8)
 
   assert.equal(run.steps, 4)
-  assert.equal(machine.terminal, true)
+  assert.equal(machine.status, "terminal")
   assert.deepEqual(names, ["spawn", "stdin", "stop"])
   assert.equal(launches.length, 1)
   assert.match(launches[0] as string, /^[0-9a-f]{64}:0$/)
@@ -148,7 +150,7 @@ test("one native batch waits for both a context frame and a world tool", async (
   const rootContexts: Context[] = []
   const model: Model = {
     generate: async (context) => {
-      if (context.entry === "CHILD") {
+      if (context.system === "CHILD") {
         await new Promise((resolve) => setTimeout(resolve, 5))
         return ScriptedModel.say("child done")
       }
@@ -164,6 +166,7 @@ test("one native batch waits for both a context frame and a world tool", async (
   const machine = new Machine({
     memory,
     heads: new VolatileHead(),
+    resultBytes,
     model: () => model,
     tools: tools.tools,
     observe: (event) => { if (event.kind === "machine.head") transitions.push(event.transition) },
@@ -210,6 +213,7 @@ test("raw call addresses a connected tool without opening a frame", async () => 
   const machine = new Machine({
     memory,
     heads: new VolatileHead(),
+    resultBytes,
     model: () => model,
     tools: [echo],
     observe: (event) => { if (event.kind === "machine.head") transitions.push(event.transition) },
@@ -218,7 +222,7 @@ test("raw call addresses a connected tool without opening a frame", async () => 
 
   await machine.run(3)
 
-  assert.equal(machine.terminal, true)
+  assert.equal(machine.status, "terminal")
   assert.equal(invokedArgument, argument.toString())
   assert.equal(memory.get(new Block(encodeJson({ tool: toolAddress.toString(), argument: argument.toString() }), [toolAddress, argument]).address), undefined)
   const replayed = model.contexts[1]?.messages.find((message) => message.role === "assistant" && message.calls !== undefined)
@@ -249,6 +253,7 @@ test("classic computer execution remains an addressed world tool", async () => {
     const machine = new Machine({
       memory,
       heads: new VolatileHead(),
+      resultBytes,
       model: () => model,
       tools: tools.tools,
       observe: (event) => trace.push(event.kind),
@@ -258,7 +263,7 @@ test("classic computer execution remains an addressed world tool", async () => {
     const run = await machine.run(3)
 
     assert.equal(run.steps, 2)
-    assert.equal(machine.terminal, true)
+    assert.equal(machine.status, "terminal")
     assert.equal(trace.filter((kind) => kind === "processor.fork").length, 0)
     assert.equal(trace.filter((kind) => kind === "processor.join").length, 0)
     assert.equal(trace.filter((kind) => kind === "processor.result").length, 1)

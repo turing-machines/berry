@@ -3,13 +3,13 @@ import { toolDefinitionData } from "../processor/context-descriptor.ts"
 import type { ContextDescriptorSource, SourceSet } from "./source-format.ts"
 
 const encoder = new TextEncoder()
-const entrySymbol = (name: string): string => `${name}\u0000entry`
+const systemSymbol = (name: string): string => `${name}\u0000system`
 
 const target = (descriptor: ContextDescriptorSource): RelocatableBlock => {
-  const entry = entrySymbol(descriptor.name)
+  const system = systemSymbol(descriptor.name)
   return Object.freeze({
-    data: Object.freeze([{ symbol: entry, value: "index" as const }, toolDefinitionData(descriptor)]),
-    edges: Object.freeze([entry, ...descriptor.tools]),
+    data: Object.freeze([{ symbol: system, value: "index" as const }, toolDefinitionData(descriptor)]),
+    edges: Object.freeze([system, ...descriptor.tools]),
   })
 }
 
@@ -36,7 +36,7 @@ export const compileSource = (source: SourceSet, root: string): RelocatableGraph
   }
   const blocks = new Map<string, RelocatableBlock>()
   for (const descriptor of source.values()) {
-    blocks.set(entrySymbol(descriptor.name), Object.freeze({ data: Object.freeze([encoder.encode(descriptor.body)]), edges: Object.freeze([]) }))
+    blocks.set(systemSymbol(descriptor.name), Object.freeze({ data: Object.freeze([encoder.encode(descriptor.body)]), edges: Object.freeze([]) }))
     blocks.set(descriptor.name, target(descriptor))
   }
   return Object.freeze({ root, blocks })
