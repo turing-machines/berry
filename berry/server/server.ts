@@ -31,7 +31,6 @@ const contextPage = (world: World): WireContext => {
   const context = world.compile()
   return {
     system: context.system,
-    argument: context.argument,
     messages: context.messages.map((message) => ({
       ...message,
       content: message.content.map((part) => part.kind === "text" ? part : { kind: "data" as const, address: part.address, mediaType: part.mediaType }),

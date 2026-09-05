@@ -8,7 +8,7 @@ import { contextInvocation, line, registers, type Line, type Registers } from ".
 import { contentEdges, invocationAt, isInvocation, isOutputContent, readEvent, requestId, type Content, type Event, type Invocation } from "./record.ts"
 import { decodeJson, isJsonObject, jsonText, type Json } from "./json.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
-import { encodeInvocation, invocationDefinition, returnDefinition, type ToolSet } from "./invocation.ts"
+import { encodeInvocation, invocationDefinition, reference, returnDefinition, type ToolSet } from "./invocation.ts"
 
 const blockText = (block: Block, resultBytes: number): string => {
   const bytes = block.data()
@@ -20,8 +20,8 @@ const blockText = (block: Block, resultBytes: number): string => {
   } catch {
     data = encodeHex(shown)
   }
-  const clipped = bytes.length <= resultBytes ? "" : `${data === "" ? "" : "\n"}value ${block.address} · ${bytes.length} bytes · showing 0:${shown.length}; continue with load {"from":"${block.address}","offset":${shown.length},"length":${resultBytes}}`
-  const edges = block.edges.length === 0 ? "" : `${data === "" && clipped === "" ? "" : "\n"}edges {${block.edges.map((edge, index) => `${index}: ${edge}`).join(", ")}}`
+  const clipped = bytes.length <= resultBytes ? "" : `${data === "" ? "" : "\n"}value ${reference(block.address)} · ${bytes.length} bytes · showing 0:${shown.length}; continue with load {"from":"${reference(block.address)}","offset":${shown.length},"length":${resultBytes}}`
+  const edges = block.edges.length === 0 ? "" : `${data === "" && clipped === "" ? "" : "\n"}edges {${block.edges.map((edge, index) => `${index}: ${reference(edge)}`).join(", ")}}`
   return `${data}${clipped}${edges}`
 }
 
@@ -46,21 +46,15 @@ type CallProjection = Readonly<{ call: Readonly<{ tool: string; args: Json }>; a
 
 const toolCall = (memory: Memory, invocation: Invocation, contexts: Compiled["contexts"], tools: ToolSet): CallProjection => {
   const connected = tools.addressed(invocation.tool)
-  if (connected !== undefined) {
-    const argument = memory.get(invocation.argument)
-    if (argument === undefined) throw new Error(`tool argument does not stand: ${invocation.argument}`)
-    const args = connected.project(argument)
-    const rendered = jsonText(args)
-    return { call: { tool: connected.definition.name, args }, addresses: argument.edges.filter((edge) => rendered.includes(edge.toString())) }
-  }
-  const definition = contexts.find((binding) => binding.address.equals(invocation.tool))?.definition
+  const definition = connected?.definition ?? contexts.find((binding) => binding.address.equals(invocation.tool))?.definition
   const block = memory.get(invocation.argument)
   if (block === undefined) throw new Error(`argument does not stand: ${invocation.argument}`)
   const argument = jsonValue(block)
-  if (definition !== undefined && isJsonObject(argument)) return { call: { tool: definition.name, args: argument }, addresses: [] }
-  const call = encodeInvocation(memory, invocation)
-  const addressed = isJsonObject(call.args) && typeof call.args["argument"] === "string"
-  return { call, addresses: addressed ? [invocation.tool, invocation.argument] : [invocation.tool] }
+  if (definition !== undefined && isJsonObject(argument)) {
+    const rendered = jsonText(argument)
+    return { call: { tool: definition.name, args: argument }, addresses: block.edges.filter((edge) => rendered.includes(reference(edge))) }
+  }
+  return { call: encodeInvocation(invocation), addresses: [invocation.tool, invocation.argument] }
 }
 
 const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result" }>, terminal: Address | undefined, resultBytes: number): Readonly<{ content: readonly MessagePart[]; addresses: readonly Address[] }> => {
@@ -79,8 +73,7 @@ const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result
     return { content: [{ kind: "text", text: blockText(block, resultBytes) }], addresses: block.edges }
   }
   if (returned.content.length === 0) {
-    const value = jsonValue(block)
-    return { content: [{ kind: "text", text: typeof value === "string" ? value : blockText(block, resultBytes) }], addresses: block.edges }
+    return { content: [{ kind: "text", text: blockText(block, resultBytes) }], addresses: block.edges }
   }
   return { content: contentParts(memory, returned.content), addresses: contentEdges(returned.content) }
 }
@@ -103,15 +96,17 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   }).sort((left, right) => left.definition.name < right.definition.name ? -1 : left.definition.name > right.definition.name ? 1 : 0)
   const base = history.findIndex(({ address }) => address.equals(state.base))
   if (base < 0) throw new Error("base is not on the selected line")
-  const addresses = new Set<string>(text.edges.filter((edge) => system.includes(edge.toString())).map(String))
+  const addresses = new Set<string>(text.edges.filter((edge) => system.includes(reference(edge))).map(String))
   addresses.add(invoked.argument.toString())
   const argument = memory.get(invoked.argument)
   if (argument === undefined) throw new Error(`argument does not stand: ${invoked.argument}`)
   const argumentJson = jsonValue(argument)
-  const argumentAddress = invoked.argument.toString()
+  const argumentAddress = reference(invoked.argument)
+  const renderedArgument = argumentJson === undefined ? blockText(argument, resultBytes) : jsonText(argumentJson)
+  for (const edge of argument.edges) if (renderedArgument.includes(reference(edge))) addresses.add(edge.toString())
   const messages: ContextMessage[] = [{
     role: "user",
-    content: [{ kind: "text", text: argumentJson === undefined ? `argument reference ${argumentAddress}` : `argument ${jsonText(argumentJson)}\nargument address ${argumentAddress}` }],
+    content: [{ kind: "text", text: `argument ${renderedArgument}\nargument address ${argumentAddress}` }],
   }]
   const selected = new Map<string, Address>()
   for (let at = base + 1; at < history.length; at += 1) {
@@ -157,14 +152,13 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       if (target.edges.length !== 0 && terminal === undefined) throw new Error("context result has no selected return")
       const projection = resultProjection(memory, event, terminal, resultBytes)
       for (const address of projection.addresses) addresses.add(address.toString())
-      messages.push({ role: "tool", call: requestId(event.request, event.slot), value: event.value.toString(), content: projection.content })
+      messages.push({ role: "tool", call: requestId(event.request, event.slot), value: reference(event.value), content: projection.content })
       selected.delete(id)
     }
   }
   const context = Object.freeze({
     request: invoked.request,
     system,
-    argument: argumentAddress,
     messages: Object.freeze(messages),
     tools: Object.freeze([...contexts.map((binding) => binding.definition), ...tools.bindings.map((binding) => binding.definition), invocationDefinition, returnDefinition]),
     addresses: Object.freeze([...addresses].sort()),

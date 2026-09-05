@@ -13,9 +13,9 @@ Memory → Processor → Machine → World
   exchanges rooted closures as canonical Bundles.
 - `processor/` compiles one selected execution line into an LLM Context and
   records symmetric `invoke(tool Address, argument Address)` and
-  `result(request, value Address)` transitions. A context return selects a JSON
-  value or an existing visible Block by Address; its terminal head remains only
-  execution state.
+  `result(request, value Address)` transitions. A context return materializes
+  data or selects one visible Block before recording that Address; its terminal
+  head remains only execution state.
 - `machine.ts` owns the selected head, asks the selected Model for each ready
   frame's next generation, drives fanout concurrently, records each success or
   executor failure through one result transition without cancelling siblings,
@@ -44,8 +44,8 @@ machine:
 ```text
 write_file(source text) -> Source Address
 build(all Source Addresses) -> main ContextDescriptor Address
-call(root ContextDescriptor Address, JSON value | argument Address) -> frame
-return(JSON value | result Address) -> caller result
+call(sha256:root, value | sha256:argument) -> frame
+return(value | sha256:result) -> caller result
 ```
 
 `build` links directly into the standing append-only Memory. It creates no
@@ -54,6 +54,10 @@ an edit derives a new closure, and both versions remain callable while reachable
 The seed exposes an ordinary `language` ContextDescriptor whose system is the
 on-demand guide for this cycle; its source name is resolved and erased by the
 same linker as every other direct tool.
+At the Model boundary only an exact `sha256:<64 lowercase hex>` string is a
+reference. It must name a visible Block. Every other string or JSON value is
+data; references nested in JSON become direct edges of its argument Block. The
+execution graph records only Addresses.
 
 ## Execution
 

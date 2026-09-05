@@ -2,9 +2,9 @@ import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { encodeHex } from "../processor/hex.ts"
 import { encodeJson, isJsonObject, type Json } from "../processor/json.ts"
-import type { Context, ToolDefinition } from "../processor/model.ts"
+import type { ToolDefinition } from "../processor/model.ts"
 import { requestId } from "../processor/record.ts"
-import { argumentObject, decodeArgument, encodeArgument, exactArguments, type Tool, type ToolInvocation } from "../processor/invocation.ts"
+import { argumentEdge, argumentObject, exactArguments, REFERENCE_PATTERN, type Tool, type ToolInvocation } from "../processor/invocation.ts"
 import type { Computer, ComputerEvent, ComputerLaunch, ComputerProcess } from "./computer.ts"
 
 type Observation = Readonly<{ state: "running" | "exited"; events: readonly ComputerEvent[]; truncated: boolean }>
@@ -120,7 +120,7 @@ const spawnArguments = (args: Readonly<Record<string, Json>>): Readonly<{
   return Object.freeze({ command, ...(cwd === undefined ? {} : { cwd }), ...(environment === undefined ? {} : { environment: environment as Readonly<Record<string, string>> }), ...(waitMs === undefined ? {} : { waitMs }) })
 }
 
-const stdinArguments = (args: Readonly<Record<string, Json>>): Readonly<{
+const stdinArguments = (memory: Memory, argument: Address, args: Readonly<Record<string, Json>>): Readonly<{
   process: string
   text?: string
   from?: Address
@@ -132,12 +132,12 @@ const stdinArguments = (args: Readonly<Record<string, Json>>): Readonly<{
   const text = args["text"]
   const from = args["from"]
   if (text !== undefined && typeof text !== "string") throw new Error("stdin.text must be a string")
-  if (from !== undefined && typeof from !== "string") throw new Error("stdin.from must be an address")
+  if (from !== undefined && typeof from !== "string") throw new Error("stdin.from must be a reference")
   if (text !== undefined && from !== undefined) throw new Error("stdin takes text or from, not both")
   const end = args["end"] ?? false
   if (typeof end !== "boolean") throw new Error("stdin.end must be boolean")
   const waitMs = wait(args["waitMs"])
-  return Object.freeze({ process, ...(text === undefined ? {} : { text }), ...(from === undefined ? {} : { from: Address.parse(from) }), end, ...(waitMs === undefined ? {} : { waitMs }) })
+  return Object.freeze({ process, ...(text === undefined ? {} : { text }), ...(from === undefined ? {} : { from: argumentEdge(memory, argument, from, "stdin.from") }), end, ...(waitMs === undefined ? {} : { waitMs }) })
 }
 
 const stopArguments = (args: Readonly<Record<string, Json>>): string => {
@@ -199,11 +199,6 @@ export class ComputerTools {
     }
     return {
       definition,
-      encode: (memory, _context, args) => {
-        spawnArguments(args)
-        return encodeArgument(memory, args)
-      },
-      project: (argument) => decodeArgument(argument, "spawn"),
       execute: (memory, invocation, signal) => this.#once(invocation, async () => {
         const args = spawnArguments(argumentObject(memory, invocation.argument, "spawn"))
         const id = requestId(invocation.request, invocation.slot)
@@ -232,7 +227,7 @@ export class ComputerTools {
         properties: {
           process: { type: "string" },
           text: { type: "string" },
-          from: { type: "string" },
+          from: { type: "string", pattern: REFERENCE_PATTERN },
           end: { type: "boolean" },
           waitMs: { type: "integer", minimum: 1 },
         },
@@ -240,22 +235,13 @@ export class ComputerTools {
     }
     return {
       definition,
-      encode: (memory, context: Context, args) => {
-        const parsed = stdinArguments(args)
-        if (parsed.from === undefined) return encodeArgument(memory, args)
-        if (!context.addresses.includes(parsed.from.toString())) throw new Error(`stdin.from is not visible: ${parsed.from}`)
-        return encodeArgument(memory, args, [parsed.from])
-      },
-      project: (argument) => decodeArgument(argument, "stdin"),
       execute: (memory, invocation, signal) => this.#once(invocation, async () => {
-        const args = stdinArguments(argumentObject(memory, invocation.argument, "stdin"))
+        const args = stdinArguments(memory, invocation.argument, argumentObject(memory, invocation.argument, "stdin"))
         const session = this.#sessions.get(args.process)
         if (session === undefined) throw new Error(`process does not stand: ${args.process}`)
         let bytes: Uint8Array = new Uint8Array()
         if (args.text !== undefined) bytes = new TextEncoder().encode(args.text)
         if (args.from !== undefined) {
-          const argument = memory.get(invocation.argument)
-          if (argument === undefined || !argument.edges.some((edge) => edge.equals(args.from as Address))) throw new Error("stdin argument does not hold from")
           const block = memory.get(args.from)
           if (block === undefined) throw new Error(`stdin source does not stand: ${args.from}`)
           bytes = block.data()
@@ -274,11 +260,6 @@ export class ComputerTools {
     }
     return {
       definition,
-      encode: (memory, _context, args) => {
-        stopArguments(args)
-        return encodeArgument(memory, args)
-      },
-      project: (argument) => decodeArgument(argument, "stop"),
       execute: (memory, invocation) => this.#once(invocation, async () => {
         const process = stopArguments(argumentObject(memory, invocation.argument, "stop"))
         const session = this.#sessions.get(process)

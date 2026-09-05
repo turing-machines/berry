@@ -4,10 +4,10 @@ import type { Context, Generation, GenerationItem } from "./model.ts"
 import { compile as compileContext, type Compiled } from "./compile.ts"
 import { appendContent, appendEvent, isInvocation, readEvent, requestId, type Content, type Event, type Invocation, type OutputItem } from "./record.ts"
 import { line, predecessor, registers, type Line, type Registers } from "./registers.ts"
-import { encodeJson, jsonObject } from "./json.ts"
+import { jsonObject } from "./json.ts"
 import { mediaType } from "./media.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
-import { decodeInvocation, decodeReturn, invocationDefinition, returnDefinition, ToolSet, type Tool, type ToolInvocation } from "./invocation.ts"
+import { decodeInvocation, decodeReturn, invocationDefinition, materialize, returnDefinition, ToolSet, type Tool, type ToolInvocation } from "./invocation.ts"
 import { processorTools } from "./tools.ts"
 
 export type ProcessorTrace =
@@ -60,9 +60,9 @@ const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem
   const args = jsonObject(item.arguments, `${item.tool} arguments`)
   if (item.tool === invocationDefinition.name) return decodeInvocation(memory, context, tools, args)
   const target = compiled.contexts.find((binding) => binding.definition.name === item.tool)?.address
-  if (target !== undefined) return { kind: "invoke", tool: target, argument: memory.append(encodeJson(args), []) }
+  if (target !== undefined) return { kind: "invoke", tool: target, argument: materialize(memory, context, args, `${item.tool} arguments`) }
   const binding = tools.named(item.tool)
-  if (binding !== undefined) return { kind: "invoke", tool: binding.address, argument: binding.encode(memory, context, args) }
+  if (binding !== undefined) return { kind: "invoke", tool: binding.address, argument: materialize(memory, context, args, `${item.tool} arguments`) }
   throw new Error(`unknown tool: ${item.tool}`)
 }
 

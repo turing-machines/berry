@@ -1,9 +1,9 @@
 import { Address } from "../memory/address.ts"
-import { edgeSet, type Block } from "../memory/block.ts"
+import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { decodeJson, encodeJson, isJsonObject, type Json } from "../processor/json.ts"
-import type { Context, ToolDefinition } from "../processor/model.ts"
-import { argumentObject, decodeArgument, exactArguments, type Tool } from "../processor/invocation.ts"
+import type { ToolDefinition } from "../processor/model.ts"
+import { argumentEdge, argumentObject, exactArguments, REFERENCE_PATTERN, type Tool } from "../processor/invocation.ts"
 
 export type FileValue =
   | Readonly<{ kind: "file"; size: number; read(): Uint8Array }>
@@ -42,19 +42,6 @@ const pathArgument = (args: Readonly<Record<string, Json>>, name: string): strin
   const path = args["path"]
   if (typeof path !== "string" || path === "") throw new Error(`${name}.path must be a non-empty string`)
   return path
-}
-
-const referenced = (memory: Memory, context: Context, value: Json | undefined, name: string): Address => {
-  let address: Address
-  try { address = Address.parse(typeof value === "string" ? value : "") } catch { throw new Error(`${name} must be an address`) }
-  if (!context.addresses.includes(address.toString())) throw new Error(`${name} is not visible: ${address}`)
-  if (memory.get(address) === undefined) throw new Error(`${name} does not stand: ${address}`)
-  return address
-}
-
-const oneEdge = (argument: Block, name: string): Address => {
-  if (argument.edges.length !== 1) throw new Error(`${name} argument must hold exactly one edge`)
-  return argument.edges[0] as Address
 }
 
 const index = (edges: readonly Address[], address: Address): number => {
@@ -119,25 +106,6 @@ const directoryEntries = (memory: Memory, address: Address, limits: FileLimits, 
   return Object.freeze({ kind: "directory", entries: Object.freeze(entries) })
 }
 
-const sourceArgument = (memory: Memory, context: Context, args: Readonly<Record<string, Json>>, name: string, extra: Readonly<Record<string, Json>>): Address => {
-  const source = referenced(memory, context, args["from"], `${name}.from`)
-  const edges = edgeSet([source])
-  return memory.append(encodeJson({ ...extra, from: index(edges, source) }), edges)
-}
-
-const sourceProjection = (argument: Block, name: string): Readonly<Record<string, Json>> => {
-  const args = decodeJson(argument.data())
-  if (!isJsonObject(args) || args["from"] !== 0) throw new Error(`${name} argument has an invalid edge index`)
-  return Object.freeze({ ...args, from: oneEdge(argument, name).toString() })
-}
-
-const pathProjection = (argument: Block, name: string): Readonly<Record<string, Json>> => {
-  const args = decodeArgument(argument, name)
-  exactArguments(args, ["path"])
-  pathArgument(args, name)
-  return args
-}
-
 const editArguments = (value: Json | undefined): readonly Edit[] => {
   if (!Array.isArray(value) || value.length === 0) throw new Error("edit_file.edits must be a non-empty array")
   return Object.freeze(value.map((held, at): Edit => {
@@ -199,7 +167,7 @@ const applyEdits = (text: string, edits: readonly Edit[]): string => {
   return result
 }
 
-const fileTool = (definition: ToolDefinition, encode: Tool["encode"], project: Tool["project"], execute: Tool["execute"]): Tool => Object.freeze({ definition, encode, project, execute })
+const fileTool = (definition: ToolDefinition, execute: Tool["execute"]): Tool => Object.freeze({ definition, execute })
 
 export class FileTools {
   readonly tools: readonly Tool[]
@@ -221,12 +189,6 @@ export class FileTools {
       parameters: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" } } },
     }
     return fileTool(definition,
-      (memory, _context, args) => {
-        exactArguments(args, ["path"])
-        pathArgument(args, name)
-        return memory.append(encodeJson(args), [])
-      },
-      (argument) => pathProjection(argument, name),
       async (memory, invocation) => {
         const args = argumentObject(memory, invocation.argument, name)
         exactArguments(args, ["path"])
@@ -243,40 +205,24 @@ export class FileTools {
     const name = "write_file"
     const definition: ToolDefinition = {
       name,
-      description: "Write exact bytes to one workspace file. Supply complete new UTF-8 text or the Address of a visible Block in from. The returned value is the written byte Block; replay writes the same value.",
-      parameters: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" }, text: { type: "string" }, from: { type: "string" } } },
+      description: "Write exact bytes to one workspace file. Supply complete new UTF-8 text or a visible sha256: Block reference in from. The returned value is the written byte Block; replay writes the same value.",
+      parameters: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" }, text: { type: "string" }, from: { type: "string", pattern: REFERENCE_PATTERN } } },
     }
     return fileTool(definition,
-      (memory, context, args) => {
+      async (memory, invocation) => {
+        const args = argumentObject(memory, invocation.argument, name)
         exactArguments(args, ["path"], ["text", "from"])
         const path = pathArgument(args, name)
         if ((args["text"] === undefined) === (args["from"] === undefined)) throw new Error(`${name} requires exactly one of text and from`)
         let source: Address
-        if (args["text"] !== undefined) {
-          if (typeof args["text"] !== "string") throw new Error(`${name}.text must be a string`)
-          source = memory.append(encoder.encode(args["text"]), [])
-        } else {
-          const referencedAddress = referenced(memory, context, args["from"], `${name}.from`)
-          const referencedBlock = memory.get(referencedAddress)
-          if (referencedBlock === undefined) throw new Error(`${name}.from does not stand: ${referencedAddress}`)
-          source = memory.append(referencedBlock.data(), [])
+        if (typeof args["text"] === "string") source = memory.append(encoder.encode(args["text"]), [])
+        else if (args["text"] !== undefined) throw new Error(`${name}.text must be a string`)
+        else {
+          const held = argumentEdge(memory, invocation.argument, args["from"], `${name}.from`)
+          const block = memory.get(held)
+          if (block === undefined) throw new Error(`${name}.from does not stand: ${held}`)
+          source = memory.append(block.data(), [])
         }
-        const edges = edgeSet([source])
-        return memory.append(encodeJson({ path, from: index(edges, source) }), edges)
-      },
-      (argument) => {
-        const args = sourceProjection(argument, name)
-        exactArguments(args, ["path", "from"])
-        pathArgument(args, name)
-        return args
-      },
-      async (memory, invocation) => {
-        const argument = memory.get(invocation.argument)
-        if (argument === undefined) throw new Error(`${name} argument does not stand`)
-        const args = sourceProjection(argument, name)
-        exactArguments(args, ["path", "from"])
-        const path = pathArgument(args, name)
-        const source = oneEdge(argument, name)
         const block = memory.get(source)
         if (block === undefined) throw new Error(`${name} source does not stand: ${source}`)
         if (block.data().length > this.#limits.bytes) throw new Error(`${name} exceeds byte limit ${this.#limits.bytes}`)
@@ -289,39 +235,24 @@ export class FileTools {
     const name = "edit_file"
     const definition: ToolDefinition = {
       name,
-      description: "Replace exact text or insert after a line in one UTF-8 workspace file. from is the visible Address returned by read_file and is the compare value: a different current value is refused, and a successful whole-file replacement is atomic. All edits are located in that immutable source before any replacement.",
+      description: "Replace exact text or insert after a line in one UTF-8 workspace file. from is the visible sha256: reference returned by read_file and is the compare value: a different current value is refused, and a successful whole-file replacement is atomic. All edits are located in that immutable source before any replacement.",
       parameters: {
         type: "object",
         required: ["path", "from", "edits"],
         additionalProperties: false,
         properties: {
           path: { type: "string" },
-          from: { type: "string" },
+          from: { type: "string", pattern: REFERENCE_PATTERN },
           edits: { type: "array", minItems: 1, items: { type: "object", required: ["new"], additionalProperties: false, properties: { old: { type: "string" }, new: { type: "string" }, all: { type: "boolean" }, expect: { type: "integer", minimum: 1 }, after: { type: "integer", minimum: 0 } } } },
         },
       },
     }
     return fileTool(definition,
-      (memory, context, args) => {
-        exactArguments(args, ["path", "from", "edits"])
-        const path = pathArgument(args, name)
-        editArguments(args["edits"])
-        return sourceArgument(memory, context, args, name, { path, edits: args["edits"] as Json })
-      },
-      (argument) => {
-        const args = sourceProjection(argument, name)
-        exactArguments(args, ["path", "from", "edits"])
-        pathArgument(args, name)
-        editArguments(args["edits"])
-        return args
-      },
       async (memory, invocation) => {
-        const argument = memory.get(invocation.argument)
-        if (argument === undefined) throw new Error(`${name} argument does not stand`)
-        const args = sourceProjection(argument, name)
+        const args = argumentObject(memory, invocation.argument, name)
         exactArguments(args, ["path", "from", "edits"])
         const path = pathArgument(args, name)
-        const expected = oneEdge(argument, name)
+        const expected = argumentEdge(memory, invocation.argument, args["from"], `${name}.from`)
         const expectedBlock = memory.get(expected)
         if (expectedBlock === undefined) throw new Error(`${name} source does not stand: ${expected}`)
         let source: string
@@ -351,12 +282,6 @@ export class FileTools {
       parameters: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" } } },
     }
     return fileTool(definition,
-      (memory, _context, args) => {
-        exactArguments(args, ["path"])
-        pathArgument(args, name)
-        return memory.append(encodeJson(args), [])
-      },
-      (argument) => pathProjection(argument, name),
       async (memory, invocation) => {
         const args = argumentObject(memory, invocation.argument, name)
         exactArguments(args, ["path"])
@@ -373,26 +298,14 @@ export class FileTools {
     const definition: ToolDefinition = {
       name,
       description: "Write one visible immutable directory graph to an absent workspace path. Repeating the same write is idempotent; a different standing destination is refused.",
-      parameters: { type: "object", required: ["path", "from"], additionalProperties: false, properties: { path: { type: "string" }, from: { type: "string" } } },
+      parameters: { type: "object", required: ["path", "from"], additionalProperties: false, properties: { path: { type: "string" }, from: { type: "string", pattern: REFERENCE_PATTERN } } },
     }
     return fileTool(definition,
-      (memory, context, args) => {
-        exactArguments(args, ["path", "from"])
-        return sourceArgument(memory, context, args, name, { path: pathArgument(args, name) })
-      },
-      (argument) => {
-        const args = sourceProjection(argument, name)
-        exactArguments(args, ["path", "from"])
-        pathArgument(args, name)
-        return args
-      },
       async (memory, invocation) => {
-        const argument = memory.get(invocation.argument)
-        if (argument === undefined) throw new Error(`${name} argument does not stand`)
-        const args = sourceProjection(argument, name)
+        const args = argumentObject(memory, invocation.argument, name)
         exactArguments(args, ["path", "from"])
         const path = pathArgument(args, name)
-        const source = oneEdge(argument, name)
+        const source = argumentEdge(memory, invocation.argument, args["from"], `${name}.from`)
         const value = directoryEntries(memory, source, this.#limits)
         const standing = this.#files.read(path)
         if (standing !== undefined) {

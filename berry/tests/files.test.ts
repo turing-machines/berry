@@ -10,7 +10,7 @@ import { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
-import type { Tool, ToolInvocation } from "../processor/invocation.ts"
+import { materialize, parseReference, reference, type Tool, type ToolInvocation } from "../processor/invocation.ts"
 import { decodeJson, encodeJson, isJsonObject } from "../processor/json.ts"
 import type { Context } from "../processor/model.ts"
 import { Processor } from "../processor/processor.ts"
@@ -19,7 +19,7 @@ import { FileTools, type FileValue } from "../world/files.ts"
 const bytes = (value: string): Uint8Array => new TextEncoder().encode(value)
 const text = (value: Uint8Array): string => new TextDecoder().decode(value)
 const limits = Object.freeze({ bytes: 1_000_000, entries: 1_000, depth: 32 })
-const context = (addresses: readonly Address[] = []): Context => Object.freeze({ request: "request", system: "", argument: "", messages: [], tools: [], addresses: addresses.map(String) })
+const context = (addresses: readonly Address[] = []): Context => Object.freeze({ request: "request", system: "", messages: [], tools: [], addresses: addresses.map(String) })
 const selected = (tools: FileTools, name: string): Tool => {
   const tool = tools.tools.find((held) => held.definition.name === name)
   assert.ok(tool !== undefined)
@@ -73,29 +73,27 @@ test("file tools admit exact bytes, compare edits, and round-trip directory grap
     const readDirectory = selected(tools, "read_directory")
     const writeDirectory = selected(tools, "write_directory")
 
-    const writeArgument = write.encode(memory, context(), { path: "note.txt", text: "alpha\nbeta\n" })
-    const projectedWrite = write.project(memory.get(writeArgument)!)
-    assert.deepEqual(Object.keys(projectedWrite).sort(), ["from", "path"])
+    const writeArgument = materialize(memory, context(), { path: "note.txt", text: "alpha\nbeta\n" }, "write_file arguments")
+    assert.deepEqual(decodeJson(memory.get(writeArgument)!.data()), { path: "note.txt", text: "alpha\nbeta\n" })
     const written = await write.execute(memory, invocation(memory, write, writeArgument))
-    assert.equal(written.toString(), (memory.get(writeArgument)?.edges[0] as Address).toString())
+    assert.equal(text(memory.get(written)!.data()), "alpha\nbeta\n")
 
     const dependency = memory.append(bytes("dependency"), [])
     const composite = memory.append(bytes("byte face"), [dependency])
-    const fromArgument = write.encode(memory, context([composite]), { path: "face.txt", from: composite.toString() })
-    const normalized = memory.get(fromArgument)?.edges[0]
-    assert.ok(normalized !== undefined)
+    const fromArgument = materialize(memory, context([composite]), { path: "face.txt", from: reference(composite) }, "write_file arguments")
+    const normalized = await write.execute(memory, invocation(memory, write, fromArgument))
     assert.equal(normalized.equals(composite), false)
     assert.deepEqual(memory.get(normalized)?.edges, [])
     assert.equal(text(memory.get(normalized)!.data()), "byte face")
 
-    const readArgument = read.encode(memory, context(), { path: "note.txt" })
+    const readArgument = materialize(memory, context(), { path: "note.txt" }, "read_file arguments")
     const observed = await read.execute(memory, invocation(memory, read, readArgument))
     assert.equal(observed.toString(), written.toString())
-    const editArgument = edit.encode(memory, context([observed]), {
+    const editArgument = materialize(memory, context([observed]), {
       path: "note.txt",
-      from: observed.toString(),
+      from: reference(observed),
       edits: [{ old: "alpha", new: "ALPHA" }, { after: 2, new: "gamma\n" }],
-    })
+    }, "edit_file arguments")
     const edited = await edit.execute(memory, invocation(memory, edit, editArgument))
     assert.equal(text(memory.get(edited)!.data()), "ALPHA\nbeta\ngamma\n")
     assert.equal((await edit.execute(memory, invocation(memory, edit, editArgument))).toString(), edited.toString())
@@ -107,7 +105,7 @@ test("file tools admit exact bytes, compare edits, and round-trip directory grap
       ["a.txt", file("A")],
       ["nested", directory(["b.txt", file("B")])],
     ))
-    const directoryArgument = readDirectory.encode(memory, context(), { path: "source" })
+    const directoryArgument = materialize(memory, context(), { path: "source" }, "read_directory arguments")
     const graph = await readDirectory.execute(memory, invocation(memory, readDirectory, directoryArgument))
     const rootBlock = memory.get(graph)
     assert.ok(rootBlock !== undefined)
@@ -118,7 +116,7 @@ test("file tools admit exact bytes, compare edits, and round-trip directory grap
       ],
     })
 
-    const copyArgument = writeDirectory.encode(memory, context([graph]), { path: "copy", from: graph.toString() })
+    const copyArgument = materialize(memory, context([graph]), { path: "copy", from: reference(graph) }, "write_directory arguments")
     assert.equal((await writeDirectory.execute(memory, invocation(memory, writeDirectory, copyArgument))).toString(), graph.toString())
     assert.equal((await writeDirectory.execute(memory, invocation(memory, writeDirectory, copyArgument))).toString(), graph.toString())
     const copied = files.read("copy")
@@ -146,8 +144,9 @@ test("a named file call projects its explicit argument edge as visible authority
     const memory = volatileMemory()
     const tools = new FileTools(new FileSystem({ root }), limits)
     const processor = new Processor(memory, { resultBytes: 1_000_000, tools: tools.tools })
-    const origin = processor.origin(descriptor(memory), memory.append(encodeJson({}), []))
-    const request = processor.step(processor.state(origin), ScriptedModel.call("write_file", { path: "value.txt", text: "value" }))
+    const source = memory.append(bytes("value"), [])
+    const origin = processor.origin(descriptor(memory), source)
+    const request = processor.step(processor.state(origin), ScriptedModel.call("write_file", { path: "value.txt", from: reference(source) }))
     const waiting = processor.state(request)
     assert.equal(waiting.status, "waiting")
     const pending = waiting.status === "waiting" ? waiting.tools[0] : undefined
@@ -158,7 +157,7 @@ test("a named file call projects its explicit argument edge as visible authority
     const args = call?.role === "assistant" ? call.calls?.[0]?.args : undefined
     const from = isJsonObject(args) ? args["from"] : undefined
     assert.equal(typeof from, "string")
-    assert.equal(compiled.addresses.includes(from as string), true)
+    assert.equal(compiled.addresses.includes(parseReference(from, "write_file.from").toString()), true)
     const projected = compiled.messages.at(-1)
     assert.equal(projected?.role, "tool")
     assert.equal(projected?.content[0]?.kind === "text" ? projected.content[0].text : undefined, "value")

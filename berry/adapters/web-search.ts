@@ -1,9 +1,8 @@
 import type { Address } from "../memory/address.ts"
-import type { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
-import { decodeArgument, encodeArgument, exactArguments, type Tool, type ToolInvocation } from "../processor/invocation.ts"
+import { argumentObject, exactArguments, type Tool, type ToolInvocation } from "../processor/invocation.ts"
 import { encodeJson, isJsonObject, type Json } from "../processor/json.ts"
-import type { Context, ToolDefinition } from "../processor/model.ts"
+import type { ToolDefinition } from "../processor/model.ts"
 import { requestId } from "../processor/record.ts"
 import { readResponseBytes } from "./http-response.ts"
 
@@ -46,21 +45,8 @@ export class WebSearch implements Tool {
     this.#maxBytes = options.maxBytes
   }
 
-  encode(memory: Memory, _context: Context, args: Readonly<Record<string, Json>>): Address {
-    searchArguments(args)
-    return encodeArgument(memory, args)
-  }
-
-  project(argument: Block): Readonly<Record<string, Json>> {
-    const args = decodeArgument(argument, "web_search")
-    searchArguments(args)
-    return args
-  }
-
   async execute(memory: Memory, invocation: ToolInvocation, signal?: AbortSignal): Promise<Address> {
-    const argument = memory.get(invocation.argument)
-    if (argument === undefined) throw new Error("web_search argument does not stand")
-    const { query, limit } = searchArguments(decodeArgument(argument, "web_search"))
+    const { query, limit } = searchArguments(argumentObject(memory, invocation.argument, "web_search"))
     const timeout = AbortSignal.timeout(this.#timeoutMs)
     const combined = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
     const response = await this.#fetch("https://google.serper.dev/search", {

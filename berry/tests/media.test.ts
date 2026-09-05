@@ -99,9 +99,8 @@ test("OpenAI adapter materializes provider-native multimodal parts", () => {
   const context: Context = {
     request: "request",
     system: "SYSTEM",
-    argument: "0".repeat(64),
     messages: [
-      { role: "user", content: [{ kind: "text", text: `argument {}\nargument address ${"0".repeat(64)}` }] },
+      { role: "user", content: [{ kind: "text", text: `argument {}\nargument address sha256:${"0".repeat(64)}` }] },
       { role: "user", content: [
         { kind: "text", text: "inspect" },
         { kind: "data", address: "1".repeat(64), data: bytes(1, 2), mediaType: "image/png" },
@@ -132,9 +131,8 @@ test("OpenRouter adapter owns its video extension", async () => {
   const generation = await model.generate({
     request: "request",
     system: "SYSTEM",
-    argument: "0".repeat(64),
     messages: [
-      { role: "user", content: [{ kind: "text", text: `argument {}\nargument address ${"0".repeat(64)}` }] },
+      { role: "user", content: [{ kind: "text", text: `argument {}\nargument address sha256:${"0".repeat(64)}` }] },
       { role: "user", content: [{ kind: "data", address: "3".repeat(64), data: bytes(5, 6), mediaType: "video/mp4" }] },
     ],
     tools: [],
@@ -163,8 +161,7 @@ test("OpenRouter retries its transient no-endpoints routing failure", async () =
   const generation = await model.generate({
     request: "request",
     system: "SYSTEM",
-    argument: "0".repeat(64),
-    messages: [{ role: "user", content: [{ kind: "text", text: `argument {}\nargument address ${"0".repeat(64)}` }] }],
+    messages: [{ role: "user", content: [{ kind: "text", text: `argument {}\nargument address sha256:${"0".repeat(64)}` }] }],
     tools: [],
     addresses: [],
   })

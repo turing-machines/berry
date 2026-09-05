@@ -13,6 +13,7 @@ import { exportBundle, importBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
 import { encodeJson, isJsonObject } from "../processor/json.ts"
+import { materialize, parseReference, reference } from "../processor/invocation.ts"
 import type { Context, Model } from "../processor/model.ts"
 import { decodeText } from "../processor/text.ts"
 import { FileTools, type Files, type FileValue } from "../world/files.ts"
@@ -33,7 +34,6 @@ ${body}`
 const context = (addresses: readonly Address[]): Context => Object.freeze({
   request: "request",
   system: "",
-  argument: "",
   messages: [],
   tools: [],
   addresses: Object.freeze(addresses.map(String)),
@@ -51,15 +51,11 @@ test("build links visible source Blocks reproducibly and preserves prior version
   const build = new Build(limits)
   const right = memory.append(encoder.encode(source("right", "RIGHT")), [])
   const rootV1 = memory.append(encoder.encode(`${source("main", "PROGRAM_V1", ["left", "right"])}\n${source("left", "LEFT")}`), [])
-  const argumentV1 = build.encode(memory, context([rootV1, right]), {
-    sources: [right.toString(), rootV1.toString()],
-  })
+  const argumentV1 = materialize(memory, context([rootV1, right]), { sources: [reference(right), reference(rootV1)] }, "build arguments")
   const encoded = memory.get(argumentV1)
   assert.ok(encoded !== undefined)
-  assert.equal(encoded.data().length, 0)
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(encoded.data())), { sources: [reference(right), reference(rootV1)] })
   assert.equal(encoded.edges.length, 2)
-  const projected = build.project(encoded)
-  assert.deepEqual(new Set(projected["sources"] as readonly string[]), new Set([rootV1.toString(), right.toString()]))
   const invocation = Object.freeze({ request: memory.append(encoder.encode("request"), []), slot: 0, tool: memory.append(encodeJson(build.definition), []), argument: argumentV1 })
 
   const programV1 = await build.execute(memory, invocation)
@@ -69,17 +65,15 @@ test("build links visible source Blocks reproducibly and preserves prior version
   assert.deepEqual(readContextDescriptor(memory, programV1).tools.map((tool) => readContextDescriptor(memory, tool).name).sort(), ["left", "right"])
 
   const combined = memory.append(encoder.encode(`${source("main", "PROGRAM_V1", ["left", "right"])}\n${source("left", "LEFT")}\n${source("right", "RIGHT")}`), [])
-  const combinedArgument = build.encode(memory, context([combined]), { sources: [combined.toString()] })
+  const combinedArgument = materialize(memory, context([combined]), { sources: [reference(combined)] }, "build arguments")
   assert.equal((await build.execute(memory, { ...invocation, argument: combinedArgument })).toString(), programV1.toString())
 
   const noMain = memory.append(encoder.encode(source("worker", "WORKER")), [])
-  const noMainArgument = build.encode(memory, context([noMain]), { sources: [noMain.toString()] })
+  const noMainArgument = materialize(memory, context([noMain]), { sources: [reference(noMain)] }, "build arguments")
   await assert.rejects(build.execute(memory, { ...invocation, argument: noMainArgument }), /source root is missing: main/)
 
   const rootV2 = memory.append(encoder.encode(`${source("main", "PROGRAM_V2", ["left", "right"])}\n${source("left", "LEFT")}`), [])
-  const argumentV2 = build.encode(memory, context([rootV2, right]), {
-    sources: [rootV2.toString(), right.toString()],
-  })
+  const argumentV2 = materialize(memory, context([rootV2, right]), { sources: [reference(rootV2), reference(right)] }, "build arguments")
   const programV2 = await build.execute(memory, { ...invocation, argument: argumentV2 })
   assert.equal(programV2.equals(programV1), false)
   assert.equal(system(memory, programV1), "PROGRAM_V1")
@@ -121,9 +115,10 @@ test("a running shell builds and immediately calls a nested fanout program", asy
     generate: async (compiled) => {
       const results = compiled.messages.filter((message) => message.role === "tool")
       const calls = compiled.messages.flatMap((message) => message.role === "assistant" ? message.calls ?? [] : [])
-      if (compiled.system === "LEFT") return ScriptedModel.say("LEFT_OK")
-      if (compiled.system === "RIGHT") return ScriptedModel.say("RIGHT_OK")
-      if (compiled.system === "PROGRAM") {
+      const current = compiled.system
+      if (current === "LEFT") return ScriptedModel.say("LEFT_OK")
+      if (current === "RIGHT") return ScriptedModel.say("RIGHT_OK")
+      if (current === "PROGRAM") {
         assert.match(compiled.messages[0]?.content[0]?.kind === "text" ? compiled.messages[0].content[0].text : "", /^argument \{"job":"smoke"\}/)
         if (results.length === 0) return ScriptedModel.bundle({ tool: "left", args: {} }, { tool: "right", args: {} })
         return ScriptedModel.say("PROGRAM_OK")
@@ -147,8 +142,8 @@ test("a running shell builds and immediately calls a nested fanout program", asy
       const rawCalls = calls.filter((call) => call.tool === "call")
       if (rawCalls.length === 0) {
         const value = result((builds[0] as typeof builds[number]).id)
-        built = Address.parse(value)
-        assert.ok(compiled.addresses.includes(value))
+        built = parseReference(value, "build result")
+        assert.ok(compiled.addresses.includes(built.toString()))
         return ScriptedModel.call("call", { tool: value, argument: { job: "smoke" } })
       }
       return ScriptedModel.say("SHELL_OK")

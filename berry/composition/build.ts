@@ -1,30 +1,24 @@
-import { ADDRESS_PATTERN, type Address } from "../memory/address.ts"
-import { edgeSet, type Block } from "../memory/block.ts"
+import type { Address } from "../memory/address.ts"
+import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { compileSource } from "../compiler/compile.ts"
 import { link } from "../compiler/link.ts"
 import { parseSourceBlock, type ContextDescriptorSource } from "../compiler/source-format.ts"
-import { exactArguments, visibleAddress, type Tool, type ToolInvocation } from "../processor/invocation.ts"
+import { argumentEdge, argumentObject, exactArguments, REFERENCE_PATTERN, type Tool, type ToolInvocation } from "../processor/invocation.ts"
 import type { Json } from "../processor/json.ts"
-import type { Context, ToolDefinition } from "../processor/model.ts"
+import type { ToolDefinition } from "../processor/model.ts"
 import { decodeText } from "../processor/text.ts"
 
 type BuildLimits = Readonly<{ sources: number; bytes: number }>
 
-const decodeBuildArgument = (block: Block, maximum: number): readonly Address[] => {
-  if (block.data().length !== 0) throw new Error("build argument data must be empty")
-  if (block.edges.length === 0 || block.edges.length > maximum) throw new Error(`build argument must hold from 1 through ${maximum} source edges`)
-  return block.edges
-}
-
-const encodeBuildArgument = (memory: Memory, context: Context, args: Readonly<Record<string, Json>>, maximum: number): Address => {
+const buildSources = (memory: Memory, argument: Address, args: Readonly<Record<string, Json>>, maximum: number): readonly Address[] => {
   exactArguments(args, ["sources"])
   const held = args["sources"]
-  if (!Array.isArray(held)) throw new Error("build.sources must be an array of addresses")
-  const sources = held.map((value) => visibleAddress(context, value, "build source"))
+  if (!Array.isArray(held)) throw new Error("build.sources must be an array of references")
+  const sources = held.map((value) => argumentEdge(memory, argument, value, "build source"))
   if (sources.length === 0 || sources.length > maximum) throw new Error(`build accepts from 1 through ${maximum} source Blocks`)
   if (edgeSet(sources).length !== sources.length) throw new Error("build source addresses must be unique")
-  return memory.append(new Uint8Array(), sources)
+  return sources
 }
 
 /** Deterministically compile and link source Blocks into the standing Memory. */
@@ -44,24 +38,14 @@ export class Build implements Tool {
         required: ["sources"],
         additionalProperties: false,
         properties: {
-          sources: { type: "array", minItems: 1, maxItems: limits.sources, items: { type: "string", pattern: ADDRESS_PATTERN } },
+          sources: { type: "array", minItems: 1, maxItems: limits.sources, items: { type: "string", pattern: REFERENCE_PATTERN } },
         },
       },
     })
   }
 
-  encode(memory: Memory, context: Context, args: Readonly<Record<string, Json>>): Address {
-    return encodeBuildArgument(memory, context, args, this.#limits.sources)
-  }
-
-  project(argument: Block): Readonly<Record<string, Json>> {
-    return Object.freeze({ sources: decodeBuildArgument(argument, this.#limits.sources).map(String) })
-  }
-
   async execute(memory: Memory, invocation: ToolInvocation): Promise<Address> {
-    const argument = memory.get(invocation.argument)
-    if (argument === undefined) throw new Error("build argument does not stand")
-    const sources = decodeBuildArgument(argument, this.#limits.sources)
+    const sources = buildSources(memory, invocation.argument, argumentObject(memory, invocation.argument, "build"), this.#limits.sources)
     const descriptors = new Map<string, ContextDescriptorSource>()
     let size = 0
     for (const address of sources) {

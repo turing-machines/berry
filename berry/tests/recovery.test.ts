@@ -16,7 +16,7 @@ import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import type { Model } from "../processor/model.ts"
 import { Processor } from "../processor/processor.ts"
 import { encodeJson } from "../processor/json.ts"
-import { decodeArgument, type Tool } from "../processor/invocation.ts"
+import type { Tool } from "../processor/invocation.ts"
 import type { Computer, ComputerEvent } from "../world/computer.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 
@@ -47,13 +47,14 @@ test("every selected child head survives restart through the root head", async (
     const requests = new Map<string, Set<string>>()
     const model: Model = {
       generate: async (context) => {
-        const seen = requests.get(context.system) ?? new Set<string>()
+        const current = context.system
+        const seen = requests.get(current) ?? new Set<string>()
         seen.add(context.request)
-        requests.set(context.system, seen)
+        requests.set(current, seen)
         const results = context.messages.filter((message) => message.role === "tool").length
-        if (context.system === "root" && results === 0) return ScriptedModel.call("middle", {})
-        if (context.system === "middle" && results === 0) return ScriptedModel.call("leaf", {})
-        return ScriptedModel.say(`${context.system}:done`)
+        if (current === "root" && results === 0) return ScriptedModel.call("middle", {})
+        if (current === "middle" && results === 0) return ScriptedModel.call("leaf", {})
+        return ScriptedModel.say(`${current}:done`)
       },
     }
     const choose = (): Model => model
@@ -147,8 +148,6 @@ test("an unresolved invocation cannot disappear when its handler is absent after
   const root = descriptor(memory, "root")
   const tool: Tool = {
     definition: { name: "external", description: "external", parameters: schema },
-    encode: (standing, _context, args) => standing.append(encodeJson(args), []),
-    project: (argument) => decodeArgument(argument, "external"),
     execute: (_standing, invocation) => Promise.resolve(invocation.argument),
   }
   const connected = new Processor(memory, { ...processorOptions, tools: [tool] })
@@ -165,8 +164,6 @@ test("completed tool history does not require its former handler", async () => {
   const definition = { name: "external", description: "external", parameters: schema }
   const tool: Tool = {
     definition,
-    encode: (standing, _context, args) => standing.append(encodeJson(args), []),
-    project: (argument) => decodeArgument(argument, "external"),
     execute: (_standing, invocation) => Promise.resolve(invocation.argument),
   }
   const connected = new Processor(memory, { ...processorOptions, tools: [tool] })
@@ -192,8 +189,6 @@ test("Tool Address owns an immutable definition snapshot", () => {
   const definition = { name: "external", description: "external", parameters: schema }
   const tool: Tool = {
     definition,
-    encode: (standing, _context, args) => standing.append(encodeJson(args), []),
-    project: (argument) => decodeArgument(argument, "external"),
     execute: (_standing, invocation) => Promise.resolve(invocation.argument),
   }
   const processor = new Processor(memory, { ...processorOptions, tools: [tool] })

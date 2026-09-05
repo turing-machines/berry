@@ -27,7 +27,6 @@ export type WireMessage =
 
 export type WireContext = Readonly<{
   system: string
-  argument: string
   messages: readonly WireMessage[]
   tools: readonly WireTool[]
   addresses: readonly string[]

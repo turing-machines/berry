@@ -175,7 +175,7 @@ The filesystem reader is only a boot-source container adapter. At runtime
 the connected `build` tool receives one ordinary graph argument:
 
 ```text
-BuildArgument = Block(empty, finite-set(Source Address))
+BuildArgument = Block(canonical JSON {sources: [sha256:...]}, finite-set(Source Address))
 ```
 
 Every source Address selects one UTF-8 leaf Block containing one or more complete
@@ -196,9 +196,8 @@ closure continues to stand.
 
 Memory does not know text Blocks. Where the Processor requires text, it decodes
 the Block data as UTF-8. There is no embedded structure, type tag, magic, or
-version prefix. Edges remain the Block's independent graph relation; source
-linking merely writes their full hexadecimal spelling into the text where a
-symbolic reference occurred.
+version prefix. Edges remain the Block's independent graph relation and do not
+become text implicitly.
 
 Text is arbitrary textual data. It is not intrinsically code or executable.
 `system` is only the role of an Address selected by a ContextDescriptor. Any Block whose
@@ -281,10 +280,13 @@ Invocation = Tool Address x Argument Address
 ```
 
 The Address is held by an event edge and becomes visible to the callee without
-copying or recursively expanding its graph. A tool's boundary encoder lowers
-its native JSON arguments directly to the graph value consumed by that tool;
-naming an existing visible Block passes that same Address. The execution record
-therefore retains no inline/reference provenance distinction. The same law applies to an origin
+copying or recursively expanding its graph. At the Model boundary, an exact
+`sha256:<64 lowercase hex>` string denotes a visible Block. Every other JSON
+value is data: a string becomes its UTF-8 bytes and any other value becomes
+canonical JSON. References nested anywhere in that JSON become the materialized
+Block's edge set. An exact top-level reference selects the existing Block rather
+than materializing another one. The execution record retains none of this
+boundary provenance. The same law applies to an origin
 argument at machine start, except that origin is a host transition and therefore
 has no calling Model whose visibility must be checked. There is no absent
 argument in Processor semantics. A source frontend that exposes a zero-argument
@@ -339,15 +341,14 @@ into a context:
 ```text
 request  = origin Address, or the exact frame request:slot
 system   = rendered text at the current ContextDescriptor's system edge
-argument = Address
 messages = argument | input | rejection | output | result after base through head, compiled to model roles
 tools    = direct ContextDescriptors + connected tools + raw call + return
 ```
 
 The execution line is an event stream; the Model boundary is a message stream.
-Compilation first projects the invocation argument as one user message; this
-derived message is not an `input` event. It then maps each projected event after
-`base` to exactly one message: input becomes its user content, output becomes an
+Compilation first projects the invocation argument exactly once as the first
+user message; this derived message is not an `input` event. It then maps each
+projected event after `base` to exactly one message: input becomes its user content, output becomes an
 assistant message with optional calls, result becomes a tool message, and a
 rejected invalid Generation becomes one user-role correction for the next Model
 step without becoming operator input. Frame
@@ -361,9 +362,9 @@ the bytes and providers encode them in their native multimodal wire shape.
 Base64, data URLs, image/audio/video/file discriminators, and previews exist
 only in transports and adapters. A context result projects the child's terminal
 return content while its independently selected `value` remains the result Address.
-When the child supplies no return content, its value is projected instead. A JSON
-string projects as text; every other Block uses the same bounded byte projection
-as a connected result. An empty presentation never hides a nonempty semantic result.
+When the child supplies no return content, its value uses the same bounded Block
+projection as a connected result. An empty presentation never hides a nonempty
+semantic result.
 A provider protocol that restricts tool
 results to text may render data parts as `data ADDRESS MEDIA-TYPE`, but that
 wire limitation does not erase them from Context or Memory.
@@ -372,12 +373,10 @@ Every generation carries the normalized model finish reason `stop`, `tool`, or
 `limit`. Processor lowers `tool` to a nonterminal output containing at least one
 invocation and lowers `limit` to a nonterminal invocation-free output. `stop`
 lowers to `return(content, value)`, where the default value is the canonical
-by-value Content Block. The Processor projection `return` instead selects either
-a visible Block Address or any JSON value lowered to a new Block, exactly as raw
-`call` selects an Address or lowers its JSON argument. Canonical 64-hex strings
-select Addresses; every other JSON value is data. A return cannot accompany
-an invocation. A computation is terminal exactly when its selected head is a
-return and its segment has no unresolved invocation.
+by-value Content Block. Explicit `return` lowers its `value` through the same
+global reference-or-data rule as invocation arguments. A return cannot accompany an invocation. A computation is
+terminal exactly when its selected head is a return and its segment has no
+unresolved invocation.
 
 A Generation that cannot be lowered to the standing algebra appends
 `rejection(predecessor, reason)` instead of an output. This makes the proposal's
@@ -408,27 +407,23 @@ ready state and one Generation. The binding used to validate a Generation is
 therefore the same binding that produced its Context; Machine does not repeat the
 line fold or Context compilation around a model call.
 
-A provider tool call is a projection, not execution state. A call named for a
-direct ContextDescriptor encodes its JSON arguments as an ordinary leaf. A call
-named for a connected tool uses that tool's boundary encoder. Its inverse
-projection reconstructs the canonical named arguments from the argument Block;
-equivalent input forms may therefore replay under one normalized spelling, and
-the graph needs no second copy of those arguments. Both lower to the same
-`invoke(tool Address, argument Address)` output item. Recompilation renders a
-connected pair through that inverse projection. A ContextDescriptor pair is
-rendered under its visible definition when the argument decodes to a JSON
-object; otherwise it renders raw `call {tool, argument}`. An object supplied to
-raw `call` is encoded as that same canonical leaf; an Address selects an
-already-standing argument Block without copying it. The transient
+A provider tool call is a projection, not execution state. Calls named for a
+direct ContextDescriptor or connected tool materialize their JSON argument object
+by the one global reference-or-data rule. Both lower to the same
+`invoke(tool Address, argument Address)` output item. Recompilation reads that
+same argument Block: when it contains a JSON object and the target definition is
+still present, it reproduces the named call; otherwise it renders raw
+`call {tool: sha256:..., argument: sha256:...}`. Raw `call` selects its tool by
+reference and lowers its argument through the same rule. The transient
 name-to-Address bindings are derived afresh and are never stored as names in
 Memory. A raw projection always makes its tool Address visible and makes the
 argument Address visible only when it prints that exact spelling. A named
-projection exposes no operand implicitly; when
-its projector explicitly prints an argument edge's exact Address, that printed
-edge becomes visible by the same rule as every other printed Address.
+projection exposes only argument edges whose exact reference literals it prints.
 
-An Address is accepted from a Model only when its exact 64-hex spelling was
-made visible in that context. There are no relative names, paths, aliases, or
+An Address is accepted from a Model only through the exact
+`sha256:<64 lowercase hex>` reference literal and only when that Address was
+made visible in the compiled Context. A bare 64-hex string is ordinary text.
+There are no relative names, paths, aliases, or
 implicit namespace lookup. A Block load renders its data and complete edge
 set; those addresses become available for later invocations. An empty edge set
 has no rendering because it carries no address or authority. The projection does
@@ -447,40 +442,36 @@ The execution record has one callable form:
 invoke(tool Address, argument Address)
 ```
 
-Both Addresses must stand. A Model may originate either Address only through a
-definition or value visible in its exact compiled Context; a JSON operand is
-materialized by the Processor projection and therefore derives its Address.
-`call {tool, argument}` is the raw provider projection of the same pair, not a
-second recorded operation. `tool` must be an exact visible Address. A canonical
-64-hex `argument` is an Address and must be visible; every other JSON value is
-materialized as a canonical leaf. Neither form performs path, alias, relative lookup, or context
-inheritance.
+Both Addresses must stand. `call {tool, argument}` is the raw provider
+projection of the same pair, not a second recorded operation. `tool` is a
+visible reference literal. An exact top-level reference in `argument` selects
+that visible Block; every other value is materialized, with every nested
+reference becoming an edge. The same lowering applies to every named tool and
+to explicit `return.value`. Neither form performs
+path, alias, relative lookup, or context inheritance.
 
 A connected `Tool` is an explicitly composed vector entry:
 
 ```text
 Tool Address = Address(Block(canonical ToolDefinition JSON, {}))
-ToolSet       = finite map(Tool Address -> { immutable definition, encode, project, execute })
+ToolSet       = finite map(Tool Address -> { immutable definition, execute })
 ```
 
 The descriptor Block is ordinary Memory. ToolSet constructs one immutable
 canonical definition, appends those exact bytes, and never uses the caller's
 mutable source object as identity. The handler and authority are not Memory.
-`encode` validates a named provider call and produces its one argument Address;
-`project` is the pure inverse from the already-read argument Block to the named
-JSON fields used for replay. Context compilation alone reads Memory; a projector
-has no Memory authority.
 `execute` consumes only the canonical `(request Address, slot)` identity and the
 two operand Addresses and returns one standing value Address. Equal descriptor
 bytes with different handlers are rejected because one Address cannot denote
 two effects.
 
-`load` and `store` are the two connected Processor tools. A `load` argument
-contains one source edge plus canonical offset and length data. Length cannot
+`load` and `store` are the two connected Processor tools. A `load` argument is
+the ordinary canonical JSON argument Block whose `from` reference is also an
+edge. Length cannot
 exceed the same composed `resultBytes` limit. A complete read returns the source
 Address; a partial read appends the selected bytes with the source edge set as
-an ordinary Block. A named `store` call appends exactly
-`Block(data, edges)` as its argument and returns that same Address. Neither
+an ordinary Block. A `store` argument is the same canonical call-argument form;
+its handler appends exactly `Block(data, edges)` and returns its Address. Neither
 operation creates a destination. `spawn`,
 `stdin`, and `stop` are independently connected World tools over `Computer`.
 They differ in authority, not invocation mechanics. Source ContextDescriptors

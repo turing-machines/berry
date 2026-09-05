@@ -1,23 +1,26 @@
-import { Address, ADDRESS_PATTERN } from "../memory/address.ts"
-import type { Block } from "../memory/block.ts"
+import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { readContextDescriptor, toolDefinition } from "./context-descriptor.ts"
 import { decodeJson, encodeJson, jsonObject, type Json } from "./json.ts"
 import type { Context, ToolDefinition } from "./model.ts"
 import type { Invocation } from "./record.ts"
 
-const OPERANDS = ["tool", "argument"] as const
+const CALL_OPERANDS = ["tool", "argument"] as const
 const RETURN_OPERANDS = ["value"] as const
+const encoder = new TextEncoder()
+export const REFERENCE_PREFIX = "sha256:"
+export const REFERENCE_PATTERN = `^${REFERENCE_PREFIX}[0-9a-f]{64}$`
+const REFERENCE = new RegExp(REFERENCE_PATTERN)
 
 export const invocationDefinition: ToolDefinition = toolDefinition({
   name: "call",
-  description: "Invoke one visible tool Address with any JSON value by value or a visible argument Block by Address. A canonical 64-hex string is an Address; every other JSON value is data.",
+  description: `Invoke the tool selected by a visible ${REFERENCE_PREFIX}<Address>. argument accepts any JSON value; an exact ${REFERENCE_PREFIX}<Address> selects that Block, and every other value is materialized.`,
   parameters: {
     type: "object",
-    required: OPERANDS,
+    required: CALL_OPERANDS,
     additionalProperties: false,
     properties: {
-      tool: { type: "string", pattern: ADDRESS_PATTERN },
+      tool: { type: "string", pattern: REFERENCE_PATTERN },
       argument: {},
     },
   },
@@ -25,7 +28,7 @@ export const invocationDefinition: ToolDefinition = toolDefinition({
 
 export const returnDefinition: ToolDefinition = toolDefinition({
   name: "return",
-  description: "Complete this computation with any JSON value by value or one visible Block by Address. A canonical 64-hex string is an Address; every other JSON value is data.",
+  description: `Complete this computation with any JSON value. An exact ${REFERENCE_PREFIX}<Address> selects that visible Block; every other value is materialized.`,
   parameters: {
     type: "object",
     required: RETURN_OPERANDS,
@@ -36,73 +39,80 @@ export const returnDefinition: ToolDefinition = toolDefinition({
   },
 }, "return definition")
 
+export const parseReference = (value: Json | undefined, name: string): Address => {
+  if (typeof value !== "string" || !value.startsWith(REFERENCE_PREFIX)) throw new Error(`${name} is not a ${REFERENCE_PREFIX} reference`)
+  try { return Address.parse(value.slice(REFERENCE_PREFIX.length)) } catch { throw new Error(`${name} is not a valid ${REFERENCE_PREFIX} reference`) }
+}
+
 export const visibleAddress = (context: Context, value: Json | undefined, name: string): Address => {
-  let address: Address
-  try { address = Address.parse(typeof value === "string" ? value : "") } catch { throw new Error(`${name} is not an address`) }
+  const address = parseReference(value, name)
   if (!context.addresses.includes(address.toString())) throw new Error(`${name} is not visible: ${address}`)
   return address
 }
 
-const addressValue = (value: Json | undefined): Address | undefined => {
-  if (typeof value !== "string") return undefined
-  try { return Address.parse(value) } catch { return undefined }
+export const argumentEdge = (memory: Memory, argument: Address, value: Json | undefined, name: string): Address => {
+  const address = parseReference(value, name)
+  const block = memory.get(argument)
+  if (block === undefined) throw new Error(`${name} argument does not stand: ${argument}`)
+  if (!block.edges.some((edge) => edge.equals(address))) throw new Error(`${name} is not carried by the argument: ${address}`)
+  return address
 }
 
-export const valueAddress = (memory: Memory, context: Context, value: Json | undefined, name: string): Address => {
-  const address = addressValue(value)
-  if (address !== undefined) return visibleAddress(context, value, name)
-  if (value === undefined) throw new Error(`${name} is missing`)
-  return memory.append(encodeJson(value), [])
+export const reference = (address: Address): string => `${REFERENCE_PREFIX}${address}`
+
+const referenceEdges = (context: Context, value: Json, name: string): readonly Address[] => {
+  const found: Address[] = []
+  const visit = (held: Json): void => {
+    if (typeof held === "string") {
+      if (REFERENCE.test(held)) found.push(visibleAddress(context, held, name))
+      return
+    }
+    if (Array.isArray(held)) for (const item of held) visit(item)
+    else if (held !== null && typeof held === "object") for (const item of Object.values(held)) visit(item)
+  }
+  visit(value)
+  return found
+}
+
+export const materialize = (memory: Memory, context: Context, value: Json, name: string): Address => {
+  if (typeof value === "string" && REFERENCE.test(value)) return visibleAddress(context, value, name)
+  return memory.append(typeof value === "string" ? encoder.encode(value) : encodeJson(value), referenceEdges(context, value, name))
 }
 
 export const decodeInvocation = (memory: Memory, context: Context, tools: ToolSet, args: Readonly<Record<string, Json>>): Invocation => {
-  exactArguments(args, OPERANDS)
+  exactArguments(args, CALL_OPERANDS)
   const tool = visibleAddress(context, args.tool, `${invocationDefinition.name}.tool`)
-  const binding = tools.addressed(tool)
-  if (binding === undefined) readContextDescriptor(memory, tool)
+  if (tools.addressed(tool) === undefined) readContextDescriptor(memory, tool)
   const supplied = args.argument
-  let argument: Address
-  if (addressValue(supplied) !== undefined) argument = visibleAddress(context, supplied, `${invocationDefinition.name}.argument`)
-  else if (binding !== undefined) argument = binding.encode(memory, context, jsonObject(supplied, `${invocationDefinition.name}.argument`))
-  else if (supplied === undefined) throw new Error(`${invocationDefinition.name}.argument is missing`)
-  else argument = memory.append(encodeJson(supplied), [])
+  if (supplied === undefined) throw new Error(`${invocationDefinition.name}.argument is missing`)
   return {
     kind: "invoke",
     tool,
-    argument,
+    argument: materialize(memory, context, supplied, `${invocationDefinition.name}.argument`),
   }
 }
 
 export const decodeReturn = (memory: Memory, context: Context, args: Readonly<Record<string, Json>>): Address => {
   exactArguments(args, RETURN_OPERANDS)
-  return valueAddress(memory, context, args.value, `${returnDefinition.name}.value`)
+  if (args.value === undefined) throw new Error(`${returnDefinition.name}.value is missing`)
+  return materialize(memory, context, args.value, `${returnDefinition.name}.value`)
 }
 
-export const encodeInvocation = (memory: Memory, invocation: Invocation): Readonly<{ tool: string; args: Json }> => {
-  const block = memory.get(invocation.argument)
-  if (block === undefined) throw new Error(`argument does not stand: ${invocation.argument}`)
-  let argument: Json = invocation.argument.toString()
-  try {
-    const value = decodeJson(block.data())
-    if (block.edges.length === 0 && addressValue(value) === undefined) argument = value
-  } catch {}
-  return { tool: invocationDefinition.name, args: { tool: invocation.tool.toString(), argument } }
-}
+export const encodeInvocation = (invocation: Invocation): Readonly<{ tool: string; args: Json }> => ({
+  tool: invocationDefinition.name,
+  args: { tool: reference(invocation.tool), argument: reference(invocation.argument) },
+})
 
 export type ToolInvocation = Pick<Invocation, "tool" | "argument"> & Readonly<{ request: Address; slot: number }>
 
 export interface Tool {
   readonly definition: ToolDefinition
-  encode(memory: Memory, context: Context, args: Readonly<Record<string, Json>>): Address
-  project(argument: Block): Readonly<Record<string, Json>>
   execute(memory: Memory, invocation: ToolInvocation, signal?: AbortSignal): Promise<Address>
 }
 
 type ToolBinding = Readonly<{
   address: Address
   definition: ToolDefinition
-  encode: Tool["encode"]
-  project: Tool["project"]
   execute: Tool["execute"]
 }>
 
@@ -125,8 +135,6 @@ export class ToolSet {
       return Object.freeze({
         address,
         definition,
-        encode: tool.encode.bind(tool),
-        project: tool.project.bind(tool),
         execute: tool.execute.bind(tool),
       })
     }))
@@ -141,18 +149,11 @@ export class ToolSet {
   }
 }
 
-export const decodeArgument = (block: Block, name: string): Readonly<Record<string, Json>> => {
-  const value = decodeJson(block.data())
-  return jsonObject(value, `${name} argument`)
-}
-
 export const argumentObject = (memory: Memory, address: Address, name: string): Readonly<Record<string, Json>> => {
   const block = memory.get(address)
   if (block === undefined) throw new Error(`${name} argument does not stand: ${address}`)
-  return decodeArgument(block, name)
+  return jsonObject(decodeJson(block.data()), `${name} argument`)
 }
-
-export const encodeArgument = (memory: Memory, args: Readonly<Record<string, Json>>, edges: readonly Address[] = []): Address => memory.append(encodeJson(args), edges)
 
 export const exactArguments = (value: Readonly<Record<string, Json>>, required: readonly string[], optional: readonly string[] = []): void => {
   const admitted = new Set([...required, ...optional])

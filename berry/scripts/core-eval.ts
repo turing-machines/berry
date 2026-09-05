@@ -17,6 +17,7 @@ import { invocationAt, readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
 import { encodeHex } from "../processor/hex.ts"
+import { reference } from "../processor/invocation.ts"
 import { decodeJson, encodeJson } from "../processor/json.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 
@@ -76,10 +77,10 @@ const cases: readonly Case[] = [
       const memory = volatileMemory()
       const build = new Build({ sources: 8, bytes: 100_000 })
       const source = memory.append(encoder.encode(programSource("main", "PROGRAM")), [])
-      const root = descriptor(memory, "root", `ROOT ${source}`, [], [source])
+      const root = descriptor(memory, "root", `ROOT ${reference(source)}`, [], [source])
       const processor = new Processor(memory, { resultBytes, tools: [build] })
       let head = processor.origin(root, unit(memory))
-      head = processor.step(processor.state(head), ScriptedModel.call("build", { sources: [source.toString()] }))
+      head = processor.step(processor.state(head), ScriptedModel.call("build", { sources: [reference(source)] }))
       const waiting = processor.state(head)
       const pending = waiting.status === "waiting" ? waiting.tools[0] : undefined
       assert.ok(pending !== undefined)
@@ -87,7 +88,7 @@ const cases: readonly Case[] = [
       assert.equal((await pending.execute(memory, pending)).toString(), program.toString())
       head = processor.result(head, pending.request, pending.slot, program)
       assert.ok(processor.compile(head).addresses.includes(program.toString()))
-      head = processor.step(processor.state(head), ScriptedModel.call("call", { tool: program.toString(), argument: { job: "smoke" } }))
+      head = processor.step(processor.state(head), ScriptedModel.call("call", { tool: reference(program), argument: { job: "smoke" } }))
       const running = processor.state(head)
       const child = running.status === "waiting" ? running.children[0]?.head : undefined
       assert.ok(child !== undefined)
@@ -120,13 +121,14 @@ const cases: readonly Case[] = [
     run: () => {
       const memory = volatileMemory()
       const child = descriptor(memory, "child", "CHILD")
-      const root = descriptor(memory, "root", `target=${child}`, [], [child])
+      const root = descriptor(memory, "root", `target=${reference(child)}`, [], [child])
       const processor = new Processor(memory, { resultBytes })
-      const origin = processor.origin(root, unit(memory))
+      const supplied = unit(memory)
+      const origin = processor.origin(root, supplied)
       const context = processor.compile(origin)
       assert.ok(context.addresses.includes(child.toString()))
       assert.equal(context.tools.some((tool) => tool.name === "child"), false)
-      const caller = processor.step(processor.state(origin), ScriptedModel.call("call", { tool: child.toString(), argument: context.argument }))
+      const caller = processor.step(processor.state(origin), ScriptedModel.call("call", { tool: reference(child), argument: reference(supplied) }))
       const state = processor.state(caller)
       assert.equal(state.status === "waiting" ? state.children.length : 0, 1)
     },
@@ -207,10 +209,10 @@ const cases: readonly Case[] = [
     run: async () => {
       const source = volatileMemory()
       const artifacts = Object.fromEntries(["left_a", "left_b", "right_a", "right_b"].map((name) => [name, source.append(encoder.encode(name), [])])) as Record<string, Address>
-      const leftA = descriptor(source, "left_a", `RETURN ${artifacts["left_a"]}`, [], [artifacts["left_a"]!])
-      const leftB = descriptor(source, "left_b", `RETURN ${artifacts["left_b"]}`, [], [artifacts["left_b"]!])
-      const rightA = descriptor(source, "right_a", `RETURN ${artifacts["right_a"]}`, [], [artifacts["right_a"]!])
-      const rightB = descriptor(source, "right_b", `RETURN ${artifacts["right_b"]}`, [], [artifacts["right_b"]!])
+      const leftA = descriptor(source, "left_a", `RETURN ${reference(artifacts["left_a"]!)}`, [], [artifacts["left_a"]!])
+      const leftB = descriptor(source, "left_b", `RETURN ${reference(artifacts["left_b"]!)}`, [], [artifacts["left_b"]!])
+      const rightA = descriptor(source, "right_a", `RETURN ${reference(artifacts["right_a"]!)}`, [], [artifacts["right_a"]!])
+      const rightB = descriptor(source, "right_b", `RETURN ${reference(artifacts["right_b"]!)}`, [], [artifacts["right_b"]!])
       const left = descriptor(source, "left", "LEFT", [leftA, leftB])
       const right = descriptor(source, "right", "RIGHT", [rightA, rightB])
       const root = descriptor(source, "root", "ROOT", [left, right])
@@ -224,17 +226,18 @@ const cases: readonly Case[] = [
       const model: Model = {
         generate: async (context) => {
           const results = context.messages.filter((message) => message.role === "tool").length
-          const leaf = Object.values(artifacts).find((address) => context.system === `RETURN ${address}`)
-          if (leaf !== undefined) return ScriptedModel.call("return", { value: leaf.toString() })
-          if (context.system === "LEFT" && results === 0) return ScriptedModel.bundle({ tool: "left_a", args: {} }, { tool: "left_b", args: {} })
-          if (context.system === "RIGHT" && results === 0) return ScriptedModel.bundle({ tool: "right_a", args: {} }, { tool: "right_b", args: {} })
-          if (context.system === "LEFT" && results === 2) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("left")), edges: [artifacts["left_a"]!.toString(), artifacts["left_b"]!.toString()] })
-          if (context.system === "RIGHT" && results === 2) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("right")), edges: [artifacts["right_a"]!.toString(), artifacts["right_b"]!.toString()] })
-          if (context.system === "LEFT") return ScriptedModel.call("return", { value: leftAggregate.toString() })
-          if (context.system === "RIGHT") return ScriptedModel.call("return", { value: rightAggregate.toString() })
+          const current = context.system
+          const leaf = Object.values(artifacts).find((address) => current === `RETURN ${reference(address)}`)
+          if (leaf !== undefined) return ScriptedModel.call("return", { value: reference(leaf) })
+          if (current === "LEFT" && results === 0) return ScriptedModel.bundle({ tool: "left_a", args: {} }, { tool: "left_b", args: {} })
+          if (current === "RIGHT" && results === 0) return ScriptedModel.bundle({ tool: "right_a", args: {} }, { tool: "right_b", args: {} })
+          if (current === "LEFT" && results === 2) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("left")), edges: [reference(artifacts["left_a"]!), reference(artifacts["left_b"]!)] })
+          if (current === "RIGHT" && results === 2) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("right")), edges: [reference(artifacts["right_a"]!), reference(artifacts["right_b"]!)] })
+          if (current === "LEFT") return ScriptedModel.call("return", { value: reference(leftAggregate) })
+          if (current === "RIGHT") return ScriptedModel.call("return", { value: reference(rightAggregate) })
           if (results === 0) return ScriptedModel.bundle({ tool: "left", args: {} }, { tool: "right", args: {} })
-          if (results === 2) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("root")), edges: [leftAggregate.toString(), rightAggregate.toString()] })
-          return ScriptedModel.call("return", { value: finalAggregate.toString() })
+          if (results === 2) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("root")), edges: [reference(leftAggregate), reference(rightAggregate)] })
+          return ScriptedModel.call("return", { value: reference(finalAggregate) })
         },
       }
       const memory = volatileMemory()
@@ -286,18 +289,19 @@ const cases: readonly Case[] = [
       const model: Model = {
         generate: async (context) => {
           const results = context.messages.filter((message) => message.role === "tool").length
-          if (context.system === "PROGRAM_A") return ScriptedModel.say("PROGRAM_A_OK")
-          if (context.system === "PROGRAM_B") return ScriptedModel.say("PROGRAM_B_OK")
-          if (context.system.startsWith("FACTORY_A") && results === 0) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("PROGRAM_A")), edges: [] })
-          if (context.system.startsWith("FACTORY_B") && results === 0) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("PROGRAM_B")), edges: [] })
-          if (context.system.startsWith("FACTORY_A") && results === 1) return ScriptedModel.call("store", { data: encodeHex(programDataA), edges: programEdgesA.map(String) })
-          if (context.system.startsWith("FACTORY_B") && results === 1) return ScriptedModel.call("store", { data: encodeHex(programDataB), edges: programEdgesB.map(String) })
-          if (context.system.startsWith("FACTORY_A")) return ScriptedModel.call("return", { value: programA.toString() })
-          if (context.system.startsWith("FACTORY_B")) return ScriptedModel.call("return", { value: programB.toString() })
+          const current = context.system
+          if (current === "PROGRAM_A") return ScriptedModel.say("PROGRAM_A_OK")
+          if (current === "PROGRAM_B") return ScriptedModel.say("PROGRAM_B_OK")
+          if (current === "FACTORY_A" && results === 0) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("PROGRAM_A")), edges: [] })
+          if (current === "FACTORY_B" && results === 0) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("PROGRAM_B")), edges: [] })
+          if (current === "FACTORY_A" && results === 1) return ScriptedModel.call("store", { data: encodeHex(programDataA), edges: programEdgesA.map(reference) })
+          if (current === "FACTORY_B" && results === 1) return ScriptedModel.call("store", { data: encodeHex(programDataB), edges: programEdgesB.map(reference) })
+          if (current === "FACTORY_A") return ScriptedModel.call("return", { value: reference(programA) })
+          if (current === "FACTORY_B") return ScriptedModel.call("return", { value: reference(programB) })
           if (results === 0) return ScriptedModel.bundle({ tool: "factory_a", args: {} }, { tool: "factory_b", args: {} })
           if (results === 2) return ScriptedModel.bundle(
-            { tool: "call", args: { tool: programA.toString(), argument: context.argument } },
-            { tool: "call", args: { tool: programB.toString(), argument: context.argument } },
+            { tool: "call", args: { tool: reference(programA), argument: {} } },
+            { tool: "call", args: { tool: reference(programB), argument: {} } },
           )
           assert.match(context.messages.flatMap((message) => message.content).flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n"), /PROGRAM_A_OK/)
           assert.match(context.messages.flatMap((message) => message.content).flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n"), /PROGRAM_B_OK/)

@@ -14,7 +14,7 @@ import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData, toolDefinitionData } from "../processor/context-descriptor.ts"
 import { encodeJson } from "../processor/json.ts"
 import type { Context, Model } from "../processor/model.ts"
-import { decodeArgument, type Tool } from "../processor/invocation.ts"
+import { reference, type Tool } from "../processor/invocation.ts"
 import type { Computer, ComputerEvent, ComputerProcess } from "../world/computer.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 
@@ -67,7 +67,7 @@ class Process implements ComputerProcess {
 }
 
 const descriptor = (memory: Memory, payload: ReturnType<Memory["append"]>) => {
-  const entry = memory.append(encoder.encode(`ROOT ${payload}`), [payload])
+  const entry = memory.append(encoder.encode(`ROOT ${reference(payload)}`), [payload])
   const edges = edgeSet([entry])
   return memory.append(contextDescriptorData(
     { name: "root", description: "root", parameters: schema },
@@ -102,7 +102,7 @@ test("spawn, stdin, and stop are independent addressed tools", async () => {
       if (results === 0) return { items: [{ kind: "call", tool: "spawn", arguments: { command: "worker", waitMs: 100 } }], finishReason: "tool" }
       const process = toolValue(context)["process"]
       if (typeof process !== "string") throw new Error("tool result omits process identity")
-      if (results === 1) return { items: [{ kind: "call", tool: "stdin", arguments: { process, from: payload.toString(), waitMs: 100 } }], finishReason: "tool" }
+      if (results === 1) return { items: [{ kind: "call", tool: "stdin", arguments: { process, from: reference(payload), waitMs: 100 } }], finishReason: "tool" }
       if (results === 2) return { items: [{ kind: "call", tool: "stop", arguments: { process } }], finishReason: "tool" }
       return { items: [{ kind: "text", text: "done" }], finishReason: "stop" }
     },
@@ -187,7 +187,7 @@ test("raw call addresses a connected tool without opening a frame", async () => 
   const definition = { name: "echo", description: "return the argument", parameters: schema }
   const toolAddress = source.append(toolDefinitionData(definition), [])
   const argument = source.append(encodeJson({ value: 7 }), [])
-  const entry = source.append(encoder.encode(`ECHO ${toolAddress} ${argument}`), [toolAddress, argument])
+  const entry = source.append(encoder.encode(`ECHO ${reference(toolAddress)} ${reference(argument)}`), [toolAddress, argument])
   const rootEdges = edgeSet([entry])
   const root = source.append(contextDescriptorData(
     { name: "root", description: "root", parameters: schema },
@@ -196,15 +196,13 @@ test("raw call addresses a connected tool without opening a frame", async () => 
   let invokedArgument: string | undefined
   const echo: Tool = {
     definition,
-    encode: () => { throw new Error("named projection was not expected") },
-    project: (held) => decodeArgument(held, "echo"),
     execute: (_memory, invocation) => {
       invokedArgument = invocation.argument.toString()
       return Promise.resolve(invocation.argument)
     },
   }
   const model = new ScriptedModel([
-    ScriptedModel.call("call", { tool: toolAddress.toString(), argument: argument.toString() }),
+    ScriptedModel.call("call", { tool: reference(toolAddress), argument: reference(argument) }),
     ScriptedModel.say("done"),
   ])
   const memory = volatileMemory()
@@ -223,7 +221,7 @@ test("raw call addresses a connected tool without opening a frame", async () => 
 
   assert.equal(machine.status, "terminal")
   assert.equal(invokedArgument, argument.toString())
-  assert.equal(memory.get(new Block(encodeJson({ tool: toolAddress.toString(), argument: argument.toString() }), [toolAddress, argument]).address), undefined)
+  assert.equal(memory.get(new Block(encodeJson({ tool: reference(toolAddress), argument: reference(argument) }), [toolAddress, argument]).address), undefined)
   const replayed = model.contexts[1]?.messages.find((message) => message.role === "assistant" && message.calls !== undefined)
   const replayedCall = replayed?.role === "assistant" ? replayed.calls?.[0] : undefined
   assert.deepEqual(replayedCall === undefined ? undefined : { tool: replayedCall.tool, args: replayedCall.args }, { tool: "echo", args: { value: 7 } })

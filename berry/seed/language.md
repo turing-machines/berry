@@ -113,15 +113,16 @@ Use this development loop:
 
 1. Write one or more complete source Blocks under `/workspace` with
    `write_file`. Independent writes may be issued in one response. Each returned
-   value is the exact immutable Source Address for that file's bytes.
-2. Invoke `build` with `sources` containing every Source Address exactly once.
+   `value` is the exact immutable Source reference for that file's bytes.
+2. Invoke `build` with `sources` containing every `sha256:<Source Address>`
+   reference exactly once.
    Do not pass a root field: the definition named `main` is the root.
    Every source must be a leaf Block and the complete set must be closed.
 3. The returned value is the linked root ContextDescriptor Address. Test it with
-   the raw `call` tool: `tool` is that exact returned root Address. Pass the
+   the raw `call` tool: `tool` is that exact returned `sha256:` reference. Pass the
    definition's JSON argument value directly as `argument`; Processor stores its
    canonical bytes and records the resulting Address. If the argument is already
-   a Block, pass its exact visible Address instead. Never substitute a Source
+   a Block, pass its exact visible `sha256:` reference instead. Never substitute a Source
    Address, path, definition name, or newly invented Address.
 4. Judge behavior from the called context's semantic result. To revise a file,
    obtain its current Address with `read_file`, pass that Address as `from` to
@@ -130,15 +131,19 @@ Use this development loop:
    new immutable program closure; the prior version remains unchanged and may
    still be called while its Address is visible.
 
-Do not encode a JSON argument as hexadecimal or route it through `store`; pass
-the value directly to `call`. Use an Address argument only to pass an existing
-graph value by its Address. Do not construct ContextDescriptor bytes manually.
-`build` only compiles and links; `call` executes.
+At every tool boundary an exact `sha256:<64 lowercase hex>` string is a
+reference to a visible Block; every other string or JSON value is data. This
+rule applies at any nesting depth in any parameter. A top-level reference used
+as raw `call.argument` or `return.value` selects that existing Block. Nested
+references become direct edges of the materialized canonical JSON argument
+Block. A bare 64-hex string is ordinary text. Do not construct
+ContextDescriptor bytes manually. `build` only compiles and links; `call`
+executes.
 
 Keep source files under `/workspace`. Before returning, leave the latest sources
 there and run the latest root. In the final response, report the source paths,
 the path containing `main`, built root Address, observed result, and any remaining
-limitation, and invoke `return` with that root Address as `value`. The accompanying
+limitation, and invoke `return` with `sha256:<ROOT>` as `value`. The accompanying
 text is the terminal explanation; the returned Address is the program value made
 directly visible to the caller. Do not merely spell the Address in text.
 Addresses are runtime identities; source paths are durable handles for a later

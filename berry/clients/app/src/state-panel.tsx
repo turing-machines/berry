@@ -20,7 +20,6 @@ export const StatePanel = ({ machine }: Readonly<{ machine: MachineHandle }>) =>
       {context !== undefined && (
         <>
           <Text style={styles.section}>CONTEXT</Text>
-          <Field name="argument" value={context.argument} />
           <Field name="messages" value={String(Math.max(0, context.messages.length - 1))} />
           <Field name="addresses" value={String(context.addresses.length)} />
           <Text style={styles.section}>TOOLS</Text>

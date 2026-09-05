@@ -55,8 +55,8 @@ by Git, and must never be committed or hand-edited.
    and the caller Model resumes after its complete native tool-call batch.
    Only a processor-minted frame opens a computation.
 4. The first machine-start argument and each invocation argument are arguments,
-   rendered once at the end of the system projection after `---`. World input
-   remains an ordinary message.
+   rendered once as the computation's first user message. World input remains
+   a distinct ordinary user message.
 5. Mutable state and authority have one owner. Dependencies, limits, secrets,
    time, randomness, storage, providers, and host capabilities are composed
    explicitly; no ambient service locators or duplicate state channels.
