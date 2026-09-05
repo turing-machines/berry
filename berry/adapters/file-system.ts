@@ -47,9 +47,7 @@ export class FileSystem implements Files {
       if (standing !== undefined && !standing.isFile()) throw new Error(`filesystem destination is not a file: ${path}`)
       const temporary = this.#temporaryPath(parent)
       try {
-        const bytes = value.read()
-        if (bytes.length !== value.size) throw new Error(`filesystem file changed while writing: expected ${value.size} bytes, read ${bytes.length}`)
-        this.#writeBytes(temporary, bytes)
+        this.#writeFile(temporary, value)
         renameSync(temporary, target)
       } catch (error) {
         rmSync(temporary, { force: true })
@@ -93,9 +91,7 @@ export class FileSystem implements Files {
       names.add(entry.name)
       const target = resolve(path, entry.name)
       if (entry.value.kind === "file") {
-        const bytes = entry.value.read()
-        if (bytes.length !== entry.value.size) throw new Error(`filesystem file changed while writing: expected ${entry.value.size} bytes, read ${bytes.length}`)
-        this.#writeBytes(target, bytes)
+        this.#writeFile(target, entry.value)
       }
       else {
         mkdirSync(target)
@@ -104,7 +100,9 @@ export class FileSystem implements Files {
     }
   }
 
-  #writeBytes(path: string, bytes: Uint8Array): void {
+  #writeFile(path: string, value: Extract<FileValue, { kind: "file" }>): void {
+    const bytes = value.read()
+    if (bytes.length !== value.size) throw new Error(`filesystem file changed while writing: expected ${value.size} bytes, read ${bytes.length}`)
     const handle = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)
     try {
       let at = 0

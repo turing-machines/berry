@@ -107,12 +107,9 @@ export class WebFetch implements Tool {
       this.#files.write(args.to, Object.freeze({ kind: "file", size: bytes.length, read: () => bytes.slice() }))
       return memory.append(encodeJson({ status: response.status, mediaType, size: bytes.length, path: args.to, ...(responseUrl === args.url.href ? {} : { url: responseUrl }) }), [])
     }
-    if (mediaType === "text/html" || mediaType === "application/xhtml+xml") {
-      const source = memory.append(bytes, [])
-      return memory.append(htmlText(bytes), [source])
-    }
-    if (textual(mediaType)) return memory.append(bytes, [])
     const source = memory.append(bytes, [])
+    if (mediaType === "text/html" || mediaType === "application/xhtml+xml") return memory.append(htmlText(bytes), [source])
+    if (textual(mediaType)) return source
     return memory.append(encodeJson({ status: response.status, mediaType, size: bytes.length, ...(responseUrl === args.url.href ? {} : { url: responseUrl }) }), [source])
   }
 }

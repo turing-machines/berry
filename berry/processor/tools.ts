@@ -3,19 +3,6 @@ import type { Memory } from "../memory/memory.ts"
 import { decodeHex, HEX_PATTERN } from "./hex.ts"
 import type { ToolDefinition } from "./model.ts"
 import { argumentEdge, argumentObject, exactArguments, REFERENCE_PATTERN, type Tool, type ToolInvocation } from "./invocation.ts"
-import type { Json } from "./json.ts"
-
-type LoadArguments = Readonly<{ from: Address; offset: number; length: number }>
-
-const loadArguments = (memory: Memory, argument: Address, args: Readonly<Record<string, Json>>, maxBytes: number): LoadArguments => {
-  exactArguments(args, ["from"], ["offset", "length"])
-  const from = argumentEdge(memory, argument, args["from"], "load.from")
-  const offset = args["offset"] ?? 0
-  const length = args["length"] ?? maxBytes
-  if (!Number.isSafeInteger(offset) || (offset as number) < 0) throw new Error("load.offset must be a non-negative integer")
-  if (!Number.isSafeInteger(length) || (length as number) <= 0 || (length as number) > maxBytes) throw new Error(`load.length must be an integer from 1 through ${maxBytes}`)
-  return { from, offset: offset as number, length: length as number }
-}
 
 class Load implements Tool {
   readonly definition: ToolDefinition
@@ -31,12 +18,15 @@ class Load implements Tool {
   }
 
   execute(memory: Memory, invocation: ToolInvocation): Promise<Address> {
-    const args = loadArguments(memory, invocation.argument, argumentObject(memory, invocation.argument, "load"), this.#maxBytes)
-    const sourceAddress = args.from
+    const args = argumentObject(memory, invocation.argument, "load")
+    exactArguments(args, ["from"], ["offset", "length"])
+    const sourceAddress = argumentEdge(memory, invocation.argument, args["from"], "load.from")
+    const offset = (args["offset"] ?? 0) as number
+    const length = (args["length"] ?? this.#maxBytes) as number
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new Error("load.offset must be a non-negative integer")
+    if (!Number.isSafeInteger(length) || length <= 0 || length > this.#maxBytes) throw new Error(`load.length must be an integer from 1 through ${this.#maxBytes}`)
     const source = memory.get(sourceAddress)
     if (source === undefined) throw new Error("load source does not stand")
-    const offset = args["offset"] as number
-    const length = args["length"] as number
     const data = source.data()
     if (offset > data.length) throw new Error("load.offset exceeds source size")
     if (offset === 0 && length >= data.length) return Promise.resolve(sourceAddress)

@@ -85,6 +85,8 @@ test("selected head compare-and-swap has one winner across adapters", () => {
     const b = new Block(bytes("b"), []).address
     const c = new Block(bytes("c"), []).address
 
+    assert.equal(first.read(), undefined)
+    assert.equal(first.read(), undefined)
     assert.equal(first.compareExchange(undefined, a), true)
     assert.equal(second.compareExchange(undefined, b), false)
     assert.equal(second.read()?.toString(), a.toString())

@@ -43,10 +43,9 @@ const definition = (text: string, origin: string): ContextDescriptorSource => {
   const end = text.indexOf("\n---\n", 4)
   if (end < 0) throw new Error(`${origin}: unterminated frontmatter`)
   const fields = mapping(parse(text.slice(4, end)), origin)
-  const admitted = new Set(["name", "description", "parameters", "tools"])
-  const unknown = Object.keys(fields).find((field) => !admitted.has(field))
-  if (unknown !== undefined) throw new Error(`${origin}: unknown frontmatter field ${unknown}`)
   const required = ["name", "description", "parameters", "tools"]
+  const unknown = Object.keys(fields).find((field) => !required.includes(field))
+  if (unknown !== undefined) throw new Error(`${origin}: unknown frontmatter field ${unknown}`)
   const missing = required.find((field) => fields[field] === undefined)
   if (missing !== undefined) throw new Error(`${origin}: missing frontmatter field ${missing}`)
 

@@ -28,7 +28,7 @@ export class Block {
     if (body > encoded.length) throw new Error("block edge table is truncated")
     const edges = Array.from({ length: count }, (_, at) => new Address(encoded.subarray(HEADER + at * ADDRESS_BYTES, HEADER + (at + 1) * ADDRESS_BYTES)))
     const block = new Block(encoded.slice(body), edges)
-    if (block.edges.length !== edges.length || block.edges.some((edge, at) => !edge.equals(edges[at] as Address))) throw new Error("block edges are not a canonical set")
+    if (!Address.same(block.edges, edges)) throw new Error("block edges are not a canonical set")
     return block
   }
 

@@ -1,7 +1,6 @@
 import { createServer } from "node:http"
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from "node:http"
 import { WebSocketServer } from "ws"
-import type { WebSocket } from "ws"
 import type { Logger } from "../infra/log.ts"
 import { Address } from "../memory/address.ts"
 import { encodeHex } from "../processor/hex.ts"
@@ -11,7 +10,7 @@ import type { InputContent } from "../processor/processor.ts"
 import type { World } from "../world/world.ts"
 import { answer, fault, headers } from "./answer.ts"
 import { inputContent } from "./input.ts"
-import { HEARTBEAT_MS, type Notification, type StatePage, type TracePage, type WireBlock, type WireContext, type WireTraceContentItem, type WireTraceEvent, type WireTraceItem } from "./wire.ts"
+import { HEARTBEAT_MS, type Notification, type StatePage, type TracePage, type WireContext, type WireTraceContentItem, type WireTraceEvent, type WireTraceItem } from "./wire.ts"
 
 export type ModelSelectionPort = Readonly<{
   current(): string
@@ -36,16 +35,7 @@ const contextPage = (world: World): WireContext => {
       content: message.content.map((part) => part.kind === "text" ? part : { kind: "data" as const, address: part.address, mediaType: part.mediaType }),
     })),
     tools: context.tools,
-    addresses: [...context.addresses].sort(),
-  }
-}
-
-const blockPage = (world: World, address: Address): WireBlock | undefined => {
-  const block = world.read(address)
-  return block === undefined ? undefined : {
-    address: address.toString(),
-    data: encodeHex(block.data()),
-    edges: block.edges.map(String),
+    addresses: context.addresses,
   }
 }
 
@@ -78,7 +68,6 @@ export class BerryServer {
   readonly #requestBytes: number
   readonly #http: HttpServer
   readonly #webSockets = new WebSocketServer({ noServer: true })
-  readonly #sockets = new Set<WebSocket>()
   readonly #unsubscribeHead: () => void
   readonly #unsubscribeActivity: () => void
   readonly #heartbeat: ReturnType<typeof setInterval>
@@ -104,7 +93,7 @@ export class BerryServer {
         socket.destroy()
         return
       }
-      this.#webSockets.handleUpgrade(request, socket, head, (webSocket) => this.#connected(webSocket))
+      this.#webSockets.handleUpgrade(request, socket, head, (webSocket) => webSocket.send(JSON.stringify(this.#state())))
     })
     this.#unsubscribeHead = this.#world.subscribe((head) => this.#broadcast({ kind: "head", head: head.toString() }))
     this.#unsubscribeActivity = this.#world.subscribeActivity((busy) => this.#broadcast({ kind: "activity", busy }))
@@ -132,7 +121,7 @@ export class BerryServer {
     clearInterval(this.#heartbeat)
     this.#unsubscribeHead()
     this.#unsubscribeActivity()
-    for (const socket of this.#sockets) socket.close()
+    for (const socket of this.#webSockets.clients) socket.close()
     this.#webSockets.close()
     if (!this.#http.listening) return
     await new Promise<void>((resolve, reject) => this.#http.close((error) => error === undefined ? resolve() : reject(error)))
@@ -163,18 +152,7 @@ export class BerryServer {
       answer(response, 200, contextPage(this.#world), { "cache-control": "no-store" })
       return
     }
-    if (route === "GET /memory") {
-      let address: Address
-      try { address = Address.parse(url.searchParams.get("address") ?? "") } catch {
-        fault(response, 400, "invalid_address")
-        return
-      }
-      const block = blockPage(this.#world, address)
-      if (block === undefined) fault(response, 404, "address_absent")
-      else answer(response, 200, block, { "cache-control": "public, max-age=31536000, immutable" })
-      return
-    }
-    if (route === "GET /data") {
+    if (route === "GET /memory" || route === "GET /data") {
       let address: Address
       try { address = Address.parse(url.searchParams.get("address") ?? "") } catch {
         fault(response, 400, "invalid_address")
@@ -185,8 +163,13 @@ export class BerryServer {
         fault(response, 404, "address_absent")
         return
       }
-      response.writeHead(200, headers({ "content-type": "application/octet-stream", "content-length": String(block.data().length), "cache-control": "public, max-age=31536000, immutable" }))
-      response.end(block.data())
+      const data = block.data()
+      const caching = { "cache-control": "public, max-age=31536000, immutable" }
+      if (route === "GET /memory") answer(response, 200, { address: address.toString(), data: encodeHex(data), edges: block.edges.map(String) }, caching)
+      else {
+        response.writeHead(200, headers({ "content-type": "application/octet-stream", "content-length": String(data.length), ...caching }))
+        response.end(data)
+      }
       return
     }
     if (route === "GET /bundle") {
@@ -283,14 +266,8 @@ export class BerryServer {
     }
   }
 
-  #connected(socket: WebSocket): void {
-    this.#sockets.add(socket)
-    socket.once("close", () => this.#sockets.delete(socket))
-    socket.send(JSON.stringify(this.#state()))
-  }
-
   #broadcast(notification: Notification): void {
     const message = JSON.stringify(notification)
-    for (const socket of this.#sockets) if (socket.readyState === socket.OPEN) socket.send(message)
+    for (const socket of this.#webSockets.clients) if (socket.readyState === socket.OPEN) socket.send(message)
   }
 }

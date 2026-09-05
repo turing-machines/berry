@@ -12,7 +12,7 @@ import { Block, edgeSet } from "../memory/block.ts"
 import { exportBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData, toolDefinitionData } from "../processor/context-descriptor.ts"
-import { encodeJson } from "../processor/json.ts"
+import { encodeJson, type Json } from "../processor/json.ts"
 import type { Context, Model } from "../processor/model.ts"
 import { reference, type Tool } from "../processor/invocation.ts"
 import type { Computer, ComputerEvent, ComputerProcess } from "../world/computer.ts"
@@ -129,6 +129,33 @@ test("spawn, stdin, and stop are independent addressed tools", async () => {
   assert.match(launches[0] as string, /^[0-9a-f]{64}:0$/)
   assert.deepEqual(process.writes.map((bytes) => decoder.decode(bytes)), ["payload"])
   await tools.shutdown()
+})
+
+test("process output has one lifetime byte bound across observations", async () => {
+  const process = new Process()
+  const tools = new ComputerTools({ spawn: () => Promise.resolve(process) }, 5)
+  const memory = volatileMemory()
+  const invoke = async (name: string, args: Json): Promise<Readonly<Record<string, unknown>>> => {
+    const tool = tools.tools.find((held) => held.definition.name === name)!
+    const value = await tool.execute(memory, {
+      request: memory.append(encoder.encode(name), []), slot: 0,
+      tool: memory.append(encodeJson(tool.definition), []), argument: memory.append(encodeJson(args), []),
+    })
+    return JSON.parse(decoder.decode(memory.get(value)!.data())) as Readonly<Record<string, unknown>>
+  }
+  try {
+    const started = await invoke("spawn", { command: "worker", waitMs: 100 })
+    assert.equal(started["truncated"], undefined)
+    const process = started["process"] as string
+    const next = await invoke("stdin", { process, text: "x", waitMs: 100 })
+    assert.equal(next["truncated"], true)
+    assert.deepEqual(next["events"], [])
+    const stopped = await invoke("stop", { process })
+    assert.equal(stopped["truncated"], true)
+    assert.deepEqual(stopped["events"], [{ exit: { code: 0, signal: null } }])
+  } finally {
+    await tools.shutdown()
+  }
 })
 
 test("one native batch waits for both a context frame and a world tool", async () => {

@@ -60,22 +60,18 @@ const toolCall = (memory: Memory, invocation: Invocation, contexts: Compiled["co
 const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result" }>, terminal: Address | undefined, resultBytes: number): Readonly<{ content: readonly MessagePart[]; addresses: readonly Address[] }> => {
   const block = memory.get(result.value)
   if (block === undefined) throw new Error(`tool result does not stand: ${result.value}`)
-  if (terminal === undefined) {
-    return { content: [{ kind: "text", text: blockText(block, resultBytes) }], addresses: block.edges }
+  if (terminal !== undefined) {
+    const returned = readEvent(memory, terminal)
+    const history = line(memory, terminal)
+    const state = registers(memory, history)
+    if (state.frame === undefined) throw new Error("context result has no frame")
+    const frame = readEvent(memory, state.frame)
+    if (frame.kind !== "frame" || !frame.request.equals(result.request) || frame.slot !== result.slot) throw new Error("context result does not match its frame")
+    if (returned.kind === "return" && returned.value.equals(result.value) && returned.content.length > 0) {
+      return { content: contentParts(memory, returned.content), addresses: contentEdges(returned.content) }
+    }
   }
-  const returned = readEvent(memory, terminal)
-  const history = line(memory, terminal)
-  const state = registers(memory, history)
-  if (state.frame === undefined) throw new Error("context result has no frame")
-  const frame = readEvent(memory, state.frame)
-  if (frame.kind !== "frame" || !frame.request.equals(result.request) || frame.slot !== result.slot) throw new Error("context result does not match its frame")
-  if (returned.kind !== "return" || !returned.value.equals(result.value)) {
-    return { content: [{ kind: "text", text: blockText(block, resultBytes) }], addresses: block.edges }
-  }
-  if (returned.content.length === 0) {
-    return { content: [{ kind: "text", text: blockText(block, resultBytes) }], addresses: block.edges }
-  }
-  return { content: contentParts(memory, returned.content), addresses: contentEdges(returned.content) }
+  return { content: [{ kind: "text", text: blockText(block, resultBytes) }], addresses: block.edges }
 }
 
 export const compile = (memory: Memory, history: Line, state: Registers, tools: ToolSet, resultBytes: number): Compiled => {

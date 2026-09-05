@@ -21,7 +21,6 @@ class Session {
   readonly #driving: Promise<void>
   #bytes = 0
   #done = false
-  #truncated = false
 
   constructor(process: ComputerProcess, limit: number) {
     this.#process = process
@@ -38,7 +37,7 @@ class Session {
   async observe(timeoutMs: number | undefined, signal?: AbortSignal): Promise<Observation> {
     if (this.#events.length === 0 && !this.#done && timeoutMs !== undefined) await this.#wait(timeoutMs, signal)
     const events = this.#events.splice(0)
-    return { state: this.#done ? "exited" : "running", events, truncated: this.#truncated }
+    return { state: this.#done ? "exited" : "running", events, truncated: this.#bytes > this.#limit }
   }
 
   async stop(): Promise<Observation> {
@@ -55,7 +54,6 @@ class Session {
           const remaining = this.#limit - this.#bytes
           if (remaining > 0) this.#events.push({ kind: event.kind, bytes: event.bytes.slice(0, remaining) })
           this.#bytes += event.bytes.length
-          if (this.#bytes > this.#limit) this.#truncated = true
         }
         if (event.kind === "exit") this.#done = true
         this.#notify()

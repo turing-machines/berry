@@ -2,7 +2,7 @@ import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Context, Generation, GenerationItem } from "./model.ts"
 import { compile as compileContext, type Compiled } from "./compile.ts"
-import { appendContent, appendEvent, isInvocation, readEvent, requestId, type Content, type Event, type Invocation, type OutputItem } from "./record.ts"
+import { appendContent, appendEvent, isInvocation, isOutputContent, readEvent, requestId, type Content, type Invocation, type OutputItem } from "./record.ts"
 import { line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { jsonObject } from "./json.ts"
 import { mediaType } from "./media.ts"
@@ -59,14 +59,10 @@ const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem
   const context = compiled.context
   const args = jsonObject(item.arguments, `${item.tool} arguments`)
   if (item.tool === invocationDefinition.name) return decodeInvocation(memory, context, tools, args)
-  const target = compiled.contexts.find((binding) => binding.definition.name === item.tool)?.address
+  const target = compiled.contexts.find((binding) => binding.definition.name === item.tool)?.address ?? tools.named(item.tool)?.address
   if (target !== undefined) return { kind: "invoke", tool: target, argument: materialize(memory, context, args, `${item.tool} arguments`) }
-  const binding = tools.named(item.tool)
-  if (binding !== undefined) return { kind: "invoke", tool: binding.address, argument: materialize(memory, context, args, `${item.tool} arguments`) }
   throw new Error(`unknown tool: ${item.tool}`)
 }
-
-const stopped = (event: Event): boolean => event.kind === "return"
 
 const segment = (history: Line, state: Registers) => {
   const anchor = state.frame ?? state.tag
@@ -148,11 +144,9 @@ const execution = (memory: Memory, head: Address, tools: ToolSet) => {
   const history = line(memory, head)
   const current = registers(memory, history)
   const unresolved = pending(memory, history, current, tools)
-  const status: ProcessorStatus = stopped(history.at(-1)!.event) && unresolved.children.length === 0 && unresolved.tools.length === 0
-    ? "terminal"
-    : unresolved.children.length > 0 || unresolved.tools.length > 0
-      ? "waiting"
-      : "ready"
+  const status: ProcessorStatus = unresolved.children.length > 0 || unresolved.tools.length > 0
+    ? "waiting"
+    : history.at(-1)!.event.kind === "return" ? "terminal" : "ready"
   return { history, current, unresolved, status }
 }
 
@@ -234,12 +228,7 @@ export class Processor {
 
   step(state: ProcessorState, generation: Generation): Address {
     if (state.status !== "ready") throw new Error(`processor state is ${state.status}`)
-    try {
-      return this.#step(state, generation)
-    } catch (error) {
-      this.#observe?.({ kind: "processor.fault", transition: "step", head: state.registers.head.toString(), reason: reason(error) })
-      throw error
-    }
+    return this.#transition("step", state.registers.head, () => this.#step(state, generation))
   }
 
   #step(state: Extract<ProcessorState, { status: "ready" }>, generation: Generation): Address {
@@ -277,7 +266,7 @@ export class Processor {
       return rejected
     }
 
-    const content = items.filter((item) => !isInvocation(item))
+    const content = items.filter(isOutputContent)
     if (returned !== undefined || generation.finishReason === "stop") {
       const value = returned ?? appendContent(this.#memory, content)
       const completed = appendEvent(this.#memory, { kind: "return", predecessor: before.head, content, value })
@@ -305,12 +294,7 @@ export class Processor {
   }
 
   result(caller: Address, request: Address, slot: number, value: Address): Address {
-    try {
-      return this.#result(caller, request, slot, value)
-    } catch (error) {
-      this.#observe?.({ kind: "processor.fault", transition: "result", head: caller.toString(), reason: reason(error) })
-      throw error
-    }
+    return this.#transition("result", caller, () => this.#result(caller, request, slot, value))
   }
 
   #result(caller: Address, request: Address, slot: number, value: Address): Address {
@@ -326,7 +310,7 @@ export class Processor {
   }
 
   select(caller: Address, child: Address): Address {
-    try {
+    return this.#transition("select", caller, () => {
       const callerLine = line(this.#memory, caller)
       const open = pending(this.#memory, callerLine, registers(this.#memory, callerLine), this.#tools).children
       const childLine = line(this.#memory, child)
@@ -339,19 +323,11 @@ export class Processor {
       const selection = appendEvent(this.#memory, { kind: "selection", predecessor: caller, head: child })
       this.#observe?.({ kind: "processor.select", caller: caller.toString(), child: child.toString(), frame: state.frame.toString(), selection: selection.toString() })
       return selection
-    } catch (error) {
-      this.#observe?.({ kind: "processor.fault", transition: "select", head: caller.toString(), reason: reason(error) })
-      throw error
-    }
+    })
   }
 
   join(caller: Address, child: Address): Address {
-    try {
-      return this.#join(caller, child)
-    } catch (error) {
-      this.#observe?.({ kind: "processor.fault", transition: "join", head: caller.toString(), reason: reason(error) })
-      throw error
-    }
+    return this.#transition("join", caller, () => this.#join(caller, child))
   }
 
   #join(caller: Address, child: Address): Address {
@@ -371,5 +347,14 @@ export class Processor {
     const result = this.#result(caller, frame.request, frame.slot, terminal.value)
     this.#observe?.({ kind: "processor.join", caller: caller.toString(), child: child.toString(), frame: state.frame.toString(), result: result.toString() })
     return result
+  }
+
+  #transition(transition: Extract<ProcessorTrace, { kind: "processor.fault" }>["transition"], head: Address, run: () => Address): Address {
+    try {
+      return run()
+    } catch (error) {
+      this.#observe?.({ kind: "processor.fault", transition, head: head.toString(), reason: reason(error) })
+      throw error
+    }
   }
 }

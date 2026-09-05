@@ -51,7 +51,6 @@ export class FileStorage implements ByteStorage {
 export class FileHead implements HeadStorage {
   readonly #directory: string
   #current: Address | undefined
-  #loaded = false
 
   constructor(directory: string) {
     this.#directory = join(directory, "heads")
@@ -59,7 +58,7 @@ export class FileHead implements HeadStorage {
   }
 
   read(): Address | undefined {
-    let cursor = this.#loaded ? this.#current : undefined
+    let cursor = this.#current
     const seen = new Set<string>()
     for (;;) {
       const name = cursor?.toString() ?? "empty"
@@ -68,7 +67,6 @@ export class FileHead implements HeadStorage {
       const path = join(this.#directory, name)
       if (!existsSync(path)) {
         this.#current = cursor
-        this.#loaded = true
         return cursor
       }
       cursor = Address.parse(readFileSync(path, "utf8"))
@@ -86,7 +84,6 @@ export class FileHead implements HeadStorage {
       linkSync(staging, join(this.#directory, expected?.toString() ?? "empty"))
       synchronize(this.#directory)
       this.#current = replacement
-      this.#loaded = true
       return true
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "EEXIST") return false

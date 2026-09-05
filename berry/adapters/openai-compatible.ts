@@ -68,14 +68,12 @@ export const compatibleMessages = (context: Context, options: MessageOptions = {
       continue
     }
     if (pending.size > 0) throw new Error("assistant message precedes completion of a provider tool-call batch")
+    const content = nativeContent(message.content, encodeData)
+    if (typeof content !== "string" && options.replayAssistantData !== true) throw new Error("OpenAI Chat cannot replay assistant binary content")
     if (message.calls === undefined) {
-      const content = nativeContent(message.content, encodeData)
-      if (typeof content !== "string" && options.replayAssistantData !== true) throw new Error("OpenAI Chat cannot replay assistant binary content")
       messages.push({ role: "assistant", content } as ChatCompletionMessageParam)
       continue
     }
-    const content = nativeContent(message.content, encodeData)
-    if (typeof content !== "string" && options.replayAssistantData !== true) throw new Error("OpenAI Chat cannot replay assistant binary content")
     messages.push({
       role: "assistant",
       content: message.content.length === 0 ? null : content,

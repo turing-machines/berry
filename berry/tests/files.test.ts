@@ -55,6 +55,12 @@ test("FileSystem confines paths, rejects symbolic links, and atomically replaces
     const observed = files.read("nested/value.txt")
     assert.equal(observed?.kind, "file")
     assert.equal(observed?.kind === "file" ? text(observed.read()) : undefined, "second")
+
+    const changed: FileValue = { kind: "file", size: 1, read: () => bytes("changed") }
+    assert.throws(() => files.write("nested/value.txt", changed), /file changed while writing/)
+    assert.equal(text((files.read("nested/value.txt") as Extract<FileValue, { kind: "file" }>).read()), "second")
+    assert.throws(() => files.write("rejected", directory(["child", changed])), /file changed while writing/)
+    assert.equal(files.read("rejected"), undefined)
   } finally {
     rmSync(root, { recursive: true, force: true })
     rmSync(outside, { recursive: true, force: true })

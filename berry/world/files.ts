@@ -154,7 +154,7 @@ const applyEdits = (text: string, edits: readonly Edit[]): string => {
     if (sites.length === 0) throw new Error(`edit_file edit ${at + 1} found no match`)
     if (edit.expect !== undefined && sites.length !== edit.expect) throw new Error(`edit_file edit ${at + 1} expected ${edit.expect} matches, found ${sites.length}`)
     if (!edit.all && sites.length !== 1) throw new Error(`edit_file edit ${at + 1} requires one match, found ${sites.length}`)
-    for (const start of edit.all ? sites : sites.slice(0, 1)) changes.push({ start, end: start + edit.old.length, replacement: edit.replacement, edit: at })
+    for (const start of sites) changes.push({ start, end: start + edit.old.length, replacement: edit.replacement, edit: at })
   })
   changes.sort((left, right) => left.start - right.start || left.end - right.end)
   for (let at = 1; at < changes.length; at += 1) {
@@ -267,9 +267,7 @@ export class FileTools {
         const currentAddress = memory.append(fileBytes(current), [])
         if (currentAddress.equals(result)) return result
         if (!currentAddress.equals(expected)) throw new Error(`${name} refused because the file changed after read_file`)
-        const resultBlock = memory.get(result)
-        if (resultBlock === undefined) throw new Error(`${name} result does not stand`)
-        this.#files.write(path, fileValue(resultBlock.data()))
+        this.#files.write(path, fileValue(resultBytes))
         return result
       })
   }

@@ -158,20 +158,17 @@ class HostProcess implements ComputerProcess {
     })
   }
 
-  events(): AsyncIterable<ComputerEvent> {
-    const process = this
-    return (async function* () {
-      for (;;) {
-        while (process.#queue.length > 0) {
-          const event = process.#queue.shift() as ComputerEvent
-          yield event
-          if (event.kind === "exit") return
-        }
-        if (process.#done) return
-        await new Promise<void>((resolve) => { process.#notify = resolve })
-        process.#notify = undefined
+  async *events(): AsyncIterable<ComputerEvent> {
+    for (;;) {
+      while (this.#queue.length > 0) {
+        const event = this.#queue.shift() as ComputerEvent
+        yield event
+        if (event.kind === "exit") return
       }
-    })()
+      if (this.#done) return
+      await new Promise<void>((resolve) => { this.#notify = resolve })
+      this.#notify = undefined
+    }
   }
 
   write(bytes: Uint8Array, signal?: AbortSignal): Promise<number> {
