@@ -1,5 +1,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { OpenAIModel } from "../adapters/openai-model.ts"
 import { OpenRouterModel } from "../adapters/openrouter-model.ts"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
@@ -8,7 +11,7 @@ import { VolatileStorage } from "../adapters/volatile-storage.ts"
 import { Diagnostics } from "../composition/diagnostics.ts"
 import { compileSeed } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
-import { LogConfig, Logger } from "../utils/log.ts"
+import { LogConfig, Logger, StderrSink } from "../utils/log.ts"
 import { Machine, type MachineTrace } from "../machine.ts"
 import { Memory } from "../memory/memory.ts"
 import { readContextDescriptor } from "../processor/context-descriptor.ts"
@@ -21,6 +24,34 @@ import { checkWorkflow } from "../scripts/workflow-check.ts"
 import { World } from "../world/world.ts"
 
 const context = (request: string): Context => ({ request, system: "PRIVATE_PROMPT", messages: [], tools: [], addresses: [] })
+
+test("terminal diagnostics are readable while files and pipes retain complete JSONL", () => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-log-"))
+  try {
+    const file = join(directory, "events.jsonl")
+    const lines: string[] = []
+    const sink = new StderrSink(file, { isTTY: true, write: (line) => lines.push(line) })
+    const address = "e0439e8346da9c1e6261d4811d4ea03c5327f47fb3884e233663effba0174e4d"
+    const log = new Logger("machine", new LogConfig("debug"), sink, () => 123).with({ model: "minimax-m3" })
+    log.info("machine.start", { kind: "machine.start", head: address, restored: false })
+    log.warn("failure", { reason: "first line\nsecond line", frames: [address] })
+    assert.match(lines[0]!, /^\d{2}:\d{2}:\d{2}\.123 INFO\s+machine.start/)
+    assert.ok(lines[0]!.includes("head=e0439e8346da…"))
+    assert.ok(lines[0]!.includes("model=minimax-m3"))
+    assert.ok(lines[0]!.includes("restored=false"))
+    assert.ok(!lines[0]!.includes("kind="))
+    assert.equal(lines[1]!.split("\n").length, 2, "a multiline value cannot split terminal records")
+    const stored = readFileSync(file, "utf8").trimEnd().split("\n")
+    assert.equal(JSON.parse(stored[0]!).data.head, address)
+    assert.equal(JSON.parse(stored[0]!).data.kind, "machine.start")
+    assert.equal(JSON.parse(stored[1]!).data.reason, "first line\nsecond line")
+    const piped: string[] = []
+    new StderrSink(undefined, { write: (line) => piped.push(line) }).write(stored[0]!)
+    assert.equal(piped[0], `${stored[0]}\n`)
+    new StderrSink(file, { isTTY: true, write: () => { throw new Error("closed terminal") } }).write(stored[0]!)
+    assert.equal(readFileSync(file, "utf8").trimEnd().split("\n").length, 3)
+  } finally { rmSync(directory, { recursive: true, force: true }) }
+})
 
 test("address rejection suggests a unique visible transcription repair without resolving it", () => {
   const correct = "fd8cb11b623ced60dbcbc21773be2a9480cac3c44261f4f9059c5f82e85c561f"
@@ -35,8 +66,23 @@ test("address rejection suggests a unique visible transcription repair without r
   })
   assert.equal(visibleAddress(visible, `sha256:${correct}`, "load.from").toString(), correct)
   assert.deepEqual(visible.addresses, [correct])
+  const storage = new VolatileStorage()
+  const memory = new Memory({ read: (key) => storage.read(key), write: () => { assert.fail("a rejected spelling must not append a value") } })
+  for (const typo of [correct.slice(1), `${correct}a`, `g${correct.slice(1)}`]) {
+    for (const attempt of [
+      () => visibleAddress(visible, `sha256:${typo}`, "call.tool"),
+      () => materialize(memory, visible, { nested: [`sha256:${typo}`] }, "store.value"),
+      () => materialize(memory, visible, `sha256:${typo}`, "return.value"),
+    ]) assert.throws(attempt, (error) => {
+      assert.ok(error instanceof Error)
+      assert.match(error.message, /is not a valid sha256: reference/)
+      assert.ok(error.message.includes(`A nearby visible reference is sha256:${correct}`))
+      assert.match(error.message, /No invocation was recorded/)
+      return true
+    })
+  }
   for (const addresses of [[], [`${"a".repeat(63)}b`, `${"a".repeat(63)}c`]]) {
-    assert.throws(() => visibleAddress({ ...context("ambiguous"), addresses }, `sha256:${"a".repeat(64)}`, "load.from"), (error) => {
+    for (const spelling of ["a".repeat(64), "a".repeat(63)]) assert.throws(() => visibleAddress({ ...context("ambiguous"), addresses }, `sha256:${spelling}`, "load.from"), (error) => {
       assert.ok(error instanceof Error)
       assert.ok(!error.message.includes("nearby visible reference"))
       assert.match(error.message, /Copy the exact sha256:/)

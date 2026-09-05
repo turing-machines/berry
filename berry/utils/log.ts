@@ -1,4 +1,7 @@
 import { appendFileSync } from "node:fs"
+import { inspect } from "node:util"
+import { parseJson } from "./parse-json.cjs"
+import { record } from "./objects.ts"
 
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "fault"
 const RANK: Readonly<Record<string, number>> = { trace: 0, debug: 1, info: 2, warn: 3, fault: 4, off: 5 }
@@ -6,6 +9,32 @@ type Fields = Readonly<Record<string, unknown>>
 
 export interface LogSink {
   write(line: string): void
+}
+
+// This is a terminal projection only. Stored records retain complete values.
+const displayed = (value: unknown): unknown => {
+  if (typeof value === "string") return value.replace(/\b[0-9a-f]{64}\b/g, (address) => `${address.slice(0, 12)}…`)
+  if (Array.isArray(value)) return value.map(displayed)
+  const object = record(value)
+  return object === undefined ? value : Object.fromEntries(Object.entries(object).map(([key, held]) => [key, displayed(held)]))
+}
+
+export const terminalLog = (line: string): string => {
+  const held = record(parseJson(line))
+  if (held === undefined || typeof held.time !== "string" || typeof held.level !== "string" || typeof held.channel !== "string" || typeof held.event !== "string") return line
+  const date = new Date(held.time)
+  const time = `${date.toTimeString().slice(0, 8)}.${String(date.getMilliseconds()).padStart(3, "0")}`
+  const event = held.event.startsWith(`${held.channel}.`) ? held.event : `${held.channel}.${held.event}`
+  const fields = Object.entries(held).filter(([key]) => !["time", "level", "channel", "event", "data"].includes(key))
+  const data = record(held.data)
+  if (data !== undefined) fields.push(...Object.entries(data).filter(([key, value]) => key !== "kind" || value !== held.event))
+  else if (held.data !== undefined) fields.push(["data", held.data])
+  const details = fields.map(([key, value]) => {
+    const shown = displayed(value)
+    const text = typeof shown === "string" && /^[\w./:…-]+$/u.test(shown) ? shown : inspect(shown, { colors: false, depth: 4, compact: true, breakLength: Infinity, maxArrayLength: 12, maxStringLength: 300 })
+    return `${key}=${text}`
+  })
+  return [`${time} ${held.level.toUpperCase().padEnd(5)} ${event}`, ...details].join("  ")
 }
 
 export class LogConfig {
@@ -33,13 +62,15 @@ export class LogConfig {
 
 export class StderrSink implements LogSink {
   readonly #file: string | undefined
+  readonly #terminal: Readonly<{ isTTY?: boolean; write(text: string): unknown }>
 
-  constructor(file?: string) {
+  constructor(file?: string, terminal: Readonly<{ isTTY?: boolean; write(text: string): unknown }> = process.stderr) {
     this.#file = file
+    this.#terminal = terminal
   }
 
   write(line: string): void {
-    try { process.stderr.write(`${line}\n`) } catch { /* the file sink remains independent */ }
+    try { this.#terminal.write(`${this.#terminal.isTTY ? terminalLog(line) : line}\n`) } catch { /* the file sink remains independent */ }
     if (this.#file !== undefined && this.#file !== "") {
       try {
         appendFileSync(this.#file, `${line}\n`, "utf8")

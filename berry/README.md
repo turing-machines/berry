@@ -282,8 +282,16 @@ and playable builds remain under each model's output directory.
 `LOG` selects `trace`, `debug`, `info`, `warn` (default), `fault`, or `off`.
 Channel overrides use the same syntax: `LOG=info,memory=off,processor=debug`.
 JSONL records contain `time`, `level`, `channel`, `event`, and `data`.
-`LOG_FILE` additionally appends runtime diagnostics to a file; stderr remains
-the normal output. Sink failures cannot interrupt machine transitions.
+In a terminal, stderr shows local time, level, event, and compact fields:
+
+```text
+01:05:03.371 INFO  machine.start  head=e0439e8346da…  restored=false
+```
+
+Addresses are abbreviated only in this terminal view. `LOG_FILE` appends the
+complete JSONL records, and redirected stderr also remains JSONL for tools and
+pipelines. No extra flag is needed. Sink failures cannot interrupt machine
+transitions.
 
 - `info`: lifecycle and model completions, elapsed time and token usage.
 - `warn`: rejected generations, output limits, retries and contained executor failures.

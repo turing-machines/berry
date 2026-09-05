@@ -1,7 +1,7 @@
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { ToolDefinition } from "./model.ts"
-import { appendValue, argumentEdge, argumentObject, exactArguments, reference, REFERENCE_PATTERN, type Tool, type ToolInvocation } from "./invocation.ts"
+import { appendValue, argumentEdge, argumentObject, exactArguments, REFERENCE_PATTERN, type Tool, type ToolInvocation } from "./invocation.ts"
 
 class Load implements Tool {
   readonly definition: ToolDefinition
@@ -43,7 +43,7 @@ class Store implements Tool {
   execute(memory: Memory, invocation: ToolInvocation): Promise<Address> {
     const args = argumentObject(memory, invocation.argument, "store")
     exactArguments(args, ["value"])
-    return Promise.resolve(appendValue(memory, args.value!, "store.value", (address, path) => { argumentEdge(memory, invocation.argument, reference(address), path) }))
+    return Promise.resolve(appendValue(memory, args.value!, "store.value", (reference, path) => { argumentEdge(memory, invocation.argument, reference, path) }))
   }
 }
 

@@ -279,6 +279,36 @@ test("raw call retains one visible Address argument", () => {
   assert.deepEqual(replay?.role === "assistant" ? replay.calls?.[0]?.args : undefined, { tool: reference(child), argument: reference(supplied) })
 })
 
+test("a noncallable target rejection hints only a unique already-visible callable", () => {
+  const memory = volatileMemory()
+  const child = descriptor(memory, "child", "CHILD")
+  const other = descriptor(memory, "other", "OTHER")
+  const data = appendValue(memory, 2)
+  const root = descriptor(memory, "root", "ROOT")
+  const processor = new Processor(memory, processorOptions)
+  const origin = processor.origin(root, appendValue(memory, { self: reference(child), data: reference(data) }))
+  const visible = processor.compile(origin).addresses
+  const rejected = processor.step(processor.state(origin), ScriptedModel.call("call", { tool: reference(data), argument: {} }))
+  const event = readEvent(memory, rejected)
+  assert.ok(event.kind === "rejection")
+  assert.ok(event.reason.includes(`The only visible callable reference is ${reference(child)}`))
+  assert.ok(!event.reason.includes(reference(other)))
+  assert.match(event.reason, /No invocation was recorded/)
+  assert.deepEqual(processor.compile(rejected).addresses, visible)
+  const resumed = processor.step(processor.state(rejected), ScriptedModel.call("call", { tool: reference(child), argument: {} }))
+  const waiting = processor.state(resumed)
+  assert.ok(waiting.status === "waiting" && waiting.children.length === 1)
+
+  for (const targets of [[], [child, other]]) {
+    const start = processor.origin(root, appendValue(memory, { targets: targets.map(reference), data: reference(data) }))
+    const head = processor.step(processor.state(start), ScriptedModel.call("call", { tool: reference(data), argument: {} }))
+    const rejection = readEvent(memory, head)
+    assert.ok(rejection.kind === "rejection")
+    assert.ok(!rejection.reason.includes("only visible callable reference"))
+    assert.deepEqual(processor.compile(head).addresses, processor.compile(start).addresses)
+  }
+})
+
 test("Processor rejects raw text targets and ambiguous ContextDescriptor tool names", () => {
   const memory = volatileMemory()
   const text = memory.append(bytes("TEXT"), [])

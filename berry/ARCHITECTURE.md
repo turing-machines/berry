@@ -437,7 +437,10 @@ failure and its correction durable and immediately schedules the same Model
 again under the ordinary step bound. It never fabricates an invocation. A
 raw call whose visible target cannot decode as a ContextDescriptor and is not
 a connected tool identifies that target in its rejection, rather than exposing
-an incidental byte-decoder failure as the Model's correction. A
+an incidental byte-decoder failure as the Model's correction. When exactly one
+already-visible Address is callable, the rejection identifies it as a possible
+target for the Model to choose. This neither chooses the target nor widens
+visibility or records an invocation. A
 failure returned by either invocation executor, Model or connected handler, is
 an ordinary JSON value `{error}` completed through that invocation. It never
 cancels sibling invocations. Cancellation and failures outside an executor
@@ -511,7 +514,10 @@ so the Context used to validate a Generation cannot be widened by the Model.
 An invisible-reference rejection names the operand path and instructs the Model
 to copy an exact reference. If exactly one already-visible Address is within
 two character insertions, deletions, or substitutions, the diagnostic names it
-as a possible transcription repair. This is a hint only: no Address is silently
+as a possible transcription repair. This also applies to a malformed reserved
+reference, including one with a missing or extra hexadecimal character. Model
+reference validation observes the original spelling before strict Address parsing,
+at every nested operand path. This is a hint only: no Address is silently
 substituted, no invocation is recorded, and visibility remains unchanged.
 
 ## 11. Invocation and tools
@@ -526,7 +532,9 @@ Both Addresses must stand. `call {tool, argument}` is the raw provider
 projection of the same pair, not a second recorded operation. `tool` is a
 visible reference literal. A top-level reference in `argument` selects
 that visible Block; every other value is materialized, with every nested
-reference becoming an edge. The same lowering applies to every named tool and
+reference becoming an edge. The raw tool description explains the context-call
+boundary: the callee runs with its own argument, and its result resumes the caller
+with the caller's original invocation argument. The same lowering applies to every named tool and
 to explicit `return.value`. Neither form performs
 path, alias, relative lookup, or context inheritance.
 
@@ -650,6 +658,11 @@ storage, transition, and uncaught run failures are faults.
 Host diagnostics use one structured JSON record per line with a timestamp,
 level, channel, event, optional correlation fields, and event data. Thresholds
 are `trace`, `debug`, `info`, `warn`, `fault`, and `off`, globally or per channel.
+The stderr sink renders a compact human-readable projection when attached to a
+terminal: local time, level, event, and fields, with abbreviated addresses and
+bounded nested values. A repeated event kind is omitted from that projection.
+Files and redirected stderr retain the complete JSONL record. Presentation
+never changes the observed event or the durable diagnostic record.
 Provider diagnostics retain request identity, HTTP attempts, status, durations,
 finish reason, sizes, and allowlisted usage counts. They do not record request
 bodies, response bodies, credentials, or arbitrary provider error objects.

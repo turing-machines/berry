@@ -22,6 +22,7 @@ const pureUtility = (specifier: string): boolean => /^\.\.?\/utils\//.test(speci
 for (const file of files("utils")) {
   permit(file, (specifier) => specifier.startsWith("./") && !specifier.includes("..") && (hostUtilities.has(file.slice("utils/".length)) || !hostUtilities.has(specifier.slice(2)))
     || (["utils/env.ts", "utils/log.ts"].includes(file) && specifier === "node:fs")
+    || (file === "utils/log.ts" && specifier === "node:util")
     || (file === "utils/parse-json.cjs" && specifier === "jsonrepair"))
 }
 

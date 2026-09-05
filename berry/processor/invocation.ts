@@ -1,5 +1,6 @@
 import { decodeJson, encodeJson, isJsonObject, jsonObject, type Json } from "../utils/json.ts"
 import { boundedEditDistance } from "../utils/text.ts"
+import { errorMessage } from "../utils/errors.cjs"
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { readContextDescriptor, toolDefinition } from "./context-descriptor.ts"
@@ -13,7 +14,7 @@ export const REFERENCE_PATTERN = `^${REFERENCE_PREFIX}[0-9a-f]{64}$`
 
 export const invocationDefinition: ToolDefinition = toolDefinition({
   name: "call",
-  description: `Invoke the tool selected by a visible ${REFERENCE_PREFIX}<Address>. argument accepts any JSON value. An exact sha256:<Address> selects an existing Block; nested references derive edges. The sha256: prefix is reserved: malformed references are errors.`,
+  description: `Invoke a ContextDescriptor or connected tool by its visible ${REFERENCE_PREFIX}<Address>. A ContextDescriptor runs in a separate computation with its own argument. After its result arrives, continue this computation with your original invocation argument; the child argument does not replace yours. Use an available named tool directly when its name is known. argument accepts any JSON value. An exact sha256:<Address> selects an existing Block; nested references derive edges. The sha256: prefix is reserved: malformed references are errors.`,
   parameters: {
     type: "object",
     required: CALL_OPERANDS,
@@ -44,13 +45,18 @@ export const parseReference = (value: Json | undefined, name: string): Address =
 }
 
 export const visibleAddress = (context: Context, value: Json | undefined, name: string): Address => {
-  const address = parseReference(value, name)
-  if (!context.addresses.includes(address.toString())) {
-    const nearby = context.addresses.filter((candidate) => boundedEditDistance(address.toString(), candidate, 2) <= 2)
-    const hint = nearby.length === 1 ? ` A nearby visible reference is ${REFERENCE_PREFIX}${nearby[0]}.` : ""
-    throw new Error(`${name} is not visible: ${address}.${hint} Copy the exact sha256: reference from your invocation argument or tool results. Addresses are opaque: do not guess, increment, or repair their digits. No invocation was recorded; retry with the intended visible reference.`)
+  let reason: string
+  try {
+    const address = parseReference(value, name)
+    if (context.addresses.includes(address.toString())) return address
+    reason = `${name} is not visible: ${address}`
+  } catch (error) {
+    reason = errorMessage(error)
   }
-  return address
+  const spelling = typeof value === "string" && value.startsWith(REFERENCE_PREFIX) ? value.slice(REFERENCE_PREFIX.length) : undefined
+  const nearby = spelling === undefined ? [] : context.addresses.filter((candidate) => boundedEditDistance(spelling, candidate, 2) <= 2)
+  const hint = nearby.length === 1 ? ` A nearby visible reference is ${REFERENCE_PREFIX}${nearby[0]}.` : ""
+  throw new Error(`${reason}.${hint} Copy the exact sha256: reference from your invocation argument or tool results. Addresses are opaque: do not guess, increment, or repair their digits. No invocation was recorded; retry with the intended visible reference.`)
 }
 
 export const argumentEdge = (memory: Memory, argument: Address, value: Json | undefined, name: string): Address => {
@@ -64,15 +70,16 @@ export const argumentEdge = (memory: Memory, argument: Address, value: Json | un
 export const reference = (address: Address): string => `${REFERENCE_PREFIX}${address}`
 
 /** One value notation at host, invocation, store and return boundaries. */
-export const appendValue = (memory: Memory, value: Json, name = "value", check = (address: Address, path: string): void => {
+export const appendValue = (memory: Memory, value: Json, name = "value", check = (value: string, path: string): void => {
+  const address = parseReference(value, path)
   if (memory.get(address) === undefined) throw new Error(`${path} does not stand: ${address}`)
 }): Address => {
   const data = encodeJson(value)
   const found: Address[] = []
   const visit = (held: Json, path: string): Address | undefined => {
     if (typeof held === "string" && held.startsWith(REFERENCE_PREFIX)) {
+      check(held, path)
       const address = parseReference(held, path)
-      check(address, path)
       found.push(address)
       return address
     }
@@ -85,15 +92,23 @@ export const appendValue = (memory: Memory, value: Json, name = "value", check =
 }
 
 export const materialize = (memory: Memory, context: Context, value: Json, name: string): Address =>
-  appendValue(memory, value, name, (address, path) => { visibleAddress(context, reference(address), path) })
+  appendValue(memory, value, name, (reference, path) => { visibleAddress(context, reference, path) })
+
+const callable = (memory: Memory, tools: ToolSet, address: Address): boolean => {
+  if (tools.addressed(address) !== undefined) return true
+  try {
+    readContextDescriptor(memory, address)
+    return true
+  } catch { return false }
+}
 
 export const decodeInvocation = (memory: Memory, context: Context, tools: ToolSet, args: Readonly<Record<string, Json>>): Invocation => {
   exactArguments(args, CALL_OPERANDS)
   const tool = visibleAddress(context, args.tool, `${invocationDefinition.name}.tool`)
-  if (tools.addressed(tool) === undefined) {
-    try { readContextDescriptor(memory, tool) } catch (cause) {
-      throw new Error(`call.tool is not callable: ${reference(tool)}. Expected a connected tool or valid ContextDescriptor. Invoke an available named tool directly when its name is known.`, { cause })
-    }
+  if (!callable(memory, tools, tool)) {
+    const candidates = context.addresses.map(Address.parse).filter((address) => callable(memory, tools, address))
+    const hint = candidates.length === 1 ? ` The only visible callable reference is ${reference(candidates[0]!)}; use it only if it is your intended target.` : ""
+    throw new Error(`call.tool is not callable: ${reference(tool)}. Expected a connected tool or valid ContextDescriptor.${hint} Invoke an available named tool directly when its name is known. No invocation was recorded.`)
   }
   const supplied = args.argument
   if (supplied === undefined) throw new Error(`${invocationDefinition.name}.argument is missing`)
