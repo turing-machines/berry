@@ -1,5 +1,6 @@
 import hljs from "highlight.js/lib/common"
-import { buildMarkdown, escapeHtml } from "./markdown.ts"
+import { buildMarkdown } from "./markdown.ts"
+import { escapeHtml } from "../../../utils/html.ts"
 import { MONO_STACK, varTokens } from "./palette.ts"
 
 const markdown = buildMarkdown((source, language): string => {

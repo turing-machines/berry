@@ -1,3 +1,5 @@
+import { Environment } from "../utils/env.ts"
+import { LogConfig, Logger, StderrSink } from "../utils/log.ts"
 import { join, resolve } from "node:path"
 import { FileHead, FileStorage } from "../adapters/file-storage.ts"
 import { FileSystem } from "../adapters/file-system.ts"
@@ -6,12 +8,11 @@ import { createHostYield } from "../adapters/host-yield.ts"
 import { ModelFactory } from "../adapters/model-factory.ts"
 import { WebFetch } from "../adapters/web-fetch.ts"
 import { WebSearch } from "../adapters/web-search.ts"
-import { Environment } from "../infra/env.ts"
-import { LogConfig, Logger, StderrSink } from "../infra/log.ts"
 import { Machine } from "../machine.ts"
 import { Memory } from "../memory/memory.ts"
 import { ModelCatalog } from "../model/catalog.ts"
-import { encodeJson, type Json } from "../processor/json.ts"
+import { appendValue } from "../processor/invocation.ts"
+import type { Json } from "../utils/json.ts"
 import type { Model } from "../processor/model.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 import { FileTools } from "../world/files.ts"
@@ -123,7 +124,7 @@ export class Composition {
       frameSteps: this.environment.integer("BERRY_FRAME_STEPS", 256),
     })
     if (bundle === undefined) machine.start()
-    else machine.start(bundle, memory.append(encodeJson(argument ?? {}), []))
+    else machine.start(bundle, appendValue(memory, argument === undefined ? {} : argument, "origin argument"))
     this.world = new World(machine, {
       maxSteps: this.environment.integer("BERRY_STEPS", 256),
       observe: diagnostics.observe,

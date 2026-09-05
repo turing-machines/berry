@@ -5,7 +5,7 @@ import { compileSource } from "../compiler/compile.ts"
 import { link } from "../compiler/link.ts"
 import { parseSourceBlock, type ContextDescriptorSource } from "../compiler/source-format.ts"
 import { argumentEdge, argumentObject, exactArguments, REFERENCE_PATTERN, type Tool, type ToolInvocation } from "../processor/invocation.ts"
-import type { Json } from "../processor/json.ts"
+import type { Json } from "../utils/json.ts"
 import type { ToolDefinition } from "../processor/model.ts"
 import { decodeText } from "../processor/text.ts"
 

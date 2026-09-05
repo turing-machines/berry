@@ -36,3 +36,6 @@ Invoke return with value equal to an object:
 Use each exact visible sha256 result reference in results, so the final artifact
 retains the worker values as edges. Inline {id, value} entries are also valid.
 The order of results and the wording of your explanation are unrestricted.
+
+Represent each result reference as an exact "sha256:..." string. load.from
+takes that same reference literal.

@@ -1,15 +1,7 @@
+import { externalHttpUrl } from "../../../utils/url.cjs"
 import MarkdownIt from "markdown-it"
 
 export type FenceColorer = (source: string, language: string) => string
-
-const externalHttp = (href: string): boolean => {
-  try {
-    const protocol = new URL(href).protocol
-    return protocol === "http:" || protocol === "https:"
-  } catch {
-    return false
-  }
-}
 
 export const buildMarkdown = (color: FenceColorer) => {
   const markdown = new MarkdownIt({
@@ -33,7 +25,7 @@ export const buildMarkdown = (color: FenceColorer) => {
           child.content = child.content.trim() || source
         } else if (child.type === "link_open") {
           const rawHref = child.attrGet("href")
-          const outside = externalHttp(rawHref === null ? "" : String(rawHref))
+          const outside = externalHttpUrl(rawHref === null ? "" : String(rawHref)) !== undefined
           closeTags.push(outside ? "a" : "span")
           if (outside) {
             child.attrSet("target", "_blank")
@@ -48,5 +40,3 @@ export const buildMarkdown = (color: FenceColorer) => {
   })
   return markdown
 }
-
-export const escapeHtml = (text: string): string => text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`)

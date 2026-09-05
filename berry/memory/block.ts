@@ -1,8 +1,8 @@
+import { equalBytes } from "../utils/bytes.ts"
 import { Address, ADDRESS_BYTES } from "./address.ts"
 
 const HEADER = 4
 
-const same = (left: Uint8Array, right: Uint8Array): boolean => left.length === right.length && left.every((byte, at) => byte === right[at])
 
 export const edgeSet = (edges: Iterable<Address>): readonly Address[] => {
   const unique = new Map<string, Address>()
@@ -50,6 +50,6 @@ export class Block {
   }
 
   equals(other: Block): boolean {
-    return same(this.bytes(), other.bytes())
+    return equalBytes(this.bytes(), other.bytes())
   }
 }

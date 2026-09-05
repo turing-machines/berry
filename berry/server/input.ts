@@ -1,5 +1,6 @@
-import { isJsonObject, type Json } from "../processor/json.ts"
-import { mediaType } from "../processor/media.ts"
+import { isJsonObject, type Json } from "../utils/json.ts"
+import { mediaType } from "../utils/media.ts"
+import { decodeBase64 } from "../utils/base64.ts"
 import type { InputContent } from "../processor/processor.ts"
 import type { WireInputPart } from "./wire.ts"
 
@@ -10,9 +11,7 @@ export const inputContent = (value: Json): InputContent => {
     const part = held as WireInputPart
     if (part.kind === "text" && typeof part.text === "string" && Object.keys(held).length === 2) return { kind: "text", text: part.text }
     if (part.kind === "data" && typeof part.data === "string" && typeof part.mediaType === "string" && Object.keys(held).length === 3) {
-      const decoded = Buffer.from(part.data, "base64")
-      if (decoded.toString("base64") !== part.data) throw new Error("input data is not canonical base64")
-      return { kind: "data", data: new Uint8Array(decoded), mediaType: mediaType(part.mediaType) }
+      return { kind: "data", data: decodeBase64(part.data), mediaType: mediaType(part.mediaType) }
     }
     throw new Error("input part is invalid")
   })

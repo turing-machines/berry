@@ -1,7 +1,6 @@
+import { parseJson } from "./parse-json.cjs"
+import { decodeUtf8, encodeUtf8 } from "./utf8.ts"
 export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json }
-
-const encoder = new TextEncoder()
-const decoder = new TextDecoder("utf-8", { fatal: true })
 
 const scalar = (value: string): string => {
   for (let at = 0; at < value.length; at += 1) {
@@ -38,11 +37,11 @@ const immutable = (value: Json): Json => {
   return value
 }
 
-export const encodeJson = (value: Json): Uint8Array => encoder.encode(jsonText(value))
+export const encodeJson = (value: Json): Uint8Array => encodeUtf8(jsonText(value))
 
 export const decodeJson = (bytes: Uint8Array): Json => {
-  const text = decoder.decode(bytes)
-  const value = JSON.parse(text) as Json
+  const text = decodeUtf8(bytes)
+  const value = parseJson(text) as Json
   if (jsonText(value) !== text) throw new Error("JSON is not canonical")
   return immutable(value)
 }

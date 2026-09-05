@@ -1,3 +1,4 @@
+import { parseJson } from "../utils/parse-json.cjs"
 import { createReadStream, readFileSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { createInterface } from "node:readline"
@@ -12,7 +13,7 @@ import { checkWorkflow } from "./workflow-check.ts"
 
 if (process.argv.length < 3) throw new Error("supply one or more workflow .summary.json paths")
 for (const file of process.argv.slice(2)) {
-  const source = JSON.parse(readFileSync(file, "utf8")) as { scenario?: string; n?: number; model: string; artifacts: { log: string; bundle: string } }
+  const source = parseJson(readFileSync(file, "utf8")) as { scenario?: string; n?: number; model: string; artifacts: { log: string; bundle: string } }
   const memory = volatileMemory()
   const head = importBundle(memory, new Uint8Array(readFileSync(source.artifacts.bundle)))
   const heads = new VolatileHead()
@@ -22,7 +23,7 @@ for (const file of process.argv.slice(2)) {
   const trace: (MachineTrace | ProcessorTrace)[] = []
   for await (const line of createInterface({ input: createReadStream(source.artifacts.log), crlfDelay: Infinity })) {
     if (!line.includes('"channel":"machine"') && !line.includes('"channel":"processor"')) continue
-    const record = JSON.parse(line) as { data: MachineTrace | ProcessorTrace }
+    const record = parseJson(line) as { data: MachineTrace | ProcessorTrace }
     trace.push(record.data)
   }
   const checked = source.scenario === "recursion" ? checkRecursion(memory, machine, initial.tag, trace, source.n ?? 4) : source.scenario === "stress" ? checkStress(memory, machine, initial.tag, trace) : source.scenario === "fanout" ? checkFanout(memory, machine, initial.tag, trace) : checkWorkflow(memory, machine, initial.tag, trace)

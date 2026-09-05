@@ -37,3 +37,6 @@ either as the exact returned sha256 references or as inline {id, value} objects
 with numeric values. total must be the numeric sum of all collected values.
 Do not return merely a text report or an incomplete subset. Result order and
 explanatory wording are unrestricted.
+
+Represent each result reference as an exact "sha256:..." string. load.from
+takes that same reference literal.

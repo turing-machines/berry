@@ -1,3 +1,6 @@
+import { encodeUtf8 } from "../utils/utf8.ts"
+import { errorMessage } from "../utils/errors.cjs"
+import { decodeJson, encodeJson } from "../utils/json.ts"
 import assert from "node:assert/strict"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
@@ -16,12 +19,9 @@ import { Processor } from "../processor/processor.ts"
 import { invocationAt, readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
-import { encodeHex } from "../processor/hex.ts"
 import { reference } from "../processor/invocation.ts"
-import { decodeJson, encodeJson } from "../processor/json.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 
-const encoder = new TextEncoder()
 const resultBytes = 1_000_000
 const schema = Object.freeze({ type: "object" as const, additionalProperties: true })
 const unit = (memory: Memory) => memory.append(encodeJson({}), [])
@@ -42,7 +42,7 @@ const descriptor = (
   tools: readonly Address[] = [],
   systemEdges: readonly Address[] = [],
 ): Address => {
-  const text = memory.append(encoder.encode(system), systemEdges)
+  const text = memory.append(encodeUtf8(system), systemEdges)
   const edges = edgeSet([text, ...tools])
   return memory.append(contextDescriptorData(
     { name, description: `${name} context descriptor`, parameters: schema },
@@ -76,7 +76,7 @@ const cases: readonly Case[] = [
     run: async () => {
       const memory = volatileMemory()
       const build = new Build({ sources: 8, bytes: 100_000 })
-      const source = memory.append(encoder.encode(programSource("main", "PROGRAM")), [])
+      const source = memory.append(encodeUtf8(programSource("main", "PROGRAM")), [])
       const root = descriptor(memory, "root", `ROOT ${reference(source)}`, [], [source])
       const processor = new Processor(memory, { resultBytes, tools: [build] })
       let head = processor.origin(root, unit(memory))
@@ -165,7 +165,7 @@ const cases: readonly Case[] = [
           close: () => Promise.resolve(),
           stop: () => Promise.resolve(),
           events: () => (async function* () {
-            yield { kind: "stdout" as const, bytes: encoder.encode("OK") }
+            yield { kind: "stdout" as const, bytes: encodeUtf8("OK") }
             yield { kind: "exit" as const, code: 0, signal: null }
           })(),
         }),
@@ -208,7 +208,7 @@ const cases: readonly Case[] = [
     name: "returned-value-nested-fanout-builds-dag",
     run: async () => {
       const source = volatileMemory()
-      const artifacts = Object.fromEntries(["left_a", "left_b", "right_a", "right_b"].map((name) => [name, source.append(encoder.encode(name), [])])) as Record<string, Address>
+      const artifacts = Object.fromEntries(["left_a", "left_b", "right_a", "right_b"].map((name) => [name, source.append(encodeUtf8(name), [])])) as Record<string, Address>
       const leftA = descriptor(source, "left_a", `RETURN ${reference(artifacts["left_a"]!)}`, [], [artifacts["left_a"]!])
       const leftB = descriptor(source, "left_b", `RETURN ${reference(artifacts["left_b"]!)}`, [], [artifacts["left_b"]!])
       const rightA = descriptor(source, "right_a", `RETURN ${reference(artifacts["right_a"]!)}`, [], [artifacts["right_a"]!])
@@ -216,9 +216,9 @@ const cases: readonly Case[] = [
       const left = descriptor(source, "left", "LEFT", [leftA, leftB])
       const right = descriptor(source, "right", "RIGHT", [rightA, rightB])
       const root = descriptor(source, "root", "ROOT", [left, right])
-      const leftAggregate = new Block(encoder.encode("left"), [artifacts["left_a"]!, artifacts["left_b"]!]).address
-      const rightAggregate = new Block(encoder.encode("right"), [artifacts["right_a"]!, artifacts["right_b"]!]).address
-      const finalAggregate = new Block(encoder.encode("root"), [leftAggregate, rightAggregate]).address
+      const leftAggregate = new Block(encodeJson({ label: "left", results: [reference(artifacts["left_a"]!), reference(artifacts["left_b"]!)] }), [artifacts["left_a"]!, artifacts["left_b"]!]).address
+      const rightAggregate = new Block(encodeJson({ label: "right", results: [reference(artifacts["right_a"]!), reference(artifacts["right_b"]!)] }), [artifacts["right_a"]!, artifacts["right_b"]!]).address
+      const finalAggregate = new Block(encodeJson({ label: "root", results: [reference(leftAggregate), reference(rightAggregate)] }), [leftAggregate, rightAggregate]).address
       const kinds: string[] = []
       const invocationNames: string[] = []
       const forks: string[] = []
@@ -231,12 +231,12 @@ const cases: readonly Case[] = [
           if (leaf !== undefined) return ScriptedModel.call("return", { value: reference(leaf) })
           if (current === "LEFT" && results === 0) return ScriptedModel.bundle({ tool: "left_a", args: {} }, { tool: "left_b", args: {} })
           if (current === "RIGHT" && results === 0) return ScriptedModel.bundle({ tool: "right_a", args: {} }, { tool: "right_b", args: {} })
-          if (current === "LEFT" && results === 2) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("left")), edges: [reference(artifacts["left_a"]!), reference(artifacts["left_b"]!)] })
-          if (current === "RIGHT" && results === 2) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("right")), edges: [reference(artifacts["right_a"]!), reference(artifacts["right_b"]!)] })
+          if (current === "LEFT" && results === 2) return ScriptedModel.call("store", { value: { label: "left", results: [reference(artifacts["left_a"]!), reference(artifacts["left_b"]!)] } })
+          if (current === "RIGHT" && results === 2) return ScriptedModel.call("store", { value: { label: "right", results: [reference(artifacts["right_a"]!), reference(artifacts["right_b"]!)] } })
           if (current === "LEFT") return ScriptedModel.call("return", { value: reference(leftAggregate) })
           if (current === "RIGHT") return ScriptedModel.call("return", { value: reference(rightAggregate) })
           if (results === 0) return ScriptedModel.bundle({ tool: "left", args: {} }, { tool: "right", args: {} })
-          if (results === 2) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("root")), edges: [reference(leftAggregate), reference(rightAggregate)] })
+          if (results === 2) return ScriptedModel.call("store", { value: { label: "root", results: [reference(leftAggregate), reference(rightAggregate)] } })
           return ScriptedModel.call("return", { value: reference(finalAggregate) })
         },
       }
@@ -272,15 +272,17 @@ const cases: readonly Case[] = [
     name: "returned-program-fanout-invokes-results",
     run: async () => {
       const source = volatileMemory()
-      const factoryA = descriptor(source, "factory_a", "FACTORY_A")
-      const factoryB = descriptor(source, "factory_b", "FACTORY_B")
+      const sourceA = source.append(encodeUtf8(`---\nname: main\ndescription: program a\nparameters: ${JSON.stringify(schema)}\ntools: []\n---\nPROGRAM_A`), [])
+      const factoryA = descriptor(source, "factory_a", `FACTORY_A ${reference(sourceA)}`, [], [sourceA])
+      const sourceB = source.append(encodeUtf8(`---\nname: main\ndescription: program b\nparameters: ${JSON.stringify(schema)}\ntools: []\n---\nPROGRAM_B`), [])
+      const factoryB = descriptor(source, "factory_b", `FACTORY_B ${reference(sourceB)}`, [], [sourceB])
       const root = descriptor(source, "root", "ROOT", [factoryA, factoryB])
-      const programTextA = new Block(encoder.encode("PROGRAM_A"), []).address
-      const programTextB = new Block(encoder.encode("PROGRAM_B"), []).address
+      const programTextA = new Block(encodeUtf8("PROGRAM_A"), []).address
+      const programTextB = new Block(encodeUtf8("PROGRAM_B"), []).address
       const programEdgesA = edgeSet([programTextA])
       const programEdgesB = edgeSet([programTextB])
-      const programDataA = contextDescriptorData({ name: "program_a", description: "program a", parameters: schema }, programEdgesA.findIndex((edge) => edge.equals(programTextA)))
-      const programDataB = contextDescriptorData({ name: "program_b", description: "program b", parameters: schema }, programEdgesB.findIndex((edge) => edge.equals(programTextB)))
+      const programDataA = contextDescriptorData({ name: "main", description: "program a", parameters: schema }, programEdgesA.findIndex((edge) => edge.equals(programTextA)))
+      const programDataB = contextDescriptorData({ name: "main", description: "program b", parameters: schema }, programEdgesB.findIndex((edge) => edge.equals(programTextB)))
       const programA = new Block(programDataA, programEdgesA).address
       const programB = new Block(programDataB, programEdgesB).address
       const kinds: string[] = []
@@ -292,12 +294,10 @@ const cases: readonly Case[] = [
           const current = context.system
           if (current === "PROGRAM_A") return ScriptedModel.say("PROGRAM_A_OK")
           if (current === "PROGRAM_B") return ScriptedModel.say("PROGRAM_B_OK")
-          if (current === "FACTORY_A" && results === 0) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("PROGRAM_A")), edges: [] })
-          if (current === "FACTORY_B" && results === 0) return ScriptedModel.call("store", { data: encodeHex(encoder.encode("PROGRAM_B")), edges: [] })
-          if (current === "FACTORY_A" && results === 1) return ScriptedModel.call("store", { data: encodeHex(programDataA), edges: programEdgesA.map(reference) })
-          if (current === "FACTORY_B" && results === 1) return ScriptedModel.call("store", { data: encodeHex(programDataB), edges: programEdgesB.map(reference) })
-          if (current === "FACTORY_A") return ScriptedModel.call("return", { value: reference(programA) })
-          if (current === "FACTORY_B") return ScriptedModel.call("return", { value: reference(programB) })
+          if (current.startsWith("FACTORY_A ") && results === 0) return ScriptedModel.call("build", { sources: [reference(sourceA)] })
+          if (current.startsWith("FACTORY_B ") && results === 0) return ScriptedModel.call("build", { sources: [reference(sourceB)] })
+          if (current.startsWith("FACTORY_A ")) return ScriptedModel.call("return", { value: reference(programA) })
+          if (current.startsWith("FACTORY_B ")) return ScriptedModel.call("return", { value: reference(programB) })
           if (results === 0) return ScriptedModel.bundle({ tool: "factory_a", args: {} }, { tool: "factory_b", args: {} })
           if (results === 2) return ScriptedModel.bundle(
             { tool: "call", args: { tool: reference(programA), argument: {} } },
@@ -314,6 +314,7 @@ const cases: readonly Case[] = [
         heads: new VolatileHead(),
         resultBytes,
         model: () => model,
+        tools: [new Build({ sources: 8, bytes: 10000 })],
         observe: (event) => {
           if (event.kind === "processor.output") {
             kinds.push(...event.kinds)
@@ -326,8 +327,8 @@ const cases: readonly Case[] = [
       await machine.run(32)
       assert.equal(machine.status, "terminal")
       assert.equal(text(machine.compile()), "FACTORY_FANOUT_OK")
-      assert.equal(invocationNames.filter((name) => name !== "store").length, 4)
-      assert.equal(invocationNames.filter((name) => name === "store").length, 4)
+      assert.equal(invocationNames.filter((name) => name !== "build").length, 4)
+      assert.equal(invocationNames.filter((name) => name === "build").length, 2)
       assert.deepEqual(fanouts(forks), [2, 2])
     },
   },
@@ -341,7 +342,7 @@ for (const witness of cases) {
     console.log(JSON.stringify({ witness: witness.name, ok: true, milliseconds: Date.now() - started }))
   } catch (error) {
     failed = true
-    console.log(JSON.stringify({ witness: witness.name, ok: false, milliseconds: Date.now() - started, error: error instanceof Error ? error.message : String(error) }))
+    console.log(JSON.stringify({ witness: witness.name, ok: false, milliseconds: Date.now() - started, error: errorMessage(error) }))
   }
 }
 console.log(JSON.stringify({ ok: !failed, witnesses: cases.length }))

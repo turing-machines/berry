@@ -1,3 +1,6 @@
+import { normalizeVector } from "../utils/vector.ts"
+import { errorMessage } from "../utils/errors.cjs"
+import { parseJson } from "../utils/parse-json.cjs"
 export interface Embedder {
   readonly id: string
   embed(texts: readonly string[], signal?: AbortSignal): Promise<readonly Float32Array[]>
@@ -11,14 +14,6 @@ export class EmbedderFault extends Error {
     super(message)
     this.retryable = retryable
   }
-}
-
-const normalize = (vector: Float32Array): Float32Array => {
-  let sum = 0
-  for (const value of vector) sum += value * value
-  const norm = Math.sqrt(sum) || 1
-  for (let at = 0; at < vector.length; at += 1) vector[at] = (vector[at] as number) / norm
-  return vector
 }
 
 /** Deterministic lexical projection used when no vector service is seated. */
@@ -40,7 +35,7 @@ export class TrigramEmbedder implements Embedder {
         const index = (hash >>> 0) % this.#dimensions
         vector[index] = (vector[index] as number) + 1
       }
-      return normalize(vector)
+      return normalizeVector(vector)
     }))
   }
 }
@@ -94,7 +89,7 @@ export class TeiEmbedder implements Embedder {
     try {
       const response = await this.#fetch(this.#infoUrl, { signal: combined })
       if (!response.ok) return true
-      const value = await response.json() as unknown
+      const value = parseJson(await response.text())
       if (typeof value !== "object" || value === null || Array.isArray(value)) return true
       const info = value as Readonly<Record<string, unknown>>
       const clients = info["max_client_batch_size"]
@@ -126,7 +121,7 @@ export class TeiEmbedder implements Embedder {
       })
     } catch (error) {
       if (signal?.aborted === true) throw error
-      const hint = error instanceof Error ? error.message : String(error)
+      const hint = errorMessage(error)
       throw new EmbedderFault(timeout.aborted ? "embedder request timed out" : `embedder request failed: ${hint}`, true)
     }
     if (!response.ok) {
@@ -134,11 +129,11 @@ export class TeiEmbedder implements Embedder {
       const retryable = response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500
       throw new EmbedderFault(`embedder failed with HTTP ${response.status}: ${(await response.text()).slice(0, 200)}`, retryable)
     }
-    const rows = await response.json()
+    const rows = parseJson(await response.text())
     if (!Array.isArray(rows) || rows.length !== texts.length || rows.some((row) => !Array.isArray(row) || row.length === 0 || row.some((value) => typeof value !== "number" || !Number.isFinite(value)))) {
       throw new EmbedderFault("embedder returned an invalid vector table", false)
     }
-    return (rows as number[][]).map((row) => normalize(Float32Array.from(row)))
+    return (rows as number[][]).map((row) => normalizeVector(Float32Array.from(row)))
   }
 
   async #split(texts: readonly string[], signal?: AbortSignal): Promise<readonly Float32Array[]> {

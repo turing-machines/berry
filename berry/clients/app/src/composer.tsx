@@ -1,3 +1,4 @@
+import { encodeBase64 } from "../../../utils/base64.ts"
 import { Ionicons } from "@expo/vector-icons"
 import * as DocumentPicker from "expo-document-picker"
 import { useCallback, useState } from "react"
@@ -11,13 +12,6 @@ const INPUT_MIN_HEIGHT = 44
 const INPUT_MAX_HEIGHT = 148
 
 const draftStore = new CoalescedStore<string>("berry.draft", (text) => text ?? "", (text) => text)
-
-const encodeBase64 = (data: ArrayBuffer): string => {
-  const bytes = new Uint8Array(data)
-  let binary = ""
-  for (let index = 0; index < bytes.length; index += 1) binary += String.fromCharCode(bytes[index] as number)
-  return globalThis.btoa(binary)
-}
 
 export const Composer = ({ busy, onSend, onStop, onHeight }: Readonly<{
   busy: boolean
@@ -43,7 +37,7 @@ export const Composer = ({ busy, onSend, onStop, onHeight }: Readonly<{
       const next = await Promise.all(picked.assets.map(async (asset): Promise<DraftAttachment> => ({
         name: asset.name,
         mediaType: asset.mimeType?.toLowerCase() ?? "application/octet-stream",
-        data: encodeBase64(await (await fetch(asset.uri)).arrayBuffer()),
+        data: encodeBase64(new Uint8Array(await (await fetch(asset.uri)).arrayBuffer())),
       })))
       setAttachments((held) => [...held, ...next])
     } finally {

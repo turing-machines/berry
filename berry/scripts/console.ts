@@ -1,6 +1,6 @@
+import { CommandLine } from "../utils/cli.ts"
 import { createInterface } from "node:readline/promises"
 import { stdin, stdout } from "node:process"
-import { CommandLine } from "../infra/cli.ts"
 import { MachineClient } from "./client.ts"
 
 const run = async (args: readonly string[]): Promise<void> => {

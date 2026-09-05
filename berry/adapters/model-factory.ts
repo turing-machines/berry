@@ -1,4 +1,4 @@
-import type { Logger } from "../infra/log.ts"
+import type { Logger } from "../utils/log.ts"
 import type { ModelCatalog } from "../model/catalog.ts"
 import type { Model } from "../processor/model.ts"
 import { OpenAIModel } from "./openai-model.ts"

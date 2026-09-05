@@ -5,7 +5,7 @@ import { compileSeed } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
 import { importBundle } from "../memory/bundle.ts"
 import { Memory } from "../memory/memory.ts"
-import { encodeJson } from "../processor/json.ts"
+import { encodeJson } from "../utils/json.ts"
 import { Processor } from "../processor/processor.ts"
 import { appendEvent } from "../processor/record.ts"
 

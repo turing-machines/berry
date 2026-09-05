@@ -1,4 +1,4 @@
-import type { Logger, LogLevel } from "../infra/log.ts"
+import type { Logger, LogLevel } from "../utils/log.ts"
 import type { MachineTrace } from "../machine.ts"
 import type { MemoryTrace } from "../memory/memory.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"

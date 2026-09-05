@@ -1,3 +1,4 @@
+import { parseJson } from "../utils/parse-json.cjs"
 import type { StatePage, TracePage, WireContext, WireFault } from "../server/wire.ts"
 
 export class MachineClient {
@@ -39,7 +40,7 @@ export class MachineClient {
   }
 
   async #json(response: Response): Promise<unknown> {
-    const value = await response.json() as unknown
+    const value = parseJson(await response.text())
     if (!response.ok) {
       const fault = (value as WireFault).fault
       throw new Error(fault?.hint === undefined ? fault?.code ?? `HTTP ${response.status}` : `${fault.code}: ${fault.hint}`)

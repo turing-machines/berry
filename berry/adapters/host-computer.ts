@@ -1,3 +1,4 @@
+import { encodeUtf8 } from "../utils/utf8.ts"
 import { spawn, spawnSync, type ChildProcessByStdio } from "node:child_process"
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs"
 import { join, relative, resolve } from "node:path"
@@ -147,7 +148,7 @@ class HostProcess implements ComputerProcess {
     this.#grace = grace
     child.stdout.on("data", (bytes: Buffer) => this.#push({ kind: "stdout", bytes: new Uint8Array(bytes) }))
     child.stderr.on("data", (bytes: Buffer) => this.#push({ kind: "stderr", bytes: new Uint8Array(bytes) }))
-    child.on("error", (error) => this.#push({ kind: "stderr", bytes: new TextEncoder().encode(`${String(error)}\n`) }))
+    child.on("error", (error) => this.#push({ kind: "stderr", bytes: encodeUtf8(`${String(error)}\n`) }))
     this.#closed = new Promise((resolve) => {
       child.once("close", (code, signal) => {
         this.#push({ kind: "exit", code, signal })
@@ -186,13 +187,15 @@ class HostProcess implements ComputerProcess {
   }
 
   close(): Promise<void> {
-    if (this.#stdinClosed) return Promise.resolve()
+    if (this.#stdinClosed || this.#done || this.#child.stdin.destroyed) return Promise.resolve()
     this.#stdinClosed = true
-    return new Promise((resolve) => this.#child.stdin.end(resolve))
+    // A process can exit while stdin is being ended; a destroyed pipe need not
+    // invoke its end callback. Process closure also completes the operation.
+    return Promise.race([new Promise<void>((resolve) => this.#child.stdin.end(resolve)), this.#closed])
   }
 
   async stop(): Promise<void> {
-    await this.close().catch(() => undefined)
+    // Stop must not wait for stdin to drain before starting bounded termination.
     this.terminate()
     await this.#closed
   }

@@ -1,8 +1,8 @@
+import { encodeUtf8 } from "../utils/utf8.ts"
 import type { RelocatableBlock, RelocatableGraph } from "./link.ts"
 import { toolDefinitionData } from "../processor/context-descriptor.ts"
 import type { ContextDescriptorSource, SourceSet } from "./source-format.ts"
 
-const encoder = new TextEncoder()
 const systemSymbol = (name: string): string => `${name}\u0000system`
 
 const target = (descriptor: ContextDescriptorSource): RelocatableBlock => {
@@ -37,7 +37,7 @@ export const compileSource = (source: SourceSet, root: string): RelocatableGraph
   }
   const blocks = new Map<string, RelocatableBlock>()
   for (const descriptor of source.values()) {
-    blocks.set(systemSymbol(descriptor.name), Object.freeze({ data: Object.freeze([encoder.encode(descriptor.body)]), edges: Object.freeze([]) }))
+    blocks.set(systemSymbol(descriptor.name), Object.freeze({ data: Object.freeze([encodeUtf8(descriptor.body)]), edges: Object.freeze([]) }))
     blocks.set(descriptor.name, target(descriptor))
   }
   return Object.freeze({ root, blocks })

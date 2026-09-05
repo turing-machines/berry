@@ -13,7 +13,9 @@ const { app, BrowserWindow, ipcMain, nativeTheme, net, protocol, screen, session
 const fs = require("node:fs")
 const path = require("node:path")
 const { pathToFileURL } = require("node:url")
-const { externalHttpUrl } = require("./external-url.cjs")
+const { externalHttpUrl } = require("./utils/url.cjs")
+const { parseJson } = require("./utils/parse-json.cjs")
+const { errorMessage } = require("./utils/errors.cjs")
 
 // berry://app is an origin no web page can bear, so the server's endpoint can
 // grant it structurally instead of by list.
@@ -58,7 +60,7 @@ const readWindowState = () => {
   const fallback = { width: 1280, height: 860, maximized: false }
   let parsed
   try {
-    parsed = JSON.parse(fs.readFileSync(stateFile(), "utf8"))
+    parsed = parseJson(fs.readFileSync(stateFile(), "utf8"))
   } catch {
     return fallback
   }
@@ -157,7 +159,7 @@ app.whenReady().then(() => {
       try {
         if (!guest.debugger.isAttached()) guest.debugger.attach("1.3")
       } catch (error) {
-        resolve({ ok: false, error: `debugger attach failed: ${error instanceof Error ? error.message : String(error)}` })
+        resolve({ ok: false, error: `debugger attach failed: ${errorMessage(error)}` })
         return
       }
       const wire = new WebSocket(wireUrl)
@@ -189,7 +191,7 @@ app.whenReady().then(() => {
         if (typeof event.data !== "string") return
         let command
         try {
-          command = JSON.parse(event.data)
+          command = parseJson(event.data)
         } catch {
           return
         }
@@ -198,7 +200,7 @@ app.whenReady().then(() => {
         guest.debugger
           .sendCommand(command.method, command.params ?? {})
           .then((result) => send({ id, result }))
-          .catch((error) => send({ id, error: { message: error instanceof Error ? error.message : String(error) } }))
+          .catch((error) => send({ id, error: { message: errorMessage(error) } }))
       })
     })
   ipcMain.handle("pane:host", (event, guestId, wireUrl) => {

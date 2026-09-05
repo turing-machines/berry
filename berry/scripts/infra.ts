@@ -1,3 +1,4 @@
+import { errorMessage } from "../utils/errors.cjs"
 import { spawnSync } from "node:child_process"
 import type { SpawnSyncReturns } from "node:child_process"
 import { join } from "node:path"
@@ -103,5 +104,5 @@ const run = async (): Promise<void> => {
 }
 
 run().catch((error: unknown) => {
-  say(`preflight failed: ${error instanceof Error ? error.message : String(error)}; using the deterministic trigram projector`)
+  say(`preflight failed: ${errorMessage(error)}; using the deterministic trigram projector`)
 })

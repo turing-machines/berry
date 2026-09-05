@@ -1,14 +1,15 @@
+import { errorMessage } from "../utils/errors.cjs"
+import { observeSafely } from "../utils/observation.ts"
+import { jsonObject } from "../utils/json.ts"
+import { mediaType } from "../utils/media.ts"
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import { observeSafely } from "../memory/observation.ts"
 import type { Context, Generation, GenerationItem } from "./model.ts"
 import { compile as compileContext, type Compiled } from "./compile.ts"
 import { appendContent, appendEvent, eventReader, isInvocation, isOutputContent, requestId, type Content, type Invocation, type OutputItem } from "./record.ts"
 import { line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { ExecutionIndex, type Child, type PendingTool, type ProcessorStatus } from "./execution.ts"
 export type { Child, PendingTool, ProcessorStatus } from "./execution.ts"
-import { jsonObject } from "./json.ts"
-import { mediaType } from "./media.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
 import { decodeInvocation, decodeReturn, invocationDefinition, materialize, returnDefinition, ToolSet, type Tool, type ToolInvocation } from "./invocation.ts"
 import { processorTools } from "./tools.ts"
@@ -52,7 +53,6 @@ export type ProcessorState = StandingState & (
 export type ExecutionTrace = Readonly<{ registers: Registers; events: Line }>
 
 
-const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
 
 const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem, { kind: "call" }>, compiled: Compiled): Invocation => {
   const context = compiled.context
@@ -180,7 +180,7 @@ export class Processor {
         throw new Error(`model finish reason ${generation.finishReason} has an invocation`)
       }
     } catch (error) {
-      const why = reason(error)
+      const why = errorMessage(error)
       const rejected = appendEvent(this.#memory, { kind: "rejection", predecessor: before.head, reason: why })
       this.#observe?.({ kind: "processor.rejection", before: before.head.toString(), after: rejected.toString(), reason: why })
       this.#observe?.({ kind: "processor.step.end", before: before.head.toString(), after: rejected.toString() })
@@ -278,7 +278,7 @@ export class Processor {
     try {
       return run()
     } catch (error) {
-      this.#observe?.({ kind: "processor.fault", transition, head: head.toString(), reason: reason(error) })
+      this.#observe?.({ kind: "processor.fault", transition, head: head.toString(), reason: errorMessage(error) })
       throw error
     }
   }

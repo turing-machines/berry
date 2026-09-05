@@ -10,7 +10,7 @@ import { Address } from "../memory/address.ts"
 import { importBundle } from "../memory/bundle.ts"
 import { Memory } from "../memory/memory.ts"
 import { readContextDescriptor } from "../processor/context-descriptor.ts"
-import { encodeJson } from "../processor/json.ts"
+import { encodeJson } from "../utils/json.ts"
 import type { Model } from "../processor/model.ts"
 import { Processor, type ProcessorState } from "../processor/processor.ts"
 import { appendEvent } from "../processor/record.ts"
@@ -32,7 +32,7 @@ test("indexed execution equals a fresh fold at every saved head and after rewind
   const heads: Address[] = []
   const worker: Model = { generate: async (context) => context.messages.some((message) => message.role === "tool")
     ? ScriptedModel.call("return", { value: 1 })
-    : ScriptedModel.call("store", { data: "01", edges: [] }) }
+    : ScriptedModel.call("store", { value: 1 }) }
   const main: Model = { generate: async (context) => context.messages.some((message) => message.role === "tool")
     ? ScriptedModel.call("return", { value: "done" })
     : ScriptedModel.bundle(...Array.from({ length: 6 }, (_, index) => ({ tool: "worker", args: { id: String(index), n: index } }))) }

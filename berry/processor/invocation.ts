@@ -1,20 +1,19 @@
+import { decodeJson, encodeJson, isJsonObject, jsonObject, type Json } from "../utils/json.ts"
+import { boundedEditDistance } from "../utils/text.ts"
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { readContextDescriptor, toolDefinition } from "./context-descriptor.ts"
-import { decodeJson, encodeJson, jsonObject, type Json } from "./json.ts"
 import type { Context, ToolDefinition } from "./model.ts"
 import type { Invocation } from "./record.ts"
 
 const CALL_OPERANDS = ["tool", "argument"] as const
 const RETURN_OPERANDS = ["value"] as const
-const encoder = new TextEncoder()
 export const REFERENCE_PREFIX = "sha256:"
 export const REFERENCE_PATTERN = `^${REFERENCE_PREFIX}[0-9a-f]{64}$`
-const REFERENCE = new RegExp(REFERENCE_PATTERN)
 
 export const invocationDefinition: ToolDefinition = toolDefinition({
   name: "call",
-  description: `Invoke the tool selected by a visible ${REFERENCE_PREFIX}<Address>. argument accepts any JSON value; an exact ${REFERENCE_PREFIX}<Address> selects that Block, and every other value is materialized.`,
+  description: `Invoke the tool selected by a visible ${REFERENCE_PREFIX}<Address>. argument accepts any JSON value. An exact sha256:<Address> selects an existing Block; nested references derive edges. The sha256: prefix is reserved: malformed references are errors.`,
   parameters: {
     type: "object",
     required: CALL_OPERANDS,
@@ -28,7 +27,7 @@ export const invocationDefinition: ToolDefinition = toolDefinition({
 
 export const returnDefinition: ToolDefinition = toolDefinition({
   name: "return",
-  description: `Complete this computation with any JSON value. An exact ${REFERENCE_PREFIX}<Address> selects that visible Block; every other value is materialized.`,
+  description: `Complete this computation with any JSON value. An exact sha256:<Address> selects an existing visible Block; nested references derive edges. The sha256: prefix is reserved: malformed references are errors.`,
   parameters: {
     type: "object",
     required: RETURN_OPERANDS,
@@ -47,28 +46,11 @@ export const parseReference = (value: Json | undefined, name: string): Address =
 export const visibleAddress = (context: Context, value: Json | undefined, name: string): Address => {
   const address = parseReference(value, name)
   if (!context.addresses.includes(address.toString())) {
-    const nearby = context.addresses.filter((candidate) => transcriptionDistance(address.toString(), candidate) <= 2)
+    const nearby = context.addresses.filter((candidate) => boundedEditDistance(address.toString(), candidate, 2) <= 2)
     const hint = nearby.length === 1 ? ` A nearby visible reference is ${REFERENCE_PREFIX}${nearby[0]}.` : ""
     throw new Error(`${name} is not visible: ${address}.${hint} Copy the exact sha256: reference from your invocation argument or tool results. Addresses are opaque: do not guess, increment, or repair their digits. No invocation was recorded; retry with the intended visible reference.`)
   }
   return address
-}
-
-/** A dropped digit shifts the whole suffix: character substitutions alone miss
- * the observed failure. Hints never resolve an Address or widen visibility. */
-const transcriptionDistance = (left: string, right: string): number => {
-  let row = Array.from({ length: right.length + 1 }, (_, index) => index)
-  for (let i = 1; i <= left.length; i++) {
-    const next = [i]
-    let minimum = i
-    for (let j = 1; j <= right.length; j++) {
-      next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (left[i - 1] === right[j - 1] ? 0 : 1))
-      minimum = Math.min(minimum, next[j]!)
-    }
-    if (minimum > 2) return minimum
-    row = next
-  }
-  return row[right.length]!
 }
 
 export const argumentEdge = (memory: Memory, argument: Address, value: Json | undefined, name: string): Address => {
@@ -81,24 +63,29 @@ export const argumentEdge = (memory: Memory, argument: Address, value: Json | un
 
 export const reference = (address: Address): string => `${REFERENCE_PREFIX}${address}`
 
-const referenceEdges = (context: Context, value: Json, name: string): readonly Address[] => {
+/** One value notation at host, invocation, store and return boundaries. */
+export const appendValue = (memory: Memory, value: Json, name = "value", check = (address: Address, path: string): void => {
+  if (memory.get(address) === undefined) throw new Error(`${path} does not stand: ${address}`)
+}): Address => {
+  const data = encodeJson(value)
   const found: Address[] = []
-  const visit = (held: Json, path: string): void => {
-    if (typeof held === "string") {
-      if (REFERENCE.test(held)) found.push(visibleAddress(context, held, path))
-      return
+  const visit = (held: Json, path: string): Address | undefined => {
+    if (typeof held === "string" && held.startsWith(REFERENCE_PREFIX)) {
+      const address = parseReference(held, path)
+      check(address, path)
+      found.push(address)
+      return address
     }
     if (Array.isArray(held)) held.forEach((item, index) => visit(item, `${path}[${index}]`))
-    else if (held !== null && typeof held === "object") for (const [key, item] of Object.entries(held)) visit(item, `${path}.${key}`)
+    else if (isJsonObject(held)) for (const [key, item] of Object.entries(held)) visit(item, `${path}.${key}`)
+    return undefined
   }
-  visit(value, name)
-  return found
+  const selected = visit(value, name)
+  return selected ?? memory.append(data, found)
 }
 
-export const materialize = (memory: Memory, context: Context, value: Json, name: string): Address => {
-  if (typeof value === "string" && REFERENCE.test(value)) return visibleAddress(context, value, name)
-  return memory.append(typeof value === "string" ? encoder.encode(value) : encodeJson(value), referenceEdges(context, value, name))
-}
+export const materialize = (memory: Memory, context: Context, value: Json, name: string): Address =>
+  appendValue(memory, value, name, (address, path) => { visibleAddress(context, reference(address), path) })
 
 export const decodeInvocation = (memory: Memory, context: Context, tools: ToolSet, args: Readonly<Record<string, Json>>): Invocation => {
   exactArguments(args, CALL_OPERANDS)

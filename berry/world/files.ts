@@ -1,7 +1,9 @@
+import { encodeUtf8, decodeUtf8 } from "../utils/utf8.ts"
+import { compareText } from "../utils/text.ts"
+import { decodeJson, encodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
-import { decodeJson, encodeJson, isJsonObject, type Json } from "../processor/json.ts"
 import type { ToolDefinition } from "../processor/model.ts"
 import { argumentEdge, argumentObject, exactArguments, REFERENCE_PATTERN, type Tool } from "../processor/invocation.ts"
 
@@ -27,9 +29,6 @@ type Edit =
   | Readonly<{ kind: "insert"; after: number; replacement: string }>
 type Change = Readonly<{ start: number; end: number; replacement: string; edit: number }>
 
-const encoder = new TextEncoder()
-const decoder = new TextDecoder("utf-8", { fatal: true })
-const compare = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0
 const fileValue = (bytes: Uint8Array): FileValue => Object.freeze({ kind: "file", size: bytes.length, read: () => bytes.slice() })
 
 const fileBytes = (value: Extract<FileValue, { kind: "file" }>): Uint8Array => {
@@ -57,7 +56,7 @@ const manifest = (value: FileValue, memory: Memory, limits: FileLimits, state = 
     if (state.bytes > limits.bytes) throw new Error(`files exceed byte limit ${limits.bytes}`)
     return memory.append(fileBytes(value), [])
   }
-  const ordered = [...value.entries].sort((left, right) => compare(left.name, right.name))
+  const ordered = [...value.entries].sort((left, right) => compareText(left.name, right.name))
   const names = new Set<string>()
   const children = ordered.map(({ name, value: child }) => {
     if (name === "" || name === "." || name === ".." || name.includes("/") || name.includes("\\") || name.includes("\0")) throw new Error(`directory name is not one segment: ${name}`)
@@ -86,7 +85,7 @@ const directoryEntries = (memory: Memory, address: Address, limits: FileLimits, 
     const kind = value["kind"]
     const edge = value["edge"]
     if (typeof name !== "string" || name === "" || name === "." || name === ".." || name.includes("/") || name.includes("\\") || name.includes("\0")) throw new Error("directory entry name is not one segment")
-    if (prior !== undefined && compare(prior, name) >= 0) throw new Error("directory entries are not uniquely sorted")
+    if (prior !== undefined && compareText(prior, name) >= 0) throw new Error("directory entries are not uniquely sorted")
     prior = name
     if (kind !== "file" && kind !== "directory") throw new Error(`directory entry ${name} has invalid kind`)
     if (!Number.isSafeInteger(edge) || (edge as number) < 0 || (edge as number) >= block.edges.length) throw new Error(`directory entry ${name} has invalid edge`)
@@ -213,9 +212,9 @@ export class FileTools {
         const args = argumentObject(memory, invocation.argument, name)
         exactArguments(args, ["path"], ["text", "from"])
         const path = pathArgument(args, name)
-        if ((args["text"] === undefined) === (args["from"] === undefined)) throw new Error(`${name} requires exactly one of text and from`)
+        if ((args["text"] === undefined) === (args["from"] === undefined)) throw new Error(`${name} requires exactly one of text and from. To write new text, retry with only {path, text}: remove the from field entirely, including empty, null, or placeholder values. To copy a Block, use only {path, from}.`)
         let source: Address
-        if (typeof args["text"] === "string") source = memory.append(encoder.encode(args["text"]), [])
+        if (typeof args["text"] === "string") source = memory.append(encodeUtf8(args["text"]), [])
         else if (args["text"] !== undefined) throw new Error(`${name}.text must be a string`)
         else {
           const held = argumentEdge(memory, invocation.argument, args["from"], `${name}.from`)
@@ -256,8 +255,8 @@ export class FileTools {
         const expectedBlock = memory.get(expected)
         if (expectedBlock === undefined) throw new Error(`${name} source does not stand: ${expected}`)
         let source: string
-        try { source = decoder.decode(expectedBlock.data()) } catch { throw new Error(`${name} source is not UTF-8`) }
-        const resultBytes = encoder.encode(applyEdits(source, editArguments(args["edits"])))
+        try { source = decodeUtf8(expectedBlock.data()) } catch { throw new Error(`${name} source is not UTF-8`) }
+        const resultBytes = encodeUtf8(applyEdits(source, editArguments(args["edits"])))
         if (resultBytes.length > this.#limits.bytes) throw new Error(`${name} result exceeds byte limit ${this.#limits.bytes}`)
         const result = memory.append(resultBytes, [])
         const current = this.#files.read(path)

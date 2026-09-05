@@ -1,0 +1,62 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { OpenAIModel } from "../adapters/openai-model.ts"
+import { OpenRouterModel } from "../adapters/openrouter-model.ts"
+import { VolatileHead } from "../adapters/volatile-head.ts"
+import { volatileMemory } from "../adapters/volatile-storage.ts"
+import { compileSeed } from "../composition/seed.ts"
+import { parseJson } from "../utils/parse-json.cjs"
+import { Machine } from "../machine.ts"
+import { appendValue } from "../processor/invocation.ts"
+import { decodeJson, encodeJson } from "../utils/json.ts"
+
+test("shared JSON parsing repairs boundary syntax and preserves already valid values", () => {
+  for (const text of ['{"value": hello}', "{value: 'hello',}", '```json\n{"value": hello}\n```', '{"value":/* comment */"hello"}']) {
+    assert.deepEqual(parseJson(text), { value: "hello" })
+  }
+  assert.deepEqual(parseJson('{"results":[1 4 9],"total":14'), { results: [1, 4, 9], total: 14 })
+  for (const value of [null, false, 0, -0, "14", "{value: hello}", [1, "4", 9], { value: `sha256:${"a".repeat(64)}`, text: "```json\n{broken}\n```" }]) {
+    const text = JSON.stringify(value)
+    assert.deepEqual(parseJson(text), JSON.parse(text))
+  }
+  assert.throws(() => parseJson(""))
+  assert.throws(() => parseJson('{"value":"unterminated\\uZZZZ"}'))
+})
+
+test("repair never admits noncanonical standing JSON or changes immutable Block bytes", () => {
+  const memory = volatileMemory()
+  const encoder = new TextEncoder()
+  for (const text of ['{"value": hello}', '{"value":"hello"', '{ "value": "hello" }', '{"value":1,"value":2}']) {
+    const bytes = encoder.encode(text)
+    const address = memory.append(bytes, [])
+    assert.throws(() => decodeJson(memory.get(address)!.data()), /JSON is not canonical/)
+    assert.deepEqual(memory.get(address)!.data(), bytes)
+  }
+  const value = decodeJson(encodeJson({ value: ["hello"] }))
+  assert.deepEqual(value, { value: ["hello"] })
+  assert.ok(Object.isFrozen(value))
+})
+
+test("both provider adapters execute the captured GLM store call after repairing its arguments", async () => {
+  for (const Adapter of [OpenAIModel, OpenRouterModel]) {
+    const memory = volatileMemory()
+    let responses = 0
+    const model = new Adapter({ key: "fixture", model: "fixture", maxOutput: 128, maxAttempts: 1, timeoutMs: 1_000,
+      fetch: async () => {
+        const first = responses++ === 0
+        return new Response(JSON.stringify({ id: "repaired", choices: [{
+          message: first ? { content: null, tool_calls: [{ type: "function", id: "store-hello", function: { name: "store", arguments: '{"value": hello}' } }] } : { content: "Stored successfully." },
+          finish_reason: first ? "tool_calls" : "stop",
+        }] }), { headers: { "content-type": "application/json" } })
+      },
+    })
+    const bundle = compileSeed(new Map([["main", { name: "main", description: "store test", parameters: { type: "object" }, tools: [], body: "Store hello." }]]), "main")
+    const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, model: () => model })
+    machine.start(bundle, appendValue(memory, {}))
+    await machine.run(4)
+    assert.equal(machine.status, "terminal")
+    assert.equal(responses, 2, "repair must not require another model generation")
+    const results = machine.trace().events.flatMap(({ event }) => event.kind === "result" ? [event.value] : [])
+    assert.deepEqual(results.map(String), [appendValue(memory, "hello").toString()])
+  }
+})

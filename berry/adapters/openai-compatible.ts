@@ -1,35 +1,25 @@
+import { dataUrl, extension } from "../utils/media.ts"
+import { decodeUtf8 } from "../utils/utf8.ts"
+import { parseJson } from "../utils/parse-json.cjs"
+import { encodeJson, jsonText, type Json } from "../utils/json.ts"
+import { decodeBase64, encodeBase64 } from "../utils/base64.ts"
 import type {
   ChatCompletion,
   ChatCompletionContentPart,
   ChatCompletionMessageParam,
   ChatCompletionTool,
 } from "openai/resources/chat/completions"
-import { encodeJson, jsonText, type Json } from "../processor/json.ts"
 import type { Context, FinishReason, Generation, GenerationItem, MessagePart, ToolDefinition } from "../processor/model.ts"
 
 type DataPart = Extract<MessagePart, { kind: "data" }>
 type DataPartEncoder = (part: DataPart) => ChatCompletionContentPart
 type MessageOptions = Readonly<{ dataPart?: DataPartEncoder; replayAssistantData?: boolean }>
 
-export const base64 = (data: Uint8Array): string => Buffer.from(data).toString("base64")
-
-export const extension = (mediaType: string): string => {
-  const known: Readonly<Record<string, string>> = {
-    "application/pdf": "pdf",
-    "audio/mpeg": "mp3",
-    "audio/mp4": "m4a",
-    "audio/wav": "wav",
-    "image/jpeg": "jpg",
-    "image/png": "png",
-    "video/mp4": "mp4",
-  }
-  return known[mediaType] ?? mediaType.split("/")[1]?.replace(/[^a-zA-Z0-9]/g, "") ?? "bin"
-}
-
-export const dataUrl = (part: DataPart): string => `data:${part.mediaType};base64,${base64(part.data)}`
-
 export const openAIDataPart = (part: DataPart): ChatCompletionContentPart => {
-  const encoded = base64(part.data)
+  if (part.mediaType === "text/plain" || part.mediaType === "application/json") {
+    return { type: "text", text: decodeUtf8(part.data) }
+  }
+  const encoded = encodeBase64(part.data)
   if (part.mediaType.startsWith("image/")) return { type: "image_url", image_url: { url: dataUrl(part) } }
   if (part.mediaType.startsWith("audio/")) {
     const format = extension(part.mediaType)
@@ -92,14 +82,16 @@ export const compatibleMessages = (context: Context, options: MessageOptions = {
 
 export const compatibleTool = (tool: ToolDefinition, parameters: Readonly<Record<string, Json>> = tool.parameters): ChatCompletionTool => ({
   type: "function",
-  function: { name: tool.name, description: tool.description, parameters },
+  // Omission has meaning (for example write_file takes text OR from). Router
+  // defaults must not normalize optional operands into required placeholders.
+  function: { name: tool.name, description: tool.description, parameters, strict: false },
 })
 
 const parsedArguments = (value: unknown, model: string): Json => {
   if (typeof value !== "string") throw new Error(`${model} returned non-text arguments`)
   let parsed: unknown
   try {
-    parsed = JSON.parse(value)
+    parsed = parseJson(value)
   } catch {
     throw new Error(`${model} returned invalid JSON arguments`)
   }
@@ -112,9 +104,7 @@ export const parseDataUrl = (value: unknown, model: string): Extract<GenerationI
   const matched = /^data:([^;,]+);base64,([A-Za-z0-9+/]*={0,2})$/.exec(value)
   if (matched === null) throw new Error(`${model} returned binary data outside a base64 data URL`)
   const [, mediaType, encoded] = matched
-  const decoded = Buffer.from(encoded as string, "base64")
-  if (decoded.toString("base64") !== encoded) throw new Error(`${model} returned non-canonical base64 data`)
-  return { kind: "data", data: new Uint8Array(decoded), mediaType: mediaType as string }
+  return { kind: "data", data: decodeBase64(encoded as string), mediaType: mediaType as string }
 }
 
 export const compatibleGeneration = (model: string, completion: ChatCompletion): Generation => {

@@ -1,11 +1,11 @@
+import { record } from "../utils/objects.ts"
+import { parseJson } from "../utils/parse-json.cjs"
 import { HEARTBEAT_TIMEOUT_MS, type Notification, type StatePage, type WireBlock } from "../server/wire.ts"
 
 type FeedSnapshot = Readonly<{ head: string }>
 
 export const isCanonicalAddress = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{64}$/.test(value)
 
-const record = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
-  typeof value === "object" && value !== null && !Array.isArray(value) ? value as Readonly<Record<string, unknown>> : undefined
 
 /** Read-only consumer of the machine's public graph projection. */
 export class GraphFeed {
@@ -57,7 +57,7 @@ export class GraphFeed {
       held.addEventListener("message", (event) => {
         arm()
         try {
-          const notification = JSON.parse(String(event.data)) as Notification | StatePage
+          const notification = parseJson(String(event.data)) as Notification | StatePage
           if (!("kind" in notification) || notification.kind === "head") wake()
         } catch (error) {
           fault(error)
@@ -86,6 +86,6 @@ export class GraphFeed {
   async #json(path: string, signal?: AbortSignal): Promise<unknown> {
     const response = await this.#fetch(`${this.#door}${path}`, signal === undefined ? {} : { signal })
     if (!response.ok) throw new Error(`machine door ${path} failed with HTTP ${response.status}`)
-    return response.json() as Promise<unknown>
+    return parseJson(await response.text())
   }
 }

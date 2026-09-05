@@ -1,3 +1,6 @@
+import { errorMessage } from "../utils/errors.cjs"
+import { parseJson } from "../utils/parse-json.cjs"
+import { LogConfig, Logger, StderrSink } from "../utils/log.ts"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
@@ -14,17 +17,14 @@ import { VolatileStorage } from "../adapters/volatile-storage.ts"
 import { Diagnostics } from "../composition/diagnostics.ts"
 import { compileSeed } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
-import { LogConfig, Logger, StderrSink } from "../infra/log.ts"
 import { Machine, type MachineTrace } from "../machine.ts"
 import { importBundle } from "../memory/bundle.ts"
-import { Address } from "../memory/address.ts"
 import { closure } from "../memory/graph.ts"
 import { Memory } from "../memory/memory.ts"
 import { ModelCatalog } from "../model/catalog.ts"
-import { encodeJson } from "../processor/json.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"
 import type { Model } from "../processor/model.ts"
-import { reference } from "../processor/invocation.ts"
+import { appendValue, reference } from "../processor/invocation.ts"
 import { checkRecursion } from "./recursion-check.ts"
 import { checkFanout, checkStress, fanoutJobs } from "./fanout-check.ts"
 import { checkWorkflow } from "./workflow-check.ts"
@@ -82,7 +82,7 @@ for (const [index, name] of models.entries()) {
       if (context.messages.length !== 1) return providerWorker.generate(context, signal)
       const first = context.messages[0]?.content[0]
       assert.ok(first?.kind === "text")
-      const argument = JSON.parse(first.text.slice("argument ".length).split("\n")[0]!) as { task: string }
+      const argument = parseJson(first.text.slice("argument ".length).split("\n")[0]!) as { task: string }
       const address = argument.task.slice(7)
       const wrong = `${address.slice(0, 48)}${address.slice(49)}${address.endsWith("0") ? "1" : "0"}`
       return ScriptedModel.call("load", { from: `sha256:${wrong}` })
@@ -94,11 +94,11 @@ for (const [index, name] of models.entries()) {
       observe: (event) => { trace.push(event); diagnostics.observe(event) },
     })
     const jobs = stress ? stressJobs(memory, workers) : fanoutJobs
-    const argument = recursion ? memory.append(encodeJson({ self: reference(graphRoot), n: 4 }), [graphRoot]) : memory.append(encodeJson(fanout || stress ? { jobs } : {}), jobs.flatMap((job) => "task" in job ? [Address.parse(job.task.slice(7))] : []))
+    const argument = appendValue(memory, recursion ? { self: reference(graphRoot), n: 4 } : fanout || stress ? { jobs } : {}, "origin argument")
     const initial = machine.start(bundle, argument)
     let runError: string | undefined
     try { await machine.run(limits.maxSteps, AbortSignal.timeout(limits.timeoutMs)) } catch (error) {
-      runError = error instanceof Error ? error.message : String(error)
+      runError = errorMessage(error)
     }
     execution = diagnostics.summary()
     const generations = trace.filter((event) => event.kind === "machine.model").length
@@ -112,13 +112,13 @@ for (const [index, name] of models.entries()) {
     outcome = { ...checked, ok: checked.ok && runError === undefined, ...(runError === undefined ? {} : { phase: "execution", error: runError }), root: graphRoot.toString(), bundleBytes: bundle.length, bundleBlocks: graph.length, sharedBlocks: 0, processorSteps: generations, generations }
   } catch (error) {
     execution ??= diagnostics.summary()
-    outcome = { ok: false, phase: "execution", error: error instanceof Error ? error.message : String(error), trace: trace.slice(-80) }
+    outcome = { ok: false, phase: "execution", error: errorMessage(error), trace: trace.slice(-80) }
   }
   // Preserve the selected graph even after a provider error or step-limit failure.
   try {
     if (machine !== undefined) writeFileSync(artifacts.bundle, machine.export())
   } catch (error) {
-    outcome = { ...outcome, ok: false, exportError: error instanceof Error ? error.message : String(error) }
+    outcome = { ...outcome, ok: false, exportError: errorMessage(error) }
   }
   const milliseconds = performance.now() - started
   const cpu = process.cpuUsage(cpuStarted)
@@ -128,7 +128,7 @@ for (const [index, name] of models.entries()) {
   const activeGenerations = new Set<string>()
   if (existsSync(artifacts.log)) for await (const line of createInterface({ input: createReadStream(artifacts.log), crlfDelay: Infinity })) {
     if (!line.includes('"channel":"model"')) continue
-    const record = JSON.parse(line) as { event: string; request: string; turn: number; data: { status?: number; waiting?: number; waitMs?: number; causeCode?: string; usage?: Record<string, number> } }
+    const record = parseJson(line) as { event: string; request: string; turn: number; data: { status?: number; waiting?: number; waitMs?: number; causeCode?: string; usage?: Record<string, number> } }
     const generation = `${record.request}:${record.turn}`
     if (record.event === "model.generate.begin") activeGenerations.add(generation)
     if (["model.generate.end", "model.generate.failed", "model.generate.cancelled"].includes(record.event)) activeGenerations.delete(generation)

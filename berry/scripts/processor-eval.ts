@@ -1,6 +1,8 @@
+import { countValues } from "../utils/collections.ts"
+import { errorMessage } from "../utils/errors.cjs"
+import { decodeJson, encodeJson } from "../utils/json.ts"
 import { existsSync, readFileSync } from "node:fs"
 import { loadEnvFile } from "node:process"
-import { isDeepStrictEqual } from "node:util"
 import { ModelFactory } from "../adapters/model-factory.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
@@ -12,10 +14,10 @@ import { importBundle } from "../memory/bundle.ts"
 import { closure } from "../memory/graph.ts"
 import { ModelCatalog } from "../model/catalog.ts"
 import type { Context, Generation, Model } from "../processor/model.ts"
-import { encodeJson } from "../processor/json.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"
 import { readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
+import { checkProcessor, type ProcessorRequirements } from "./processor-check.ts"
 
 const environment = new URL("../../.env", import.meta.url)
 if (existsSync(environment)) loadEnvFile(environment)
@@ -44,9 +46,7 @@ type Scenario = Readonly<{
   name: string
   source: SourceSet
   final: string
-  invocations: Readonly<Record<string, number>>
-  maxDepth: number
-  fanouts: readonly number[]
+  requirements: ProcessorRequirements
   bundleBlocks: number
   sharedBlocks: number
 }>
@@ -55,13 +55,11 @@ const scenarios: readonly Scenario[] = [
   {
     name: "tools-and-context-descriptor",
     source: source(
-      descriptor("root", "Use one action per turn. First store data=68656c6c6f and edges=[]. After its result load the returned Address. After the load result call `child` with {\"token\":\"alpha\"}. After CHILD_OK returns answer exactly PROCESSOR_OK.", ["child"]),
+      descriptor("root", "Use one action per turn. First invoke store with value equal to the string hello. After its result load with from equal to the returned Address. After the load result call `child` with {\"token\":\"alpha\"}. After CHILD_OK returns answer exactly PROCESSOR_OK.", ["child"]),
       descriptor("child", "If argument.token is alpha answer exactly CHILD_OK without tools."),
     ),
     final: "PROCESSOR_OK",
-    invocations: { store: 1, load: 1, child: 1 },
-    maxDepth: 1,
-    fanouts: [],
+    requirements: { batches: [{ parent: ["root"], children: ["child"] }], roundTrip: "hello" },
     bundleBlocks: 4,
     sharedBlocks: 0,
   },
@@ -73,9 +71,7 @@ const scenarios: readonly Scenario[] = [
       descriptor("leaf", "If argument.level is 2 answer exactly LEAF_OK without tools."),
     ),
     final: "NESTED_OK",
-    invocations: { leaf: 1, middle: 1 },
-    maxDepth: 2,
-    fanouts: [],
+    requirements: { batches: [{ parent: ["root"], children: ["middle"] }, { parent: ["root", "middle"], children: ["leaf"] }] },
     bundleBlocks: 6,
     sharedBlocks: 0,
   },
@@ -91,9 +87,11 @@ const scenarios: readonly Scenario[] = [
       descriptor("right_b", "Answer exactly RIGHT_B_OK without tools."),
     ),
     final: "FANOUT_OK",
-    invocations: { left: 1, left_a: 1, left_b: 1, right: 1, right_a: 1, right_b: 1 },
-    maxDepth: 2,
-    fanouts: [2, 2, 2],
+    requirements: { batches: [
+      { parent: ["root"], children: ["left", "right"] },
+      { parent: ["root", "left"], children: ["left_a", "left_b"] },
+      { parent: ["root", "right"], children: ["right_a", "right_b"] },
+    ] },
     bundleBlocks: 14,
     sharedBlocks: 0,
   },
@@ -106,9 +104,11 @@ const scenarios: readonly Scenario[] = [
       descriptor("shared", "Answer exactly LEAF_OK without tools."),
     ),
     final: "SHARED_OK",
-    invocations: { left: 1, right: 1, shared: 2 },
-    maxDepth: 2,
-    fanouts: [2],
+    requirements: { batches: [
+      { parent: ["root"], children: ["left", "right"] },
+      { parent: ["root", "left"], children: ["shared"] },
+      { parent: ["root", "right"], children: ["shared"] },
+    ] },
     bundleBlocks: 8,
     sharedBlocks: 1,
   },
@@ -129,8 +129,6 @@ class CountedModel implements Model {
   }
 }
 
-const count = (values: readonly string[]): Readonly<Record<string, number>> => Object.fromEntries([...new Set(values)].sort().map((value) => [value, values.filter((held) => held === value).length]))
-const equal = (left: unknown, right: unknown): boolean => isDeepStrictEqual(left, right)
 const incomingShared = (blocks: ReturnType<typeof closure>): number => {
   const incoming = new Map<string, number>()
   for (const block of blocks) for (const edge of block.edges) incoming.set(edge.toString(), (incoming.get(edge.toString()) ?? 0) + 1)
@@ -162,21 +160,21 @@ for (const modelName of models) {
       machine.start(bundle, memory.append(encodeJson({ scenario: scenario.name }), []))
       const execution = await machine.run(128, AbortSignal.timeout(900_000))
       const terminal = readEvent(memory, execution.head)
-      const final = terminal.kind === "return" ? terminal.content.flatMap((item) => item.kind === "text" ? [item.text] : []).join("\n") : ""
+      const content = terminal.kind === "return" ? terminal.content.flatMap((item) => item.kind === "text" ? [item.text] : []).join("\n") : ""
+      // An explicit return may carry its answer entirely in the addressed value.
+      const value = terminal.kind === "return" && content === "" ? decodeJson(memory.get(terminal.value)!.data()) : undefined
+      const final = content || (typeof value === "string" ? value : "")
       const outputs = trace.filter((event): event is Extract<ProcessorTrace, { kind: "processor.output" }> => event.kind === "processor.output")
-      const actualInvocations = count(outputs.flatMap((event) => event.invocations.map((invocation) => invocation.name)))
+      const actualInvocations = countValues(outputs.flatMap((event) => event.invocations.map((invocation) => invocation.name)))
       const forks = trace.filter((event): event is Extract<ProcessorTrace, { kind: "processor.fork" }> => event.kind === "processor.fork")
-      const perRequest = count(forks.map((event) => event.request))
+      const perRequest = countValues(forks.map((event) => event.request))
       const fanouts = Object.values(perRequest).filter((calls) => calls > 1).sort((left, right) => left - right)
       const depth = Math.max(0, ...forks.map((event) => line(memory, Address.parse(event.frame)).filter(({ event }) => event.kind === "frame").length))
-      if (final !== scenario.final) throw new Error(`final is ${JSON.stringify(final)}, expected ${JSON.stringify(scenario.final)}`)
-      if (!equal(actualInvocations, scenario.invocations)) throw new Error(`invocations are ${JSON.stringify(actualInvocations)}, expected ${JSON.stringify(scenario.invocations)}`)
-      if (!equal(fanouts, scenario.fanouts)) throw new Error(`fanouts are ${JSON.stringify(fanouts)}, expected ${JSON.stringify(scenario.fanouts)}`)
-      if (depth !== scenario.maxDepth) throw new Error(`depth is ${depth}, expected ${scenario.maxDepth}`)
-      console.log(JSON.stringify({ model: modelName, scenario: scenario.name, ok: true, milliseconds: Date.now() - started, generations: model.generations, processorSteps: execution.steps, bundleBlocks: graph.length, sharedBlocks: shared, invocations: actualInvocations, maxDepth: depth, fanouts }))
+      checkProcessor(memory, machine, trace, scenario.requirements)
+      console.log(JSON.stringify({ model: modelName, scenario: scenario.name, ok: true, milliseconds: Date.now() - started, generations: model.generations, processorSteps: execution.steps, bundleBlocks: graph.length, sharedBlocks: shared, invocations: actualInvocations, maxDepth: depth, fanouts, final, exactResponse: final === scenario.final }))
     } catch (error) {
       failed = true
-      console.log(JSON.stringify({ model: modelName, scenario: scenario.name, ok: false, milliseconds: Date.now() - started, generations: model?.generations, error: error instanceof Error ? error.message : String(error), trace: trace.slice(-60) }))
+      console.log(JSON.stringify({ model: modelName, scenario: scenario.name, ok: false, milliseconds: Date.now() - started, generations: model?.generations, error: errorMessage(error), trace: trace.slice(-60) }))
     }
   }
 }

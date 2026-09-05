@@ -1,7 +1,8 @@
+import { errorMessage } from "../utils/errors.cjs"
+import { observeSafely } from "../utils/observation.ts"
 import type { Address } from "../memory/address.ts"
 import type { Block } from "../memory/block.ts"
 import type { Bundle } from "../memory/bundle.ts"
-import { observeSafely } from "../memory/observation.ts"
 import type { Machine, RunResult } from "../machine.ts"
 import type { Context } from "../processor/model.ts"
 import type { ExecutionTrace, InputContent, ProcessorStatus } from "../processor/processor.ts"
@@ -19,7 +20,6 @@ export type WorldOptions = Readonly<{
   fault?: (error: unknown) => void
 }>
 
-const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
 
 /** Serializes outside input and cancellation around one Machine. */
 export class World {
@@ -126,7 +126,7 @@ export class World {
       return result
     } catch (error) {
       if (!controller.signal.aborted) {
-        this.#observe?.({ kind: "world.fault", reason: reason(error) })
+        this.#observe?.({ kind: "world.fault", reason: errorMessage(error) })
         this.#fault(error)
       }
       throw error

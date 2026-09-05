@@ -1,3 +1,6 @@
+import { decodeUtf8 } from "../utils/utf8.ts"
+import { errorMessage } from "../utils/errors.cjs"
+import { parseJson } from "../utils/parse-json.cjs"
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -14,7 +17,7 @@ import { readSource } from "../composition/source.ts"
 import { Machine, type MachineTrace } from "../machine.ts"
 import { Address } from "../memory/address.ts"
 import { Memory } from "../memory/memory.ts"
-import { encodeJson } from "../processor/json.ts"
+import { appendValue } from "../processor/invocation.ts"
 import type { Model } from "../processor/model.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"
 import { checkStress } from "./fanout-check.ts"
@@ -45,13 +48,13 @@ const trace: (MachineTrace | ProcessorTrace)[] = []
 const decode = (address: string) => {
   const block = memory.get(Address.parse(address.slice(7)))
   assert.ok(block !== undefined)
-  return JSON.parse(new TextDecoder().decode(block.data())) as Record<string, unknown>
+  return parseJson(decodeUtf8(block.data(), false)) as Record<string, unknown>
 }
 const model: Model = { generate: async (context, signal) => {
   await yieldTurn(undefined, signal === undefined ? {} : { signal })
   const first = context.messages[0]?.content[0]
   assert.ok(first?.kind === "text")
-  const argument = JSON.parse(first.text.slice("argument ".length).split("\n")[0]!) as { jobs?: { id: string; task: string }[]; id?: string; task?: string }
+  const argument = parseJson(first.text.slice("argument ".length).split("\n")[0]!) as { jobs?: { id: string; task: string }[]; id?: string; task?: string }
   const results = context.messages.filter((message) => message.role === "tool")
   if (argument.jobs !== undefined) {
     if (results.length === 0) return ScriptedModel.bundle(...argument.jobs.map((job) => ({ tool: "worker", args: job })))
@@ -83,11 +86,11 @@ const machine = new Machine({ memory, heads, resultBytes: 1_000_000, model: () =
 const bundle = compileSeed(readSource(new URL("../tests/fixtures/stress", import.meta.url).pathname), "main")
 const initial = restored ? machine.start() : (() => {
   const jobs = stressJobs(memory, count)
-  return machine.start(bundle, memory.append(encodeJson({ jobs }), jobs.map((job) => Address.parse(job.task.slice(7)))))
+  return machine.start(bundle, appendValue(memory, { jobs }))
 })()
 let error: string | undefined
 try { await machine.run(count * 4 + 64, AbortSignal.timeout(timeoutMs)) } catch (caught) {
-  error = caught instanceof Error ? caught.message : String(caught)
+  error = errorMessage(caught)
 }
 const runMs = performance.now() - started
 const cpu = process.cpuUsage(cpuStarted)
@@ -98,7 +101,7 @@ assert.equal(report.jobCount, count, "restored workload must match EVAL_WORKERS"
 const priorCrash = join(directory, "crash.json")
 let exportError: string | undefined
 try { writeFileSync(join(directory, "execution.bundle"), machine.export()) } catch (caught) {
-  exportError = caught instanceof Error ? caught.message : String(caught)
+  exportError = errorMessage(caught)
 }
 const summary = {
   scenario: "mechanics", model: "scripted", durable, restored, ...report, ok: report.ok && error === undefined && exportError === undefined,
@@ -108,7 +111,7 @@ const summary = {
   cpuMs: (cpu.user + cpu.system) / 1_000, peakRssKiB: process.resourceUsage().maxRSS,
   eventLoop: { p99Ms: delay.percentile(99) / 1e6, maxMs: delay.max / 1e6 }, counts: runCounts,
   generations: trace.filter((event) => event.kind === "machine.model").length,
-  ...(existsSync(priorCrash) ? { priorCrash: JSON.parse(readFileSync(priorCrash, "utf8")) as unknown } : {}),
+  ...(existsSync(priorCrash) ? { priorCrash: parseJson(readFileSync(priorCrash, "utf8")) as unknown } : {}),
 }
 writeFileSync(join(directory, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`)
 console.log(JSON.stringify(summary))

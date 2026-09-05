@@ -54,10 +54,26 @@ an edit derives a new closure, and both versions remain callable while reachable
 The seed exposes an ordinary `language` ContextDescriptor whose system is the
 on-demand guide for this cycle; its source name is resolved and erased by the
 same linker as every other direct tool.
-At the Model boundary only an exact `sha256:<64 lowercase hex>` string is a
-reference. It must name a visible Block. Every other string or JSON value is
-data; references nested in JSON become direct edges of its argument Block. The
-execution graph records only Addresses.
+At the Model boundary `sha256:<64 lowercase hex>` is a reference literal and
+must name a visible Block. The `sha256:` prefix is reserved: malformed references
+are errors. Every other string is ordinary text. The rule applies at every nesting depth.
+`store({value})`, `call.argument`, and `return.value` share canonical JSON
+materialization: references derive the unordered edge set, fields preserve roles,
+and arrays preserve order and repetitions. Strings and numbers remain distinct.
+A top-level reference selects the existing Block. Use file tools for exact bytes
+and `build` for programs.
+
+All application JSON text parsing uses `utils/parse-json.cjs`. Valid JSON
+passes unchanged; syntax errors fall back to the pinned `jsonrepair` dependency,
+including missing quotes in model tool arguments such as `{"value": hello}`.
+Operand validation still applies. Canonical stored records must re-encode to
+their exact original bytes, so repair cannot hide a noncanonical record or
+rewrite Memory. The Desktop package includes the same parser source.
+
+Reusable operations live in [`utils/`](utils/README.md): JSON, bytes, hex,
+base64, UTF-8, media/URL notation, collections, error rendering, observation,
+HTTP bounds, CLI, environment, and logging. Import concrete modules directly.
+These modules do not import Memory, Processor, Machine, World, or clients.
 
 ## Execution
 
@@ -139,8 +155,11 @@ returns all ten results (references or inline values) and their total, 385.
 Acceptance checks the final aggregate, ten distinct jobs dispatched together,
 separate frames, and exactly one result per invocation.
 Completion order, additional reads, and repaired attempts are unrestricted.
-Intermediate worker value deviations and numeric strings are diagnostic signals;
-main may normalize or repair them before returning the required final aggregate.
+Numeric strings, a results array wrapped in `item`, and JSON text containing the
+aggregate are accepted representations by this task's oracle. It still requires
+every job's correct value and the correct total; missing jobs and wrong arithmetic
+fail. This interpretation is confined to evaluation and never rewrites Memory.
+Intermediate worker value deviations and numeric strings remain diagnostic signals.
 The summary reports batch widths, completion order, and peak overlapping worker
 model requests. A deterministic barrier witness forces all ten workers to start
 before any finishes, then verifies collection after reverse completion order.
@@ -205,6 +224,58 @@ Each indexed observation still verifies the requested head, reused prefix head,
 unresolved request Blocks, and executable context targets through Memory.
 It does not audit every unread historical ancestor. Explicit trace, graph closure,
 and Bundle export retain their full traversal and integrity checks.
+
+## Game evaluation
+
+The single-file recursive game studio is
+`tests/fixtures/platformer/program.md`. Run its Mario task on three Models in
+parallel with `LOG=trace npm run eval:game -- minimax-m3 gpt-5-mini glm-5.3`.
+Each Model receives the same compiled Bundle, its exact root reference for
+runtime recursion, and an independent durable machine and workspace. Outputs
+default to `.berry/game-evals/<timestamp>/<model>/`; set EVAL_DIR to choose a
+fresh location. Each model directory contains `play.sh`: run `bash play.sh 8000`
+to serve its independently built, captured `playable/<artifact-id>` directory,
+then open localhost:8000.
+Use different ports to play the versions simultaneously.
+
+The runner requires working bubblewrap and an installed Chromium. Set
+EVAL_CHROMIUM explicitly or use the discovered local Puppeteer Chrome cache.
+It uses Chromium's native debugging protocol with the existing WebSocket
+dependency; it adds no runtime package. EVAL_TIMEOUT_MS defaults to 20 minutes,
+EVAL_STEPS to 384, EVAL_FRAME_STEPS to 128, and EVAL_MODEL_CONCURRENCY to 6 per
+Model. EVAL_BRIEF overrides the game task. `--resume` restores each selected
+Model in EVAL_DIR; EVAL_FEEDBACK_FILE optionally supplies an ordinary input
+message before resuming. Source changes require a fresh run: resumption uses
+the already standing program.
+
+The program receives `browser_check` plus persistent `browser_open`,
+`browser_act`, and `browser_close`. Each session serves captured artifact bytes
+and returns actual game state, all console levels, exceptions, network events,
+DOM/accessibility, PNG screenshots and WAV destination audio. Complete observations
+and media are addressed graph values; short responses link to them through load.
+Sessions expire after ten minutes, 64 observations or 500 actions, with at most
+six live sessions. Log/media limits explicitly mark incomplete observations.
+
+Image and audio reviewers consume native media and return concrete findings to
+the production Model, including when that Model accepts only text. Defaults are
+EVAL_VISUAL_MODEL=gpt-5-mini and EVAL_AUDIO_MODEL=gpt-audio-mini; these are additional
+bounded provider calls. Review failures remain unverified. Original evidence and
+review requests/responses are retained in Memory. Perceptual verdicts concern
+observed samples and are not guarantees about unseen content.
+
+A Model return triggers independent acceptance: freeze source, run build.mjs in
+a clean isolated copy without stale dist, and test the captured output. Functional
+checks measure movement, upward jump and landing, stationary pause, audible/muted
+output and changed rendered pixels. Three-level completion requires a successful
+observed route replayed on identical independently built bytes. Source, artifact,
+browser evidence and reviews remain linked by identity.
+
+Rejected acceptance automatically supplies ordinary input and resumes the
+workflow. EVAL_ROUNDS defaults to four; time and step budgets span all rounds.
+Only evidenced acceptance yields status=complete and CLI success; exhaustion,
+missing evidence or failed reviews yields incomplete. EVAL_REQUEST_TIMEOUT_MS
+defaults to 300000 and EVAL_MAX_OUTPUT to 24000. Runtime verification reports
+and playable builds remain under each model's output directory.
 
 ## Diagnostics
 

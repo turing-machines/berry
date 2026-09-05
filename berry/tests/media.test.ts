@@ -10,7 +10,7 @@ import type { Context } from "../processor/model.ts"
 import { Processor } from "../processor/processor.ts"
 import { readEvent } from "../processor/record.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
-import { encodeJson } from "../processor/json.ts"
+import { encodeJson } from "../utils/json.ts"
 import { inputContent } from "../server/input.ts"
 
 const bytes = (...values: number[]): Uint8Array => Uint8Array.from(values)

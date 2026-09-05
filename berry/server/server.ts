@@ -1,10 +1,12 @@
+import { errorMessage } from "../utils/errors.cjs"
+import { parseJson } from "../utils/parse-json.cjs"
+import { encodeHex } from "../utils/hex.ts"
+import { isJsonObject, type Json } from "../utils/json.ts"
 import { createServer } from "node:http"
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from "node:http"
 import { WebSocketServer } from "ws"
-import type { Logger } from "../infra/log.ts"
+import type { Logger } from "../utils/log.ts"
 import { Address } from "../memory/address.ts"
-import { encodeHex } from "../processor/hex.ts"
-import { isJsonObject, type Json } from "../processor/json.ts"
 import type { ContentItem, Event, OutputItem } from "../processor/record.ts"
 import type { InputContent } from "../processor/processor.ts"
 import type { World } from "../world/world.ts"
@@ -81,7 +83,7 @@ export class BerryServer {
     if (!Number.isSafeInteger(this.#requestBytes) || this.#requestBytes <= 0) throw new Error("requestBytes must be a positive integer")
     this.#http = createServer((request, response) => {
       this.#handle(request, response).catch((error: unknown) => {
-        const hint = error instanceof Error ? error.message : String(error)
+        const hint = errorMessage(error)
         this.#logger?.fault("request", { hint })
         if (!response.headersSent) fault(response, 400, "request_failed", hint)
         else response.end()
@@ -186,7 +188,7 @@ export class BerryServer {
       }
       let content: InputContent
       try { content = inputContent(body["content"] as Json) } catch (error) {
-        fault(response, 400, "invalid_input", error instanceof Error ? error.message : String(error))
+        fault(response, 400, "invalid_input", errorMessage(error))
         return
       }
       const result = await this.#world.input(content)
@@ -252,7 +254,7 @@ export class BerryServer {
       if (size > this.#requestBytes) throw new Error(`request exceeds ${this.#requestBytes} bytes`)
       chunks.push(bytes)
     }
-    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as Json
+    return parseJson(Buffer.concat(chunks).toString("utf8")) as Json
   }
 
   #originAllowed(origin: string | undefined): boolean {

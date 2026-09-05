@@ -1,6 +1,6 @@
 import OpenAI from "openai"
 import type { ChatCompletionCreateParamsNonStreaming } from "openai/resources/chat/completions"
-import type { Logger } from "../infra/log.ts"
+import type { Logger } from "../utils/log.ts"
 import type { ReasoningEffort } from "../model/catalog.ts"
 import type { Context, Generation, Model } from "../processor/model.ts"
 import { compatibleGeneration, compatibleMessages, compatibleTool } from "./openai-compatible.ts"

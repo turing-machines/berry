@@ -6,6 +6,6 @@ parameters:
   additionalProperties: true
 tools: []
 ---
-First store data=424554415f50524956415445 with edges=[]. After its result,
-load the returned Address. After the load result, answer exactly BETA_PRIVATE_OK.
+First invoke store with {"value":"BETA_PRIVATE"}. After its result,
+load with from equal to the returned Address. After the load result, answer exactly BETA_PRIVATE_OK.
 Use exactly one tool invocation per response.

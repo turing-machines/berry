@@ -1,3 +1,4 @@
+import { parseJson } from "../../../utils/parse-json.cjs"
 import type { StatePage, WireContext, WireFault, WireInputPart } from "../../../server/wire.ts"
 
 export class Api {
@@ -19,7 +20,7 @@ export class Api {
     const response = await fetch(`${this.#base}${path}`, body === undefined
       ? { cache: "no-store" }
       : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
-    const value = await response.json() as unknown
+    const value = parseJson(await response.text())
     if (!response.ok) {
       const fault = (value as WireFault).fault
       const code = fault?.code ?? `http_${response.status}`

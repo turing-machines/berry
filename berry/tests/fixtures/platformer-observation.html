@@ -1,0 +1,31 @@
+<!doctype html><meta charset="utf-8"><title>Browser observation witness</title>
+<style>body{margin:0}canvas{display:block;max-width:100vw}</style>
+<canvas width="900" height="500"></canvas>
+<script>
+const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d'),keys=new Set();
+let phase='title',level=1,muted=false,audio,gain,osc,previous=performance.now();
+const p={x:40,y:440,vx:0,vy:0,grounded:true};
+console.log('log witness',{nested:{value:7}});console.info('info witness');console.warn('warn witness');console.debug('debug witness');
+function sound(){if(!audio){audio=new AudioContext();gain=audio.createGain();gain.gain.value=.08;gain.connect(audio.destination);osc=audio.createOscillator();osc.frequency.value=220;osc.connect(gain);osc.start()}audio.resume()}
+window.addEventListener('keydown',e=>{
+  if(e.repeat)return;keys.add(e.code);
+  if(e.code==='Enter'){phase='playing';sound()}
+  if(e.code==='Space'&&phase==='playing'&&p.grounded){p.vy=-400;p.grounded=false}
+  if(e.code==='Escape')phase=phase==='paused'?'playing':'paused';
+  if(e.code==='KeyM'){muted=!muted;if(gain)gain.gain.value=muted?0:.08}
+  if(e.code==='KeyR'){console.error('error witness');fetch('/missing');setTimeout(()=>{throw Error('exception witness')},10)}
+});
+window.addEventListener('keyup',e=>keys.delete(e.code));
+window.__gameState=()=>({phase,level,player:{...p},muted,lives:3,coins:0});
+function tick(now){
+  const dt=Math.min(.04,(now-previous)/1000);previous=now;
+  if(phase==='playing'){
+    p.vx=(keys.has('ArrowRight')?250:0)-(keys.has('ArrowLeft')?250:0);p.x+=p.vx*dt;
+    p.vy+=1000*dt;p.y+=p.vy*dt;
+    if(p.y>=440){p.y=440;p.vy=0;p.grounded=true}
+    if(p.x>500){if(level<3){level++;p.x=40}else phase='won'}
+  }
+  ctx.fillStyle='#123';ctx.fillRect(0,0,900,500);ctx.fillStyle='#e85';ctx.fillRect(p.x,p.y,24,40);
+  ctx.fillStyle='white';ctx.fillText(phase+' '+level,20,30);requestAnimationFrame(tick);
+}requestAnimationFrame(tick);
+</script>

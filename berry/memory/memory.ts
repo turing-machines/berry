@@ -1,6 +1,7 @@
+import { errorMessage } from "../utils/errors.cjs"
+import { observeSafely } from "../utils/observation.ts"
 import { Address } from "./address.ts"
 import { Block } from "./block.ts"
-import { observeSafely } from "./observation.ts"
 
 export interface ByteStorage {
   read(address: Address): Uint8Array | undefined
@@ -15,7 +16,6 @@ export type MemoryTrace =
 
 export type MemoryObserver = (event: MemoryTrace) => void
 
-const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
 
 /** The verified partial function Address ⇀ Block. */
 export class Memory {
@@ -51,7 +51,7 @@ export class Memory {
       this.#observe?.({ kind: "memory.append", address: address.toString(), outcome: "written", dataBytes: data.length, edges: block.edges.length })
       return address
     } catch (error) {
-      this.#observe?.({ kind: "memory.fault", operation: "append", address: address.toString(), reason: reason(error) })
+      this.#observe?.({ kind: "memory.fault", operation: "append", address: address.toString(), reason: errorMessage(error) })
       throw error
     }
   }
@@ -68,7 +68,7 @@ export class Memory {
       this.#observe?.({ kind: "memory.get", address: address.toString(), outcome: "standing", dataBytes: block.data().length, edges: block.edges.length })
       return block
     } catch (error) {
-      this.#observe?.({ kind: "memory.fault", operation: "get", address: address.toString(), reason: reason(error) })
+      this.#observe?.({ kind: "memory.fault", operation: "get", address: address.toString(), reason: errorMessage(error) })
       throw error
     }
   }

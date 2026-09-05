@@ -1,3 +1,6 @@
+import { dotProduct } from "../utils/vector.ts"
+import { encodeBase64, decodeBase64 } from "../utils/base64.ts"
+import { parseJson } from "../utils/parse-json.cjs"
 import { createHash } from "node:crypto"
 import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -35,7 +38,7 @@ export class SemanticSidecar {
     mkdirSync(directory, { recursive: true })
     const metaPath = join(directory, "meta.json")
     try {
-      const meta = JSON.parse(readFileSync(metaPath, "utf8")) as Meta
+      const meta = parseJson(readFileSync(metaPath, "utf8")) as Meta
       if (meta.scope !== scope || !Number.isSafeInteger(meta.dimension) || meta.dimension < 0 || (meta.indexedHead !== undefined && !isCanonicalAddress(meta.indexedHead))) throw new Error("scope mismatch")
       const sidecar = new SemanticSidecar(directory, meta)
       for (const address of readFileSync(join(directory, "covered"), "utf8").split("\n")) {
@@ -46,11 +49,11 @@ export class SemanticSidecar {
       let dimension = meta.dimension
       for (const line of readFileSync(join(directory, "vectors.jsonl"), "utf8").split("\n")) {
         if (line === "") continue
-        const row = JSON.parse(line) as Omit<SemanticChunk, "vector"> & { vector: string }
+        const row = parseJson(line) as Omit<SemanticChunk, "vector"> & { vector: string }
         if (!isCanonicalAddress(row.address) || typeof row.preview !== "string" || typeof row.vector !== "string") throw new Error("invalid semantic row")
         const ordinal = sidecar.#ordinals.get(row.address) ?? 0
         sidecar.#ordinals.set(row.address, ordinal + 1)
-        const bytes = Buffer.from(row.vector, "base64")
+        const bytes = decodeBase64(row.vector)
         if (bytes.byteLength === 0 || bytes.byteLength % 4 !== 0) throw new Error("invalid vector bytes")
         const vector = new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength))
         if (vector.some((value) => !Number.isFinite(value))) throw new Error("invalid vector value")
@@ -110,7 +113,7 @@ export class SemanticSidecar {
       if (chunk.vector.some((value) => !Number.isFinite(value))) throw new Error("semantic vector must be finite")
       if (this.#meta.dimension !== 0 && chunk.vector.length !== this.#meta.dimension) throw new Error("semantic vector dimension changed inside one projector")
       if (this.#meta.dimension === 0) this.#meta = { ...this.#meta, dimension: chunk.vector.length }
-      const encoded = Buffer.from(chunk.vector.buffer, chunk.vector.byteOffset, chunk.vector.byteLength).toString("base64")
+      const encoded = encodeBase64(new Uint8Array(chunk.vector.buffer, chunk.vector.byteOffset, chunk.vector.byteLength))
       lines += `${JSON.stringify({ address: chunk.address, preview: chunk.preview, vector: encoded })}\n`
       additions.push(chunk)
     }
@@ -140,9 +143,7 @@ export class SemanticSidecar {
     if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error("search limit must be a positive integer")
     if (this.#meta.dimension !== 0 && query.length !== this.#meta.dimension) throw new Error("query vector belongs to another space")
     const scored = this.#chunks.filter((chunk) => this.#covered.has(chunk.address)).map((chunk): SemanticHit => {
-      let score = 0
-      for (let at = 0; at < query.length; at += 1) score += (query[at] as number) * (chunk.vector[at] as number)
-      return { address: chunk.address, preview: chunk.preview, score }
+      return { address: chunk.address, preview: chunk.preview, score: dotProduct(query, chunk.vector) }
     }).sort((left, right) => right.score - left.score)
     const seen = new Set<string>()
     const hits: SemanticHit[] = []

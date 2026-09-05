@@ -1,8 +1,7 @@
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import { decodeHex, HEX_PATTERN } from "./hex.ts"
 import type { ToolDefinition } from "./model.ts"
-import { argumentEdge, argumentObject, exactArguments, REFERENCE_PATTERN, type Tool, type ToolInvocation } from "./invocation.ts"
+import { appendValue, argumentEdge, argumentObject, exactArguments, reference, REFERENCE_PATTERN, type Tool, type ToolInvocation } from "./invocation.ts"
 
 class Load implements Tool {
   readonly definition: ToolDefinition
@@ -37,17 +36,14 @@ class Load implements Tool {
 class Store implements Tool {
   readonly definition: ToolDefinition = {
     name: "store",
-    description: "Store one Block. data is hexadecimal bytes; edges are visible sha256: references ([] for a leaf), never a destination. The returned Address is derived.",
-    parameters: { type: "object", required: ["data", "edges"], additionalProperties: false, properties: { data: { type: "string", pattern: HEX_PATTERN }, edges: { type: "array", items: { type: "string", pattern: REFERENCE_PATTERN } } } },
+    description: "Store a JSON value. An exact visible sha256:<Address> selects an existing Block; nested references derive edges. Arrays preserve order and repetitions; object fields preserve roles. The sha256: prefix is reserved: malformed references are errors. The returned Address is derived. Use file tools for exact bytes and build for programs.",
+    parameters: { type: "object", required: ["value"], additionalProperties: false, properties: { value: {} } },
   }
 
   execute(memory: Memory, invocation: ToolInvocation): Promise<Address> {
     const args = argumentObject(memory, invocation.argument, "store")
-    exactArguments(args, ["data", "edges"])
-    if (typeof args["data"] !== "string") throw new Error("store.data is not a string")
-    const held = args["edges"]
-    if (!Array.isArray(held)) throw new Error("store.edges is not an array")
-    return Promise.resolve(memory.append(decodeHex(args["data"]), held.map((value) => argumentEdge(memory, invocation.argument, value, "store edge"))))
+    exactArguments(args, ["value"])
+    return Promise.resolve(appendValue(memory, args.value!, "store.value", (address, path) => { argumentEdge(memory, invocation.argument, reference(address), path) }))
   }
 }
 

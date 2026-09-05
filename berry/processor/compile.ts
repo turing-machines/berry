@@ -1,12 +1,13 @@
+import { decodeUtf8 } from "../utils/utf8.ts"
+import { encodeHex } from "../utils/hex.ts"
+import { decodeJson, isJsonObject, jsonText, type Json } from "../utils/json.ts"
 import { Address } from "../memory/address.ts"
 import type { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { decodeText } from "./text.ts"
-import { encodeHex } from "./hex.ts"
 import type { Context, ContextMessage, MessagePart, ToolDefinition } from "./model.ts"
 import { contextInvocation, line, type Line, type Registers } from "./registers.ts"
 import { contentEdges, eventReader, invocationAt, isInvocation, isOutputContent, requestId, type Content, type Event, type EventReader, type Invocation } from "./record.ts"
-import { decodeJson, isJsonObject, jsonText, type Json } from "./json.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
 import { encodeInvocation, invocationDefinition, reference, returnDefinition, type ToolSet } from "./invocation.ts"
 
@@ -16,7 +17,7 @@ const blockText = (block: Block, resultBytes: number): string => {
   let data: string
   try {
     decodeText(block)
-    data = new TextDecoder("utf-8").decode(shown)
+    data = decodeUtf8(shown, false)
   } catch {
     data = encodeHex(shown)
   }

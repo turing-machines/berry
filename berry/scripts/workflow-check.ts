@@ -1,17 +1,14 @@
+import { countValues } from "../utils/collections.ts"
+import { errorMessage } from "../utils/errors.cjs"
+import { decodeJson, jsonObject } from "../utils/json.ts"
 import assert from "node:assert/strict"
 import type { Machine, MachineTrace } from "../machine.ts"
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import { encodeHex } from "../processor/hex.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"
 import { isInvocation, readEvent, requestId } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
 
-const count = (values: readonly string[]): Readonly<Record<string, number>> => {
-  const counts: Record<string, number> = {}
-  for (const value of values) counts[value] = (counts[value] ?? 0) + 1
-  return counts
-}
 
 /** Acceptance depends on the final graph value and machine laws, not a model's path. */
 export const checkWorkflow = (memory: Memory, machine: Machine, tag: Address, trace: readonly (MachineTrace | ProcessorTrace)[]) => {
@@ -19,7 +16,7 @@ export const checkWorkflow = (memory: Memory, machine: Machine, tag: Address, tr
   const checks: Record<string, Readonly<{ group: Group; ok: boolean; error?: string }>> = {}
   const check = (name: string, group: Group, run: () => void): void => {
     try { run(); checks[name] = { group, ok: true } } catch (error) {
-      checks[name] = { group, ok: false, error: error instanceof Error ? error.message : String(error) }
+      checks[name] = { group, ok: false, error: errorMessage(error) }
     }
   }
   let finalText: string | undefined
@@ -43,7 +40,8 @@ export const checkWorkflow = (memory: Memory, machine: Machine, tag: Address, tr
     artifact = results.filter((event) => event.name === "store").at(-1)?.value
     const block = memory.get(Address.parse(artifact ?? ""))
     assert.ok(block !== undefined)
-    assert.equal(encodeHex(block.data()), "574f524b464c4f575f4152544946414354")
+    const value = jsonObject(decodeJson(block.data()), "workflow artifact")
+    assert.equal(value.label, "WORKFLOW_ARTIFACT")
     assert.equal(block.edges.length, 3)
     for (const edge of block.edges) assert.ok(memory.get(edge) !== undefined)
     const terminals = new Map(results.filter((event) => ["alpha_worker", "beta_worker", "reducer"].includes(event.name)).map((event) => [event.name, event.value]))
@@ -51,9 +49,9 @@ export const checkWorkflow = (memory: Memory, machine: Machine, tag: Address, tr
   })
 
   // Alternate batching, retries and wording are measurements, never acceptance gates.
-  const invocations = count(trace.flatMap((event) => event.kind === "processor.output" ? event.invocations.map((invocation) => invocation.name) : []))
+  const invocations = countValues(trace.flatMap((event) => event.kind === "processor.output" ? event.invocations.map((invocation) => invocation.name) : []))
   const forks = trace.filter((event): event is Extract<ProcessorTrace, { kind: "processor.fork" }> => event.kind === "processor.fork")
-  const fanouts = Object.values(count(forks.map((event) => event.request))).filter((calls) => calls > 1).sort((a, b) => a - b)
+  const fanouts = Object.values(countValues(forks.map((event) => event.request))).filter((calls) => calls > 1).sort((a, b) => a - b)
   const maxDepth = Math.max(0, ...forks.map((event) => line(memory, Address.parse(event.frame)).filter(({ event: held }) => held.kind === "frame").length))
   const signals = {
     rejections: trace.filter((event) => event.kind === "processor.rejection").length,

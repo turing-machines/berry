@@ -10,7 +10,7 @@ import { readSource } from "../composition/source.ts"
 import { Machine, type MachineObserver } from "../machine.ts"
 import { Address } from "../memory/address.ts"
 import { readContextDescriptor } from "../processor/context-descriptor.ts"
-import { encodeJson } from "../processor/json.ts"
+import { encodeJson } from "../utils/json.ts"
 import type { Generation, Model } from "../processor/model.ts"
 import { checkFanout, checkStress, fanoutJobs } from "../scripts/fanout-check.ts"
 
@@ -33,7 +33,7 @@ const evaluate = async (variant: string) => {
     const job = JSON.parse(first.text.slice("argument ".length).split("\n")[0]!) as { id: string; n: number }
     assert.equal(context.messages.length, 1, "each worker starts in its own clean frame")
     started.push(job.id)
-    const value = variant === "worker-string" ? String(job.n * job.n) : variant === "repaired-worker" && job.n === 1 ? 0 : job.n * job.n
+    const value = ["worker-string", "wrapped-results"].includes(variant) ? String(job.n * job.n) : variant === "repaired-worker" && job.n === 1 ? 0 : job.n * job.n
     const result = ScriptedModel.call("return", { value: { id: job.id, value } })
     if (variant === "sequential") return result
     return new Promise<Generation>((resolve) => {
@@ -54,14 +54,15 @@ const evaluate = async (variant: string) => {
     }
     assert.equal(started.length, 10, "main resumes with every worker complete")
     const values = [...results].reverse().map((result) => {
-      if (!["inline", "worker-string", "repaired-worker"].includes(variant)) return result.value
+      if (!["inline", "worker-string", "repaired-worker", "json-text"].includes(variant)) return result.value
       const block = memory.get(Address.parse(result.value.slice(7)))
       assert.ok(block !== undefined)
       const returned = JSON.parse(new TextDecoder().decode(block.data())) as { id: string; value: number | string }
       const job = fanoutJobs.find((job) => job.id === returned.id)!
       return { id: returned.id, value: variant === "repaired-worker" ? job.n * job.n : Number(returned.value) }
     })
-    const returned = ScriptedModel.call("return", { value: { results: variant === "missing" ? values.slice(1) : values, total: variant === "wrong-total" ? 386 : 385 } })
+    const aggregate = { results: variant === "missing" ? values.slice(1) : variant === "wrapped-results" ? { item: values } : values, total: variant === "wrong-total" ? 386 : variant === "wrapped-results" ? "385" : 385 }
+    const returned = ScriptedModel.call("return", { value: variant === "json-text" ? JSON.stringify(aggregate) : aggregate })
     return { ...returned, items: [{ kind: "text", text: "All assigned jobs are complete; results are in a different order." }, ...returned.items] }
   } }
   const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, ...(burst ? { yield: variant === "host-burst" ? createHostYield() : () => setImmediate() } : {}), model: (target) => readContextDescriptor(memory, target).name === "worker" ? worker : main, observe: (event) => {
@@ -97,13 +98,13 @@ test("a burst of completions retains arrival order while the parent yields to I/
 })
 
 test("fanout eval accepts reordered or repaired results and rejects sequential execution or wrong aggregates", { timeout: 5_000 }, async () => {
-  for (const variant of ["inline", "worker-string", "repaired-worker", "sequential", "wrong-total", "missing"]) {
+  for (const variant of ["inline", "worker-string", "wrapped-results", "json-text", "repaired-worker", "sequential", "wrong-total", "missing"]) {
     const report = await evaluate(variant)
     const correct = !["wrong-total", "missing"].includes(variant)
     assert.equal(report.ok, correct && variant !== "sequential", JSON.stringify(report))
     assert.equal(report.checks["aggregate"]?.ok, correct)
     assert.equal(report.checks["distinctJobsInOneBatch"]?.ok, variant !== "sequential")
-    assert.equal(report.signals.workerNumericStrings, variant === "worker-string" ? 10 : 0)
+    assert.equal(report.signals.workerNumericStrings, ["worker-string", "wrapped-results"].includes(variant) ? 10 : 0)
     assert.equal(report.signals.workerValueDeviations, variant === "repaired-worker" ? 1 : 0)
     assert.equal(report.checks["resultsExactlyOnce"]?.ok, true)
   }

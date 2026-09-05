@@ -1,11 +1,13 @@
+import { dataUrl } from "../utils/media.ts"
+import { isJsonObject, type Json } from "../utils/json.ts"
+import { encodeBase64 } from "../utils/base64.ts"
 import { setTimeout as delay } from "node:timers/promises"
 import OpenAI from "openai"
 import type { ChatCompletion, ChatCompletionContentPart, ChatCompletionCreateParamsNonStreaming } from "openai/resources/chat/completions"
-import type { Logger } from "../infra/log.ts"
+import type { Logger } from "../utils/log.ts"
 import type { ReasoningEffort } from "../model/catalog.ts"
-import { isJsonObject, type Json } from "../processor/json.ts"
 import type { Context, Generation, MessagePart, Model } from "../processor/model.ts"
-import { base64, compatibleGeneration, compatibleMessages, compatibleTool, dataUrl, openAIDataPart, parseDataUrl } from "./openai-compatible.ts"
+import { compatibleGeneration, compatibleMessages, compatibleTool, openAIDataPart, parseDataUrl } from "./openai-compatible.ts"
 import { observeGeneration } from "./model-diagnostics.ts"
 
 export type OpenRouterModelOptions = Readonly<{
@@ -70,7 +72,7 @@ const audioFormat = (mediaType: string): string => ({
 }[mediaType] ?? mediaType.split("/")[1] ?? "")
 
 const openRouterDataPart = (part: Extract<MessagePart, { kind: "data" }>): ChatCompletionContentPart => {
-  if (part.mediaType.startsWith("audio/")) return { type: "input_audio", input_audio: { data: base64(part.data), format: audioFormat(part.mediaType) } } as ChatCompletionContentPart
+  if (part.mediaType.startsWith("audio/")) return { type: "input_audio", input_audio: { data: encodeBase64(part.data), format: audioFormat(part.mediaType) } } as ChatCompletionContentPart
   if (part.mediaType.startsWith("video/")) return { type: "video_url", video_url: { url: dataUrl(part) } } as unknown as ChatCompletionContentPart
   return openAIDataPart(part)
 }

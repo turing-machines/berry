@@ -1,10 +1,12 @@
+import { decodeUtf8 } from "../utils/utf8.ts"
+import { parseJson } from "../utils/parse-json.cjs"
+import { encodeJson, isJsonObject, type Json } from "../utils/json.ts"
+import { readResponseBytes } from "../utils/http.ts"
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { argumentObject, exactArguments, type Tool, type ToolInvocation } from "../processor/invocation.ts"
-import { encodeJson, isJsonObject, type Json } from "../processor/json.ts"
 import type { ToolDefinition } from "../processor/model.ts"
 import { requestId } from "../processor/record.ts"
-import { readResponseBytes } from "./http-response.ts"
 
 type SearchResult = Readonly<{ title: string; url: string; snippet?: string; date?: string }>
 
@@ -56,10 +58,10 @@ export class WebSearch implements Tool {
       signal: combined,
     })
     const bytes = await readResponseBytes(response, this.#maxBytes)
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+    const text = decodeUtf8(bytes)
     if (!response.ok) throw new Error(`web_search HTTP ${response.status}: ${text.length <= 512 ? text : `${text.slice(0, 512)}…`}`)
     let body: unknown
-    try { body = JSON.parse(text) } catch { throw new Error("web_search response is not JSON") }
+    try { body = parseJson(text) } catch { throw new Error("web_search response is not JSON") }
     if (!isJsonObject(body)) throw new Error("web_search response is not an object")
     const organic = body["organic"]
     const results: SearchResult[] = []

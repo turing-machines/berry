@@ -12,7 +12,7 @@ import { Block, edgeSet } from "../memory/block.ts"
 import { exportBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData, toolDefinitionData } from "../processor/context-descriptor.ts"
-import { encodeJson, type Json } from "../processor/json.ts"
+import { encodeJson, type Json } from "../utils/json.ts"
 import type { Context, Model } from "../processor/model.ts"
 import { reference, type Tool } from "../processor/invocation.ts"
 import type { Computer, ComputerEvent, ComputerProcess } from "../world/computer.ts"
@@ -310,6 +310,21 @@ test("HostComputer exposes process input and ordered output", async () => {
     const stdout = events.flatMap((event) => event.kind === "stdout" ? [event.bytes] : [])[0]
     assert.equal(decoder.decode(stdout), "hello")
     assert.deepEqual(events.at(-1), { kind: "exit", code: 0, signal: null })
+  } finally {
+    lifetime.abort()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("stopping and closing an already exited host process both settle", { timeout: 3000 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "berry-exited-process-"))
+  const lifetime = new AbortController()
+  try {
+    const process = await new HostComputer({ root, environment: {}, isolated: false }).spawn({ request: "exited", command: "true" }, lifetime.signal)
+    for await (const event of process.events()) if (event.kind === "exit") assert.equal(event.code, 0)
+    await process.close()
+    await process.stop()
+    await process.stop()
   } finally {
     lifetime.abort()
     rmSync(root, { recursive: true, force: true })

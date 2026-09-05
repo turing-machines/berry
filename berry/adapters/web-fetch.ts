@@ -1,12 +1,13 @@
+import { decodeUtf8, encodeUtf8 } from "../utils/utf8.ts"
+import { encodeJson, type Json } from "../utils/json.ts"
+import { declaredResponseBytes, readResponseBytes } from "../utils/http.ts"
 import { convert } from "html-to-text"
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { argumentObject, exactArguments, type Tool, type ToolInvocation } from "../processor/invocation.ts"
-import { encodeJson, type Json } from "../processor/json.ts"
 import type { ToolDefinition } from "../processor/model.ts"
 import { requestId } from "../processor/record.ts"
 import type { Files } from "../world/files.ts"
-import { declaredResponseBytes, readResponseBytes } from "./http-response.ts"
 
 export type WebFetchOptions = Readonly<{
   files: Files
@@ -42,7 +43,7 @@ const cause = (error: unknown): string => {
   return text.length <= 512 ? text : `${text.slice(0, 512)}…`
 }
 
-const htmlText = (bytes: Uint8Array): Uint8Array => new TextEncoder().encode(convert(new TextDecoder("utf-8").decode(bytes), {
+const htmlText = (bytes: Uint8Array): Uint8Array => encodeUtf8(convert(decodeUtf8(bytes, false), {
   wordwrap: false,
   selectors: [
     { selector: "script", format: "skip" },

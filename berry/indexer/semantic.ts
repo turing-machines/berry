@@ -1,3 +1,6 @@
+import { decodeHex } from "../utils/hex.ts"
+import { decodeUtf8 } from "../utils/utf8.ts"
+import { errorMessage } from "../utils/errors.cjs"
 import { createServer } from "node:http"
 import type { Server } from "node:http"
 import type { WireBlock } from "../server/wire.ts"
@@ -32,7 +35,7 @@ const blockText = (block: WireBlock): string | undefined => {
   if (block.data.length / 2 > PAYLOAD_LIMIT) return undefined
   let text: string
   try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(block.data, "hex"))
+    text = decodeUtf8(decodeHex(block.data))
   } catch {
     return undefined
   }
@@ -271,7 +274,7 @@ export class SemanticIndex {
           if (this.#lifetime.signal.aborted) return
           failed = true
           this.#failures += 1
-          this.#error = caught instanceof Error ? caught.message : String(caught)
+          this.#error = errorMessage(caught)
           const retryable = !(caught instanceof EmbedderFault) || caught.retryable
           const retryInMs = Math.min(this.#retryMs * (2 ** Math.min(this.#failures - 1, 6)), 5 * 60_000)
           this.#log.fault("index_failed", { hint: this.#error, retryable, failures: this.#failures, ...(retryable ? { retryInMs } : {}) })
@@ -339,7 +342,7 @@ export class SemanticIndex {
             response.end(JSON.stringify({ ...this.#state(), hits: sidecar.search(vector, limit) }))
           } catch (caught) {
             response.statusCode = 502
-            response.end(JSON.stringify({ error: caught instanceof Error ? caught.message : String(caught) }))
+            response.end(JSON.stringify({ error: errorMessage(caught) }))
           }
           return
         }
@@ -347,7 +350,7 @@ export class SemanticIndex {
         response.end(JSON.stringify({ error: "route_unknown" }))
       })().catch((caught) => {
         response.statusCode = 500
-        response.end(JSON.stringify({ error: caught instanceof Error ? caught.message : String(caught) }))
+        response.end(JSON.stringify({ error: errorMessage(caught) }))
       })
     })
     this.#server = server
@@ -361,7 +364,7 @@ export class SemanticIndex {
     })
     const address = server.address()
     this.#port = typeof address === "object" && address !== null ? address.port : (this.#options.port ?? 0)
-    this.#watcher = this.#feed.listen(() => { void this.#pump() }, (caught) => this.#log.fault("index_notice_invalid", { hint: caught instanceof Error ? caught.message : String(caught) }))
+    this.#watcher = this.#feed.listen(() => { void this.#pump() }, (caught) => this.#log.fault("index_notice_invalid", { hint: errorMessage(caught) }))
     this.#log.info("index_listening", { port: this.#port, door: this.#options.door, projector: `${PROJECTOR}|${this.#embedder.id}` })
   }
 }

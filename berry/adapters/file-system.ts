@@ -1,3 +1,4 @@
+import { compareText } from "../utils/text.ts"
 import { closeSync, constants, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeSync } from "node:fs"
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path"
 import type { Files, FileValue } from "../world/files.ts"
@@ -8,7 +9,6 @@ export type FileSystemOptions = Readonly<{
   spellings?: Readonly<Record<string, string>>
 }>
 
-const compare = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0
 
 /** Confined host filesystem mechanics. Graph encoding belongs to World. */
 export class FileSystem implements Files {
@@ -75,7 +75,7 @@ export class FileSystem implements Files {
       return Object.freeze({ kind: "file", size: stat.size, read: () => this.#readBytes(path, spoken, stat.size) })
     }
     if (!stat.isDirectory()) throw new Error(`filesystem value has unsupported kind: ${spoken}`)
-    const entries = readdirSync(path, { withFileTypes: true }).sort((left, right) => compare(left.name, right.name)).map((entry) => {
+    const entries = readdirSync(path, { withFileTypes: true }).sort((left, right) => compareText(left.name, right.name)).map((entry) => {
       this.#segment(entry.name)
       const child = `${spoken.replace(/\/$/, "")}/${entry.name}`
       return Object.freeze({ name: entry.name, value: this.#read(resolve(path, entry.name), child) })
@@ -85,7 +85,7 @@ export class FileSystem implements Files {
 
   #writeDirectory(path: string, value: Extract<FileValue, { kind: "directory" }>): void {
     const names = new Set<string>()
-    for (const entry of [...value.entries].sort((left, right) => compare(left.name, right.name))) {
+    for (const entry of [...value.entries].sort((left, right) => compareText(left.name, right.name))) {
       this.#segment(entry.name)
       if (names.has(entry.name)) throw new Error(`filesystem directory contains duplicate name: ${entry.name}`)
       names.add(entry.name)

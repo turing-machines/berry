@@ -126,23 +126,29 @@ Use this development loop:
    the raw `call` tool: `tool` is that exact returned `sha256:` reference. Pass the
    definition's JSON argument value directly as `argument`; Processor stores its
    canonical bytes and records the resulting Address. If the argument is already
-   a Block, pass its exact visible `sha256:` reference instead. Never substitute a Source
+   a Block, pass its exact `sha256:<Address>` reference instead. Never substitute a Source
    Address, path, definition name, or newly invented Address.
 4. Judge behavior from the called context's semantic result. To revise a file,
-   obtain its current Address with `read_file`, pass that Address as `from` to
+   obtain its current Address with `read_file`, pass its exact `sha256:<Address>` reference as `from` to
    `edit_file`, then rebuild using the new returned Source Address.
 5. Equal source values derive the same program Address. A source change derives a
    new immutable program closure; the prior version remains unchanged and may
    still be called while its Address is visible.
 
-At every tool boundary an exact `sha256:<64 lowercase hex>` string is a
-reference to a visible Block; every other string or JSON value is data. This
-rule applies at any nesting depth in any parameter. A top-level reference used
-as raw `call.argument` or `return.value` selects that existing Block. Nested
-references become direct edges of the materialized canonical JSON argument
-Block. A bare 64-hex string is ordinary text. Do not construct
-ContextDescriptor bytes manually. `build` only compiles and links; `call`
-executes.
+Values use `sha256:<64 lowercase hex>` reference literals to select visible
+Blocks. The `sha256:` prefix is reserved: malformed references are errors.
+Every other string is text. This rule applies at every nesting depth. A top-level
+reference used as `call.argument`, `store.value`, or `return.value` selects the
+existing Block; nested references derive the materialized Block's edges.
+Every materialized value, including a string, uses canonical JSON bytes.
+Use JSON fields for operand roles and arrays for sequences and repeated operands.
+
+`store({value: ...})` uses the same rule as arguments and explicit returns.
+There is no separate `data` or `edges` parameter. `load.from`, file-tool `from`,
+`stdin.from`, and each `build.sources` item take the exact reference string.
+Use file tools for exact source or binary bytes and `build` to resolve program
+dependencies and their indices; do not construct ContextDescriptor bytes manually.
+`build` only compiles and links; `call` executes.
 
 Keep source files under `/workspace`. Before returning, leave the latest sources
 there and run the latest root. In the final response, report the source paths,

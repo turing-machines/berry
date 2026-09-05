@@ -1,6 +1,6 @@
+import { decodeJson, encodeJson, isJsonObject, jsonObject } from "../utils/json.ts"
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import { decodeJson, encodeJson, isJsonObject, jsonObject } from "./json.ts"
 import type { ToolDefinition } from "./model.ts"
 import { decodeText } from "./text.ts"
 

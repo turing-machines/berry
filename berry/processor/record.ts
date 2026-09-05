@@ -1,11 +1,11 @@
+import { equalBytes } from "../utils/bytes.ts"
+import { decodeJson, encodeJson, jsonObject, type Json } from "../utils/json.ts"
+import { mediaType } from "../utils/media.ts"
 import { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Block } from "../memory/block.ts"
-import { decodeJson, encodeJson, jsonObject, type Json } from "./json.ts"
-import { mediaType } from "./media.ts"
 
-const same = (left: Uint8Array, right: Uint8Array): boolean => left.length === right.length && left.every((byte, at) => byte === right[at])
 
 type Text = Readonly<{ kind: "text"; text: string }>
 export type Data = Readonly<{ kind: "data"; address: Address; mediaType: string }>
@@ -151,7 +151,7 @@ const decodedEvent = (block: Block, address: Address): Event => {
   const event = parseEvent(decodeJson(body), block.edges)
   const expected = eventEdges(event)
   if (!Address.same(expected, block.edges)) throw new Error(`event has unused edges: ${address}`)
-  if (!same(body, encodeJson(eventJson(event, expected)))) throw new Error(`event is not canonical: ${address}`)
+  if (!equalBytes(body, encodeJson(eventJson(event, expected)))) throw new Error(`event is not canonical: ${address}`)
   return event
 }
 

@@ -1,3 +1,5 @@
+import { errorMessage } from "../../../utils/errors.cjs"
+import { parseJson } from "../../../utils/parse-json.cjs"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { Notification, StatePage, WireContext, WireInputPart } from "../../../server/wire.ts"
 import { Api } from "./api.ts"
@@ -40,7 +42,7 @@ export const useMachine = (url: string): MachineHandle => {
       setContext(nextContext)
       setError(undefined)
     } catch (fault) {
-      if (number === refreshNumber.current) setError(fault instanceof Error ? fault.message : String(fault))
+      if (number === refreshNumber.current) setError(errorMessage(fault))
     }
   }, [api])
 
@@ -55,7 +57,7 @@ export const useMachine = (url: string): MachineHandle => {
     }
     socket.onmessage = (event) => {
       try {
-        const notification = JSON.parse(String(event.data)) as Notification | StatePage
+        const notification = parseJson(String(event.data)) as Notification | StatePage
         if ("kind" in notification && notification.kind === "activity") setState((held) => ({ ...held, busy: notification.busy }))
         void refresh()
       } catch {
@@ -73,7 +75,7 @@ export const useMachine = (url: string): MachineHandle => {
       await operation()
       return true
     } catch (fault) {
-      setError(fault instanceof Error ? fault.message : String(fault))
+      setError(errorMessage(fault))
       return false
     } finally {
       await refresh()

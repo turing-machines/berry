@@ -8,12 +8,12 @@ import { VolatileStorage } from "../adapters/volatile-storage.ts"
 import { Diagnostics } from "../composition/diagnostics.ts"
 import { compileSeed } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
-import { LogConfig, Logger } from "../infra/log.ts"
+import { LogConfig, Logger } from "../utils/log.ts"
 import { Machine, type MachineTrace } from "../machine.ts"
 import { Memory } from "../memory/memory.ts"
 import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import { materialize, reference, visibleAddress } from "../processor/invocation.ts"
-import { encodeJson } from "../processor/json.ts"
+import { encodeJson } from "../utils/json.ts"
 import type { Context, Model } from "../processor/model.ts"
 import { Processor, type ProcessorTrace } from "../processor/processor.ts"
 import { readEvent } from "../processor/record.ts"
@@ -122,6 +122,20 @@ test("provider logs correlate concurrent generations and SDK retries without rec
   }
 })
 
+test("provider tool schemas preserve optional operand omission", async () => {
+  for (const Adapter of [OpenAIModel, OpenRouterModel]) {
+    const parameters = { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" }, text: { type: "string" }, from: { type: "string" } } }
+    const model = new Adapter({ key: "fixture", model: "fixture", maxOutput: 100, maxAttempts: 1, timeoutMs: 1000, fetch: async (_input, init) => {
+      const body = JSON.parse(String(init?.body))
+      assert.equal(body.tools[0].function.strict, false)
+      assert.deepEqual(body.tools[0].function.parameters, parameters)
+      return new Response(JSON.stringify({ id: "optional", choices: [{ message: { content: null, tool_calls: [{ id: "write", type: "function", function: { name: "write_file", arguments: '{"path":"file.txt","text":"hello"}' } }] }, finish_reason: "tool_calls" }] }), { headers: { "content-type": "application/json" } })
+    } })
+    const generation = await model.generate({ ...context("optional"), tools: [{ name: "write_file", description: "Write text or an addressed value.", parameters }] })
+    assert.deepEqual(generation.items, [{ kind: "call", tool: "write_file", arguments: { path: "file.txt", text: "hello" } }])
+  }
+})
+
 test("provider failure and cancellation are distinguishable and preserve original failures", async () => {
   const lines: string[] = []
   const log = new Logger("model", new LogConfig("trace"), { write: (line) => lines.push(line) })
@@ -141,7 +155,7 @@ test("provider failure and cancellation are distinguishable and preserve origina
 })
 
 test("workflow accepts alternate paths and wording but rejects an incorrect final artifact", async () => {
-  for (const variant of ["sequential", "parallel", "wrong-bytes", "wrong-edges"]) {
+  for (const variant of ["sequential", "parallel", "wrong-bytes", "wrong-edges", "wrapped-results"]) {
     const parallel = variant === "parallel"
     const memory = new Memory(new VolatileStorage())
     const trace: (MachineTrace | ProcessorTrace)[] = []
@@ -151,7 +165,7 @@ test("workflow accepts alternate paths and wording but rejects an incorrect fina
       if (name === "workflow") {
         if (results.length === 0) return ScriptedModel.bundle({ tool: "alpha_worker", args: {} }, { tool: "beta_worker", args: {} })
         if (results.length === 2) return ScriptedModel.call("reducer", { results: ["ALPHA_COMPLETE", "BETA_COMPLETE"] })
-        if (results.length === 3) return ScriptedModel.call("store", { data: variant === "wrong-bytes" ? "00" : "574f524b464c4f575f4152544946414354", edges: variant === "wrong-edges" ? [] : results.map((result) => result.value) })
+        if (results.length === 3) return ScriptedModel.call("store", { value: { label: variant === "wrong-bytes" ? "wrong" : "WORKFLOW_ARTIFACT", results: variant === "wrong-edges" ? [] : variant === "wrapped-results" ? { item: results.map((result) => result.value) } : results.map((result) => result.value) } })
         return ScriptedModel.say("Extra explanation. WORKFLOW_COMPLETE")
       }
       if (name === "reducer") return ScriptedModel.say("REDUCER_COMPLETE")
@@ -160,7 +174,7 @@ test("workflow accepts alternate paths and wording but rejects an incorrect fina
         return results.length === 0 ? ScriptedModel.bundle({ tool: `${branch}_shared`, args: {} }, { tool: `${branch}_private`, args: {} }) : ScriptedModel.say(`${branch.toUpperCase()}_COMPLETE`)
       }
       if (results.length === 0) {
-        const store = { tool: "store", args: { data: Buffer.from(name.toUpperCase()).toString("hex"), edges: [] } }
+        const store = { tool: "store", args: { value: name.toUpperCase() } }
         return parallel ? ScriptedModel.bundle(store, { tool: "load", args: { from: `sha256:${context.addresses[0]}` } }) : ScriptedModel.call(store.tool, store.args)
       }
       if (results.length === 1) return ScriptedModel.call("load", { from: results[0]!.value })

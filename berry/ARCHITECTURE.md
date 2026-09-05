@@ -67,6 +67,12 @@ edges semantic order. A decoder rejects duplicates and any other order.
 A Block is immutable. Its address is derived from its complete canonical
 encoding and reverified on every read.
 
+Content addressing identifies a representation, not its interpretation.
+Different representations that a Model understands alike may have different
+Addresses. Memory never decides semantic equivalence. Fixed operand formats
+belong to deterministic operations; application meaning belongs to the program
+that consumes the value.
+
 ## 4. Memory and graph
 
 Memory is a verified partial function:
@@ -180,7 +186,7 @@ The filesystem reader is only a boot-source container adapter. At runtime
 the connected `build` tool receives one ordinary graph argument:
 
 ```text
-BuildArgument = Block(canonical JSON {sources: [sha256:...]}, finite-set(Source Address))
+BuildArgument = Block(canonical JSON {sources: ["sha256:..."]}, finite-set(Source Address))
 ```
 
 Every source Address selects one UTF-8 leaf Block containing one or more complete
@@ -222,6 +228,28 @@ their raw UTF-16 code units, numbers use ECMAScript serialization with negative
 zero rendered as `0`, and no insignificant whitespace exists. Decode accepts a
 value only when re-encoding it produces the exact observed bytes. Decoded JSON
 is recursively immutable.
+
+`utils/parse-json.cjs` owns text-to-JSON parsing across providers, transports, clients,
+projections, and evaluation tools. It first parses valid JSON unchanged, then
+uses the pinned `jsonrepair` library on syntax failure and parses its output.
+Repair is a deterministic boundary interpretation; it does not prove intended
+meaning or satisfy an operation's operand contract. Existing value, reference,
+and authority validation still applies. Canonical decoding uses this same parser
+but accepts a value only if re-encoding equals the original bytes, so repaired
+or otherwise noncanonical standing records remain invalid. No read rewrites a
+Block. Arbitrary text and file contents are not implicitly parsed or repaired.
+The shared parser is pure and has no dependency on a machine layer or host API.
+
+`utils/` owns reusable operations with no dependency on Berry's machine layers:
+JSON and binary/text codecs, media and URL notation, collections, diagnostics,
+bounded HTTP reading, and explicit host configuration helpers. Domain roles,
+graph traversal, reference visibility, invocation, and execution stay with their
+existing owners. Consumers import a utility's concrete module; there are no
+legacy forwarding modules or barrel that mixes host dependencies into the core.
+Only the named host utilities may use filesystem/process capabilities. Pure
+utilities depend only on each other and the admitted JSON repair library.
+Memory's utility grants remain limited to byte/hex operations and diagnostics.
+`scripts/arch-check.ts` enforces these dependency directions.
 
 External files require no Memory species either. A file admitted by a connected
 tool is the exact byte data of an ordinary leaf Block. A directory is an
@@ -289,15 +317,27 @@ Invocation = Tool Address x Argument Address
 ```
 
 The Address is held by an event edge and becomes visible to the callee without
-copying or recursively expanding its graph. At the Model boundary, an exact
-`sha256:<64 lowercase hex>` string denotes a visible Block. Every other JSON
-value is data: a string becomes its UTF-8 bytes and any other value becomes
-canonical JSON. References nested anywhere in that JSON become the materialized
-Block's edge set. An exact top-level reference selects the existing Block rather
-than materializing another one. The execution record retains none of this
-boundary provenance. The same law applies to an origin
-argument at machine start, except that origin is a host transition and therefore
-has no calling Model whose visibility must be checked. There is no absent
+copying or recursively expanding its graph. Values use one JSON notation with
+reserved reference literals: a string beginning with `sha256:` must contain
+exactly 64 lowercase hexadecimal digits after that prefix and denotes a Block.
+Malformed reference literals are errors, never ordinary text. Every other string
+is text. This rule applies at every nesting depth; object keys have no special
+meaning to materialization.
+
+All materialized values, including strings, use canonical JSON bytes. Thus
+`"1"` and `1` are distinct; decoding retains the value notation. Object fields
+carry roles and arrays carry order and repetitions. References derive the complete
+edge set, independently of traversal order.
+A top-level reference selects the existing Block without wrapping it. It may
+select any Block, including raw file bytes or a ContextDescriptor.
+
+The same materialization operation governs `store.value`, invocation arguments,
+and explicit `return.value`. Model links must be visible; a connected handler
+can resolve only links carried by its argument's edges. Validation precedes the
+value append. Host materialization uses the same notation and verifies standing
+links without a calling Model visibility check. A raw `call.tool` selector is
+explicitly an address field and uses the same reference-literal spelling.
+The execution record retains none of this boundary provenance. There is no absent
 argument in Processor semantics. A source frontend that exposes a zero-argument
 entry supplies the Address of its ordinary unit value.
 
@@ -369,7 +409,11 @@ Text and addressed data remain ordered content parts. Compilation reads the
 addressed Block into a transient `{address, data, mediaType}` part; clients omit
 the bytes and providers encode them in their native multimodal wire shape.
 Base64, data URLs, image/audio/video/file discriminators, and previews exist
-only in transports and adapters. A context result projects the child's terminal
+only in transports and adapters. Provider adapters render addressed UTF-8
+text/plain and application/json data as native text content while preserving
+the addressed content part in Context and the graph. This permits structured
+outside evidence to retain graph edges without requiring a binary-file modality.
+A context result projects the child's terminal
 return content while its independently selected `value` remains the result Address.
 When the child supplies no return content, its value uses the same bounded Block
 projection as a connected result. An empty presentation never hides a nonempty
@@ -383,7 +427,7 @@ Every generation carries the normalized model finish reason `stop`, `tool`, or
 invocation and lowers `limit` to a nonterminal invocation-free output. `stop`
 lowers to `return(content, value)`, where the default value is the canonical
 by-value Content Block. Explicit `return` lowers its `value` through the same
-global reference-or-data rule as invocation arguments. A return cannot accompany an invocation. A computation is
+value materialization rule as invocation arguments. A return cannot accompany an invocation. A computation is
 terminal exactly when its selected head is a return and its segment has no
 unresolved invocation.
 
@@ -440,11 +484,11 @@ line fold or Context compilation around a model call.
 
 A provider tool call is a projection, not execution state. Calls named for a
 direct ContextDescriptor or connected tool materialize their JSON argument object
-by the one global reference-or-data rule. Both lower to the same
+by the one value materialization rule. Both lower to the same
 `invoke(tool Address, argument Address)` output item. Recompilation reads that
 same argument Block: when it contains a JSON object and the target definition is
 still present, it reproduces the named call; otherwise it renders raw
-`call {tool: sha256:..., argument: sha256:...}`. Raw `call` selects its tool by
+`call {tool: "sha256:...", argument: "sha256:..."}`. Raw `call` selects its tool by
 reference and lowers its argument through the same rule. The transient
 name-to-Address bindings are derived afresh and are never stored as names in
 Memory. A raw projection always makes its tool Address visible and makes the
@@ -480,7 +524,7 @@ invoke(tool Address, argument Address)
 
 Both Addresses must stand. `call {tool, argument}` is the raw provider
 projection of the same pair, not a second recorded operation. `tool` is a
-visible reference literal. An exact top-level reference in `argument` selects
+visible reference literal. A top-level reference in `argument` selects
 that visible Block; every other value is materialized, with every nested
 reference becoming an edge. The same lowering applies to every named tool and
 to explicit `return.value`. Neither form performs
@@ -506,9 +550,14 @@ the ordinary canonical JSON argument Block whose `from` reference is also an
 edge. Length cannot
 exceed the same composed `resultBytes` limit. A complete read returns the source
 Address; a partial read appends the selected bytes with the source edge set as
-an ordinary Block. A `store` argument is the same canonical call-argument form;
-its handler appends exactly `Block(data, edges)` and returns its Address. Neither
-operation creates a destination. `spawn`,
+an ordinary Block. A `store` argument is exactly `{value}`; its handler applies
+the value materialization law in section 9 and returns that Address. The model
+never independently supplies encoded data and edges. Structured values preserve
+operand roles, sequence order, and repetitions in canonical JSON; Memory still
+holds an unordered edge set. Raw bytes enter through file or media operations,
+and source programs use `build` to resolve their dependencies. Memory's
+`append(data, edges)` remains available to deterministic host protocols.
+Neither operation creates a destination. `spawn`,
 `stdin`, and `stop` are independently connected World tools over `Computer`.
 They differ in authority, not invocation mechanics. Source ContextDescriptors
 use the same invocation pair but are absent from `ToolSet`; that absence selects
@@ -669,6 +718,11 @@ this bound. Queued requests remain cancellable and failures release admission;
 the same pool serves every Model created by that factory. This is provider
 scheduling policy, not a limit on invocation batches or graph parallelism.
 
+Provider adapters explicitly disable strict tool-schema normalization: omission
+of an optional operand retains its meaning, and no provider-required placeholder
+may be introduced for an absent field. Processor and connected handlers validate
+the proposed invocation under their ordinary laws.
+
 Provider chat protocols do not define Processor history. The Processor compiles
 its event line to model messages; a provider adapter forwards those messages
 and offers the currently visible definitions as native provider tools. Assistant
@@ -703,6 +757,9 @@ process, `stdin` writes text or bytes from an argument edge and observes bounded
 output, and `stop` terminates and removes it. Every wait has either an explicit
 positive timeout, immediate observation, caller cancellation, or process
 termination as its bound.
+Process stop starts bounded termination without waiting for stdin to drain;
+stopping an already exited process completes immediately. Closing stdin also
+completes when the process exits, even if its destroyed pipe omits an end callback.
 
 The filesystem port observes and reproduces the external value algebra
 `file(size, read-bytes) | directory(name -> value)` beneath one confined root. It knows
@@ -751,3 +808,32 @@ available separately by Address.
 The public wire contains plain JSON and imports no runtime type. It exposes no
 source symbols, paths, namespace, payload type, process registry, or mutable
 copy of a register.
+
+## 17. Game evaluation boundary
+
+Game acceptance is an application policy in scripts, not Processor termination.
+An evaluation return triggers independent verification: snapshot source bytes,
+build in a fresh isolated workspace without stale dist, capture the emitted
+artifact, and serve only its captured bytes. Observations and acceptance name
+that exact artifact. Later writes cannot inherit earlier evidence.
+
+Browser tools own bounded, cancellable sessions. They expose real keyboard input,
+all console levels and exceptions, network events, DOM/accessibility snapshots,
+actual rendered images and captured audio. Media and full observations stand as
+ordinary Blocks; native image/audio Model reviewers consume the bytes and their
+findings return through ordinary tool results. Explicit observation limits report
+data loss; missing or truncated evidence cannot establish acceptance.
+
+Functional assertions concern input consequences. Rendering is observed drawing
+and changed pixels, jumping includes upward motion and landing, pause includes
+stationary simulation, and mute includes measured silence. Smoke evidence alone
+does not establish full playthrough or visual/musical quality. Completed routes
+must be replayed on the independently rebuilt artifact, with identical content
+identity, before they can establish progression acceptance.
+
+Independent acceptance observations enter through ordinary input with addressed
+evidence. Rejection automatically resumes the program within shared step, time,
+and round bounds. Missing evidence or exhausted bounds yields incomplete;
+neither a Model's declaration nor a successful Machine return overrides it.
+Session handles are disposable host capabilities and explicitly expire or fail
+after process loss; their historical observations remain in the standing graph.

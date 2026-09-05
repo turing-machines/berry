@@ -1,5 +1,5 @@
+import { Logger } from "../utils/log.ts"
 import type { ChatCompletion } from "openai/resources/chat/completions"
-import { Logger } from "../infra/log.ts"
 import type { Context, Generation } from "../processor/model.ts"
 
 type Options = Readonly<{

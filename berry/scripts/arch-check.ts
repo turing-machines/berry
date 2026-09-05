@@ -6,42 +6,56 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const violations: string[] = []
 
 const files = (directory: string): readonly string[] => readdirSync(resolve(root, directory), { withFileTypes: true })
-  .filter((entry) => entry.isFile() && entry.name.endsWith(".ts"))
+  .filter((entry) => entry.isFile() && /\.(ts|tsx|cjs)$/.test(entry.name))
   .map((entry) => `${directory}/${entry.name}`)
   .sort()
 
 const source = (file: string): string => readFileSync(resolve(root, file), "utf8")
-const imports = (file: string): readonly string[] => [...source(file).matchAll(/from\s+["']([^"']+)["']/g)].map((match) => match[1] as string)
+const imports = (file: string): readonly string[] => [...source(file).matchAll(/(?:from\s+|require\s*\()["']([^"']+)["']/g)].map((match) => match[1] as string)
 
 const permit = (file: string, allowed: (specifier: string) => boolean): void => {
   for (const specifier of imports(file)) if (!allowed(specifier)) violations.push(`${file} imports forbidden ${specifier}`)
 }
 
+const hostUtilities = new Set(["cli.ts", "env.ts", "log.ts"])
+const pureUtility = (specifier: string): boolean => /^\.\.?\/utils\//.test(specifier) && !hostUtilities.has(specifier.split("/").at(-1)!)
+for (const file of files("utils")) {
+  permit(file, (specifier) => specifier.startsWith("./") && !specifier.includes("..") && (hostUtilities.has(file.slice("utils/".length)) || !hostUtilities.has(specifier.slice(2)))
+    || (["utils/env.ts", "utils/log.ts"].includes(file) && specifier === "node:fs")
+    || (file === "utils/parse-json.cjs" && specifier === "jsonrepair"))
+}
+
 for (const file of files("memory")) {
-  permit(file, (specifier) => specifier.startsWith("./") || (file === "memory/address.ts" && specifier === "node:crypto"))
+  permit(file, (specifier) => specifier.startsWith("./") || ["bytes.ts", "errors.cjs", "hex.ts", "observation.ts"].some((name) => specifier === `../utils/${name}`) || (file === "memory/address.ts" && specifier === "node:crypto"))
 }
 
 for (const file of files("processor")) {
-  permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../memory/"))
+  permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../memory/") || pureUtility(specifier))
+}
+
+for (const file of ["machine.ts", "clients/desktop/main.cjs", ...["adapters", "compiler", "processor", "world", "server", "indexer", "composition", "infra", "scripts", "clients/app/src", "utils"].flatMap(files)].filter((file) => file !== "utils/parse-json.cjs")) {
+  if (/\bJSON\s*\.\s*parse\s*\(/.test(source(file)) || /\bresponse\s*\.\s*json\s*\(/.test(source(file))) violations.push(`${file} bypasses the shared JSON parser`)
+  if (imports(file).some((specifier) => specifier === "jsonrepair" || specifier.startsWith("jsonrepair/"))) violations.push(`${file} bypasses the shared JSON repair owner`)
 }
 
 for (const file of files("compiler")) {
   if (file === "compiler/link.ts") permit(file, (specifier) => specifier.startsWith("../memory/"))
-  else if (file === "compiler/compile.ts") permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../processor/"))
-  else if (file === "compiler/source-format.ts") permit(file, (specifier) => specifier.startsWith("../processor/") || specifier === "yaml")
+  else if (file === "compiler/compile.ts") permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../processor/") || pureUtility(specifier))
+  else if (file === "compiler/source-format.ts") permit(file, (specifier) => specifier.startsWith("../processor/") || pureUtility(specifier) || specifier === "yaml")
   else violations.push(`${file} has no compiler-layer import law`)
 }
-permit("machine.ts", (specifier) => specifier.startsWith("./memory/") || specifier.startsWith("./processor/"))
+permit("machine.ts", (specifier) => specifier.startsWith("./memory/") || specifier.startsWith("./processor/") || pureUtility(specifier))
 
 for (const file of files("world")) {
-  permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../memory/") || specifier.startsWith("../processor/") || specifier === "../machine.ts")
+  permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../memory/") || specifier.startsWith("../processor/") || pureUtility(specifier) || specifier === "../machine.ts")
 }
 
 for (const file of files("server")) {
-  permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../memory/") || specifier.startsWith("../processor/") || specifier.startsWith("../world/") || specifier.startsWith("../infra/") || specifier.startsWith("node:") || specifier === "ws")
+  permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../memory/") || specifier.startsWith("../processor/") || specifier.startsWith("../world/") || specifier.startsWith("../utils/") || specifier.startsWith("node:") || specifier === "ws")
 }
 
 const absent = [
+  "json.cjs", "json.d.cts", "processor/json.ts", "processor/hex.ts", "processor/media.ts", "memory/observation.ts", "adapters/http-response.ts", "infra/cli.ts", "infra/env.ts", "infra/log.ts", "clients/desktop/external-url.cjs",
   "memory/codec.ts",
   "memory/payload.ts",
   "memory/tree.ts",

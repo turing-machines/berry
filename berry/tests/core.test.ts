@@ -1,3 +1,4 @@
+import { Build } from "../composition/build.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
@@ -5,7 +6,7 @@ import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { compileSeed } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
-import { link } from "../compiler/link.ts"
+import { link as linkGraph } from "../compiler/link.ts"
 import type { ContextDescriptorSource } from "../compiler/source-format.ts"
 import { Machine } from "../machine.ts"
 import { Address } from "../memory/address.ts"
@@ -15,9 +16,8 @@ import { closure } from "../memory/graph.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Processor } from "../processor/processor.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
-import { encodeHex } from "../processor/hex.ts"
-import { parseReference, reference, type Tool } from "../processor/invocation.ts"
-import { decodeJson, encodeJson, isJsonObject, type Json } from "../processor/json.ts"
+import { appendValue, reference, parseReference, type Tool } from "../processor/invocation.ts"
+import { decodeJson, encodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import type { Model } from "../processor/model.ts"
 import { appendEvent, invocationAt, readEvent, requestId } from "../processor/record.ts"
 
@@ -68,12 +68,13 @@ const executeResult = async (processor: Processor, memory: Memory, caller: Addre
 test("Memory is an append-only content-addressed DAG", () => {
   const memory = volatileMemory()
   const leaf = memory.append(bytes("leaf"), [])
-  const root = memory.append(bytes("root"), [leaf, leaf])
+  const other = memory.append(bytes("other"), [])
+  const root = memory.append(bytes("root"), [leaf, other, leaf])
 
-  assert.equal(memory.append(bytes("root"), [leaf]).toString(), root.toString())
+  assert.equal(memory.append(bytes("root"), [other, leaf]).toString(), root.toString())
   assert.deepEqual(memory.get(root)?.data(), bytes("root"))
-  assert.deepEqual(memory.get(root)?.edges.map(String), [leaf.toString()])
-  assert.equal(root.toString(), new Block(bytes("root"), [leaf]).address.toString())
+  assert.deepEqual(memory.get(root)?.edges.map(String), [leaf, other].sort(Address.compare).map(String))
+  assert.equal(root.toString(), new Block(bytes("root"), [other, leaf]).address.toString())
   assert.throws(() => memory.append(bytes("invalid"), [new Block(bytes("absent"), []).address]), /does not stand/)
 })
 
@@ -103,7 +104,7 @@ test("Bundle is the canonical byte form of one rooted closure", () => {
 
 test("link resolves a RelocatableGraph and erases symbols", () => {
   const memory = volatileMemory()
-  const root = link(memory, {
+  const root = linkGraph(memory, {
     root: "root",
     blocks: new Map([
       ["root", { data: [{ symbol: "child", value: "address" }, { symbol: "child", value: "index" }], edges: ["child"] }],
@@ -118,6 +119,38 @@ test("link resolves a RelocatableGraph and erases symbols", () => {
   assert.equal(new DataView(block.data().buffer).getUint32(32), 0)
   assert.equal(new TextDecoder().decode(memory.get(child)?.data()), "value")
   assert.equal(closure(memory, root).length, 2)
+})
+
+test("link preserves operand roles across edge permutations and shared targets", () => {
+  const memory = volatileMemory()
+  const build = (edges: readonly string[], operands: readonly string[], right = "right"): Address => linkGraph(memory, {
+    root: "root",
+    blocks: new Map([
+      ["root", { data: operands.map((symbol) => ({ symbol, value: "index" as const })), edges }],
+      ["left", { data: [bytes("left")], edges: [] }],
+      ["right", { data: [bytes(right)], edges: [] }],
+    ]),
+  })
+  const values = (root: Address): readonly string[] => {
+    const block = memory.get(root)!
+    const indices = new DataView(block.data().buffer)
+    return [0, 4].map((offset) => new TextDecoder().decode(memory.get(block.edges[indices.getUint32(offset)]!)!.data()))
+  }
+  const root = build(["left", "right"], ["left", "right"])
+  const reordered = build(["right", "left"], ["left", "right"])
+  const swapped = build(["left", "right"], ["right", "left"])
+
+  assert.equal(root.toString(), reordered.toString())
+  assert.deepEqual(values(root), ["left", "right"])
+  assert.notEqual(root.toString(), swapped.toString())
+  assert.deepEqual(memory.get(root)!.edges.map(String), memory.get(swapped)!.edges.map(String))
+  assert.deepEqual(values(swapped), ["right", "left"])
+
+  const shared = build(["right", "left"], ["left", "right"], "left")
+  const repeated = build(["left"], ["left", "left"])
+  assert.equal(shared.toString(), repeated.toString())
+  assert.equal(memory.get(shared)!.edges.length, 1)
+  assert.deepEqual(values(shared), ["left", "left"])
 })
 
 test("source compilation emits ContextDescriptor closure and erases source syntax", () => {
@@ -265,24 +298,29 @@ test("load and store invoke the graph values they expose", async () => {
   const root = descriptor(memory, "root", `ROOT ${reference(left)} ${reference(right)}`, [], [left, right])
   const processor = new Processor(memory, processorOptions)
   const origin = processor.origin(root, argument(memory))
-  const data = bytes("joined")
+  const value = { left: reference(left), right: reference(right), sequence: [reference(right), reference(left), reference(left)] }
+  const data = encodeJson(value)
   const stored = new Block(data, [left, right]).address
-  const storeArgs = { data: encodeHex(data), edges: [reference(right), reference(left)] }
-  const formerStoreEnvelope = new Block(encodeJson(storeArgs), [left, right]).address
+  const edges = [left, right].sort(Address.compare)
+  const storeArgs = { value }
 
   let head = processor.step(processor.state(origin), ScriptedModel.call("store", storeArgs))
   const storeInvocation = invocationAt(memory, head, 0)
-  assert.equal(storeInvocation.argument.toString(), formerStoreEnvelope.toString())
+  assert.equal(storeInvocation.argument.toString(), new Block(encodeJson(storeArgs), edges).address.toString())
   assert.equal(memory.get(stored), undefined)
   const storeCall = processor.compile(head).messages.at(-1)
   assert.deepEqual(storeCall?.role === "assistant" ? storeCall.calls?.[0] : undefined, {
-    id: `${head}:0`,
-    tool: "store",
-    args: storeArgs,
+    id: `${head}:0`, tool: "store", args: storeArgs,
   })
   head = await executeResult(processor, memory, head)
   assert.deepEqual(memory.get(stored)?.data(), data)
-  assert.deepEqual(memory.get(stored)?.edges.map(String), [left, right].sort((a, b) => Address.compare(a, b)).map(String))
+  assert.deepEqual(memory.get(stored)?.edges.map(String), edges.map(String))
+
+  head = processor.step(processor.state(head), ScriptedModel.call("store", { value: { sequence: value.sequence, right: value.right, left: value.left } }))
+  head = await executeResult(processor, memory, head)
+  const repeated = readEvent(memory, head)
+  assert.ok(repeated.kind === "result")
+  assert.equal(repeated.value.toString(), stored.toString())
 
   const loadRequest = processor.step(processor.state(head), ScriptedModel.call("load", { from: reference(stored) }))
   const loadInvocation = invocationAt(memory, loadRequest, 0)
@@ -304,25 +342,26 @@ test("result projection folds every large Block and load reads bounded spans", a
   const root = descriptor(memory, "root", "ROOT")
   const processor = new Processor(memory, { resultBytes: 4 })
   const origin = processor.origin(root, argument(memory))
-  let head = processor.step(processor.state(origin), ScriptedModel.call("store", { data: encodeHex(bytes("abcdefgh")), edges: [] }))
-  const stored = new Block(bytes("abcdefgh"), []).address
+  let head = processor.step(processor.state(origin), ScriptedModel.call("store", { value: "abcdefgh" }))
+  const stored = new Block(encodeJson("abcdefgh"), []).address
   head = await executeResult(processor, memory, head)
   const folded = messageText(processor.compile(head).messages.at(-1))
-  assert.match(folded, /^abcd\nvalue sha256:[0-9a-f]{64} · 8 bytes · showing 0:4; continue with load/)
+  assert.match(folded, /^"abc\nvalue sha256:[0-9a-f]{64} · 10 bytes · showing 0:4; continue with load/)
   assert.ok(processor.compile(head).addresses.includes(stored.toString()))
 
   head = processor.step(processor.state(head), ScriptedModel.call("load", { from: reference(stored), offset: 4, length: 4 }))
   head = await executeResult(processor, memory, head)
-  assert.equal(messageText(processor.compile(head).messages.at(-1)), "efgh")
-  assert.equal(new TextDecoder().decode(memory.get(stored)!.data()), "abcdefgh")
+  assert.equal(messageText(processor.compile(head).messages.at(-1)), "defg")
+  assert.equal(decodeJson(memory.get(stored)!.data()), "abcdefgh")
 })
 
 test("call and return symmetrically retain visible Addresses", async () => {
   const memory = volatileMemory()
-  const compiler = descriptor(memory, "compiler", "COMPILER")
+  const source = memory.append(bytes("---\nname: main\ndescription: program\nparameters: {type: object}\ntools: []\n---\nPROGRAM"), [])
+  const compiler = descriptor(memory, "compiler", `COMPILER ${reference(source)}`, [], [source])
   const payload = argument(memory, "payload")
   const root = descriptor(memory, "root", `ROOT ${reference(payload)}`, [compiler], [payload])
-  const processor = new Processor(memory, processorOptions)
+  const processor = new Processor(memory, { ...processorOptions, tools: [new Build({ sources: 8, bytes: 10000 })] })
   const hidden = memory.append(bytes("hidden"), [])
   const origin = processor.origin(root, argument(memory))
 
@@ -340,19 +379,11 @@ test("call and return symmetrically retain visible Addresses", async () => {
   let child = waiting.status === "waiting" ? waiting.children[0]?.head : undefined
   assert.ok(child !== undefined)
 
-  const programText = new Block(bytes("PROGRAM"), []).address
-  child = processor.step(processor.state(child), ScriptedModel.call("store", { data: encodeHex(bytes("PROGRAM")), edges: [] }))
+  child = processor.step(processor.state(child), ScriptedModel.call("build", { sources: [reference(source)] }))
   child = await executeResult(processor, memory, child)
-  caller = processor.select(caller, child)
-
-  const programEdges = edgeSet([programText])
-  const programData = contextDescriptorData(
-    { name: "program", description: "program", parameters: schema },
-    programEdges.findIndex((edge) => edge.equals(programText)),
-  )
-  const program = new Block(programData, programEdges).address
-  child = processor.step(processor.state(child), ScriptedModel.call("store", { data: encodeHex(programData), edges: programEdges.map(reference) }))
-  child = await executeResult(processor, memory, child)
+  const built = readEvent(memory, child)
+  assert.ok(built.kind === "result")
+  const program = built.value
   caller = processor.select(caller, child)
 
   child = processor.step(processor.state(child), {
@@ -379,31 +410,44 @@ test("call and return symmetrically retain visible Addresses", async () => {
 
 test("call and return symmetrically materialize values", () => {
   const memory = volatileMemory()
+  const left = reference(memory.append(bytes("left"), []))
+  const right = reference(memory.append(bytes("right"), []))
+  const value = { left, right, sequence: [left, left, right] }
   const child = descriptor(memory, "child", "CHILD")
   const root = descriptor(memory, "root", `ROOT ${reference(child)}`, [], [child])
   const processor = new Processor(memory, processorOptions)
-  const origin = processor.origin(root, argument(memory))
-  const call = processor.step(processor.state(origin), ScriptedModel.call("call", { tool: reference(child), argument: { inline: true } }))
+  const origin = processor.origin(root, memory.append(encodeJson(value), [parseReference(left, "left"), parseReference(right, "right")]))
+  const call = processor.step(processor.state(origin), ScriptedModel.call("call", { tool: reference(child), argument: value }))
   const waiting = processor.state(call)
   const frame = waiting.status === "waiting" ? waiting.children[0]?.head : undefined
   assert.ok(frame !== undefined)
   const opened = readEvent(memory, frame)
   const invoked = opened.kind === "frame" ? invocationAt(memory, opened.request, opened.slot) : undefined
-  assert.deepEqual(invoked === undefined ? undefined : decodeJson(memory.get(invoked.argument)!.data()), { inline: true })
-  const returned = processor.step(processor.state(frame), ScriptedModel.call("return", { value: { inline: true } }))
+  assert.ok(invoked !== undefined)
+  assert.deepEqual(decodeJson(memory.get(invoked.argument)!.data()), value)
+  assert.equal(memory.get(invoked.argument)!.edges.length, 2)
+  const returned = processor.step(processor.state(frame), ScriptedModel.call("return", { value: { sequence: value.sequence, right, left } }))
   const returnEvent = readEvent(memory, returned)
-  assert.equal(returnEvent.kind, "return")
-  assert.deepEqual(returnEvent.kind === "return" ? decodeJson(memory.get(returnEvent.value)!.data()) : undefined, { inline: true })
+  assert.ok(returnEvent.kind === "return")
+  assert.equal(returnEvent.value.toString(), invoked.argument.toString())
+  assert.deepEqual(decodeJson(memory.get(returnEvent.value)!.data()), value)
+
+  const swappedValue = { left: right, right: left, sequence: [right, left, left] }
+  const swapped = readEvent(memory, processor.step(processor.state(frame), ScriptedModel.call("return", { value: swappedValue })))
+  assert.ok(swapped.kind === "return")
+  assert.notEqual(swapped.value.toString(), returnEvent.value.toString())
+  assert.deepEqual(memory.get(swapped.value)!.edges.map(String), memory.get(returnEvent.value)!.edges.map(String))
+  assert.deepEqual(decodeJson(memory.get(swapped.value)!.data()), swappedValue)
 })
 
-test("sha256 references are global inside arguments and bare hashes remain data", () => {
+test("reference literals carry edges under any key while bare address strings remain data", () => {
   const memory = volatileMemory()
   const payload = memory.append(bytes("payload"), [])
   const child = descriptor(memory, "child", "CHILD")
   const root = descriptor(memory, "root", `ROOT ${reference(payload)}`, [child], [payload])
   const processor = new Processor(memory, processorOptions)
   const origin = processor.origin(root, argument(memory))
-  const args = { nested: { source: reference(payload) }, plain: payload.toString(), malformed: "sha256:not-an-address" }
+  const args = { nested: { source: reference(payload) }, plain: payload.toString(), $literal: reference(payload), extra: true }
   const caller = processor.step(processor.state(origin), ScriptedModel.call("child", args))
   const waiting = processor.state(caller)
   const frame = waiting.status === "waiting" ? waiting.children[0]?.head : undefined
@@ -421,6 +465,57 @@ test("sha256 references are global inside arguments and bare hashes remain data"
   const rejected = processor.step(processor.state(origin), ScriptedModel.call("child", { source: reference(hidden) }))
   const event = readEvent(memory, rejected)
   assert.match(event.kind === "rejection" ? event.reason : "", /not visible/)
+  const nested = processor.step(processor.state(origin), ScriptedModel.call("child", { source: { $literal: reference(hidden) } }))
+  const nestedEvent = readEvent(memory, nested)
+  assert.match(nestedEvent.kind === "rejection" ? nestedEvent.reason : "", /not visible/)
+  assert.ok(!processor.compile(nested).addresses.includes(hidden.toString()))
+})
+
+test("value encoding preserves types, ordinary keys, roles and sequence multiplicity", () => {
+  const memory = volatileMemory()
+  const target = appendValue(memory, "target")
+  const values: Json[] = [null, false, 0, 1, "1", "null", "false", "", [], {}, { $literal: {}, extra: true },
+    { $literal: reference(target) },
+    { $literal: { $literal: reference(target) } },
+    { first: reference(target), sequence: [reference(target), reference(target)] }]
+  const addresses = values.map((value) => appendValue(memory, value))
+  assert.equal(new Set(addresses.map(String)).size, values.length)
+  addresses.forEach((address, index) => {
+    const block = memory.get(address)!
+    assert.deepEqual(decodeJson(block.data()), values[index])
+    assert.equal(block.edges.length, index >= values.length - 3 ? 1 : 0)
+  })
+  assert.equal(appendValue(memory, reference(target)).toString(), target.toString())
+  const root = addresses.at(-1)!
+  const restored = volatileMemory()
+  assert.equal(importBundle(restored, exportBundle(memory, root)).toString(), root.toString())
+  assert.deepEqual(decodeJson(restored.get(root)!.data()), values.at(-1))
+})
+
+test("malformed links reject before a value is appended and store cannot acquire uncarried authority", async () => {
+  const memory = volatileMemory()
+  const target = appendValue(memory, "target")
+  for (const value of [
+    "sha256:bad", "sha256:" + "A".repeat(64),
+    { $literal: "sha256:bad" },
+    { sequence: [reference(target), "sha256:bad"] },
+  ]) {
+    assert.throws(() => appendValue(memory, value), /reference/)
+    assert.equal(memory.get(new Block(encodeJson(value), [target]).address), undefined)
+    assert.equal(memory.get(new Block(encodeJson(value), []).address), undefined)
+  }
+  const processor = new Processor(memory, processorOptions)
+  const root = descriptor(memory, "root", `ROOT ${reference(target)}`, [], [target])
+  const origin = processor.origin(root, argument(memory))
+  const request = processor.step(processor.state(origin), ScriptedModel.call("store", { value: reference(target) }))
+  const waiting = processor.state(request)
+  assert.ok(waiting.status === "waiting")
+  const store = waiting.tools[0]!
+  assert.equal((await store.execute(memory, store)).toString(), target.toString())
+  const uncarried = memory.append(encodeJson({ value: reference(target) }), [])
+  assert.throws(() => store.execute(memory, { ...store, argument: uncarried }), /not carried/)
+  const legacy = memory.append(encodeJson({ data: "00", edges: [] }), [])
+  assert.throws(() => store.execute(memory, { ...store, argument: legacy }), /missing argument: value/)
 })
 
 test("an empty return presentation projects the selected Block", () => {
@@ -438,8 +533,8 @@ test("an empty return presentation projects the selected Block", () => {
   caller = processor.join(caller, head)
 
   const result = processor.compile(caller).messages.at(-1)
-  assert.equal(messageText(result), "CHILD_VALUE")
-  assert.equal(result?.role === "tool" ? new TextDecoder().decode(memory.get(parseReference(result.value, "result value"))?.data()) : undefined, "CHILD_VALUE")
+  assert.equal(messageText(result), '"CHILD_VALUE"')
+  assert.equal(result?.role === "tool" ? decodeJson(memory.get(parseReference(result.value, "result value"))!.data()) : undefined, "CHILD_VALUE")
 })
 
 test("an argument Address transfers one visible graph value into a child", async () => {

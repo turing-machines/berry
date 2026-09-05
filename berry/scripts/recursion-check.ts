@@ -1,3 +1,6 @@
+import { decodeUtf8 } from "../utils/utf8.ts"
+import { errorMessage } from "../utils/errors.cjs"
+import { parseJson } from "../utils/parse-json.cjs"
 import assert from "node:assert/strict"
 import type { Machine, MachineTrace } from "../machine.ts"
 import type { Address } from "../memory/address.ts"
@@ -11,7 +14,7 @@ export const checkRecursion = (memory: Memory, machine: Machine, tag: Address, t
   const checks: Record<string, Readonly<{ ok: boolean; error?: string }>> = {}
   const check = (name: string, run: () => void): void => {
     try { run(); checks[name] = { ok: true } } catch (error) {
-      checks[name] = { ok: false, error: error instanceof Error ? error.message : String(error) }
+      checks[name] = { ok: false, error: errorMessage(error) }
     }
   }
   const events = machine.trace().events
@@ -32,7 +35,8 @@ export const checkRecursion = (memory: Memory, machine: Machine, tag: Address, t
     finalText = terminal.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n")
     const block = memory.get(terminal.value)
     assert.ok(block !== undefined)
-    value = JSON.parse(new TextDecoder().decode(block.data())) as unknown
+    value = parseJson(decodeUtf8(block.data(), false)) as unknown
+    if (typeof value === "string" && value.trim() !== "") value = Number(value)
     assert.equal(value, expected)
   })
   check("resultsExactlyOnce", () => {
@@ -46,7 +50,7 @@ export const checkRecursion = (memory: Memory, machine: Machine, tag: Address, t
     const caller = contextInvocation(memory, registers(memory, line(memory, event.request)))
     const argument = memory.get(child.argument)
     assert.ok(argument !== undefined)
-    return [{ frame: address.toString(), target: child.tool.toString(), recursive: child.tool.equals(caller.target), depth: line(memory, address).filter(({ event }) => event.kind === "frame").length, argument: JSON.parse(new TextDecoder().decode(argument.data())) as unknown }]
+    return [{ frame: address.toString(), target: child.tool.toString(), recursive: child.tool.equals(caller.target), depth: line(memory, address).filter(({ event }) => event.kind === "frame").length, argument: parseJson(decodeUtf8(argument.data(), false)) as unknown }]
   })
   check("recursionExercised", () => {
     assert.ok(n === 0 || frames.some((frame) => frame.recursive), "correct arithmetic alone does not exercise recursive invocation")

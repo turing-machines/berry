@@ -1,4 +1,4 @@
-import type { Json } from "../processor/json.ts"
+import type { Json } from "../utils/json.ts"
 import type { Context, Generation, Model } from "../processor/model.ts"
 
 /** Deterministic model implementation for tests and replay fixtures. */

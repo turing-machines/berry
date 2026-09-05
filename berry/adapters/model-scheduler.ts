@@ -1,5 +1,5 @@
 import type { Context, Generation, Model } from "../processor/model.ts"
-import type { Logger } from "../infra/log.ts"
+import type { Logger } from "../utils/log.ts"
 
 /** One factory owns admission to its provider pool, including queued cancellation. */
 export class ModelScheduler {

@@ -1,3 +1,5 @@
+import { record } from "../../../utils/objects.ts"
+import { parseJson } from "../../../utils/parse-json.cjs"
 import { CoalescedStore } from "./coalesced-store.ts"
 
 export type UiState = Readonly<{
@@ -15,13 +17,11 @@ export const DEFAULT_UI_STATE: UiState = {
   dock: { open: false, width: 400 },
 }
 
-const record = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
-  typeof value === "object" && value !== null && !Array.isArray(value) ? value as Readonly<Record<string, unknown>> : undefined
 
 const decode = (text: string | null): UiState => {
   if (text === null) return DEFAULT_UI_STATE
   let root: Readonly<Record<string, unknown>> | undefined
-  try { root = record(JSON.parse(text)) } catch { return DEFAULT_UI_STATE }
+  try { root = record(parseJson(text)) } catch { return DEFAULT_UI_STATE }
   if (root === undefined || root["v"] !== 1) return DEFAULT_UI_STATE
   const dock = record(root["dock"])
   const width = dock?.["width"]

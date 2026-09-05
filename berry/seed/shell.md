@@ -12,6 +12,13 @@ memory. Work only from the current context. Directly callable context descriptor
 native tools; call one when its description matches the operator's request.
 The supplied tool definitions are the complete callable surface.
 
+Pass ordinary text and JSON directly as tool arguments or `return.value`.
+An exact `sha256:<Address>` reference selects a visible Block; nested references
+become edges. The `sha256:` prefix is reserved: malformed references are errors.
+Express operand roles with JSON fields and sequences with arrays, preserving
+repeated operands there. `store({value: ...})` uses this same notation.
+Use file tools for exact bytes and `build` for executable programs.
+
 Independent calls belong in one response and run concurrently. Each result is
 recorded as it arrives; the next model step occurs after every call in that
 response has returned. A response carrying a tool call must finish for `tool`.

@@ -1,7 +1,11 @@
+import { decodeUtf8 } from "../utils/utf8.ts"
+import { errorMessage } from "../utils/errors.cjs"
+import { parseJson } from "../utils/parse-json.cjs"
 import assert from "node:assert/strict"
 import type { Machine, MachineTrace } from "../machine.ts"
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
+import { parseReference } from "../processor/invocation.ts"
 import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"
 import { invocationAt, isInvocation, readEvent, requestId } from "../processor/record.ts"
@@ -11,27 +15,42 @@ import { stressExpected } from "./stress-workload.ts"
 export const fanoutJobs = Object.freeze(Array.from({ length: 10 }, (_, index) => Object.freeze({ id: `job-${index + 1}`, n: index + 1 })))
 const sorted = <T extends { id: string }>(values: readonly T[]): T[] => [...values].sort((left, right) => left.id.localeCompare(right.id))
 
+// These interpretations belong to this arithmetic task's oracle. They do not
+// rewrite Memory or impose a representation on the LLM's intermediate values.
+const jsonValue = (value: unknown): unknown => {
+  for (let depth = 0; depth < 4 && typeof value === "string"; depth += 1) {
+    try { value = parseJson(value) as unknown } catch { break }
+  }
+  return value
+}
+
+const numericValue = (value: unknown): number => {
+  const held = typeof value === "string" && value.trim() !== "" ? Number(value) : value
+  assert.ok(typeof held === "number" && Number.isFinite(held), "result must express a finite number")
+  return held
+}
+
 export const checkFanout = (memory: Memory, machine: Machine, tag: Address, trace: readonly (MachineTrace | ProcessorTrace)[]) => {
   const checks: Record<string, Readonly<{ ok: boolean; error?: string }>> = {}
   const check = (name: string, run: () => void): void => {
     try { run(); checks[name] = { ok: true } } catch (error) {
-      checks[name] = { ok: false, error: error instanceof Error ? error.message : String(error) }
+      checks[name] = { ok: false, error: errorMessage(error) }
     }
   }
   const read = (address: Address): unknown => {
     const block = memory.get(address)
     assert.ok(block !== undefined)
-    return JSON.parse(new TextDecoder().decode(block.data())) as unknown
+    return parseJson(decodeUtf8(block.data(), false)) as unknown
   }
   const object = (value: unknown): Record<string, unknown> => {
+    value = jsonValue(value)
     assert.ok(value !== null && typeof value === "object" && !Array.isArray(value))
     return value as Record<string, unknown>
   }
   const resultValue = (value: unknown) => {
-    const record = object(typeof value === "string" && /^sha256:[0-9a-f]{64}$/.test(value) ? read(Address.parse(value.slice(7))) : value)
+    const record = object(typeof value === "string" && value.startsWith("sha256:") ? read(parseReference(value, "result")) : value)
     assert.equal(typeof record["id"], "string")
-    assert.equal(typeof record["value"], "number")
-    return { id: record["id"] as string, value: record["value"] as number }
+    return { id: record["id"] as string, value: numericValue(record["value"]) }
   }
   const origin = readEvent(memory, tag)
   assert.equal(origin.kind, "origin")
@@ -70,9 +89,11 @@ export const checkFanout = (memory: Memory, machine: Machine, tag: Address, trac
     if (terminal.kind !== "return") return
     artifact = terminal.value.toString()
     const aggregate = object(read(terminal.value))
-    total = aggregate["total"]
-    assert.ok(Array.isArray(aggregate["results"]))
-    results = aggregate["results"].map(resultValue)
+    total = numericValue(aggregate["total"])
+    const held = jsonValue(aggregate["results"])
+    const entries = Array.isArray(held) ? held : object(held)["item"]
+    assert.ok(Array.isArray(entries), "aggregate must contain its job results")
+    results = entries.map(resultValue)
     assert.deepEqual(sorted(results), sorted(expected))
     assert.equal(total, expectedTotal)
   })

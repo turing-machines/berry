@@ -1,13 +1,14 @@
+import { errorMessage } from "./utils/errors.cjs"
+import { observeSafely } from "./utils/observation.ts"
+import { encodeJson } from "./utils/json.ts"
 import { Address } from "./memory/address.ts"
 import type { Block } from "./memory/block.ts"
-import { observeSafely } from "./memory/observation.ts"
 import { exportBundle, importBundle, type Bundle } from "./memory/bundle.ts"
 import type { Memory } from "./memory/memory.ts"
 import type { Context, Model } from "./processor/model.ts"
 import { Processor, type ExecutionTrace, type InputContent, type ProcessorStatus, type ProcessorTrace } from "./processor/processor.ts"
 import type { Registers } from "./processor/registers.ts"
 import type { Tool } from "./processor/invocation.ts"
-import { encodeJson } from "./processor/json.ts"
 import { requestId } from "./processor/record.ts"
 
 export interface HeadStorage {
@@ -53,11 +54,10 @@ type Settlement =
   | Readonly<{ ok: true; key: string; kind: "tool"; request: Address; slot: number; value: Address }>
   | Readonly<{ ok: false; key: string; request: Address; slot: number; error: unknown }>
 
-const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
 
 class InvocationFailure extends Error {
   constructor(error: unknown) {
-    super(reason(error), { cause: error })
+    super(errorMessage(error), { cause: error })
   }
 }
 
@@ -169,7 +169,7 @@ export class Machine {
       return Object.freeze({ head, steps: budget.steps })
     } catch (error) {
       if (signal?.aborted === true) this.#observe?.({ kind: "machine.run.cancelled", head: this.head.toString(), steps: budget.steps })
-      else this.#observe?.({ kind: "machine.fault", ...(this.#head === undefined ? {} : { head: this.#head.toString() }), reason: reason(error) })
+      else this.#observe?.({ kind: "machine.fault", ...(this.#head === undefined ? {} : { head: this.#head.toString() }), reason: errorMessage(error) })
       throw error
     } finally {
       this.#driving = false
@@ -260,8 +260,8 @@ export class Machine {
             await Promise.all(active.values())
             throw settled.error
           }
-          this.#observe?.({ kind: "machine.invocation.failure", request: settled.request.toString(), slot: settled.slot, reason: reason(settled.error) })
-          const value = this.#memory.append(encodeJson({ error: reason(settled.error) }), [])
+          this.#observe?.({ kind: "machine.invocation.failure", request: settled.request.toString(), slot: settled.slot, reason: errorMessage(settled.error) })
+          const value = this.#memory.append(encodeJson({ error: errorMessage(settled.error) }), [])
           head = this.#processor.result(head, settled.request, settled.slot, value)
           publish(head, "result")
           continue

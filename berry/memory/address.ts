@@ -1,23 +1,9 @@
+import { decodeHex, encodeHex } from "../utils/hex.ts"
 import { createHash } from "node:crypto"
 
 export const ADDRESS_BYTES = 32
 export const ADDRESS_PATTERN = `^[0-9a-f]{${ADDRESS_BYTES * 2}}$`
 const TEXT = new RegExp(ADDRESS_PATTERN)
-
-const HEX = Object.freeze(Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, "0")))
-
-// Address spellings dominate large graph folds; avoid a temporary array and
-// repeated number formatting for every observed edge.
-const hex = (bytes: Uint8Array): string => {
-  let text = ""
-  for (const byte of bytes) text += HEX[byte]!
-  return text
-}
-
-const unhex = (text: string): Uint8Array => {
-  if (!TEXT.test(text)) throw new Error(`invalid address: ${text}`)
-  return Uint8Array.from({ length: ADDRESS_BYTES }, (_, at) => Number.parseInt(text.slice(at * 2, at * 2 + 2), 16))
-}
 
 /** A SHA-256 value. Text is only its boundary notation. */
 export class Address {
@@ -34,7 +20,8 @@ export class Address {
   }
 
   static parse(text: string): Address {
-    return new Address(unhex(text))
+    if (!TEXT.test(text)) throw new Error(`invalid address: ${text}`)
+    return new Address(decodeHex(text))
   }
 
   static compare(left: Address, right: Address): number {
@@ -60,6 +47,6 @@ export class Address {
   }
 
   toString(): string {
-    return hex(this.#bytes)
+    return encodeHex(this.#bytes)
   }
 }

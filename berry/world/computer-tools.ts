@@ -1,7 +1,8 @@
+import { encodeUtf8 } from "../utils/utf8.ts"
+import { encodeHex } from "../utils/hex.ts"
+import { encodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import { encodeHex } from "../processor/hex.ts"
-import { encodeJson, isJsonObject, type Json } from "../processor/json.ts"
 import type { ToolDefinition } from "../processor/model.ts"
 import { requestId } from "../processor/record.ts"
 import { argumentEdge, argumentObject, exactArguments, REFERENCE_PATTERN, type Tool, type ToolInvocation } from "../processor/invocation.ts"
@@ -238,7 +239,7 @@ export class ComputerTools {
         const session = this.#sessions.get(args.process)
         if (session === undefined) throw new Error(`process does not stand: ${args.process}`)
         let bytes: Uint8Array = new Uint8Array()
-        if (args.text !== undefined) bytes = new TextEncoder().encode(args.text)
+        if (args.text !== undefined) bytes = encodeUtf8(args.text)
         if (args.from !== undefined) {
           const block = memory.get(args.from)
           if (block === undefined) throw new Error(`stdin source does not stand: ${args.from}`)
