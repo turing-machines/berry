@@ -2,7 +2,7 @@
 #
 # A provider names a vendor adapter (its protocol) and the environment
 # variable holding the key — never the key itself. An OpenAI-compatible
-# self-hosted server rides the openai protocol with its own base_url.
+# self-hosted Responses server rides the openai protocol with its own base_url.
 #
 # upstream pins the hosts a router (openrouter) runs the model on, in order,
 # no fallback beyond the list: one wire id is served by several hosts whose

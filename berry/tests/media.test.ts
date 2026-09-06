@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { compatibleMessages } from "../adapters/openai-compatible.ts"
-import { OpenRouterModel } from "../adapters/openrouter-model.ts"
+import { responsesInput } from "../adapters/responses-codec.ts"
+import { ResponsesModel } from "../adapters/responses-model.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import { edgeSet } from "../memory/block.ts"
@@ -111,12 +111,11 @@ test("OpenAI adapter materializes provider-native multimodal parts", () => {
     tools: [],
     addresses: [],
   }
-  const projected = compatibleMessages(context)
-  assert.deepEqual(projected[0], { role: "system", content: "SYSTEM" })
-  const openai = projected[2] as Readonly<{ content: readonly unknown[] }>
+  const projected = responsesInput(context)
+  const openai = projected[1] as Readonly<{ content: readonly unknown[] }>
   assert.deepEqual(openai.content[6], {
-    type: "file",
-    file: { file_data: "data:video/mp4;base64,BQY=", filename: `${"3".repeat(64)}.mp4` },
+    type: "input_file",
+    file_data: "data:video/mp4;base64,BQY=", filename: `${"3".repeat(64)}.mp4`,
   })
 
 })
@@ -139,40 +138,48 @@ test("native tool results retain call provenance and do not reinterpret textual 
     ],
     tools: [], addresses: [],
   }
-  const wire = compatibleMessages(context)
+  const wire = responsesInput(context)
   const structured = wire[3]
   const textual = wire[4]
-  assert.ok(structured?.role === "tool" && typeof structured.content === "string")
-  assert.ok(textual?.role === "tool" && typeof textual.content === "string")
-  assert.equal(structured.tool_call_id, "call_1")
-  assert.equal(textual.tool_call_id, "call_0")
-  assert.deepEqual(JSON.parse(structured.content), { address: `sha256:${address}`, value: { results: [1, 4, 9], total: 14 } })
-  assert.deepEqual(JSON.parse(textual.content), { address: `sha256:${"2".repeat(64)}`, content: "{\"total\":14}" })
+  assert.ok(structured?.type === "function_call_output" && typeof structured.output === "string")
+  assert.ok(textual?.type === "function_call_output" && typeof textual.output === "string")
+  assert.equal(structured.call_id, "call_1")
+  assert.equal(textual.call_id, "call_0")
+  assert.deepEqual(JSON.parse(structured.output), { address: `sha256:${address}`, value: { results: [1, 4, 9], total: 14 } })
+  assert.deepEqual(JSON.parse(textual.output), { address: `sha256:${"2".repeat(64)}`, content: "{\"total\":14}" })
 })
 
-test("OpenRouter adapter owns its video extension", async () => {
+test("OpenRouter adapter owns its audio and video extensions", async () => {
   let body: Readonly<Record<string, unknown>> | undefined
   const fetch = (async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     body = JSON.parse(String(init?.body)) as Readonly<Record<string, unknown>>
-    return new Response(JSON.stringify({ choices: [{ message: { content: "done", images: [{ image_url: { url: "data:image/webp;base64,CQg=" } }] }, finish_reason: "stop" }] }), { headers: { "content-type": "application/json" } })
+    return new Response(JSON.stringify({ status: "completed", output: [
+      { type: "message", role: "assistant", content: [{ type: "output_text", text: "done" }] },
+      { type: "image_generation_call", result: "data:image/webp;base64,CQg=" },
+    ] }), { headers: { "content-type": "application/json" } })
   }) as typeof globalThis.fetch
-  const model = new OpenRouterModel({ maxRequestBytes: 8 * 1024 * 1024, key: "key", model: "fixture", maxOutput: 8, maxAttempts: 1, timeoutMs: 1000, fetch })
+  const model = new ResponsesModel({ provider: "openrouter", maxRequestBytes: 8 * 1024 * 1024, key: "key", model: "fixture", maxOutput: 8, maxAttempts: 1, timeoutMs: 1000, fetch })
   const generation = await model.generate({
     request: "request",
     system: "SYSTEM",
     messages: [
       { role: "user", content: [{ kind: "text", text: `Execute this invocation using your instructions.\n\nArgument: {}\nArgument address: sha256:${"0".repeat(64)}` }] },
-      { role: "user", content: [{ kind: "data", address: "3".repeat(64), data: bytes(5, 6), mediaType: "video/mp4" }] },
+      { role: "user", content: [
+        { kind: "data", address: "3".repeat(64), data: bytes(5, 6), mediaType: "video/mp4" },
+        { kind: "data", address: "4".repeat(64), data: bytes(7, 8), mediaType: "audio/x-wav" },
+      ] },
     ],
     tools: [],
     addresses: [],
   })
-  const messages = body?.["messages"] as readonly Readonly<{ content: unknown }>[]
-  assert.deepEqual(messages[2]?.content, [
-    { type: "text", text: `data ${"3".repeat(64)} video/mp4` },
-    { type: "video_url", video_url: { url: "data:video/mp4;base64,BQY=" } },
+  const messages = body?.["input"] as readonly Readonly<{ content: unknown }>[]
+  assert.deepEqual(messages[1]?.content, [
+    { type: "input_text", text: `data ${"3".repeat(64)} video/mp4` },
+    { type: "input_video", video_url: "data:video/mp4;base64,BQY=" },
+    { type: "input_text", text: `data ${"4".repeat(64)} audio/x-wav` },
+    { type: "input_audio", input_audio: { data: "Bwg=", format: "wav" } },
   ])
-  assert.deepEqual(generation, {
+  assert.deepEqual({ items: generation.items, finishReason: generation.finishReason }, {
     items: [{ kind: "text", text: "done" }, { kind: "data", data: bytes(9, 8), mediaType: "image/webp" }],
     finishReason: "stop",
   })
@@ -183,9 +190,9 @@ test("OpenRouter retries its transient no-endpoints routing failure", async () =
   const fetch = (async (): Promise<Response> => {
     requests += 1
     if (requests === 1) return new Response(JSON.stringify({ error: { message: "No endpoints found for fixture." } }), { status: 404, headers: { "content-type": "application/json" } })
-    return new Response(JSON.stringify({ choices: [{ message: { content: "recovered" }, finish_reason: "stop" }] }), { headers: { "content-type": "application/json" } })
+    return new Response(JSON.stringify({ status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "recovered" }] }] }), { headers: { "content-type": "application/json" } })
   }) as typeof globalThis.fetch
-  const model = new OpenRouterModel({ maxRequestBytes: 8 * 1024 * 1024, key: "key", model: "fixture", maxOutput: 8, maxAttempts: 2, timeoutMs: 1000, fetch })
+  const model = new ResponsesModel({ provider: "openrouter", maxRequestBytes: 8 * 1024 * 1024, key: "key", model: "fixture", maxOutput: 8, maxAttempts: 2, timeoutMs: 1000, fetch })
 
   const generation = await model.generate({
     request: "request",
@@ -196,7 +203,8 @@ test("OpenRouter retries its transient no-endpoints routing failure", async () =
   })
 
   assert.equal(requests, 2)
-  assert.deepEqual(generation, { items: [{ kind: "text", text: "recovered" }], finishReason: "stop" })
+  assert.deepEqual(generation.items, [{ kind: "text", text: "recovered" }])
+  assert.equal(generation.finishReason, "stop")
 })
 
 test("server boundary decodes attachment base64 only at ingress", () => {

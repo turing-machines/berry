@@ -2,7 +2,7 @@ import { Build } from "../composition/build.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
-import { compatibleMessages } from "../adapters/openai-compatible.ts"
+import { responsesInput } from "../adapters/responses-codec.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { compileSeed } from "../composition/seed.ts"
@@ -377,9 +377,9 @@ test("loading a graph exposes callable references without promoting data or hidd
   assert.ok(!context.addresses.includes(hidden.toString()))
   assert.deepEqual(processor.compile(head), context)
   assert.deepEqual(exportBundle(memory, head), before)
-  const wire = compatibleMessages(context).at(-1)
-  assert.ok(wire?.role === "tool" && typeof wire.content === "string")
-  assert.deepEqual(JSON.parse(wire.content), {
+  const wire = responsesInput(context).at(-1)
+  assert.ok(wire?.type === "function_call_output" && typeof wire.output === "string")
+  assert.deepEqual(JSON.parse(wire.output), {
     address: reference(directory), value: { data: reference(data), program: reference(child) },
   })
   const waiting = processor.state(processor.step(processor.state(head), ScriptedModel.call("call", { tool: reference(child), argument: { n: 3 } })))
@@ -397,21 +397,21 @@ test("store observations retain structured values and opaque Blocks retain their
     const origin = processor.origin(root, appendValue(memory, { evidence: reference(data) }))
     let head = processor.step(processor.state(origin), ScriptedModel.call("store", { value }))
     head = await executeResult(processor, memory, head)
-    const projected = compatibleMessages(processor.compile(head)).at(-1)
-    assert.ok(projected?.role === "tool" && typeof projected.content === "string")
-    const result = JSON.parse(projected.content)
+    const projected = responsesInput(processor.compile(head)).at(-1)
+    assert.ok(projected?.type === "function_call_output" && typeof projected.output === "string")
+    const result = JSON.parse(projected.output)
     assert.deepEqual(result, { address: reference(appendValue(memory, value)), value })
     head = processor.step(processor.state(head), ScriptedModel.call("load", { from: result.address }))
     head = await executeResult(processor, memory, head)
-    const loaded = compatibleMessages(processor.compile(head)).at(-1)
-    assert.ok(loaded?.role === "tool" && typeof loaded.content === "string")
-    assert.deepEqual(JSON.parse(loaded.content), result)
+    const loaded = responsesInput(processor.compile(head)).at(-1)
+    assert.ok(loaded?.type === "function_call_output" && typeof loaded.output === "string")
+    assert.deepEqual(JSON.parse(loaded.output), result)
   }
   const origin = processor.origin(root, appendValue(memory, { source: reference(opaque) }))
   const head = await executeResult(processor, memory, processor.step(processor.state(origin), ScriptedModel.call("load", { from: reference(opaque) })))
-  const projected = compatibleMessages(processor.compile(head)).at(-1)
-  assert.ok(projected?.role === "tool" && typeof projected.content === "string")
-  const result = JSON.parse(projected.content)
+  const projected = responsesInput(processor.compile(head)).at(-1)
+  assert.ok(projected?.type === "function_call_output" && typeof projected.output === "string")
+  const result = JSON.parse(projected.output)
   assert.equal(result.address, reference(opaque))
   assert.equal(result.value, undefined)
   assert.match(result.content, /^\{"edge":0\}\nedges/)
@@ -487,9 +487,9 @@ test("result projection folds every large Block and load reads bounded spans", a
   const folded = messageText(processor.compile(head).messages.at(-1))
   assert.match(folded, /^"abc\nvalue sha256:[0-9a-f]{64} · 10 bytes · showing 0:4; continue with load/)
   assert.ok(processor.compile(head).addresses.includes(stored.toString()))
-  const wire = compatibleMessages(processor.compile(head)).at(-1)
-  assert.ok(wire?.role === "tool" && typeof wire.content === "string")
-  assert.deepEqual(JSON.parse(wire.content), { address: reference(stored), content: folded })
+  const wire = responsesInput(processor.compile(head)).at(-1)
+  assert.ok(wire?.type === "function_call_output" && typeof wire.output === "string")
+  assert.deepEqual(JSON.parse(wire.output), { address: reference(stored), content: folded })
 
   head = processor.step(processor.state(head), ScriptedModel.call("load", { from: reference(stored), offset: 4, length: 4 }))
   head = await executeResult(processor, memory, head)
@@ -905,7 +905,7 @@ test("Machine feeds rejected generations and connected-tool failures back to the
 
   assert.equal(result.steps, 3)
   assert.equal(machine.status, "terminal")
-  assert.match(messageText(model.contexts[1]?.messages.findLast(message => message.role === "user" && message.source !== "machine")), /generation rejected: call\.tool is not a sha256: reference/)
+  assert.match(messageText(model.contexts[1]?.messages.findLast(message => message.role === "user")), /generation rejected: call\.tool is not a sha256: reference/)
   assert.match(messageText(model.contexts[2]?.messages.findLast(message => message.role === "tool")), /expected domain failure/)
   assert.deepEqual(machine.trace().events.map(({ event }) => event.kind), ["origin", "observation", "rejection", "observation", "output", "result", "observation", "return"])
 })

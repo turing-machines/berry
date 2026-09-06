@@ -6,7 +6,7 @@ import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Context, Generation, GenerationItem } from "./model.ts"
 import { compile as compileContext, type Compiled } from "./compile.ts"
-import { appendContent, appendEvent, eventReader, isInvocation, isOutputContent, requestId, type Content, type Invocation, type OutputItem } from "./record.ts"
+import { appendContent, appendEvent, eventReader, isInvocation, isOutputContent, requestId, type Content, type Data, type Invocation, type OutputItem } from "./record.ts"
 import { line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { ExecutionIndex, type Child, type PendingTool, type ProcessorStatus } from "./execution.ts"
 export type { Child, PendingTool, ProcessorStatus } from "./execution.ts"
@@ -162,6 +162,7 @@ export class Processor {
     this.#observe?.({ kind: "processor.step.begin", head: before.head.toString(), base: before.base.toString(), tag: before.tag.toString(), ...(before.frame === undefined ? {} : { frame: before.frame.toString() }) })
     let items: OutputItem[]
     let returned: Address | undefined
+    let continuation: Readonly<{ continuation?: Data }> = {}
     try {
       items = generation.items.flatMap((item): OutputItem[] => {
         if (item.kind === "text") return [item]
@@ -184,6 +185,10 @@ export class Processor {
       } else if (generation.finishReason !== "tool" && invocations.length !== 0) {
         throw new Error(`model finish reason ${generation.finishReason} has an invocation`)
       }
+      if (generation.continuation !== undefined) {
+        const type = mediaType(generation.continuation.mediaType)
+        continuation = { continuation: { kind: "data", address: this.#memory.append(generation.continuation.data, []), mediaType: type } }
+      }
     } catch (error) {
       const why = errorMessage(error)
       const rejected = appendEvent(this.#memory, { kind: "rejection", predecessor: before.head, reason: why })
@@ -195,13 +200,13 @@ export class Processor {
     const content = items.filter(isOutputContent)
     if (returned !== undefined || generation.finishReason === "stop") {
       const value = returned ?? appendContent(this.#memory, content)
-      const completed = appendEvent(this.#memory, { kind: "return", predecessor: before.head, content, value })
+      const completed = appendEvent(this.#memory, { kind: "return", predecessor: before.head, content, value, ...continuation })
       this.#observe?.({ kind: "processor.return", address: completed.toString(), value: value.toString(), explicit: returned !== undefined })
       this.#observe?.({ kind: "processor.step.end", before: before.head.toString(), after: completed.toString() })
       return completed
     }
 
-    const output = appendEvent(this.#memory, { kind: "output", predecessor: before.head, items })
+    const output = appendEvent(this.#memory, { kind: "output", predecessor: before.head, items, ...continuation })
     this.#observe?.({
       kind: "processor.output",
       address: output.toString(),

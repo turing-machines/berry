@@ -58,7 +58,7 @@ export const FeedRow = ({ message, results, source, onMedia }: Readonly<{
       <Content parts={message.content} assistant={false} source={source} onMedia={onMedia} />
     </View>
   )
-  if (message.role === "tool") return null
+  if (message.role === "tool" || message.role === "system") return null
   return (
     <View style={styles.assistantStack}>
       <Content parts={message.content} assistant source={source} onMedia={onMedia} />

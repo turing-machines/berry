@@ -1,8 +1,7 @@
 import type { Logger } from "../utils/log.ts"
 import type { ModelCatalog } from "../model/catalog.ts"
 import type { Model } from "../processor/model.ts"
-import { OpenAIModel } from "./openai-model.ts"
-import { OpenRouterModel } from "./openrouter-model.ts"
+import { ResponsesModel } from "./responses-model.ts"
 import { ModelScheduler } from "./model-scheduler.ts"
 
 export type ModelFactoryOptions = Readonly<{
@@ -43,7 +42,7 @@ export class ModelFactory {
       fetch: this.#options.fetch,
       ...(this.#options.log === undefined ? {} : { log: this.#options.log }),
     }
-    const model = entry.provider.protocol === "openrouter" ? new OpenRouterModel(options) : new OpenAIModel(options)
+    const model = new ResponsesModel({ ...options, provider: entry.provider.protocol })
     const scheduler = this.#scheduler
     return scheduler === undefined ? model : { generate: (context, signal) => scheduler.generate(model, context, signal) }
   }

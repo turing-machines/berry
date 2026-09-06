@@ -1,5 +1,5 @@
 import { Logger } from "../utils/log.ts"
-import type { ChatCompletion } from "openai/resources/chat/completions"
+import type { Response } from "openai/resources/responses/responses"
 import type { Context, Generation } from "../processor/model.ts"
 
 type Options = Readonly<{
@@ -24,7 +24,7 @@ const modelError = (error: unknown): Readonly<Record<string, unknown>> => {
 
 export const observeGeneration = async (
   options: Options,
-  run: (fetch: typeof globalThis.fetch, log: Logger) => Promise<Readonly<{ completion: ChatCompletion; generation: Generation }>>,
+  run: (fetch: typeof globalThis.fetch, log: Logger) => Promise<Readonly<{ completion: Response; generation: Generation }>>,
 ): Promise<Generation> => {
   const { context, signal } = options
   const log = (options.log ?? Logger.silent("model")).with({ provider: options.provider, model: options.model, request: context.request, turn: context.messages.length })
@@ -34,6 +34,7 @@ export const observeGeneration = async (
     messages: context.messages.length,
     tools: context.tools.length,
     visibleAddresses: context.addresses.length,
+    continuationBytes: context.messages.reduce((sum, message) => sum + (message.role === "assistant" ? message.continuation?.data.length ?? 0 : 0), 0),
     textBytes: Buffer.byteLength(context.system) + context.messages.reduce((sum, message) => sum + message.content.reduce((bytes, part) => bytes + (part.kind === "text" ? Buffer.byteLength(part.text) : 0), 0), 0),
     dataBytes: context.messages.reduce((sum, message) => sum + message.content.reduce((bytes, part) => bytes + (part.kind === "data" ? part.data.length : 0), 0), 0),
   }))
@@ -64,15 +65,16 @@ export const observeGeneration = async (
       attempts,
       completionId: completion.id,
       finishReason: generation.finishReason,
+      continuationBytes: generation.continuation?.data.length ?? 0,
       calls: generation.items.flatMap((item) => item.kind === "call" ? [item.tool] : []),
       textBytes: generation.items.reduce((total, item) => total + (item.kind === "text" ? Buffer.byteLength(item.text) : 0), 0),
       dataBytes: generation.items.reduce((total, item) => total + (item.kind === "data" ? item.data.length : 0), 0),
-      ...(usage === undefined ? {} : { usage: {
-        inputTokens: usage.prompt_tokens,
-        outputTokens: usage.completion_tokens,
+      ...(usage == null ? {} : { usage: {
+        inputTokens: usage.input_tokens,
+        outputTokens: usage.output_tokens,
         totalTokens: usage.total_tokens,
-        cachedTokens: usage.prompt_tokens_details?.cached_tokens,
-        reasoningTokens: usage.completion_tokens_details?.reasoning_tokens,
+        cachedTokens: usage.input_tokens_details?.cached_tokens,
+        reasoningTokens: usage.output_tokens_details?.reasoning_tokens,
       } }),
     }))
     return generation

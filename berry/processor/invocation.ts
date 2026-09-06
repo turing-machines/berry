@@ -1,4 +1,4 @@
-import { decodeJson, encodeJson, isJsonObject, jsonObject, type Json } from "../utils/json.ts"
+import { decodeJson, encodeJson, isJsonObject, jsonObject, jsonText, type Json } from "../utils/json.ts"
 import { boundedEditDistance } from "../utils/text.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { Address } from "../memory/address.ts"
@@ -196,6 +196,10 @@ export const argumentObject = (memory: Memory, address: Address, name: string): 
 
 export const exactArguments = (value: Readonly<Record<string, Json>>, required: readonly string[], optional: readonly string[] = []): void => {
   const admitted = new Set([...required, ...optional])
-  for (const name of required) if (value[name] === undefined) throw new Error(`missing argument: ${name}`)
-  for (const name of Object.keys(value)) if (!admitted.has(name)) throw new Error(`unknown argument: ${name}`)
+  const received = Object.keys(value)
+  const errors = [
+    ...required.filter(name => value[name] === undefined).map(name => `missing argument: ${name}`),
+    ...received.filter(name => !admitted.has(name)).map(name => `unknown argument: ${name}`),
+  ]
+  if (errors.length > 0) throw new Error(`${errors.join("; ")}. Required fields: ${jsonText(required)}. Optional fields: ${jsonText(optional)}. Received fields: ${jsonText(received)}.`)
 }

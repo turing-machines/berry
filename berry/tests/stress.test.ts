@@ -21,7 +21,7 @@ test("a repeating invalid worker exhausts its own budget without aborting its ca
   const trace: Parameters<MachineObserver>[0][] = []
   const bundle = compileSeed(readSource(new URL("./fixtures/stress", import.meta.url).pathname), "main")
   const worker: Model = { generate: async (context) => {
-    const first = context.messages[0]!.content[0]!
+    const first = context.messages.find(message => message.role === "user")!.content[0]!
     assert.ok(first.kind === "text")
     const argument = JSON.parse(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { id: string }
     return argument.id === "job-1"
@@ -68,7 +68,7 @@ test("one hundred identical workers read distinct ledgers and join after reverse
   const loaded = new Set<string>()
   const pending: (() => void)[] = []
   const worker: Model = { generate: async (context) => {
-    const first = context.messages[0]?.content[0]
+    const first = context.messages.find(message => message.role === "user")?.content[0]
     assert.ok(first?.kind === "text")
     const job = JSON.parse(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { id: string; task: string }
     assert.ok(context.addresses.includes(job.task.slice(7)))
@@ -128,7 +128,7 @@ test("a hundred-worker batch contains one executor failure and drains cancellati
     let drained = 0
     let resume = false
     const worker: Model = { generate: async (context, signal) => {
-      const first = context.messages[0]?.content[0]
+      const first = context.messages.find(message => message.role === "user")?.content[0]
       assert.ok(first?.kind === "text")
       const job = JSON.parse(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { id: string }
       if (!resume) {

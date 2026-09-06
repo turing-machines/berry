@@ -1,0 +1,147 @@
+import type { FunctionTool, Response, ResponseInputItem } from "openai/resources/responses/responses"
+import { dataUrl, extension } from "../utils/media.ts"
+import { decodeUtf8 } from "../utils/utf8.ts"
+import { parseJson } from "../utils/parse-json.cjs"
+import { decodeJson, encodeJson, jsonObject, jsonText, type Json } from "../utils/json.ts"
+import { decodeBase64, encodeBase64 } from "../utils/base64.ts"
+import type { Context, ContextMessage, Generation, GenerationItem, MessagePart, ToolDefinition } from "../processor/model.ts"
+
+export type ResponsesIdentity = Readonly<{ model: string; endpoint: string; provider: "openai" | "openrouter" }>
+const continuationMediaType = "application/vnd.berry.responses+json"
+
+/** Admission includes schemas, media and the complete native continuation. */
+export const assertRequestBytes = (request: unknown, maximum: number): void => {
+  const size = Buffer.byteLength(JSON.stringify(request))
+  if (size > maximum) throw new Error(`model request exceeds ${maximum} bytes (${size} bytes); the complete history is retained`)
+}
+
+const nativeContent = (parts: readonly MessagePart[], provider: ResponsesIdentity["provider"]): string | Json[] => {
+  if (parts.every(part => part.kind === "text")) return parts.map(part => part.text).join("\n")
+  return parts.flatMap((part): Json[] => {
+    if (part.kind === "text") return [{ type: "input_text", text: part.text }]
+    const label = { type: "input_text", text: `data ${part.address} ${part.mediaType}` }
+    if (part.mediaType === "text/plain" || part.mediaType === "application/json") return [label, { type: "input_text", text: decodeUtf8(part.data) }]
+    if (part.mediaType.startsWith("image/")) return [label, { type: "input_image", image_url: dataUrl(part), detail: "auto" }]
+    if (provider === "openrouter" && part.mediaType.startsWith("audio/")) return [label, { type: "input_audio", input_audio: { data: encodeBase64(part.data), format: extension(part.mediaType) } }]
+    if (provider === "openrouter" && part.mediaType.startsWith("video/")) return [label, { type: "input_video", video_url: dataUrl(part) }]
+    return [label, { type: "input_file", file_data: dataUrl(part), filename: `${part.address}.${extension(part.mediaType)}` }]
+  })
+}
+
+const toolOutput = (message: Extract<ContextMessage, { role: "tool" }>, provider: ResponsesIdentity["provider"]): string | Json[] => {
+  const part = message.content.length === 1 ? message.content[0] : undefined
+  if (part?.kind === "data" && part.mediaType === "application/json" && message.address === `sha256:${part.address}`) {
+    return jsonText({ address: message.address, value: parseJson(decodeUtf8(part.data)) as Json })
+  }
+  if (message.content.some(part => part.kind === "data" && part.mediaType !== "text/plain" && part.mediaType !== "application/json")) {
+    return [{ type: "input_text", text: jsonText({ address: message.address }) }, ...nativeContent(message.content, provider) as Json[]]
+  }
+  return jsonText({ address: message.address, content: message.content.map(part => part.kind === "text" ? part.text : decodeUtf8(part.data)).join("\n") })
+}
+
+const text = (value: Json | undefined, name: string): string => {
+  if (typeof value !== "string") throw new Error(`Responses ${name} is not text`)
+  return value
+}
+
+const parsedArguments = (value: Json | undefined): Json => {
+  const parsed = parseJson(text(value, "arguments")) as Json
+  encodeJson(parsed)
+  return parsed
+}
+
+const outputItems = (output: readonly Json[]): GenerationItem[] => output.flatMap((value): GenerationItem[] => {
+  const item = jsonObject(value, "Responses output item")
+  if (item["type"] === "reasoning") return []
+  if (item["type"] === "function_call") {
+    if (item["status"] !== undefined && item["status"] !== "completed") throw new Error("Responses function call is incomplete")
+    const tool = text(item["name"], "function name")
+    if (tool === "" || text(item["call_id"], "call ID") === "") throw new Error("Responses function call has an empty name or ID")
+    return [{ kind: "call", tool, arguments: parsedArguments(item["arguments"]) }]
+  }
+  if (item["type"] === "image_generation_call") {
+    const result = text(item["result"], "image result")
+    const match = /^data:([^;,]+);base64,(.*)$/.exec(result)
+    return [{ kind: "data", mediaType: match?.[1] ?? `image/${typeof item["output_format"] === "string" ? item["output_format"] : "png"}`, data: decodeBase64(match?.[2] ?? result) }]
+  }
+  if (item["type"] !== "message" || item["role"] !== "assistant" || !Array.isArray(item["content"])) throw new Error(`unsupported Responses output item: ${item["type"]}`)
+  return item["content"].map(part => {
+    const content = jsonObject(part, "Responses message content")
+    if (content["type"] === "output_text") return { kind: "text", text: text(content["text"], "output text") }
+    if (content["type"] === "refusal") return { kind: "text", text: text(content["refusal"], "refusal") }
+    throw new Error(`unsupported Responses output content: ${content["type"]}`)
+  })
+})
+
+const contentSignature = (parts: readonly (MessagePart | GenerationItem)[]): string => jsonText(parts.flatMap((part): Json[] =>
+  part.kind === "call" ? [] : [part.kind === "text" ? part : { kind: "data", mediaType: part.mediaType, data: encodeBase64(part.data) }]))
+
+const replay = (message: Extract<ContextMessage, { role: "assistant" }>, identity: ResponsesIdentity | undefined): readonly Json[] | undefined => {
+  if (identity === undefined || message.continuation?.mediaType !== continuationMediaType) return undefined
+  const saved = jsonObject(decodeJson(message.continuation.data), "Responses continuation")
+  if (saved["model"] !== identity.model || saved["endpoint"] !== identity.endpoint || saved["provider"] !== identity.provider) return undefined
+  const output = saved["output"]
+  if (!Array.isArray(output)) throw new Error("Responses continuation output is invalid")
+  const projected = outputItems(output)
+  if (contentSignature(projected) !== contentSignature(message.content)) return undefined
+  const calls = projected.filter(item => item.kind === "call")
+  if (calls.length !== (message.calls?.length ?? 0) || calls.some((call, slot) => call.tool !== message.calls?.[slot]?.tool || jsonText(call.arguments) !== jsonText(message.calls[slot]!.args))) return undefined
+  return output
+}
+
+export const responsesInput = (context: Context, identity?: ResponsesIdentity): ResponseInputItem[] => {
+  const input: ResponseInputItem[] = []
+  const provider = identity?.provider ?? "openai"
+  const pending = new Map<string, string>()
+  const ids = new Set<string>()
+  let nextCall = 0
+  for (const message of context.messages) {
+    if (message.role === "tool") {
+      const id = pending.get(message.call)
+      if (id === undefined) throw new Error(`tool result has no pending provider call: ${message.call}`)
+      pending.delete(message.call)
+      input.push({ type: "function_call_output", call_id: id, output: toolOutput(message, provider) } as ResponseInputItem)
+      continue
+    }
+    if (pending.size > 0) throw new Error(`${message.role} message precedes completion of a provider tool-call batch`)
+    if (message.role !== "assistant") {
+      input.push({ type: "message", role: message.role, content: nativeContent(message.content, provider) } as ResponseInputItem)
+      continue
+    }
+    const continued = replay(message, identity)
+    const calls = continued?.map(item => jsonObject(item, "Responses continuation item")).filter(item => item["type"] === "function_call")
+    if (continued !== undefined) input.push(...continued as unknown as ResponseInputItem[])
+    else if (message.content.length > 0) input.push({ type: "message", role: "assistant", content: nativeContent(message.content, provider) } as ResponseInputItem)
+    for (const [slot, call] of (message.calls ?? []).entries()) {
+      let id = calls === undefined ? `call_${nextCall}` : text(calls[slot]?.["call_id"], "call ID")
+      nextCall += 1
+      if (calls === undefined) while (ids.has(id)) id = `call_${nextCall++}`
+      if (ids.has(id) || pending.has(call.id)) throw new Error("Responses history has a duplicate call ID")
+      ids.add(id)
+      pending.set(call.id, id)
+      if (continued === undefined) input.push({ type: "function_call", call_id: id, name: call.tool, arguments: jsonText(call.args) })
+    }
+  }
+  if (pending.size > 0) throw new Error("provider context has an incomplete tool-call batch")
+  return input
+}
+
+export const responsesTool = (tool: ToolDefinition, parameters: Readonly<Record<string, Json>> = tool.parameters): FunctionTool => ({
+  type: "function", name: tool.name, description: tool.description, parameters, strict: false,
+})
+
+export const responsesGeneration = (identity: ResponsesIdentity, response: Response): Generation => {
+  if (response.error != null) throw new Error(`${identity.model} Responses error: ${response.error.code}`)
+  if (!Array.isArray(response.output)) throw new Error(`${identity.model} returned no Responses output`)
+  if (response.status !== "completed" && !(response.status === "incomplete" && response.incomplete_details?.reason === "max_output_tokens")) throw new Error(`${identity.model} returned unsupported Responses status: ${response.status}`)
+  const output = response.output as unknown as readonly Json[]
+  const items = outputItems(output)
+  const ids = output.flatMap(value => { const item = jsonObject(value, "Responses output item"); return item["type"] === "function_call" ? [text(item["call_id"], "call ID")] : [] })
+  if (new Set(ids).size !== ids.length) throw new Error("Responses output has duplicate call IDs")
+  if (response.status === "incomplete" && ids.length > 0) throw new Error("Responses output limit interrupted a function-call batch")
+  return Object.freeze({
+    items: Object.freeze(items),
+    finishReason: response.status === "incomplete" ? "limit" : ids.length > 0 ? "tool" : "stop",
+    continuation: { mediaType: continuationMediaType, data: encodeJson({ ...identity, output }) },
+  })
+}

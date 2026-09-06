@@ -28,8 +28,8 @@ export type Event =
   | Readonly<{ kind: "input"; predecessor: Address; content: Content }>
   | Readonly<{ kind: "observation"; predecessor: Address; value: Address }>
   | Readonly<{ kind: "rejection"; predecessor: Address; reason: string }>
-  | Readonly<{ kind: "output"; predecessor: Address; items: readonly OutputItem[] }>
-  | Readonly<{ kind: "return"; predecessor: Address; content: Content; value: Address }>
+  | Readonly<{ kind: "output"; predecessor: Address; items: readonly OutputItem[]; continuation?: Data }>
+  | Readonly<{ kind: "return"; predecessor: Address; content: Content; value: Address; continuation?: Data }>
   | Readonly<{ kind: "result"; predecessor: Address; request: Address; slot: number; value: Address }>
 
 export const contentEdges = (content: Content): readonly Address[] => content.flatMap((part) => part.kind === "text" ? [] : [part.address])
@@ -47,6 +47,7 @@ const eventEdges = (event: Event): readonly Address[] => {
     case "return": values = [event.predecessor, event.value, ...contentEdges(event.content)]; break
     case "result": values = [event.predecessor, event.request, event.value]; break
   }
+  if ((event.kind === "output" || event.kind === "return") && event.continuation !== undefined) values = [...values, event.continuation.address]
   return edgeSet(values)
 }
 
@@ -68,6 +69,8 @@ const contentJson = (part: ContentItem, edge: (address: Address) => number): Jso
 
 const eventJson = (event: Event, edges: readonly Address[]): Json => {
   const edge = indexer(edges)
+  const continuation = (event.kind === "output" || event.kind === "return") && event.continuation !== undefined
+    ? { continuation: contentJson(event.continuation, edge) } : {}
   switch (event.kind) {
     case "origin": return { event: "origin", target: edge(event.target), argument: edge(event.argument) }
     case "frame": return { event: "frame", request: edge(event.request), slot: event.slot }
@@ -75,8 +78,8 @@ const eventJson = (event: Event, edges: readonly Address[]): Json => {
     case "input": return { event: "input", predecessor: edge(event.predecessor), content: event.content.map((part) => contentJson(part, edge)) }
     case "observation": return { event: "observation", predecessor: edge(event.predecessor), value: edge(event.value) }
     case "rejection": return { event: "rejection", predecessor: edge(event.predecessor), reason: event.reason }
-    case "output": return { event: "output", predecessor: edge(event.predecessor), items: event.items.map((item) => isInvocation(item) ? invocationJson(item, edge) : contentJson(item, edge)) }
-    case "return": return { event: "return", predecessor: edge(event.predecessor), content: event.content.map((part) => contentJson(part, edge)), value: edge(event.value) }
+    case "output": return { event: "output", predecessor: edge(event.predecessor), items: event.items.map((item) => isInvocation(item) ? invocationJson(item, edge) : contentJson(item, edge)), ...continuation }
+    case "return": return { event: "return", predecessor: edge(event.predecessor), content: event.content.map((part) => contentJson(part, edge)), value: edge(event.value), ...continuation }
     case "result": return { event: "result", predecessor: edge(event.predecessor), request: edge(event.request), slot: event.slot, value: edge(event.value) }
   }
 }
@@ -107,6 +110,13 @@ const parseInvocation = (value: Readonly<Record<string, Json>>, edges: readonly 
   ? undefined
   : { kind: "invoke", tool: edgeAt(edges, value["invoke"], "invocation tool"), argument: edgeAt(edges, value["argument"], "invocation argument") }
 
+const parseContinuation = (value: Json | undefined, edges: readonly Address[]): Readonly<{ continuation?: Data }> => {
+  if (value === undefined) return {}
+  const part = parseContent([value], edges)[0]
+  if (part?.kind !== "data") throw new Error("continuation is not addressed data")
+  return { continuation: part }
+}
+
 const parseEvent = (value: Json, edges: readonly Address[]): Event => {
   const event = jsonObject(value, "event")
   const kind = event["event"]
@@ -127,15 +137,15 @@ const parseEvent = (value: Json, edges: readonly Address[]): Event => {
       if (content !== undefined) return content
       throw new Error("output item is invalid")
     })
-    if (Object.keys(event).length !== 3) throw new Error("output has unknown fields")
-    return { kind, predecessor: edgeAt(edges, event["predecessor"], "output predecessor"), items }
+    return { kind, predecessor: edgeAt(edges, event["predecessor"], "output predecessor"), items, ...parseContinuation(event["continuation"], edges) }
   }
-  if (kind === "return" && Array.isArray(event["content"]) && Object.keys(event).length === 4) {
+  if (kind === "return" && Array.isArray(event["content"])) {
     return {
       kind,
       predecessor: edgeAt(edges, event["predecessor"], "return predecessor"),
       content: parseContent(event["content"], edges),
       value: edgeAt(edges, event["value"], "return value"),
+      ...parseContinuation(event["continuation"], edges),
     }
   }
   if (kind === "result") {

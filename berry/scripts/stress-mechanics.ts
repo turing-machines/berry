@@ -52,7 +52,7 @@ const decode = (address: string) => {
 }
 const model: Model = { generate: async (context, signal) => {
   await yieldTurn(undefined, signal === undefined ? {} : { signal })
-  const first = context.messages[0]?.content[0]
+  const first = context.messages.find(message => message.role === "user")?.content[0]
   assert.ok(first?.kind === "text")
   const argument = parseJson(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { jobs?: { id: string; task: string }[]; id?: string; task?: string }
   const results = context.messages.filter((message) => message.role === "tool")

@@ -16,7 +16,7 @@ import { gameArtifact, writeGameArtifact } from "../scripts/game-artifact.ts"
 import { acceptGame, repairGame } from "../scripts/game-acceptance.ts"
 import { reviewGame, reviewVerdict } from "../scripts/game-review.ts"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
-import { compatibleMessages } from "../adapters/openai-compatible.ts"
+import { responsesInput } from "../adapters/responses-codec.ts"
 
 const chromium = process.env["EVAL_CHROMIUM"] ?? globSync(join(homedir(), ".cache/puppeteer/chrome/*/chrome-linux64/chrome")).sort().at(-1)
 
@@ -87,8 +87,8 @@ test("native browser preserves sessions, captures all console levels and actual 
     assert.equal(review.audio.status, "fail")
     assert.ok(visual.contexts[0]!.messages.some(m => m.content.some(p => p.kind === "data" && p.mediaType === "image/png")))
     assert.ok(audio.contexts[0]!.messages.some(m => m.content.some(p => p.kind === "data" && p.mediaType === "audio/wav")))
-    assert.match(JSON.stringify(compatibleMessages(visual.contexts[0]!)), /image_url/)
-    assert.match(JSON.stringify(compatibleMessages(audio.contexts[0]!)), /input_audio/)
+    assert.match(JSON.stringify(responsesInput(visual.contexts[0]!)), /input_image/)
+    assert.match(JSON.stringify(responsesInput(audio.contexts[0]!, { provider: "openrouter", model: "fixture", endpoint: "fixture" })), /input_audio/)
     assert.match(review.observation, /^sha256:/)
   } finally { await session.close(); await session.close(); rmSync(root, { recursive: true, force: true }) }
 })

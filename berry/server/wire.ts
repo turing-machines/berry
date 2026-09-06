@@ -17,10 +17,12 @@ export type WireInputPart =
   | Readonly<{ kind: "data"; data: string; mediaType: string }>
 
 export type WireMessage =
-  | Readonly<{ role: "user"; content: readonly WirePart[]; source?: "machine" }>
+  | Readonly<{ role: "system"; content: readonly WirePart[]; source: "machine" }>
+  | Readonly<{ role: "user"; content: readonly WirePart[] }>
   | Readonly<{
       role: "assistant"
       content: readonly WirePart[]
+      continuation?: Readonly<{ address: string; mediaType: string }>
       calls?: readonly Readonly<{ id: string; tool: string; args: WireJson }>[]
     }>
   | Readonly<{ role: "tool"; call: string; address: string; content: readonly WirePart[] }>
@@ -61,8 +63,8 @@ export type WireTraceEvent =
   | Readonly<{ kind: "input"; predecessor: string; content: readonly WireTraceContentItem[] }>
   | Readonly<{ kind: "observation"; predecessor: string; value: string }>
   | Readonly<{ kind: "rejection"; predecessor: string; reason: string }>
-  | Readonly<{ kind: "output"; predecessor: string; items: readonly WireTraceItem[] }>
-  | Readonly<{ kind: "return"; predecessor: string; content: readonly WireTraceContentItem[]; value: string }>
+  | Readonly<{ kind: "output"; predecessor: string; items: readonly WireTraceItem[]; continuation?: WireTraceContentItem }>
+  | Readonly<{ kind: "return"; predecessor: string; content: readonly WireTraceContentItem[]; value: string; continuation?: WireTraceContentItem }>
   | Readonly<{ kind: "result"; predecessor: string; request: string; slot: number; value: string }>
 
 export type TracePage = Readonly<{

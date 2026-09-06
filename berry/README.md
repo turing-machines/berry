@@ -22,8 +22,8 @@ Memory → Processor → Machine → World
   and resumes a caller after its native tool-call batch is resolved.
 - `world/` is the serialized outside door for operator input, cancellation,
   observation, selected-head Bundle export, and explicitly connected host tools.
-- `adapters/openai-compatible.ts` owns the shared Chat Completions codec;
-  `openai-model.ts` and `openrouter-model.ts` own their endpoints, parameters,
+- `adapters/responses-codec.ts` owns the shared Responses item codec;
+  `responses-model.ts` owns OpenAI and OpenRouter endpoints, parameters,
   and provider-specific behavior.
 - `load`, `store`, `build`, `spawn`, `stdin`, `stop`, the five filesystem tools, and the
   configured Web tools are descriptor-addressed handlers,

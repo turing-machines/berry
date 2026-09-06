@@ -35,6 +35,7 @@ const contextPage = (world: World): WireContext => {
     system: context.system,
     messages: context.messages.map((message) => ({
       ...message,
+      ...(message.role === "assistant" && message.continuation !== undefined ? { continuation: { address: message.continuation.address, mediaType: message.continuation.mediaType } } : {}),
       content: message.content.map((part) => part.kind === "text" ? part : {
         kind: "data" as const, address: part.address, mediaType: part.mediaType,
         ...(part.mediaType === "text/plain" || part.mediaType === "application/json" ? { text: decodeUtf8(part.data) } : {}),
@@ -61,8 +62,9 @@ const traceEvent = (event: Event): WireTraceEvent => {
   if (event.kind === "input") return { kind: event.kind, predecessor: event.predecessor.toString(), content: event.content.map(traceContentItem) }
   if (event.kind === "observation") return { kind: event.kind, predecessor: event.predecessor.toString(), value: event.value.toString() }
   if (event.kind === "rejection") return { kind: event.kind, predecessor: event.predecessor.toString(), reason: event.reason }
-  if (event.kind === "output") return { kind: event.kind, predecessor: event.predecessor.toString(), items: event.items.map(traceItem) }
-  if (event.kind === "return") return { kind: event.kind, predecessor: event.predecessor.toString(), content: event.content.map(traceContentItem), value: event.value.toString() }
+  const continuation = (event.kind === "output" || event.kind === "return") && event.continuation !== undefined ? { continuation: traceContentItem(event.continuation) } : {}
+  if (event.kind === "output") return { kind: event.kind, predecessor: event.predecessor.toString(), items: event.items.map(traceItem), ...continuation }
+  if (event.kind === "return") return { kind: event.kind, predecessor: event.predecessor.toString(), content: event.content.map(traceContentItem), value: event.value.toString(), ...continuation }
   return { kind: event.kind, predecessor: event.predecessor.toString(), request: event.request.toString(), slot: event.slot, value: event.value.toString() }
 }
 

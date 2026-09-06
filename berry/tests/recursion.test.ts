@@ -15,7 +15,7 @@ import { checkRecursion } from "../scripts/recursion-check.ts"
 const bundle = compileSeed(readSource(new URL("./fixtures/recursion", import.meta.url).pathname), "main")
 
 const recursiveModel = (variant = "normal"): Model => ({ generate: async (context) => {
-  const first = context.messages[0]?.content[0]
+  const first = context.messages.find(message => message.role === "user")?.content[0]
   assert.ok(first?.kind === "text")
   const argument = JSON.parse(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { self: string; n: number }
   assert.ok(context.addresses.includes(argument.self.slice("sha256:".length)), "self must remain visible in every clean frame")

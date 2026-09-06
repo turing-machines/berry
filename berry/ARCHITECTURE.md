@@ -234,7 +234,9 @@ projections, and evaluation tools. It first parses valid JSON unchanged, then
 uses the pinned `jsonrepair` library on syntax failure and parses its output.
 Repair is a deterministic boundary interpretation; it does not prove intended
 meaning or satisfy an operation's operand contract. Existing value, reference,
-and authority validation still applies. Canonical decoding uses this same parser
+and authority validation still applies. Exact operand validation reports missing
+and unknown fields together with the required, optional, and received field names;
+it does not unwrap objects or guess intended operands. Canonical decoding uses this same parser
 but accepts a value only if re-encoding equals the original bytes, so repaired
 or otherwise noncanonical standing records remain invalid. No read rewrites a
 Block. Arbitrary text and file contents are not implicitly parsed or repaired.
@@ -311,8 +313,8 @@ selection(predecessor, head)
 input(predecessor, content)
 observation(predecessor, value)
 rejection(predecessor, reason)
-output(predecessor, items)
-return(predecessor, content, value)
+output(predecessor, items, continuation?)
+return(predecessor, content, value, continuation?)
 result(predecessor, request, slot, value)
 ```
 
@@ -449,18 +451,58 @@ guess structured values by parsing arbitrary textual result content.
 An observation uses the same bounded value projection as a tool result and
 exposes its value Address and projected edges under the ordinary visibility
 law. Its execution-event address and ancestral line are not added to visibility.
-Only the observation at the selected head enters Context as a final user-role
-message with `source: "machine"`. Earlier measurements remain in the graph and
+Only the observation at the selected head enters Context as a system-role
+context preamble with `source: "machine"`, before the conversation and its initial
+argument. It explicitly names the current decision as its sampling time; this is
+not a historical message moved to an earlier event time. The chronological
+event line remains unchanged. It must not add a new user turn after a tool
+result or interrupt a native tool-call continuation. Earlier measurements remain in the graph and
 never build up in the conversational history or become a current reading. Compilation is
 pure: it never samples a clock or reads live scheduling counters.
 Processor supplies the message content and its explicit attribution to Machine
-and the current invocation. It is sampled evidence, not operator instructions
+and the current invocation. The preamble identifies sampled evidence without
+adding instructions to continue working or choose tools. The observation is not operator instructions
 or a claim of task success. Adapters only encode the already-compiled messages
 in the provider protocol; they neither construct feedback nor interpret its
 fields, scope, or policy. No tool call or result is fabricated for this encoding.
 The initial argument still appears exactly once. Public Context and trace
 projections retain the distinction between observations and operator input.
 Glass excludes machine-attributed observations from the operator chat feed.
+
+A Generation may carry opaque continuation bytes with their media type. An
+accepted output or return retains them as addressed data on that event, outside
+its visible content and result value. They are ordinary leaf Blocks reachable
+through the event and Bundle, not a new register or adapter session cache.
+Compilation projects them only alongside their own assistant message in that
+computation; they grant no address visibility and never accompany a child's
+result into its caller. Processor neither parses their vendor format nor treats
+their contents as text, instructions, or tool operands. Rejected generations do
+not replay an unexecuted native call through continuation metadata.
+
+The emitting adapter owns continuation compatibility. The Responses adapter
+retains the complete ordered output items, including reasoning, encrypted state,
+message phase, native call IDs and argument strings, with provider, model and
+endpoint identity. It replays them only for the same identity with unchanged
+projected content, call names and argument values, mapping results to those
+retained IDs. An incompatible Model
+or a transformed historical call receives ordinary visible history without that
+opaque continuation. Unknown formats are not interpreted. Request admission
+counts the full encoded continuation; it is never silently truncated. Public
+projections expose its Address and media type, not its bytes as chat content.
+
+OpenAI and OpenRouter use one Responses API transport and item codec. The
+Context system text becomes `instructions`; messages become input items;
+invocations and results become `function_call` and `function_call_output` with
+matching `call_id`. Every request sends the complete selected history with
+`store: false`, `truncation: "disabled"`, and encrypted reasoning requested.
+No `previous_response_id` or provider-stored conversation owns execution state.
+Tool schemas explicitly retain `strict: false`: absent optional operands cannot
+be normalized into required null placeholders. Completed responses with function
+calls yield `tool`; otherwise they yield `stop`. A response incomplete because
+of the output-token limit yields `limit` only when it has no function calls;
+partial batches and unsupported statuses fail before Processor execution.
+Unknown output acts fail rather than silently disappearing. Provider media
+extensions stay in the codec. There is no Chat Completions fallback.
 
 When the selected value is exactly the canonical Content Block of the terminal
 return, compilation renders its native content parts, preserving text and media
@@ -761,8 +803,9 @@ is reconstructed from that graph; no independent task journal or authoritative
 child registry exists.
 
 For every ready ContextDescriptor, Machine asks the Model selected from the
-target and registers for one Generation. Model choice remains scheduling state
-and is absent from Memory. A context frame inherits `tag`. A host capability is
+target and registers for one Generation. Model choice remains scheduling state;
+an adapter may record its identity inside opaque continuation data solely to
+check replay compatibility, never to select the next Model. A context frame inherits `tag`. A host capability is
 never a Model or ContextDescriptor; it is a connected Tool handler selected by
 its exact descriptor Address.
 
@@ -845,14 +888,13 @@ This is a request-byte admission bound, not a token-window estimate or a
 policy for choosing which memories a task should retain. Diagnostic observers
 remain observational and do not enforce this limit.
 
-The vendor OpenAI SDK owns the Chat Completions transport, timeout, cancellation,
-standard error decoding, and retries. The shared OpenAI-compatible codec
-maps the common provider message and completion values and admits their size.
-OpenAI and OpenRouter
-are separate Model adapters. Endpoint parameters, router host selection, schema
-completion, and HTTP-200 embedded-error handling belong to the adapter whose
-provider requires them; no provider quirk enters Processor or the common message
-algebra.
+The vendor OpenAI SDK owns the Responses transport, timeout, cancellation,
+standard error decoding, and retries. One Responses Model adapter serves OpenAI
+and OpenRouter through the shared item codec. Endpoint parameters, router host
+selection, schema completion and routing retries remain adapter concerns.
+An HTTP-200 response carrying an error or unsupported status is a failed
+generation, never an empty successful return. No provider quirk enters Processor
+or the common message algebra.
 
 ## 15. World
 

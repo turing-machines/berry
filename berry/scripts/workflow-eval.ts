@@ -79,8 +79,8 @@ for (const [index, name] of models.entries()) {
     const model = factory.create(name, { maxOutput: limits.mainMaxOutput })
     const providerWorker = stress ? factory.create(name, { maxOutput: limits.workerMaxOutput }) : model
     const workerModel: Model = injectAddressTypo ? { generate: async (context, signal) => {
-      if (context.messages.filter(message => message.role !== "user" || message.source !== "machine").length !== 1) return providerWorker.generate(context, signal)
-      const first = context.messages[0]?.content[0]
+      if (context.messages.filter(message => message.role !== "system").length !== 1) return providerWorker.generate(context, signal)
+      const first = context.messages.find(message => message.role === "user")?.content[0]
       assert.ok(first?.kind === "text")
       const argument = parseJson(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { task: string }
       const address = argument.task.slice(7)

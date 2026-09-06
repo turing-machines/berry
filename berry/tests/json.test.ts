@@ -1,7 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { OpenAIModel } from "../adapters/openai-model.ts"
-import { OpenRouterModel } from "../adapters/openrouter-model.ts"
+import { ResponsesModel } from "../adapters/responses-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { compileSeed } from "../composition/seed.ts"
@@ -38,16 +37,16 @@ test("repair never admits noncanonical standing JSON or changes immutable Block 
 })
 
 test("both provider adapters execute the captured GLM store call after repairing its arguments", async () => {
-  for (const Adapter of [OpenAIModel, OpenRouterModel]) {
+  for (const provider of ["openai", "openrouter"] as const) {
     const memory = volatileMemory()
     let responses = 0
-    const model = new Adapter({ maxRequestBytes: 8 * 1024 * 1024, key: "fixture", model: "fixture", maxOutput: 128, maxAttempts: 1, timeoutMs: 1_000,
+    const model = new ResponsesModel({ provider, maxRequestBytes: 8 * 1024 * 1024, key: "fixture", model: "fixture", maxOutput: 128, maxAttempts: 1, timeoutMs: 1_000,
       fetch: async () => {
         const first = responses++ === 0
-        return new Response(JSON.stringify({ id: "repaired", choices: [{
-          message: first ? { content: null, tool_calls: [{ type: "function", id: "store-hello", function: { name: "store", arguments: '{"value": hello}' } }] } : { content: "Stored successfully." },
-          finish_reason: first ? "tool_calls" : "stop",
-        }] }), { headers: { "content-type": "application/json" } })
+        return new Response(JSON.stringify({ id: "repaired", status: "completed", output: first
+          ? [{ type: "function_call", call_id: "store-hello", name: "store", arguments: '{"value": hello}' }]
+          : [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "Stored successfully." }] }],
+        }), { headers: { "content-type": "application/json" } })
       },
     })
     const bundle = compileSeed(new Map([["main", { name: "main", description: "store test", parameters: { type: "object" }, tools: [], body: "Store hello." }]]), "main")

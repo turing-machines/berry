@@ -1,8 +1,12 @@
 import { countValues } from "../utils/collections.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { decodeJson, encodeJson } from "../utils/json.ts"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
 import { loadEnvFile } from "node:process"
+import { LogConfig, Logger, StderrSink } from "../utils/log.ts"
+import { Diagnostics } from "../composition/diagnostics.ts"
 import { ModelFactory } from "../adapters/model-factory.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
@@ -22,7 +26,8 @@ import { checkProcessor, type ProcessorRequirements } from "./processor-check.ts
 const environment = new URL("../../.env", import.meta.url)
 if (existsSync(environment)) loadEnvFile(environment)
 const catalog = ModelCatalog.fromText(readFileSync(new URL("../catalog/models.yaml", import.meta.url), "utf8"))
-const factory = new ModelFactory({ maxRequestBytes: 8 * 1024 * 1024, catalog, environment: process.env, maxAttempts: 2, timeoutMs: 120_000, fetch: globalThis.fetch })
+const directory = process.env["EVAL_DIR"] === undefined ? mkdtempSync(join(tmpdir(), "berry-processor-")) : resolve(process.env["EVAL_DIR"])
+mkdirSync(directory, { recursive: true })
 
 const argv = process.argv.slice(2)
 const scenarioAt = argv.indexOf("--scenario")
@@ -55,7 +60,7 @@ const scenarios: readonly Scenario[] = [
   {
     name: "tools-and-context-descriptor",
     source: source(
-      descriptor("root", "Use one action per turn. First invoke store with value equal to the string hello. After its result load with from equal to the returned Address. After the load result call `child` with {\"token\":\"alpha\"}. After CHILD_OK returns answer exactly PROCESSOR_OK.", ["child"]),
+      descriptor("root", "Use at most one tool invocation per response. First invoke store with value equal to the string hello. After its result load with from equal to the returned Address. After the load result call `child` with {\"token\":\"alpha\"}. After CHILD_OK returns answer exactly PROCESSOR_OK.", ["child"]),
       descriptor("child", "If argument.token is alpha answer exactly CHILD_OK without tools."),
     ),
     final: "PROCESSOR_OK",
@@ -141,6 +146,17 @@ for (const modelName of models) {
     const started = Date.now()
     const trace: (MachineTrace | ProcessorTrace)[] = []
     let model: CountedModel | undefined
+    let machine: Machine | undefined
+    const prefix = join(directory, `${encodeURIComponent(modelName)}-${scenario.name}`)
+    const artifacts = { bundle: `${prefix}.bundle`, log: `${prefix}.jsonl`, summary: `${prefix}.summary.json` }
+    const log = new Logger("eval", new LogConfig(process.env["LOG"] ?? "debug"), new StderrSink(artifacts.log))
+    const diagnostics = new Diagnostics(log, () => performance.now())
+    const factory = new ModelFactory({ maxRequestBytes: 8 * 1024 * 1024, catalog, environment: process.env, maxAttempts: 2, timeoutMs: 120_000, fetch: globalThis.fetch, log: log.channel("model") })
+    const report = (data: Readonly<Record<string, unknown>>): void => {
+      const result = { ...data, artifacts }
+      writeFileSync(artifacts.summary, `${JSON.stringify(result, null, 2)}\n`)
+      console.log(JSON.stringify(result))
+    }
     try {
       const bundle = compileSeed(scenario.source, "root")
       const memory = volatileMemory()
@@ -150,12 +166,12 @@ for (const modelName of models) {
       const shared = incomingShared(graph)
       if (shared !== scenario.sharedBlocks) throw new Error(`graph has ${shared} shared blocks, expected ${scenario.sharedBlocks}`)
       model = new CountedModel(factory.create(modelName, { maxOutput: 4_096 }))
-      const machine = new Machine({
+      machine = new Machine({
         memory,
         heads: new VolatileHead(),
         resultBytes,
         model: () => model as CountedModel,
-        observe: (event) => trace.push(event),
+        observe: (event) => { trace.push(event); diagnostics.observe(event) },
       })
       machine.start(bundle, memory.append(encodeJson({ scenario: scenario.name }), []))
       const execution = await machine.run(128, AbortSignal.timeout(900_000))
@@ -171,10 +187,12 @@ for (const modelName of models) {
       const fanouts = Object.values(perRequest).filter((calls) => calls > 1).sort((left, right) => left - right)
       const depth = Math.max(0, ...forks.map((event) => line(memory, Address.parse(event.frame)).filter(({ event }) => event.kind === "frame").length))
       checkProcessor(memory, machine, trace, scenario.requirements)
-      console.log(JSON.stringify({ model: modelName, scenario: scenario.name, ok: true, milliseconds: Date.now() - started, generations: model.generations, processorSteps: execution.steps, bundleBlocks: graph.length, sharedBlocks: shared, invocations: actualInvocations, maxDepth: depth, fanouts, final, exactResponse: final === scenario.final }))
+      report({ model: modelName, scenario: scenario.name, ok: true, milliseconds: Date.now() - started, generations: model.generations, processorSteps: execution.steps, bundleBlocks: graph.length, sharedBlocks: shared, invocations: actualInvocations, maxDepth: depth, fanouts, final, exactResponse: final === scenario.final })
     } catch (error) {
       failed = true
-      console.log(JSON.stringify({ model: modelName, scenario: scenario.name, ok: false, milliseconds: Date.now() - started, generations: model?.generations, error: errorMessage(error), trace: trace.slice(-60) }))
+      report({ model: modelName, scenario: scenario.name, ok: false, milliseconds: Date.now() - started, generations: model?.generations, error: errorMessage(error), trace: trace.slice(-60) })
+    } finally {
+      if (machine !== undefined) writeFileSync(artifacts.bundle, machine.export())
     }
   }
 }

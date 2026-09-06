@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { compatibleMessages, assertRequestBytes } from "../adapters/openai-compatible.ts"
+import { responsesInput, assertRequestBytes } from "../adapters/responses-codec.ts"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
@@ -10,7 +10,7 @@ import { edgeSet } from "../memory/block.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
-import { appendValue, reference } from "../processor/invocation.ts"
+import { appendValue, exactArguments, reference } from "../processor/invocation.ts"
 import type { Context, Model } from "../processor/model.ts"
 import { Processor } from "../processor/processor.ts"
 import { appendEvent, readEvent } from "../processor/record.ts"
@@ -22,12 +22,20 @@ const descriptor = (memory: Memory, name: string, tools: readonly Address[] = []
   const edges = edgeSet([system, ...tools])
   return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" } }, edges.findIndex(edge => edge.equals(system))), edges)
 }
-const observation = (context: Context) => context.messages.findLast(message => message.role === "user" && message.source === "machine")
+const observation = (context: Context) => context.messages.find(message => message.role === "system")
 const reading = (context: Context) => {
   const part = observation(context)?.content.at(-1)
   assert.ok(part?.kind === "data")
   return jsonObject(decodeJson(part.data), "observation")
 }
+
+test("operand failures expose the complete field mismatch without interpreting a wrapper", () => {
+  assert.throws(() => exactArguments({ arguments: '{"from":"some-address"}' }, ["from"], ["offset", "length"]), {
+    message: 'missing argument: from; unknown argument: arguments. Required fields: ["from"]. Optional fields: ["offset","length"]. Received fields: ["arguments"].',
+  })
+  assert.doesNotThrow(() => exactArguments({ value: null }, ["value"]))
+  assert.doesNotThrow(() => exactArguments({ value: false }, ["value"]))
+})
 
 test("observations are addressed evidence for one decision and survive Bundle replay", () => {
   const memory = volatileMemory()
@@ -39,7 +47,7 @@ test("observations are addressed evidence for one decision and survive Bundle re
   const context = processor.compile(observed)
   assert.match(JSON.stringify(observation(context)?.content), new RegExp(reference(value)))
   assert.deepEqual(reading(context), { elapsedMilliseconds: 25 })
-  assert.deepEqual(context.messages.slice(0, -1), processor.compile(origin).messages)
+  assert.deepEqual(context.messages.slice(1), processor.compile(origin).messages)
   assert.ok(!context.addresses.includes(observed.toString()))
   assert.ok(!context.addresses.includes(origin.toString()))
   assert.equal(processor.registers(observed).base.toString(), origin.toString())
@@ -116,10 +124,11 @@ test("Machine records shared admissions and local frame measurements before ever
     assert.equal(observation["currentGenerationIncluded"], true)
     assert.equal(computation["request"], context.request)
     assert.deepEqual(computation["modelSteps"], context.system === "root" ? { admitted: index === 0 ? 1 : 2 } : { admitted: 1, limit: 3, remaining: 2 })
-    assert.equal(context.messages.filter(message => message.role === "user" && message.source !== "machine").length, 1)
-    const native = compatibleMessages(context)
-    assert.equal(native.filter(message => JSON.stringify(message.content).includes("Machine observation")).length, 1)
-    assert.equal(native.at(-1)?.role, "user")
+    assert.equal(context.messages.filter(message => message.role === "user").length, 1)
+    const native = responsesInput(context)
+    assert.equal(native.filter(message => JSON.stringify(message).includes("Current machine observation")).length, 1)
+    assert.ok(native[0]?.type === "message" && native[0].role === "system")
+    assert.equal(native.at(-1)?.type, context.messages.some(message => message.role === "tool") ? "function_call_output" : "message")
   }
   assert.equal(machine.trace().events.filter(({ event }) => event.kind === "observation").length, 4)
   assert.equal(observation(machine.compile()), undefined)
@@ -155,25 +164,26 @@ test("resuming after an interrupted generation retains the sample and resets run
   assert.equal(restored.trace().events.filter(({ event }) => event.kind === "observation").length, 2)
 })
 
-test("provider feedback follows a complete native batch and counts toward request admission", () => {
+test("provider feedback is context before the conversation and counts toward request admission", () => {
   const context: Context = {
     request: "invocation", system: "program", tools: [], addresses: [],
     messages: [
+      { role: "system", source: "machine", content: [{ kind: "text", text: "observed state" }] },
       { role: "user", content: [{ kind: "text", text: "argument" }] },
       { role: "assistant", content: [], calls: [{ id: "c1", tool: "read", args: {} }] },
       { role: "tool", call: "c1", address: "result", content: [{ kind: "text", text: "read evidence" }] },
-      { role: "user", source: "machine", content: [{ kind: "text", text: "observed state" }] },
     ],
   }
-  const messages = compatibleMessages(context)
-  assert.deepEqual(messages.map(message => message.role), ["system", "user", "assistant", "tool", "user"])
-  assert.equal(messages.at(-1)?.content, "observed state", "the adapter adds no Machine policy or wording")
-  assert.throws(() => compatibleMessages({ ...context, messages: context.messages.filter(message => message.role !== "tool") }), /completion of a provider tool-call batch/)
-  const without = { ...context, messages: context.messages.slice(0, -1) }
-  const baseline = { model: "model", messages: compatibleMessages(without) }
+  const messages = responsesInput(context)
+  assert.deepEqual(messages.map(message => message.type), ["message", "message", "function_call", "function_call_output"])
+  assert.ok(messages[0]?.type === "message")
+  assert.equal(messages[0].content, "observed state", "the adapter adds no Machine policy or wording")
+  assert.throws(() => responsesInput({ ...context, messages: context.messages.filter(message => message.role !== "tool") }), /incomplete tool-call batch/)
+  const without = { ...context, messages: context.messages.slice(1) }
+  const baseline = { model: "model", input: responsesInput(without) }
   const bound = Buffer.byteLength(JSON.stringify(baseline))
   assertRequestBytes(baseline, bound)
-  assert.throws(() => assertRequestBytes({ ...baseline, messages }, bound), /request exceeds/)
+  assert.throws(() => assertRequestBytes({ ...baseline, input: messages }, bound), /request exceeds/)
 })
 
 test("invalid clocks fail without dispatch and do not hold Machine lifecycle", async () => {

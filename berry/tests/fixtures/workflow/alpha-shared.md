@@ -8,4 +8,4 @@ tools: []
 ---
 First invoke store with {"value":"ALPHA_SHARED"}. After its result,
 load with from equal to the returned Address. After the load result, answer exactly ALPHA_SHARED_OK.
-Use exactly one tool invocation per response.
+Use at most one tool invocation per response.
