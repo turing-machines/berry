@@ -13,6 +13,7 @@ import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import { encodeJson } from "../utils/json.ts"
 import type { Generation, Model } from "../processor/model.ts"
 import { checkFanout, checkStress, fanoutJobs } from "../scripts/fanout-check.ts"
+import { evalValue } from "../scripts/eval-value.ts"
 
 const bundle = compileSeed(readSource(new URL("./fixtures/fanout", import.meta.url).pathname), "main")
 
@@ -34,7 +35,7 @@ const evaluate = async (variant: string) => {
     assert.equal(context.messages.filter(message => message.role !== "system").length, 1, "each worker starts in its own clean frame")
     started.push(job.id)
     const value = ["worker-string", "wrapped-results"].includes(variant) ? String(job.n * job.n) : variant === "repaired-worker" && job.n === 1 ? 0 : job.n * job.n
-    const result = ScriptedModel.call("return", { value: { id: job.id, value } })
+    const result = ScriptedModel.say(JSON.stringify({ id: job.id, value }))
     if (variant === "sequential") return result
     return new Promise<Generation>((resolve) => {
       pending.push(() => resolve(result))
@@ -57,13 +58,13 @@ const evaluate = async (variant: string) => {
       if (!["inline", "worker-string", "repaired-worker", "json-text"].includes(variant)) return result.address
       const block = memory.get(Address.parse(result.address.slice(7)))
       assert.ok(block !== undefined)
-      const returned = JSON.parse(new TextDecoder().decode(block.data())) as { id: string; value: number | string }
+      const returned = evalValue(memory, block.address) as { id: string; value: number | string }
       const job = fanoutJobs.find((job) => job.id === returned.id)!
       return { id: returned.id, value: variant === "repaired-worker" ? job.n * job.n : Number(returned.value) }
     })
     const aggregate = { results: variant === "missing" ? values.slice(1) : variant === "wrapped-results" ? { item: values } : values, total: variant === "wrong-total" ? 386 : variant === "wrapped-results" ? "385" : 385 }
-    const returned = ScriptedModel.call("return", { value: variant === "json-text" ? JSON.stringify(aggregate) : aggregate })
-    return { ...returned, items: [{ kind: "text", text: "All assigned jobs are complete; results are in a different order." }, ...returned.items] }
+    const returned = ScriptedModel.say(JSON.stringify(variant === "json-text" ? JSON.stringify(aggregate) : aggregate))
+    return { ...returned, items: [{ kind: "text", text: "All assigned jobs are complete; results are in a different order.\n" }, ...returned.items] }
   } }
   const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, ...(burst ? { yield: variant === "host-burst" ? createHostYield() : () => setImmediate() } : {}), model: (target) => readContextDescriptor(memory, target).name === "worker" ? worker : main, observe: (event) => {
     trace.push(event)

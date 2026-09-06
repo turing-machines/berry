@@ -29,7 +29,7 @@ export type Event =
   | Readonly<{ kind: "observation"; predecessor: Address; value: Address }>
   | Readonly<{ kind: "rejection"; predecessor: Address; reason: string }>
   | Readonly<{ kind: "output"; predecessor: Address; items: readonly OutputItem[]; continuation?: Data }>
-  | Readonly<{ kind: "return"; predecessor: Address; content: Content; value: Address; continuation?: Data }>
+  | Readonly<{ kind: "return"; predecessor: Address; value: Address; continuation?: Data }>
   | Readonly<{ kind: "result"; predecessor: Address; request: Address; slot: number; value: Address }>
 
 export const contentEdges = (content: Content): readonly Address[] => content.flatMap((part) => part.kind === "text" ? [] : [part.address])
@@ -44,7 +44,7 @@ const eventEdges = (event: Event): readonly Address[] => {
     case "observation": values = [event.predecessor, event.value]; break
     case "rejection": values = [event.predecessor]; break
     case "output": values = [event.predecessor, ...event.items.flatMap((item) => isInvocation(item) ? [item.tool, item.argument] : contentEdges([item]))]; break
-    case "return": values = [event.predecessor, event.value, ...contentEdges(event.content)]; break
+    case "return": values = [event.predecessor, event.value]; break
     case "result": values = [event.predecessor, event.request, event.value]; break
   }
   if ((event.kind === "output" || event.kind === "return") && event.continuation !== undefined) values = [...values, event.continuation.address]
@@ -79,7 +79,7 @@ const eventJson = (event: Event, edges: readonly Address[]): Json => {
     case "observation": return { event: "observation", predecessor: edge(event.predecessor), value: edge(event.value) }
     case "rejection": return { event: "rejection", predecessor: edge(event.predecessor), reason: event.reason }
     case "output": return { event: "output", predecessor: edge(event.predecessor), items: event.items.map((item) => isInvocation(item) ? invocationJson(item, edge) : contentJson(item, edge)), ...continuation }
-    case "return": return { event: "return", predecessor: edge(event.predecessor), content: event.content.map((part) => contentJson(part, edge)), value: edge(event.value), ...continuation }
+    case "return": return { event: "return", predecessor: edge(event.predecessor), value: edge(event.value), ...continuation }
     case "result": return { event: "result", predecessor: edge(event.predecessor), request: edge(event.request), slot: event.slot, value: edge(event.value) }
   }
 }
@@ -139,11 +139,10 @@ const parseEvent = (value: Json, edges: readonly Address[]): Event => {
     })
     return { kind, predecessor: edgeAt(edges, event["predecessor"], "output predecessor"), items, ...parseContinuation(event["continuation"], edges) }
   }
-  if (kind === "return" && Array.isArray(event["content"])) {
+  if (kind === "return") {
     return {
       kind,
       predecessor: edgeAt(edges, event["predecessor"], "return predecessor"),
-      content: parseContent(event["content"], edges),
       value: edgeAt(edges, event["value"], "return value"),
       ...parseContinuation(event["continuation"], edges),
     }
@@ -213,13 +212,25 @@ export const invocationAt = (memory: Memory, request: Address, slot: number, rea
 }
 
 /** Canonical by-value representation of one model Content value. */
-export const contentBlock = (content: Content): Block => {
-  const edges = edgeSet(contentEdges(content))
+export const contentBlock = (content: Content, visible: readonly string[] = []): Block => {
+  // Final speech can hand off existing artifacts without a second model act.
+  // A spelling alone grants nothing: only references visible at emission bind.
+  const admitted = new Set(visible)
+  const references = content.flatMap(part => part.kind !== "text" ? []
+    : [...part.text.matchAll(/(?<![A-Za-z0-9_])sha256:([0-9a-f]{64})(?![A-Za-z0-9_])/g)]
+      .flatMap(match => admitted.has(match[1]!) ? [Address.parse(match[1]!)] : []))
+  const edges = edgeSet([...contentEdges(content), ...references])
   const edge = indexer(edges)
   return new Block(encodeJson(content.map((part) => contentJson(part, edge))), edges)
 }
 
-export const appendContent = (memory: Memory, content: Content): Address => {
-  const block = contentBlock(content)
+export const appendContent = (memory: Memory, content: Content, visible: readonly string[] = []): Address => {
+  const block = contentBlock(content, visible)
   return memory.append(block.data(), block.edges)
+}
+
+export const decodeContent = (block: Block): Content => {
+  const content = parseContent(decodeJson(block.data()), block.edges)
+  if (!contentBlock(content, block.edges.map(String)).equals(block)) throw new Error(`content is not canonical: ${block.address}`)
+  return content
 }

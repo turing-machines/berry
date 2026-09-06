@@ -13,9 +13,9 @@ Memory → Processor → Machine → World
   exchanges rooted closures as canonical Bundles.
 - `processor/` compiles one selected execution line into an LLM Context and
   records symmetric `invoke(tool Address, argument Address)` and
-  `result(request, value Address)` transitions. A context return materializes
-  data or selects one visible Block before recording that Address; its terminal
-  head remains only execution state.
+  `result(request, value Address)` transitions. Normal model completion delivers
+  the final message as an addressed value, carrying visible references mentioned
+  in its text. Its terminal head remains execution state.
 - `machine.ts` owns the selected head, asks the selected Model for each ready
   frame's next generation, drives fanout concurrently, records each success or
   executor failure through one result transition without cancelling siblings,
@@ -45,7 +45,7 @@ machine:
 write_file(source text) -> Source Address
 build(all Source Addresses) -> main ContextDescriptor Address
 call(sha256:root, value | sha256:argument) -> frame
-return(value | sha256:result) -> caller result
+final message + provider stop -> addressed caller result
 ```
 
 `build` links directly into the standing append-only Memory. It creates no
@@ -57,11 +57,17 @@ same linker as every other direct tool.
 At the Model boundary `sha256:<64 lowercase hex>` is a reference literal and
 must name a visible Block. The `sha256:` prefix is reserved: malformed references
 are errors. Every other string is ordinary text. The rule applies at every nesting depth.
-`store({value})`, `call.argument`, and `return.value` share canonical JSON
+`store({value})` and `call.argument` share canonical JSON
 materialization: references derive the unordered edge set, fields preserve roles,
 and arrays preserve order and repetitions. Strings and numbers remain distinct.
 A top-level reference selects the existing Block. Use file tools for exact bytes
 and `build` for programs.
+
+There is no model-facing `return` tool. Finish with an ordinary final message.
+Its exact text and media become the result; complete visible sha256 references
+in its text become graph edges available to the caller. The runtime does not
+parse final speech as JSON or select the last stored value. A stored artifact
+can be handed off by mentioning its address, without copying its contents.
 
 All application JSON text parsing uses `utils/parse-json.cjs`. Valid JSON
 passes unchanged; syntax errors fall back to the pinned `jsonrepair` dependency,
@@ -91,7 +97,7 @@ waiting + completed child/handler --Machine--> result + head
 Processor registers are derived from the selected graph line:
 
 ```text
-{ head, base, tag, frame? }
+{ head, tag, frame? }
 ```
 
 `tag` is the computation-space identifier analogous to an ASID. Context frames
@@ -142,11 +148,31 @@ npm run arch
 npm run check
 npm run eval:core
 npm run eval:processor -- minimax-m3
+npm run eval:deep -- --runs 3 minimax-m3 gpt-5-mini glm-5.3
 npm run eval:workflow -- minimax-m3 gpt-5-mini glm-5.3
 LOG=trace npm run eval:recursion -- minimax-m3 gpt-5-mini glm-5.3
 LOG=trace npm run eval:fanout -- minimax-m3 gpt-5-mini glm-5.3
 LOG=trace EVAL_WORKERS=100 npm run eval:stress -- minimax-m3 gpt-5-mini glm-5.3
 ```
+
+`eval:deep` exercises four addressed artifact programs: asymmetric branches of
+depth seven, dynamic recursion of depth six, dependent pipeline stages of depth
+five, and a shared DAG with repeated calls at depth five. Depth counts calls below
+the root. Task values, artifact references and ordering, call-tree coverage,
+parallel batch conformance, repetitions, and graph integrity are reported
+separately. Every Model decision is reconstructed from the exported root Bundle
+and checked for frame isolation and complete call/result pairing. Results and
+failures retain their Bundle, diagnostic log, trace, and summary under `EVAL_DIR`
+(a temporary directory by default). `--scenario NAME` selects one program;
+`scripted` selects the deterministic reference executor without provider calls.
+Parallel operand permutations preserve graph correctness; requested array order
+is reported separately as `orderOk`. Pipeline dependencies remain ordered.
+Message and handed-off artifact addresses are accepted when they preserve the
+actual invocation provenance. A skipped immediate child remains a failure.
+`node scripts/deep-inspect.ts EVAL_DIR [FILE_PREFIX]` rechecks saved graphs and writes per-frame
+arguments, operations, and results without invoking a Model. The matching tests
+also vary settlement order, cancel and restore at depths five through seven,
+inject a deep provider failure, and reject an invalid mixed batch atomically.
 
 `eval:core` is deterministic and includes runtime source compilation followed
 by an addressed call and an addressed Computer tool that is never mistaken for

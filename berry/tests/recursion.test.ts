@@ -33,13 +33,11 @@ const recursiveModel = (variant = "normal"): Model => ({ generate: async (contex
     assert.ok(result?.role === "tool")
     assert.deepEqual(call.args, { tool: argument.self, argument: { self: argument.self, n: argument.n - 1 } })
     const presented = result.content[0]
-    assert.ok(presented?.kind === "data")
-    assert.equal(presented.mediaType, "application/json")
-    assert.equal(`sha256:${presented.address}`, result.address)
-    value = argument.n * Number(parseJson(new TextDecoder().decode(presented.data)))
+    assert.ok(presented?.kind === "text")
+    value = argument.n * Number(parseJson(presented.text))
   }
   if (variant === "wrong" && argument.n === 4) value += 1
-  return { finishReason: "tool", items: [{ kind: "text", text: `Computed factorial for ${argument.n}: ${value}.` }, { kind: "call", tool: "return", arguments: { value: variant === "numeric-string" ? String(value) : value } }] }
+  return ScriptedModel.say(JSON.stringify(variant === "numeric-string" ? String(value) : value))
 } })
 
 test("runtime self recursion preserves visibility, returns values and survives Bundle restoration", async () => {
@@ -65,7 +63,7 @@ test("runtime self recursion preserves visibility, returns values and survives B
   assert.ok(report.frames.every((frame) => frame.target === target.toString()))
 })
 
-test("recursion eval accepts extra reads and prose, rejects wrong arithmetic and a nonrecursive shortcut", async () => {
+test("recursion eval accepts extra reads and numeric strings, rejects wrong arithmetic and a nonrecursive shortcut", async () => {
   for (const variant of ["normal", "read", "numeric-string", "wrong", "direct"]) {
     const memory = volatileMemory()
     const target = importBundle(memory, bundle)

@@ -4,12 +4,13 @@ import { eventReader, invocationAt, requestId, readEvent, type Event, type Event
 
 export type Registers = Readonly<{
   head: Address
-  base: Address
   tag: Address
   frame?: Address
 }>
 
 export type Line = readonly Readonly<{ address: Address; event: Event }>[]
+
+export const computationStart = (state: Registers): Address => state.frame ?? state.tag
 
 export const predecessor = (memory: Memory, event: Event, read?: EventReader): Address | undefined => {
   if (event.kind === "origin") return undefined
@@ -33,11 +34,11 @@ export const line = (memory: Memory, head: Address, read: EventReader = eventRea
 
 /** All registers are a fold of the selected head. */
 export const advanceRegisters = (memory: Memory, state: Registers | undefined, { address, event }: Line[number], read: EventReader): Registers => {
-  if (event.kind === "origin") return Object.freeze({ head: address, base: address, tag: address })
+  if (event.kind === "origin") return Object.freeze({ head: address, tag: address })
   if (state === undefined) throw new Error("execution line has no origin")
   if (event.kind === "frame") {
     invocationAt(memory, event.request, event.slot, read)
-    return Object.freeze({ head: address, base: address, tag: state.tag, frame: address })
+    return Object.freeze({ head: address, tag: state.tag, frame: address })
   }
   return Object.freeze({ ...state, head: address })
 }

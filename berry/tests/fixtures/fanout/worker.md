@@ -13,7 +13,7 @@ parameters:
 tools: []
 ---
 You handle only the job in your own invocation argument {id, n}.
-Compute n multiplied by n. Invoke return with value equal to the JSON object
+Compute n multiplied by n. Finish with the JSON object as your final message:
 {id: the original job id, value: the computed number}.
 In the accompanying text, state the same id and computed number for the caller.
 No further worker invocation is needed.

@@ -1,4 +1,3 @@
-import { decodeUtf8 } from "../utils/utf8.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { parseJson } from "../utils/parse-json.cjs"
 import assert from "node:assert/strict"
@@ -11,6 +10,7 @@ import type { ProcessorTrace } from "../processor/processor.ts"
 import { invocationAt, isInvocation, readEvent, requestId } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
 import { stressExpected } from "./stress-workload.ts"
+import { evalValue } from "./eval-value.ts"
 
 export const fanoutJobs = Object.freeze(Array.from({ length: 10 }, (_, index) => Object.freeze({ id: `job-${index + 1}`, n: index + 1 })))
 const sorted = <T extends { id: string }>(values: readonly T[]): T[] => [...values].sort((left, right) => left.id.localeCompare(right.id))
@@ -40,10 +40,16 @@ export const checkFanout = (memory: Memory, machine: Machine, tag: Address, trac
   const read = (address: Address): unknown => {
     const block = memory.get(address)
     assert.ok(block !== undefined)
-    return parseJson(decodeUtf8(block.data(), false)) as unknown
+    return evalValue(memory, address)
   }
   const object = (value: unknown): Record<string, unknown> => {
     value = jsonValue(value)
+    for (let depth = 0; depth < 8 && value !== null && typeof value === "object" && !Array.isArray(value) && !("id" in value) && !("total" in value); depth += 1) {
+      const fields = Object.values(value)
+      const objects = fields.filter(field => field !== null && typeof field === "object" && !Array.isArray(field))
+      if (objects.length !== 1 || fields.some(Array.isArray)) break
+      value = objects[0]
+    }
     assert.ok(value !== null && typeof value === "object" && !Array.isArray(value))
     return value as Record<string, unknown>
   }

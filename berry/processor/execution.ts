@@ -3,7 +3,7 @@ import type { Memory } from "../memory/memory.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
 import type { Tool, ToolInvocation, ToolSet } from "./invocation.ts"
 import { isInvocation, requestId, type Event, type EventReader } from "./record.ts"
-import { advanceRegisters, predecessor, type Line, type Registers } from "./registers.ts"
+import { advanceRegisters, computationStart, predecessor, type Line, type Registers } from "./registers.ts"
 
 export type Child = ToolInvocation & Readonly<{ frame: Address; head: Address }>
 export type PendingTool = ToolInvocation & Readonly<{ execute: Tool["execute"] }>
@@ -98,13 +98,13 @@ export class ExecutionIndex {
   }
 
   #remember(projection: Projection): void {
-    const base = projection.current.base.toString()
+    const base = computationStart(projection.current).toString()
     const previous = this.#bases.get(base)
     if (previous !== undefined) this.#heads.delete(previous.current.head.toString())
     this.#bases.set(base, projection)
     this.#heads.set(projection.current.head.toString(), projection)
     // Eviction changes work, never meaning; every miss replays standing events.
-    if (this.#heads.size > 4096) this.#forget(this.#heads.values().next().value!.current.base)
+    if (this.#heads.size > 4096) this.#forget(computationStart(this.#heads.values().next().value!.current))
   }
 
   #forget(base: Address): void {

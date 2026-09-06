@@ -20,6 +20,6 @@ Its contribution is quantity multiplied by unitCents. Ignore void rows and
 rows with zero or negative quantity. Sum eligible contributions in integer cents;
 do not convert to currency units or round. Check your multiplication and sum.
 
-Invoke return with value {id: the original job id, value: the numeric sum}.
+Finish with {id: the original job id, value: the numeric sum} as your final message.
 Include the same id and sum in a short accompanying explanation. Do not invoke
 other workers and do not substitute the task Address for your return value.

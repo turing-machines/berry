@@ -138,12 +138,12 @@ Use this development loop:
 Values use `sha256:<64 lowercase hex>` reference literals to select visible
 Blocks. The `sha256:` prefix is reserved: malformed references are errors.
 Every other string is text. This rule applies at every nesting depth. A top-level
-reference used as `call.argument`, `store.value`, or `return.value` selects the
+reference used as `call.argument` or `store.value` selects the
 existing Block; nested references derive the materialized Block's edges.
 Every materialized value, including a string, uses canonical JSON bytes.
 Use JSON fields for operand roles and arrays for sequences and repeated operands.
 
-`store({value: ...})` uses the same rule as arguments and explicit returns.
+`store({value: ...})` uses the same rule as arguments.
 There is no separate `data` or `edges` parameter. `load.from`, file-tool `from`,
 `stdin.from`, and each `build.sources` item take the exact reference string.
 Use file tools for exact source or binary bytes and `build` to resolve program
@@ -153,8 +153,8 @@ dependencies and their indices; do not construct ContextDescriptor bytes manuall
 Keep source files under `/workspace`. Before returning, leave the latest sources
 there and run the latest root. In the final response, report the source paths,
 the path containing `main`, built root Address, observed result, and any remaining
-limitation, and invoke `return` with `sha256:<ROOT>` as `value`. The accompanying
-text is the terminal explanation; the returned Address is the program value made
-directly visible to the caller. Do not merely spell the Address in text.
+limitation. Include the exact visible `sha256:<ROOT>` reference in that final
+message. Normal completion delivers the message to the caller and carries its
+visible references as graph edges, making the built program address usable.
 Addresses are runtime identities; source paths are durable handles for a later
 iteration.

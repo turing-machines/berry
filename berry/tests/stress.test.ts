@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { evalValue } from "../scripts/eval-value.ts"
 import test from "node:test"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
@@ -26,7 +27,7 @@ test("a repeating invalid worker exhausts its own budget without aborting its ca
     const argument = JSON.parse(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { id: string }
     return argument.id === "job-1"
       ? ScriptedModel.call("load", { from: `sha256:${"f".repeat(64)}` })
-      : ScriptedModel.call("return", { value: { id: argument.id, value: 0 } })
+      : ScriptedModel.say(JSON.stringify({ id: argument.id, value: 0 }))
   } }
   const main: Model = { generate: async (context) => {
     const results = context.messages.filter((message) => message.role === "tool")
@@ -34,7 +35,7 @@ test("a repeating invalid worker exhausts its own budget without aborting its ca
     assert.equal(results.length, 2)
     const values = results.map((result) => JSON.parse(new TextDecoder().decode(memory.get(Address.parse(result.address.slice(7)))!.data())) as Record<string, unknown>)
     assert.equal(values.filter((value) => value["error"] === "frame exceeded 3 processor steps").length, 1)
-    return ScriptedModel.call("return", { value: { results: results.map((result) => result.address), total: 0 } })
+    return ScriptedModel.say(JSON.stringify({ results: results.map((result) => result.address), total: 0 }))
   } }
   const machine = new Machine({ memory, heads: new VolatileHead(), frameSteps: 3, resultBytes: 10_000, model: (target) => readContextDescriptor(memory, target).name === "worker" ? worker : main, observe: (event) => trace.push(event) })
   const initial = machine.start(bundle, memory.append(encodeJson({ jobs }), jobs.map((job) => Address.parse(job.task.slice(7)))))
@@ -82,7 +83,7 @@ test("one hundred identical workers read distinct ledgers and join after reverse
     let value = 0
     for (const record of records) if (record.state === "paid" && record.quantity > 0) value += record.quantity * record.unitCents
     return new Promise<Generation>((resolve) => {
-      pending.push(() => resolve(ScriptedModel.call("return", { value: { id: job.id, value } })))
+      pending.push(() => resolve(ScriptedModel.say(JSON.stringify({ id: job.id, value }))))
       if (pending.length === jobs.length) pending.pop()!()
     })
   } }
@@ -91,10 +92,9 @@ test("one hundred identical workers read distinct ledgers and join after reverse
     if (results.length === 0) return ScriptedModel.bundle(...jobs.map((job) => ({ tool: "worker", args: job })))
     assert.equal(results.length, jobs.length)
     const total = results.reduce((sum, result) => {
-      const block = memory.get(Address.parse(result.address.slice(7)))!
-      return sum + (JSON.parse(new TextDecoder().decode(block.data())) as { value: number }).value
+      return sum + (evalValue(memory, Address.parse(result.address.slice(7))) as { value: number }).value
     }, 0)
-    return ScriptedModel.call("return", { value: { results: results.map((result) => result.address), total } })
+    return ScriptedModel.say(JSON.stringify({ results: results.map((result) => result.address), total }))
   } }
   const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, model: (target) => readContextDescriptor(memory, target).name === "worker" ? worker : main, observe: (event) => {
     trace.push(event)
@@ -144,13 +144,13 @@ test("a hundred-worker batch contains one executor failure and drains cancellati
         }
         if (job.id === "job-17") throw new Error("injected worker failure")
       }
-      return ScriptedModel.call("return", { value: { id: job.id, value: 0 } })
+      return ScriptedModel.say(JSON.stringify({ id: job.id, value: 0 }))
     } }
     const main: Model = { generate: async (context) => {
       const results = context.messages.filter((message) => message.role === "tool")
       if (results.length === 0) return ScriptedModel.bundle(...jobs.map((job) => ({ tool: "worker", args: job })))
       assert.equal(results.length, 100)
-      return ScriptedModel.call("return", { value: { results: results.map((result) => result.address), total: 0 } })
+      return ScriptedModel.say(JSON.stringify({ results: results.map((result) => result.address), total: 0 }))
     } }
     const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, model: (target) => readContextDescriptor(memory, target).name === "worker" ? worker : main, observe: (event) => trace.push(event) })
     const initial = machine.start(bundle, memory.append(encodeJson({ jobs }), jobs.map((job) => Address.parse(job.task.slice(7)))))

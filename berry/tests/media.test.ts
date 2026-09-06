@@ -8,7 +8,7 @@ import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Context } from "../processor/model.ts"
 import { Processor } from "../processor/processor.ts"
-import { readEvent } from "../processor/record.ts"
+import { decodeContent, readEvent } from "../processor/record.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { encodeJson } from "../utils/json.ts"
 import { inputContent } from "../server/input.ts"
@@ -55,21 +55,29 @@ test("Processor stores binary model output in the same algebra", () => {
   const processor = new Processor(memory, processorOptions)
   const origin = processor.origin(target, argument(memory))
   const output = processor.step(processor.state(origin), {
-    items: [{ kind: "data", data: bytes(9, 8, 7), mediaType: "audio/mpeg" }],
+    items: [{ kind: "text", text: "Listen" }, { kind: "data", data: bytes(9, 8, 7), mediaType: "audio/mpeg" }],
     finishReason: "stop",
   })
   const event = readEvent(memory, output)
   assert.equal(event.kind, "return")
-  const data = event.kind === "return" ? event.content[0] : undefined
+  const data = event.kind === "return" ? decodeContent(memory.get(event.value)!)[1] : undefined
   assert.ok(data?.kind === "data")
   assert.deepEqual(memory.get(data.address)?.data(), bytes(9, 8, 7))
+  assert.ok(!memory.get(output)!.edges.some(edge => edge.equals(data.address)), "media dependencies belong to the content value")
+  assert.deepEqual(processor.compile(output).messages.at(-1)?.content, [
+    { kind: "text", text: "Listen" },
+    { kind: "data", address: data.address.toString(), data: bytes(9, 8, 7), mediaType: "audio/mpeg" },
+  ])
   assert.equal(processor.status(output), "terminal")
   const restored = volatileMemory()
   const restoredHead = importBundle(restored, exportBundle(memory, output))
   const restoredEvent = readEvent(restored, restoredHead)
-  const restoredData = restoredEvent.kind === "return" ? restoredEvent.content[0] : undefined
+  const restoredData = restoredEvent.kind === "return" ? decodeContent(restored.get(restoredEvent.value)!)[1] : undefined
   assert.ok(restoredData?.kind === "data")
   assert.deepEqual(restored.get(restoredData.address)?.data(), bytes(9, 8, 7))
+  const cold = new Processor(restored, processorOptions)
+  assert.deepEqual(cold.compile(restoredHead), processor.compile(output))
+  assert.deepEqual(cold.compile(cold.input(restoredHead, [{ kind: "text", text: "continue" }])).messages.slice(0, -1), processor.compile(output).messages)
 })
 
 test("context result preserves binary output as tool-result content", () => {

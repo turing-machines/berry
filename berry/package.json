@@ -11,6 +11,7 @@
     "indexer": "node indexer/main.ts",
     "eval:core": "node scripts/core-eval.ts",
     "eval:processor": "node scripts/core-eval.ts && node scripts/processor-eval.ts",
+    "eval:deep": "node scripts/deep-eval.ts",
     "eval:workflow": "node scripts/workflow-eval.ts",
     "eval:recursion": "node scripts/workflow-eval.ts --recursion",
     "eval:fanout": "node scripts/workflow-eval.ts --fanout",

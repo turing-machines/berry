@@ -6,8 +6,9 @@ import type { Machine, MachineTrace } from "../machine.ts"
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"
-import { invocationAt, isInvocation, readEvent, requestId } from "../processor/record.ts"
+import { decodeContent, invocationAt, isInvocation, readEvent, requestId } from "../processor/record.ts"
 import { contextInvocation, line, registers } from "../processor/registers.ts"
+import { evalValue } from "./eval-value.ts"
 
 /** Check the returned value independently of wording; require evidence that recursion was exercised. */
 export const checkRecursion = (memory: Memory, machine: Machine, tag: Address, trace: readonly (MachineTrace | ProcessorTrace)[], n: number) => {
@@ -32,10 +33,10 @@ export const checkRecursion = (memory: Memory, machine: Machine, tag: Address, t
     assert.equal(terminal.kind, "return")
     if (terminal.kind !== "return") return
     artifact = terminal.value.toString()
-    finalText = terminal.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n")
     const block = memory.get(terminal.value)
     assert.ok(block !== undefined)
-    value = parseJson(decodeUtf8(block.data(), false)) as unknown
+    finalText = decodeContent(block).flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n")
+    value = evalValue(memory, terminal.value)
     if (typeof value === "string" && value.trim() !== "") value = Number(value)
     assert.equal(value, expected)
   })

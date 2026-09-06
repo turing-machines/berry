@@ -11,7 +11,7 @@ frozen canon.
 
 Berry has two irreducible halves: append-only graph Memory and Processor
 execution over it. Memory contains immutable, content-addressed Blocks. A
-computation's complete register state is `head`, `base`, `tag`, and
+computation's complete register state is `head`, `tag`, and
 optional `frame`; it is derived from the standing graph. Machine owns
 lifecycle, World is the outside door, and clients render public projections.
 

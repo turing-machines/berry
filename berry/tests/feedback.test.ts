@@ -14,6 +14,7 @@ import { appendValue, exactArguments, reference } from "../processor/invocation.
 import type { Context, Model } from "../processor/model.ts"
 import { Processor } from "../processor/processor.ts"
 import { appendEvent, readEvent } from "../processor/record.ts"
+import { computationStart } from "../processor/registers.ts"
 import { decodeJson, jsonObject } from "../utils/json.ts"
 
 const options = { resultBytes: 4096 }
@@ -50,7 +51,7 @@ test("observations are addressed evidence for one decision and survive Bundle re
   assert.deepEqual(context.messages.slice(1), processor.compile(origin).messages)
   assert.ok(!context.addresses.includes(observed.toString()))
   assert.ok(!context.addresses.includes(origin.toString()))
-  assert.equal(processor.registers(observed).base.toString(), origin.toString())
+  assert.equal(computationStart(processor.registers(observed)).toString(), origin.toString())
   const bundle = exportBundle(memory, observed)
   const restored = volatileMemory()
   const head = importBundle(restored, bundle)

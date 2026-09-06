@@ -11,16 +11,16 @@ import { line, predecessor, registers, type Line, type Registers } from "./regis
 import { ExecutionIndex, type Child, type PendingTool, type ProcessorStatus } from "./execution.ts"
 export type { Child, PendingTool, ProcessorStatus } from "./execution.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
-import { decodeInvocation, decodeReturn, CALL_NAME, materialize, returnDefinition, ToolSet, type Tool, type ToolInvocation } from "./invocation.ts"
+import { decodeInvocation, CALL_NAME, materialize, ToolSet, type Tool, type ToolInvocation } from "./invocation.ts"
 import { processorTools } from "./tools.ts"
 
 export type ProcessorTrace =
   | Readonly<{ kind: "processor.origin"; head: string; target: string; argument: string }>
   | Readonly<{ kind: "processor.input"; before: string; after: string }>
-  | Readonly<{ kind: "processor.step.begin"; head: string; base: string; tag: string; frame?: string }>
+  | Readonly<{ kind: "processor.step.begin"; head: string; tag: string; frame?: string }>
   | Readonly<{ kind: "processor.context"; head: string; messages: number; visibleAddresses: number }>
   | Readonly<{ kind: "processor.output"; address: string; kinds: readonly string[]; invocations: readonly Readonly<{ tool: string; argument: string; name: string }>[] }>
-  | Readonly<{ kind: "processor.return"; address: string; value: string; explicit: boolean }>
+  | Readonly<{ kind: "processor.return"; address: string; value: string }>
   | Readonly<{ kind: "processor.rejection"; before: string; after: string; reason: string }>
   | Readonly<{ kind: "processor.result"; request: string; slot: number; tool: string; name: string; value: string }>
   | Readonly<{ kind: "processor.fork"; request: string; slot: number; target: string; frame: string; selection: string }>
@@ -159,9 +159,8 @@ export class Processor {
 
   #step(state: Extract<ProcessorState, { status: "ready" }>, generation: Generation): Address {
     const { registers: before, compiled } = state
-    this.#observe?.({ kind: "processor.step.begin", head: before.head.toString(), base: before.base.toString(), tag: before.tag.toString(), ...(before.frame === undefined ? {} : { frame: before.frame.toString() }) })
+    this.#observe?.({ kind: "processor.step.begin", head: before.head.toString(), tag: before.tag.toString(), ...(before.frame === undefined ? {} : { frame: before.frame.toString() }) })
     let items: OutputItem[]
-    let returned: Address | undefined
     let continuation: Readonly<{ continuation?: Data }> = {}
     try {
       items = generation.items.flatMap((item): OutputItem[] => {
@@ -169,18 +168,10 @@ export class Processor {
         if (item.kind === "data") {
           return [{ kind: "data", address: this.#memory.append(item.data, []), mediaType: mediaType(item.mediaType) }]
         }
-        if (item.tool === returnDefinition.name) {
-          if (returned !== undefined) throw new Error("generation has more than one return")
-          returned = decodeReturn(this.#memory, compiled.context, jsonObject(item.arguments, `${item.tool} arguments`))
-          return []
-        }
         return [invocation(this.#memory, this.#tools, item, compiled)]
       })
       const invocations = items.filter(isInvocation)
-      if (returned !== undefined) {
-        if (generation.finishReason !== "tool") throw new Error(`return has model finish reason ${generation.finishReason}`)
-        if (invocations.length !== 0) throw new Error("return cannot accompany an invocation")
-      } else if (generation.finishReason === "tool" && invocations.length === 0) {
+      if (generation.finishReason === "tool" && invocations.length === 0) {
         throw new Error("model finish reason tool has no invocation")
       } else if (generation.finishReason !== "tool" && invocations.length !== 0) {
         throw new Error(`model finish reason ${generation.finishReason} has an invocation`)
@@ -198,10 +189,10 @@ export class Processor {
     }
 
     const content = items.filter(isOutputContent)
-    if (returned !== undefined || generation.finishReason === "stop") {
-      const value = returned ?? appendContent(this.#memory, content)
-      const completed = appendEvent(this.#memory, { kind: "return", predecessor: before.head, content, value, ...continuation })
-      this.#observe?.({ kind: "processor.return", address: completed.toString(), value: value.toString(), explicit: returned !== undefined })
+    if (generation.finishReason === "stop") {
+      const value = appendContent(this.#memory, content, compiled.context.addresses)
+      const completed = appendEvent(this.#memory, { kind: "return", predecessor: before.head, value, ...continuation })
+      this.#observe?.({ kind: "processor.return", address: completed.toString(), value: value.toString() })
       this.#observe?.({ kind: "processor.step.end", before: before.head.toString(), after: completed.toString() })
       return completed
     }

@@ -1,7 +1,8 @@
 import { decodeUtf8 } from "../utils/utf8.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { LogConfig, Logger, StderrSink } from "../utils/log.ts"
-import { decodeJson, encodeJson } from "../utils/json.ts"
+import { encodeJson } from "../utils/json.ts"
+import { evalValue } from "./eval-value.ts"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
@@ -165,7 +166,7 @@ const run = async (name: string) => {
         await machine.run(limits.maxSteps - totalSteps, signal)
         executionOk = machine.status === "terminal"
         const terminal = readEvent(memory, machine.head)
-        if (terminal.kind === "return") artifact = decodeJson(memory.get(terminal.value)!.data())
+        if (terminal.kind === "return") artifact = evalValue(memory, terminal.value)
       },
       verify,
       feedback: (result, round) => {

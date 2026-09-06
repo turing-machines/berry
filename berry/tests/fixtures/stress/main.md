@@ -32,7 +32,7 @@ returns {id, value}, where value is its partition's eligible revenue in integer
 cents. Use load on a returned reference when you need its exact value. Results
 arrive in arbitrary order. Repair incorrect results or retry failed jobs if needed.
 
-Invoke return with value {results: [...], total: ...}. Include all job results,
+Finish with {results: [...], total: ...} as your final message. Include all job results,
 either as the exact returned sha256 references or as inline {id, value} objects
 with numeric values. total must be the numeric sum of all collected values.
 Do not return merely a text report or an incomplete subset. Result order and

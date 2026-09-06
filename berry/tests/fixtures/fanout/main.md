@@ -30,7 +30,7 @@ may arrive in any order; associate each result with its job by id. Each worker
 returns {id, value}, where value is n squared. If a result needs inspection,
 use load on its returned Address. Retry failed or incorrect jobs if necessary.
 
-Invoke return with value equal to an object:
+Finish with this object as your final message:
   {results: [the ten worker result references], total: sum of their values}
 
 Use each exact visible sha256 result reference in results, so the final artifact

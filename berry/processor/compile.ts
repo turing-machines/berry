@@ -6,10 +6,10 @@ import type { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { decodeText } from "./text.ts"
 import type { Context, ContextMessage, MessagePart, ToolDefinition } from "./model.ts"
-import { contextInvocation, line, type Line, type Registers } from "./registers.ts"
-import { contentBlock, contentEdges, eventReader, invocationAt, isInvocation, isOutputContent, requestId, type Content, type Event, type EventReader, type Invocation } from "./record.ts"
+import { computationStart, contextInvocation, line, type Line, type Registers } from "./registers.ts"
+import { decodeContent, contentEdges, eventReader, invocationAt, isInvocation, isOutputContent, requestId, type Content, type Event, type EventReader, type Invocation } from "./record.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
-import { encodeInvocation, encodeValue, CALL_NAME, reference, returnDefinition, visibleInvocation, type ToolSet } from "./invocation.ts"
+import { encodeInvocation, encodeValue, CALL_NAME, reference, visibleInvocation, type ToolSet } from "./invocation.ts"
 
 const blockText = (block: Block, resultBytes: number): string => {
   const bytes = block.data()
@@ -92,8 +92,8 @@ const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result
     const returned = read(terminal)
     const frame = contextFrame(memory, terminal, read)
     if (!frame.request.equals(result.request) || frame.slot !== result.slot) throw new Error("context result does not match its frame")
-    if (returned.kind === "return" && returned.value.equals(result.value) && contentBlock(returned.content).address.equals(result.value)) {
-      return { content: contentParts(memory, returned.content), addresses: contentEdges(returned.content) }
+    if (returned.kind === "return" && returned.value.equals(result.value)) {
+      return { content: contentParts(memory, decodeContent(block)), addresses: block.edges }
     }
   }
   return valueProjection(block, resultBytes)
@@ -121,12 +121,12 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   const contexts = descriptor.tools.map((address) => {
     const definition = readContextDescriptor(memory, address)
     const name = definition.name
-    if (name === CALL_NAME || name === returnDefinition.name || tools.named(name) !== undefined) throw new Error(`context descriptor name collides with tool: ${name}`)
+    if (name === CALL_NAME || tools.named(name) !== undefined) throw new Error(`context descriptor name collides with tool: ${name}`)
     if (names.has(name)) throw new Error(`duplicate tool name: ${name}`)
     names.add(name)
     return Object.freeze({ address, definition })
   }).sort((left, right) => left.definition.name < right.definition.name ? -1 : left.definition.name > right.definition.name ? 1 : 0)
-  const base = history.findIndex(({ address }) => address.equals(state.base))
+  const base = history.findIndex(({ address }) => address.equals(computationStart(state)))
   if (base < 0) throw new Error("base is not on the selected line")
   const addresses = new Set<string>(text.edges.filter((edge) => system.includes(reference(edge))).map(String))
   addresses.add(invoked.argument.toString())
@@ -173,9 +173,10 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       messages.push({ role: "assistant", content: contentParts(memory, words), ...(calls.length === 0 ? {} : { calls }), ...continuationProjection(memory, event) })
     }
     if (event.kind === "return") {
+      const block = memory.get(event.value)!
       addresses.add(event.value.toString())
-      for (const visible of contentEdges(event.content)) addresses.add(visible.toString())
-      messages.push({ role: "assistant", content: contentParts(memory, event.content), ...continuationProjection(memory, event) })
+      for (const visible of block.edges) addresses.add(visible.toString())
+      messages.push({ role: "assistant", content: contentParts(memory, decodeContent(block)), ...continuationProjection(memory, event) })
     }
     if (event.kind === "selection") {
       const frame = contextFrame(memory, event.head, read)
@@ -201,7 +202,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     request: invoked.request,
     system,
     messages: Object.freeze(messages),
-    tools: Object.freeze([...contexts.map((binding) => binding.definition), ...tools.bindings.map((binding) => binding.definition), ...visibleInvocation(memory, tools, visible), returnDefinition]),
+    tools: Object.freeze([...contexts.map((binding) => binding.definition), ...tools.bindings.map((binding) => binding.definition), ...visibleInvocation(memory, tools, visible)]),
     addresses: visible,
   })
   return Object.freeze({ target: invoked.target, context, contexts: Object.freeze(contexts) })

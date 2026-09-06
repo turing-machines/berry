@@ -44,7 +44,7 @@ Never build a static self-dependency or substitute a source path for self.
 
 Use connected filesystem and process tools explicitly to create and run code.
 The definition bodies are instructions, not automatically executed scripts.
-Use write_file for exact source bytes. store takes {value: JSON}; sha256: strings are reserved reference literals. Use exact reference strings in load.from, file-tool from, and return.value when selecting a Block.
+Use write_file for exact source bytes. store takes {value: JSON}; sha256: strings are reserved reference literals. Use exact reference strings in load.from, file-tool from when selecting a Block.
 Observe process exit status through spawn/stdin and stop abandoned processes.
 Process output events contain hex-encoded bytes. For readable longer diagnostics,
 redirect output into a file in your workspace and use read_file on that file.
@@ -156,7 +156,7 @@ Read child results through load when the presentation is incomplete.
 
 Return protocol
 
-Invoke return with a structured value containing status (complete or incomplete),
+Finish with a structured final message containing status (complete or incomplete),
 kind (game or contribution), workspace, artifact paths/references, build command,
 test evidence, remaining defects, subjective checks still unverified, and actual
 work performed. For a root game include releaseDirectory, entryPoint, controls,

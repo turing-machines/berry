@@ -71,7 +71,7 @@ test("address rejection suggests a unique visible transcription repair without r
     for (const attempt of [
       () => visibleAddress(visible, `sha256:${typo}`, "call.tool"),
       () => materialize(memory, visible, { nested: [`sha256:${typo}`] }, "store.value"),
-      () => materialize(memory, visible, `sha256:${typo}`, "return.value"),
+      () => materialize(memory, visible, `sha256:${typo}`, "store.value"),
     ]) assert.throws(attempt, (error) => {
       assert.ok(error instanceof Error)
       assert.match(error.message, /is not a valid sha256: reference/)

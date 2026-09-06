@@ -64,7 +64,7 @@ const traceEvent = (event: Event): WireTraceEvent => {
   if (event.kind === "rejection") return { kind: event.kind, predecessor: event.predecessor.toString(), reason: event.reason }
   const continuation = (event.kind === "output" || event.kind === "return") && event.continuation !== undefined ? { continuation: traceContentItem(event.continuation) } : {}
   if (event.kind === "output") return { kind: event.kind, predecessor: event.predecessor.toString(), items: event.items.map(traceItem), ...continuation }
-  if (event.kind === "return") return { kind: event.kind, predecessor: event.predecessor.toString(), content: event.content.map(traceContentItem), value: event.value.toString(), ...continuation }
+  if (event.kind === "return") return { kind: event.kind, predecessor: event.predecessor.toString(), value: event.value.toString(), ...continuation }
   return { kind: event.kind, predecessor: event.predecessor.toString(), request: event.request.toString(), slot: event.slot, value: event.value.toString() }
 }
 
@@ -245,7 +245,6 @@ export class BerryServer {
     return {
       ...state,
       head: trace.registers.head.toString(),
-      base: trace.registers.base.toString(),
       tag: trace.registers.tag.toString(),
       ...(trace.registers.frame === undefined ? {} : { frame: trace.registers.frame.toString() }),
       events: trace.events.map(({ address, event }) => ({ address: address.toString(), event: traceEvent(event) })),

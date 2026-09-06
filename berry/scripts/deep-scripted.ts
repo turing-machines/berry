@@ -1,0 +1,61 @@
+import assert from "node:assert/strict"
+import { ScriptedModel } from "../adapters/scripted-model.ts"
+import type { Context, Generation } from "../processor/model.ts"
+import { decodeJson, jsonObject, type Json } from "../utils/json.ts"
+import { parseJson } from "../utils/parse-json.cjs"
+import { speechValue } from "./eval-value.ts"
+
+export const deepArgument = (context: Context): Readonly<Record<string, Json>> => {
+  const first = context.messages.find(message => message.role === "user")?.content[0]
+  assert.ok(first?.kind === "text")
+  const value = first.text.split("\nArgument: ")[1]?.split("\nArgument address:")[0]
+  assert.ok(value !== undefined)
+  return jsonObject(parseJson(value), "argument")
+}
+
+// A small reference program consumes only the same projected messages as an LLM.
+// It has no Memory access and no mutable per-frame state to conceal restoration bugs.
+export const scriptedDeep = (context: Context): Generation => {
+  const args = deepArgument(context)
+  const calls = context.messages.flatMap(message => message.role === "assistant" ? message.calls ?? [] : [])
+  const results = context.messages.filter(message => message.role === "tool")
+  const value = (callId: string): Readonly<Record<string, Json>> => {
+    const result = results.find(message => message.call === callId)
+    const part = result?.content[0]
+    assert.ok(part !== undefined)
+    const presented = part.kind === "data" ? decodeJson(part.data) : part.text.split("\nedges {")[0]!
+    return jsonObject(speechValue(presented), "result")
+  }
+  const loaded = (address: Json | undefined) => {
+    const call = calls.find(call => call.tool === "load" && jsonObject(call.args, "load").from === address)
+    return call === undefined ? undefined : value(call.id)
+  }
+  const task = loaded(args.task)
+  if (task === undefined) return ScriptedModel.bundle(
+    { tool: "load", args: { from: args.task! } },
+    ...(args.previous === undefined ? [] : [{ tool: "load", args: { from: args.previous } }]),
+  )
+  const children = task.children as readonly Readonly<{ task: string; tool?: string }>[]
+  const childCalls = calls.filter(call => call.tool !== "load" && call.tool !== "store")
+  const previous = args.previous === undefined ? 0 : Number(loaded(args.previous)!.total)
+  if (childCalls.length < children.length) {
+    const selected = task.mode === "pipeline" ? children.slice(childCalls.length, childCalls.length + 1) : children
+    return ScriptedModel.bundle(...selected.map(child => {
+      const preceding = childCalls.at(-1)
+      const before = task.mode !== "pipeline" ? undefined : preceding === undefined ? args.previous : results.find(result => result.call === preceding.id)!.address
+      const argument = { task: child.task, ...(args.self === undefined ? {} : { self: args.self }), ...(before === undefined ? {} : { previous: before }) }
+      return args.self === undefined ? { tool: child.tool!, args: argument } : { tool: "call", args: { tool: args.self, argument } }
+    }))
+  }
+  const totals = childCalls.map(call => Number(value(call.id).total))
+  const total = Number(task.bias) + (task.mode === "pipeline" ? totals.at(-1) ?? previous : previous + totals.reduce((sum, value) => sum + value, 0))
+  const artifact = { id: task.id!, total, children: childCalls.map(call => results.find(result => result.call === call.id)!.address), ...(args.previous === undefined ? {} : { previous: args.previous }) }
+  if (task.id === "root") {
+    const stored = calls.find(call => call.tool === "store")
+    if (stored === undefined) return ScriptedModel.call("store", { value: artifact })
+    const address = results.find(result => result.call === stored.id)!.address
+    if (loaded(address) === undefined) return ScriptedModel.call("load", { from: address })
+    return ScriptedModel.say(JSON.stringify(address))
+  }
+  return ScriptedModel.say(JSON.stringify(artifact))
+}

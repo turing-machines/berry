@@ -282,7 +282,7 @@ discovery propagates Memory failures instead of silently hiding their addresses.
 Every other
 edge is a directly available ContextDescriptor. Their ToolDefinitions supply their names,
 descriptions, and JSON Schemas. Direct tool names are unique and cannot equal
-a connected tool name or the Processor's `call` or `return` projections. There is no separate Program, Scope,
+a connected tool name or the Processor's `call` projection. There is no separate Program, Scope,
 Environment, Namespace, Gate, function table, or named edge in Memory.
 
 The program denoted by a root ContextDescriptor is exactly its graph closure. Sharing is
@@ -314,7 +314,7 @@ input(predecessor, content)
 observation(predecessor, value)
 rejection(predecessor, reason)
 output(predecessor, items, continuation?)
-return(predecessor, content, value, continuation?)
+return(predecessor, value, continuation?)
 result(predecessor, request, slot, value)
 ```
 
@@ -347,8 +347,7 @@ edge set, independently of traversal order.
 A top-level reference selects the existing Block without wrapping it. It may
 select any Block, including raw file bytes or a ContextDescriptor.
 
-The same materialization operation governs `store.value`, invocation arguments,
-and explicit `return.value`. Model links must be visible; a connected handler
+The same materialization operation governs `store.value` and invocation arguments. Model links must be visible; a connected handler
 can resolve only links carried by its argument's edges. Validation precedes the
 value append. Host materialization uses the same notation and verifies standing
 links without a calling Model visibility check. A raw `call.tool` selector is
@@ -366,8 +365,9 @@ text(value) | data(address, mediaType)
 `data` projects the addressed Block's
 bytes as a native model content part under a canonical lowercase IANA media
 type. On outside input, and on binary Model output, Processor first appends the
-bytes as a leaf and records only `data(address, mediaType)` in the event. The
-event edge makes the bytes part of the execution closure. There is no Blob,
+bytes as a leaf and records `data(address, mediaType)` in content. Input and
+nonterminal output carry that content inline; a return addresses its Content
+Block. Both retain the bytes in the execution closure. There is no Blob,
 Attachment, Media Block, registry, URL, filename, or encoding in Memory.
 
 There is no mutable event. A later fact is another Block whose `predecessor`
@@ -378,11 +378,10 @@ Only the selected `head` is mutable outside Memory. All registers are a pure
 fold of its predecessor line:
 
 ```text
-Registers = { head, base, tag, frame? }
+Registers = { head, tag, frame? }
 ```
 
 - `head` is the selected newest event.
-- `base` is the exclusive lower bound of the projected event line.
 - `tag` identifies the computation space, analogous to a processor ASID. At
   initial origin it names that space's origin event; context frames inherit it.
 - `frame`, when present, is its most recent context frame. The current
@@ -390,11 +389,11 @@ Registers = { head, base, tag, frame? }
   Selections and results in a shared ancestral prefix are history, never runnable
   work of the current computation.
 - `target` and `argument` of a frame are derived from the invocation at its
-  request and slot; `base` is the frame itself. None is repeated in the frame.
+  request and slot. Neither is repeated in the frame.
 
 Machine start appends `origin(target=root, argument)`. Both operands must stand,
 and the target must decode as a ContextDescriptor. Origin has no predecessor and is the zero of its line.
-Its address becomes `head`, `base`, and `tag`, so the initial event window is
+Its address becomes `head` and `tag`, so the initial event window is
 empty. Any Model that produces a Generation can be replaced without changing
 the imported Bundle.
 
@@ -406,8 +405,8 @@ into a context:
 ```text
 request  = origin Address, or the exact frame request:slot
 system   = rendered text at the current ContextDescriptor's system edge
-messages = argument | input | rejection | output | result after base through head, plus observation at head, compiled to model roles
-tools    = direct ContextDescriptors + connected tools + visible raw call + return
+messages = argument | input | rejection | output | result after (frame ?? tag) through head, plus observation at head, compiled to model roles
+tools    = direct ContextDescriptors + connected tools + visible raw call
 ```
 
 The execution line is an event stream; the Model boundary is a message stream.
@@ -418,7 +417,7 @@ user message; this derived message is not an `input` event. It begins with
 The same execution directive applies to every origin and child frame, including
 an empty-object argument: the program has already been invoked. It changes only
 the Context presentation, never the argument Block or its identity. It then maps each
-projected event after `base` to exactly one message: input becomes its user content, output becomes an
+projected event after `frame ?? tag` to exactly one message: input becomes its user content, output becomes an
 assistant message with optional calls, result becomes a tool message, and a
 rejected invalid Generation becomes one user-role correction for the next Model
 step without becoming operator input. Frame
@@ -436,8 +435,8 @@ only in transports and adapters. Provider adapters render addressed UTF-8
 text/plain and application/json data as native text content while preserving
 the addressed content part in Context and the graph. This permits structured
 outside evidence to retain graph edges without requiring a binary-file modality.
-A context result projects its selected value through the same bounded Block
-projection as a connected result. A child's commentary cannot replace that value.
+Connected results and executor failures use bounded Block projection. Normally
+completed context results use the final-message projection described below.
 An untruncated Block whose JSON notation reconstructs its complete identity,
 including edges, projects as an addressed `application/json` data part. This
 uses the existing content algebra and supplies the interpretation at its use
@@ -504,10 +503,9 @@ partial batches and unsupported statuses fail before Processor execution.
 Unknown output acts fail rather than silently disappearing. Provider media
 extensions stay in the codec. There is no Chat Completions fallback.
 
-When the selected value is exactly the canonical Content Block of the terminal
-return, compilation renders its native content parts, preserving text and media
-without duplicating their encoding. Other return commentary remains on the
-child's event line and is not substituted into the parent's tool result.
+A terminal result is the canonical Content Block of the child's final message.
+Compilation renders its native text and media, with that Block's address and
+bound references, without expanding the child's history or referenced artifacts.
 Historical calls inline JSON arguments only within `resultBytes` and when applying the standing value
 notation reconstructs the exact argument Block, including its edges. Named calls
 require such an object argument; raw calls can inline any such JSON value.
@@ -524,9 +522,22 @@ wire limitation does not erase them from Context or Memory.
 Every generation carries the normalized model finish reason `stop`, `tool`, or
 `limit`. Processor lowers `tool` to a nonterminal output containing at least one
 invocation and lowers `limit` to a nonterminal invocation-free output. `stop`
-lowers to `return(content, value)`, where the default value is the canonical
-by-value Content Block. Explicit `return` lowers its `value` through the same
-value materialization rule as invocation arguments. A return cannot accompany an invocation. A computation is
+lowers to `return(value)`, where value is the canonical by-value Content Block
+and the sole source of final content. The event stores no duplicate content or
+direct media edges; those dependencies stand in its value Block. There is no model-facing return operation or selected return
+operand. The internal return event records completion; only normal provider
+stop completes a model computation. A stop cannot accompany an invocation.
+
+Final text remains exact text, including JSON-looking text. Complete
+`sha256:<64 lowercase hex>` tokens in it bind only addresses already visible
+in the emitting Context. Tokens cannot be embedded in a longer alphanumeric
+or underscore token. These references join the Content Block's media edges;
+unknown or malformed spellings remain unbound text and grant no authority.
+No JSON parsing, implicit last-store selection, or recursive content expansion
+occurs. A final message may contain the answer itself or hand off one or more
+stored artifacts. The caller receives the message address, its native content,
+and its bound references. This binding applies to final model speech, not
+arbitrary stored strings or outside file bytes. A computation is
 terminal exactly when its selected head is a return and its segment has no
 unresolved invocation.
 
@@ -560,7 +571,7 @@ and is neither persisted nor another authority over head or invocation state.
 Every index observation reads and verifies its requested head, any cached prefix
 head it consumes, unresolved request Blocks, and distinct executable context
 targets through Memory. Context compilation reads complete computation segments
-from their base; inherited caller prefixes are not rendered in child Contexts.
+from their frame or origin; inherited caller prefixes are not rendered in child Contexts.
 Explicit register folds and trace read complete selected histories; closure and
 Bundle export read the full reachable graph.
 Index reuse is not a full storage audit of unread historical ancestors. Corrupt
@@ -616,8 +627,7 @@ already-visible connected tools and valid ContextDescriptors, using the same
 predicate as invocation validation. This is the domain of an operation, not a
 type of Address or a stored classification of Blocks. Every Block remains
 available under the other interpretations their operations permit. All visible
-addresses remain available to load, store and
-return. Named tools remain available through their existing direct bindings.
+addresses remain available to load, store and mention in final speech. Named tools remain available through their existing direct bindings.
 Newly loaded or built references satisfying this operand contract enter the next projection without
 registration or aliases. The schema is guidance at the Model boundary;
 invocation still validates visibility and callability deterministically.
@@ -646,8 +656,7 @@ visible reference literal. A top-level reference in `argument` selects
 that visible Block; every other value is materialized, with every nested
 reference becoming an edge. The raw tool description explains the context-call
 boundary: the callee runs with its own argument, and its result resumes the caller
-with the caller's original invocation argument. The same lowering applies to every named tool and
-to explicit `return.value`. Neither form performs
+with the caller's original invocation argument. The same lowering applies to every named tool. Neither form performs
 path, alias, relative lookup, or context inheritance.
 
 A connected `Tool` is an explicitly composed vector entry:
@@ -714,8 +723,7 @@ mechanism:
 
 1. The Model output records the request on the caller line.
 2. The Processor appends a frame containing only the request and slot. Its
-   predecessor, target, and argument are derived from that invocation; base is
-   the frame Address.
+   predecessor, target, and argument are derived from that invocation.
 3. A non-projected selection advances the caller line and names its selected
    child head. Its first value is the frame itself.
 4. The frame Address is the initial child head. Folding it selects the child

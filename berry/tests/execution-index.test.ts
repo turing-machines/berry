@@ -31,10 +31,10 @@ test("indexed execution equals a fresh fold at every saved head and after rewind
   const memory = volatileMemory()
   const heads: Address[] = []
   const worker: Model = { generate: async (context) => context.messages.some((message) => message.role === "tool")
-    ? ScriptedModel.call("return", { value: 1 })
+    ? ScriptedModel.say(JSON.stringify(1))
     : ScriptedModel.call("store", { value: 1 }) }
   const main: Model = { generate: async (context) => context.messages.some((message) => message.role === "tool")
-    ? ScriptedModel.call("return", { value: "done" })
+    ? ScriptedModel.say(JSON.stringify("done"))
     : ScriptedModel.bundle(...Array.from({ length: 6 }, (_, index) => ({ tool: "worker", args: { id: String(index), n: index } }))) }
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: (target) => readContextDescriptor(memory, target).name === "worker" ? worker : main, observe: (event) => { if (event.kind === "machine.head") heads.push(Address.parse(event.after)) } })
   machine.start(bundle, memory.append(encodeJson({}), []))

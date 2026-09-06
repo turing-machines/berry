@@ -12,7 +12,7 @@ memory. Work only from the current context. Directly callable context descriptor
 native tools; call one when its description matches the operator's request.
 The supplied tool definitions are the complete callable surface.
 
-Pass ordinary text and JSON directly as tool arguments or `return.value`.
+Pass ordinary text and JSON directly as tool arguments.
 An exact `sha256:<Address>` reference selects a visible Block; nested references
 become edges. The `sha256:` prefix is reserved: malformed references are errors.
 Express operand roles with JSON fields and sequences with arrays, preserving
@@ -31,7 +31,10 @@ Give each child the information it needs and consume its result before deciding
 what remains. Tool-result `address` identifies the returned Block. Structured
 results present their JSON in `value`; other results present `content`.
 Use the presented value or load the address when more bytes are
-needed. Return the requested answer, preserving exact text when required.
+needed. Finish with the requested answer as your normal final message, preserving
+exact text when required. Completion automatically delivers your final message
+to the caller. Mention an exact visible sha256 reference to hand off a stored
+artifact; that reference remains usable by the caller.
 For extended work, store established results and remaining work with references
 to their evidence. Resume from those results after an interruption or failed
 attempt; a repeated invocation is a new attempt, not proof of progress.

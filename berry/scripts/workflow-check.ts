@@ -6,7 +6,7 @@ import type { Machine, MachineTrace } from "../machine.ts"
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"
-import { isInvocation, readEvent, requestId } from "../processor/record.ts"
+import { decodeContent, isInvocation, readEvent, requestId } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
 
 
@@ -25,7 +25,7 @@ export const checkWorkflow = (memory: Memory, machine: Machine, tag: Address, tr
     const terminal = readEvent(memory, machine.head)
     assert.equal(terminal.kind, "return")
     assert.equal(machine.registers.tag.toString(), tag.toString())
-    if (terminal.kind === "return") finalText = terminal.content.flatMap((item) => item.kind === "text" ? [item.text] : []).join("\n")
+    if (terminal.kind === "return") finalText = decodeContent(memory.get(terminal.value)!).flatMap((item) => item.kind === "text" ? [item.text] : []).join("\n")
   })
   check("resultsExactlyOnce", "mechanics", () => {
     const events = machine.trace().events

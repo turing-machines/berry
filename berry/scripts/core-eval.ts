@@ -68,7 +68,7 @@ const cases: readonly Case[] = [
       assert.equal(readContextDescriptor(memory, root).name, "shell")
       assert.equal(closure(memory, root).length, 4)
       const processor = new Processor(memory, { resultBytes })
-      assert.deepEqual(processor.compile(processor.origin(root, unit(memory))).tools.map((tool) => tool.name), ["language", "load", "store", "return"])
+      assert.deepEqual(processor.compile(processor.origin(root, unit(memory))).tools.map((tool) => tool.name), ["language", "load", "store"])
     },
   },
   {
@@ -228,16 +228,16 @@ const cases: readonly Case[] = [
           const results = context.messages.filter((message) => message.role === "tool").length
           const current = context.system
           const leaf = Object.values(artifacts).find((address) => current === `RETURN ${reference(address)}`)
-          if (leaf !== undefined) return ScriptedModel.call("return", { value: reference(leaf) })
+          if (leaf !== undefined) return ScriptedModel.say(JSON.stringify(reference(leaf)))
           if (current === "LEFT" && results === 0) return ScriptedModel.bundle({ tool: "left_a", args: {} }, { tool: "left_b", args: {} })
           if (current === "RIGHT" && results === 0) return ScriptedModel.bundle({ tool: "right_a", args: {} }, { tool: "right_b", args: {} })
           if (current === "LEFT" && results === 2) return ScriptedModel.call("store", { value: { label: "left", results: [reference(artifacts["left_a"]!), reference(artifacts["left_b"]!)] } })
           if (current === "RIGHT" && results === 2) return ScriptedModel.call("store", { value: { label: "right", results: [reference(artifacts["right_a"]!), reference(artifacts["right_b"]!)] } })
-          if (current === "LEFT") return ScriptedModel.call("return", { value: reference(leftAggregate) })
-          if (current === "RIGHT") return ScriptedModel.call("return", { value: reference(rightAggregate) })
+          if (current === "LEFT") return ScriptedModel.say(JSON.stringify(reference(leftAggregate)))
+          if (current === "RIGHT") return ScriptedModel.say(JSON.stringify(reference(rightAggregate)))
           if (results === 0) return ScriptedModel.bundle({ tool: "left", args: {} }, { tool: "right", args: {} })
           if (results === 2) return ScriptedModel.call("store", { value: { label: "root", results: [reference(leftAggregate), reference(rightAggregate)] } })
-          return ScriptedModel.call("return", { value: reference(finalAggregate) })
+          return ScriptedModel.say(JSON.stringify(reference(finalAggregate)))
         },
       }
       const memory = volatileMemory()
@@ -258,7 +258,7 @@ const cases: readonly Case[] = [
       machine.start(exportBundle(source, root), unit(memory))
       const result = await machine.run(32)
       const terminal = readEvent(memory, result.head)
-      assert.equal(terminal.kind === "return" ? terminal.value.toString() : undefined, finalAggregate.toString())
+      assert.deepEqual(terminal.kind === "return" ? memory.get(terminal.value)!.edges.map(String) : undefined, [finalAggregate.toString()])
       assert.deepEqual(memory.get(finalAggregate)?.edges.map(String), [leftAggregate, rightAggregate].sort((a, b) => Address.compare(a, b)).map(String))
       assert.deepEqual(memory.get(leftAggregate)?.edges.map(String), [artifacts["left_a"]!, artifacts["left_b"]!].sort((a, b) => Address.compare(a, b)).map(String))
       assert.deepEqual(memory.get(rightAggregate)?.edges.map(String), [artifacts["right_a"]!, artifacts["right_b"]!].sort((a, b) => Address.compare(a, b)).map(String))
@@ -296,8 +296,8 @@ const cases: readonly Case[] = [
           if (current === "PROGRAM_B") return ScriptedModel.say("PROGRAM_B_OK")
           if (current.startsWith("FACTORY_A ") && results === 0) return ScriptedModel.call("build", { sources: [reference(sourceA)] })
           if (current.startsWith("FACTORY_B ") && results === 0) return ScriptedModel.call("build", { sources: [reference(sourceB)] })
-          if (current.startsWith("FACTORY_A ")) return ScriptedModel.call("return", { value: reference(programA) })
-          if (current.startsWith("FACTORY_B ")) return ScriptedModel.call("return", { value: reference(programB) })
+          if (current.startsWith("FACTORY_A ")) return ScriptedModel.say(JSON.stringify(reference(programA)))
+          if (current.startsWith("FACTORY_B ")) return ScriptedModel.say(JSON.stringify(reference(programB)))
           if (results === 0) return ScriptedModel.bundle({ tool: "factory_a", args: {} }, { tool: "factory_b", args: {} })
           if (results === 2) return ScriptedModel.bundle(
             { tool: "call", args: { tool: reference(programA), argument: {} } },

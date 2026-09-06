@@ -1,6 +1,6 @@
 import { countValues } from "../utils/collections.ts"
 import { errorMessage } from "../utils/errors.cjs"
-import { decodeJson, encodeJson } from "../utils/json.ts"
+import { encodeJson } from "../utils/json.ts"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
@@ -19,7 +19,7 @@ import { closure } from "../memory/graph.ts"
 import { ModelCatalog } from "../model/catalog.ts"
 import type { Context, Generation, Model } from "../processor/model.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"
-import { readEvent } from "../processor/record.ts"
+import { decodeContent, readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
 import { checkProcessor, type ProcessorRequirements } from "./processor-check.ts"
 
@@ -176,10 +176,7 @@ for (const modelName of models) {
       machine.start(bundle, memory.append(encodeJson({ scenario: scenario.name }), []))
       const execution = await machine.run(128, AbortSignal.timeout(900_000))
       const terminal = readEvent(memory, execution.head)
-      const content = terminal.kind === "return" ? terminal.content.flatMap((item) => item.kind === "text" ? [item.text] : []).join("\n") : ""
-      // An explicit return may carry its answer entirely in the addressed value.
-      const value = terminal.kind === "return" && content === "" ? decodeJson(memory.get(terminal.value)!.data()) : undefined
-      const final = content || (typeof value === "string" ? value : "")
+      const final = terminal.kind === "return" ? decodeContent(memory.get(terminal.value)!).flatMap((item) => item.kind === "text" ? [item.text] : []).join("\n") : ""
       const outputs = trace.filter((event): event is Extract<ProcessorTrace, { kind: "processor.output" }> => event.kind === "processor.output")
       const actualInvocations = countValues(outputs.flatMap((event) => event.invocations.map((invocation) => invocation.name)))
       const forks = trace.filter((event): event is Extract<ProcessorTrace, { kind: "processor.fork" }> => event.kind === "processor.fork")

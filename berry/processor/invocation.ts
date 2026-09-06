@@ -9,7 +9,6 @@ import type { Context, ToolDefinition } from "./model.ts"
 import type { Invocation } from "./record.ts"
 
 const CALL_OPERANDS = ["tool", "argument"] as const
-const RETURN_OPERANDS = ["value"] as const
 export const REFERENCE_PREFIX = "sha256:"
 export const REFERENCE_PATTERN = `^${REFERENCE_PREFIX}[0-9a-f]{64}$`
 export const CALL_NAME = "call"
@@ -27,19 +26,6 @@ const invocationDefinition = (candidates: readonly Address[]): ToolDefinition =>
     },
   },
 }, "call definition")
-
-export const returnDefinition: ToolDefinition = toolDefinition({
-  name: "return",
-  description: `Complete this computation with any JSON value. An exact sha256:<Address> selects an existing visible Block; nested references derive edges. The sha256: prefix is reserved: malformed references are errors.`,
-  parameters: {
-    type: "object",
-    required: RETURN_OPERANDS,
-    additionalProperties: false,
-    properties: {
-      value: {},
-    },
-  },
-}, "return definition")
 
 export const parseReference = (value: Json | undefined, name: string): Address => {
   if (typeof value !== "string" || !value.startsWith(REFERENCE_PREFIX)) throw new Error(`${name} is not a ${REFERENCE_PREFIX} reference`)
@@ -90,7 +76,7 @@ export const encodeValue = (value: Json, name = "value", check = (_value: string
   return selected ?? new Block(data, found)
 }
 
-/** One value notation at host, invocation, store and return boundaries. */
+/** One value notation at host, invocation and store boundaries. */
 export const appendValue = (memory: Memory, value: Json, name = "value", check = (value: string, path: string): void => {
   const address = parseReference(value, path)
   if (memory.get(address) === undefined) throw new Error(`${path} does not stand: ${address}`)
@@ -131,12 +117,6 @@ export const decodeInvocation = (memory: Memory, context: Context, tools: ToolSe
   }
 }
 
-export const decodeReturn = (memory: Memory, context: Context, args: Readonly<Record<string, Json>>): Address => {
-  exactArguments(args, RETURN_OPERANDS)
-  if (args.value === undefined) throw new Error(`${returnDefinition.name}.value is missing`)
-  return materialize(memory, context, args.value, `${returnDefinition.name}.value`)
-}
-
 export const encodeInvocation = (invocation: Invocation): Readonly<{ tool: string; args: Json }> => ({
   tool: CALL_NAME,
   args: { tool: reference(invocation.tool), argument: reference(invocation.argument) },
@@ -168,7 +148,7 @@ export class ToolSet {
       }, "tool definition")
       const address = memory.append(encodeJson(definition), [])
       const { name } = definition
-      if (name === CALL_NAME || name === returnDefinition.name) throw new Error(`${name} is a processor projection`)
+      if (name === CALL_NAME) throw new Error(`${name} is a processor projection`)
       if (names.has(name)) throw new Error(`duplicate tool name: ${name}`)
       names.add(name)
       return Object.freeze({

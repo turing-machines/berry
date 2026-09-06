@@ -1,4 +1,3 @@
-import { decodeUtf8 } from "../utils/utf8.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { parseJson } from "../utils/parse-json.cjs"
 import assert from "node:assert/strict"
@@ -22,6 +21,7 @@ import type { Model } from "../processor/model.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"
 import { checkStress } from "./fanout-check.ts"
 import { stressJobs } from "./stress-workload.ts"
+import { evalValue } from "./eval-value.ts"
 
 const count = Number(process.env["EVAL_WORKERS"] ?? 100)
 const durable = process.argv.includes("--durable")
@@ -48,7 +48,7 @@ const trace: (MachineTrace | ProcessorTrace)[] = []
 const decode = (address: string) => {
   const block = memory.get(Address.parse(address.slice(7)))
   assert.ok(block !== undefined)
-  return parseJson(decodeUtf8(block.data(), false)) as Record<string, unknown>
+  return evalValue(memory, block.address) as Record<string, unknown>
 }
 const model: Model = { generate: async (context, signal) => {
   await yieldTurn(undefined, signal === undefined ? {} : { signal })
@@ -59,13 +59,13 @@ const model: Model = { generate: async (context, signal) => {
   if (argument.jobs !== undefined) {
     if (results.length === 0) return ScriptedModel.bundle(...argument.jobs.map((job) => ({ tool: "worker", args: job })))
     const values = results.map((result) => decode(result.address))
-    return ScriptedModel.call("return", { value: { results: results.map((result) => result.address), total: values.reduce((sum, result) => sum + Number(result["value"]), 0) } })
+    return ScriptedModel.say(JSON.stringify({ results: results.map((result) => result.address), total: values.reduce((sum, result) => sum + Number(result["value"]), 0) }))
   }
   if (results.length === 0) return ScriptedModel.call("load", { from: argument.task! })
   const records = decode(results[0]!.address)["records"] as { state: string; quantity: number; unitCents: number }[]
   let value = 0
   for (const record of records) if (record.state === "paid" && record.quantity > 0) value += record.quantity * record.unitCents
-  return ScriptedModel.call("return", { value: { id: argument.id!, value } })
+  return ScriptedModel.say(JSON.stringify({ id: argument.id!, value }))
 } }
 let completed = 0
 let selections = 0
