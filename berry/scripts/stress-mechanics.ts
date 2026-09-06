@@ -54,7 +54,7 @@ const model: Model = { generate: async (context, signal) => {
   await yieldTurn(undefined, signal === undefined ? {} : { signal })
   const first = context.messages[0]?.content[0]
   assert.ok(first?.kind === "text")
-  const argument = parseJson(first.text.slice("argument ".length).split("\n")[0]!) as { jobs?: { id: string; task: string }[]; id?: string; task?: string }
+  const argument = parseJson(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { jobs?: { id: string; task: string }[]; id?: string; task?: string }
   const results = context.messages.filter((message) => message.role === "tool")
   if (argument.jobs !== undefined) {
     if (results.length === 0) return ScriptedModel.bundle(...argument.jobs.map((job) => ({ tool: "worker", args: job })))

@@ -127,7 +127,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   for (const edge of argument.edges) if (renderedArgument.includes(reference(edge))) addresses.add(edge.toString())
   const messages: ContextMessage[] = [{
     role: "user",
-    content: [{ kind: "text", text: `argument ${renderedArgument}\nargument address ${argumentAddress}` }],
+    content: [{ kind: "text", text: `Execute this invocation using your instructions.\n\nArgument: ${renderedArgument}\nArgument address: ${argumentAddress}` }],
   }]
   const selected = new Map<string, Address>()
   for (let at = base + 1; at < history.length; at += 1) {

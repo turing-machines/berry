@@ -119,7 +119,7 @@ test("a running shell builds and immediately calls a nested fanout program", asy
       if (current === "LEFT") return ScriptedModel.say("LEFT_OK")
       if (current === "RIGHT") return ScriptedModel.say("RIGHT_OK")
       if (current === "PROGRAM") {
-        assert.match(compiled.messages[0]?.content[0]?.kind === "text" ? compiled.messages[0].content[0].text : "", /^argument \{"job":"smoke"\}/)
+        assert.match(compiled.messages[0]?.content[0]?.kind === "text" ? compiled.messages[0].content[0].text : "", /^Execute this invocation using your instructions\.\n\nArgument: \{"job":"smoke"\}/)
         if (results.length === 0) return ScriptedModel.bundle({ tool: "left", args: {} }, { tool: "right", args: {} })
         return ScriptedModel.say("PROGRAM_OK")
       }

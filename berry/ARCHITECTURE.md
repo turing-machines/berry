@@ -401,7 +401,12 @@ tools    = direct ContextDescriptors + connected tools + visible raw call + retu
 
 The execution line is an event stream; the Model boundary is a message stream.
 Compilation first projects the invocation argument exactly once as the first
-user message; this derived message is not an `input` event. It then maps each
+user message; this derived message is not an `input` event. It begins with
+`Execute this invocation using your instructions.`, then a blank line and
+`Argument: <rendered value>` followed by `Argument address: <reference>`.
+The same execution directive applies to every origin and child frame, including
+an empty-object argument: the program has already been invoked. It changes only
+the Context presentation, never the argument Block or its identity. It then maps each
 projected event after `base` to exactly one message: input becomes its user content, output becomes an
 assistant message with optional calls, result becomes a tool message, and a
 rejected invalid Generation becomes one user-role correction for the next Model

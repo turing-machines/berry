@@ -17,7 +17,7 @@ const bundle = compileSeed(readSource(new URL("./fixtures/recursion", import.met
 const recursiveModel = (variant = "normal"): Model => ({ generate: async (context) => {
   const first = context.messages[0]?.content[0]
   assert.ok(first?.kind === "text")
-  const argument = JSON.parse(first.text.slice("argument ".length).split("\n")[0]!) as { self: string; n: number }
+  const argument = JSON.parse(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { self: string; n: number }
   assert.ok(context.addresses.includes(argument.self.slice("sha256:".length)), "self must remain visible in every clean frame")
   const calls = context.messages.flatMap((message) => message.role === "assistant" ? message.calls ?? [] : [])
   if (variant === "read" && calls.length === 0) return ScriptedModel.call("load", { from: argument.self })

@@ -30,7 +30,7 @@ const evaluate = async (variant: string) => {
   const worker: Model = { generate: async (context) => {
     const first = context.messages[0]?.content[0]
     assert.ok(first?.kind === "text")
-    const job = JSON.parse(first.text.slice("argument ".length).split("\n")[0]!) as { id: string; n: number }
+    const job = JSON.parse(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { id: string; n: number }
     assert.equal(context.messages.length, 1, "each worker starts in its own clean frame")
     started.push(job.id)
     const value = ["worker-string", "wrapped-results"].includes(variant) ? String(job.n * job.n) : variant === "repaired-worker" && job.n === 1 ? 0 : job.n * job.n

@@ -82,7 +82,7 @@ for (const [index, name] of models.entries()) {
       if (context.messages.length !== 1) return providerWorker.generate(context, signal)
       const first = context.messages[0]?.content[0]
       assert.ok(first?.kind === "text")
-      const argument = parseJson(first.text.slice("argument ".length).split("\n")[0]!) as { task: string }
+      const argument = parseJson(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { task: string }
       const address = argument.task.slice(7)
       const wrong = `${address.slice(0, 48)}${address.slice(49)}${address.endsWith("0") ? "1" : "0"}`
       return ScriptedModel.call("load", { from: `sha256:${wrong}` })

@@ -23,7 +23,7 @@ test("a repeating invalid worker exhausts its own budget without aborting its ca
   const worker: Model = { generate: async (context) => {
     const first = context.messages[0]!.content[0]!
     assert.ok(first.kind === "text")
-    const argument = JSON.parse(first.text.slice("argument ".length).split("\n")[0]!) as { id: string }
+    const argument = JSON.parse(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { id: string }
     return argument.id === "job-1"
       ? ScriptedModel.call("load", { from: `sha256:${"f".repeat(64)}` })
       : ScriptedModel.call("return", { value: { id: argument.id, value: 0 } })
@@ -70,7 +70,7 @@ test("one hundred identical workers read distinct ledgers and join after reverse
   const worker: Model = { generate: async (context) => {
     const first = context.messages[0]?.content[0]
     assert.ok(first?.kind === "text")
-    const job = JSON.parse(first.text.slice("argument ".length).split("\n")[0]!) as { id: string; task: string }
+    const job = JSON.parse(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { id: string; task: string }
     assert.ok(context.addresses.includes(job.task.slice(7)))
     const results = context.messages.filter((message) => message.role === "tool")
     if (results.length === 0) return ScriptedModel.call("load", { from: job.task })
@@ -130,7 +130,7 @@ test("a hundred-worker batch contains one executor failure and drains cancellati
     const worker: Model = { generate: async (context, signal) => {
       const first = context.messages[0]?.content[0]
       assert.ok(first?.kind === "text")
-      const job = JSON.parse(first.text.slice("argument ".length).split("\n")[0]!) as { id: string }
+      const job = JSON.parse(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { id: string }
       if (!resume) {
         started += 1
         if (scenario === "cancellation") {

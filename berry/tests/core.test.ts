@@ -176,7 +176,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   const context = processor.compile(origin)
   assert.deepEqual(context.tools.map((tool) => tool.name), ["language", "load", "store", "return"])
   assert.doesNotMatch(context.system, /frontmatter|SKILL\.md|Programs:/)
-  assert.match(messageText(context.messages[0]), /^argument \{\}\nargument address sha256:[0-9a-f]{64}$/)
+  assert.match(messageText(context.messages[0]), /^Execute this invocation using your instructions\.\n\nArgument: \{\}\nArgument address: sha256:[0-9a-f]{64}$/)
   const caller = processor.step(processor.state(origin), ScriptedModel.call("language", { task: "create a program" }))
   const waiting = processor.state(caller)
   const child = waiting.status === "waiting" ? waiting.children[0]?.head : undefined
@@ -236,7 +236,7 @@ test("Processor lowers a ContextDescriptor tool to canonical invocation and pres
   assert.equal(childRegisters.base.toString(), frame.toString())
   const childContext = processor.compile(frame)
   assert.equal(childContext.system, "CHILD")
-  assert.match(messageText(childContext.messages[0]), /^argument \{"job":"x"\}\nargument address sha256:[0-9a-f]{64}$/)
+  assert.match(messageText(childContext.messages[0]), /^Execute this invocation using your instructions\.\n\nArgument: \{"job":"x"\}\nArgument address: sha256:[0-9a-f]{64}$/)
   assert.deepEqual(childContext.tools.map((tool) => tool.name), ["load", "store", "return"])
 
   const returned = processor.step(processor.state(frame), ScriptedModel.say("done"))
@@ -275,7 +275,7 @@ test("raw call retains its argument identity and projects its exact JSON operand
   const held = opened.kind === "frame" ? invocationAt(memory, opened.request, opened.slot) : undefined
   assert.ok(held?.kind === "invoke")
   assert.ok(held?.kind === "invoke" && held.argument.equals(supplied))
-  assert.match(messageText(processor.compile(frame).messages[0]), /^argument \{"query":"value"\}/)
+  assert.match(messageText(processor.compile(frame).messages[0]), /^Execute this invocation using your instructions\.\n\nArgument: \{"query":"value"\}/)
   const replay = processor.compile(caller).messages.at(-1)
   assert.deepEqual(replay?.role === "assistant" ? replay.calls?.[0]?.args : undefined, { tool: reference(child), argument: { query: "value" } })
 })
@@ -496,7 +496,7 @@ test("result projection folds every large Block and load reads bounded spans", a
   assert.equal(messageText(processor.compile(head).messages.at(-1)), "defg")
   assert.equal(decodeJson(memory.get(stored)!.data()), "abcdefgh")
   const invoked = processor.origin(root, stored)
-  assert.match(messageText(processor.compile(invoked).messages[0]), /^argument "abc\nvalue sha256:/)
+  assert.match(messageText(processor.compile(invoked).messages[0]), /^Execute this invocation using your instructions\.\n\nArgument: "abc\nvalue sha256:/)
   assert.equal(processor.compile(invoked).messages.length, 1)
 })
 
@@ -553,7 +553,7 @@ test("call and return symmetrically retain visible Addresses", async () => {
   const running = processor.state(launched)
   assert.equal(running.status, "waiting")
   assert.equal(running.status === "waiting" ? processor.compile(running.children[0]!.head).system : "", "PROGRAM")
-  assert.match(running.status === "waiting" ? messageText(processor.compile(running.children[0]!.head).messages[0]) : "", /^argument "payload"/)
+  assert.match(running.status === "waiting" ? messageText(processor.compile(running.children[0]!.head).messages[0]) : "", /^Execute this invocation using your instructions\.\n\nArgument: "payload"/)
 })
 
 test("call and return symmetrically materialize values", () => {
@@ -725,7 +725,7 @@ test("an argument Address transfers one visible graph value into a child", async
   assert.ok(call?.kind === "invoke" && call.argument.equals(artifact))
   assert.ok(frame.kind === "frame" && memory.get(frame.request)?.edges.some((edge) => edge.equals(artifact)))
   const context = processor.compile(child)
-  assert.match(messageText(context.messages[0]), new RegExp(`argument address ${reference(artifact)}$`))
+  assert.match(messageText(context.messages[0]), new RegExp(`Argument address: ${reference(artifact)}$`))
   assert.ok(context.addresses.includes(artifact.toString()))
 
   child = processor.step(processor.state(child), ScriptedModel.call("load", { from: reference(artifact) }))
