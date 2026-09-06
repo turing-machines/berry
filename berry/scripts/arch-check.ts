@@ -47,6 +47,14 @@ for (const file of files("compiler")) {
 }
 permit("machine.ts", (specifier) => specifier.startsWith("./memory/") || specifier.startsWith("./processor/") || pureUtility(specifier))
 
+const modelAdapters = new Set(["scripted-model.ts", "openai-compatible.ts", "openai-model.ts", "openrouter-model.ts", "model-diagnostics.ts", "model-scheduler.ts", "model-factory.ts"])
+for (const name of modelAdapters) {
+  permit(`adapters/${name}`, (specifier) => specifier.startsWith("./") && modelAdapters.has(specifier.slice(2))
+    || specifier === "../processor/model.ts" || specifier === "../model/catalog.ts"
+    || specifier.startsWith("../utils/") || specifier === "openai" || specifier.startsWith("openai/")
+    || (name === "openrouter-model.ts" && specifier === "node:timers/promises"))
+}
+
 for (const file of files("world")) {
   permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../memory/") || specifier.startsWith("../processor/") || pureUtility(specifier) || specifier === "../machine.ts")
 }

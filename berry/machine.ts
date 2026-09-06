@@ -20,7 +20,7 @@ export type ModelSelection = (target: Address, registers: Registers) => Model
 
 export type MachineTrace =
   | Readonly<{ kind: "machine.start"; head: string; restored: boolean }>
-  | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "origin" | "input" | "step" | "selection" | "result" }>
+  | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "origin" | "input" | "observation" | "step" | "selection" | "result" }>
   | Readonly<{ kind: "machine.model"; head: string; target: string; tag: string; frame?: string; request: string; turn: number; step: number }>
   | Readonly<{ kind: "machine.model.end"; head: string; step: number; finishReason: string; items: number }>
   | Readonly<{ kind: "machine.model.failed"; head: string; step: number; cancelled: boolean }>
@@ -45,9 +45,12 @@ export type MachineOptions = Readonly<{
   observe?: MachineObserver
   yield?: (signal?: AbortSignal) => Promise<void>
   frameSteps?: number
+  clock?: () => number
 }>
 
 export type RunResult = Readonly<{ head: Address; steps: number }>
+
+type RunBudget = { start: Address; steps: number; maxSteps: number; started?: number }
 
 type Settlement =
   | Readonly<{ ok: true; key: string; kind: "child"; head: Address }>
@@ -72,6 +75,7 @@ export class Machine {
   readonly #observe: MachineObserver | undefined
   readonly #yield: MachineOptions["yield"]
   readonly #frameSteps: number | undefined
+  readonly #clock: MachineOptions["clock"]
   readonly #processor: Processor
   readonly #listeners = new Set<(head: Address) => void>()
   #head: Address | undefined
@@ -85,6 +89,7 @@ export class Machine {
     this.#observe = observeSafely(options.observe)
     this.#yield = options.yield
     this.#frameSteps = options.frameSteps
+    this.#clock = options.clock
     this.#processor = new Processor(options.memory, { resultBytes: options.resultBytes, ...(options.tools === undefined ? {} : { tools: options.tools }), ...(options.observe === undefined ? {} : { observe: options.observe }) })
   }
 
@@ -159,8 +164,9 @@ export class Machine {
   async run(maxSteps: number, signal?: AbortSignal): Promise<RunResult> {
     if (this.#driving) throw new Error("machine is already running")
     if (!Number.isSafeInteger(maxSteps) || maxSteps <= 0) throw new Error("maxSteps must be a positive integer")
-    const budget = { steps: 0, maxSteps }
     const initial = this.head
+    const started = this.#time()
+    const budget: RunBudget = { start: initial, steps: 0, maxSteps, ...(started === undefined ? {} : { started }) }
     this.#driving = true
     this.#observe?.({ kind: "machine.run.begin", head: this.head.toString(), maxSteps })
     try {
@@ -176,7 +182,7 @@ export class Machine {
     }
   }
 
-  async #drive(initial: Address, budget: { steps: number; maxSteps: number }, publish: Publish, signal?: AbortSignal): Promise<Address> {
+  async #drive(initial: Address, budget: RunBudget, publish: Publish, signal?: AbortSignal): Promise<Address> {
     let head = initial
     let frameSteps = 0
     const controller = new AbortController()
@@ -198,18 +204,41 @@ export class Machine {
         cancellation.throwIfAborted()
         if (this.#yield !== undefined) await this.#yield(cancellation)
         this.#observe?.({ kind: "machine.state.begin", head: head.toString() })
-        const state = this.#processor.state(head)
+        let state = this.#processor.state(head)
         this.#observe?.({ kind: "machine.state.end", head: head.toString(), status: state.status, history: state.historyLength, children: state.status === "waiting" ? state.children.length : 0, tools: state.status === "waiting" ? state.tools.length : 0 })
         if (state.status === "terminal") return head
         if (state.status === "ready") {
           if (state.registers.frame !== undefined && this.#frameSteps !== undefined && frameSteps >= this.#frameSteps) throw new InvocationFailure(new Error(`frame exceeded ${this.#frameSteps} processor steps`))
           if (budget.steps >= budget.maxSteps) throw new Error(`machine exceeded ${budget.maxSteps} processor steps`)
-          const { registers, compiled } = state
           budget.steps += 1
           frameSteps += 1
           const step = budget.steps
+          const now = this.#time()
+          const elapsedMilliseconds = now === undefined || budget.started === undefined ? undefined : now - budget.started
+          if (elapsedMilliseconds !== undefined && elapsedMilliseconds < 0) throw new Error("machine clock precedes run start")
+          const frameLimit = state.registers.frame === undefined ? undefined : this.#frameSteps
+          const value = this.#memory.append(encodeJson({
+            run: {
+              start: budget.start.toString(),
+              modelSteps: { admitted: step, limit: budget.maxSteps, remaining: budget.maxSteps - step, shared: true },
+              ...(elapsedMilliseconds === undefined ? {} : { elapsedMilliseconds }),
+            },
+            computation: {
+              request: state.compiled.context.request,
+              modelSteps: { admitted: frameSteps, ...(frameLimit === undefined ? {} : { limit: frameLimit, remaining: frameLimit - frameSteps }) },
+            },
+            currentGenerationIncluded: true,
+          }), [])
+          head = this.#processor.observation(head, value)
+          publish(head, "observation")
+          state = this.#processor.state(head)
+          if (state.status !== "ready") throw new Error("observation changed computation readiness")
+          const { registers, compiled } = state
           this.#observe?.({ kind: "machine.model", head: head.toString(), target: compiled.target.toString(), tag: registers.tag.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }), request: compiled.context.request, turn: compiled.context.messages.length, step })
-          const generation = await Promise.resolve().then(() => this.#model(compiled.target, registers).generate(compiled.context, signal)).catch((error: unknown) => {
+          const generation = await Promise.resolve().then(() => {
+            cancellation.throwIfAborted()
+            return this.#model(compiled.target, registers).generate(compiled.context, signal)
+          }).catch((error: unknown) => {
             this.#observe?.({ kind: "machine.model.failed", head: head.toString(), step, cancelled: signal?.aborted === true })
             throw new InvocationFailure(error)
           })
@@ -290,5 +319,12 @@ export class Machine {
     for (const listener of this.#listeners) {
       try { listener(head) } catch { /* observation cannot change lifecycle */ }
     }
+  }
+
+  #time(): number | undefined {
+    if (this.#clock === undefined) return undefined
+    const time = this.#clock()
+    if (!Number.isFinite(time)) throw new Error("machine clock must return finite milliseconds")
+    return time
   }
 }

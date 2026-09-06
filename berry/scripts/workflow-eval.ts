@@ -79,7 +79,7 @@ for (const [index, name] of models.entries()) {
     const model = factory.create(name, { maxOutput: limits.mainMaxOutput })
     const providerWorker = stress ? factory.create(name, { maxOutput: limits.workerMaxOutput }) : model
     const workerModel: Model = injectAddressTypo ? { generate: async (context, signal) => {
-      if (context.messages.length !== 1) return providerWorker.generate(context, signal)
+      if (context.messages.filter(message => message.role !== "user" || message.source !== "machine").length !== 1) return providerWorker.generate(context, signal)
       const first = context.messages[0]?.content[0]
       assert.ok(first?.kind === "text")
       const argument = parseJson(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { task: string }
@@ -91,6 +91,7 @@ for (const [index, name] of models.entries()) {
       memory, heads: new VolatileHead(), resultBytes: 1_000_000, model: (target) => target.equals(graphRoot) ? model : workerModel,
       yield: createHostYield(),
       frameSteps: limits.frameSteps,
+      clock: () => performance.now(),
       observe: (event) => { trace.push(event); diagnostics.observe(event) },
     })
     const jobs = stress ? stressJobs(memory, workers) : fanoutJobs

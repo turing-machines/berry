@@ -100,6 +100,11 @@ export class Processor {
     return after
   }
 
+  observation(head: Address, value: Address): Address {
+    if (this.status(head) !== "ready") throw new Error("observation requires a ready computation")
+    return appendEvent(this.#memory, { kind: "observation", predecessor: head, value })
+  }
+
   registers(head: Address) {
     const read = eventReader(this.#memory)
     return registers(this.#memory, line(this.#memory, head, read), read)

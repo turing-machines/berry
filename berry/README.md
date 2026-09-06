@@ -98,6 +98,16 @@ Processor registers are derived from the selected graph line:
 inherit it. Model selection is Machine scheduling state and is never embedded
 in a Block, Bundle, register, or invocation.
 
+Before each Model generation, Machine records an addressed observation of the
+shared run budget and the current computation's own step usage. The runtime's
+explicit clock also supplies elapsed milliseconds. Counts include the admitted
+generation; resuming begins a new run budget. Processor projects the current
+sample as a machine-attributed message, while older samples remain in the graph.
+Provider adapters encode the resulting Context without adding machine policy.
+Glass keeps these measurements out of the operator chat feed. Observations
+preserve the memory primitives and native invocation semantics; they do not
+claim task success.
+
 ## Host boundaries
 
 `BERRY_DIR` selects durable machine state and `BERRY_WORKSPACE` selects the

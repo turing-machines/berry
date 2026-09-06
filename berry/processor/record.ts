@@ -26,6 +26,7 @@ export type Event =
   | Readonly<{ kind: "frame"; request: Address; slot: number }>
   | Readonly<{ kind: "selection"; predecessor: Address; head: Address }>
   | Readonly<{ kind: "input"; predecessor: Address; content: Content }>
+  | Readonly<{ kind: "observation"; predecessor: Address; value: Address }>
   | Readonly<{ kind: "rejection"; predecessor: Address; reason: string }>
   | Readonly<{ kind: "output"; predecessor: Address; items: readonly OutputItem[] }>
   | Readonly<{ kind: "return"; predecessor: Address; content: Content; value: Address }>
@@ -40,6 +41,7 @@ const eventEdges = (event: Event): readonly Address[] => {
     case "frame": values = [event.request]; break
     case "selection": values = [event.predecessor, event.head]; break
     case "input": values = [event.predecessor, ...contentEdges(event.content)]; break
+    case "observation": values = [event.predecessor, event.value]; break
     case "rejection": values = [event.predecessor]; break
     case "output": values = [event.predecessor, ...event.items.flatMap((item) => isInvocation(item) ? [item.tool, item.argument] : contentEdges([item]))]; break
     case "return": values = [event.predecessor, event.value, ...contentEdges(event.content)]; break
@@ -71,6 +73,7 @@ const eventJson = (event: Event, edges: readonly Address[]): Json => {
     case "frame": return { event: "frame", request: edge(event.request), slot: event.slot }
     case "selection": return { event: "selection", predecessor: edge(event.predecessor), head: edge(event.head) }
     case "input": return { event: "input", predecessor: edge(event.predecessor), content: event.content.map((part) => contentJson(part, edge)) }
+    case "observation": return { event: "observation", predecessor: edge(event.predecessor), value: edge(event.value) }
     case "rejection": return { event: "rejection", predecessor: edge(event.predecessor), reason: event.reason }
     case "output": return { event: "output", predecessor: edge(event.predecessor), items: event.items.map((item) => isInvocation(item) ? invocationJson(item, edge) : contentJson(item, edge)) }
     case "return": return { event: "return", predecessor: edge(event.predecessor), content: event.content.map((part) => contentJson(part, edge)), value: edge(event.value) }
@@ -111,6 +114,7 @@ const parseEvent = (value: Json, edges: readonly Address[]): Event => {
   if (kind === "frame") return { kind, request: edgeAt(edges, event["request"], "frame request"), slot: natural(event["slot"], "frame slot") }
   if (kind === "selection") return { kind, predecessor: edgeAt(edges, event["predecessor"], "selection predecessor"), head: edgeAt(edges, event["head"], "selection head") }
   if (kind === "input") return { kind, predecessor: edgeAt(edges, event["predecessor"], "input predecessor"), content: parseContent(event["content"], edges) }
+  if (kind === "observation") return { kind, predecessor: edgeAt(edges, event["predecessor"], "observation predecessor"), value: edgeAt(edges, event["value"], "observation value") }
   if (kind === "rejection" && typeof event["reason"] === "string" && Object.keys(event).length === 3) {
     return { kind, predecessor: edgeAt(edges, event["predecessor"], "rejection predecessor"), reason: event["reason"] }
   }

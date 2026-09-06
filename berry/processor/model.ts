@@ -23,7 +23,7 @@ export type MessagePart =
   | Readonly<{ kind: "data"; address: string; data: Uint8Array; mediaType: string }>
 
 export type ContextMessage =
-  | Readonly<{ role: "user"; content: readonly MessagePart[] }>
+  | Readonly<{ role: "user"; content: readonly MessagePart[]; source?: "machine" }>
   | Readonly<{
       role: "assistant"
       content: readonly MessagePart[]

@@ -309,11 +309,20 @@ origin(target, argument)
 frame(request, slot)
 selection(predecessor, head)
 input(predecessor, content)
+observation(predecessor, value)
 rejection(predecessor, reason)
 output(predecessor, items)
 return(predecessor, content, value)
 result(predecessor, request, slot, value)
 ```
+
+An observation is a Machine-supplied value sampled for a ready computation's
+next Model decision. Its predecessor selects that exact computation and decision
+boundary; its value is an ordinary standing Block. It advances only `head`,
+never opens or revives a frame, completes an invocation, or changes the argument.
+It is invalid on a waiting or terminal computation. This is distinct from
+operator input, model output, and a result belonging to an actual invocation.
+The Model has no operation to mint an observation event.
 
 An invocation is exactly two standing graph values:
 
@@ -395,7 +404,7 @@ into a context:
 ```text
 request  = origin Address, or the exact frame request:slot
 system   = rendered text at the current ContextDescriptor's system edge
-messages = argument | input | rejection | output | result after base through head, compiled to model roles
+messages = argument | input | rejection | output | result after base through head, plus observation at head, compiled to model roles
 tools    = direct ContextDescriptors + connected tools + visible raw call + return
 ```
 
@@ -436,6 +445,23 @@ objects, arrays and nested references. Other textual observations use
 `{address, content}`. Raw bytes, noncanonical JSON and JSON that cannot encode
 its Block edges retain their bounded byte/edge presentation. Providers do not
 guess structured values by parsing arbitrary textual result content.
+
+An observation uses the same bounded value projection as a tool result and
+exposes its value Address and projected edges under the ordinary visibility
+law. Its execution-event address and ancestral line are not added to visibility.
+Only the observation at the selected head enters Context as a final user-role
+message with `source: "machine"`. Earlier measurements remain in the graph and
+never build up in the conversational history or become a current reading. Compilation is
+pure: it never samples a clock or reads live scheduling counters.
+Processor supplies the message content and its explicit attribution to Machine
+and the current invocation. It is sampled evidence, not operator instructions
+or a claim of task success. Adapters only encode the already-compiled messages
+in the provider protocol; they neither construct feedback nor interpret its
+fields, scope, or policy. No tool call or result is fabricated for this encoding.
+The initial argument still appears exactly once. Public Context and trace
+projections retain the distinction between observations and operator input.
+Glass excludes machine-attributed observations from the operator chat feed.
+
 When the selected value is exactly the canonical Content Block of the terminal
 return, compilation renders its native content parts, preserving text and media
 without duplicating their encoding. Other return commentary remains on the
@@ -693,9 +719,11 @@ output, results, fork, join, and faults through an explicitly
 supplied observer. These observations are derived from transitions and never
 participate in register restoration or execution semantics.
 Machine observations also delimit state folds, model generations, connected
-handlers, and runs. Composition assigns severity and measures elapsed time with
-an explicitly supplied host clock. Timing and counters are disposable diagnostic
-projections, never graph facts or scheduling inputs. Cancellation is a lifecycle
+handlers, and runs. Composition assigns severity and measures diagnostic elapsed
+time with an explicitly supplied host clock. Diagnostic timing and counters are disposable
+projections, never graph facts or scheduling inputs. Model-visible measurements
+are supplied through the separate recorded observation transition below, never
+by consuming diagnostic observer callbacks. Cancellation is a lifecycle
 outcome; rejected proposals and contained executor failures are warnings;
 storage, transition, and uncaught run failures are faults.
 
@@ -757,6 +785,25 @@ settlements while the caller yields; re-racing already-settled Promises would
 reorder completions by dispatch order and accumulate callbacks quadratically.
 The queue is scheduling state only; after restart the standing graph determines
 which invocations still need results.
+
+After admitting a Model generation and before dispatching it, Machine records
+one observation on that computation and publishes the advanced head. The
+generation consumes the Context compiled from that recorded head and its output
+advances that same head. The observation reports the run's starting-head
+identifier, shared Model steps admitted/limit/remaining, and this computation's
+own admitted steps and optional per-frame limit/remaining. Admission includes
+the upcoming generation, including one that subsequently fails or is cancelled.
+The shared remainder is a sample, not a reservation for every child. These are
+measurements of the existing owners, not additional restoration registers;
+resuming starts fresh scheduling counters and records a fresh observation.
+
+Composition may supply a finite monotonic millisecond clock. Machine samples
+it at run start and admission to record elapsed milliseconds. The Node runtime
+supplies `performance.now`; without a clock no time is invented. Elapsed time
+does not imply a deadline, remaining tokens, money, or semantic progress.
+The run identifier is plain identifier text, not a reference granting children
+access to the root's history. Additional observations use ordinary values under
+this same event law; physical Memory gains no type or operation.
 
 Composition may supply a cancellable host-yield function to Machine. When
 present, each scheduling pass yields before observing state and before applying

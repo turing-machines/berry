@@ -123,6 +123,7 @@ export class Composition {
       observe: diagnostics.observe,
       yield: createHostYield(),
       frameSteps: this.environment.integer("BERRY_FRAME_STEPS", 256),
+      clock: () => performance.now(),
     })
     if (bundle === undefined) machine.start()
     else machine.start(bundle, appendValue(memory, argument === undefined ? {} : argument, "origin argument"))

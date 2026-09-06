@@ -17,7 +17,7 @@ export type WireInputPart =
   | Readonly<{ kind: "data"; data: string; mediaType: string }>
 
 export type WireMessage =
-  | Readonly<{ role: "user"; content: readonly WirePart[] }>
+  | Readonly<{ role: "user"; content: readonly WirePart[]; source?: "machine" }>
   | Readonly<{
       role: "assistant"
       content: readonly WirePart[]
@@ -59,6 +59,7 @@ export type WireTraceEvent =
   | Readonly<{ kind: "frame"; request: string; slot: number }>
   | Readonly<{ kind: "selection"; predecessor: string; head: string }>
   | Readonly<{ kind: "input"; predecessor: string; content: readonly WireTraceContentItem[] }>
+  | Readonly<{ kind: "observation"; predecessor: string; value: string }>
   | Readonly<{ kind: "rejection"; predecessor: string; reason: string }>
   | Readonly<{ kind: "output"; predecessor: string; items: readonly WireTraceItem[] }>
   | Readonly<{ kind: "return"; predecessor: string; content: readonly WireTraceContentItem[]; value: string }>

@@ -905,7 +905,7 @@ test("Machine feeds rejected generations and connected-tool failures back to the
 
   assert.equal(result.steps, 3)
   assert.equal(machine.status, "terminal")
-  assert.match(messageText(model.contexts[1]?.messages.at(-1)), /generation rejected: call\.tool is not a sha256: reference/)
-  assert.match(messageText(model.contexts[2]?.messages.at(-1)), /expected domain failure/)
-  assert.deepEqual(machine.trace().events.map(({ event }) => event.kind), ["origin", "rejection", "output", "result", "return"])
+  assert.match(messageText(model.contexts[1]?.messages.findLast(message => message.role === "user" && message.source !== "machine")), /generation rejected: call\.tool is not a sha256: reference/)
+  assert.match(messageText(model.contexts[2]?.messages.findLast(message => message.role === "tool")), /expected domain failure/)
+  assert.deepEqual(machine.trace().events.map(({ event }) => event.kind), ["origin", "observation", "rejection", "observation", "output", "result", "observation", "return"])
 })

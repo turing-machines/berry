@@ -18,7 +18,7 @@ export const ChatPane = ({ machine, onMedia }: Readonly<{
   const lastOffset = useRef(0)
   const [atTail, setAtTail] = useState(true)
   const [composerHeight, setComposerHeight] = useState(76)
-  const messages = machine.context?.messages.slice(1) ?? []
+  const messages = machine.context?.messages.slice(1).filter(message => message.role !== "user" || message.source !== "machine") ?? []
   const results = useMemo(() => new Map(messages.flatMap((message) => message.role === "tool" ? [[message.call, message] as const] : [])), [messages])
 
   const pin = useCallback(() => {
