@@ -22,7 +22,7 @@ import { checkProcessor, type ProcessorRequirements } from "./processor-check.ts
 const environment = new URL("../../.env", import.meta.url)
 if (existsSync(environment)) loadEnvFile(environment)
 const catalog = ModelCatalog.fromText(readFileSync(new URL("../catalog/models.yaml", import.meta.url), "utf8"))
-const factory = new ModelFactory({ catalog, environment: process.env, maxAttempts: 2, timeoutMs: 120_000, fetch: globalThis.fetch })
+const factory = new ModelFactory({ maxRequestBytes: 8 * 1024 * 1024, catalog, environment: process.env, maxAttempts: 2, timeoutMs: 120_000, fetch: globalThis.fetch })
 
 const argv = process.argv.slice(2)
 const scenarioAt = argv.indexOf("--scenario")

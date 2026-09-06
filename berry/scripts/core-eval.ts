@@ -68,7 +68,7 @@ const cases: readonly Case[] = [
       assert.equal(readContextDescriptor(memory, root).name, "shell")
       assert.equal(closure(memory, root).length, 4)
       const processor = new Processor(memory, { resultBytes })
-      assert.deepEqual(processor.compile(processor.origin(root, unit(memory))).tools.map((tool) => tool.name), ["language", "load", "store", "call", "return"])
+      assert.deepEqual(processor.compile(processor.origin(root, unit(memory))).tools.map((tool) => tool.name), ["language", "load", "store", "return"])
     },
   },
   {

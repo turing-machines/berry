@@ -36,7 +36,7 @@ test("processor eval accepts extra reads and arbitrary final wording, but requir
       if (variant !== "skip-load" && loaded < (variant === "extra-read" ? 2 : 1)) {
         const stored = context.messages.find((message) => message.role === "tool")
         assert.ok(stored?.role === "tool")
-        return ScriptedModel.call("load", { from: stored.value })
+        return ScriptedModel.call("load", { from: stored.address })
       }
       if (!invoked.some((call) => call.tool === "child")) return ScriptedModel.call("child", { token: "alpha" })
       return ScriptedModel.say("Storage, reading and child execution are complete.")

@@ -41,7 +41,7 @@ test("both provider adapters execute the captured GLM store call after repairing
   for (const Adapter of [OpenAIModel, OpenRouterModel]) {
     const memory = volatileMemory()
     let responses = 0
-    const model = new Adapter({ key: "fixture", model: "fixture", maxOutput: 128, maxAttempts: 1, timeoutMs: 1_000,
+    const model = new Adapter({ maxRequestBytes: 8 * 1024 * 1024, key: "fixture", model: "fixture", maxOutput: 128, maxAttempts: 1, timeoutMs: 1_000,
       fetch: async () => {
         const first = responses++ === 0
         return new Response(JSON.stringify({ id: "repaired", choices: [{

@@ -7,6 +7,7 @@ import type {
   ChatCompletion,
   ChatCompletionContentPart,
   ChatCompletionMessageParam,
+  ChatCompletionCreateParamsNonStreaming,
   ChatCompletionTool,
 } from "openai/resources/chat/completions"
 import type { Context, FinishReason, Generation, GenerationItem, MessagePart, ToolDefinition } from "../processor/model.ts"
@@ -14,6 +15,12 @@ import type { Context, FinishReason, Generation, GenerationItem, MessagePart, To
 type DataPart = Extract<MessagePart, { kind: "data" }>
 type DataPartEncoder = (part: DataPart) => ChatCompletionContentPart
 type MessageOptions = Readonly<{ dataPart?: DataPartEncoder; replayAssistantData?: boolean }>
+
+/** Admission covers the complete wire body, including schemas and media encoding. */
+export const assertRequestBytes = (request: ChatCompletionCreateParamsNonStreaming, maximum: number): void => {
+  const size = Buffer.byteLength(JSON.stringify(request))
+  if (size > maximum) throw new Error(`model request exceeds ${maximum} bytes (${size} bytes); the complete history is retained`)
+}
 
 export const openAIDataPart = (part: DataPart): ChatCompletionContentPart => {
   if (part.mediaType === "text/plain" || part.mediaType === "application/json") {
@@ -36,7 +43,16 @@ const nativeContent = (parts: readonly MessagePart[], dataPart: DataPartEncoder)
     : [{ type: "text", text: `data ${part.address} ${part.mediaType}` }, dataPart(part)])
 }
 
-const contentText = (parts: readonly MessagePart[]): string => parts.map((part) => part.kind === "text" ? part.text : `data ${part.address} ${part.mediaType}`).join("\n")
+const toolContent = (message: Extract<Context["messages"][number], { role: "tool" }>): string => {
+  const part = message.content.length === 1 ? message.content[0] : undefined
+  if (part?.kind === "data" && part.mediaType === "application/json" && message.address === `sha256:${part.address}`) {
+    return jsonText({ address: message.address, value: parseJson(decodeUtf8(part.data)) as Json })
+  }
+  const content = message.content.map((part) => part.kind === "text" ? part.text
+    : part.mediaType === "text/plain" || part.mediaType === "application/json" ? decodeUtf8(part.data)
+    : `data ${part.address} ${part.mediaType}`).join("\n")
+  return jsonText({ address: message.address, content })
+}
 
 export const compatibleMessages = (context: Context, options: MessageOptions = {}): ChatCompletionMessageParam[] => {
   const encodeData = options.dataPart ?? openAIDataPart
@@ -54,7 +70,7 @@ export const compatibleMessages = (context: Context, options: MessageOptions = {
       const id = callIds.get(message.call)
       if (id === undefined) throw new Error(`tool result has no provider call: ${message.call}`)
       if (!pending.delete(message.call)) throw new Error(`provider tool call has more than one result: ${message.call}`)
-      messages.push({ role: "tool", tool_call_id: id, content: jsonText({ content: contentText(message.content), value: message.value }) })
+      messages.push({ role: "tool", tool_call_id: id, content: toolContent(message) })
       continue
     }
     if (pending.size > 0) throw new Error("assistant message precedes completion of a provider tool-call batch")

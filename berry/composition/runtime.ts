@@ -59,6 +59,7 @@ export class Composition {
       catalog,
       environment: this.environment.snapshot(),
       maxAttempts: this.environment.integer("BERRY_MODEL_ATTEMPTS", 3),
+      maxRequestBytes: this.environment.integer("BERRY_MODEL_REQUEST_BYTES", 8 * 1024 * 1024),
       timeoutMs: this.environment.integer("BERRY_MODEL_TIMEOUT_MS", 600_000),
       maxConcurrency: this.environment.integer("BERRY_MODEL_CONCURRENCY", 64),
       fetch: globalThis.fetch,

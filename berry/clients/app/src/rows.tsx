@@ -64,7 +64,7 @@ export const FeedRow = ({ message, results, source, onMedia }: Readonly<{
       <Content parts={message.content} assistant source={source} onMedia={onMedia} />
       {(message.calls ?? []).map((call) => {
         const result = results.get(call.id)
-        const returned = result === undefined ? [] : [result.value, ...result.content.map((part) => part.kind === "text" ? part.text : `${part.mediaType} ${part.address}`)]
+        const returned = result === undefined ? [] : [result.address, ...result.content.map((part) => part.text ?? (part.kind === "data" ? `${part.mediaType} ${part.address}` : ""))]
         return <Disclosure key={call.id} label={call.tool} detail={[JSON.stringify(call.args, null, 2), ...returned].join("\n→ ")} pending={result === undefined} />
       })}
     </View>

@@ -9,6 +9,7 @@ export type ModelFactoryOptions = Readonly<{
   catalog: ModelCatalog
   environment: Readonly<Record<string, string | undefined>>
   maxAttempts: number
+  maxRequestBytes: number
   timeoutMs: number
   maxConcurrency?: number
   fetch: typeof globalThis.fetch
@@ -37,6 +38,7 @@ export class ModelFactory {
       ...(entry.reasoningEffort === undefined ? {} : { reasoningEffort: entry.reasoningEffort }),
       ...(entry.upstream === undefined ? {} : { upstream: entry.upstream }),
       maxAttempts: this.#options.maxAttempts,
+      maxRequestBytes: this.#options.maxRequestBytes,
       timeoutMs: this.#options.timeoutMs,
       fetch: this.#options.fetch,
       ...(this.#options.log === undefined ? {} : { log: this.#options.log }),

@@ -28,8 +28,9 @@ announce an action without issuing it in the same response.
 Operator input is an ordinary user message. Answer in the operator's language.
 Keep the current objective and unfinished work distinct from delegated subtasks.
 Give each child the information it needs and consume its result before deciding
-what remains. Tool-result `content` presents the returned value; `value` is its
-memory address. Use the presented value or load that address when more bytes are
+what remains. Tool-result `address` identifies the returned Block. Structured
+results present their JSON in `value`; other results present `content`.
+Use the presented value or load the address when more bytes are
 needed. Return the requested answer, preserving exact text when required.
 For extended work, store established results and remaining work with references
 to their evidence. Resume from those results after an interruption or failed

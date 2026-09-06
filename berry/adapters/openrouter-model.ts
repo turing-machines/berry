@@ -7,7 +7,7 @@ import type { ChatCompletion, ChatCompletionContentPart, ChatCompletionCreatePar
 import type { Logger } from "../utils/log.ts"
 import type { ReasoningEffort } from "../model/catalog.ts"
 import type { Context, Generation, MessagePart, Model } from "../processor/model.ts"
-import { compatibleGeneration, compatibleMessages, compatibleTool, openAIDataPart, parseDataUrl } from "./openai-compatible.ts"
+import { assertRequestBytes, compatibleGeneration, compatibleMessages, compatibleTool, openAIDataPart, parseDataUrl } from "./openai-compatible.ts"
 import { observeGeneration } from "./model-diagnostics.ts"
 
 export type OpenRouterModelOptions = Readonly<{
@@ -15,6 +15,7 @@ export type OpenRouterModelOptions = Readonly<{
   model: string
   endpoint?: string
   maxOutput: number
+  maxRequestBytes: number
   reasoningEffort?: ReasoningEffort
   upstream?: readonly string[]
   maxAttempts: number
@@ -95,6 +96,7 @@ export class OpenRouterModel implements Model {
 
   constructor(options: OpenRouterModelOptions) {
     if (!Number.isSafeInteger(options.maxOutput) || options.maxOutput <= 0) throw new Error("maxOutput must be a positive integer")
+    if (!Number.isSafeInteger(options.maxRequestBytes) || options.maxRequestBytes <= 0) throw new Error("maxRequestBytes must be a positive integer")
     if (!Number.isSafeInteger(options.maxAttempts) || options.maxAttempts <= 0) throw new Error("maxAttempts must be a positive integer")
     this.#options = options
     this.#client = new OpenAI({
@@ -118,6 +120,7 @@ export class OpenRouterModel implements Model {
         ...(options.reasoningEffort === undefined ? {} : { reasoning: { effort: options.reasoningEffort } }),
         ...(options.upstream === undefined ? {} : { provider: { order: options.upstream, allow_fallbacks: false } }),
       }
+      assertRequestBytes(request, options.maxRequestBytes)
       const client = this.#client.withOptions({ fetch })
       for (let attempt = 1; attempt <= options.maxAttempts; attempt += 1) {
         let completion: ChatCompletion

@@ -75,7 +75,7 @@ for (const [index, name] of models.entries()) {
     const incoming = new Map<string, number>()
     for (const block of graph) for (const edge of block.edges) incoming.set(edge.toString(), (incoming.get(edge.toString()) ?? 0) + 1)
     assert.equal([...incoming.values()].filter((count) => count > 1).length, 0)
-    const factory = new ModelFactory({ catalog, environment: process.env, maxConcurrency: limits.maxConcurrency, maxAttempts: 2, timeoutMs: limits.requestTimeoutMs, fetch: globalThis.fetch, log: log.channel("model") })
+    const factory = new ModelFactory({ maxRequestBytes: 8 * 1024 * 1024, catalog, environment: process.env, maxConcurrency: limits.maxConcurrency, maxAttempts: 2, timeoutMs: limits.requestTimeoutMs, fetch: globalThis.fetch, log: log.channel("model") })
     const model = factory.create(name, { maxOutput: limits.mainMaxOutput })
     const providerWorker = stress ? factory.create(name, { maxOutput: limits.workerMaxOutput }) : model
     const workerModel: Model = injectAddressTypo ? { generate: async (context, signal) => {

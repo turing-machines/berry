@@ -89,7 +89,7 @@ const descriptor = (memory: Memory): Address => {
   ), edges)
 }
 
-const messageText = (context: Context): string => context.messages.at(-1)?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n") ?? ""
+const messageText = (context: Context): string => context.messages.at(-1)?.content.flatMap((part) => part.kind === "text" ? [part.text] : part.mediaType === "application/json" ? [new TextDecoder().decode(part.data)] : []).join("\n") ?? ""
 
 class VolatileFiles implements Files {
   readonly #values = new Map<string, FileValue>()
@@ -128,7 +128,7 @@ test("a running shell builds and immediately calls a nested fanout program", asy
         return ScriptedModel.bundle(...Object.entries(definitions).map(([path, text]) => ({ tool: "write_file", args: { path, text } })))
       }
       const result = (id: string): string => {
-        const value = results.find((message) => message.call === id)?.value
+        const value = results.find((message) => message.call === id)?.address
         assert.ok(value !== undefined)
         return value
       }
@@ -144,6 +144,9 @@ test("a running shell builds and immediately calls a nested fanout program", asy
         const value = result((builds[0] as typeof builds[number]).id)
         built = parseReference(value, "build result")
         assert.ok(compiled.addresses.includes(built.toString()))
+        const selector = compiled.tools.find((tool) => tool.name === "call")
+        const callable = [built, ...readContextDescriptor(memory, built).tools].map(reference).sort()
+        assert.deepEqual(selector?.parameters["properties"], { tool: { type: "string", enum: callable }, argument: {} })
         return ScriptedModel.call("call", { tool: value, argument: { job: "smoke" } })
       }
       return ScriptedModel.say("SHELL_OK")

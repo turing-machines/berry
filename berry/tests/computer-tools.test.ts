@@ -77,7 +77,7 @@ const descriptor = (memory: Memory, payload: ReturnType<Memory["append"]>) => {
 
 const toolValue = (context: Context): Readonly<Record<string, unknown>> => {
   const message = context.messages.filter((held) => held.role === "tool").at(-1)
-  const text = message?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n") ?? ""
+  const text = message?.content.flatMap((part) => part.kind === "text" ? [part.text] : part.mediaType === "application/json" ? [new TextDecoder().decode(part.data)] : []).join("\n") ?? ""
   return JSON.parse(text.split("\n", 1)[0] as string) as Readonly<Record<string, unknown>>
 }
 
@@ -269,7 +269,7 @@ test("classic computer execution remains an addressed world tool", async () => {
       generate: async (context) => {
         const result = context.messages.find((message) => message.role === "tool")
         if (result === undefined) return ScriptedModel.call("spawn", { command: "printf CODE", waitMs: 1_000 })
-        assert.match(result.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join(""), /434f4445/)
+        assert.match(result.content.flatMap((part) => part.kind === "text" ? [part.text] : part.mediaType === "application/json" ? [new TextDecoder().decode(part.data)] : []).join(""), /434f4445/)
         return ScriptedModel.say("DONE")
       },
     }

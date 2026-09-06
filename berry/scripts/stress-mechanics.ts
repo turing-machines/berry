@@ -58,11 +58,11 @@ const model: Model = { generate: async (context, signal) => {
   const results = context.messages.filter((message) => message.role === "tool")
   if (argument.jobs !== undefined) {
     if (results.length === 0) return ScriptedModel.bundle(...argument.jobs.map((job) => ({ tool: "worker", args: job })))
-    const values = results.map((result) => decode(result.value))
-    return ScriptedModel.call("return", { value: { results: results.map((result) => result.value), total: values.reduce((sum, result) => sum + Number(result["value"]), 0) } })
+    const values = results.map((result) => decode(result.address))
+    return ScriptedModel.call("return", { value: { results: results.map((result) => result.address), total: values.reduce((sum, result) => sum + Number(result["value"]), 0) } })
   }
   if (results.length === 0) return ScriptedModel.call("load", { from: argument.task! })
-  const records = decode(results[0]!.value)["records"] as { state: string; quantity: number; unitCents: number }[]
+  const records = decode(results[0]!.address)["records"] as { state: string; quantity: number; unitCents: number }[]
   let value = 0
   for (const record of records) if (record.state === "paid" && record.quantity > 0) value += record.quantity * record.unitCents
   return ScriptedModel.call("return", { value: { id: argument.id!, value } })

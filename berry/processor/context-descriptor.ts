@@ -43,23 +43,31 @@ export const contextDescriptorData = (definition: ToolDefinition, system: number
   return data
 }
 
-/** Decode an ordinary Block under the ContextDescriptor role selected by Processor state. */
-export const readContextDescriptor = (memory: Memory, address: Address): ContextDescriptor => {
+/** Optional interpretation; storage faults must not become a failed role match. */
+export const contextDescriptorAt = (memory: Memory, address: Address): ContextDescriptor | undefined => {
   const block = memory.get(address)
-  if (block === undefined) throw new Error(`context descriptor does not stand: ${address}`)
+  if (block === undefined || block.edges.length === 0) return undefined
   const data = block.data()
-  if (data.length < INDEX_BYTES) throw new Error(`context descriptor data is truncated: ${address}`)
+  if (data.length < INDEX_BYTES) return undefined
   const view = new DataView(data.buffer, data.byteOffset, INDEX_BYTES)
   const systemIndex = view.getUint32(0)
-  const definition = toolDefinition(decodeJson(data.slice(INDEX_BYTES)), `context descriptor ${address}`)
   const system = block.edges[systemIndex]
-  if (system === undefined) throw new Error(`context descriptor system names no edge: ${address}`)
+  if (system === undefined) return undefined
+  let definition: ToolDefinition
+  try { definition = toolDefinition(decodeJson(data.slice(INDEX_BYTES)), `context descriptor ${address}`) } catch { return undefined }
   const text = memory.get(system)
   if (text === undefined) throw new Error(`context descriptor system does not stand: ${system}`)
-  decodeText(text)
+  try { decodeText(text) } catch { return undefined }
   return Object.freeze({
     ...definition,
     system,
     tools: Object.freeze(block.edges.filter((_, index) => index !== systemIndex)),
   })
+}
+
+/** Execution requires the same interpretation used to project available targets. */
+export const readContextDescriptor = (memory: Memory, address: Address): ContextDescriptor => {
+  const descriptor = contextDescriptorAt(memory, address)
+  if (descriptor === undefined) throw new Error(`invalid context descriptor: ${address}`)
+  return descriptor
 }

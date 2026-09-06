@@ -272,7 +272,12 @@ ToolDefinition = { name, description, parameters }
 ContextDescriptor data is `u32be system-edge-index`, then the canonical JSON form
 of its ToolDefinition. No tag, magic, or version is present: selection as an
 execution target supplies the decoder. The indexed edge must stand as UTF-8
-text. Every other
+text. Decoding checks that this mandatory edge exists before interpreting the
+JSON definition; ordinary data with no such edge requires no JSON parse.
+Optional role matching and required execution use one descriptor decoder.
+A failed format match is distinct from a storage-integrity fault: target
+discovery propagates Memory failures instead of silently hiding their addresses.
+Every other
 edge is a directly available ContextDescriptor. Their ToolDefinitions supply their names,
 descriptions, and JSON Schemas. Direct tool names are unique and cannot equal
 a connected tool name or the Processor's `call` or `return` projections. There is no separate Program, Scope,
@@ -391,7 +396,7 @@ into a context:
 request  = origin Address, or the exact frame request:slot
 system   = rendered text at the current ContextDescriptor's system edge
 messages = argument | input | rejection | output | result after base through head, compiled to model roles
-tools    = direct ContextDescriptors + connected tools + raw call + return
+tools    = direct ContextDescriptors + connected tools + visible raw call + return
 ```
 
 The execution line is an event stream; the Model boundary is a message stream.
@@ -403,7 +408,9 @@ rejected invalid Generation becomes one user-role correction for the next Model
 step without becoming operator input. Frame
 and selection are execution structure and remain unprojected. The system remains
 the separate system projection. A call identifier is exactly `request:slot`; a
-result's `value` is its sole returned Address and is never duplicated in its content.
+result's `address` identifies its returned Block. Its `call` identifies the
+invocation that produced the observation. The underlying result event still
+holds its value Address; changing its presentation creates no new event.
 These fields are the model message algebra, not provider identifiers.
 Text and addressed data remain ordered content parts. Compilation reads the
 addressed Block into a transient `{address, data, mediaType}` part; clients omit
@@ -415,16 +422,28 @@ the addressed content part in Context and the graph. This permits structured
 outside evidence to retain graph edges without requiring a binary-file modality.
 A context result projects its selected value through the same bounded Block
 projection as a connected result. A child's commentary cannot replace that value.
+An untruncated Block whose JSON notation reconstructs its complete identity,
+including edges, projects as an addressed `application/json` data part. This
+uses the existing content algebra and supplies the interpretation at its use
+site; it adds no Memory type. Providers present this observation as
+`{address, value}` with the actual JSON value, preserving numbers, strings,
+objects, arrays and nested references. Other textual observations use
+`{address, content}`. Raw bytes, noncanonical JSON and JSON that cannot encode
+its Block edges retain their bounded byte/edge presentation. Providers do not
+guess structured values by parsing arbitrary textual result content.
 When the selected value is exactly the canonical Content Block of the terminal
 return, compilation renders its native content parts, preserving text and media
 without duplicating their encoding. Other return commentary remains on the
 child's event line and is not substituted into the parent's tool result.
-Historical calls inline JSON arguments only when applying the standing value
+Historical calls inline JSON arguments only within `resultBytes` and when applying the standing value
 notation reconstructs the exact argument Block, including its edges. Named calls
 require such an object argument; raw calls can inline any such JSON value.
 Otherwise the raw call retains its exact argument reference. This preserves
 visible operands across resumption without copying a child's execution history
 or creating a second task-state channel.
+An oversized historical argument remains an exact reference, even for a named
+tool. Its raw projection exposes the original target and argument so subsequent
+reads can recover the operand without inserting its full bytes into every turn.
 A provider protocol that restricts tool
 results to text may render data parts as `data ADDRESS MEDIA-TYPE`, but that
 wire limitation does not erase them from Context or Memory.
@@ -476,7 +495,9 @@ bytes are never accepted when read, and an index failure discards its projection
 Discarding the index changes work only, not the meaning of a valid standing graph.
 
 Projection of a connected-tool result is uniformly bounded by the positive
-`resultBytes` limit supplied when Processor is composed. A result Block no
+`resultBytes` limit supplied when Processor is composed. The initial argument's
+data preview obeys this same bound, including when its bytes are canonical JSON.
+A result Block no
 larger than that limit is rendered completely. For a larger Block the compiler
 renders its first `resultBytes`, its exact Address and total byte length, and a
 canonical `load {from, offset, length}` continuation. Its complete bytes remain
@@ -516,6 +537,17 @@ not recursively expand a closure. An edge of the system Block becomes
 addressable only when its exact spelling occurs in the rendered system text;
 an unprinted edge conveys no authority. ContextDescriptor and direct-tool Addresses are
 not made addressable merely because their ToolDefinitions became model tools.
+The raw `call` tool is advertised only when at least one visible Block satisfies
+its target operand contract. Its target schema enumerates exactly the
+already-visible connected tools and valid ContextDescriptors, using the same
+predicate as invocation validation. This is the domain of an operation, not a
+type of Address or a stored classification of Blocks. Every Block remains
+available under the other interpretations their operations permit. All visible
+addresses remain available to load, store and
+return. Named tools remain available through their existing direct bindings.
+Newly loaded or built references satisfying this operand contract enter the next projection without
+registration or aliases. The schema is guidance at the Model boundary;
+invocation still validates visibility and callability deterministically.
 The visible set crosses the Model boundary as a canonically sorted frozen array,
 so the Context used to validate a Generation cannot be widened by the Model.
 An invisible-reference rejection names the operand path and instructs the Model
@@ -750,9 +782,21 @@ calls and tool results remain native calls and tool messages in provider
 history; the adapter only relocates their deterministic `request:slot`
 identifier into the provider's identifier spelling.
 
+Composition also supplies a positive `maxRequestBytes` to each provider adapter
+(runtime default 8 MiB, `BERRY_MODEL_REQUEST_BYTES`). The shared codec checks the
+UTF-8 byte size of the complete JSON request after message, schema and media
+projection, before entering the SDK or any retry loop. This includes system
+text, every historical message and call argument, tool definitions and encoded
+media. Exceeding the bound is an executor failure with the measured size and
+limit; it sends no request and does not truncate or rewrite standing history.
+This is a request-byte admission bound, not a token-window estimate or a
+policy for choosing which memories a task should retain. Diagnostic observers
+remain observational and do not enforce this limit.
+
 The vendor OpenAI SDK owns the Chat Completions transport, timeout, cancellation,
-standard error decoding, and retries. The shared OpenAI-compatible codec only
-maps the common provider message and completion values. OpenAI and OpenRouter
+standard error decoding, and retries. The shared OpenAI-compatible codec
+maps the common provider message and completion values and admits their size.
+OpenAI and OpenRouter
 are separate Model adapters. Endpoint parameters, router host selection, schema
 completion, and HTTP-200 embedded-error handling belong to the adapter whose
 provider requires them; no provider quirk enters Processor or the common message

@@ -32,9 +32,9 @@ test("a repeating invalid worker exhausts its own budget without aborting its ca
     const results = context.messages.filter((message) => message.role === "tool")
     if (results.length === 0) return ScriptedModel.bundle(...jobs.map((job) => ({ tool: "worker", args: job })))
     assert.equal(results.length, 2)
-    const values = results.map((result) => JSON.parse(new TextDecoder().decode(memory.get(Address.parse(result.value.slice(7)))!.data())) as Record<string, unknown>)
+    const values = results.map((result) => JSON.parse(new TextDecoder().decode(memory.get(Address.parse(result.address.slice(7)))!.data())) as Record<string, unknown>)
     assert.equal(values.filter((value) => value["error"] === "frame exceeded 3 processor steps").length, 1)
-    return ScriptedModel.call("return", { value: { results: results.map((result) => result.value), total: 0 } })
+    return ScriptedModel.call("return", { value: { results: results.map((result) => result.address), total: 0 } })
   } }
   const machine = new Machine({ memory, heads: new VolatileHead(), frameSteps: 3, resultBytes: 10_000, model: (target) => readContextDescriptor(memory, target).name === "worker" ? worker : main, observe: (event) => trace.push(event) })
   const initial = machine.start(bundle, memory.append(encodeJson({ jobs }), jobs.map((job) => Address.parse(job.task.slice(7)))))
@@ -75,9 +75,9 @@ test("one hundred identical workers read distinct ledgers and join after reverse
     const results = context.messages.filter((message) => message.role === "tool")
     if (results.length === 0) return ScriptedModel.call("load", { from: job.task })
     assert.equal(results.length, 1)
-    assert.equal(results[0]!.value, job.task)
+    assert.equal(results[0]!.address, job.task)
     loaded.add(job.id)
-    const block = memory.get(Address.parse(results[0]!.value.slice(7)))!
+    const block = memory.get(Address.parse(results[0]!.address.slice(7)))!
     const { records } = JSON.parse(new TextDecoder().decode(block.data())) as { records: { state: string; quantity: number; unitCents: number }[] }
     let value = 0
     for (const record of records) if (record.state === "paid" && record.quantity > 0) value += record.quantity * record.unitCents
@@ -91,10 +91,10 @@ test("one hundred identical workers read distinct ledgers and join after reverse
     if (results.length === 0) return ScriptedModel.bundle(...jobs.map((job) => ({ tool: "worker", args: job })))
     assert.equal(results.length, jobs.length)
     const total = results.reduce((sum, result) => {
-      const block = memory.get(Address.parse(result.value.slice(7)))!
+      const block = memory.get(Address.parse(result.address.slice(7)))!
       return sum + (JSON.parse(new TextDecoder().decode(block.data())) as { value: number }).value
     }, 0)
-    return ScriptedModel.call("return", { value: { results: results.map((result) => result.value), total } })
+    return ScriptedModel.call("return", { value: { results: results.map((result) => result.address), total } })
   } }
   const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, model: (target) => readContextDescriptor(memory, target).name === "worker" ? worker : main, observe: (event) => {
     trace.push(event)
@@ -150,7 +150,7 @@ test("a hundred-worker batch contains one executor failure and drains cancellati
       const results = context.messages.filter((message) => message.role === "tool")
       if (results.length === 0) return ScriptedModel.bundle(...jobs.map((job) => ({ tool: "worker", args: job })))
       assert.equal(results.length, 100)
-      return ScriptedModel.call("return", { value: { results: results.map((result) => result.value), total: 0 } })
+      return ScriptedModel.call("return", { value: { results: results.map((result) => result.address), total: 0 } })
     } }
     const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, model: (target) => readContextDescriptor(memory, target).name === "worker" ? worker : main, observe: (event) => trace.push(event) })
     const initial = machine.start(bundle, memory.append(encodeJson({ jobs }), jobs.map((job) => Address.parse(job.task.slice(7)))))

@@ -2,6 +2,7 @@ import { Build } from "../composition/build.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
+import { compatibleMessages } from "../adapters/openai-compatible.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { compileSeed } from "../composition/seed.ts"
@@ -55,7 +56,7 @@ const linkedDescriptors = (bundle: Uint8Array): readonly (readonly [string, stri
 }
 
 const resultMessages = (context: Parameters<Model["generate"]>[0]) => context.messages.filter((message) => message.role === "tool")
-const messageText = (message: Parameters<Model["generate"]>[0]["messages"][number] | undefined): string => message?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n") ?? ""
+const messageText = (message: Parameters<Model["generate"]>[0]["messages"][number] | undefined): string => message?.content.flatMap((part) => part.kind === "text" ? [part.text] : part.mediaType === "application/json" ? [new TextDecoder().decode(part.data)] : []).join("\n") ?? ""
 const executeResult = async (processor: Processor, memory: Memory, caller: Address): Promise<Address> => {
   const state = processor.state(caller)
   assert.equal(state.status, "waiting")
@@ -173,7 +174,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   const processor = new Processor(memory, processorOptions)
   const origin = processor.origin(root, argument(memory))
   const context = processor.compile(origin)
-  assert.deepEqual(context.tools.map((tool) => tool.name), ["language", "load", "store", "call", "return"])
+  assert.deepEqual(context.tools.map((tool) => tool.name), ["language", "load", "store", "return"])
   assert.doesNotMatch(context.system, /frontmatter|SKILL\.md|Programs:/)
   assert.match(messageText(context.messages[0]), /^argument \{\}\nargument address sha256:[0-9a-f]{64}$/)
   const caller = processor.step(processor.state(origin), ScriptedModel.call("language", { task: "create a program" }))
@@ -236,7 +237,7 @@ test("Processor lowers a ContextDescriptor tool to canonical invocation and pres
   const childContext = processor.compile(frame)
   assert.equal(childContext.system, "CHILD")
   assert.match(messageText(childContext.messages[0]), /^argument \{"job":"x"\}\nargument address sha256:[0-9a-f]{64}$/)
-  assert.deepEqual(childContext.tools.map((tool) => tool.name), ["load", "store", "call", "return"])
+  assert.deepEqual(childContext.tools.map((tool) => tool.name), ["load", "store", "return"])
 
   const returned = processor.step(processor.state(frame), ScriptedModel.say("done"))
   caller = processor.select(caller, returned)
@@ -248,7 +249,7 @@ test("Processor lowers a ContextDescriptor tool to canonical invocation and pres
   assert.ok(returnedEvent.kind === "return")
   assert.equal(context.addresses.includes(returnedEvent.predecessor.toString()), false)
   assert.equal(projected?.role, "tool")
-  assert.equal(projected?.role === "tool" ? projected.value : undefined, returnedEvent.kind === "return" ? reference(returnedEvent.value) : undefined)
+  assert.equal(projected?.role === "tool" ? projected.address : undefined, returnedEvent.kind === "return" ? reference(returnedEvent.value) : undefined)
   assert.equal(messageText(projected), "done")
   const request = processor.compile(joined).messages.find((message) => message.role === "assistant" && message.calls !== undefined)
   assert.equal(request?.role === "assistant" ? request.calls?.[0]?.tool : undefined, "child")
@@ -300,6 +301,27 @@ test("historical raw arguments retain references when JSON would change bytes or
   }
 })
 
+test("large historical operands stay addressable without expanding the call history", () => {
+  const memory = volatileMemory()
+  const child = descriptor(memory, "child", "CHILD")
+  const root = descriptor(memory, "root", "ROOT", [child])
+  const processor = new Processor(memory, { resultBytes: 16 })
+  const origin = processor.origin(root, argument(memory))
+  const value = { text: "memory ".repeat(1000) }
+  const head = processor.step(processor.state(origin), ScriptedModel.call("child", value))
+  const context = processor.compile(head)
+  const call = context.messages.flatMap((message) => message.role === "assistant" ? message.calls ?? [] : [])[0]!
+  const argumentAddress = appendValue(memory, value)
+  assert.equal(call.tool, "call")
+  assert.deepEqual(call.args, { tool: reference(child), argument: reference(argumentAddress) })
+  assert.ok(context.addresses.includes(argumentAddress.toString()))
+  assert.ok(context.addresses.includes(child.toString()))
+  assert.deepEqual(decodeJson(memory.get(argumentAddress)!.data()), value)
+  assert.ok(JSON.stringify(call.args).length < 200)
+  const requested = context.tools.find((tool) => tool.name === "call")
+  assert.deepEqual(requested?.parameters["properties"], { tool: { type: "string", enum: [reference(child)] }, argument: {} })
+})
+
 test("a noncallable target rejection hints only a unique already-visible callable", () => {
   const memory = volatileMemory()
   const child = descriptor(memory, "child", "CHILD")
@@ -309,6 +331,8 @@ test("a noncallable target rejection hints only a unique already-visible callabl
   const processor = new Processor(memory, processorOptions)
   const origin = processor.origin(root, appendValue(memory, { self: reference(child), data: reference(data) }))
   const visible = processor.compile(origin).addresses
+  const selector = processor.compile(origin).tools.find((tool) => tool.name === "call")
+  assert.deepEqual(selector?.parameters["properties"], { tool: { type: "string", enum: [reference(child)] }, argument: {} })
   const rejected = processor.step(processor.state(origin), ScriptedModel.call("call", { tool: reference(data), argument: {} }))
   const event = readEvent(memory, rejected)
   assert.ok(event.kind === "rejection")
@@ -322,12 +346,76 @@ test("a noncallable target rejection hints only a unique already-visible callabl
 
   for (const targets of [[], [child, other]]) {
     const start = processor.origin(root, appendValue(memory, { targets: targets.map(reference), data: reference(data) }))
+    const call = processor.compile(start).tools.find((tool) => tool.name === "call")
+    if (targets.length === 0) assert.equal(call, undefined)
+    else assert.deepEqual(call?.parameters["properties"], { tool: { type: "string", enum: targets.map(reference).sort() }, argument: {} })
     const head = processor.step(processor.state(start), ScriptedModel.call("call", { tool: reference(data), argument: {} }))
     const rejection = readEvent(memory, head)
     assert.ok(rejection.kind === "rejection")
     assert.ok(!rejection.reason.includes("only visible callable reference"))
     assert.deepEqual(processor.compile(head).addresses, processor.compile(start).addresses)
   }
+})
+
+test("loading a graph exposes callable references without promoting data or hidden descendants", async () => {
+  const memory = volatileMemory()
+  const hidden = descriptor(memory, "hidden", "HIDDEN")
+  const child = descriptor(memory, "child", "CHILD", [hidden])
+  const data = appendValue(memory, { n: 3 })
+  const directory = appendValue(memory, { program: reference(child), data: reference(data) })
+  const root = descriptor(memory, "root", "ROOT")
+  const processor = new Processor(memory, processorOptions)
+  const origin = processor.origin(root, appendValue(memory, { directory: reference(directory) }))
+  assert.equal(processor.compile(origin).tools.some((tool) => tool.name === "call"), false)
+  let head = processor.step(processor.state(origin), ScriptedModel.call("load", { from: reference(directory) }))
+  head = await executeResult(processor, memory, head)
+  const before = exportBundle(memory, head)
+  const context = processor.compile(head)
+  const selector = context.tools.find((tool) => tool.name === "call")
+  assert.deepEqual(selector?.parameters["properties"], { tool: { type: "string", enum: [reference(child)] }, argument: {} })
+  assert.ok(context.addresses.includes(data.toString()))
+  assert.ok(!context.addresses.includes(hidden.toString()))
+  assert.deepEqual(processor.compile(head), context)
+  assert.deepEqual(exportBundle(memory, head), before)
+  const wire = compatibleMessages(context).at(-1)
+  assert.ok(wire?.role === "tool" && typeof wire.content === "string")
+  assert.deepEqual(JSON.parse(wire.content), {
+    address: reference(directory), value: { data: reference(data), program: reference(child) },
+  })
+  const waiting = processor.state(processor.step(processor.state(head), ScriptedModel.call("call", { tool: reference(child), argument: { n: 3 } })))
+  assert.ok(waiting.status === "waiting" && waiting.children.length === 1)
+})
+
+test("store observations retain structured values and opaque Blocks retain their byte presentation", async () => {
+  const memory = volatileMemory()
+  const data = appendValue(memory, "evidence")
+  const opaque = memory.append(encodeJson({ edge: 0 }), [data])
+  const root = descriptor(memory, "root", "ROOT")
+  const processor = new Processor(memory, processorOptions)
+  const values: readonly Json[] = [null, false, 14, "14", [1, 4, 9], { results: [1, 4, 9], total: 14, evidence: reference(data) }]
+  for (const value of values) {
+    const origin = processor.origin(root, appendValue(memory, { evidence: reference(data) }))
+    let head = processor.step(processor.state(origin), ScriptedModel.call("store", { value }))
+    head = await executeResult(processor, memory, head)
+    const projected = compatibleMessages(processor.compile(head)).at(-1)
+    assert.ok(projected?.role === "tool" && typeof projected.content === "string")
+    const result = JSON.parse(projected.content)
+    assert.deepEqual(result, { address: reference(appendValue(memory, value)), value })
+    head = processor.step(processor.state(head), ScriptedModel.call("load", { from: result.address }))
+    head = await executeResult(processor, memory, head)
+    const loaded = compatibleMessages(processor.compile(head)).at(-1)
+    assert.ok(loaded?.role === "tool" && typeof loaded.content === "string")
+    assert.deepEqual(JSON.parse(loaded.content), result)
+  }
+  const origin = processor.origin(root, appendValue(memory, { source: reference(opaque) }))
+  const head = await executeResult(processor, memory, processor.step(processor.state(origin), ScriptedModel.call("load", { from: reference(opaque) })))
+  const projected = compatibleMessages(processor.compile(head)).at(-1)
+  assert.ok(projected?.role === "tool" && typeof projected.content === "string")
+  const result = JSON.parse(projected.content)
+  assert.equal(result.address, reference(opaque))
+  assert.equal(result.value, undefined)
+  assert.match(result.content, /^\{"edge":0\}\nedges/)
+  assert.ok(result.content.includes(reference(data)))
 })
 
 test("Processor rejects raw text targets and ambiguous ContextDescriptor tool names", () => {
@@ -385,7 +473,7 @@ test("load and store invoke the graph values they expose", async () => {
   })
   head = await executeResult(processor, memory, loadRequest)
   const loaded = processor.compile(head).messages.at(-1)
-  assert.equal(loaded?.role === "tool" ? loaded.value : undefined, reference(stored))
+  assert.equal(loaded?.role === "tool" ? loaded.address : undefined, reference(stored))
 })
 
 test("result projection folds every large Block and load reads bounded spans", async () => {
@@ -399,11 +487,17 @@ test("result projection folds every large Block and load reads bounded spans", a
   const folded = messageText(processor.compile(head).messages.at(-1))
   assert.match(folded, /^"abc\nvalue sha256:[0-9a-f]{64} · 10 bytes · showing 0:4; continue with load/)
   assert.ok(processor.compile(head).addresses.includes(stored.toString()))
+  const wire = compatibleMessages(processor.compile(head)).at(-1)
+  assert.ok(wire?.role === "tool" && typeof wire.content === "string")
+  assert.deepEqual(JSON.parse(wire.content), { address: reference(stored), content: folded })
 
   head = processor.step(processor.state(head), ScriptedModel.call("load", { from: reference(stored), offset: 4, length: 4 }))
   head = await executeResult(processor, memory, head)
   assert.equal(messageText(processor.compile(head).messages.at(-1)), "defg")
   assert.equal(decodeJson(memory.get(stored)!.data()), "abcdefgh")
+  const invoked = processor.origin(root, stored)
+  assert.match(messageText(processor.compile(invoked).messages[0]), /^argument "abc\nvalue sha256:/)
+  assert.equal(processor.compile(invoked).messages.length, 1)
 })
 
 test("call and return symmetrically retain visible Addresses", async () => {
@@ -452,7 +546,7 @@ test("call and return symmetrically retain visible Addresses", async () => {
   assert.match(messageText(returnedProgram), /edges/)
   const terminal = readEvent(memory, child)
   assert.deepEqual(terminal.kind === "return" ? terminal.content : undefined, [{ kind: "text", text: "PROGRAM_BUILT" }])
-  assert.equal(returnedProgram?.role === "tool" ? returnedProgram.value : undefined, reference(program))
+  assert.equal(returnedProgram?.role === "tool" ? returnedProgram.address : undefined, reference(program))
   assert.ok(context.addresses.includes(program.toString()))
 
   const launched = processor.step(processor.state(joined), ScriptedModel.call("call", { tool: reference(program), argument: reference(payload) }))
@@ -588,7 +682,7 @@ test("an empty return presentation projects the selected Block", () => {
 
   const result = processor.compile(caller).messages.at(-1)
   assert.equal(messageText(result), '"CHILD_VALUE"')
-  assert.equal(result?.role === "tool" ? decodeJson(memory.get(parseReference(result.value, "result value"))!.data()) : undefined, "CHILD_VALUE")
+  assert.equal(result?.role === "tool" ? decodeJson(memory.get(parseReference(result.address, "result address"))!.data()) : undefined, "CHILD_VALUE")
 })
 
 test("an argument Address transfers one visible graph value into a child", async () => {
@@ -761,7 +855,7 @@ test("nested ContextDescriptor visibility and scheduling derive only from direct
       if (current === "A") return ScriptedModel.say("A_DONE")
       if (current === "B") return ScriptedModel.say("B_DONE")
       if (current === "MIDDLE" && results === 0) {
-        assert.deepEqual(context.tools.map((tool) => tool.name), ["a", "b", "load", "store", "call", "return"])
+        assert.deepEqual(context.tools.map((tool) => tool.name), ["a", "b", "load", "store", "return"])
         return ScriptedModel.bundle({ tool: "a", args: {} }, { tool: "b", args: {} })
       }
       if (current === "MIDDLE") return ScriptedModel.say("MIDDLE_DONE")

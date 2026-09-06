@@ -1,6 +1,7 @@
 import { errorMessage } from "../utils/errors.cjs"
 import { parseJson } from "../utils/parse-json.cjs"
 import { encodeHex } from "../utils/hex.ts"
+import { decodeUtf8 } from "../utils/utf8.ts"
 import { isJsonObject, type Json } from "../utils/json.ts"
 import { createServer } from "node:http"
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from "node:http"
@@ -34,7 +35,10 @@ const contextPage = (world: World): WireContext => {
     system: context.system,
     messages: context.messages.map((message) => ({
       ...message,
-      content: message.content.map((part) => part.kind === "text" ? part : { kind: "data" as const, address: part.address, mediaType: part.mediaType }),
+      content: message.content.map((part) => part.kind === "text" ? part : {
+        kind: "data" as const, address: part.address, mediaType: part.mediaType,
+        ...(part.mediaType === "text/plain" || part.mediaType === "application/json" ? { text: decodeUtf8(part.data) } : {}),
+      }),
     })),
     tools: context.tools,
     addresses: context.addresses,

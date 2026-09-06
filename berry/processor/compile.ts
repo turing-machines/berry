@@ -9,14 +9,14 @@ import type { Context, ContextMessage, MessagePart, ToolDefinition } from "./mod
 import { contextInvocation, line, type Line, type Registers } from "./registers.ts"
 import { contentBlock, contentEdges, eventReader, invocationAt, isInvocation, isOutputContent, requestId, type Content, type Event, type EventReader, type Invocation } from "./record.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
-import { encodeInvocation, encodeValue, invocationDefinition, reference, returnDefinition, type ToolSet } from "./invocation.ts"
+import { encodeInvocation, encodeValue, CALL_NAME, reference, returnDefinition, visibleInvocation, type ToolSet } from "./invocation.ts"
 
 const blockText = (block: Block, resultBytes: number): string => {
   const bytes = block.data()
   const shown = bytes.slice(0, resultBytes)
   let data: string
   try {
-    decodeText(block)
+    decodeUtf8(bytes)
     data = decodeUtf8(shown, false)
   } catch {
     data = encodeHex(shown)
@@ -38,7 +38,7 @@ const jsonValue = (block: Block): Json | undefined => {
 }
 
 // Inline only notation that reconstructs the exact operand, including its edges.
-const argumentValue = (block: Block): Json | undefined => {
+const inlineValue = (block: Block): Json | undefined => {
   const value = jsonValue(block)
   if (value === undefined) return undefined
   try {
@@ -56,17 +56,17 @@ export type Compiled = Readonly<{
 
 type CallProjection = Readonly<{ call: Readonly<{ tool: string; args: Json }>; addresses: readonly Address[] }>
 
-const toolCall = (memory: Memory, invocation: Invocation, contexts: Compiled["contexts"], tools: ToolSet): CallProjection => {
+const toolCall = (memory: Memory, invocation: Invocation, contexts: Compiled["contexts"], tools: ToolSet, resultBytes: number): CallProjection => {
   const connected = tools.addressed(invocation.tool)
   const definition = connected?.definition ?? contexts.find((binding) => binding.address.equals(invocation.tool))?.definition
   const block = memory.get(invocation.argument)
   if (block === undefined) throw new Error(`argument does not stand: ${invocation.argument}`)
-  const argument = argumentValue(block)
+  const argument = block.data().length <= resultBytes ? inlineValue(block) : undefined
   if (definition !== undefined && isJsonObject(argument)) {
     return { call: { tool: definition.name, args: argument }, addresses: block.edges }
   }
   if (argument !== undefined) {
-    return { call: { tool: invocationDefinition.name, args: { tool: reference(invocation.tool), argument } }, addresses: [invocation.tool, ...block.edges] }
+    return { call: { tool: CALL_NAME, args: { tool: reference(invocation.tool), argument } }, addresses: [invocation.tool, ...block.edges] }
   }
   return { call: encodeInvocation(invocation), addresses: [invocation.tool, invocation.argument] }
 }
@@ -89,6 +89,13 @@ const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result
       return { content: contentParts(memory, returned.content), addresses: contentEdges(returned.content) }
     }
   }
+  const data = block.data()
+  if (data.length <= resultBytes && inlineValue(block) !== undefined) {
+    return {
+      content: [{ kind: "data", address: block.address.toString(), data, mediaType: "application/json" }],
+      addresses: block.edges,
+    }
+  }
   return { content: [{ kind: "text", text: blockText(block, resultBytes) }], addresses: block.edges }
 }
 
@@ -103,7 +110,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   const contexts = descriptor.tools.map((address) => {
     const definition = readContextDescriptor(memory, address)
     const name = definition.name
-    if (name === invocationDefinition.name || name === returnDefinition.name || tools.named(name) !== undefined) throw new Error(`context descriptor name collides with tool: ${name}`)
+    if (name === CALL_NAME || name === returnDefinition.name || tools.named(name) !== undefined) throw new Error(`context descriptor name collides with tool: ${name}`)
     if (names.has(name)) throw new Error(`duplicate tool name: ${name}`)
     names.add(name)
     return Object.freeze({ address, definition })
@@ -114,7 +121,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   addresses.add(invoked.argument.toString())
   const argument = memory.get(invoked.argument)
   if (argument === undefined) throw new Error(`argument does not stand: ${invoked.argument}`)
-  const argumentJson = jsonValue(argument)
+  const argumentJson = argument.data().length <= resultBytes ? jsonValue(argument) : undefined
   const argumentAddress = reference(invoked.argument)
   const renderedArgument = argumentJson === undefined ? blockText(argument, resultBytes) : jsonText(argumentJson)
   for (const edge of argument.edges) if (renderedArgument.includes(reference(edge))) addresses.add(edge.toString())
@@ -136,7 +143,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       const words = event.items.filter(isOutputContent)
       const invocations = event.items.filter(isInvocation)
       for (const visible of contentEdges(words)) addresses.add(visible.toString())
-      const projected = invocations.map((item) => toolCall(memory, item, contexts, tools))
+      const projected = invocations.map((item) => toolCall(memory, item, contexts, tools, resultBytes))
       for (const visible of projected.flatMap((held) => held.addresses)) addresses.add(visible.toString())
       const calls = projected.map(({ call }, slot) => ({ id: requestId(address, slot), ...call }))
       if (calls.length > 0) addresses.add(address.toString())
@@ -162,16 +169,17 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       if (target.edges.length !== 0 && terminal === undefined) throw new Error("context result has no selected return")
       const projection = resultProjection(memory, event, terminal, resultBytes, read)
       for (const address of projection.addresses) addresses.add(address.toString())
-      messages.push({ role: "tool", call: requestId(event.request, event.slot), value: reference(event.value), content: projection.content })
+      messages.push({ role: "tool", call: requestId(event.request, event.slot), address: reference(event.value), content: projection.content })
       selected.delete(id)
     }
   }
+  const visible = Object.freeze([...addresses].sort())
   const context = Object.freeze({
     request: invoked.request,
     system,
     messages: Object.freeze(messages),
-    tools: Object.freeze([...contexts.map((binding) => binding.definition), ...tools.bindings.map((binding) => binding.definition), invocationDefinition, returnDefinition]),
-    addresses: Object.freeze([...addresses].sort()),
+    tools: Object.freeze([...contexts.map((binding) => binding.definition), ...tools.bindings.map((binding) => binding.definition), ...visibleInvocation(memory, tools, visible), returnDefinition]),
+    addresses: visible,
   })
   return Object.freeze({ target: invoked.target, context, contexts: Object.freeze(contexts) })
 }

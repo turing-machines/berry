@@ -54,8 +54,8 @@ const evaluate = async (variant: string) => {
     }
     assert.equal(started.length, 10, "main resumes with every worker complete")
     const values = [...results].reverse().map((result) => {
-      if (!["inline", "worker-string", "repaired-worker", "json-text"].includes(variant)) return result.value
-      const block = memory.get(Address.parse(result.value.slice(7)))
+      if (!["inline", "worker-string", "repaired-worker", "json-text"].includes(variant)) return result.address
+      const block = memory.get(Address.parse(result.address.slice(7)))
       assert.ok(block !== undefined)
       const returned = JSON.parse(new TextDecoder().decode(block.data())) as { id: string; value: number | string }
       const job = fanoutJobs.find((job) => job.id === returned.id)!

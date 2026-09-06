@@ -4,7 +4,7 @@ import { errorMessage } from "../utils/errors.cjs"
 import { Address } from "../memory/address.ts"
 import { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
-import { readContextDescriptor, toolDefinition } from "./context-descriptor.ts"
+import { contextDescriptorAt, toolDefinition } from "./context-descriptor.ts"
 import type { Context, ToolDefinition } from "./model.ts"
 import type { Invocation } from "./record.ts"
 
@@ -12,16 +12,17 @@ const CALL_OPERANDS = ["tool", "argument"] as const
 const RETURN_OPERANDS = ["value"] as const
 export const REFERENCE_PREFIX = "sha256:"
 export const REFERENCE_PATTERN = `^${REFERENCE_PREFIX}[0-9a-f]{64}$`
+export const CALL_NAME = "call"
 
-export const invocationDefinition: ToolDefinition = toolDefinition({
-  name: "call",
+const invocationDefinition = (candidates: readonly Address[]): ToolDefinition => toolDefinition({
+  name: CALL_NAME,
   description: `Invoke a ContextDescriptor or connected tool by its visible ${REFERENCE_PREFIX}<Address>. A ContextDescriptor runs in a separate computation with its own argument. After its result arrives, continue this computation with your original invocation argument; the child argument does not replace yours. Use an available named tool directly when its name is known. argument accepts any JSON value. An exact sha256:<Address> selects an existing Block; nested references derive edges. The sha256: prefix is reserved: malformed references are errors.`,
   parameters: {
     type: "object",
     required: CALL_OPERANDS,
     additionalProperties: false,
     properties: {
-      tool: { type: "string", pattern: REFERENCE_PATTERN },
+      tool: { type: "string", enum: candidates.map(reference) },
       argument: {},
     },
   },
@@ -101,28 +102,32 @@ export const appendValue = (memory: Memory, value: Json, name = "value", check =
 export const materialize = (memory: Memory, context: Context, value: Json, name: string): Address =>
   appendValue(memory, value, name, (reference, path) => { visibleAddress(context, reference, path) })
 
-const callable = (memory: Memory, tools: ToolSet, address: Address): boolean => {
-  if (tools.addressed(address) !== undefined) return true
-  try {
-    readContextDescriptor(memory, address)
-    return true
-  } catch { return false }
+const isInvocationTarget = (memory: Memory, tools: ToolSet, address: Address): boolean =>
+  tools.addressed(address) !== undefined || contextDescriptorAt(memory, address) !== undefined
+
+const invocationTargets = (memory: Memory, tools: ToolSet, addresses: readonly string[]): readonly Address[] =>
+  addresses.map(Address.parse).filter((address) => isInvocationTarget(memory, tools, address))
+
+/** An operation's operand domain, derived from visible Blocks without tagging them. */
+export const visibleInvocation = (memory: Memory, tools: ToolSet, addresses: readonly string[]): readonly ToolDefinition[] => {
+  const candidates = invocationTargets(memory, tools, addresses)
+  return candidates.length === 0 ? [] : [invocationDefinition(candidates)]
 }
 
 export const decodeInvocation = (memory: Memory, context: Context, tools: ToolSet, args: Readonly<Record<string, Json>>): Invocation => {
   exactArguments(args, CALL_OPERANDS)
-  const tool = visibleAddress(context, args.tool, `${invocationDefinition.name}.tool`)
-  if (!callable(memory, tools, tool)) {
-    const candidates = context.addresses.map(Address.parse).filter((address) => callable(memory, tools, address))
+  const tool = visibleAddress(context, args.tool, `${CALL_NAME}.tool`)
+  if (!isInvocationTarget(memory, tools, tool)) {
+    const candidates = invocationTargets(memory, tools, context.addresses)
     const hint = candidates.length === 1 ? ` The only visible callable reference is ${reference(candidates[0]!)}; use it only if it is your intended target.` : ""
     throw new Error(`call.tool is not callable: ${reference(tool)}. Expected a connected tool or valid ContextDescriptor.${hint} Invoke an available named tool directly when its name is known. No invocation was recorded.`)
   }
   const supplied = args.argument
-  if (supplied === undefined) throw new Error(`${invocationDefinition.name}.argument is missing`)
+  if (supplied === undefined) throw new Error(`${CALL_NAME}.argument is missing`)
   return {
     kind: "invoke",
     tool,
-    argument: materialize(memory, context, supplied, `${invocationDefinition.name}.argument`),
+    argument: materialize(memory, context, supplied, `${CALL_NAME}.argument`),
   }
 }
 
@@ -133,7 +138,7 @@ export const decodeReturn = (memory: Memory, context: Context, args: Readonly<Re
 }
 
 export const encodeInvocation = (invocation: Invocation): Readonly<{ tool: string; args: Json }> => ({
-  tool: invocationDefinition.name,
+  tool: CALL_NAME,
   args: { tool: reference(invocation.tool), argument: reference(invocation.argument) },
 })
 
@@ -163,7 +168,7 @@ export class ToolSet {
       }, "tool definition")
       const address = memory.append(encodeJson(definition), [])
       const { name } = definition
-      if (name === invocationDefinition.name || name === returnDefinition.name) throw new Error(`${name} is a processor projection`)
+      if (name === CALL_NAME || name === returnDefinition.name) throw new Error(`${name} is a processor projection`)
       if (names.has(name)) throw new Error(`duplicate tool name: ${name}`)
       names.add(name)
       return Object.freeze({

@@ -108,9 +108,20 @@ by `BERRY_FILE_BYTES` (default 16777216), `BERRY_FILE_ENTRIES` (10000), and
 `BERRY_WEB_TIMEOUT_MS` (30000) and GET
 bodies use `BERRY_WEB_BYTES` (16777216). `web_fetch` is always connected;
 `web_search` is connected only when `SERPER_API_KEY` stands.
-Connected-tool result projection and each `load` span are bounded by
+The initial argument preview, inline historical arguments, connected-tool result
+projection and each `load` span are bounded by
 `BERRY_RESULT_BYTES` (16384); larger immutable Blocks remain addressable and
 are read through successive offsets.
+Tool observations carry their producing call identity and returned Block address.
+Complete graph JSON values reach providers as `{address, value}` with their
+original JSON types; text and bounded byte previews use `{address, content}`.
+Raw `call` is offered only when visible callable references exist, and its target
+schema lists those references. Named tools retain their direct bindings.
+The complete provider request is bounded by `BERRY_MODEL_REQUEST_BYTES`
+(8388608, 8 MiB), including history, tool schemas and encoded media. Oversized
+requests fail locally before network I/O or retries, preserving the graph for
+inspection and resumption under a deliberately changed budget. This byte limit
+does not estimate a model's token window or automatically summarize history.
 
 ## Verification
 

@@ -11,7 +11,7 @@ import { line, predecessor, registers, type Line, type Registers } from "./regis
 import { ExecutionIndex, type Child, type PendingTool, type ProcessorStatus } from "./execution.ts"
 export type { Child, PendingTool, ProcessorStatus } from "./execution.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
-import { decodeInvocation, decodeReturn, invocationDefinition, materialize, returnDefinition, ToolSet, type Tool, type ToolInvocation } from "./invocation.ts"
+import { decodeInvocation, decodeReturn, CALL_NAME, materialize, returnDefinition, ToolSet, type Tool, type ToolInvocation } from "./invocation.ts"
 import { processorTools } from "./tools.ts"
 
 export type ProcessorTrace =
@@ -57,7 +57,7 @@ export type ExecutionTrace = Readonly<{ registers: Registers; events: Line }>
 const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem, { kind: "call" }>, compiled: Compiled): Invocation => {
   const context = compiled.context
   const args = jsonObject(item.arguments, `${item.tool} arguments`)
-  if (item.tool === invocationDefinition.name) return decodeInvocation(memory, context, tools, args)
+  if (item.tool === CALL_NAME) return decodeInvocation(memory, context, tools, args)
   const target = compiled.contexts.find((binding) => binding.definition.name === item.tool)?.address ?? tools.named(item.tool)?.address
   if (target !== undefined) return { kind: "invoke", tool: target, argument: materialize(memory, context, args, `${item.tool} arguments`) }
   throw new Error(`unknown tool: ${item.tool}`)

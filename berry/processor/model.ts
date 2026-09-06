@@ -29,7 +29,7 @@ export type ContextMessage =
       content: readonly MessagePart[]
       calls?: readonly Readonly<{ id: string; tool: string; args: Json }>[]
     }>
-  | Readonly<{ role: "tool"; call: string; value: string; content: readonly MessagePart[] }>
+  | Readonly<{ role: "tool"; call: string; address: string; content: readonly MessagePart[] }>
 
 export type Context = Readonly<{
   request: string
