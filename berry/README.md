@@ -52,13 +52,13 @@ final message + provider stop -> addressed caller result
 `build` links directly into the standing append-only Memory. It creates no
 runtime Bundle or program registry. Equal sources derive the same root Address;
 an edit derives a new closure, and both versions remain callable while reachable.
-The seed's `shell` includes its disciplines with `{{name}}`: `computer-work` and
-`terminal-work` are expanded into the shell's system text at compile time, so
-they stand in every frame as constant, cacheable prefix. It names `language`
-with a `[[name]]` reference: the linker spells that guide's system Block into
-the text and links it as an edge, so the model loads it into its frame with
-`load` only when program development is asked for. A skill's callable form is
-not linked unless a definition lists it under `tools`.
+The seed's `shell` keeps `language` as a callable ContextDescriptor, the
+on-demand guide for program development, and names its skills with `[[name]]`
+references: `computer-work` and `terminal-work` are teachings whose system
+Blocks the linker spells into the shell's system text and links as edges, so
+the model loads one into its frame with `load` when the shell's selection rule
+names its situation. A skill's callable form is not linked unless a definition
+lists it under `tools`.
 At the Model boundary `sha256:<64 lowercase hex>` is a reference literal and
 must name a visible Block. The `sha256:` prefix is reserved: malformed references
 are errors when supplied as standalone operands. Complete reference tokens inside

@@ -177,23 +177,19 @@ test("a running shell builds and immediately calls a nested fanout program", asy
   assert.equal(system(restored, built), "PROGRAM")
 })
 
-test("the seed language guide reaches the shell frame on demand through load", async () => {
+test("the seed language context receives the live development tools on demand", async () => {
   const memory = volatileMemory()
   const build = new Build(limits)
   const files = new FileTools(new VolatileFiles(), { bytes: 1_000_000, entries: 32, depth: 8 })
   const model: Model = {
     generate: async (compiled) => {
-      const loaded = compiled.messages.find((message) => message.role === "tool")
-      if (loaded === undefined) {
-        const spelled = [...compiled.system.matchAll(/sha256:([0-9a-f]{64})/g)].map((match) => match[1] as string)
-        const guide = spelled.find((hex) => new TextDecoder().decode(memory.get(Address.parse(hex))!.data()).includes("You develop programs for the Berry language machine"))
-        assert.ok(guide !== undefined, "the shell spells the language guide")
-        return ScriptedModel.call("load", { from: `sha256:${guide}` })
+      if (compiled.system.includes("You develop programs for the Berry language machine")) {
+        const names = compiled.tools.map((tool) => tool.name)
+        for (const name of ["build", "read_file", "write_file", "edit_file", "load", "store", "call"]) assert.ok(names.includes(name), `${name} is absent from language context`)
+        return ScriptedModel.say("LANGUAGE_READY")
       }
-      const names = compiled.tools.map((tool) => tool.name)
-      for (const name of ["build", "read_file", "write_file", "edit_file", "load", "store"]) assert.ok(names.includes(name), `${name} is absent from the shell`)
-      assert.ok(loaded.content[0]?.kind === "text" && loaded.content[0].text.includes("You develop programs for the Berry language machine"), "the guide's words are in the frame")
-      return ScriptedModel.say("SHELL_OK")
+      if (compiled.messages.some((message) => message.role === "tool")) return ScriptedModel.say("SHELL_OK")
+      return ScriptedModel.call("language", { task: "create a program" })
     },
   }
   const machine = new Machine({
@@ -206,7 +202,7 @@ test("the seed language guide reaches the shell frame on demand through load", a
   machine.start(compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell"), memory.append(encodeJson({}), []))
   const result = await machine.run(8)
 
-  assert.equal(result.steps, 2)
+  assert.equal(result.steps, 4)
   assert.equal(machine.status, "terminal")
   assert.equal(messageText(machine.compile()), "SHELL_OK")
 })

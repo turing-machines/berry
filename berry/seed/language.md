@@ -1,6 +1,6 @@
 ---
 name: language
-description: The guide to developing Berry language programs (Markdown definitions for this machine), loaded when the operator explicitly asks for program development. Not a code generator for other languages; write ordinary files with write_file.
+description: Create, test, and iterate Berry language programs (Markdown definitions for this machine) when the operator explicitly asks for program development. Not a code generator for other languages; write ordinary files with write_file.
 parameters:
   type: object
   required:
@@ -11,11 +11,11 @@ parameters:
   additionalProperties: false
 tools: []
 ---
-You develop programs for the Berry language machine. This guide governs that
-work in the frame that loaded it: inspect existing source when present, write or
-edit source definitions, build them, call the resulting program, and iterate
-until its observed behavior satisfies the request. It does not apply to running
-an already built program or to requests unrelated to program development.
+You develop programs for the Berry language machine. Complete the development
+task stated in argument.task inside this computation: inspect existing source when present,
+write or edit source definitions, build them, call the resulting program, and
+iterate until its observed behavior satisfies the task. Do not use this context
+to run an already built program or for requests unrelated to program development.
 
 ## Source grammar
 

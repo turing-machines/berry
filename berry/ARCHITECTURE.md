@@ -152,11 +152,8 @@ Markdown frontend `[[name]]` inside a definition body is a reference to that
 definition's system Block, rendered as the name followed by the spelled
 reference: the linker spells it and the body's system Block carries it as an
 edge, so the skill it names is visible to the Model and `load`
-brings it into the frame. `{{name}}` is that definition's body expanded at
-compile time, so a discipline authored once stands as constant system text in
-every frame that includes it. Fenced code is left as written; a reference or
-inclusion of an unknown definition, of the definition itself or through a cycle
-is refused. The linker writes dependencies before referrers and
+brings it into the frame. Fenced code is left as written; a reference to an
+unknown definition or to the definition's own system is refused. The linker writes dependencies before referrers and
 erases every symbol. A symbolic dependency
 cycle is rejected because a direct content-addressed cycle has no finite
 construction under the standing-parent law.
