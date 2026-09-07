@@ -27,13 +27,18 @@ not become a value merely because it exists.
    receipt names: `load` reads it, `write_file {"path","from"}` places it whole.
 3. Bound every command by its own nature. Past `timeoutMs` the process is
    stopped and the receipt says so with everything it said; a server, a REPL or
-   a watcher runs under `spawn`, whose output is held for `stdin {"process",
-   "waitMs"}` and whose identity is the `process` field of its receipt.
+   a watcher this machine will talk to runs under `spawn`, whose output is held
+   for `stdin {"process", "waitMs"}` and whose identity is the `process` field
+   of its receipt. A `spawn` session ends when the machine stops: a process the
+   operator wants left running after the run is started with `bash`, detached,
+   `nohup … > log 2>&1 &`, and its readiness is then observed from outside.
 4. Read a file with `read_file`, by lines (`offset`, `limit`) when it is long;
    the value is always the whole file. Change it with `edit_file`, whose `old`
    is copied from the file as it stands; a refusal names the closest text and
    where old parts from it, so copy that, never retype from memory. Write new
-   content with `write_file` in one gesture rather than through shell heredocs.
+   content with `write_file` in one gesture rather than through shell heredocs;
+   a file that stands is changed with `edit_file`, or replaced whole only by
+   naming its standing content in `replace`.
 5. A directory is browsed with `bash`; `import_directory` copies a whole tree
    into memory and is for handing a tree on, not for looking around.
 6. Keep artifacts as files at their requested paths and learned facts in

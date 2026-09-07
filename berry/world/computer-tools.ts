@@ -304,7 +304,7 @@ export class ComputerTools {
   #bash(): Tool {
     const definition: ToolDefinition = {
       name: "bash",
-      description: `Run one shell line to termination in the workspace under bash -lc with pipefail. Pipes, redirects, heredocs and cd work as typed: do not wrap the line in bash -c or quote it again. stdout, stderr, exitCode, signal and ms return as data whatever the status; a stream longer than ${INLINE_BYTES} bytes rests as its own Block the receipt names with its head. input is complete stdin, written whole before EOF; absent, stdin starts closed. Past timeoutMs (default ${BASH_WALL_MS}) the process is stopped and the receipt says so with everything it said; a process that must outlive the wall, a server or a REPL, runs under spawn.`,
+      description: `Run one shell line to termination in the workspace under bash -lc with pipefail. Pipes, redirects, heredocs and cd work as typed: do not wrap the line in bash -c or quote it again. stdout, stderr, exitCode, signal and ms return as data whatever the status; a stream longer than ${INLINE_BYTES} bytes rests as its own Block the receipt names with its head. input is complete stdin, written whole before EOF; absent, stdin starts closed. Past timeoutMs (default ${BASH_WALL_MS}) the process is stopped and the receipt says so with everything it said. A server or a REPL this machine will talk to runs under spawn, a session that ends when the machine stops; a process that must be left running after the run is started here detached, nohup … > log 2>&1 &, and the line returns at once.`,
       parameters: {
         type: "object",
         required: ["command"],
@@ -346,7 +346,7 @@ export class ComputerTools {
             stdout: streamJson(memory, stream("stdout")),
             stderr: streamJson(memory, stream("stderr")),
             ...(run.truncated ? { truncated: true } : {}),
-            ...(run.timedOut ? { outcome: "timeout", note: `the foreground wall stood at ${wall} ms and the process was stopped; everything it said is above. A process that must outlive the wall runs under spawn, whose output is held for stdin {process, waitMs}` } : {}),
+            ...(run.timedOut ? { outcome: "timeout", note: `the foreground wall stood at ${wall} ms and the process was stopped; everything it said is above. A server or a REPL this machine will talk to runs under spawn, a session that ends when the machine stops, its output held for stdin {process, waitMs}; a process that must be left running after the run is started detached, nohup … > log 2>&1 &` } : {}),
           }, "bash receipt")
         } finally {
           this.#foreground.delete(session)
@@ -358,7 +358,7 @@ export class ComputerTools {
   #spawn(): Tool {
     const definition: ToolDefinition = {
       name: "spawn",
-      description: `Start one persistent process from one shell line under bash -lc: a server, a REPL, a watcher. For a command that should simply run and finish, use bash. The response carries the output so far and returns when the process exits, when its output pauses, or after waitMs (default ${SPAWN_WAIT_MS}); the returned process identity works with stdin and stop until the process exits.`,
+      description: `Start one persistent process from one shell line under bash -lc: a server, a REPL, a watcher this machine will talk to. The process is a session of this machine and ends when the machine stops; a process that must be left running after the run is started with bash, detached under nohup with its output redirected. For a command that should simply run and finish, use bash. The response carries the output so far and returns when the process exits, when its output pauses, or after waitMs (default ${SPAWN_WAIT_MS}); the returned process identity works with stdin and stop until the process exits.`,
       parameters: {
         type: "object",
         required: ["command"],
