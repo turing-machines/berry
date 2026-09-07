@@ -32,6 +32,10 @@ test("Responses statuses cannot turn provider failure or a partial batch into su
   const torn = response({ status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [message, { ...call, status: "in_progress", arguments: '{"value":"abc' }] })
   assert.equal(torn.finishReason, "limit")
   assert.deepEqual(torn.items, [], "the cut call's argument text is never read, whatever status the provider gives the cut item")
+  // a cut the repair cannot mend (a brace inside the cut string), spelled completed by the router: minimax 9j mips step 19
+  const mislabelled = response({ status: "completed", output: [{ ...call, arguments: '{"path":"x.c","text":"x = \\"q\\"; {' }] })
+  assert.equal(mislabelled.finishReason, "limit")
+  assert.deepEqual(mislabelled.items, [], "an argument text that is not whole JSON is a cut call whatever status the provider spells, never a fault")
 })
 
 test("a text-only model receives a media part's label, never its bytes", () => {

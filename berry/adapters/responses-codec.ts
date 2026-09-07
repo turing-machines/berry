@@ -51,6 +51,11 @@ const parsedArguments = (value: Json | undefined): Json => {
   return parsed
 }
 
+/** Whether a call's argument text arrived whole: a text that does not parse even after repair was cut. */
+const delivered = (item: Readonly<Record<string, Json>>): boolean => {
+  try { parsedArguments(item["arguments"]); return true } catch { return false }
+}
+
 const outputItems = (output: readonly Json[]): GenerationItem[] => output.flatMap((value): GenerationItem[] => {
   const item = jsonObject(value, "Responses output item")
   if (item["type"] === "reasoning") return []
@@ -137,12 +142,13 @@ export const responsesGeneration = (identity: ResponsesIdentity, response: Respo
   if (!Array.isArray(response.output)) throw new Error(`${identity.model} returned no Responses output`)
   if (response.status !== "completed" && !(response.status === "incomplete" && response.incomplete_details?.reason === "max_output_tokens")) throw new Error(`${identity.model} returned unsupported Responses status: ${response.status}`)
   const output = response.output as unknown as readonly Json[]
-  const ids = output.flatMap(value => { const item = jsonObject(value, "Responses output item"); return item["type"] === "function_call" ? [text(item["call_id"], "call ID")] : [] })
+  const calls = output.map(value => jsonObject(value, "Responses output item")).filter(item => item["type"] === "function_call")
+  const ids = calls.map(item => text(item["call_id"], "call ID"))
   if (new Set(ids).size !== ids.length) throw new Error("Responses output has duplicate call IDs")
   const continuation = { mediaType: continuationMediaType, data: encodeJson({ ...identity, output }) }
-  // THE CUT CALL: the limit interrupted a call, so no argument is read; a cut argument repairs into a whole one that
-  // says something else, and the cut item's own status is the provider's to spell.
-  if (response.status === "incomplete" && ids.length > 0) return Object.freeze({
+  // THE CUT CALL: a call the limit interrupted, or whose argument text did not arrive whole whatever status the
+  // provider spells, delivers no argument: a cut argument repairs into a whole one that says something else.
+  if (ids.length > 0 && (response.status === "incomplete" || !calls.every(delivered))) return Object.freeze({
     items: Object.freeze([]),
     finishReason: "limit",
     limit: "the output limit of one generation interrupted a tool call, so its arguments were not delivered; make the call shorter, or write the content in parts",
