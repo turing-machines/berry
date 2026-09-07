@@ -240,12 +240,12 @@ test("edit_file refusals teach: the closest lines for an absent anchor, the site
   const source = "alpha one\nbeta two\ngamma three\nbeta two\n"
   let standing = source
   const files: Files = { read: () => file(standing), write: (_path, value) => { if (value.kind === "file") standing = text(value.read()) } }
-  await assert.rejects(applied(files, memory, "b.txt", [{ old: "gamma tree", new: "x" }]), /old text does not occur; the closest text is at line 3, column 1: "gamma thre" \(old says "re" where the file says "hr"\); copy the file's text exactly/)
+  await assert.rejects(applied(files, memory, "b.txt", [{ old: "gamma tree", new: "x" }]), /old text does not occur; the closest text is at line 3, column 1: "gamma three" \(the file has "h" where old has nothing\); copy the file's text exactly/)
   await assert.rejects(applied(files, memory, "b.txt", [{ old: "alpha one\nbeta tw0", new: "x" }]), /the closest lines are lines 1-2 \(they hold \d+% of old's text\), copy them exactly:\n1\talpha one\n2\tbeta two/)
   const paragraph = "He said no more, but we have always been unusually communicative in a reserved way, and I understood that he meant a great deal more than that. " + "In consequence I am inclined to reserve all judgments. ".repeat(20)
   let longLine = paragraph
   const prose: Files = { read: () => file(longLine), write: (_path, value) => { if (value.kind === "file") longLine = text(value.read()) } }
-  await assert.rejects(applied(prose, memory, "p.tex", [{ old: "unusually open in a reserved way", new: "x" }]), /closest text is at line 1, column 38: "unusually communicative in a reser" \(old says "open" where the file says "communicative"\)/)
+  await assert.rejects(applied(prose, memory, "p.tex", [{ old: "unusually open in a reserved way", new: "x" }]), /closest text is at line 1, column 42: "unusually communicative in a reserved way" \(old says "open" where the file says "communicative"\)/)
   await assert.rejects(applied(files, memory, "b.txt", [{ old: "beta two", new: "x" }]), /old text occurs 2 times at lines 2, 4:\n2\tbeta two\n4\tbeta two\nextend old with a neighbouring line/)
   assert.equal(await applied(files, memory, "b.txt", [{ after: 1, old: "", all: false, new: "inserted\n" }]), "alpha one\ninserted\nbeta two\ngamma three\nbeta two\n")
   standing = source

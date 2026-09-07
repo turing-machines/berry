@@ -262,15 +262,6 @@ const clip = (line: string, around: number, width = 160): string => {
   return `${start > 0 ? "…" : ""}${line.slice(start, end)}${end < line.length ? "…" : ""}`
 }
 
-/** Where two texts of one length part: the shared prefix and suffix around the difference. */
-const divergence = (left: string, right: string): Readonly<{ prefix: number; suffix: number }> => {
-  let prefix = 0
-  while (prefix < left.length && prefix < right.length && left[prefix] === right[prefix]) prefix += 1
-  let suffix = 0
-  while (suffix < left.length - prefix && suffix < right.length - prefix && left[left.length - 1 - suffix] === right[right.length - 1 - suffix]) suffix += 1
-  return { prefix, suffix }
-}
-
 const FRAGMENT_TEXT = 512 * 1024
 const FRAGMENT_OLD = 400
 
@@ -285,14 +276,30 @@ const closestFragment = (text: string, lines: readonly string[], old: string): s
     if (score > best.score) best = { score, at }
   }
   if (best.score < 0.6) return undefined
-  const fragment = text.slice(best.at, best.at + target.length)
-  const line = lineAt(text, best.at)
+  // align on the words that do agree: the start with the longest shared prefix near the best window, the end with the longest shared suffix
+  let start = best.at
+  let prefix = -1
+  for (let at = Math.max(0, best.at - target.length); at <= Math.min(text.length - 1, best.at + target.length); at += 1) {
+    let shared = 0
+    while (shared < target.length && at + shared < text.length && target[shared] === text[at + shared]) shared += 1
+    if (shared > prefix) { prefix = shared; start = at }
+  }
+  let end = Math.min(text.length, start + target.length)
+  let suffix = -1
+  for (let at = start + 1; at <= Math.min(text.length, start + 2 * target.length); at += 1) {
+    let shared = 0
+    while (shared < target.length && at - 1 - shared >= start && target[target.length - 1 - shared] === text[at - 1 - shared]) shared += 1
+    if (shared > suffix) { suffix = shared; end = at }
+  }
+  const fragment = text.slice(start, end)
+  suffix = Math.min(suffix, target.length - prefix, fragment.length - prefix)
+  const line = lineAt(text, start)
   const lineStart = lineStarts(lines)[line - 1] ?? 0
-  const column = best.at - lineStart + 1
-  const { prefix, suffix } = divergence(target, fragment)
+  const column = start - lineStart + 1
   const oldPart = target.slice(prefix, target.length - suffix)
   const filePart = fragment.slice(prefix, fragment.length - suffix)
-  return `old text does not occur; the closest text is at line ${line}, column ${column}: ${JSON.stringify(clip(fragment, prefix, 200))}${oldPart === "" && filePart === "" ? "" : ` (old says ${JSON.stringify(oldPart)} where the file says ${JSON.stringify(filePart)})`}; copy the file's text exactly`
+  const parting = oldPart === "" && filePart === "" ? "" : oldPart === "" ? ` (the file has ${JSON.stringify(filePart)} where old has nothing)` : filePart === "" ? ` (old has ${JSON.stringify(oldPart)} where the file has nothing)` : ` (old says ${JSON.stringify(oldPart)} where the file says ${JSON.stringify(filePart)})`
+  return `old text does not occur; the closest text is at line ${line}, column ${column}: ${JSON.stringify(clip(fragment, prefix, 200))}${parting}; copy the file's text exactly`
 }
 
 /** Why an old text is absent, with the mending act: the closest fragment or the closest lines the file does hold. */
