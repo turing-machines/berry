@@ -36,6 +36,8 @@ test("Responses statuses cannot turn provider failure or a partial batch into su
   const mislabelled = response({ status: "completed", output: [{ ...call, arguments: '{"path":"x.c","text":"x = \\"q\\"; {' }] })
   assert.equal(mislabelled.finishReason, "limit")
   assert.deepEqual(mislabelled.items, [], "an argument text that is not whole JSON is a cut call whatever status the provider spells, never a fault")
+  const mended = response({ status: "completed", output: [{ ...call, arguments: '{"path":"x.c","text":"int main() { return 0; }' }] })
+  assert.equal(mended.finishReason, "limit", "a cut that a repair could close is still a cut: repaired, it would write a truncated file in silence")
 })
 
 test("a text-only model receives a media part's label, never its bytes", () => {

@@ -1,7 +1,6 @@
 import type { FunctionTool, Response, ResponseInputItem } from "openai/resources/responses/responses"
 import { dataUrl, extension } from "../utils/media.ts"
 import { decodeUtf8 } from "../utils/utf8.ts"
-import { parseJson } from "../utils/parse-json.cjs"
 import { decodeJson, encodeJson, jsonObject, jsonText, type Json } from "../utils/json.ts"
 import { decodeBase64, encodeBase64 } from "../utils/base64.ts"
 import type { Context, ContextMessage, Generation, GenerationItem, MessagePart, ToolDefinition } from "../processor/model.ts"
@@ -45,13 +44,15 @@ const text = (value: Json | undefined, name: string): string => {
   return value
 }
 
+/** WHOLE OR NOTHING: an argument is read as the JSON it is, never repaired, since a cut argument repairs into a whole
+ * one that says something else, a truncated file written in silence. */
 const parsedArguments = (value: Json | undefined): Json => {
-  const parsed = parseJson(text(value, "arguments")) as Json
+  const parsed = JSON.parse(text(value, "arguments")) as Json
   encodeJson(parsed)
   return parsed
 }
 
-/** Whether a call's argument text arrived whole: a text that does not parse even after repair was cut. */
+/** Whether a call's argument text arrived whole: a text that does not parse was cut. */
 const delivered = (item: Readonly<Record<string, Json>>): boolean => {
   try { parsedArguments(item["arguments"]); return true } catch { return false }
 }
