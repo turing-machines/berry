@@ -83,7 +83,7 @@ export class Composition {
     const files = new FileSystem({
       root: workspace,
       create: true,
-      ...(isolated ? { spellings: { "/workspace": workspace, "/tmp": temporary } } : {}),
+      ...(isolated ? { spellings: { "/workspace": workspace, "/tmp": temporary } } : { confinement: "/" }),
     })
     const computer = new HostComputer({
       root: workspace,

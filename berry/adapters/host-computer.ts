@@ -86,8 +86,12 @@ export class HostComputer implements Computer {
     return process
   }
 
+  /** Without isolation the host is the sandbox: any existing directory may be the working directory, as in the shell. */
   #cwd(value?: string): string {
     const spoken = value ?? "."
+    if (!this.#isolated) {
+      try { return realpathSync(resolve(this.#root, spoken)) } catch { throw new Error("computer cwd does not exist") }
+    }
     const taught = Object.entries(this.#spellings()).sort(([left], [right]) => right.length - left.length)
       .find(([name]) => spoken === name || spoken.startsWith(`${name}/`))
     const named = taught === undefined ? spoken : `${taught[1]}${spoken.slice(taught[0].length)}`

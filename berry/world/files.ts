@@ -117,14 +117,22 @@ const directoryEntries = (memory: Memory, address: Address, limits: FileLimits, 
   return Object.freeze({ kind: "directory", entries: Object.freeze(entries) })
 }
 
+const EDIT_SHAPES = "an edit is {old, new, all?, expect?} to replace text, or {after, new} to insert after a line"
+
 const editArguments = (value: Json | undefined): readonly Edit[] => {
-  if (!Array.isArray(value) || value.length === 0) throw new Error("edit_file.edits must be a non-empty array")
-  return Object.freeze(value.map((held, at): Edit => {
-    if (!isJsonObject(held)) throw new Error(`edit_file edit ${at + 1} must be an object`)
+  if (!Array.isArray(value) || value.length === 0) throw new Error(`edit_file.edits must be a non-empty array; ${EDIT_SHAPES}`)
+  return Object.freeze(value.map((given, at): Edit => {
+    if (!isJsonObject(given)) throw new Error(`edit_file edit ${at + 1} must be an object; ${EDIT_SHAPES}`)
+    // THE CHARITABLE READ: a string where the site count is declared is the old text under another name
+    const held: Record<string, Json> = { ...given }
+    if (typeof held["expect"] === "string" && held["old"] === undefined) {
+      held["old"] = held["expect"]
+      delete held["expect"]
+    }
     const unknown = Object.keys(held).find((key) => !["old", "new", "all", "expect", "after"].includes(key))
-    if (unknown !== undefined) throw new Error(`edit_file edit ${at + 1} has unknown field ${unknown}`)
+    if (unknown !== undefined) throw new Error(`edit_file edit ${at + 1} has unknown field ${unknown}; ${EDIT_SHAPES}`)
     const replacement = held["new"]
-    if (typeof replacement !== "string") throw new Error(`edit_file edit ${at + 1}.new must be a string`)
+    if (typeof replacement !== "string") throw new Error(`edit_file edit ${at + 1}.new must be a string; ${EDIT_SHAPES}`)
     if (held["after"] !== undefined) {
       // an empty old, all false and an absent expect are absence, not fields: the insertion stands
       const named = Object.keys(held).filter((key) => !["new", "after"].includes(key) && !(key === "old" && held[key] === "") && !(key === "all" && held[key] === false) && !(key === "expect" && held[key] === undefined))
@@ -134,11 +142,11 @@ const editArguments = (value: Json | undefined): readonly Edit[] => {
       return Object.freeze({ kind: "insert", after: held["after"] as number, replacement })
     }
     const old = held["old"]
-    if (typeof old !== "string" || old === "") throw new Error(`edit_file edit ${at + 1}.old must be a non-empty string`)
+    if (typeof old !== "string" || old === "") throw new Error(`edit_file edit ${at + 1}.old must be a non-empty string; ${EDIT_SHAPES}`)
     const all = held["all"] ?? false
     if (typeof all !== "boolean") throw new Error(`edit_file edit ${at + 1}.all must be boolean`)
     const expect = held["expect"]
-    if (expect !== undefined && (!Number.isSafeInteger(expect) || (expect as number) <= 0)) throw new Error(`edit_file edit ${at + 1}.expect must be a positive integer`)
+    if (expect !== undefined && (!Number.isSafeInteger(expect) || (expect as number) <= 0)) throw new Error(`edit_file edit ${at + 1}.expect must be a positive integer: the number of sites old names, never a line number`)
     return Object.freeze({ kind: "replace", old, replacement, all, ...(expect === undefined ? {} : { expect: expect as number }) })
   }))
 }
@@ -408,7 +416,13 @@ export class FileTools {
         properties: {
           path: { type: "string" },
           from: { type: "string", pattern: REFERENCE_PATTERN },
-          edits: { type: "array", minItems: 1, items: { type: "object", required: ["new"], additionalProperties: false, properties: { old: { type: "string" }, new: { type: "string" }, all: { type: "boolean" }, expect: { type: "integer", minimum: 1 }, after: { type: "integer", minimum: 0 } } } },
+          edits: { type: "array", minItems: 1, items: { type: "object", required: ["new"], additionalProperties: false, properties: {
+            old: { type: "string", description: "Exact text currently in the file, copied from read_file; found exactly or up to line endings, trailing whitespace, indentation and typographic punctuation. Exclusive with after." },
+            new: { type: "string", description: "The replacement text (empty deletes old), or the text to insert after the named line." },
+            all: { type: "boolean", description: "Replace every site old names; otherwise old must name exactly one." },
+            expect: { type: "integer", minimum: 1, description: "Require exactly this many sites for old. A count, never a line number and never text." },
+            after: { type: "integer", minimum: 0, description: "Insert new after this 1-based line; 0 inserts at the beginning. Exclusive with old." },
+          } } },
         },
       },
     }

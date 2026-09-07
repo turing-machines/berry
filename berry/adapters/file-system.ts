@@ -4,15 +4,22 @@ import { dirname, isAbsolute, relative, resolve, sep } from "node:path"
 import type { Files, FileValue } from "../world/files.ts"
 
 export type FileSystemOptions = Readonly<{
+  /** Where relative paths resolve: the workspace. */
   root: string
   create?: boolean
   spellings?: Readonly<Record<string, string>>
+  /** The directory no path may leave; the root itself unless the host is the sandbox, when it is the host's root. */
+  confinement?: string
 }>
 
+
+/** Whether path is directory itself or lies beneath it; the filesystem root has no separator to append. */
+const inside = (directory: string, path: string): boolean => path === directory || path.startsWith(directory.endsWith(sep) ? directory : `${directory}${sep}`)
 
 /** Confined host filesystem mechanics. Graph encoding belongs to World. */
 export class FileSystem implements Files {
   readonly #root: string
+  readonly #confinement: string
   readonly #spellings: readonly (readonly [string, string])[]
   #temporary = 0
 
@@ -22,6 +29,9 @@ export class FileSystem implements Files {
     const stat = lstatSync(root)
     if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error("filesystem root must be a directory")
     this.#root = realpathSync(root)
+    const confinement = options.confinement === undefined ? this.#root : realpathSync(resolve(options.confinement))
+    if (!inside(confinement, this.#root)) throw new Error("filesystem root must lie within its confinement")
+    this.#confinement = confinement
     this.#spellings = Object.freeze(Object.entries(options.spellings ?? {}).map(([spoken, host]) => {
       const target = resolve(host)
       this.#confined(target, spoken)
@@ -147,12 +157,12 @@ export class FileSystem implements Files {
   }
 
   #confined(target: string, spoken: string): void {
-    if (target !== this.#root && !target.startsWith(`${this.#root}${sep}`)) throw new Error(`filesystem path escapes its root: ${spoken}`)
+    if (!inside(this.#confinement, target)) throw new Error(`filesystem path escapes its root: ${spoken}`)
   }
 
   #ancestors(target: string, spoken: string): void {
-    const trail = relative(this.#root, target).split(sep).filter((part) => part !== "")
-    let cursor = this.#root
+    const trail = relative(this.#confinement, target).split(sep).filter((part) => part !== "")
+    let cursor = this.#confinement
     for (const part of trail.slice(0, -1)) {
       cursor = resolve(cursor, part)
       const stat = lstatSync(cursor)
@@ -161,8 +171,8 @@ export class FileSystem implements Files {
   }
 
   #parents(target: string, spoken: string): void {
-    const trail = relative(this.#root, target).split(sep).filter((part) => part !== "")
-    let cursor = this.#root
+    const trail = relative(this.#confinement, target).split(sep).filter((part) => part !== "")
+    let cursor = this.#confinement
     for (const part of trail) {
       this.#segment(part)
       cursor = resolve(cursor, part)

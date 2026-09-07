@@ -1056,8 +1056,9 @@ The filesystem port observes and reproduces the external value algebra
 `file(size, read-bytes) | directory(name -> value)` beneath one confined root. It knows
 nothing about Address or Block. The `/workspace` and `/tmp` spellings exist
 only under isolation, where the sandbox binds them identically for the shell;
-without isolation neither the file port nor the shell translates a path, so a
-spoken path means one thing in both. File tools alone translate that algebra to and
+without isolation neither the file port nor the shell translates a path, and
+the file port's confinement is the host's root, as the shell's is: a spoken path
+means one thing in both, and relative paths still resolve in the workspace. File tools alone translate that algebra to and
 from ordinary graph values, enforce explicit byte, entry, and depth limits,
 and reject symbolic-link escape. Whole-file replacement and a new directory
 write use an adapter-side atomic rename. `edit_file` requires the Address of a

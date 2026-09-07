@@ -52,6 +52,12 @@ test("FileSystem confines paths, rejects symbolic links, and atomically replaces
 
     assert.throws(() => files.read("../secret"), /escapes its root/)
     assert.throws(() => files.read("escape/secret"), /parent is not a directory/)
+    const unconfined = new FileSystem({ root, confinement: "/" })
+    const secret = unconfined.read(join(outside, "secret"))
+    assert.equal(secret?.kind === "file" ? text(secret.read()) : undefined, "outside", "the host as sandbox: the file port reaches what the shell reaches")
+    unconfined.write("relative.txt", file("in the workspace"))
+    assert.equal(unconfined.read(join(root, "relative.txt"))?.kind, "file", "relative paths still resolve in the workspace")
+    assert.throws(() => new FileSystem({ root, confinement: outside }), /root must lie within its confinement/)
     files.write("/workspace/nested/value.txt", file("first"))
     files.write("nested/value.txt", file("second"))
     const observed = files.read("nested/value.txt")
@@ -237,6 +243,9 @@ test("edit_file refusals teach: the closest lines for an absent anchor, the site
   await assert.rejects(applied(files, memory, "b.txt", [{ old: "gamma tree", new: "x" }]), /old text does not occur; the closest lines are line 3 \(they hold \d+% of old's text\), copy them exactly:\n3\tgamma three/)
   await assert.rejects(applied(files, memory, "b.txt", [{ old: "beta two", new: "x" }]), /old text occurs 2 times at lines 2, 4:\n2\tbeta two\n4\tbeta two\nextend old with a neighbouring line/)
   assert.equal(await applied(files, memory, "b.txt", [{ after: 1, old: "", all: false, new: "inserted\n" }]), "alpha one\ninserted\nbeta two\ngamma three\nbeta two\n")
+  standing = source
+  assert.equal(await applied(files, memory, "b.txt", [{ all: false, expect: "gamma three", new: "gamma 3" }]), source.replace("gamma three", "gamma 3"), "a string in expect is the old text under another name")
+  await assert.rejects(applied(files, memory, "b.txt", [{ all: false, expect: 2 }]), /edit_file edit 1\.new must be a string; an edit is \{old, new, all\?, expect\?\} to replace text, or \{after, new\} to insert after a line/)
 })
 
 test("read_file shows a line window and states the next offset; the value stays the whole file", async () => {
