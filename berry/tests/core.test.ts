@@ -24,6 +24,7 @@ import type { Context, Model } from "../processor/model.ts"
 import { appendEvent, decodeContent, invocationAt, readEvent, requestId } from "../processor/record.ts"
 import { computationStart } from "../processor/registers.ts"
 import { presentedResult, isResultMessage, resultMessages, pendingCalls } from "../scripts/eval-value.ts"
+import { isObservation } from "../processor/model.ts"
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
 const processorOptions = Object.freeze({ resultBytes: 1_000_000 })
@@ -501,11 +502,42 @@ test("result projection folds every large Block and load reads bounded spans", a
 
   head = processor.step(processor.state(head), ScriptedModel.call("load", { from: reference(stored), offset: 4, length: 4 }))
   head = await executeResult(processor, memory, head)
-  assert.equal(messageText(processor.compile(head).messages.at(-1)), "defg")
+  assert.match(messageText(processor.compile(head).messages.at(-1)), /^defg\nvalue sha256:[0-9a-f]{64} · 10 bytes · showing 4:8; continue with load \{"from":"sha256:[0-9a-f]{64}","offset":8,"length":4\}$/)
+  const windowed = processor.compile(head).messages.at(-1)
+  assert.equal(windowed?.role === "tool" ? windowed.address : undefined, reference(stored), "a load window never mints a new Block: the result is the source")
   assert.equal(decodeJson(memory.get(stored)!.data()), "abcdefgh")
   const invoked = processor.origin(root, stored)
   assert.match(messageText(processor.compile(invoked).messages[0]), /^Execute this invocation using your instructions\.\n\nArgument: "abc\nvalue sha256:/)
   assert.equal(processor.compile(invoked).messages.length, 1)
+})
+
+test("a load past the end names the source size and no window ever mints a Block", async () => {
+  const memory = volatileMemory()
+  const root = descriptor(memory, "root", "ROOT")
+  const processor = new Processor(memory, { resultBytes: 4 })
+  const stored = appendValue(memory, "abcdefgh")
+  const origin = processor.origin(root, appendValue(memory, { source: reference(stored) }))
+  const blocksBefore = memory.get(stored) !== undefined
+  assert.ok(blocksBefore)
+  let head = processor.step(processor.state(origin), ScriptedModel.call("load", { from: reference(stored), offset: 4, length: 4 }))
+  head = await executeResult(processor, memory, head)
+  const windowed = processor.compile(head).messages.at(-1)
+  assert.equal(windowed?.role === "tool" ? windowed.address : undefined, reference(stored))
+  assert.equal(memory.get(new Block(new TextEncoder().encode("defg"), []).address), undefined, "the window is a projection, not a stored slice")
+  head = processor.step(processor.state(head), ScriptedModel.call("load", { from: reference(stored), offset: 40 }))
+  await assert.rejects(executeResult(processor, memory, head), /load\.offset 40 exceeds the source size of 10 bytes \(sha256:[0-9a-f]{64}\); the window is shown from the result, never as a new Block/)
+})
+
+test("an output-limited generation that carried nothing is a rejection that teaches, not an empty turn", () => {
+  const memory = volatileMemory()
+  const root = descriptor(memory, "root", "ROOT")
+  const processor = new Processor(memory, processorOptions)
+  const origin = processor.origin(root, argument(memory))
+  const head = processor.step(processor.state(origin), { items: [], finishReason: "limit" })
+  assert.equal(readEvent(memory, head).kind, "rejection")
+  assert.match(messageText(processor.compile(head).messages.at(-1)), /generation rejected: the generation reached its output limit before any text or tool call; reply with the next tool call or the answer directly and keep hidden reasoning short/)
+  const partial = processor.step(processor.state(origin), { items: [{ kind: "text", text: "half" }], finishReason: "limit" })
+  assert.equal(readEvent(memory, partial).kind, "output", "words that did arrive are kept")
 })
 
 test("stop hands off visible artifact references and never grants a hidden address", async () => {
@@ -1116,7 +1148,7 @@ test("Machine feeds rejected generations and connected-tool failures back to the
 
   assert.equal(result.steps, 3)
   assert.equal(machine.status, "terminal")
-  assert.match(messageText(model.contexts[1]?.messages.findLast(message => message.role === "user")), /generation rejected: call\.tool is not a sha256: reference/)
+  assert.match(messageText(model.contexts[1]?.messages.findLast(message => message.role === "user" && !isObservation(message))), /generation rejected: call\.tool is not a sha256: reference/)
   assert.match(messageText(model.contexts[2]?.messages.findLast(message => message.role === "tool")), /expected domain failure/)
   assert.deepEqual(machine.trace().events.map(({ event }) => event.kind), ["origin", "observation", "rejection", "observation", "output", "result", "observation", "return"])
 })

@@ -14,6 +14,7 @@ import { parseJson } from "../utils/parse-json.cjs"
 import type { Context } from "../processor/model.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Address } from "../memory/address.ts"
+import { responsesGeneration } from "../adapters/responses-codec.ts"
 
 const options = { resultBytes: 4096 }
 const descriptor = (memory: Memory, name: string, tools: readonly Address[] = []) => {
@@ -60,10 +61,11 @@ test("Responses output items and native batch IDs survive fresh adapter and Bund
   assert.equal(request["previous_response_id"], undefined)
   assert.deepEqual(request["include"], ["reasoning.encrypted_content"])
   const wire = request["input"]
-  assert.deepEqual(wire.slice(2, 6), outputItems)
+  assert.deepEqual(wire.slice(1, 5), outputItems)
   assert.deepEqual(wire.filter((item: any) => item.type === "function_call_output").map((item: any) => item.call_id), ["native_2", "native_1"])
-  assert.equal(wire.at(-1).type, "function_call_output")
-  assert.equal(wire.filter((message: any) => message.role === "user").length, 1)
+  assert.equal(wire.at(-2).type, "function_call_output")
+  assert.equal(wire.at(-1).role, "user", "the machine observation is the tail of the window")
+  assert.equal(wire.filter((message: any) => message.role === "user").length, 2)
 
   for (const changed of [{ model: "another-model" }, { endpoint: "https://another-provider.invalid/v1" }]) {
     await new ResponsesModel({ ...modelOptions, ...changed }).generate(context)
@@ -89,6 +91,48 @@ test("Responses output items and native batch IDs survive fresh adapter and Bund
   assert.equal(requests.length, count, "continuation is counted before dispatch")
 })
 
+test("a tool call cut by the output limit is a limited generation whose rejection teaches, never a provider failure", () => {
+  const identity = { provider: "openrouter" as const, model: "fixture", endpoint: "https://openrouter.ai/api/v1" }
+  const cut = { id: "r", status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [
+    { type: "message", role: "assistant", content: [{ type: "output_text", text: "Writing the file" }] },
+    { id: "fc_1", call_id: "native_1", type: "function_call", name: "write_file", arguments: '{"path":"x","text":"partial' },
+  ] }
+  const generation = responsesGeneration(identity, cut as never)
+  assert.deepEqual(generation.items, [])
+  assert.equal(generation.finishReason, "limit")
+  assert.match(generation.limit ?? "", /output limit of one generation interrupted a tool call/)
+  const memory = volatileMemory()
+  const processor = new Processor(memory, options)
+  const origin = processor.origin(descriptor(memory, "root"), appendValue(memory, {}))
+  const head = processor.step(processor.state(origin), generation)
+  assert.equal(readEvent(memory, head).kind, "rejection")
+  const last = processor.compile(head).messages.at(-1)
+  assert.ok(last?.role === "user" && last.content[0]?.kind === "text")
+  assert.match(last.content[0].text, /generation rejected: the output limit of one generation interrupted a tool call, so its arguments were not delivered; make the call shorter, or write the content in parts/)
+})
+
+test("a route without endpoints is retried with patience measured in time, not attempts", async () => {
+  const memory = volatileMemory()
+  const processor = new Processor(memory, options)
+  const origin = processor.origin(descriptor(memory, "root"), appendValue(memory, {}))
+  let calls = 0
+  const fetch: typeof globalThis.fetch = async () => {
+    calls += 1
+    if (calls <= 2) return new Response(JSON.stringify({ error: { message: "No endpoints found for fixture/model.", code: 404 } }), { status: 404, headers: { "content-type": "application/json" } })
+    return new Response(JSON.stringify({ id: "response", status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "back" }] }] }), { headers: { "content-type": "application/json" } })
+  }
+  const base = { provider: "openrouter" as const, key: "fixture", model: "fixture/model", maxOutput: 4096, maxRequestBytes: 100_000, maxAttempts: 5, timeoutMs: 1000, fetch }
+  const patient = await new ResponsesModel({ ...base, patienceMs: 10_000 }).generate(processor.compile(origin))
+  assert.equal(calls, 3)
+  assert.deepEqual(patient.items, [{ kind: "text", text: "back" }])
+  calls = 0
+  await assert.rejects(new ResponsesModel({ ...base, patienceMs: 1 }).generate(processor.compile(origin)), /No endpoints found/)
+  assert.equal(calls, 1, "the wall bound refuses a second attempt")
+  calls = 0
+  await assert.rejects(new ResponsesModel({ ...base, maxAttempts: 2, patienceMs: 10_000 }).generate(processor.compile(origin)), /No endpoints found/)
+  assert.equal(calls, 2, "the attempt bound holds under an open wall")
+})
+
 test("continuations remain in their own computation and never become child results", () => {
   const memory = volatileMemory()
   const processor = new Processor(memory, options)
@@ -112,7 +156,7 @@ test("continuations remain in their own computation and never become child resul
   assert.deepEqual(assistants[0]!.continuation?.data, continuation.data)
   assert.ok(!context.addresses.includes(terminal.continuation.address.toString()))
   const tool = context.messages.at(-1)
-  assert.ok(tool?.role === "user" && "source" in tool && tool.source === "machine")
+  assert.ok(tool?.role === "user" && "source" in tool && "call" in tool && tool.source === "machine")
   assert.ok(tool.content[0]?.kind === "text")
   const evidence = JSON.parse(tool.content[0].text)
   assert.equal(evidence.result.content, "child-result")

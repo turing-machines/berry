@@ -204,7 +204,7 @@ test("OpenRouter retries its transient no-endpoints routing failure", async () =
     if (requests === 1) return new Response(JSON.stringify({ error: { message: "No endpoints found for fixture." } }), { status: 404, headers: { "content-type": "application/json" } })
     return new Response(JSON.stringify({ status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "recovered" }] }] }), { headers: { "content-type": "application/json" } })
   }) as typeof globalThis.fetch
-  const model = new ResponsesModel({ provider: "openrouter", maxRequestBytes: 8 * 1024 * 1024, key: "key", model: "fixture", maxOutput: 8, maxAttempts: 2, timeoutMs: 1000, fetch })
+  const model = new ResponsesModel({ provider: "openrouter", maxRequestBytes: 8 * 1024 * 1024, key: "key", model: "fixture", maxOutput: 8, maxAttempts: 2, timeoutMs: 1000, patienceMs: 10_000, fetch })
 
   const generation = await model.generate({
     request: "request",

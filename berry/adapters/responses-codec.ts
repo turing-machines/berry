@@ -6,7 +6,7 @@ import { decodeJson, encodeJson, jsonObject, jsonText, type Json } from "../util
 import { decodeBase64, encodeBase64 } from "../utils/base64.ts"
 import type { Context, ContextMessage, Generation, GenerationItem, MessagePart, ToolDefinition } from "../processor/model.ts"
 
-export type ResponsesIdentity = Readonly<{ model: string; endpoint: string; provider: "openai" | "openrouter" }>
+export type ResponsesIdentity = Readonly<{ model: string; endpoint: string; provider: "openai" | "openrouter"; vision?: boolean }>
 const continuationMediaType = "application/vnd.berry.responses+json"
 
 /** Admission includes schemas, media and the complete native continuation. */
@@ -15,13 +15,16 @@ export const assertRequestBytes = (request: unknown, maximum: number): void => {
   if (size > maximum) throw new Error(`model request exceeds ${maximum} bytes (${size} bytes); the complete history is retained`)
 }
 
-const nativeContent = (parts: readonly MessagePart[], provider: ResponsesIdentity["provider"]): string | Json[] => {
+const nativeContent = (parts: readonly MessagePart[], provider: ResponsesIdentity["provider"], vision = true): string | Json[] => {
   if (parts.every(part => part.kind === "text")) return parts.map(part => part.text).join("\n")
   return parts.flatMap((part): Json[] => {
     if (part.kind === "text") return [{ type: "input_text", text: part.text }]
     const label = { type: "input_text", text: `data ${part.address} ${part.mediaType}` }
     if (part.mediaType === "text/plain" || part.mediaType === "application/json") return [label, { type: "input_text", text: decodeUtf8(part.data) }]
-    if (part.mediaType.startsWith("image/")) return [label, { type: "input_image", image_url: dataUrl(part), detail: "auto" }]
+    // a text-only model gets the label alone: the bytes stand in Memory, the router would refuse the request
+    if (!vision && (part.mediaType.startsWith("image/") || part.mediaType.startsWith("video/"))) return [{ type: "input_text", text: `${label.text} (${part.data.length} bytes; this model takes no image input, so the bytes are not shown)` }]
+    // no detail field: the MiniMax host behind the router answers an image part carrying detail with an empty response (measured 2026-09-07)
+    if (part.mediaType.startsWith("image/")) return [label, { type: "input_image", image_url: dataUrl(part) }]
     if (provider === "openrouter" && part.mediaType.startsWith("audio/")) return [label, { type: "input_audio", input_audio: { data: encodeBase64(part.data), format: extension(part.mediaType) } }]
     if (provider === "openrouter" && part.mediaType.startsWith("video/")) return [label, { type: "input_video", video_url: dataUrl(part) }]
     return [label, { type: "input_file", file_data: dataUrl(part), filename: `${part.address}.${extension(part.mediaType)}` }]
@@ -81,6 +84,7 @@ const replay = (message: Extract<ContextMessage, { role: "assistant" }>, identit
 export const responsesInput = (context: Context, identity?: ResponsesIdentity): ResponseInputItem[] => {
   const input: ResponseInputItem[] = []
   const provider = identity?.provider ?? "openai"
+  const vision = identity?.vision ?? true
   const pending = new Map<string, string>()
   const ids = new Set<string>()
   let nextCall = 0
@@ -89,18 +93,18 @@ export const responsesInput = (context: Context, identity?: ResponsesIdentity): 
       const id = pending.get(message.call)
       if (id === undefined) throw new Error(`tool result has no pending provider call: ${message.call}`)
       pending.delete(message.call)
-      input.push({ type: "function_call_output", call_id: id, output: nativeContent(message.content, provider) } as ResponseInputItem)
+      input.push({ type: "function_call_output", call_id: id, output: nativeContent(message.content, provider, vision) } as ResponseInputItem)
       continue
     }
     if (pending.size > 0) throw new Error(`${message.role} message precedes completion of a provider tool-call batch`)
     if (message.role !== "assistant") {
-      input.push({ type: "message", role: message.role, content: nativeContent(message.content, provider) } as ResponseInputItem)
+      input.push({ type: "message", role: message.role, content: nativeContent(message.content, provider, vision) } as ResponseInputItem)
       continue
     }
     const continued = replay(message, identity)
     const calls = continued?.map(item => jsonObject(item, "Responses continuation item")).filter(item => item["type"] === "function_call")
     if (continued !== undefined) input.push(...continued as unknown as ResponseInputItem[])
-    else if (message.content.length > 0) input.push({ type: "message", role: "assistant", content: nativeContent(message.content, provider) } as ResponseInputItem)
+    else if (message.content.length > 0) input.push({ type: "message", role: "assistant", content: nativeContent(message.content, provider, vision) } as ResponseInputItem)
     for (const [slot, call] of (message.calls ?? []).entries()) {
       let id = calls === undefined ? `call_${nextCall}` : text(calls[slot]?.["call_id"], "call ID")
       nextCall += 1
@@ -127,10 +131,16 @@ export const responsesGeneration = (identity: ResponsesIdentity, response: Respo
   const items = outputItems(output)
   const ids = output.flatMap(value => { const item = jsonObject(value, "Responses output item"); return item["type"] === "function_call" ? [text(item["call_id"], "call ID")] : [] })
   if (new Set(ids).size !== ids.length) throw new Error("Responses output has duplicate call IDs")
-  if (response.status === "incomplete" && ids.length > 0) throw new Error("Responses output limit interrupted a function-call batch")
+  const continuation = { mediaType: continuationMediaType, data: encodeJson({ ...identity, output }) }
+  if (response.status === "incomplete" && ids.length > 0) return Object.freeze({
+    items: Object.freeze([]),
+    finishReason: "limit",
+    limit: "the output limit of one generation interrupted a tool call, so its arguments were not delivered; make the call shorter, or write the content in parts",
+    continuation,
+  })
   return Object.freeze({
     items: Object.freeze(items),
     finishReason: response.status === "incomplete" ? "limit" : ids.length > 0 ? "tool" : "stop",
-    continuation: { mediaType: continuationMediaType, data: encodeJson({ ...identity, output }) },
+    continuation,
   })
 }

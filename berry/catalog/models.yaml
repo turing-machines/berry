@@ -4,6 +4,8 @@
 # variable holding the key — never the key itself. An OpenAI-compatible
 # self-hosted Responses server rides the openai protocol with its own base_url.
 #
+# vision false marks a text-only row: a media part reaches it as its label, never its bytes.
+#
 # upstream pins the hosts a router (openrouter) runs the model on, in order,
 # no fallback beyond the list: one wire id is served by several hosts whose
 # serving stacks differ, and a host whose tool-call parser drops calls on
@@ -53,6 +55,7 @@ models:
   glm-5.3:
     provider: openrouter
     wire: z-ai/glm-5.3
+    vision: false
     # 2026-08-28: one upstream host exists (Z.ai) — pin on the first multi-host sighting
     max_output: 131072
   glm-5.3-flash:
@@ -63,12 +66,14 @@ models:
     provider: openrouter
     wire: qwen/qwen3-coder
     max_output: 65536
+    vision: false
   deepseek-chat:
     provider: openrouter
     wire: deepseek/deepseek-chat
     # measured 2026-09-02 on a two-call bundle: DeepInfra dropped both calls 1 of 2 (45 tokens generated, none streamed); StreamLake 0 of 2
     upstream: [StreamLake]
     max_output: 16000
+    vision: false
   kimi-k3:
     provider: openrouter
     wire: moonshotai/kimi-k3

@@ -1,19 +1,83 @@
-import { encodeUtf8 } from "../utils/utf8.ts"
+import { encodeUtf8, decodeUtf8 } from "../utils/utf8.ts"
 import { encodeHex } from "../utils/hex.ts"
 import { encodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { ToolDefinition } from "../processor/model.ts"
 import { requestId } from "../processor/record.ts"
-import { argumentEdge, argumentObject, exactArguments, type Tool, type ToolInvocation } from "../processor/invocation.ts"
-import { REFERENCE_PATTERN } from "../processor/references.ts"
+import { appendValue, argumentEdge, argumentObject, exactArguments, type Tool, type ToolInvocation } from "../processor/invocation.ts"
+import { REFERENCE_PATTERN, reference } from "../processor/references.ts"
 import type { Computer, ComputerEvent, ComputerLaunch, ComputerProcess } from "./computer.ts"
 
+/** An observation of a live process ends when it exits, when its output has been quiet this long, or at the caller's bound. */
+const SETTLE_MS = 500
+/** Bounds for a wait the caller did not spell: typed input is expected to echo, a session to show its first words. */
+const SPAWN_WAIT_MS = 10_000
+const STDIN_WAIT_MS = 2_000
+/** The foreground wall: past it a bash command is stopped and the receipt says so with everything it said. */
+const BASH_WALL_MS = 120_000
+/** A stream within this bound rests in the receipt; a longer one rests once as its own Block the receipt names. */
+const INLINE_BYTES = 8_192
+const HEAD_CHARS = 1_024
+const ENDED_REMEMBERED = 256
+const STILL_RUNNING = "still running: stdin {process, waitMs} returns further output; stop ends the process"
+const IDENTITY = /^[0-9a-f]{64}$/
+
 type Observation = Readonly<{ state: "running" | "exited"; events: readonly ComputerEvent[]; truncated: boolean }>
+type Run = Readonly<{ events: readonly ComputerEvent[]; timedOut: boolean; ms: number; truncated: boolean }>
+
+/** Output is text when its bytes are UTF-8 and {hex} otherwise: the law every projected Block obeys. */
+const textOrHex = (bytes: Uint8Array): Json => {
+  try { return decodeUtf8(bytes) } catch { return { hex: encodeHex(bytes) } }
+}
 
 const eventJson = (event: ComputerEvent): Json => event.kind === "exit"
   ? { exit: { code: event.code, signal: event.signal } }
-  : { [event.kind]: encodeHex(event.bytes) }
+  : { [event.kind]: textOrHex(event.bytes) }
+
+const concat = (left: Uint8Array, right: Uint8Array): Uint8Array => {
+  const out = new Uint8Array(left.length + right.length)
+  out.set(left)
+  out.set(right, left.length)
+  return out
+}
+
+/** Adjacent chunks of one stream are one chunk: a split point carries no information. */
+const coalesce = (events: readonly ComputerEvent[]): ComputerEvent[] => {
+  const out: ComputerEvent[] = []
+  for (const event of events) {
+    const last = out.at(-1)
+    if (event.kind !== "exit" && last !== undefined && last.kind === event.kind) out[out.length - 1] = { kind: event.kind, bytes: concat(last.bytes, event.bytes) }
+    else out.push(event)
+  }
+  return out
+}
+
+/** The length of a trailing incomplete UTF-8 sequence: 0 through 3 bytes still waiting for their continuation. */
+const incompleteTail = (bytes: Uint8Array): number => {
+  for (let back = 1; back <= 3 && back <= bytes.length; back += 1) {
+    const byte = bytes[bytes.length - back]!
+    if ((byte & 0b1100_0000) === 0b1000_0000) continue
+    const need = byte >= 0xf0 && byte <= 0xf4 ? 4 : byte >= 0xe0 && byte <= 0xef ? 3 : byte >= 0xc2 && byte <= 0xdf ? 2 : 1
+    return need > back ? back : 0
+  }
+  return 0
+}
+
+/** THE OBSERVATION ROAD: a stream within the inline bound rests in the receipt; a longer one rests once as an
+ * addressed Block the receipt names with its size and head, so the model pages it with load or places it with
+ * write_file {from} without retyping a character. */
+const streamJson = (memory: Memory, bytes: Uint8Array): Json => {
+  if (bytes.length === 0) return ""
+  if (bytes.length <= INLINE_BYTES) return textOrHex(bytes)
+  const address = reference(memory.append(bytes, []))
+  try {
+    const text = decodeUtf8(bytes)
+    return { address, bytes: bytes.length, head: text.slice(0, HEAD_CHARS) }
+  } catch {
+    return { address, bytes: bytes.length }
+  }
+}
 
 class Session {
   readonly #process: ComputerProcess
@@ -36,16 +100,51 @@ class Session {
     return written
   }
 
-  async observe(timeoutMs: number | undefined, signal?: AbortSignal): Promise<Observation> {
-    if (this.#events.length === 0 && !this.#done && timeoutMs !== undefined) await this.#wait(timeoutMs, signal)
-    const events = this.#events.splice(0)
+  /** While the process lives, an incomplete trailing UTF-8 sequence waits for its continuation. */
+  async observe(timeoutMs: number, signal?: AbortSignal): Promise<Observation> {
+    const deadline = performance.now() + timeoutMs
+    while (!this.#done) {
+      const remaining = deadline - performance.now()
+      if (remaining <= 0) break
+      const settling = this.#events.length > 0
+      const woke = await this.#wait(settling ? Math.min(SETTLE_MS, remaining) : remaining, signal)
+      if (settling && !woke) break
+    }
+    const events = coalesce(this.#events.splice(0))
+    const last = events.at(-1)
+    if (!this.#done && last !== undefined && last.kind !== "exit") {
+      const held = incompleteTail(last.bytes)
+      if (held > 0) {
+        this.#events.unshift({ kind: last.kind, bytes: last.bytes.slice(last.bytes.length - held) })
+        const kept = last.bytes.slice(0, last.bytes.length - held)
+        if (kept.length === 0) events.pop()
+        else events[events.length - 1] = { kind: last.kind, bytes: kept }
+      }
+    }
     return { state: this.#done ? "exited" : "running", events, truncated: this.#bytes > this.#limit }
+  }
+
+  /** A foreground run: to termination, or to the wall, where the process is stopped. Everything it said is kept. */
+  async run(wallMs: number, signal?: AbortSignal): Promise<Run> {
+    const started = performance.now()
+    const deadline = started + wallMs
+    while (!this.#done) {
+      const remaining = deadline - performance.now()
+      if (remaining <= 0) break
+      await this.#wait(remaining, signal)
+    }
+    const timedOut = !this.#done
+    if (timedOut) {
+      await this.#process.stop()
+      await this.#driving
+    }
+    return { events: coalesce(this.#events.splice(0)), timedOut, ms: Math.round(performance.now() - started), truncated: this.#bytes > this.#limit }
   }
 
   async stop(): Promise<Observation> {
     await this.#process.stop()
     await this.#driving
-    return this.observe(undefined)
+    return this.observe(0)
   }
 
   async #drive(): Promise<void> {
@@ -66,23 +165,24 @@ class Session {
     }
   }
 
-  #wait(timeoutMs: number, signal?: AbortSignal): Promise<void> {
-    if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) return Promise.reject(new Error("timeoutMs must be a positive integer"))
+  /** Resolves true when the process produced an event or ended, false when the bound elapsed first. */
+  #wait(timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
     signal?.throwIfAborted()
     return new Promise((resolve, reject) => {
-      const finish = (): void => {
+      const settle = (woke: boolean) => (): void => {
         clearTimeout(timer)
-        this.#waiters.delete(finish)
+        this.#waiters.delete(notified)
         signal?.removeEventListener("abort", abort)
-        resolve()
+        resolve(woke)
       }
+      const notified = settle(true)
       const abort = (): void => {
         clearTimeout(timer)
-        this.#waiters.delete(finish)
+        this.#waiters.delete(notified)
         reject(signal?.reason)
       }
-      const timer = setTimeout(finish, timeoutMs)
-      this.#waiters.add(finish)
+      const timer = setTimeout(settle(false), timeoutMs)
+      this.#waiters.add(notified)
       signal?.addEventListener("abort", abort, { once: true })
     })
   }
@@ -92,9 +192,9 @@ class Session {
   }
 }
 
-const wait = (value: Json | undefined): number | undefined => {
-  if (value === undefined) return undefined
-  if (!Number.isSafeInteger(value) || (value as number) <= 0) throw new Error("waitMs must be a positive integer")
+const bound = (name: string, value: Json | undefined, fallback: number): number => {
+  if (value === undefined) return fallback
+  if (!Number.isSafeInteger(value) || (value as number) <= 0) throw new Error(`${name} must be a positive integer`)
   return value as number
 }
 
@@ -103,21 +203,15 @@ const processName = (value: Json | undefined): string => {
   return value
 }
 
-const spawnArguments = (args: Readonly<Record<string, Json>>): Readonly<{
-  command: string
-  cwd?: string
-  environment?: Readonly<Record<string, string>>
-  waitMs?: number
-}> => {
-  exactArguments(args, ["command"], ["cwd", "environment", "waitMs"])
+const launchArguments = (name: string, args: Readonly<Record<string, Json>>, extra: readonly string[]): Readonly<{ command: string; cwd?: string; environment?: Readonly<Record<string, string>> }> => {
+  exactArguments(args, ["command"], ["cwd", "environment", ...extra])
   const command = args["command"]
-  if (typeof command !== "string" || command === "") throw new Error("spawn.command must be a non-empty string")
+  if (typeof command !== "string" || command === "") throw new Error(`${name}.command must be a non-empty string`)
   const cwd = args["cwd"]
-  if (cwd !== undefined && typeof cwd !== "string") throw new Error("spawn.cwd must be a string")
+  if (cwd !== undefined && typeof cwd !== "string") throw new Error(`${name}.cwd must be a string`)
   const environment = args["environment"]
-  if (environment !== undefined && (!isJsonObject(environment) || Object.values(environment).some((value) => typeof value !== "string"))) throw new Error("spawn.environment must be a string map")
-  const waitMs = wait(args["waitMs"])
-  return Object.freeze({ command, ...(cwd === undefined ? {} : { cwd }), ...(environment === undefined ? {} : { environment: environment as Readonly<Record<string, string>> }), ...(waitMs === undefined ? {} : { waitMs }) })
+  if (environment !== undefined && (!isJsonObject(environment) || Object.values(environment).some((value) => typeof value !== "string"))) throw new Error(`${name}.environment must be a string map`)
+  return Object.freeze({ command, ...(cwd === undefined ? {} : { cwd }), ...(environment === undefined ? {} : { environment: environment as Readonly<Record<string, string>> }) })
 }
 
 const stdinArguments = (memory: Memory, argument: Address, args: Readonly<Record<string, Json>>): Readonly<{
@@ -125,7 +219,7 @@ const stdinArguments = (memory: Memory, argument: Address, args: Readonly<Record
   text?: string
   from?: Address
   end: boolean
-  waitMs?: number
+  waitMs: number
 }> => {
   exactArguments(args, ["process"], ["text", "from", "end", "waitMs"])
   const process = processName(args["process"])
@@ -136,21 +230,17 @@ const stdinArguments = (memory: Memory, argument: Address, args: Readonly<Record
   if (text !== undefined && from !== undefined) throw new Error("stdin takes text or from, not both")
   const end = args["end"] ?? false
   if (typeof end !== "boolean") throw new Error("stdin.end must be boolean")
-  const waitMs = wait(args["waitMs"])
-  return Object.freeze({ process, ...(text === undefined ? {} : { text }), ...(from === undefined ? {} : { from: argumentEdge(memory, argument, from, "stdin.from") }), end, ...(waitMs === undefined ? {} : { waitMs }) })
+  return Object.freeze({ process, ...(text === undefined ? {} : { text }), ...(from === undefined ? {} : { from: argumentEdge(memory, argument, from, "stdin.from") }), end, waitMs: bound("waitMs", args["waitMs"], STDIN_WAIT_MS) })
 }
 
-const stopArguments = (args: Readonly<Record<string, Json>>): string => {
-  exactArguments(args, ["process"])
-  return processName(args["process"])
-}
-
-const result = (memory: Memory, process: string, observation: Observation, extra: Readonly<Record<string, Json>> = {}): Address => memory.append(encodeJson({
+/** The receipt of a live process states what stands: the output so far, and the road to the rest. */
+const observed = (memory: Memory, process: string, observation: Observation, extra: Readonly<Record<string, Json>> = {}): Address => memory.append(encodeJson({
   process,
   state: observation.state,
   events: observation.events.map(eventJson),
   ...(observation.truncated ? { truncated: true } : {}),
   ...extra,
+  ...(observation.state === "running" ? { note: STILL_RUNNING } : {}),
 }), [])
 
 export class ComputerTools {
@@ -158,18 +248,21 @@ export class ComputerTools {
   readonly #computer: Computer
   readonly #outputBytes: number
   readonly #sessions = new Map<string, Session>()
+  readonly #foreground = new Set<Session>()
+  readonly #ended = new Set<string>()
   readonly #effects = new Map<string, Promise<Address>>()
 
   constructor(computer: Computer, outputBytes: number) {
     if (!Number.isSafeInteger(outputBytes) || outputBytes <= 0) throw new Error("outputBytes must be a positive integer")
     this.#computer = computer
     this.#outputBytes = outputBytes
-    this.tools = Object.freeze([this.#spawn(), this.#stdin(), this.#stop()])
+    this.tools = Object.freeze([this.#bash(), this.#spawn(), this.#stdin(), this.#stop()])
   }
 
   async shutdown(): Promise<void> {
-    await Promise.all([...this.#sessions.values()].map((session) => session.stop()))
+    await Promise.all([...this.#sessions.values(), ...this.#foreground].map((session) => session.stop()))
     this.#sessions.clear()
+    this.#foreground.clear()
   }
 
   #once(invocation: ToolInvocation, effect: () => Promise<Address>): Promise<Address> {
@@ -181,10 +274,91 @@ export class ComputerTools {
     return pending
   }
 
+  async #launch(id: string, launch: Omit<ComputerLaunch, "request">, signal?: AbortSignal): Promise<Session> {
+    const process = await this.#computer.spawn({ request: id, ...launch }, signal ?? new AbortController().signal)
+    return new Session(process, this.#outputBytes)
+  }
+
+  /** A process identity is the process field of a spawn receipt, <request>:<slot>; an identity spelled without its
+   * slot resolves when exactly one live process carries that request. Anything else is refused with the live list. */
+  #session(name: string): Session {
+    const exact = this.#sessions.get(name)
+    if (exact !== undefined) return exact
+    if (IDENTITY.test(name)) {
+      const matches = [...this.#sessions.keys()].filter((key) => key.startsWith(`${name}:`))
+      if (matches.length === 1) return this.#sessions.get(matches[0]!)!
+    }
+    const ended = this.#ended.has(name) || (IDENTITY.test(name) && [...this.#ended].some((key) => key.startsWith(`${name}:`)))
+    const live = [...this.#sessions.keys()]
+    throw new Error(`process does not stand: ${name}${ended ? " (it exited and its output was already delivered)" : ""}. ${live.length === 0 ? "No process is running" : `Running: ${live.slice(0, 5).join(", ")}${live.length > 5 ? ` and ${live.length - 5} more` : ""}`}. A process identity is the process field of a spawn receipt, <request>:<slot>; a finished command needs no stop.`)
+  }
+
+  /** A delivered exit ends the session: its output was handed over, its identity is remembered as ended. */
+  #settle(id: string, observation: Observation): void {
+    if (observation.state !== "exited") return
+    this.#sessions.delete(id)
+    this.#ended.add(id)
+    if (this.#ended.size > ENDED_REMEMBERED) this.#ended.delete(this.#ended.values().next().value as string)
+  }
+
+  #bash(): Tool {
+    const definition: ToolDefinition = {
+      name: "bash",
+      description: `Run one shell line to termination in the workspace under bash -lc with pipefail. Pipes, redirects, heredocs and cd work as typed: do not wrap the line in bash -c or quote it again. stdout, stderr, exitCode, signal and ms return as data whatever the status; a stream longer than ${INLINE_BYTES} bytes rests as its own Block the receipt names with its head. input is complete stdin, written whole before EOF; absent, stdin starts closed. Past timeoutMs (default ${BASH_WALL_MS}) the process is stopped and the receipt says so with everything it said; a process that must outlive the wall, a server or a REPL, runs under spawn.`,
+      parameters: {
+        type: "object",
+        required: ["command"],
+        additionalProperties: false,
+        properties: {
+          command: { type: "string" },
+          cwd: { type: "string" },
+          environment: { type: "object", additionalProperties: { type: "string" } },
+          input: { type: "string" },
+          timeoutMs: { type: "integer", minimum: 1 },
+        },
+      },
+    }
+    return {
+      definition,
+      execute: (memory, invocation, signal) => this.#once(invocation, async () => {
+        const args = argumentObject(memory, invocation.argument, "bash")
+        const launch = launchArguments("bash", args, ["input", "timeoutMs"])
+        const input = args["input"]
+        if (input !== undefined && typeof input !== "string") throw new Error("bash.input must be a string")
+        const wall = bound("bash.timeoutMs", args["timeoutMs"], BASH_WALL_MS)
+        const id = requestId(invocation.request, invocation.slot)
+        const session = await this.#launch(id, launch, signal)
+        this.#foreground.add(session)
+        try {
+          await session.write(input === undefined ? new Uint8Array() : encodeUtf8(input), true, signal)
+          const run = await session.run(wall, signal)
+          const exit = run.events.find((event) => event.kind === "exit")
+          const stream = (kind: "stdout" | "stderr"): Uint8Array => {
+            let held: Uint8Array = new Uint8Array()
+            for (const event of run.events) if (event.kind === kind) held = concat(held, event.bytes)
+            return held
+          }
+          return appendValue(memory, {
+            ok: true,
+            exitCode: exit?.kind === "exit" ? exit.code : null,
+            signal: exit?.kind === "exit" ? exit.signal : null,
+            ms: run.ms,
+            stdout: streamJson(memory, stream("stdout")),
+            stderr: streamJson(memory, stream("stderr")),
+            ...(run.truncated ? { truncated: true } : {}),
+            ...(run.timedOut ? { outcome: "timeout", note: `the foreground wall stood at ${wall} ms and the process was stopped; everything it said is above. A process that must outlive the wall runs under spawn, whose output is held for stdin {process, waitMs}` } : {}),
+          }, "bash receipt")
+        } finally {
+          this.#foreground.delete(session)
+        }
+      }),
+    }
+  }
+
   #spawn(): Tool {
     const definition: ToolDefinition = {
       name: "spawn",
-      description: "Start one persistent Bash process. The returned process identity is used by stdin and stop.",
+      description: `Start one persistent process from one shell line under bash -lc: a server, a REPL, a watcher. For a command that should simply run and finish, use bash. The response carries the output so far and returns when the process exits, when its output pauses, or after waitMs (default ${SPAWN_WAIT_MS}); the returned process identity works with stdin and stop until the process exits.`,
       parameters: {
         type: "object",
         required: ["command"],
@@ -200,18 +374,15 @@ export class ComputerTools {
     return {
       definition,
       execute: (memory, invocation, signal) => this.#once(invocation, async () => {
-        const args = spawnArguments(argumentObject(memory, invocation.argument, "spawn"))
+        const args = argumentObject(memory, invocation.argument, "spawn")
+        const launch = launchArguments("spawn", args, ["waitMs"])
+        const waitMs = bound("spawn.waitMs", args["waitMs"], SPAWN_WAIT_MS)
         const id = requestId(invocation.request, invocation.slot)
-        const launch: ComputerLaunch = {
-          request: id,
-          command: args.command,
-          ...(args.cwd === undefined ? {} : { cwd: args.cwd }),
-          ...(args.environment === undefined ? {} : { environment: args.environment }),
-        }
-        const process = await this.#computer.spawn(launch, signal ?? new AbortController().signal)
-        const session = new Session(process, this.#outputBytes)
+        const session = await this.#launch(id, launch, signal)
         this.#sessions.set(id, session)
-        return result(memory, id, await session.observe(args.waitMs, signal))
+        const observation = await session.observe(waitMs, signal)
+        this.#settle(id, observation)
+        return observed(memory, id, observation)
       }),
     }
   }
@@ -219,7 +390,7 @@ export class ComputerTools {
   #stdin(): Tool {
     const definition: ToolDefinition = {
       name: "stdin",
-      description: "Write text or one addressed Block's bytes to a process, optionally close stdin, and observe one bounded response.",
+      description: `Write to a running process and observe one bounded response. text is typed input: unless end closes stdin, a missing final newline is appended so a line-reading program receives a complete line. from sends one visible Block's exact bytes. end closes stdin after the write. The response returns when the process exits, its output pauses, or waitMs elapses (default ${STDIN_WAIT_MS}); stdin with neither text nor from only observes.`,
       parameters: {
         type: "object",
         required: ["process"],
@@ -237,17 +408,23 @@ export class ComputerTools {
       definition,
       execute: (memory, invocation, signal) => this.#once(invocation, async () => {
         const args = stdinArguments(memory, invocation.argument, argumentObject(memory, invocation.argument, "stdin"))
-        const session = this.#sessions.get(args.process)
-        if (session === undefined) throw new Error(`process does not stand: ${args.process}`)
+        const session = this.#session(args.process)
+        const id = [...this.#sessions.entries()].find(([, held]) => held === session)![0]
         let bytes: Uint8Array = new Uint8Array()
-        if (args.text !== undefined) bytes = encodeUtf8(args.text)
+        let newlineAppended = false
+        if (args.text !== undefined) {
+          newlineAppended = !args.end && !args.text.endsWith("\n")
+          bytes = encodeUtf8(newlineAppended ? `${args.text}\n` : args.text)
+        }
         if (args.from !== undefined) {
           const block = memory.get(args.from)
           if (block === undefined) throw new Error(`stdin source does not stand: ${args.from}`)
           bytes = block.data()
         }
         const written = await session.write(bytes, args.end, signal)
-        return result(memory, args.process, await session.observe(args.waitMs, signal), { written })
+        const observation = await session.observe(args.waitMs, signal)
+        this.#settle(id, observation)
+        return observed(memory, id, observation, { written, ...(newlineAppended ? { newlineAppended: true } : {}) })
       }),
     }
   }
@@ -255,18 +432,19 @@ export class ComputerTools {
   #stop(): Tool {
     const definition: ToolDefinition = {
       name: "stop",
-      description: "Stop one process and return its remaining ordered output and exit event.",
+      description: "Stop one running process and return its remaining ordered output and exit event. A process whose exit was already delivered needs no stop.",
       parameters: { type: "object", required: ["process"], additionalProperties: false, properties: { process: { type: "string" } } },
     }
     return {
       definition,
       execute: (memory, invocation) => this.#once(invocation, async () => {
-        const process = stopArguments(argumentObject(memory, invocation.argument, "stop"))
-        const session = this.#sessions.get(process)
-        if (session === undefined) throw new Error(`process does not stand: ${process}`)
+        const args = argumentObject(memory, invocation.argument, "stop")
+        exactArguments(args, ["process"])
+        const session = this.#session(processName(args["process"]))
+        const id = [...this.#sessions.entries()].find(([, held]) => held === session)![0]
         const observation = await session.stop()
-        this.#sessions.delete(process)
-        return result(memory, process, observation)
+        this.#settle(id, { ...observation, state: "exited" })
+        return observed(memory, id, observation)
       }),
     }
   }

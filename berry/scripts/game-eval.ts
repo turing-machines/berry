@@ -1,6 +1,6 @@
 import { decodeUtf8 } from "../utils/utf8.ts"
 import { errorMessage } from "../utils/errors.cjs"
-import { LogConfig, Logger, StderrSink } from "../utils/log.ts"
+import { LogConfig, Logger, StderrSink, WireDirectory } from "../utils/log.ts"
 import { encodeJson } from "../utils/json.ts"
 import { evalValue } from "./eval-value.ts"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
@@ -76,7 +76,7 @@ const run = async (name: string) => {
   const host = new HostComputer({ root: workspace, temporary: join(workspace, ".tmp"), hidden: [root, environment, state], environment: { PATH: process.env["PATH"], LANG: "C.UTF-8" } })
   const computer = new ComputerTools(host, 24_000)
   const files = new FileTools(new FileSystem({ root: workspace, create: true, spellings: { "/workspace": workspace } }), { bytes: 32 * 1024 * 1024, entries: 20_000, depth: 64 })
-  const factory = new ModelFactory({ maxRequestBytes: 8 * 1024 * 1024, catalog, environment: process.env, maxAttempts: 2, timeoutMs: limits.requestTimeoutMs, maxConcurrency: limits.maxConcurrency, fetch: globalThis.fetch, log: log.channel("model") })
+  const factory = new ModelFactory({ wire: WireDirectory.fromEnvironment(process.env), maxRequestBytes: 8 * 1024 * 1024, catalog, environment: process.env, maxAttempts: 2, timeoutMs: limits.requestTimeoutMs, maxConcurrency: limits.maxConcurrency, fetch: globalThis.fetch, log: log.channel("model") })
   const reviewers = { visual: factory.create(process.env["EVAL_VISUAL_MODEL"] ?? "gpt-5-mini", { maxOutput: 6000 }), audio: factory.create(process.env["EVAL_AUDIO_MODEL"] ?? "gpt-audio-mini", { maxOutput: 3000 }) }
   const browserTools = new GameBrowserTools({ workspace, evidence: join(output, "browser"), chromium, reviewers, brief })
   let totalSteps = 0

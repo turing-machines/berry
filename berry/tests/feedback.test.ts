@@ -13,6 +13,7 @@ import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { appendValue, exactArguments } from "../processor/invocation.ts"
 import { reference } from "../processor/references.ts"
 import type { Context, Model } from "../processor/model.ts"
+import { isObservation } from "../processor/model.ts"
 import { Processor } from "../processor/processor.ts"
 import { appendEvent, readEvent } from "../processor/record.ts"
 import { computationStart } from "../processor/registers.ts"
@@ -26,7 +27,7 @@ const descriptor = (memory: Memory, name: string, tools: readonly Address[] = []
   const edges = edgeSet([system, ...tools])
   return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" } }, edges.findIndex(edge => edge.equals(system))), edges)
 }
-const observation = (context: Context) => context.messages.find(message => message.role === "system")
+const observation = (context: Context) => context.messages.find(isObservation)
 const reading = (context: Context) => {
   const part = observation(context)?.content.at(-1)
   assert.ok(part?.kind === "data")
@@ -148,7 +149,7 @@ test("observations are addressed evidence for one decision and survive Bundle re
   const context = processor.compile(observed)
   assert.match(JSON.stringify(observation(context)?.content), new RegExp(reference(value)))
   assert.deepEqual(reading(context), { elapsedMilliseconds: 25 })
-  assert.deepEqual(context.messages.slice(1), processor.compile(origin).messages)
+  assert.deepEqual(context.messages.slice(0, -1), processor.compile(origin).messages)
   assert.ok(!context.addresses.includes(observed.toString()))
   assert.ok(!context.addresses.includes(origin.toString()))
   assert.equal(computationStart(processor.registers(observed)).toString(), origin.toString())
@@ -232,11 +233,50 @@ test("Machine records shared admissions and local frame measurements before ever
     assert.equal(context.messages.filter(message => message.role === "user" && !("source" in message)).length, 1)
     const native = responsesInput(context)
     assert.equal(native.filter(message => JSON.stringify(message).includes("Current machine observation")).length, 1)
-    assert.ok(native[0]?.type === "message" && native[0].role === "system")
-    assert.equal(native.at(-1)?.type, context.messages.at(-1)?.role === "tool" ? "function_call_output" : "message")
+    const tail = native.at(-1)
+    assert.ok(tail?.type === "message" && tail.role === "user", "the observation is the tail: nothing mutable precedes the conversation")
+    assert.equal(native.at(-2)?.type, context.messages.at(-2)?.role === "tool" ? "function_call_output" : "message")
   }
   assert.equal(machine.trace().events.filter(({ event }) => event.kind === "observation").length, contexts.length)
   assert.equal(observation(machine.compile()), undefined)
+})
+
+test("each compiled window extends the previous one minus its observation: nothing mutable precedes the conversation", async () => {
+  const memory = volatileMemory()
+  const root = descriptor(memory, "root")
+  const model = new ScriptedModel([ScriptedModel.call("store", { value: 1 }), ScriptedModel.call("store", { value: 2 }), ScriptedModel.say("done")])
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model, clock: (() => { let now = 0; return () => now += 10 })() })
+  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.run(8)
+  assert.equal(model.contexts.length, 3)
+  for (const [index, context] of model.contexts.entries()) {
+    const native = responsesInput(context)
+    assert.ok(isObservation(context.messages.at(-1)!), "the observation is the last message")
+    assert.equal(native.filter(item => JSON.stringify(item).includes("Current machine observation")).length, 1)
+    if (index === 0) continue
+    const previous = responsesInput(model.contexts[index - 1]!)
+    const prefix = previous.slice(0, -1)
+    assert.deepEqual(native.slice(0, prefix.length), prefix, `window ${index} keeps window ${index - 1} as its byte-identical prefix`)
+  }
+})
+
+test("under a deadline the observation counts the run's wall clock down beside the steps", async () => {
+  const memory = volatileMemory()
+  const root = descriptor(memory, "root")
+  const model = new ScriptedModel([ScriptedModel.call("store", { value: 1 }), ScriptedModel.say("done")])
+  let now = 0
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model, clock: () => now += 250, deadlineMs: 10_000 })
+  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.run(4)
+  const run = jsonObject(reading(model.contexts[1]!)["run"], "run")
+  const wall = jsonObject(run["wallClock"], "wallClock")
+  assert.equal(wall["limitMilliseconds"], 10_000)
+  assert.equal(wall["remainingMilliseconds"], 10_000 - (run["elapsedMilliseconds"] as number))
+  const undated = new ScriptedModel([ScriptedModel.say("done")])
+  const free = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => undated, clock: () => now += 250 })
+  free.start(exportBundle(memory, root), appendValue(memory, {}))
+  await free.run(2)
+  assert.equal(jsonObject(reading(undated.contexts[0]!)["run"], "run")["wallClock"], undefined, "no deadline, no gauge")
 })
 
 test("resuming after an interrupted generation retains the sample and resets run budgets", async () => {
@@ -269,22 +309,23 @@ test("resuming after an interrupted generation retains the sample and resets run
   assert.equal(restored.trace().events.filter(({ event }) => event.kind === "observation").length, 2)
 })
 
-test("provider feedback is context before the conversation and counts toward request admission", () => {
+test("the machine observation is the tail of the conversation and counts toward request admission", () => {
   const context: Context = {
     request: "invocation", system: "program", tools: [], addresses: [],
     messages: [
-      { role: "system", source: "machine", content: [{ kind: "text", text: "observed state" }] },
       { role: "user", content: [{ kind: "text", text: "argument" }] },
       { role: "assistant", content: [], calls: [{ id: "c1", tool: "read", args: {} }] },
       { role: "tool", call: "c1", address: "result", content: [{ kind: "text", text: "read evidence" }] },
+      { role: "user", source: "machine", content: [{ kind: "text", text: "observed state" }] },
     ],
   }
   const messages = responsesInput(context)
-  assert.deepEqual(messages.map(message => message.type), ["message", "message", "function_call", "function_call_output"])
-  assert.ok(messages[0]?.type === "message")
-  assert.equal(messages[0].content, "observed state", "the adapter adds no Machine policy or wording")
-  assert.throws(() => responsesInput({ ...context, messages: context.messages.filter(message => message.role !== "tool") }), /incomplete tool-call batch/)
-  const without = { ...context, messages: context.messages.slice(1) }
+  assert.deepEqual(messages.map(message => message.type), ["message", "function_call", "function_call_output", "message"])
+  const observed = messages.at(-1)
+  assert.ok(observed?.type === "message")
+  assert.equal(observed.content, "observed state", "the adapter adds no Machine policy or wording")
+  assert.throws(() => responsesInput({ ...context, messages: context.messages.filter(message => message.role !== "tool") }), /tool-call batch/)
+  const without = { ...context, messages: context.messages.slice(0, -1) }
   const baseline = { model: "model", input: responsesInput(without) }
   const bound = Buffer.byteLength(JSON.stringify(baseline))
   assertRequestBytes(baseline, bound)

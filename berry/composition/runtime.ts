@@ -1,5 +1,5 @@
 import { Environment } from "../utils/env.ts"
-import { LogConfig, Logger, StderrSink } from "../utils/log.ts"
+import { LogConfig, Logger, StderrSink, WireDirectory } from "../utils/log.ts"
 import { join, resolve } from "node:path"
 import { FileHead, FileStorage } from "../adapters/file-storage.ts"
 import { FileSystem } from "../adapters/file-system.ts"
@@ -40,6 +40,7 @@ export class Composition {
   readonly #computerTools: ComputerTools
   #model: Model
   #modelName: string
+  readonly #overrides: Readonly<{ maxOutput: number }> | undefined
 
   constructor(values: Readonly<Record<string, string | undefined>>, argument?: Json) {
     this.environment = new Environment(values)
@@ -58,31 +59,40 @@ export class Composition {
     this.#factory = new ModelFactory({
       catalog,
       environment: this.environment.snapshot(),
-      maxAttempts: this.environment.integer("BERRY_MODEL_ATTEMPTS", 3),
+      maxAttempts: this.environment.integer("BERRY_MODEL_ATTEMPTS", 12),
       maxRequestBytes: this.environment.integer("BERRY_MODEL_REQUEST_BYTES", 8 * 1024 * 1024),
       timeoutMs: this.environment.integer("BERRY_MODEL_TIMEOUT_MS", 600_000),
+      patienceMs: this.environment.integer("BERRY_MODEL_PATIENCE_MS", 300_000),
       maxConcurrency: this.environment.integer("BERRY_MODEL_CONCURRENCY", 64),
       fetch: globalThis.fetch,
       log: this.logger.channel("model"),
+      wire: WireDirectory.fromEnvironment(this.environment.snapshot()),
     })
     this.#modelName = this.environment.get("BERRY_MODEL") ?? "gpt-4o-mini"
-    this.#model = this.#factory.create(this.#modelName)
+    // BERRY_MAX_OUTPUT is deployment policy over one generation's output; the catalog holds the model's own ceiling.
+    const maxOutput = this.environment.integer("BERRY_MAX_OUTPUT", 0)
+    this.#overrides = maxOutput > 0 ? { maxOutput } : undefined
+    this.#model = this.#factory.create(this.#modelName, this.#overrides)
 
     const heads = new FileHead(directory)
     const bundle = heads.read() === undefined ? compileSeed(readSource(join(ROOT, "seed")), "shell") : undefined
+    // Spoken paths mean one thing at the file port and in the shell: the
+    // /workspace and /tmp spellings exist only where the sandbox binds them.
+    const isolated = this.environment.get("BERRY_COMPUTER_UNSAFE") !== "1"
+    const temporary = join(workspace, ".tmp")
     const files = new FileSystem({
       root: workspace,
       create: true,
-      spellings: { "/workspace": workspace, "/tmp": join(workspace, ".tmp") },
+      ...(isolated ? { spellings: { "/workspace": workspace, "/tmp": temporary } } : {}),
     })
     const computer = new HostComputer({
       root: workspace,
-      temporary: join(workspace, ".tmp"),
+      ...(isolated ? { temporary } : {}),
       hidden: [directory, join(ROOT, "..", ".env")],
-      isolated: this.environment.get("BERRY_COMPUTER_UNSAFE") !== "1",
+      isolated,
       environment: {
         HOME: workspace,
-        TMPDIR: join(workspace, ".tmp"),
+        ...(isolated ? { TMPDIR: temporary } : {}),
         PATH: this.environment.get("PATH"),
         LANG: this.environment.get("LANG"),
         LC_ALL: this.environment.get("LC_ALL"),
@@ -124,6 +134,7 @@ export class Composition {
       yield: createHostYield(),
       frameSteps: this.environment.integer("BERRY_FRAME_STEPS", 256),
       clock: () => performance.now(),
+      ...(this.environment.integer("BERRY_DEADLINE_S", 0) > 0 ? { deadlineMs: this.environment.integer("BERRY_DEADLINE_S", 0) * 1000 } : {}),
     })
     if (bundle === undefined) machine.start()
     else machine.start(bundle, appendValue(memory, argument === undefined ? {} : argument, "origin argument"))
@@ -139,7 +150,7 @@ export class Composition {
 
   select(name: string): void {
     if (this.world.busy) throw new Error("cannot select a model while the machine is running")
-    this.#model = this.#factory.create(name)
+    this.#model = this.#factory.create(name, this.#overrides)
     this.#modelName = name
   }
 

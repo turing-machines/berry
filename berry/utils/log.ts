@@ -1,4 +1,4 @@
-import { appendFileSync } from "node:fs"
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs"
 import { inspect } from "node:util"
 import { parseJson } from "./parse-json.cjs"
 import { record } from "./objects.ts"
@@ -128,6 +128,50 @@ export class Logger {
       this.#sink.write(JSON.stringify({ ...this.#fields, time: new Date(this.#now()).toISOString(), level, channel: this.#channel, event: message, ...(value === undefined ? {} : { data: value }) }))
     } catch {
       /* diagnostics never participate in the observed transition */
+    }
+  }
+}
+
+/** One provider exchange exactly as it crossed the wire. Diagnostics never carry
+ * payloads; this record exists only for an explicitly named capture sink. */
+export type WireRecord = Readonly<{
+  provider: string
+  model: string
+  request: string
+  turn: number
+  attempt: number
+  requestBody: string
+  status?: number
+  responseBody?: string
+  error?: string
+}>
+
+export interface WireSink {
+  capture(record: WireRecord): void
+}
+
+/** Writes every exchange as one JSON file. The operator names the directory and
+ * thereby accepts that provider error bodies may echo credentials or input. */
+export class WireDirectory implements WireSink {
+  readonly #directory: string
+  #sequence = 0
+
+  constructor(directory: string) {
+    mkdirSync(directory, { recursive: true })
+    this.#directory = directory
+  }
+
+  static fromEnvironment(environment: Readonly<Record<string, string | undefined>>): WireDirectory | undefined {
+    const directory = environment["BERRY_WIRE_DIR"]
+    return directory === undefined || directory === "" ? undefined : new WireDirectory(directory)
+  }
+
+  capture(record: WireRecord): void {
+    const name = `${String(++this.#sequence).padStart(6, "0")}-${record.request.replace(/[^\w.-]/g, "_")}-${record.turn}-${record.attempt}.json`
+    try {
+      writeFileSync(`${this.#directory}/${name}`, `${JSON.stringify(record)}\n`, "utf8")
+    } catch {
+      /* capture never stops the machine */
     }
   }
 }

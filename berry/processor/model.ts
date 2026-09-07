@@ -20,6 +20,8 @@ export type Generation = Readonly<{
   items: readonly GenerationItem[]
   finishReason: FinishReason
   continuation?: Continuation
+  /** With finishReason limit: what the output limit cut, stated for the rejection that teaches. */
+  limit?: string
 }>
 
 export type MessagePart =
@@ -27,8 +29,8 @@ export type MessagePart =
   | Readonly<{ kind: "data"; address: string; data: Uint8Array; mediaType: string }>
 
 export type ContextMessage =
-  | Readonly<{ role: "system"; content: readonly MessagePart[]; source: "machine" }>
   | Readonly<{ role: "user"; content: readonly MessagePart[] }>
+  | Readonly<{ role: "user"; source: "machine"; content: readonly MessagePart[] }>
   | Readonly<{ role: "user"; source: "machine"; call: string; address: string; content: readonly MessagePart[] }>
   | Readonly<{
       role: "assistant"
@@ -37,6 +39,10 @@ export type ContextMessage =
       calls?: readonly Readonly<{ id: string; tool: string; args: Json }>[]
     }>
   | Readonly<{ role: "tool"; call: string; address: string; content: readonly MessagePart[] }>
+
+/** The machine observation: attributed to the machine, tied to no call, and the tail of the compiled conversation. */
+export const isObservation = (message: ContextMessage): message is Extract<ContextMessage, { role: "user"; source: "machine" }> & Readonly<{ call?: undefined }> =>
+  message.role === "user" && "source" in message && !("call" in message)
 
 export type Context = Readonly<{
   request: string

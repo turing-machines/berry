@@ -94,7 +94,7 @@ Each invocation owns only its assigned workspace. Parallel workers produce
 separate contribution directories and manifests; none edits the integration
 directory or another worker's files. Give siblings agreed module interfaces,
 not disconnected descriptions. Workspace files are mutable. Snapshot accepted
-small source/asset directories with read_directory when within the host limits,
+small source/asset directories with import_directory when within the host limits,
 or record exact read_file references in a manifest. Exclude caches/dependencies.
 Pass manifests as returned graph values and paths as filesystem handles.
 Only integrate combines contributions into a fresh candidate directory. Test a

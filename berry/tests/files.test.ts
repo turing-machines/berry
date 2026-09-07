@@ -5,17 +5,18 @@ import { join } from "node:path"
 import test from "node:test"
 import { FileSystem } from "../adapters/file-system.ts"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
-import { volatileMemory } from "../adapters/volatile-storage.ts"
+import { VolatileStorage, volatileMemory } from "../adapters/volatile-storage.ts"
 import { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
-import type { Memory } from "../memory/memory.ts"
+import { Memory } from "../memory/memory.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { materialize, type Tool, type ToolInvocation } from "../processor/invocation.ts"
 import { parseReference, reference } from "../processor/references.ts"
-import { decodeJson, encodeJson, isJsonObject } from "../utils/json.ts"
+import { decodeJson, encodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import type { Context } from "../processor/model.ts"
 import { Processor } from "../processor/processor.ts"
-import { FileTools, type FileValue } from "../world/files.ts"
+import { FileTools, type Files, type FileValue } from "../world/files.ts"
+import { imageType } from "../utils/media.ts"
 
 const bytes = (value: string): Uint8Array => new TextEncoder().encode(value)
 const text = (value: Uint8Array): string => new TextDecoder().decode(value)
@@ -77,8 +78,8 @@ test("file tools admit exact bytes, compare edits, and round-trip directory grap
     const write = selected(tools, "write_file")
     const read = selected(tools, "read_file")
     const edit = selected(tools, "edit_file")
-    const readDirectory = selected(tools, "read_directory")
-    const writeDirectory = selected(tools, "write_directory")
+    const importDirectory = selected(tools, "import_directory")
+    const exportDirectory = selected(tools, "export_directory")
 
     const writeArgument = materialize(memory, context(), { path: "note.txt", text: "alpha\nbeta\n" }, "write_file arguments")
     assert.deepEqual(decodeJson(memory.get(writeArgument)!.data()), { path: "note.txt", text: "alpha\nbeta\n" })
@@ -112,8 +113,8 @@ test("file tools admit exact bytes, compare edits, and round-trip directory grap
       ["a.txt", file("A")],
       ["nested", directory(["b.txt", file("B")])],
     ))
-    const directoryArgument = materialize(memory, context(), { path: "source" }, "read_directory arguments")
-    const graph = await readDirectory.execute(memory, invocation(memory, readDirectory, directoryArgument))
+    const directoryArgument = materialize(memory, context(), { path: "source" }, "import_directory arguments")
+    const graph = await importDirectory.execute(memory, invocation(memory, importDirectory, directoryArgument))
     const rootBlock = memory.get(graph)
     assert.ok(rootBlock !== undefined)
     assert.deepEqual(decodeJson(rootBlock.data()), {
@@ -123,9 +124,9 @@ test("file tools admit exact bytes, compare edits, and round-trip directory grap
       ],
     })
 
-    const copyArgument = materialize(memory, context([graph]), { path: "copy", from: reference(graph) }, "write_directory arguments")
-    assert.equal((await writeDirectory.execute(memory, invocation(memory, writeDirectory, copyArgument))).toString(), graph.toString())
-    assert.equal((await writeDirectory.execute(memory, invocation(memory, writeDirectory, copyArgument))).toString(), graph.toString())
+    const copyArgument = materialize(memory, context([graph]), { path: "copy", from: reference(graph) }, "export_directory arguments")
+    assert.equal((await exportDirectory.execute(memory, invocation(memory, exportDirectory, copyArgument))).toString(), graph.toString())
+    assert.equal((await exportDirectory.execute(memory, invocation(memory, exportDirectory, copyArgument))).toString(), graph.toString())
     const copied = files.read("copy")
     assert.equal(copied?.kind, "directory")
     const nested = copied?.kind === "directory" ? copied.entries.find((entry) => entry.name === "nested")?.value : undefined
@@ -134,6 +135,33 @@ test("file tools admit exact bytes, compare edits, and round-trip directory grap
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test("import_directory admits the whole tree before its first Block and names the road", async () => {
+  let appends = 0
+  const memory = new Memory(new VolatileStorage(), (event) => { if (event.kind === "memory.append") appends += 1 })
+  const tree = directory(["small.txt", file("ok")], ["nested", directory(["big.bin", file("x".repeat(64))])])
+  const files: Files = { read: (path) => path === "tree" ? tree : path === "tree/small.txt" ? file("ok") : undefined, write: () => undefined }
+  const argument = materialize(memory, context(), { path: "tree" }, "import_directory arguments")
+
+  const overBytes = selected(new FileTools(files, { bytes: 32, entries: 1_000, depth: 32 }), "import_directory")
+  const bytesInvocation = invocation(memory, overBytes, argument)
+  const beforeBytes = appends
+  await assert.rejects(overBytes.execute(memory, bytesInvocation), /copies every file under tree into memory and its files exceed the 32-byte limit\. To see what a directory holds, list it with bash/)
+  assert.equal(appends, beforeBytes)
+
+  const overEntries = selected(new FileTools(files, { bytes: 1_000_000, entries: 2, depth: 32 }), "import_directory")
+  const entriesInvocation = invocation(memory, overEntries, argument)
+  const beforeEntries = appends
+  await assert.rejects(overEntries.execute(memory, entriesInvocation), /entries exceed the limit of 2\. To see what a directory holds/)
+  assert.equal(appends, beforeEntries)
+
+  const admitted = selected(new FileTools(files, limits), "import_directory")
+  const graph = await admitted.execute(memory, invocation(memory, admitted, argument))
+  assert.equal(memory.get(graph)?.edges.length, 2)
+
+  const read = selected(new FileTools(files, limits), "read_file")
+  await assert.rejects(read.execute(memory, invocation(memory, read, argument)), /read_file reads one file and tree is a directory\. To see what a directory holds, list it with bash/)
 })
 
 const descriptor = (memory: Memory): Address => {
@@ -171,4 +199,96 @@ test("a named file call projects its explicit argument edge as visible authority
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+const applied = async (files: Files, memory: Memory, path: string, edits: readonly Json[]): Promise<string> => {
+  const tools = new FileTools(files, limits)
+  const read = selected(tools, "read_file")
+  const edit = selected(tools, "edit_file")
+  const observed = await read.execute(memory, invocation(memory, read, materialize(memory, context(), { path }, "read_file arguments")))
+  const argument = materialize(memory, context([observed]), { path, from: reference(observed), edits }, "edit_file arguments")
+  const result = await edit.execute(memory, invocation(memory, edit, argument))
+  return text(memory.get(result)!.data())
+}
+
+test("edit_file climbs the anchor ladder: line endings, trailing whitespace, indentation with re-indent, typographic punctuation, the standing edit", async () => {
+  const memory = volatileMemory()
+  const source = "function f() {\n    if (ready) {\n        run();   \n    }\n}\nconst s = “quoted” — done\n"
+  let standing = source
+  const files: Files = { read: () => file(standing), write: (_path, value) => { if (value.kind === "file") standing = text(value.read()) } }
+  assert.equal(await applied(files, memory, "a.ts", [{ old: "if (ready) {\r\n        run();   \r\n    }", new: "if (ready) { go(); }" }]), "function f() {\n    if (ready) { go(); }\n}\nconst s = “quoted” — done\n", "CRLF in old matches LF in the file")
+  standing = source
+  assert.equal(await applied(files, memory, "a.ts", [{ old: "        run();", new: "        stop();" }]), source.replace("run();", "stop();"), "an exact substring wins before any forgiving pass")
+  standing = source
+  assert.equal(await applied(files, memory, "a.ts", [{ old: "    if (ready) {\n        run();\n    }", new: "    if (ready) {\n        stop();\n    }" }]), "function f() {\n    if (ready) {\n        stop();\n    }\n}\nconst s = “quoted” — done\n", "trailing whitespace in the file is forgiven line by line")
+  standing = source
+  assert.equal(await applied(files, memory, "a.ts", [{ old: "if (ready) {\n    run();   \n}", new: "if (ready) {\n    go();\n}" }]), "function f() {\n    if (ready) {\n        go();\n    }\n}\nconst s = “quoted” — done\n", "indentation is forgiven and the replacement takes the file's")
+  standing = source
+  assert.equal(await applied(files, memory, "a.ts", [{ old: 'const s = "quoted" - done', new: "const s = plain" }]), source.replace("const s = “quoted” — done", "const s = plain"), "typographic punctuation reads as its ASCII kin")
+  standing = source
+  assert.equal(await applied(files, memory, "a.ts", [{ old: "absent text", new: "        run();   " }]), source, "an absent old whose new already stands once is an edit already made")
+})
+
+test("edit_file refusals teach: the closest lines for an absent anchor, the sites for an ambiguous one, and an insertion tolerates empty old", async () => {
+  const memory = volatileMemory()
+  const source = "alpha one\nbeta two\ngamma three\nbeta two\n"
+  let standing = source
+  const files: Files = { read: () => file(standing), write: (_path, value) => { if (value.kind === "file") standing = text(value.read()) } }
+  await assert.rejects(applied(files, memory, "b.txt", [{ old: "gamma tree", new: "x" }]), /old text does not occur; the closest lines are line 3 \(they hold \d+% of old's text\), copy them exactly:\n3\tgamma three/)
+  await assert.rejects(applied(files, memory, "b.txt", [{ old: "beta two", new: "x" }]), /old text occurs 2 times at lines 2, 4:\n2\tbeta two\n4\tbeta two\nextend old with a neighbouring line/)
+  assert.equal(await applied(files, memory, "b.txt", [{ after: 1, old: "", all: false, new: "inserted\n" }]), "alpha one\ninserted\nbeta two\ngamma three\nbeta two\n")
+})
+
+test("read_file shows a line window and states the next offset; the value stays the whole file", async () => {
+  const memory = volatileMemory()
+  const body = Array.from({ length: 12 }, (_, at) => `line ${at + 1}`).join("\n") + "\n"
+  const files: Files = { read: () => file(body), write: () => undefined }
+  const tools = new FileTools(files, limits)
+  const processor = new Processor(memory, { resultBytes: 1_000_000, tools: tools.tools })
+  const origin = processor.origin(descriptor(memory), memory.append(bytes("value"), []))
+  const page = async (args: Json): Promise<Readonly<{ address: string; text: string }>> => {
+    const request = processor.step(processor.state(origin), ScriptedModel.call("read_file", args))
+    const state = processor.state(request)
+    assert.equal(state.status, "waiting")
+    const pending = state.status === "waiting" ? state.tools[0] : undefined
+    assert.ok(pending !== undefined)
+    const value = await pending.execute(memory, pending)
+    const head = processor.result(request, pending.request, pending.slot, value)
+    const message = processor.compile(head).messages.at(-1)
+    assert.ok(message?.role === "tool" && message.content[0]?.kind === "text")
+    return { address: message.address, text: (JSON.parse(message.content[0].text) as { result: { content: string } }).result.content }
+  }
+  const whole = memory.append(bytes(body), [])
+  const first = await page({ path: "big.txt", offset: 1, limit: 5 })
+  assert.equal(first.address, reference(whole))
+  assert.match(first.text, /^line 1\nline 2\nline 3\nline 4\nline 5\nvalue sha256:[0-9a-f]{64} · 12 lines · showing lines 1:5; continue with read_file \{"path":"big\.txt","offset":6,"limit":5\}$/)
+  const last = await page({ path: "big.txt", offset: 11, limit: 5 })
+  assert.match(last.text, /^line 11\nline 12\nvalue sha256:[0-9a-f]{64} · 12 lines · showing lines 11:12 \(end\)$/)
+  const read = selected(tools, "read_file")
+  await assert.rejects(read.execute(memory, invocation(memory, read, materialize(memory, context(), { path: "big.txt", offset: 40 }, "read_file arguments"))), /read_file\.offset 40 is past the end of big\.txt \(12 lines\)/)
+})
+
+test("an image a connected result returns reaches the window as an image part with a stub naming type and size", async () => {
+  const memory = volatileMemory()
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 1, 2, 3])
+  const files: Files = { read: (path) => path === "board.png" ? Object.freeze({ kind: "file", size: png.length, read: () => png.slice() }) : undefined, write: () => undefined }
+  const tools = new FileTools(files, limits)
+  const processor = new Processor(memory, { resultBytes: 1_000_000, tools: tools.tools })
+  const origin = processor.origin(descriptor(memory), memory.append(bytes("value"), []))
+  const request = processor.step(processor.state(origin), ScriptedModel.call("read_file", { path: "board.png" }))
+  const state = processor.state(request)
+  assert.equal(state.status, "waiting")
+  const pending = state.status === "waiting" ? state.tools[0] : undefined
+  assert.ok(pending !== undefined)
+  const value = await pending.execute(memory, pending)
+  const head = processor.result(request, pending.request, pending.slot, value)
+  const message = processor.compile(head).messages.at(-1)
+  assert.ok(message?.role === "tool" && message.content[0]?.kind === "text")
+  const evidence = JSON.parse(message.content[0].text) as { result: Record<string, unknown> }
+  assert.deepEqual(evidence.result, { address: reference(value), mediaType: "image/png", bytes: png.length })
+  const picture = message.content[1]
+  assert.ok(picture?.kind === "data" && picture.mediaType === "image/png" && picture.address === value.toString())
+  assert.deepEqual([...picture.data], [...png])
+  assert.equal(imageType(bytes("plain text")), undefined)
+  assert.equal(imageType(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])), "image/jpeg")
 })

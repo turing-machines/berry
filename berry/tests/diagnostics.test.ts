@@ -1,7 +1,7 @@
 import { resultMessages, pendingCalls } from "../scripts/eval-value.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { ResponsesModel } from "../adapters/responses-model.ts"
@@ -11,7 +11,7 @@ import { VolatileStorage } from "../adapters/volatile-storage.ts"
 import { Diagnostics } from "../composition/diagnostics.ts"
 import { compileSeed } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
-import { LogConfig, Logger, StderrSink } from "../utils/log.ts"
+import { LogConfig, Logger, StderrSink, WireDirectory, type WireRecord } from "../utils/log.ts"
 import { Machine, type MachineTrace } from "../machine.ts"
 import { Memory } from "../memory/memory.ts"
 import { readContextDescriptor } from "../processor/context-descriptor.ts"
@@ -166,6 +166,34 @@ test("provider logs correlate concurrent generations and SDK retries without rec
     assert.ok(ends.every((record) => record.data.usage.totalTokens === 12 && record.data.usage.reasoningTokens === 1))
     assert.equal(records.filter((record) => record.event === "model.http.retry").length, 1)
     assert.ok(!lines.join("\n").includes("PRIVATE_"))
+  }
+})
+
+test("only an explicit wire sink receives complete provider exchanges; diagnostics keep raw call facts without payloads", async () => {
+  const lines: string[] = []
+  const captured: WireRecord[] = []
+  const log = new Logger("model", new LogConfig("trace"), { write: (line) => lines.push(line) })
+  const argumentText = '{"path":"PRIVATE_PATH"}'
+  const fetch: typeof globalThis.fetch = async () => new Response(JSON.stringify({ id: "wire", status: "completed", output: [{ type: "function_call", call_id: "call", name: "write_file", arguments: argumentText }] }), { headers: { "content-type": "application/json" } })
+  const model = new ResponsesModel({ provider: "openai", maxRequestBytes: 8 * 1024 * 1024, key: "PRIVATE_KEY", model: "fixture", maxOutput: 8, maxAttempts: 1, timeoutMs: 1_000, fetch, log, wire: { capture: (record) => captured.push(record) } })
+  await model.generate({ ...context("wire"), tools: [{ name: "write_file", description: "Write a file.", parameters: { type: "object", properties: { path: { type: "string" } } } }] })
+  const [record] = captured
+  assert.ok(record !== undefined && captured.length === 1)
+  assert.deepEqual([record.provider, record.model, record.request, record.turn, record.attempt, record.status], ["openai", "fixture", "wire", 0, 1, 200])
+  assert.ok(record.requestBody.includes("PRIVATE_PROMPT") && !record.requestBody.includes("PRIVATE_KEY"))
+  assert.ok(record.responseBody?.includes("PRIVATE_PATH"))
+  const end = lines.map((line) => JSON.parse(line)).find((held) => held.event === "model.generate.end")
+  assert.deepEqual(end.data.calls, [{ tool: "write_file", argumentBytes: Buffer.byteLength(argumentText) }])
+  assert.equal(end.data.status, "completed")
+  assert.ok(!lines.join("\n").includes("PRIVATE_"))
+  const directory = mkdtempSync(join(tmpdir(), "berry-wire-"))
+  try {
+    new WireDirectory(directory).capture(record)
+    const files = readdirSync(directory)
+    assert.equal(files.length, 1)
+    assert.deepEqual(JSON.parse(readFileSync(join(directory, files[0]!), "utf8")), record)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
   }
 })
 

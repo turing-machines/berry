@@ -30,6 +30,10 @@ type ModelEntry = Readonly<{
    * and finished `stop` with the words alone (the machine read an honest halt and the run ended mid-task), the
    * vendor's own host dropped none in 16 — so an entry may pin the hosts it runs on, in order, no fallback beyond. */
   upstream?: readonly string[]
+  /** Whether the model takes image input; a text-only row receives a media part's label, never its bytes,
+   * because the router refuses the whole request otherwise (measured 2026-09-07 against the router's own
+   * modality list: glm-5.3, deepseek-chat and qwen3-coder are text-only; minimax-m3 and kimi-k3 take images). */
+  vision: boolean
 }>
 
 const refuse = (path: string, diagnostic: string): never => {
@@ -102,10 +106,13 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
     if (upstream !== undefined && (provider as Provider).protocol !== "openrouter") {
       refuse(`models.${name}.upstream`, "only a router (the openrouter protocol) picks an upstream host — an openai endpoint is its own host")
     }
+    const vision = held["vision"] ?? true
+    if (typeof vision !== "boolean") refuse(`models.${name}.vision`, "expected true or false")
     models.set(name, {
       provider: provider as Provider,
       wire: wire as string,
       maxOutput,
+      vision: vision as boolean,
       ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort as ReasoningEffort }),
       ...(upstream === undefined ? {} : { upstream }),
     })

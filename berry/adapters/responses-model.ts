@@ -2,7 +2,7 @@ import OpenAI from "openai"
 import type { ResponseCreateParamsNonStreaming } from "openai/resources/responses/responses"
 import { setTimeout as delay } from "node:timers/promises"
 import { isJsonObject, type Json } from "../utils/json.ts"
-import type { Logger } from "../utils/log.ts"
+import type { Logger, WireSink } from "../utils/log.ts"
 import type { ReasoningEffort } from "../model/catalog.ts"
 import type { Context, Generation, Model } from "../processor/model.ts"
 import { assertRequestBytes, responsesGeneration, responsesInput, responsesTool, type ResponsesIdentity } from "./responses-codec.ts"
@@ -15,12 +15,18 @@ export type ResponsesModelOptions = Readonly<{
   endpoint?: string
   maxOutput: number
   maxRequestBytes: number
+  /** Whether the model takes image input; default true. */
+  vision?: boolean
   reasoningEffort?: ReasoningEffort
   upstream?: readonly string[]
   maxAttempts: number
   timeoutMs: number
+  /** Wall bound on retrying a route, rate, server or connection failure with capped backoff; maxAttempts bounds
+   * the count. Absent or 0, only the count bounds. The composition supplies the deployment's patience. */
+  patienceMs?: number
   fetch: typeof globalThis.fetch
   log?: Logger
+  wire?: WireSink
 }>
 
 const TYPES = ["null", "boolean", "number", "string", "array", "object"] as const
@@ -47,6 +53,19 @@ const explicitSchema = (schema: Json): Json => {
   return out
 }
 
+const BACKOFF_CAP_MS = 30_000
+
+/** A failure the next attempt may outlive: the router found no endpoint, the host is rate limited or failing, the
+ * request timed out or the connection broke. The SDK's own retries are off: this loop is the one retry mechanism. */
+const retryReason = (error: unknown, provider: ResponsesIdentity["provider"]): "route" | "rate" | "server" | "connection" | undefined => {
+  if (error instanceof OpenAI.APIConnectionError) return "connection"
+  if (!(error instanceof OpenAI.APIError) || typeof error.status !== "number") return undefined
+  if (provider === "openrouter" && error.status === 404 && /no endpoints found/i.test(error.message)) return "route"
+  if (error.status === 408 || error.status === 409 || error.status === 429) return "rate"
+  if (error.status >= 500) return "server"
+  return undefined
+}
+
 export class ResponsesModel implements Model {
   readonly #options: ResponsesModelOptions
   readonly #identity: ResponsesIdentity
@@ -55,8 +74,8 @@ export class ResponsesModel implements Model {
   constructor(options: ResponsesModelOptions) {
     for (const key of ["maxOutput", "maxRequestBytes", "maxAttempts", "timeoutMs"] as const) if (!Number.isSafeInteger(options[key]) || options[key] <= 0) throw new Error(`${key} must be a positive integer`)
     this.#options = options
-    this.#identity = { provider: options.provider, model: options.model, endpoint: options.endpoint ?? (options.provider === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.openai.com/v1") }
-    this.#client = new OpenAI({ apiKey: options.key, baseURL: this.#identity.endpoint, maxRetries: options.maxAttempts - 1, timeout: options.timeoutMs, fetch: options.fetch, logLevel: "off" })
+    this.#identity = { provider: options.provider, model: options.model, endpoint: options.endpoint ?? (options.provider === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.openai.com/v1"), vision: options.vision ?? true }
+    this.#client = new OpenAI({ apiKey: options.key, baseURL: this.#identity.endpoint, maxRetries: 0, timeout: options.timeoutMs, fetch: options.fetch, logLevel: "off" })
   }
 
   generate(context: Context, signal?: AbortSignal): Promise<Generation> {
@@ -70,14 +89,17 @@ export class ResponsesModel implements Model {
         ...(options.provider !== "openrouter" || options.upstream === undefined ? {} : { provider: { order: options.upstream, allow_fallbacks: false } }),
       }
       assertRequestBytes(request, options.maxRequestBytes)
+      const patience = options.patienceMs ?? 0
+      const started = performance.now()
       for (let attempt = 1; ; attempt++) {
         try {
           const completion = await this.#client.withOptions({ fetch }).responses.create(request, signal === undefined ? undefined : { signal })
           return { completion, generation: responsesGeneration(this.#identity, completion) }
         } catch (error) {
-          if (options.provider !== "openrouter" || signal?.aborted === true || attempt >= options.maxAttempts || !(error instanceof OpenAI.APIError) || error.status !== 404 || !/no endpoints found/i.test(error.message)) throw error
-          const waitMs = 500 * 2 ** (attempt - 1)
-          log.warn("model.route.retry", { attempt, maxAttempts: options.maxAttempts, waitMs })
+          const reason = retryReason(error, options.provider)
+          const waitMs = Math.min(500 * 2 ** (attempt - 1), BACKOFF_CAP_MS)
+          if (reason === undefined || signal?.aborted === true || attempt >= options.maxAttempts || (patience > 0 && performance.now() - started + waitMs > patience)) throw error
+          log.warn("model.retry", { attempt, maxAttempts: options.maxAttempts, reason, waitMs, patienceMs: patience })
           await delay(waitMs, undefined, signal === undefined ? undefined : { signal })
         }
       }

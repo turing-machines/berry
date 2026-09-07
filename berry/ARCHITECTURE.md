@@ -493,9 +493,12 @@ unfold C merely because B points to C.
 An observation uses the same bounded value projection as a tool result and
 exposes its value Address and projected edges under the ordinary visibility
 law. Its execution-event address and ancestral line are not added to visibility.
-Only the observation at the selected head enters Context as a system-role
-context preamble with `source: "machine"`, before the conversation and its initial
-argument. It explicitly names the current decision as its sampling time; this is
+Only the observation at the selected head enters Context, as a machine-attributed
+user message (`source: "machine"`, tied to no call) at the tail of the
+conversation, after every delivered message. Nothing mutable precedes the
+conversation: each compiled window extends the previous window minus its
+observation byte for byte, so the provider prefix stays cacheable. It explicitly
+names the current decision as its sampling time; this is
 not a historical message moved to an earlier event time. The chronological
 event line remains unchanged. It must not add a new user turn after a tool
 result or interrupt a native tool-call continuation. Earlier measurements remain in the graph and
@@ -621,6 +624,11 @@ A Generation that cannot be lowered to the standing algebra appends
 `rejection(predecessor, reason)` instead of an output. This makes the proposal's
 failure and its correction durable and immediately schedules the same Model
 again under the ordinary step bound. It never fabricates an invocation. A
+Generation that reached its output limit with no text and no call is also a
+rejection: the window must change and teach, never grow by an empty assistant
+turn. A tool call the limit interrupted is such a generation, carrying why, and
+never a provider failure. `BERRY_MAX_OUTPUT` is deployment policy over one
+generation's output; the catalog holds the model's own ceiling. A
 raw call whose visible target cannot decode as a ContextDescriptor and is not
 a connected tool identifies that target in its rejection, rather than exposing
 an incidental byte-decoder failure as the Model's correction. When exactly one
@@ -754,9 +762,16 @@ two effects.
 `load` and `store` are the two connected Processor tools. A `load` argument is
 the ordinary canonical JSON argument Block whose `from` reference is also an
 edge. Length cannot
-exceed the same composed `resultBytes` limit. A complete read returns the source
-Address; a partial read appends the selected bytes with the source edge set as
-an ordinary Block. A `store` argument is exactly `{value}`; its handler applies
+exceed the same composed `resultBytes` limit. Every read returns the source
+Address: a window is a projection of that value, showing the requested bytes
+and the next offset, never a new Block; an offset past the end is refused with
+the source size. A connected result whose bytes carry an image signature
+reaches the window as an image part beside a stub naming its type and size;
+a catalog row marked `vision: false` receives that label alone, never the
+bytes, because the router refuses the request otherwise. A connected tool may declare how its own arguments window the
+value it returns: `read_file` declares a line window (`offset`, `limit`) whose
+projection states the next `read_file` call, and the returned value is still
+the whole file. A `store` argument is exactly `{value}`; its handler applies
 the value materialization law in section 9 and returns that Address. The model
 never independently supplies encoded data and edges. Structured values preserve
 operand roles, sequence order, and repetitions in canonical JSON; Memory still
@@ -774,10 +789,13 @@ a ContextDescriptor target necessarily has its system edge. This
 standing distinction determines result projection, so changing current
 authority cannot reinterpret an immutable historical result.
 
-`read_file`, `write_file`, `edit_file`, `read_directory`, and
-`write_directory` are independently connected World tools over a confined
+`read_file`, `write_file`, `edit_file`, `import_directory`, and
+`export_directory` are independently connected World tools over a confined
 filesystem port. Paths remain external arguments. File bytes become ordinary
 Blocks; directory structure uses the application graph protocol in section 7.
+A directory import is admitted whole, against the byte, entry and depth limits,
+before its first Block: a refused tree leaves no trace, and the refusal names
+the listing road (bash) and the single-file road (`read_file`).
 `web_search` and `web_fetch` are connected adapter tools over HTTP. Search
 results and finite HTTP observations are canonical JSON leaf Blocks; every
 successful GET admits the exact response bytes as an ordinary leaf Block.
@@ -1010,24 +1028,49 @@ Computer remain explicit graph-blind ports. Computer has one launch operation
 over stable `request`, command, optional working directory, and optional
 environment. The returned process exposes byte writes, stdin close, ordered
 output events, and termination. `ComputerTools` alone owns the live process
-table and projects that port as three atomic tools: `spawn` creates a persistent
-process, `stdin` writes text or bytes from an argument edge and observes bounded
-output, and `stop` terminates and removes it. Every wait has either an explicit
-positive timeout, immediate observation, caller cancellation, or process
-termination as its bound.
+table and projects that port as four atomic tools. `bash` runs one command line
+to termination: its receipt is data whatever the status (`ok`, `exitCode`,
+`signal`, `ms`, both streams), a stream past the inline bound rests once as its
+own Block the receipt names with its head, and the foreground wall is data too:
+past `timeoutMs` the process is stopped and the receipt says so with everything
+it said. `spawn` starts a persistent process, `stdin` writes typed text or bytes
+from an argument edge and observes bounded output, and `stop` terminates it.
+A session observation ends when the process exits, when its output has been
+quiet for a settle interval, or at its bound: an explicit `waitMs`, the tool's
+default, caller cancellation, or process termination. A delivered exit ends the
+session; its identity is remembered as ended so a later `stop` or `stdin` is
+refused with that fact. A process identity is `request:slot`; spelled without
+its slot it resolves when exactly one live process carries that request, and
+every other refusal lists the live processes. Output is projected under the same
+law as every Block: adjacent chunks of one stream coalesce, UTF-8 bytes are
+text, other bytes are `{hex}`, and an incomplete trailing sequence waits for its
+continuation while the process lives. Typed `text` is a line: unless `end`
+closes the stream, a missing final newline is appended and the receipt says so;
+`from` sends exact bytes. A receipt for a live process names the road to its
+further output.
 Process stop starts bounded termination without waiting for stdin to drain;
 stopping an already exited process completes immediately. Closing stdin also
 completes when the process exits, even if its destroyed pipe omits an end callback.
 
 The filesystem port observes and reproduces the external value algebra
 `file(size, read-bytes) | directory(name -> value)` beneath one confined root. It knows
-nothing about Address or Block. File tools alone translate that algebra to and
+nothing about Address or Block. The `/workspace` and `/tmp` spellings exist
+only under isolation, where the sandbox binds them identically for the shell;
+without isolation neither the file port nor the shell translates a path, so a
+spoken path means one thing in both. File tools alone translate that algebra to and
 from ordinary graph values, enforce explicit byte, entry, and depth limits,
 and reject symbolic-link escape. Whole-file replacement and a new directory
 write use an adapter-side atomic rename. `edit_file` requires the Address of a
 prior file observation as its compare value, refuses a different value observed
 before replacement, and recognizes the already written result on replay. The
-successful whole-file replacement itself is atomic.
+successful whole-file replacement itself is atomic. Its anchor ladder finds an
+old text exactly, then with line endings normalized, then line by line with
+trailing whitespace ignored, then with indentation ignored and the replacement
+re-indented to the file's, then with typographic punctuation read as its ASCII
+kin, and never further; an absent old whose new already stands once is an edit
+already made. A refusal names the closest lines the file holds or every site an
+ambiguous old names. An insertion reads an empty `old` and a false `all` as
+absence.
 
 Web tools are explicit connected effects, not Processor operations. Their
 network client, credentials, HTTP rules, timeout, and response-size bound live

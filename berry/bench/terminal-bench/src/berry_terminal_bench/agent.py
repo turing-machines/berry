@@ -11,9 +11,14 @@ reads exactly what the machine wrote. Memory under /logs/agent/berry is the
 whole record of the attempt: every step replayable, every command and its
 output a record.
 
-    harbor run -d terminal-bench@2.0 \
+    harbor run -p datasets/terminal-bench-2-1/tasks \
       --agent-import-path berry_terminal_bench:BerryAgent \
-      -m berry/minimax-m3 -l 3 -k 1 --jobs-dir ./results
+      -m berry/minimax-m3 -n 6 -k 1 --jobs-dir ./results
+
+The per-attempt runner (task.ts, next to this file) is uploaded beside the
+tree: it feeds the instruction as operator input, runs to a terminal head, and
+prints a {"berry": ...} summary line. BERRY_STEPS bounds the run's model steps
+(the machine default, 256).
 
 The model is a CATALOG name of the machine (catalog/models.yaml) under the
 provider slug `berry`; the keys the catalog reads (OPENROUTER_API_KEY,
@@ -37,10 +42,13 @@ from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-BUDGET = os.environ.get("BERRY_BUDGET", "200")
+STEPS = os.environ.get("BERRY_STEPS", "256")
+MAX_OUTPUT = os.environ.get("BERRY_MAX_OUTPUT", "32768")
+NODE_MAJOR = 24  # package.json engines: node >= 24
 PASSTHROUGH_KEYS = ("OPENROUTER_API_KEY", "OPENAI_API_KEY", "SERPER_API_KEY")
 
 AGENT_HOME = "$HOME/berry"
+RUNNER = Path(__file__).with_name("task.ts")
 LOGS = "/logs/agent/berry"
 
 
@@ -74,12 +82,14 @@ class BerryAgent(BaseInstalledAgent):
         await self.ensure_system_dependencies(environment, ("curl", "bash", "tar"))
         archive, commit = self._archive()
         await environment.upload_file(archive, "/tmp/berry.tar.gz")
+        await environment.upload_file(RUNNER, "/tmp/berry-task.ts")
         await self.exec_as_agent(
             environment,
             command=(
                 "set -euo pipefail; "
-                f"{nvm_node_install_snippet()} && "
+                f"{nvm_node_install_snippet(NODE_MAJOR)} && "
                 f"rm -rf {AGENT_HOME} && mkdir -p {AGENT_HOME} && tar -xzf /tmp/berry.tar.gz -C {AGENT_HOME} && "
+                f"mkdir -p {AGENT_HOME}/scripts && cp /tmp/berry-task.ts {AGENT_HOME}/scripts/task.ts && "
                 f"echo {shlex.quote(commit)} > {AGENT_HOME}/.berry-commit && "
                 f"cd {AGENT_HOME} && npm ci --ignore-scripts --no-audit --no-fund"
             ),
@@ -91,8 +101,8 @@ class BerryAgent(BaseInstalledAgent):
         return name.split("/", 1)[1] if name.startswith("berry/") else name
 
     def _task_deadline_s(self) -> int | None:
-        """The task's declared agent budget (task.toml, public task spec) —
-        the machine's mortality organ needs the wall-clock number."""
+        """The task's declared agent budget (task.toml, public task spec),
+        told to the model in its instruction."""
         try:
             import tomllib
 
@@ -125,7 +135,7 @@ class BerryAgent(BaseInstalledAgent):
                 f". ~/.nvm/nvm.sh; cd {AGENT_HOME} && set -o pipefail; "
                 f"mkdir -p {LOGS}/.berry; "
                 f"BERRY_COMPUTER_UNSAFE=1 BERRY_DIR={LOGS}/.berry BERRY_WORKSPACE=/app "
-                f"BERRY_MODEL={model} BERRY_BUDGET={shlex.quote(BUDGET)} BERRY_EFFORT_CALM=low "
+                f"BERRY_MODEL={model} BERRY_STEPS={shlex.quote(STEPS)} BERRY_MAX_OUTPUT={shlex.quote(MAX_OUTPUT)} "
                 + (f"BERRY_DEADLINE_S={deadline} " if deadline is not None else "")
                 + "LOG=info "
                 f"node scripts/task.ts --file {LOGS}/instruction.md "

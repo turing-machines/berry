@@ -114,7 +114,8 @@ in a Block, Bundle, register, or invocation.
 
 Before each Model generation, Machine records an addressed observation of the
 shared run budget and the current computation's own step usage. The runtime's
-explicit clock also supplies elapsed milliseconds. Counts include the admitted
+explicit clock also supplies elapsed milliseconds, and under `BERRY_DEADLINE_S`
+the remaining wall clock beside them. Counts include the admitted
 generation; resuming begins a new run budget. Processor projects the current
 sample as a machine-attributed message, while older samples remain in the graph.
 Provider adapters encode the resulting Context without adding machine policy.
@@ -148,6 +149,12 @@ The `result` field contains `{address, value}` with original JSON types, or
 blocks as unshown with exact load operands; they do not expand those neighbors.
 Raw `call` is offered only when visible callable references exist, and its target
 schema lists those references. Named tools retain their direct bindings.
+`BERRY_MAX_OUTPUT` caps one generation's output below the catalog ceiling.
+One retry mechanism covers route, rate, server and connection failures with
+capped backoff: `BERRY_MODEL_ATTEMPTS` (12) bounds the count and
+`BERRY_MODEL_PATIENCE_MS` (300000) the wall; the provider SDK retries nothing
+on its own. A catalog row marked `vision: false` receives image parts as
+labels only.
 The complete provider request is bounded by `BERRY_MODEL_REQUEST_BYTES`
 (8388608, 8 MiB), including history, tool schemas and encoded media. Oversized
 requests fail locally before network I/O or retries, preserving the graph for
@@ -188,6 +195,20 @@ actual invocation provenance. A skipped immediate child remains a failure.
 arguments, operations, and results without invoking a Model. The matching tests
 also vary settlement order, cancel and restore at depths five through seven,
 inject a deep provider failure, and reject an invalid mixed batch atomically.
+
+`node scripts/window.ts BUNDLE [TEXT] [--outputs] [--tools] [--brief]` folds a saved
+record into the exact window each generation received. For every final message,
+and every tool-calling output with `--outputs`, whose text, invocation argument
+or address contains TEXT, it prints the compiled system text, messages, receipts
+and calls as of the observation that admitted that generation; `--tools` prints
+the native tool schemas instead and `--brief` only the final messages and calls.
+The window is a projection of the record, so nothing is logged twice.
+`BERRY_WIRE_DIR=DIR` captures what the record cannot derive: every provider
+exchange as one JSON file per attempt with the request body, HTTP status and
+response body, in every eval script and the standing machine. Diagnostics logs
+never carry payloads; `model.generate.end` records only each call's name and raw
+argument byte length plus the provider status. The wire directory may contain
+provider error echoes of credentials or input, so keep it local.
 
 `EVAL_RUNS=3 node scripts/result-eval.ts minimax-m3 gpt-5-mini glm-5.3`
 isolates five known result-consumption failures: artifact handoff, child/descendant

@@ -46,6 +46,8 @@ export type MachineOptions = Readonly<{
   yield?: (signal?: AbortSignal) => Promise<void>
   frameSteps?: number
   clock?: () => number
+  /** The wall the run lives under, in clock milliseconds: the observation counts it down beside the steps. */
+  deadlineMs?: number
 }>
 
 export type RunResult = Readonly<{ head: Address; steps: number }>
@@ -82,9 +84,12 @@ export class Machine {
   #head: Address | undefined
   #driving = false
   #inputWake: (() => void) | undefined
+  readonly #deadlineMs: number | undefined
 
   constructor(options: MachineOptions) {
     if (options.frameSteps !== undefined && (!Number.isSafeInteger(options.frameSteps) || options.frameSteps < 1)) throw new Error("frameSteps must be a positive integer")
+    if (options.deadlineMs !== undefined && (!Number.isFinite(options.deadlineMs) || options.deadlineMs <= 0)) throw new Error("deadlineMs must be positive")
+    this.#deadlineMs = options.deadlineMs
     this.#memory = options.memory
     this.#heads = options.heads
     this.#model = options.model
@@ -265,6 +270,7 @@ export class Machine {
               start: budget.start.toString(),
               modelSteps: { admitted: step, limit: budget.maxSteps, remaining: budget.maxSteps - step, shared: true },
               ...(elapsedMilliseconds === undefined ? {} : { elapsedMilliseconds }),
+              ...(elapsedMilliseconds === undefined || this.#deadlineMs === undefined ? {} : { wallClock: { limitMilliseconds: this.#deadlineMs, remainingMilliseconds: Math.max(0, Math.round(this.#deadlineMs - elapsedMilliseconds)) } }),
             },
             computation: {
               request: state.compiled.context.request,

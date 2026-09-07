@@ -121,15 +121,24 @@ export const encodeInvocation = (invocation: Invocation): Readonly<{ tool: strin
 
 export type ToolInvocation = Pick<Invocation, "tool" | "argument"> & Readonly<{ request: Address; slot: number }>
 
+/** A window over the value an invocation returns: the projection shows it and states the next position.
+ * A byte window continues with load; a line window continues with the spelling its tool supplies. */
+export type Window =
+  | Readonly<{ kind: "bytes"; offset: number; length: number }>
+  | Readonly<{ kind: "lines"; offset: number; limit: number; continuation: (nextLine: number, limit: number) => string }>
+
 export interface Tool {
   readonly definition: ToolDefinition
   execute(memory: Memory, invocation: ToolInvocation, signal?: AbortSignal): Promise<Address>
+  /** The window the given arguments ask for; absent when the whole value was requested. */
+  window?(args: Json | undefined, resultBytes: number): Window | undefined
 }
 
 type ToolBinding = Readonly<{
   address: Address
   definition: ToolDefinition
   execute: Tool["execute"]
+  window?: Tool["window"]
 }>
 
 export class ToolSet {
@@ -152,6 +161,7 @@ export class ToolSet {
         address,
         definition,
         execute: tool.execute.bind(tool),
+        ...(tool.window === undefined ? {} : { window: tool.window.bind(tool) }),
       })
     }))
   }

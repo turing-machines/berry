@@ -18,7 +18,8 @@ export const ChatPane = ({ machine, onMedia }: Readonly<{
   const lastOffset = useRef(0)
   const [atTail, setAtTail] = useState(true)
   const [composerHeight, setComposerHeight] = useState(76)
-  const messages = machine.context?.messages.filter(message => message.role !== "system").slice(1) ?? []
+  // The first message is the invocation argument; machine observations ride the tail and rows hide them.
+  const messages = machine.context?.messages.slice(1) ?? []
   const results = useMemo(() => new Map(messages.flatMap((message) => "call" in message ? [[message.call, message] as const] : [])), [messages])
 
   const pin = useCallback(() => {

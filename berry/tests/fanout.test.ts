@@ -12,6 +12,7 @@ import { Address } from "../memory/address.ts"
 import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import { encodeJson } from "../utils/json.ts"
 import type { Generation, Model } from "../processor/model.ts"
+import { isObservation } from "../processor/model.ts"
 import { checkFanout, checkStress, fanoutJobs } from "../scripts/fanout-check.ts"
 import { evalValue, resultMessages, pendingCalls } from "../scripts/eval-value.ts"
 
@@ -32,7 +33,7 @@ const evaluate = async (variant: string) => {
     const first = context.messages.find(message => message.role === "user")?.content[0]
     assert.ok(first?.kind === "text")
     const job = JSON.parse(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { id: string; n: number }
-    assert.equal(context.messages.filter(message => message.role !== "system").length, 1, "each worker starts in its own clean frame")
+    assert.equal(context.messages.filter(message => !isObservation(message)).length, 1, "each worker starts in its own clean frame")
     started.push(job.id)
     const value = ["worker-string", "wrapped-results"].includes(variant) ? String(job.n * job.n) : variant === "repaired-worker" && job.n === 1 ? 0 : job.n * job.n
     const result = ScriptedModel.say(JSON.stringify({ id: job.id, value }))

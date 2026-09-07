@@ -1,6 +1,6 @@
 import { errorMessage } from "../utils/errors.cjs"
 import { parseJson } from "../utils/parse-json.cjs"
-import { LogConfig, Logger, StderrSink } from "../utils/log.ts"
+import { LogConfig, Logger, StderrSink, WireDirectory } from "../utils/log.ts"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
@@ -24,6 +24,7 @@ import { Memory } from "../memory/memory.ts"
 import { ModelCatalog } from "../model/catalog.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"
 import type { Model } from "../processor/model.ts"
+import { isObservation } from "../processor/model.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { reference } from "../processor/references.ts"
 import { checkRecursion } from "./recursion-check.ts"
@@ -76,11 +77,11 @@ for (const [index, name] of models.entries()) {
     const incoming = new Map<string, number>()
     for (const block of graph) for (const edge of block.edges) incoming.set(edge.toString(), (incoming.get(edge.toString()) ?? 0) + 1)
     assert.equal([...incoming.values()].filter((count) => count > 1).length, 0)
-    const factory = new ModelFactory({ maxRequestBytes: 8 * 1024 * 1024, catalog, environment: process.env, maxConcurrency: limits.maxConcurrency, maxAttempts: 2, timeoutMs: limits.requestTimeoutMs, fetch: globalThis.fetch, log: log.channel("model") })
+    const factory = new ModelFactory({ wire: WireDirectory.fromEnvironment(process.env), maxRequestBytes: 8 * 1024 * 1024, catalog, environment: process.env, maxConcurrency: limits.maxConcurrency, maxAttempts: 2, timeoutMs: limits.requestTimeoutMs, fetch: globalThis.fetch, log: log.channel("model") })
     const model = factory.create(name, { maxOutput: limits.mainMaxOutput })
     const providerWorker = stress ? factory.create(name, { maxOutput: limits.workerMaxOutput }) : model
     const workerModel: Model = injectAddressTypo ? { generate: async (context, signal) => {
-      if (context.messages.filter(message => message.role !== "system").length !== 1) return providerWorker.generate(context, signal)
+      if (context.messages.filter(message => !isObservation(message)).length !== 1) return providerWorker.generate(context, signal)
       const first = context.messages.find(message => message.role === "user")?.content[0]
       assert.ok(first?.kind === "text")
       const argument = parseJson(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { task: string }

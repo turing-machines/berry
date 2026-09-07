@@ -8,6 +8,7 @@ import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { Machine } from "../machine.ts"
+import { Address } from "../memory/address.ts"
 import { Block, edgeSet } from "../memory/block.ts"
 import { exportBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
@@ -184,7 +185,7 @@ test("a mixed native batch closes with a routine receipt and a world-tool result
       }
       rootContexts.push(context)
       if (context.messages.filter((message) => message.role === "tool").length === 0) {
-        return ScriptedModel.bundle({ tool: "child", args: {} }, { tool: "spawn", args: { command: "worker", waitMs: 100 } })
+        return ScriptedModel.bundle({ tool: "child", args: {} }, { tool: "spawn", args: { command: "worker", waitMs: 1 } })
       }
       return ScriptedModel.say("root done")
     },
@@ -270,7 +271,7 @@ test("classic computer execution remains an addressed world tool", async () => {
       generate: async (context) => {
         const result = context.messages.find((message) => message.role === "tool")
         if (result === undefined) return ScriptedModel.call("spawn", { command: "printf CODE", waitMs: 1_000 })
-        assert.match(result.content.flatMap((part) => part.kind === "text" ? [part.text] : part.mediaType === "application/json" ? [new TextDecoder().decode(part.data)] : []).join(""), /434f4445/)
+        assert.match(result.content.flatMap((part) => part.kind === "text" ? [part.text] : part.mediaType === "application/json" ? [new TextDecoder().decode(part.data)] : []).join(""), /"stdout":"CODE"/)
         return ScriptedModel.say("DONE")
       },
     }
@@ -329,5 +330,195 @@ test("stopping and closing an already exited host process both settle", { timeou
   } finally {
     lifetime.abort()
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+class ChunkedProcess implements ComputerProcess {
+  readonly #events: ComputerEvent[] = []
+  readonly #waiters = new Set<() => void>()
+  #done = false
+
+  emit(event: ComputerEvent): void {
+    this.#events.push(event)
+    if (event.kind === "exit") this.#done = true
+    for (const waiter of this.#waiters) waiter()
+    this.#waiters.clear()
+  }
+
+  write(bytes: Uint8Array): Promise<number> { return Promise.resolve(bytes.length) }
+  close(): Promise<void> { return Promise.resolve() }
+  stop(): Promise<void> { if (!this.#done) this.emit({ kind: "exit", code: 0, signal: null }); return Promise.resolve() }
+
+  events(): AsyncIterable<ComputerEvent> {
+    const process = this
+    return (async function* () {
+      for (;;) {
+        while (process.#events.length > 0) {
+          const event = process.#events.shift() as ComputerEvent
+          yield event
+          if (event.kind === "exit") return
+        }
+        if (process.#done) return
+        await new Promise<void>((resolve) => process.#waiters.add(resolve))
+      }
+    })()
+  }
+}
+
+const observe = async (tools: ComputerTools, memory: Memory, name: string, args: Json): Promise<Readonly<Record<string, unknown>>> => {
+  const tool = tools.tools.find((held) => held.definition.name === name)!
+  const value = await tool.execute(memory, {
+    request: memory.append(encoder.encode(`${name}-${Math.random()}`), []), slot: 0,
+    tool: memory.append(encodeJson(tool.definition), []), argument: memory.append(encodeJson(args), []),
+  })
+  return JSON.parse(decoder.decode(memory.get(value)!.data())) as Readonly<Record<string, unknown>>
+}
+
+test("process output is text: chunks of one stream coalesce, a split UTF-8 sequence waits for its continuation, bytes that are not UTF-8 stay hex", async () => {
+  const process = new ChunkedProcess()
+  const tools = new ComputerTools({ spawn: () => Promise.resolve(process) }, 1_024)
+  const memory = volatileMemory()
+  try {
+    const snowman = encoder.encode("☃")
+    process.emit({ kind: "stdout", bytes: encoder.encode("one ") })
+    process.emit({ kind: "stdout", bytes: snowman.slice(0, 1) })
+    const started = await observe(tools, memory, "spawn", { command: "worker", waitMs: 50 })
+    assert.equal(started["state"], "running")
+    assert.deepEqual(started["events"], [{ stdout: "one " }], "the incomplete sequence is held back, not shown as hex")
+    assert.equal(started["note"], "still running: stdin {process, waitMs} returns further output; stop ends the process")
+    const id = started["process"] as string
+    process.emit({ kind: "stdout", bytes: snowman.slice(1) })
+    process.emit({ kind: "stdout", bytes: encoder.encode(" two") })
+    process.emit({ kind: "stderr", bytes: encoder.encode("warn") })
+    process.emit({ kind: "stdout", bytes: new Uint8Array([0xff, 0xfe]) })
+    const more = await observe(tools, memory, "stdin", { process: id, waitMs: 50 })
+    assert.deepEqual(more["events"], [{ stdout: "☃ two" }, { stderr: "warn" }, { stdout: { hex: "fffe" } }])
+    assert.equal(more["written"], 0, "stdin with neither text nor from only observes")
+    process.emit({ kind: "exit", code: 3, signal: null })
+    const ended = await observe(tools, memory, "stdin", { process: id, waitMs: 5_000 })
+    assert.equal(ended["state"], "exited")
+    assert.deepEqual(ended["events"], [{ exit: { code: 3, signal: null } }])
+    assert.equal(ended["note"], undefined)
+  } finally {
+    await tools.shutdown()
+  }
+})
+
+test("typed stdin text is a line unless end closes the stream; the receipt states the appended newline", async () => {
+  const process = new Process()
+  const tools = new ComputerTools({ spawn: () => Promise.resolve(process) }, 1_024)
+  const memory = volatileMemory()
+  try {
+    const started = await observe(tools, memory, "spawn", { command: "worker", waitMs: 10 })
+    const id = started["process"] as string
+    const typed = await observe(tools, memory, "stdin", { process: id, text: "wc -l file", waitMs: 10 })
+    assert.equal(typed["written"], 11)
+    assert.equal(typed["newlineAppended"], true)
+    const complete = await observe(tools, memory, "stdin", { process: id, text: "echo done\n", waitMs: 10 })
+    assert.equal(complete["written"], 10)
+    assert.equal(complete["newlineAppended"], undefined)
+    const document = await observe(tools, memory, "stdin", { process: id, text: "exact bytes", end: true, waitMs: 10 })
+    assert.equal(document["written"], 11)
+    assert.equal(document["newlineAppended"], undefined)
+    assert.deepEqual(process.writes.map((bytes) => decoder.decode(bytes)), ["wc -l file\n", "echo done\n", "exact bytes"])
+  } finally {
+    await tools.shutdown()
+  }
+})
+
+test("an observation returns when output settles, long before its bound", async () => {
+  const process = new ChunkedProcess()
+  const tools = new ComputerTools({ spawn: () => Promise.resolve(process) }, 1_024)
+  const memory = volatileMemory()
+  try {
+    setTimeout(() => process.emit({ kind: "stdout", bytes: encoder.encode("prompt> ") }), 20)
+    const before = performance.now()
+    const started = await observe(tools, memory, "spawn", { command: "repl", waitMs: 30_000 })
+    const elapsed = performance.now() - before
+    assert.deepEqual(started["events"], [{ stdout: "prompt> " }])
+    assert.ok(elapsed < 5_000, `settled in ${elapsed} ms rather than waiting out the bound`)
+  } finally {
+    await tools.shutdown()
+  }
+})
+
+const hostTools = (workspace: string): ComputerTools => new ComputerTools(new HostComputer({ root: workspace, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 200 }), 1_048_576)
+
+test("bash runs one line to termination and its receipt is data: exit code, streams as text, ms", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-bash-"))
+  const tools = hostTools(workspace)
+  const memory = volatileMemory()
+  try {
+    const receipt = await observe(tools, memory, "bash", { command: "printf CODE; echo diagnostic >&2; exit 3" })
+    assert.equal(receipt["ok"], true)
+    assert.equal(receipt["exitCode"], 3)
+    assert.equal(receipt["signal"], null)
+    assert.equal(receipt["stdout"], "CODE")
+    assert.equal(receipt["stderr"], "diagnostic\n")
+    assert.equal(typeof receipt["ms"], "number")
+    assert.equal(receipt["outcome"], undefined)
+    const piped = await observe(tools, memory, "bash", { command: "cat | tr a-z A-Z", input: "typed input" })
+    assert.equal(piped["stdout"], "TYPED INPUT", "input is written whole before EOF")
+    const closed = await observe(tools, memory, "bash", { command: "cat; echo done" })
+    assert.equal(closed["stdout"], "done\n", "without input, stdin starts closed and cat returns at once")
+  } finally {
+    await tools.shutdown()
+    rmSync(workspace, { recursive: true, force: true })
+  }
+})
+
+test("the foreground wall is data: past timeoutMs the process is stopped and the receipt keeps everything it said", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-bash-wall-"))
+  const tools = hostTools(workspace)
+  const memory = volatileMemory()
+  try {
+    const before = performance.now()
+    const receipt = await observe(tools, memory, "bash", { command: "echo early; sleep 30; echo late", timeoutMs: 300 })
+    assert.ok(performance.now() - before < 10_000)
+    assert.equal(receipt["outcome"], "timeout")
+    assert.equal(receipt["stdout"], "early\n")
+    assert.equal(receipt["exitCode"], null)
+    assert.match(String(receipt["note"]), /wall stood at 300 ms.*runs under spawn/)
+  } finally {
+    await tools.shutdown()
+    rmSync(workspace, { recursive: true, force: true })
+  }
+})
+
+test("a long stream rests as its own Block the receipt names with size and head", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-bash-stream-"))
+  const tools = hostTools(workspace)
+  const memory = volatileMemory()
+  try {
+    const receipt = await observe(tools, memory, "bash", { command: "head -c 20000 /dev/zero | tr '\\0' a" })
+    const stdout = receipt["stdout"] as Record<string, unknown>
+    assert.equal(stdout["bytes"], 20000)
+    assert.match(String(stdout["address"]), /^sha256:[0-9a-f]{64}$/)
+    assert.equal(String(stdout["head"]).length, 1024)
+    const block = memory.get(Address.parse(String(stdout["address"]).slice(7)))
+    assert.equal(block?.data().length, 20000)
+  } finally {
+    await tools.shutdown()
+    rmSync(workspace, { recursive: true, force: true })
+  }
+})
+
+test("a process identity without its slot resolves when unique; a wrong one is refused with the live list; a delivered exit ends the session", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-identity-"))
+  const tools = hostTools(workspace)
+  const memory = volatileMemory()
+  try {
+    const started = await observe(tools, memory, "spawn", { command: "cat", waitMs: 50 })
+    const id = started["process"] as string
+    assert.match(id, /^[0-9a-f]{64}:0$/)
+    const echoed = await observe(tools, memory, "stdin", { process: id.slice(0, 64), text: "ping", waitMs: 2_000 })
+    assert.deepEqual(echoed["events"], [{ stdout: "ping\n" }])
+    await assert.rejects(observe(tools, memory, "stdin", { process: "0".repeat(64), text: "x" }), new RegExp(`process does not stand: 0{64}\\. Running: ${id}\\. A process identity is the process field of a spawn receipt`))
+    const ended = await observe(tools, memory, "stdin", { process: id, text: "", end: true, waitMs: 2_000 })
+    assert.equal(ended["state"], "exited")
+    await assert.rejects(observe(tools, memory, "stop", { process: id }), /it exited and its output was already delivered.*No process is running.*a finished command needs no stop/)
+  } finally {
+    await tools.shutdown()
+    rmSync(workspace, { recursive: true, force: true })
   }
 })

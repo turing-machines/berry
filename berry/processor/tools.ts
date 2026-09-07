@@ -1,8 +1,11 @@
 import { Address } from "../memory/address.ts"
+import { isJsonObject, type Json } from "../utils/json.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { ToolDefinition } from "./model.ts"
-import { appendValue, argumentEdge, argumentObject, exactArguments, type Tool, type ToolInvocation } from "./invocation.ts"
-import { REFERENCE_PATTERN } from "./references.ts"
+import { appendValue, argumentEdge, argumentObject, exactArguments, type Tool, type ToolInvocation, type Window } from "./invocation.ts"
+import { REFERENCE_PATTERN, reference } from "./references.ts"
+
+export const LOAD_NAME = "load"
 
 class Load implements Tool {
   readonly definition: ToolDefinition
@@ -11,10 +14,19 @@ class Load implements Tool {
   constructor(maxBytes: number) {
     this.#maxBytes = maxBytes
     this.definition = {
-      name: "load",
-      description: `Read at most ${maxBytes} bytes from one Block selected by a visible sha256: reference. offset defaults to 0 and length defaults to ${maxBytes}.`,
+      name: LOAD_NAME,
+      description: `Read one Block selected by a visible sha256: reference: at most ${maxBytes} bytes from offset (default 0). The result is always the whole source Block: its address names the entire value however much is shown, and a shown window states the next offset.`,
       parameters: { type: "object", required: ["from"], additionalProperties: false, properties: { from: { type: "string", pattern: REFERENCE_PATTERN }, offset: { type: "integer", minimum: 0 }, length: { type: "integer", minimum: 1, maximum: maxBytes } } },
     }
+  }
+
+  /** The byte window a load asked for; absent when the whole value was requested. */
+  window(args: Json | undefined, resultBytes: number): Window | undefined {
+    if (!isJsonObject(args)) return undefined
+    const offset = args["offset"]
+    const length = args["length"]
+    if (offset === undefined && length === undefined) return undefined
+    return { kind: "bytes", offset: typeof offset === "number" ? offset : 0, length: typeof length === "number" ? length : resultBytes }
   }
 
   execute(memory: Memory, invocation: ToolInvocation): Promise<Address> {
@@ -28,9 +40,8 @@ class Load implements Tool {
     const source = memory.get(sourceAddress)
     if (source === undefined) throw new Error("load source does not stand")
     const data = source.data()
-    if (offset > data.length) throw new Error("load.offset exceeds source size")
-    if (offset === 0 && length >= data.length) return Promise.resolve(sourceAddress)
-    return Promise.resolve(memory.append(data.slice(offset, offset + length), source.edges))
+    if (offset > data.length) throw new Error(`load.offset ${offset} exceeds the source size of ${data.length} bytes (${reference(sourceAddress)}); the window is shown from the result, never as a new Block`)
+    return Promise.resolve(sourceAddress)
   }
 }
 

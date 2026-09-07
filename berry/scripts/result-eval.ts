@@ -9,7 +9,7 @@ import { Machine } from "../machine.ts"
 import { importBundle } from "../memory/bundle.ts"
 import { ModelCatalog } from "../model/catalog.ts"
 import { errorMessage } from "../utils/errors.cjs"
-import { Logger, LogConfig, StderrSink } from "../utils/log.ts"
+import { Logger, LogConfig, StderrSink, WireDirectory } from "../utils/log.ts"
 import { checkDeep } from "./deep-check.ts"
 import { scriptedDeep } from "./deep-scripted.ts"
 import { prepareResult, resultScenarios } from "./result-workload.ts"
@@ -28,7 +28,7 @@ const suites = await Promise.allSettled(models.map(async name => {
   for (let run = 1; run <= runs; run += 1) for (const scenario of resultScenarios) {
     const prefix = join(directory, `${name}-${scenario.name}-${run}`)
     const logger = new Logger("eval", new LogConfig("debug"), new StderrSink(`${prefix}.jsonl`))
-    const factory = new ModelFactory({ catalog, environment: process.env, maxRequestBytes: 8 * 1024 * 1024, maxConcurrency: 4, maxAttempts: 2, timeoutMs: 120_000, fetch: globalThis.fetch, log: logger.channel("model") })
+    const factory = new ModelFactory({ wire: WireDirectory.fromEnvironment(process.env), catalog, environment: process.env, maxRequestBytes: 8 * 1024 * 1024, maxConcurrency: 4, maxAttempts: 2, timeoutMs: 120_000, fetch: globalThis.fetch, log: logger.channel("model") })
     const model = name === "scripted" ? { generate: async (context: Parameters<typeof scriptedDeep>[0]) => scriptedDeep(context) } : factory.create(name, { maxOutput: 4096 })
     const fixture = await prepareResult(scenario)
     const memory = volatileMemory()

@@ -189,6 +189,9 @@ export class Processor {
         return [invocation(this.#memory, this.#tools, item, compiled)]
       })
       const invocations = items.filter(isInvocation)
+      if (generation.finishReason === "limit" && items.length === 0) {
+        throw new Error(generation.limit ?? "the generation reached its output limit before any text or tool call; reply with the next tool call or the answer directly and keep hidden reasoning short")
+      }
       if (generation.finishReason === "tool" && invocations.length === 0) {
         throw new Error("model finish reason tool has no invocation")
       } else if (generation.finishReason !== "tool" && invocations.length !== 0) {

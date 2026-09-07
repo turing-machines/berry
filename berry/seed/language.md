@@ -1,6 +1,6 @@
 ---
 name: language
-description: Create, test, and iterate Berry language programs when the operator explicitly asks for program development.
+description: Create, test, and iterate Berry language programs (Markdown definitions for this machine) when the operator explicitly asks for program development. Not a code generator for other languages; write ordinary files with write_file.
 parameters:
   type: object
   required:

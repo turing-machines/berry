@@ -5,7 +5,7 @@ import { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { ToolDefinition } from "../processor/model.ts"
-import { argumentEdge, argumentObject, exactArguments, type Tool } from "../processor/invocation.ts"
+import { argumentEdge, argumentObject, exactArguments, type Tool, type Window } from "../processor/invocation.ts"
 import { REFERENCE_PATTERN } from "../processor/references.ts"
 
 export type FileValue =
@@ -50,23 +50,34 @@ const index = (edges: readonly Address[], address: Address): number => {
   return at
 }
 
-const manifest = (value: FileValue, memory: Memory, limits: FileLimits, state = { bytes: 0, entries: 0 }, depth = 0): Address => {
-  if (depth > limits.depth) throw new Error(`directory exceeds depth limit ${limits.depth}`)
+const LISTING_ROAD = "To see what a directory holds, list it with bash (ls, find); to read one file, use read_file."
+/** Lines a read_file window shows when limit is not spelled. */
+const READ_FILE_LINES = 200
+
+/** Admission of a whole tree is decided before its first Block: a refused tree leaves no trace. */
+const admit = (value: FileValue, limits: FileLimits, name: string, path: string, state = { bytes: 0, entries: 0 }, depth = 0): void => {
+  if (depth > limits.depth) throw new Error(`${name} copies every file under ${path} into memory and the tree is deeper than ${limits.depth} levels. ${LISTING_ROAD}`)
   if (value.kind === "file") {
     state.bytes += value.size
-    if (state.bytes > limits.bytes) throw new Error(`files exceed byte limit ${limits.bytes}`)
-    return memory.append(fileBytes(value), [])
+    if (state.bytes > limits.bytes) throw new Error(`${name} copies every file under ${path} into memory and its files exceed the ${limits.bytes}-byte limit. ${LISTING_ROAD}`)
+    return
   }
-  const ordered = [...value.entries].sort((left, right) => compareText(left.name, right.name))
   const names = new Set<string>()
-  const children = ordered.map(({ name, value: child }) => {
+  for (const { name, value: child } of value.entries) {
     if (name === "" || name === "." || name === ".." || name.includes("/") || name.includes("\\") || name.includes("\0")) throw new Error(`directory name is not one segment: ${name}`)
     if (names.has(name)) throw new Error(`directory contains duplicate name: ${name}`)
     names.add(name)
     state.entries += 1
-    if (state.entries > limits.entries) throw new Error(`directory exceeds entry limit ${limits.entries}`)
-    return { name, kind: child.kind, address: manifest(child, memory, limits, state, depth + 1) }
-  })
+    if (state.entries > limits.entries) throw new Error(`${name} copies every file under ${path} into memory and its entries exceed the limit of ${limits.entries}. ${LISTING_ROAD}`)
+    admit(child, limits, name, path, state, depth + 1)
+  }
+}
+
+const manifest = (value: FileValue, memory: Memory): Address => {
+  if (value.kind === "file") return memory.append(fileBytes(value), [])
+  const children = [...value.entries]
+    .sort((left, right) => compareText(left.name, right.name))
+    .map(({ name, value: child }) => ({ name, kind: child.kind, address: manifest(child, memory) }))
   const edges = edgeSet(children.map(({ address }) => address))
   const entries: readonly DirectoryEntry[] = children.map(({ name, kind, address }) => Object.freeze({ name, kind, edge: index(edges, address) }))
   return memory.append(encodeJson({ entries }), edges)
@@ -115,7 +126,9 @@ const editArguments = (value: Json | undefined): readonly Edit[] => {
     const replacement = held["new"]
     if (typeof replacement !== "string") throw new Error(`edit_file edit ${at + 1}.new must be a string`)
     if (held["after"] !== undefined) {
-      if (Object.keys(held).some((key) => !["new", "after"].includes(key))) throw new Error(`edit_file edit ${at + 1} insertion accepts only after and new`)
+      // an empty old, all false and an absent expect are absence, not fields: the insertion stands
+      const named = Object.keys(held).filter((key) => !["new", "after"].includes(key) && !(key === "old" && held[key] === "") && !(key === "all" && held[key] === false) && !(key === "expect" && held[key] === undefined))
+      if (named.length > 0) throw new Error(`edit_file edit ${at + 1} insertion accepts only after and new (received ${named.join(", ")})`)
       if (!Number.isSafeInteger(held["after"]) || (held["after"] as number) < 0) throw new Error(`edit_file edit ${at + 1}.after must be a non-negative integer`)
       if (replacement === "") throw new Error(`edit_file edit ${at + 1}.new must not be empty for insertion`)
       return Object.freeze({ kind: "insert", after: held["after"] as number, replacement })
@@ -141,7 +154,143 @@ const insertionOffset = (text: string, after: number): number => {
   throw new Error(`edit_file.after ${after} is past the last line ${lines}`)
 }
 
+/** THE ANCHOR LADDER: an edit's old text is found exactly, then with line endings normalized, then line by line
+ * with trailing whitespace ignored, then with every line's indentation ignored (the replacement re-indented to the
+ * file's own), then with typographic quotes, dashes and spaces read as their ASCII kin, and never further: no
+ * edit-distance guess, no model repair. An absent old whose new already stands once is an edit already made. */
+type MatchPass = "trailing whitespace" | "indentation" | "punctuation"
+const PASSES: readonly MatchPass[] = ["trailing whitespace", "indentation", "punctuation"]
+
+const asciiKin = (text: string): string => text
+  .replace(/[‐-―−]/g, "-")
+  .replace(/[‘-‛]/g, "'")
+  .replace(/[“-‟]/g, '"')
+  .replace(/[  -​ 　]/g, " ")
+
+const lineForm = (line: string, pass: MatchPass): string =>
+  pass === "trailing whitespace" ? line.replace(/\s+$/, "") : pass === "indentation" ? line.trim() : asciiKin(line).trim()
+
+const indentOf = (line: string): string => /^[ \t]*/.exec(line)?.[0] ?? ""
+
+/** The replacement re-based onto the file's indentation: the delta between the file's first matched line and old's first line, applied to every replacement line. */
+const reindent = (replacement: string, fileIndent: string, oldIndent: string): string => {
+  if (fileIndent === oldIndent) return replacement
+  return replacement.split("\n").map((line, at, lines) => {
+    if (line === "" && at === lines.length - 1) return line
+    if (line.startsWith(oldIndent)) return fileIndent + line.slice(oldIndent.length)
+    const own = indentOf(line)
+    return fileIndent.length >= oldIndent.length ? fileIndent.slice(0, fileIndent.length - oldIndent.length) + line : line.slice(Math.min(own.length, oldIndent.length - fileIndent.length))
+  }).join("\n")
+}
+
+/** The share of old's character bigrams a window of the file holds: containment, deterministic, no threshold tuning. */
+const similarity = (left: string, right: string): number => {
+  const bigrams = (text: string): Map<string, number> => {
+    const out = new Map<string, number>()
+    for (let at = 0; at + 1 < text.length; at += 1) out.set(text.slice(at, at + 2), (out.get(text.slice(at, at + 2)) ?? 0) + 1)
+    return out
+  }
+  const a = bigrams(left)
+  const b = bigrams(right)
+  if (a.size === 0 && b.size === 0) return left === right ? 1 : 0
+  let shared = 0
+  let total = 0
+  for (const [key, count] of a) {
+    shared += Math.min(count, b.get(key) ?? 0)
+    total += count
+  }
+  return total === 0 ? 0 : shared / total
+}
+
+const lineAt = (text: string, offset: number): number => {
+  let line = 1
+  for (let at = text.indexOf("\n"); at >= 0 && at < offset; at = text.indexOf("\n", at + 1)) line += 1
+  return line
+}
+
+const offsetsOf = (text: string, value: string): number[] => {
+  const offsets: number[] = []
+  for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + value.length)) offsets.push(at)
+  return offsets
+}
+
+const lineStarts = (lines: readonly string[]): number[] => {
+  const starts: number[] = []
+  let offset = 0
+  for (const line of lines) {
+    starts.push(offset)
+    offset += line.length + 1
+  }
+  return starts
+}
+
+type Site = Readonly<{ start: number; end: number; replacement: string }>
+
+/** Line-by-line sites under one pass: every old line equals its file line under the pass's form. */
+const lineSites = (text: string, lines: readonly string[], edit: Extract<Edit, { kind: "replace" }>, pass: MatchPass): Site[] => {
+  const wanted = edit.old.replace(/\r\n?/g, "\n").split("\n")
+  const trailing = wanted.length > 1 && wanted[wanted.length - 1] === ""
+  if (trailing) wanted.pop()
+  if (wanted.length === 0 || wanted.length > 200) return []
+  const forms = wanted.map((line) => lineForm(line, pass))
+  if (forms.every((line) => line === "")) return []
+  const starts = lineStarts(lines)
+  const sites: Site[] = []
+  for (let at = 0; at + wanted.length <= lines.length; at += 1) {
+    if (forms.some((form, k) => lineForm(lines[at + k] as string, pass) !== form)) continue
+    const lastLine = lines[at + wanted.length - 1] as string
+    const lastStart = starts[at + wanted.length - 1] as number
+    const end = trailing && lastStart + lastLine.length < text.length ? lastStart + lastLine.length + 1 : lastStart + lastLine.length
+    const replacement = pass === "trailing whitespace" ? edit.replacement : reindent(edit.replacement, indentOf(lines[at] as string), indentOf(wanted[0] as string))
+    sites.push({ start: starts[at] as number, end, replacement })
+    at += wanted.length - 1
+  }
+  return sites
+}
+
+/** Why an old text is absent, with the mending act: the closest lines the file does hold. */
+const absence = (lines: readonly string[], old: string): string => {
+  const wanted = old.split("\n").map((line) => line.trim()).filter((line, at, held) => !(line === "" && (at === 0 || at === held.length - 1)))
+  if (wanted.length === 0 || wanted.length > 40) return "old text does not occur"
+  const target = wanted.join("\n")
+  let best = { score: 0, at: 0 }
+  for (let at = 0; at + wanted.length <= lines.length; at += 1) {
+    const score = similarity(target, lines.slice(at, at + wanted.length).map((line) => line.trim()).join("\n"))
+    if (score > best.score) best = { score, at }
+  }
+  if (best.score < 0.5) return "old text does not occur"
+  const from = best.at + 1
+  const to = best.at + wanted.length
+  const quoted = lines.slice(best.at, to).map((line, k) => `${from + k}\t${line}`).join("\n")
+  return `old text does not occur; the closest lines are ${from === to ? `line ${from}` : `lines ${from}-${to}`} (they hold ${Math.min(99, Math.round(best.score * 100))}% of old's text), copy them exactly:\n${quoted}`
+}
+
+const locate = (text: string, lines: readonly string[], edit: Extract<Edit, { kind: "replace" }>, at: number): Site[] => {
+  const label = `edit_file edit ${at + 1}`
+  let sites: Site[] = offsetsOf(text, edit.old).map((start) => ({ start, end: start + edit.old.length, replacement: edit.replacement }))
+  if (sites.length === 0 && edit.old.includes("\r")) {
+    const old = edit.old.replace(/\r\n?/g, "\n")
+    sites = offsetsOf(text, old).map((start) => ({ start, end: start + old.length, replacement: edit.replacement }))
+  }
+  for (const pass of PASSES) {
+    if (sites.length > 0) break
+    sites = lineSites(text, lines, edit, pass)
+  }
+  if (sites.length === 0) {
+    // THE STANDING EDIT: the new text already stands once where the old is absent; the edit was made
+    if (edit.replacement.trim() !== "" && offsetsOf(text, edit.replacement).length === 1) return []
+    throw new Error(`${label}: ${absence(lines, edit.old)}`)
+  }
+  if (edit.expect !== undefined && sites.length !== edit.expect) throw new Error(`${label} expected ${edit.expect} matches, found ${sites.length}`)
+  if (!edit.all && sites.length !== 1) {
+    const shown = sites.slice(0, 6).map((site) => { const line = lineAt(text, site.start); return `${line}\t${lines[line - 1] ?? ""}` }).join("\n")
+    throw new Error(`${label}: old text occurs ${sites.length} times at lines ${sites.slice(0, 10).map((site) => lineAt(text, site.start)).join(", ")}:\n${shown}\nextend old with a neighbouring line to name one site, or set all true to change every site`)
+  }
+  return sites
+}
+
 const applyEdits = (text: string, edits: readonly Edit[]): string => {
+  const lines = text.split("\n")
   const changes: Change[] = []
   edits.forEach((edit, at) => {
     if (edit.kind === "insert") {
@@ -149,25 +298,20 @@ const applyEdits = (text: string, edits: readonly Edit[]): string => {
       changes.push({ start, end: start, replacement: edit.replacement, edit: at })
       return
     }
-    const sites: number[] = []
-    for (let found = text.indexOf(edit.old); found >= 0; found = text.indexOf(edit.old, found + edit.old.length)) sites.push(found)
-    if (sites.length === 0) throw new Error(`edit_file edit ${at + 1} found no match`)
-    if (edit.expect !== undefined && sites.length !== edit.expect) throw new Error(`edit_file edit ${at + 1} expected ${edit.expect} matches, found ${sites.length}`)
-    if (!edit.all && sites.length !== 1) throw new Error(`edit_file edit ${at + 1} requires one match, found ${sites.length}`)
-    for (const start of sites) changes.push({ start, end: start + edit.old.length, replacement: edit.replacement, edit: at })
+    for (const site of locate(text, lines, edit, at)) changes.push({ start: site.start, end: site.end, replacement: site.replacement, edit: at })
   })
   changes.sort((left, right) => left.start - right.start || left.end - right.end)
   for (let at = 1; at < changes.length; at += 1) {
     const prior = changes[at - 1] as Change
     const current = changes[at] as Change
-    if (current.start < prior.end || (current.start === prior.start && current.end === current.start && prior.end === prior.start)) throw new Error(`edit_file edits ${prior.edit + 1} and ${current.edit + 1} overlap`)
+    if (current.start < prior.end || (current.start === prior.start && current.end === current.start && prior.end === prior.start)) throw new Error(`edit_file edits ${prior.edit + 1} and ${current.edit + 1} overlap at line ${lineAt(text, current.start)}`)
   }
   let result = text
   for (const change of changes.reverse()) result = result.slice(0, change.start) + change.replacement + result.slice(change.end)
   return result
 }
 
-const fileTool = (definition: ToolDefinition, execute: Tool["execute"]): Tool => Object.freeze({ definition, execute })
+const fileTool = (definition: ToolDefinition, execute: Tool["execute"], window?: Tool["window"]): Tool => Object.freeze({ definition, execute, ...(window === undefined ? {} : { window }) })
 
 export class FileTools {
   readonly tools: readonly Tool[]
@@ -178,26 +322,47 @@ export class FileTools {
     for (const [name, value] of Object.entries(limits)) if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${name} limit must be a positive integer`)
     this.#files = files
     this.#limits = Object.freeze({ ...limits })
-    this.tools = Object.freeze([this.#readFile(), this.#writeFile(), this.#editFile(), this.#readDirectory(), this.#writeDirectory()])
+    this.tools = Object.freeze([this.#readFile(), this.#writeFile(), this.#editFile(), this.#importDirectory(), this.#exportDirectory()])
   }
 
   #readFile(): Tool {
     const name = "read_file"
     const definition: ToolDefinition = {
       name,
-      description: "Read one workspace file into immutable graph memory. The returned value is the exact file bytes and its Address.",
-      parameters: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" } } },
+      description: "Read one workspace file into immutable graph memory. The returned value is always the exact whole file and its Address; offset (first line, 1-based) and limit (lines) show a window of a text file and the shown window states the next offset.",
+      parameters: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" }, offset: { type: "integer", minimum: 1 }, limit: { type: "integer", minimum: 1 } } },
+    }
+    const lineWindow = (args: Json | undefined): Readonly<{ path: string; offset: number; limit: number }> | undefined => {
+      if (!isJsonObject(args) || typeof args["path"] !== "string") return undefined
+      const offset = args["offset"]
+      const limit = args["limit"]
+      if (offset === undefined && limit === undefined) return undefined
+      return { path: args["path"], offset: typeof offset === "number" ? offset : 1, limit: typeof limit === "number" ? limit : READ_FILE_LINES }
     }
     return fileTool(definition,
       async (memory, invocation) => {
         const args = argumentObject(memory, invocation.argument, name)
-        exactArguments(args, ["path"])
+        exactArguments(args, ["path"], ["offset", "limit"])
         const path = pathArgument(args, name)
+        for (const field of ["offset", "limit"] as const) if (args[field] !== undefined && (!Number.isSafeInteger(args[field]) || (args[field] as number) < 1)) throw new Error(`${name}.${field} must be a positive integer`)
         const value = this.#files.read(path)
         if (value === undefined) throw new Error(`filesystem value does not stand: ${path}`)
-        if (value.kind !== "file") throw new Error(`filesystem value is not a file: ${path}`)
+        if (value.kind !== "file") throw new Error(`${name} reads one file and ${path} is a directory. ${LISTING_ROAD}`)
         if (value.size > this.#limits.bytes) throw new Error(`${name} exceeds byte limit ${this.#limits.bytes}`)
-        return memory.append(fileBytes(value), [])
+        const bytes = fileBytes(value)
+        const window = lineWindow(args)
+        if (window !== undefined && window.offset > 1) {
+          let total: number | undefined
+          try { const text = decodeUtf8(bytes); total = text === "" ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0) } catch { total = undefined }
+          if (total !== undefined && window.offset > total) throw new Error(`${name}.offset ${window.offset} is past the end of ${path} (${total} lines)`)
+        }
+        return memory.append(bytes, [])
+      },
+      (args): Window | undefined => {
+        const window = lineWindow(args)
+        if (window === undefined) return undefined
+        const path = window.path
+        return { kind: "lines", offset: window.offset, limit: window.limit, continuation: (nextLine, limit) => `read_file {"path":${JSON.stringify(path)},"offset":${nextLine},"limit":${limit}}` }
       })
   }
 
@@ -205,7 +370,7 @@ export class FileTools {
     const name = "write_file"
     const definition: ToolDefinition = {
       name,
-      description: "Write exact bytes to one workspace file. Supply complete new UTF-8 text or a visible sha256: Block reference in from. The returned value is the written byte Block; replay writes the same value.",
+      description: "Write exact bytes to one workspace file. Supply complete new UTF-8 text, or a visible sha256: Block reference in from: from writes that entire Block however much of it was shown, so a loaded or returned value needs no copying through text. The returned value is the written byte Block; replay writes the same value.",
       parameters: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" }, text: { type: "string" }, from: { type: "string", pattern: REFERENCE_PATTERN } } },
     }
     return fileTool(definition,
@@ -272,11 +437,11 @@ export class FileTools {
       })
   }
 
-  #readDirectory(): Tool {
-    const name = "read_directory"
+  #importDirectory(): Tool {
+    const name = "import_directory"
     const definition: ToolDefinition = {
       name,
-      description: "Read one complete workspace directory into an immutable directory graph. Each directory Block contains canonical JSON entries [{name,kind,edge}], whose edge integers index that Block's canonical edge set. Use load on a visible child Address to descend.",
+      description: "Import one complete workspace directory into an immutable directory graph: every file's bytes enter memory, within the host byte, entry and depth limits. Use it to capture or hand off a tree, not to look around: list with bash (ls, find) and read one file with read_file. Each directory Block contains canonical JSON entries [{name,kind,edge}], whose edge integers index that Block's canonical edge set. Use load on a visible child Address to descend.",
       parameters: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" } } },
     }
     return fileTool(definition,
@@ -287,15 +452,16 @@ export class FileTools {
         const value = this.#files.read(path)
         if (value === undefined) throw new Error(`filesystem value does not stand: ${path}`)
         if (value.kind !== "directory") throw new Error(`filesystem value is not a directory: ${path}`)
-        return manifest(value, memory, this.#limits)
+        admit(value, this.#limits, name, path)
+        return manifest(value, memory)
       })
   }
 
-  #writeDirectory(): Tool {
-    const name = "write_directory"
+  #exportDirectory(): Tool {
+    const name = "export_directory"
     const definition: ToolDefinition = {
       name,
-      description: "Write one visible immutable directory graph to an absent workspace path. Repeating the same write is idempotent; a different standing destination is refused.",
+      description: "Export one visible immutable directory graph to an absent workspace path. Repeating the same export is idempotent; a different standing destination is refused.",
       parameters: { type: "object", required: ["path", "from"], additionalProperties: false, properties: { path: { type: "string" }, from: { type: "string", pattern: REFERENCE_PATTERN } } },
     }
     return fileTool(definition,
@@ -308,7 +474,8 @@ export class FileTools {
         const standing = this.#files.read(path)
         if (standing !== undefined) {
           if (standing.kind !== "directory") throw new Error(`${name} destination is not a directory: ${path}`)
-          if (manifest(standing, memory, this.#limits).equals(source)) return source
+          admit(standing, this.#limits, name, path)
+          if (manifest(standing, memory).equals(source)) return source
           throw new Error(`${name} destination already stands with different content: ${path}`)
         }
         this.#files.write(path, value)

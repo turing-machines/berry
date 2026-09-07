@@ -13,6 +13,7 @@ import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { appendValue, type Tool } from "../processor/invocation.ts"
 import type { Context, Generation, Model } from "../processor/model.ts"
+import { isObservation } from "../processor/model.ts"
 import { Processor } from "../processor/processor.ts"
 import { readEvent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
@@ -125,7 +126,7 @@ for (const response of ["stop", "tool"] as const) test(`world input and child co
   parent.resolve(response === "stop" ? ScriptedModel.say("outdated stop") : ScriptedModel.call("store", { value: "independent" }))
   await Promise.all([running, input, second])
   assert.equal(contexts.length, 3)
-  const delivered = contexts[2]!.messages.filter(message => message.role !== "system")
+  const delivered = contexts[2]!.messages.filter(message => !isObservation(message))
   if (response === "stop") {
     assert.deepEqual(delivered.slice(-4).map(message => message.role), ["assistant", "user", "user", "user"])
     assert.equal((delivered.at(-4)!.content[0] as { text: string }).text, "outdated stop")
@@ -135,7 +136,7 @@ for (const response of ["stop", "tool"] as const) test(`world input and child co
   assert.equal((delivered.at(-3)!.content[0] as { text: string }).text, "new operator input")
   assert.ok("source" in delivered.at(-2)! && delivered.at(-2)!.role === "user")
   assert.equal((delivered.at(-1)!.content[0] as { text: string }).text, "second operator input")
-  const sample = contexts[2]!.messages.find(message => message.role === "system")!.content[1]!
+  const sample = contexts[2]!.messages.find(isObservation)!.content[1]!
   assert.ok(sample.kind === "text")
   assert.deepEqual(JSON.parse(sample.text).runningInvocations, [])
   assert.equal(machine.status, "terminal")
@@ -209,7 +210,7 @@ test("mixed native batches defer completion messages until connected tools resol
   host.resolve(appendValue(memory, "host done"))
   await running
   const context = contexts[1]!
-  assert.deepEqual(context.messages.filter(message => message.role !== "system").map(message => message.role), ["user", "assistant", "tool", "tool", "user", "user"])
+  assert.deepEqual(context.messages.filter(message => !isObservation(message)).map(message => message.role), ["user", "assistant", "tool", "tool", "user", "user"])
   assert.equal(resultMessages(context).filter(message => message.role === "user").length, 1)
 })
 

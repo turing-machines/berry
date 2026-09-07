@@ -1,4 +1,4 @@
-import type { Logger } from "../utils/log.ts"
+import type { Logger, WireSink } from "../utils/log.ts"
 import type { ModelCatalog } from "../model/catalog.ts"
 import type { Model } from "../processor/model.ts"
 import { ResponsesModel } from "./responses-model.ts"
@@ -10,9 +10,11 @@ export type ModelFactoryOptions = Readonly<{
   maxAttempts: number
   maxRequestBytes: number
   timeoutMs: number
+  patienceMs?: number
   maxConcurrency?: number
   fetch: typeof globalThis.fetch
   log?: Logger
+  wire?: WireSink | undefined
 }>
 
 /** Constructs a Model from one catalog row and explicit host configuration. */
@@ -34,13 +36,16 @@ export class ModelFactory {
       model: entry.wire,
       ...(entry.provider.baseUrl === undefined ? {} : { endpoint: entry.provider.baseUrl }),
       maxOutput: overrides?.maxOutput ?? entry.maxOutput,
+      vision: entry.vision,
       ...(entry.reasoningEffort === undefined ? {} : { reasoningEffort: entry.reasoningEffort }),
       ...(entry.upstream === undefined ? {} : { upstream: entry.upstream }),
       maxAttempts: this.#options.maxAttempts,
       maxRequestBytes: this.#options.maxRequestBytes,
       timeoutMs: this.#options.timeoutMs,
+      ...(this.#options.patienceMs === undefined ? {} : { patienceMs: this.#options.patienceMs }),
       fetch: this.#options.fetch,
       ...(this.#options.log === undefined ? {} : { log: this.#options.log }),
+      ...(this.#options.wire === undefined ? {} : { wire: this.#options.wire }),
     }
     const model = new ResponsesModel({ ...options, provider: entry.provider.protocol })
     const scheduler = this.#scheduler

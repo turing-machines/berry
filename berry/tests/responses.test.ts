@@ -20,12 +20,30 @@ test("Responses statuses cannot turn provider failure or a partial batch into su
     { status: "failed", error: { code: "server_error" }, output: [] },
     { status: "queued", output: [] },
     { status: "incomplete", incomplete_details: { reason: "content_filter" }, output: [] },
-    { status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [call] },
     { status: "completed", output: [{ ...call, status: "incomplete" }] },
     { status: "completed", output: [call, call] },
     { status: "completed", output: [{ type: "unknown_action" }] },
   ]) assert.throws(() => response(value))
   assert.deepEqual(response({ status: "completed", output: [{ ...message, content: [{ type: "refusal", refusal: "Cannot do that." }] }] }).items, [{ kind: "text", text: "Cannot do that." }])
+  const cut = response({ status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [message, call] })
+  assert.equal(cut.finishReason, "limit")
+  assert.deepEqual(cut.items, [], "a batch the limit interrupted executes nothing: it is a limited generation that carries why")
+  assert.match(cut.limit ?? "", /interrupted a tool call/)
+})
+
+test("a text-only model receives a media part's label, never its bytes", () => {
+  const context: Context = { request: "request", system: "program", tools: [], addresses: [], messages: [
+    { role: "user", content: [{ kind: "text", text: "what is this" }, { kind: "data", address: "picture", mediaType: "image/png", data: new Uint8Array([1, 2, 3]) }] },
+  ] }
+  const seeing = responsesInput(context, identity)
+  assert.ok(seeing[0]?.type === "message" && Array.isArray(seeing[0].content))
+  assert.deepEqual((seeing[0].content as { type: string }[]).map(part => part.type), ["input_text", "input_text", "input_image"])
+  const blind = responsesInput(context, { ...identity, vision: false })
+  assert.ok(blind[0]?.type === "message" && Array.isArray(blind[0].content))
+  assert.deepEqual(blind[0].content, [
+    { type: "input_text", text: "what is this" },
+    { type: "input_text", text: "data picture image/png (3 bytes; this model takes no image input, so the bytes are not shown)" },
+  ])
 })
 
 test("Responses pairs addressed media results with their actual function call", () => {
@@ -41,7 +59,7 @@ test("Responses pairs addressed media results with their actual function call", 
   assert.deepEqual(wire[1], { type: "function_call_output", call_id: "call_0", output: [
     { type: "input_text", text: '{"address":"sha256:result"}' },
     { type: "input_text", text: "data image image/png" },
-    { type: "input_image", image_url: "data:image/png;base64,AQI=", detail: "auto" },
+    { type: "input_image", image_url: "data:image/png;base64,AQI=" },
   ] })
   assert.throws(() => responsesInput({ ...context, messages: [...context.messages, context.messages[1]!] }, identity), /no pending provider call/)
 })

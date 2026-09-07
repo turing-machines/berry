@@ -1,4 +1,5 @@
-import { Logger } from "../utils/log.ts"
+import { Logger, type WireSink } from "../utils/log.ts"
+import { errorMessage } from "../utils/errors.cjs"
 import type { Response } from "openai/resources/responses/responses"
 import type { Context, Generation } from "../processor/model.ts"
 
@@ -8,6 +9,7 @@ type Options = Readonly<{
   context: Context
   fetch: typeof globalThis.fetch
   log?: Logger
+  wire?: WireSink
   signal?: AbortSignal
 }>
 
@@ -38,9 +40,11 @@ export const observeGeneration = async (
     textBytes: Buffer.byteLength(context.system) + context.messages.reduce((sum, message) => sum + message.content.reduce((bytes, part) => bytes + (part.kind === "text" ? Buffer.byteLength(part.text) : 0), 0), 0),
     dataBytes: context.messages.reduce((sum, message) => sum + message.content.reduce((bytes, part) => bytes + (part.kind === "data" ? part.data.length : 0), 0), 0),
   }))
+  const exchange = { provider: options.provider, model: options.model, request: context.request, turn: context.messages.length }
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const attempt = ++attempts
     const began = performance.now()
+    const requestBody = typeof init?.body === "string" ? init.body : ""
     log[attempt === 1 ? "debug" : "warn"](attempt === 1 ? "model.http.begin" : "model.http.retry", () => ({ attempt, ...(typeof init?.body === "string" ? { requestBytes: Buffer.byteLength(init.body) } : {}) }))
     try {
       const response = await options.fetch(input, init)
@@ -51,9 +55,11 @@ export const observeGeneration = async (
         requestId: response.headers.get("x-request-id"),
         retryAfter: response.headers.get("retry-after"),
       })
+      if (options.wire !== undefined) options.wire.capture({ ...exchange, attempt, requestBody, status: response.status, responseBody: await response.clone().text() })
       return response
     } catch (error) {
       log[signal?.aborted === true ? "info" : "warn"]("model.http.failed", { attempt, ms: performance.now() - began, ...modelError(error) })
+      options.wire?.capture({ ...exchange, attempt, requestBody, error: errorMessage(error) })
       throw error
     }
   }
@@ -65,8 +71,11 @@ export const observeGeneration = async (
       attempts,
       completionId: completion.id,
       finishReason: generation.finishReason,
+      ...(completion.status === undefined ? {} : { status: completion.status }),
+      ...(completion.incomplete_details?.reason === undefined ? {} : { incomplete: completion.incomplete_details.reason }),
       continuationBytes: generation.continuation?.data.length ?? 0,
-      calls: generation.items.flatMap((item) => item.kind === "call" ? [item.tool] : []),
+      // Raw wire facts: the byte length of each call's argument text as the provider sent it, before any reading.
+      calls: completion.output.flatMap((item) => item.type === "function_call" ? [{ tool: item.name, argumentBytes: Buffer.byteLength(item.arguments) }] : []),
       textBytes: generation.items.reduce((total, item) => total + (item.kind === "text" ? Buffer.byteLength(item.text) : 0), 0),
       dataBytes: generation.items.reduce((total, item) => total + (item.kind === "data" ? item.data.length : 0), 0),
       ...(usage == null ? {} : { usage: {
