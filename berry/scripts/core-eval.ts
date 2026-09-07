@@ -170,6 +170,7 @@ const cases: readonly Case[] = [
           write: (bytes) => Promise.resolve(bytes.length),
           close: () => Promise.resolve(),
           stop: () => Promise.resolve(),
+          release: () => undefined,
           events: () => (async function* () {
             yield { kind: "stdout" as const, bytes: encodeUtf8("OK") }
             yield { kind: "exit" as const, code: 0, signal: null }

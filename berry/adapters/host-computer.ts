@@ -1,8 +1,10 @@
 import { encodeUtf8 } from "../utils/utf8.ts"
 import { spawn, spawnSync, type ChildProcessByStdio } from "node:child_process"
-import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs"
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs"
+import { open, type FileHandle } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { join, relative, resolve } from "node:path"
-import type { Readable, Writable } from "node:stream"
+import type { Writable } from "node:stream"
 import type { Computer, ComputerEvent, ComputerLaunch, ComputerProcess } from "../world/computer.ts"
 
 const ISOLATOR = "bwrap"
@@ -10,6 +12,9 @@ const ISOLATOR_ARGS_FD = 3
 const SANDBOX_WORKSPACE = "/workspace"
 const SPECIAL_ROOTS = new Set(["/dev", "/proc", "/tmp", SANDBOX_WORKSPACE])
 const EPILOGUE = '"$@"; rc=$?; set -- /proc/[0-9]*; left=$(($# - 2)); if [ "$left" -gt 0 ]; then printf "\\n[%s process(es) this command started were still running and end with it]\\n" "$left" >&2; fi; exit $rc\n'
+/** The output files are read this often while the process lives, and once more after it exits. */
+const POLL_MS = 50
+const READ_CHUNK = 256 * 1024
 
 export type HostComputerOptions = Readonly<{
   root: string
@@ -20,7 +25,12 @@ export type HostComputerOptions = Readonly<{
   terminationGraceMs?: number
 }>
 
-/** A host adapter for the graph-blind Computer port. */
+/** A host adapter for the graph-blind Computer port.
+ *
+ * THE PROCESS IS THE COMPUTER'S: a launched process writes its output to files on the computer, not to pipes the
+ * machine holds, so the machine reads what it said and can let it go at any moment at no cost to it; a background
+ * child a shell line leaves behind does not hold the line. The isolated computer is a sandbox that ends with the
+ * machine, by its own declaration. */
 export class HostComputer implements Computer {
   readonly #root: string
   readonly #temporary: string | undefined
@@ -59,31 +69,38 @@ export class HostComputer implements Computer {
     const cwd = this.#cwd(launch.cwd)
     const argv = ["/bin/bash", "-o", "pipefail", "-lc", launch.command]
     const isolated = this.#isolated ? this.#isolate(cwd, argv) : undefined
-    const child = spawn(isolated === undefined ? argv[0] as string : ISOLATOR, isolated === undefined ? argv.slice(1) : ["--args", String(ISOLATOR_ARGS_FD), "--", ...isolated.command], {
-      cwd,
-      env: this.#isolated
-        ? { ...this.#environment, HOME: SANDBOX_WORKSPACE, ...(this.#temporary === undefined ? {} : { TMPDIR: "/tmp" }), ...launch.environment, BERRY_REQUEST: launch.request }
-        : { ...this.#environment, ...launch.environment, BERRY_REQUEST: launch.request },
-      detached: true,
-      stdio: isolated === undefined ? ["pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe", "pipe"],
-    }) as ChildProcessByStdio<Writable, Readable, Readable>
-    if (isolated !== undefined) {
-      const options = child.stdio[ISOLATOR_ARGS_FD] as Writable
-      options.on("error", () => undefined)
-      options.end(Buffer.concat(isolated.options.map((word) => Buffer.from(`${word}\0`))))
+    const output = mkdtempSync(join(tmpdir(), "berry-process-"))
+    const sinks = [openSync(join(output, "out"), "w"), openSync(join(output, "err"), "w")]
+    let child: ChildProcessByStdio<Writable, null, null>
+    try {
+      child = spawn(isolated === undefined ? argv[0] as string : ISOLATOR, isolated === undefined ? argv.slice(1) : ["--args", String(ISOLATOR_ARGS_FD), "--", ...isolated.command], {
+        cwd,
+        env: this.#isolated
+          ? { ...this.#environment, HOME: SANDBOX_WORKSPACE, ...(this.#temporary === undefined ? {} : { TMPDIR: "/tmp" }), ...launch.environment, BERRY_REQUEST: launch.request }
+          : { ...this.#environment, ...launch.environment, BERRY_REQUEST: launch.request },
+        detached: true,
+        stdio: isolated === undefined ? ["pipe", sinks[0]!, sinks[1]!] : ["pipe", sinks[0]!, sinks[1]!, "pipe"],
+      }) as ChildProcessByStdio<Writable, null, null>
+      if (isolated !== undefined) {
+        const options = child.stdio[ISOLATOR_ARGS_FD] as Writable
+        options.on("error", () => undefined)
+        options.end(Buffer.concat(isolated.options.map((word) => Buffer.from(`${word}\0`))))
+      }
+      await new Promise<void>((ready, reject) => {
+        child.once("spawn", ready)
+        child.once("error", reject)
+      })
+    } catch (error) {
+      for (const sink of sinks) closeSync(sink)
+      rmSync(output, { recursive: true, force: true })
+      throw error
     }
-    const process = new HostProcess(child, this.#grace)
-    await new Promise<void>((ready, reject) => {
-      child.once("spawn", ready)
-      child.once("error", reject)
-    })
-    const abort = (): void => process.terminate()
-    if (lifetime.aborted) abort()
-    else {
-      lifetime.addEventListener("abort", abort, { once: true })
-      child.once("close", () => lifetime.removeEventListener("abort", abort))
-    }
-    return process
+    for (const sink of sinks) closeSync(sink)
+    const streams: Stream[] = [
+      { kind: "stdout", handle: await open(join(output, "out"), "r"), offset: 0 },
+      { kind: "stderr", handle: await open(join(output, "err"), "r"), offset: 0 },
+    ]
+    return new HostProcess(child, output, streams, this.#grace, lifetime)
   }
 
   /** Without isolation the host is the sandbox: any existing directory may be the working directory, as in the shell. */
@@ -137,30 +154,40 @@ export class HostComputer implements Computer {
   }
 }
 
+type Stream = { readonly kind: "stdout" | "stderr"; readonly handle: FileHandle; offset: number }
+
 class HostProcess implements ComputerProcess {
-  readonly #child: ChildProcessByStdio<Writable, Readable, Readable>
+  readonly #child: ChildProcessByStdio<Writable, null, null>
+  readonly #output: string
+  readonly #streams: readonly Stream[]
   readonly #queue: ComputerEvent[] = []
   readonly #closed: Promise<void>
   readonly #grace: number
+  readonly #lifetime: AbortSignal
+  readonly #abort = (): void => this.terminate()
   #notify: (() => void) | undefined
+  #wake: (() => void) | undefined
+  #exit: Extract<ComputerEvent, { kind: "exit" }> | undefined
   #done = false
+  #released = false
   #terminating = false
   #stdinClosed = false
 
-  constructor(child: ChildProcessByStdio<Writable, Readable, Readable>, grace: number) {
+  constructor(child: ChildProcessByStdio<Writable, null, null>, output: string, streams: readonly Stream[], grace: number, lifetime: AbortSignal) {
     this.#child = child
+    this.#output = output
+    this.#streams = streams
     this.#grace = grace
-    child.stdout.on("data", (bytes: Buffer) => this.#push({ kind: "stdout", bytes: new Uint8Array(bytes) }))
-    child.stderr.on("data", (bytes: Buffer) => this.#push({ kind: "stderr", bytes: new Uint8Array(bytes) }))
+    this.#lifetime = lifetime
+    child.stdin.on("error", () => undefined)
     child.on("error", (error) => this.#push({ kind: "stderr", bytes: encodeUtf8(`${String(error)}\n`) }))
-    this.#closed = new Promise((resolve) => {
-      child.once("close", (code, signal) => {
-        this.#push({ kind: "exit", code, signal })
-        this.#done = true
-        this.#notify?.()
-        resolve()
-      })
+    child.once("exit", (code, signal) => {
+      this.#exit = { kind: "exit", code, signal }
+      this.#wake?.()
     })
+    if (lifetime.aborted) this.terminate()
+    else lifetime.addEventListener("abort", this.#abort, { once: true })
+    this.#closed = this.#drive()
   }
 
   async *events(): AsyncIterable<ComputerEvent> {
@@ -204,15 +231,69 @@ class HostProcess implements ComputerProcess {
     await this.#closed
   }
 
+  /** The machine lets go: its input closes, no further output is read, and the process stays as the computer keeps it. */
+  release(): void {
+    if (this.#done || this.#released) return
+    this.#released = true
+    this.#stdinClosed = true
+    this.#child.stdin.destroy()
+    this.#child.unref()
+    this.#wake?.()
+  }
+
   terminate(): void {
-    if (this.#done || this.#terminating) return
+    if (this.#done || this.#released || this.#terminating) return
     this.#terminating = true
     this.#signal("SIGTERM")
     const timer = setTimeout(() => {
       if (!this.#done) this.#signal("SIGKILL")
     }, this.#grace)
     timer.unref()
-    this.#child.once("close", () => clearTimeout(timer))
+    this.#child.once("exit", () => clearTimeout(timer))
+  }
+
+  /** Reads the output files while the process lives and once more after it exits; a release ends the reading. */
+  async #drive(): Promise<void> {
+    try {
+      while (!this.#released) {
+        await this.#drain()
+        if (this.#exit !== undefined) {
+          await this.#drain()
+          this.#push(this.#exit)
+          return
+        }
+        await this.#pause()
+      }
+    } finally {
+      this.#done = true
+      this.#lifetime.removeEventListener("abort", this.#abort)
+      await Promise.all(this.#streams.map((stream) => stream.handle.close().catch(() => undefined)))
+      if (!this.#released) rmSync(this.#output, { recursive: true, force: true })
+      this.#notify?.()
+    }
+  }
+
+  async #drain(): Promise<void> {
+    for (const stream of this.#streams) {
+      for (;;) {
+        const size = (await stream.handle.stat()).size
+        if (size <= stream.offset || this.#released) break
+        const length = Math.min(size - stream.offset, READ_CHUNK)
+        const buffer = new Uint8Array(length)
+        const { bytesRead } = await stream.handle.read(buffer, 0, length, stream.offset)
+        if (bytesRead === 0) break
+        stream.offset += bytesRead
+        this.#push({ kind: stream.kind, bytes: bytesRead === length ? buffer : buffer.subarray(0, bytesRead) })
+      }
+    }
+  }
+
+  /** Waits one poll interval, or less when the process exits or is released. */
+  #pause(): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => { this.#wake = undefined; resolve() }, POLL_MS)
+      this.#wake = (): void => { clearTimeout(timer); this.#wake = undefined; resolve() }
+    })
   }
 
   #push(event: ComputerEvent): void {

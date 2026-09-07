@@ -28,10 +28,11 @@ const IDENTITY = /^[0-9a-f]{64}$/
 
 type Observation = Readonly<{ state: "running" | "exited"; events: readonly ComputerEvent[]; truncated: boolean }>
 
-/** Process lifecycle observations: launch, exit and the machine's shutdown of what still runs. No command text. */
+/** Process lifecycle observations: launch, exit, the machine letting a process go, and its shutdown. No command text. */
 export type ComputerTrace =
   | Readonly<{ kind: "computer.launch"; process: string; tool: "bash" | "spawn" }>
   | Readonly<{ kind: "computer.exit"; process: string; code: number | null; signal: string | null; outputBytes: number; truncated: boolean }>
+  | Readonly<{ kind: "computer.release"; process: string; outputBytes: number }>
   | Readonly<{ kind: "computer.shutdown"; sessions: number; foreground: number }>
 type Run = Readonly<{ events: readonly ComputerEvent[]; timedOut: boolean; ms: number; truncated: boolean }>
 
@@ -162,6 +163,11 @@ class Session {
     return this.observe(0)
   }
 
+  /** The machine lets go: no further output is read, and the process stays as the computer keeps it. */
+  release(): void {
+    this.#process.release()
+  }
+
   async #drive(): Promise<void> {
     try {
       for await (const event of this.#process.events()) {
@@ -276,9 +282,12 @@ export class ComputerTools {
     this.tools = Object.freeze([this.#bash(), this.#spawn(), this.#stdin(), this.#stop()])
   }
 
+  /** THE PROCESS IS THE COMPUTER'S: shutdown stops the foreground lines it interrupts and lets every session go; a
+   * spawned process stays as the computer keeps it, like a file the machine wrote. */
   async shutdown(): Promise<void> {
     this.#observe?.({ kind: "computer.shutdown", sessions: this.#sessions.size, foreground: this.#foreground.size })
-    await Promise.all([...this.#sessions.values(), ...this.#foreground].map((session) => session.stop()))
+    for (const session of this.#sessions.values()) session.release()
+    await Promise.all([...this.#foreground].map((session) => session.stop()))
     this.#sessions.clear()
     this.#foreground.clear()
   }
@@ -298,7 +307,9 @@ export class ComputerTools {
     if (this.#observe !== undefined) {
       const observe = this.#observe
       observe({ kind: "computer.launch", process: id, tool })
-      void session.ended.then(({ exit, bytes, truncated }) => observe({ kind: "computer.exit", process: id, code: exit?.code ?? null, signal: exit?.signal ?? null, outputBytes: bytes, truncated }))
+      void session.ended.then(({ exit, bytes, truncated }) => observe(exit === undefined
+        ? { kind: "computer.release", process: id, outputBytes: bytes }
+        : { kind: "computer.exit", process: id, code: exit.code, signal: exit.signal, outputBytes: bytes, truncated }))
     }
     return session
   }
@@ -328,7 +339,7 @@ export class ComputerTools {
   #bash(): Tool {
     const definition: ToolDefinition = {
       name: "bash",
-      description: `Run one shell line to termination in the workspace under bash -lc with pipefail. Pipes, redirects, heredocs and cd work as typed: do not wrap the line in bash -c or quote it again. stdout, stderr, exitCode, signal and ms return as data whatever the status; a stream longer than ${INLINE_BYTES} bytes rests as its own Block the receipt names with its head. input is complete stdin, written whole before EOF; absent, stdin starts closed. Past timeoutMs (default ${BASH_WALL_MS}) the process is stopped and the receipt says so with everything it said. A server or a REPL this machine will talk to runs under spawn, a session that ends when the machine stops; a process that must be left running after the run is started here detached, nohup … > log 2>&1 &, and the line returns at once.`,
+      description: `Run one shell line to termination in the workspace under bash -lc with pipefail. Pipes, redirects, heredocs and cd work as typed: do not wrap the line in bash -c or quote it again. stdout, stderr, exitCode, signal and ms return as data whatever the status; a stream longer than ${INLINE_BYTES} bytes rests as its own Block the receipt names with its head. input is complete stdin, written whole before EOF; absent, stdin starts closed. Past timeoutMs (default ${BASH_WALL_MS}) the process is stopped and the receipt says so with everything it said. The line returns when the shell exits: a child it leaves in the background, cmd &, stays on the computer, its output discarded unless redirected. A server, a REPL or a watcher this machine will talk to runs under spawn.`,
       parameters: {
         type: "object",
         required: ["command"],
@@ -372,7 +383,7 @@ export class ComputerTools {
             stderr: streamJson(memory, stream("stderr")),
             ...(run.truncated ? { truncated: true } : {}),
             ...(words === undefined ? {} : { note: words }),
-            ...(run.timedOut ? { outcome: "timeout", note: `the foreground wall stood at ${wall} ms and the process was stopped; everything it said is above. A server or a REPL this machine will talk to runs under spawn, a session that ends when the machine stops, its output held for stdin {process, waitMs}; a process that must be left running after the run is started detached, nohup … > log 2>&1 &` } : {}),
+            ...(run.timedOut ? { outcome: "timeout", note: `the foreground wall stood at ${wall} ms and the process was stopped; everything it said is above. A server or a REPL this machine will talk to runs under spawn: its process stays after this machine stops, its output is held for stdin {process, waitMs}` } : {}),
           }, "bash receipt")
         } finally {
           this.#foreground.delete(session)
@@ -384,7 +395,7 @@ export class ComputerTools {
   #spawn(): Tool {
     const definition: ToolDefinition = {
       name: "spawn",
-      description: `Start one persistent process from one shell line under bash -lc: a server, a REPL, a watcher this machine will talk to. The process is a session of this machine and ends when the machine stops; a process that must be left running after the run is started with bash, detached under nohup with its output redirected. For a command that should simply run and finish, use bash. The response carries the output so far and returns when the process exits, when its output pauses, or after waitMs (default ${SPAWN_WAIT_MS}); the returned process identity works with stdin and stop until the process exits.`,
+      description: `Start one persistent process from one shell line under bash -lc: a server, a REPL, a watcher this machine will talk to. The process belongs to the computer, like a file this machine writes: it stays after this machine stops, as long as the computer stands, until it exits or stop ends it. For a command that should simply run and finish, use bash. The response carries the output so far and returns when the process exits, when its output pauses, or after waitMs (default ${SPAWN_WAIT_MS}); the returned process identity works with stdin and stop until the process exits.`,
       parameters: {
         type: "object",
         required: ["command"],
@@ -404,7 +415,8 @@ export class ComputerTools {
         const launch = launchArguments("spawn", args, ["waitMs"])
         const waitMs = bound("spawn.waitMs", args["waitMs"], SPAWN_WAIT_MS)
         const id = requestId(invocation.request, invocation.slot)
-        const session = await this.#launch(id, "spawn", launch, signal)
+        // The process is the computer's: a cancelled run cancels this observation, never the process.
+        const session = await this.#launch(id, "spawn", launch)
         this.#sessions.set(id, session)
         const observation = await session.observe(waitMs, signal)
         this.#settle(id, observation)

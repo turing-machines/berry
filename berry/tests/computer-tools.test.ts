@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -59,6 +59,12 @@ class Process implements ComputerProcess {
       this.#push({ kind: "exit", code: 0, signal: null })
     }
     return Promise.resolve()
+  }
+
+  release(): void {
+    this.#done = true
+    for (const waiter of this.#waiters) waiter()
+    this.#waiters.clear()
   }
 
   #push(event: ComputerEvent): void {
@@ -348,6 +354,7 @@ class ChunkedProcess implements ComputerProcess {
   write(bytes: Uint8Array): Promise<number> { return Promise.resolve(bytes.length) }
   close(): Promise<void> { return Promise.resolve() }
   stop(): Promise<void> { if (!this.#done) this.emit({ kind: "exit", code: 0, signal: null }); return Promise.resolve() }
+  release(): void { this.#done = true; for (const waiter of this.#waiters) waiter(); this.#waiters.clear() }
 
   events(): AsyncIterable<ComputerEvent> {
     const process = this
@@ -443,6 +450,62 @@ test("an observation returns when output settles, long before its bound", async 
 })
 
 const hostTools = (workspace: string): ComputerTools => new ComputerTools(new HostComputer({ root: workspace, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 200 }), 1_048_576)
+
+const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+test("THE PROCESS IS THE COMPUTER'S: a spawned process outlives a cancelled run and the machine's shutdown while writing to its stdout; the foreground line shutdown interrupts is stopped", { timeout: 15_000 }, async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-process-law-"))
+  const tools = hostTools(workspace)
+  const memory = volatileMemory()
+  let spawned: number | undefined
+  try {
+    const spawn = tools.tools.find((held) => held.definition.name === "spawn")!
+    const run = new AbortController()
+    const value = await spawn.execute(memory, {
+      request: memory.append(encoder.encode("spawn-law"), []), slot: 0,
+      tool: memory.append(encodeJson(spawn.definition), []), argument: memory.append(encodeJson({ command: "echo $$; exec sh -c 'while :; do echo tick; sleep 0.05; done'", waitMs: 300 }), []),
+    }, run.signal)
+    const receipt = JSON.parse(decoder.decode(memory.get(value)!.data())) as { state: string; events: { stdout?: string }[] }
+    assert.equal(receipt.state, "running")
+    spawned = Number(receipt.events[0]?.stdout?.split("\n")[0])
+    assert.ok(Number.isInteger(spawned) && alive(spawned), "the receipt opens with the process id and the process lives")
+    run.abort(new DOMException("interrupted", "AbortError"))
+    await pause(150)
+    assert.ok(alive(spawned), "a cancelled run cancels the observation, never the process")
+    const line = observe(tools, memory, "bash", { command: `echo $$ > ${workspace}/line.pid; exec sleep 30`, timeoutMs: 20_000 })
+    await pause(300)
+    const foreground = Number(readFileSync(join(workspace, "line.pid"), "utf8").trim())
+    assert.ok(alive(foreground))
+    await tools.shutdown()
+    const stopped = await line
+    assert.equal(stopped["signal"], "SIGTERM", "the foreground line in flight at shutdown is stopped")
+    assert.equal(stopped["outcome"], undefined)
+    assert.ok(!alive(foreground))
+    await pause(200)
+    assert.ok(alive(spawned), "the spawned process stays after shutdown, its stdout still a file on the computer")
+  } finally {
+    if (spawned !== undefined) { try { process.kill(spawned, "SIGKILL") } catch { /* already gone */ } }
+    rmSync(workspace, { recursive: true, force: true })
+  }
+})
+
+test("a background child does not hold a bash line: the line returns when the shell exits", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-bash-background-"))
+  const tools = hostTools(workspace)
+  const memory = volatileMemory()
+  try {
+    const before = performance.now()
+    const receipt = await observe(tools, memory, "bash", { command: "sleep 2 & echo started" })
+    assert.ok(performance.now() - before < 1_500, "the line returned before its background child ended")
+    assert.equal(receipt["exitCode"], 0)
+    assert.equal(receipt["stdout"], "started\n")
+    assert.equal(receipt["outcome"], undefined)
+  } finally {
+    await tools.shutdown()
+    rmSync(workspace, { recursive: true, force: true })
+  }
+})
 
 test("bash runs one line to termination and its receipt is data: exit code, streams as text, ms", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-bash-"))

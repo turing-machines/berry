@@ -923,8 +923,9 @@ addresses and sizes and their top-level numbers, booleans and nulls; words are
 payload and stay in the record. Machine observations delimit the idle wait for
 children and connected tools, and the model observation carries the gauge the
 generation sees: frame steps, elapsed and remaining wall clock. Computer
-observations delimit process launch, exit with its code and output size, and
-the shutdown of what still runs. A Terminal-Bench attempt runs at `trace`.
+observations delimit process launch, exit with its code and output size, the
+release of a process the machine lets go, and the shutdown that counts what
+still runs. A Terminal-Bench attempt runs at `trace`.
 
 There are intentionally no compatibility aliases. New structure is admitted
 only when it cannot be expressed as a finite composition of these laws.
@@ -1063,8 +1064,21 @@ link source symbols, or maintain a second head. Host capabilities such as a
 Computer remain explicit graph-blind ports. Computer has one launch operation
 over stable `request`, command, optional working directory, and optional
 environment. The returned process exposes byte writes, stdin close, ordered
-output events, and termination. `ComputerTools` alone owns the live process
-table and projects that port as four atomic tools. `bash` runs one command line
+output events, termination, and release. `ComputerTools` alone owns the live
+process table and projects that port as four atomic tools.
+
+THE PROCESS IS THE COMPUTER'S. A process the machine starts belongs to the
+computer it runs on, as a file the machine writes does; a session is the
+machine's attachment to it, its input and its held output. `stop` ends the
+process. The machine's shutdown stops the foreground lines it interrupts and
+lets every session go, and a spawned process stays as the computer keeps it,
+until it exits or something on the computer ends it. A session's lifetime is
+not the run's: a cancelled run cancels the observation in flight, never the
+process. The host computer gives every launch its output as files on the
+computer and reads them, never as pipes the machine holds, so letting a process
+go costs it nothing and a background child a shell line leaves behind does not
+hold the line. The isolated computer is a sandbox that ends with the machine,
+by its own declaration, and every process in it ends with the sandbox. `bash` runs one command line
 to termination: its receipt is data whatever the status (`ok`, `exitCode`,
 `signal`, `ms`, both streams), a stream past the inline bound rests once as its
 own Block the receipt names with its head, and the foreground wall is data too:

@@ -132,6 +132,7 @@ test("an external effect receives the stable request and can deduplicate replay"
         close: () => Promise.resolve(),
         events: () => (async function* () { yield* events })(),
         stop: async () => undefined,
+        release: () => undefined,
       }
     },
   }

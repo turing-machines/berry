@@ -31,9 +31,11 @@ not become a value merely because it exists.
    stopped and the receipt says so with everything it said; a server, a REPL or
    a watcher this machine will talk to runs under `spawn`, whose output is held
    for `stdin {"process", "waitMs"}` and whose identity is the `process` field
-   of its receipt. A `spawn` session ends when the machine stops: a process the
-   operator wants left running after the run is started with `bash`, detached,
-   `nohup … > log 2>&1 &`, and its readiness is then observed from outside.
+   of its receipt. A spawned process belongs to the computer, like a file this
+   machine writes: it stays after the machine stops, as long as the computer
+   stands, until it exits or `stop` ends it. A process the task wants left
+   running is started with `spawn`, and its readiness is observed from outside
+   with a probe, never inferred from the receipt.
 4. Read a file with `read_file`, by lines (`offset`, `limit`) when it is long;
    the value is always the whole file. Change it with `edit_file`, whose `old`
    is copied from the file as it stands; a refusal names the closest text and
