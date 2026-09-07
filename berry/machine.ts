@@ -268,7 +268,11 @@ export class Machine {
             const argument = face(this.#memory, invocation.argument)
             this.#observe({ kind: "machine.tool.begin", request: invocation.request.toString(), slot: invocation.slot, tool: invocation.tool.toString(), argument: invocation.argument.toString(), argumentBytes: argument.bytes, facts: argument.facts })
           }
-          const running = Promise.resolve().then(() => invocation.execute(this.#memory, invocation, cancellation)).then(
+          // A WAIT NEVER OUTLIVES THE RUN: a tool that waits sees the run's remaining wall clock and bounds its wait by it.
+          const now = this.#time()
+          const remainingMs = now === undefined || budget.started === undefined || this.#deadlineMs === undefined ? undefined : Math.max(0, Math.round(this.#deadlineMs - (now - budget.started)))
+          const timed = remainingMs === undefined ? invocation : Object.freeze({ ...invocation, remainingMs })
+          const running = Promise.resolve().then(() => timed.execute(this.#memory, timed, cancellation)).then(
             (value): Settlement => {
               if (this.#observe !== undefined) {
                 const receipt = face(this.#memory, value)

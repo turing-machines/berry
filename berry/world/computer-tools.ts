@@ -213,6 +213,9 @@ class Session {
   }
 }
 
+/** A WAIT NEVER OUTLIVES THE RUN: a wait stands at the lesser of what was asked and the run's remaining wall clock. */
+const withinRun = (ms: number, invocation: ToolInvocation): number => invocation.remainingMs === undefined ? ms : Math.max(1, Math.min(ms, invocation.remainingMs))
+
 const bound = (name: string, value: Json | undefined, fallback: number): number => {
   if (value === undefined) return fallback
   if (!Number.isSafeInteger(value) || (value as number) <= 0) throw new Error(`${name} must be a positive integer`)
@@ -339,7 +342,7 @@ export class ComputerTools {
   #bash(): Tool {
     const definition: ToolDefinition = {
       name: "bash",
-      description: `Run one shell line to termination under bash -lc with pipefail, starting in the workspace root, or in cwd when given. Pipes, redirects, heredocs and cd work as typed within the line, and the line's directory and variables end with it: the next line starts fresh. Do not wrap the line in bash -c or quote it again. stdout, stderr, exitCode, signal and ms return as data whatever the status; a stream longer than ${INLINE_BYTES} bytes rests as its own Block the receipt names with its head. input is complete stdin, written whole before EOF; absent, stdin starts closed. Past timeoutMs (default ${BASH_WALL_MS}) the process is stopped and the receipt says so with everything it said. The line returns when the shell exits: a child it leaves in the background, cmd &, stays on the computer, its output discarded unless redirected. A server, a REPL or a watcher this machine will talk to runs under spawn.`,
+      description: `Run one shell line to termination under bash -lc with pipefail, starting in the workspace root, or in cwd when given. Pipes, redirects, heredocs and cd work as typed within the line, and the line's directory and variables end with it: the next line starts fresh. Do not wrap the line in bash -c or quote it again. stdout, stderr, exitCode, signal and ms return as data whatever the status; a stream longer than ${INLINE_BYTES} bytes rests as its own Block the receipt names with its head. input is complete stdin, written whole before EOF; absent, stdin starts closed. Past timeoutMs (default ${BASH_WALL_MS}) the process is stopped and the receipt says so with everything it said; a wall never outlives the run's remaining wall clock. The line returns when the shell exits: a child it leaves in the background, cmd &, stays on the computer, its output discarded unless redirected. A server, a REPL or a watcher this machine will talk to runs under spawn.`,
       parameters: {
         type: "object",
         required: ["command"],
@@ -360,7 +363,8 @@ export class ComputerTools {
         const launch = launchArguments("bash", args, ["input", "timeoutMs"])
         const input = args["input"]
         if (input !== undefined && typeof input !== "string") throw new Error("bash.input must be a string")
-        const wall = bound("bash.timeoutMs", args["timeoutMs"], BASH_WALL_MS)
+        const asked = bound("bash.timeoutMs", args["timeoutMs"], BASH_WALL_MS)
+        const wall = withinRun(asked, invocation)
         const id = requestId(invocation.request, invocation.slot)
         const session = await this.#launch(id, "bash", launch, signal)
         this.#foreground.add(session)
@@ -383,7 +387,7 @@ export class ComputerTools {
             stderr: streamJson(memory, stream("stderr")),
             ...(run.truncated ? { truncated: true } : {}),
             ...(words === undefined ? {} : { note: words }),
-            ...(run.timedOut ? { outcome: "timeout", note: `the foreground wall stood at ${wall} ms and the process was stopped; everything it said is above. A server or a REPL this machine will talk to runs under spawn: its process stays after this machine stops, its output is held for stdin {process, waitMs}` } : {}),
+            ...(run.timedOut ? { outcome: "timeout", note: `the foreground wall stood at ${wall} ms${wall < asked ? ` (the run's remaining wall clock, less than the ${asked} ms asked)` : ""} and the process was stopped; everything it said is above. A server or a REPL this machine will talk to runs under spawn: its process stays after this machine stops, its output is held for stdin {process, waitMs}` } : {}),
           }, "bash receipt")
         } finally {
           this.#foreground.delete(session)
@@ -413,7 +417,7 @@ export class ComputerTools {
       execute: (memory, invocation, signal) => this.#once(invocation, async () => {
         const args = argumentObject(memory, invocation.argument, "spawn")
         const launch = launchArguments("spawn", args, ["waitMs"])
-        const waitMs = bound("spawn.waitMs", args["waitMs"], SPAWN_WAIT_MS)
+        const waitMs = withinRun(bound("spawn.waitMs", args["waitMs"], SPAWN_WAIT_MS), invocation)
         const id = requestId(invocation.request, invocation.slot)
         // The process is the computer's: a cancelled run cancels this observation, never the process.
         const session = await this.#launch(id, "spawn", launch)
@@ -460,7 +464,7 @@ export class ComputerTools {
           bytes = block.data()
         }
         const written = await session.write(bytes, args.end, signal)
-        const observation = await session.observe(args.waitMs, signal)
+        const observation = await session.observe(withinRun(args.waitMs, invocation), signal)
         this.#settle(id, observation)
         return observed(memory, id, observation, { written, ...(newlineAppended ? { newlineAppended: true } : {}) })
       }),

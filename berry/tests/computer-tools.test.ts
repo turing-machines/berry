@@ -648,3 +648,21 @@ test("diagnostics carry a receipt's numeric face and the process lifecycle, neve
     rmSync(workspace, { recursive: true, force: true })
   }
 })
+
+test("a wait never outlives the run: the foreground wall stands at the run's remaining wall clock", { timeout: 10000 }, async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-run-wall-"))
+  const tools = hostTools(workspace)
+  const memory = volatileMemory()
+  try {
+    const tool = tools.tools.find((held) => held.definition.name === "bash")!
+    const started = performance.now()
+    const value = await tool.execute(memory, { request: memory.append(encoder.encode("wall"), []), slot: 0, tool: memory.append(encodeJson(tool.definition), []), argument: memory.append(encodeJson({ command: "sleep 5", timeoutMs: 60_000 }), []), remainingMs: 300 })
+    const receipt = JSON.parse(decoder.decode(memory.get(value)!.data())) as Record<string, unknown>
+    assert.equal(receipt["outcome"], "timeout")
+    assert.match(String(receipt["note"]), /the foreground wall stood at 300 ms \(the run's remaining wall clock, less than the 60000 ms asked\)/)
+    assert.ok(performance.now() - started < 3000, "the wait ended with the run's remainder, not the asked wall")
+  } finally {
+    await tools.shutdown()
+    rmSync(workspace, { recursive: true, force: true })
+  }
+})

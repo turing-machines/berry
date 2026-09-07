@@ -1089,7 +1089,9 @@ to termination: its receipt is data whatever the status (`ok`, `exitCode`,
 `signal`, `ms`, both streams), a stream past the inline bound rests once as its
 own Block the receipt names with its head, and the foreground wall is data too:
 past `timeoutMs` the process is stopped and the receipt says so with everything
-it said. `spawn` starts a persistent process, `stdin` writes typed text or bytes
+it said, and no wait outlives the run: under a deadline every wait stands at
+the lesser of what was asked and the run's remaining wall clock, which the
+machine hands each invocation as `remainingMs`. `spawn` starts a persistent process, `stdin` writes typed text or bytes
 from an argument edge and observes bounded output, and `stop` terminates it.
 A session observation ends when the process exits, when its output has been
 quiet for a settle interval, or at its bound: an explicit `waitMs`, the tool's
