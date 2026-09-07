@@ -157,7 +157,7 @@ blocks as unshown with exact load operands; they do not expand those neighbors.
 Raw `call` is offered only when visible callable references exist, and its target
 schema lists those references. Named tools retain their direct bindings.
 `BERRY_MAX_OUTPUT` caps one generation's output below the catalog ceiling.
-`BERRY_REASONING_CHARS` (65536) is the reasoning wall: under it a generation
+`BERRY_REASONING_CHARS` (32768) is the reasoning wall: under it a generation
 streams, and hidden reasoning past the wall before any visible item ends the
 generation as an empty limited one, the spiral the effort governor calms; 0
 removes the wall and the stream.

@@ -77,7 +77,9 @@ export class Composition {
     const maxOutput = this.environment.integer("BERRY_MAX_OUTPUT", 0)
     // BERRY_REASONING_CHARS is the reasoning wall: hidden reasoning one generation may spend before its first visible
     // item, in characters of the streamed reasoning text (about four per token). 0 removes the wall and the stream.
-    const reasoningWall = this.environment.integer("BERRY_REASONING_CHARS", 65_536)
+    // 32768 by measurement (27 Terminal-Bench tapes, 2026-09-07): productive generations reason p95 5.4k tokens,
+    // 3.7% past 8k; a ceiling spiral cost 260 s, a 64K wall 162 s.
+    const reasoningWall = this.environment.integer("BERRY_REASONING_CHARS", 32_768)
     this.#overrides = { ...(maxOutput > 0 ? { maxOutput } : {}), ...(reasoningWall > 0 ? { reasoningWall } : {}) }
     this.#wire("sharp")
 
