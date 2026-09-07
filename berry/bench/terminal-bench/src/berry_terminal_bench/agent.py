@@ -29,6 +29,7 @@ HEAD) — no clone, no credential; commit before you run.
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import tempfile
@@ -53,6 +54,9 @@ LOGS = "/logs/agent/berry"
 
 
 class BerryAgent(BaseInstalledAgent):
+    # A resume is a run on the same environment: the record under /logs/agent/berry/.berry
+    # stands, the machine wakes from its head, and the new instruction is operator input.
+    SUPPORTS_RESUME = True
     MODEL_CONNECTION = ModelConnectionSpec(passthrough=True)
 
     @staticmethod
@@ -100,9 +104,8 @@ class BerryAgent(BaseInstalledAgent):
         name = self.model_name or "minimax-m3"
         return name.split("/", 1)[1] if name.startswith("berry/") else name
 
-    def _task_deadline_s(self) -> int | None:
-        """The task's declared agent budget (task.toml, public task spec),
-        told to the model in its instruction."""
+    def _task_config(self) -> dict:
+        """The task's public spec (task.toml) as the trial names it."""
         try:
             import tomllib
 
@@ -110,11 +113,23 @@ class BerryAgent(BaseInstalledAgent):
             task_path = Path(config["task"]["path"])
             if not task_path.is_absolute():
                 task_path = Path.cwd() / task_path
-            data = tomllib.loads((task_path / "task.toml").read_text())
-            value = data.get("agent", {}).get("timeout_sec")
-            return int(value) if value else None
+            return tomllib.loads((task_path / "task.toml").read_text())
         except Exception:
-            return None
+            return {}
+
+    def _task_deadline_s(self, instruction: str) -> int | None:
+        """The wall clock the machine sees: the task's declared agent budget, and under LHTB's
+        continue-until-timeout loop the phase's share of it, the checkpoint interval or what the
+        rejection says remains, whichever is less."""
+        agent = self._task_config().get("agent", {})
+        value = agent.get("timeout_sec")
+        deadline = int(value) if value else None
+        if deadline is not None and agent.get("continue_until_timeout"):
+            deadline = min(deadline, int(float(os.environ.get("LHTB_CHECKPOINT_INTERVAL_SEC", "1800"))))
+            remaining = re.search(r"approximately (\d+) seconds remain", instruction)
+            if remaining is not None:
+                deadline = min(deadline, int(remaining.group(1)))
+        return deadline
 
     @override
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
@@ -124,7 +139,7 @@ class BerryAgent(BaseInstalledAgent):
             if value:
                 env[key] = value
         await self.exec_as_agent(environment, command=f"mkdir -p {LOGS}")
-        deadline = self._task_deadline_s()
+        deadline = self._task_deadline_s(instruction)
         if deadline is not None:
             instruction = f"{instruction}\n\nWall-clock budget for this whole task: {deadline} seconds."
         await self._upload_config_text(environment, content=instruction, remote_path=f"{LOGS}/instruction.md", filename="instruction.md")
@@ -139,7 +154,7 @@ class BerryAgent(BaseInstalledAgent):
                 + (f"BERRY_DEADLINE_S={deadline} " if deadline is not None else "")
                 + "LOG=trace "
                 f"node scripts/task.ts --file {LOGS}/instruction.md "
-                f"2>{LOGS}/berry.log </dev/null | tee {LOGS}/berry.out"
+                f"2>>{LOGS}/berry.log </dev/null | tee -a {LOGS}/berry.out"
             ),
             env=env,
         )

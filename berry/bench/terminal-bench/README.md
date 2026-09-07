@@ -8,3 +8,28 @@ A Harbor agent adapter: the machine is installed in the task container (Node 24 
     BENCH_MODEL=berry/claude-sonnet ./run.sh -k 5
 
 `-m berry/<catalog name>` (catalog/models.yaml). Keys pass through from the host: OPENROUTER_API_KEY, OPENAI_API_KEY, SERPER_API_KEY. Commit before you run: the container gets `git archive HEAD`. `BERRY_STEPS` bounds the model steps per run (default 256), `BERRY_MAX_OUTPUT` one generation's output (default 32768); the task's `agent.timeout_sec` reaches the machine as `BERRY_DEADLINE_S` and the model's instruction. `BERRY_REASONING_CHARS` (32768) is the reasoning wall on hidden reasoning before a generation's first visible item. THE SECOND LOOK: a return that arrives with more than 90 s of wall clock to spare is answered once by the runner, as an operator would answer "let me write the file:" with "go on": one more input names the remaining time and asks for the acceptance's own proof, and the next return is final (`secondLook` in the summary line).
+
+## Long-Horizon Terminal-Bench (LHTB)
+
+[LHTB](https://github.com/zli12321/LHTB) (arXiv 2607.08964) is 46 tasks of tens of
+minutes to hours, graded densely by weighted subtasks, most of them under
+`continue_until_timeout`: after the agent stops, a hidden interim verifier runs
+and, short of a full pass, the agent is resumed with a binary rejection until the
+task timeout. LHTB ships that loop as a replacement of Harbor 0.20's trial;
+`src/berry_terminal_bench/lhtb.py` is the same loop on Harbor 0.22, installed by
+the launcher and inert for tasks without the flag, so Terminal-Bench 2.x runs
+unchanged. A resume is a run on the same environment: the record under
+`/logs/agent/berry/.berry` stands, the machine wakes from its head and the
+rejection is operator input; the machine's wall clock is the phase's share
+(`LHTB_CHECKPOINT_INTERVAL_SEC`, default 1800 s, or what the rejection says
+remains).
+
+    git clone --depth 1 https://github.com/zli12321/LHTB.git datasets/lhtb   # solution videos are LFS, not needed
+    BENCH_AGENT=oracle ./run-lhtb.sh -i great-expectations-audit -n 1 --job-name lhtb-oracle-smoke
+    ./run-lhtb.sh -i great-expectations-audit -i sokoban -n 2 --job-name lhtb-berry-1
+
+`HB_VERIFIER_FEEDBACK_MODE=binary` (default) keeps runs comparable to the
+leaderboard; `diagnostic` exposes the interim reward to the agent. Each interim
+verifier pass is snapshotted beside the trial's `verifier/` directory as
+`verifier-interim-<phase>/`, and `result.json` carries
+`continue_until_timeout_phases` and `continue_until_timeout_checkpoints`.
