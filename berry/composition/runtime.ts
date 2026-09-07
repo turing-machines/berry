@@ -18,7 +18,7 @@ import { ComputerTools } from "../world/computer-tools.ts"
 import { FileTools } from "../world/files.ts"
 import { World } from "../world/world.ts"
 import { Build } from "./build.ts"
-import { CALM_OUTPUT, spiralDepth } from "./governor.ts"
+import { spiralDepth } from "./governor.ts"
 import { Diagnostics } from "./diagnostics.ts"
 import { compileSeed } from "./seed.ts"
 import { readSource } from "./source.ts"
@@ -176,7 +176,7 @@ export class Composition {
     // reasoned to the cap while effort none answered at once; an OpenAI endpoint takes minimal as its floor.
     const model = tier === "sharp"
       ? this.#factory.create(this.#modelName, this.#overrides)
-      : this.#factory.create(this.#modelName, { ...this.#overrides, maxOutput: Math.min(this.#overrides.maxOutput ?? CALM_OUTPUT, CALM_OUTPUT), reasoningEffort: this.#catalog.entry(this.#modelName).provider.protocol === "openrouter" ? "none" : "minimal" })
+      : this.#factory.create(this.#modelName, { ...this.#overrides, reasoningEffort: this.#catalog.entry(this.#modelName).provider.protocol === "openrouter" ? "none" : "minimal" })
     this.#wires.set(tier, model)
     return model
   }

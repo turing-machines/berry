@@ -638,7 +638,8 @@ invocation is pending on the line or something arrived since the snapshot. A
 tool call the limit interrupted is such a generation, carrying why, and never a
 provider failure. Model selection reads the record at the registers' head: the
 composition's effort governor answers an empty-generation rejection with a
-calm wire, hidden reasoning off and a bounded output, for a run of generations
+calm wire, hidden reasoning off and the output budget untouched, since visible
+work is never what spiralled, for a run of generations
 that doubles with each spiral on the line: one spiral calms one generation, a
 line that spirals, acts and spirals again earns a longer calm each time. The composition's reasoning wall bounds the spiral itself: under
 `BERRY_REASONING_CHARS` a generation streams, and hidden reasoning past the

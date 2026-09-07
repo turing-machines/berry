@@ -8,10 +8,10 @@ import { EMPTY_GENERATION_REASON } from "../processor/processor.ts"
  * processor stays timeless and economy stays composition policy). Each generation is judged fresh from the record
  * at the registers' head. A spiral is a rejected generation that carried nothing, whether the output limit cut it
  * or hidden reasoning ended it. After the k-th spiral on the line the next 2^(k-1) generations run calm: hidden
- * reasoning off (or at the endpoint's floor) and a bounded output, so a spiral costs a fraction of the budget and
- * the model is pushed to act. One spiral calms one generation; a line that spirals, acts and spirals again earns a
- * longer calm each time instead of paying a spiral for every act. Returns the spiral count while the calm holds,
- * else 0. */
+ * reasoning off (or at the endpoint's floor), so the model is pushed to act; the output budget stays whole, since
+ * visible work is never what spiralled and a file the model writes is as long under calm as under sharp. One
+ * spiral calms one generation; a line that spirals, acts and spirals again earns a longer calm each time instead
+ * of paying a spiral for every act. Returns the spiral count while the calm holds, else 0. */
 export const spiralDepth = (memory: Memory, head: Address): number => {
   let spirals = 0
   let produced = 0
@@ -27,5 +27,3 @@ export const spiralDepth = (memory: Memory, head: Address): number => {
   return spirals > 0 && produced < 2 ** (spirals - 1) ? spirals : 0
 }
 
-/** The output bound of a calm generation. */
-export const CALM_OUTPUT = 8_192

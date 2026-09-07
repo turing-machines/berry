@@ -129,13 +129,14 @@ const editArguments = (value: Json | undefined): readonly Edit[] => {
       held["old"] = held["expect"]
       delete held["expect"]
     }
+    // THE EMPTY FIELD IS ABSENT: a schema key filled with nothing names no operand; only new may be empty, the deletion
+    for (const key of ["old", "after", "expect", "all"]) if (held[key] === "" || held[key] === null) delete held[key]
     const unknown = Object.keys(held).find((key) => !["old", "new", "all", "expect", "after"].includes(key))
     if (unknown !== undefined) throw new Error(`edit_file edit ${at + 1} has unknown field ${unknown}; ${EDIT_SHAPES}`)
     const replacement = held["new"]
     if (typeof replacement !== "string") throw new Error(`edit_file edit ${at + 1}.new must be a string; ${EDIT_SHAPES}`)
     if (held["after"] !== undefined) {
-      // an empty old, all false and an absent expect are absence, not fields: the insertion stands
-      const named = Object.keys(held).filter((key) => !["new", "after"].includes(key) && !(key === "old" && held[key] === "") && !(key === "all" && held[key] === false) && !(key === "expect" && held[key] === undefined))
+      const named = Object.keys(held).filter((key) => !["new", "after"].includes(key) && !(key === "all" && held[key] === false))
       if (named.length > 0) throw new Error(`edit_file edit ${at + 1} insertion accepts only after and new (received ${named.join(", ")})`)
       if (!Number.isSafeInteger(held["after"]) || (held["after"] as number) < 0) throw new Error(`edit_file edit ${at + 1}.after must be a non-negative integer`)
       if (replacement === "") throw new Error(`edit_file edit ${at + 1}.new must not be empty for insertion`)

@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
-import { spiralDepth, CALM_OUTPUT } from "../composition/governor.ts"
+import { spiralDepth } from "../composition/governor.ts"
 import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
@@ -38,5 +38,4 @@ test("the effort governor calms a run of generations that doubles with each spir
   }
   const other = processor.step(processor.state(origin), ScriptedModel.call("call", { tool: "not-an-address", argument: {} }))
   assert.equal(spiralDepth(memory, processor.observation(other, sample())), 0, "only the spiral calms the wire")
-  assert.ok(CALM_OUTPUT >= 4096)
 })

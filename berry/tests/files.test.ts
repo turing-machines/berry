@@ -255,6 +255,8 @@ test("edit_file refusals teach: the closest lines for an absent anchor, the site
   assert.equal(await applied(files, memory, "b.txt", [{ after: 1, old: "", all: false, new: "inserted\n" }]), "alpha one\ninserted\nbeta two\ngamma three\nbeta two\n")
   standing = source
   assert.equal(await applied(files, memory, "b.txt", [{ all: false, expect: "gamma three", new: "gamma 3" }]), source.replace("gamma three", "gamma 3"), "a string in expect is the old text under another name")
+  standing = source
+  assert.equal(await applied(files, memory, "b.txt", [{ after: "", all: false, old: "alpha one\n", new: "" }]), "beta two\ngamma three\nbeta two\n", "an empty after is no after: the edit is the deletion it names")
   await assert.rejects(applied(files, memory, "b.txt", [{ all: false, expect: 2 }]), /edit_file edit 1\.new must be a string; an edit is \{old, new, all\?, expect\?\} to replace text, or \{after, new\} to insert after a line/)
 })
 
