@@ -1,5 +1,5 @@
 import type { Logger, WireSink } from "../utils/log.ts"
-import type { ModelCatalog } from "../model/catalog.ts"
+import type { ModelCatalog, ReasoningEffort } from "../model/catalog.ts"
 import type { Model } from "../processor/model.ts"
 import { ResponsesModel } from "./responses-model.ts"
 import { ModelScheduler } from "./model-scheduler.ts"
@@ -27,7 +27,7 @@ export class ModelFactory {
     this.#scheduler = options.maxConcurrency === undefined ? undefined : new ModelScheduler(options.maxConcurrency, options.log)
   }
 
-  create(name: string, overrides?: Readonly<{ maxOutput?: number }>): Model {
+  create(name: string, overrides?: Readonly<{ maxOutput?: number; reasoningEffort?: ReasoningEffort }>): Model {
     const entry = this.#options.catalog.entry(name)
     const key = this.#options.environment[entry.provider.authEnv]
     if (key === undefined || key === "") throw new Error(`model ${name}: set ${entry.provider.authEnv}`)
@@ -37,7 +37,7 @@ export class ModelFactory {
       ...(entry.provider.baseUrl === undefined ? {} : { endpoint: entry.provider.baseUrl }),
       maxOutput: overrides?.maxOutput ?? entry.maxOutput,
       vision: entry.vision,
-      ...(entry.reasoningEffort === undefined ? {} : { reasoningEffort: entry.reasoningEffort }),
+      ...((overrides?.reasoningEffort ?? entry.reasoningEffort) === undefined ? {} : { reasoningEffort: overrides?.reasoningEffort ?? entry.reasoningEffort }),
       ...(entry.upstream === undefined ? {} : { upstream: entry.upstream }),
       maxAttempts: this.#options.maxAttempts,
       maxRequestBytes: this.#options.maxRequestBytes,

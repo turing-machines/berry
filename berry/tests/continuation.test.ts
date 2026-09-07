@@ -133,6 +133,26 @@ test("a route without endpoints is retried with patience measured in time, not a
   assert.equal(calls, 2, "the attempt bound holds under an open wall")
 })
 
+test("a server error inside a 200 response body is retried like a 5xx", async () => {
+  const memory = volatileMemory()
+  const processor = new Processor(memory, options)
+  const origin = processor.origin(descriptor(memory, "root"), appendValue(memory, {}))
+  let calls = 0
+  const fetch: typeof globalThis.fetch = async () => {
+    calls += 1
+    if (calls === 1) return new Response(JSON.stringify({ id: "response", status: "failed", error: { code: "server_error", message: "Provider returned an empty response" }, output: [] }), { headers: { "content-type": "application/json" } })
+    return new Response(JSON.stringify({ id: "response", status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "back" }] }] }), { headers: { "content-type": "application/json" } })
+  }
+  const base = { provider: "openrouter" as const, key: "fixture", model: "fixture/model", maxOutput: 4096, maxRequestBytes: 100_000, maxAttempts: 3, timeoutMs: 1000, patienceMs: 10_000, fetch }
+  const generation = await new ResponsesModel(base).generate(processor.compile(origin))
+  assert.equal(calls, 2)
+  assert.deepEqual(generation.items, [{ kind: "text", text: "back" }])
+  calls = 0
+  const invalid: typeof globalThis.fetch = async () => { calls += 1; return new Response(JSON.stringify({ id: "response", status: "failed", error: { code: "invalid_prompt", message: "no" }, output: [] }), { headers: { "content-type": "application/json" } }) }
+  await assert.rejects(new ResponsesModel({ ...base, fetch: invalid }).generate(processor.compile(origin)), /Responses error: invalid_prompt/)
+  assert.equal(calls, 1, "a refusal of the prompt is not retried")
+})
+
 test("a raw transport failure is retried like the SDK's wrapped one", async () => {
   const memory = volatileMemory()
   const processor = new Processor(memory, options)

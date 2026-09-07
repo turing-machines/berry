@@ -115,7 +115,10 @@ in a Block, Bundle, register, or invocation.
 Before each Model generation, Machine records an addressed observation of the
 shared run budget and the current computation's own step usage. The runtime's
 explicit clock also supplies elapsed milliseconds, and under `BERRY_DEADLINE_S`
-the remaining wall clock beside them. Counts include the admitted
+the remaining wall clock beside them. The composition's effort governor reads
+the compiled window: after a generation that reached its output limit carrying
+nothing, the next one runs calm (low reasoning effort, output bounded to 8192)
+until a generation produces something. Counts include the admitted
 generation; resuming begins a new run budget. Processor projects the current
 sample as a machine-attributed message, while older samples remain in the graph.
 Provider adapters encode the resulting Context without adding machine policy.

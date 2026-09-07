@@ -18,6 +18,7 @@ import { ComputerTools } from "../world/computer-tools.ts"
 import { FileTools } from "../world/files.ts"
 import { World } from "../world/world.ts"
 import { Build } from "./build.ts"
+import { CALM_OUTPUT, spiralDepth } from "./governor.ts"
 import { Diagnostics } from "./diagnostics.ts"
 import { compileSeed } from "./seed.ts"
 import { readSource } from "./source.ts"
@@ -38,9 +39,10 @@ export class Composition {
   readonly modelNames: readonly string[]
   readonly #factory: ModelFactory
   readonly #computerTools: ComputerTools
-  #model: Model
   #modelName: string
   readonly #overrides: Readonly<{ maxOutput: number }> | undefined
+  /** The wires of the selected catalog row: sharp, and calm for the generation after a reasoning spiral. */
+  #wires = new Map<"sharp" | "calm", Model>()
 
   constructor(values: Readonly<Record<string, string | undefined>>, argument?: Json) {
     this.environment = new Environment(values)
@@ -72,7 +74,7 @@ export class Composition {
     // BERRY_MAX_OUTPUT is deployment policy over one generation's output; the catalog holds the model's own ceiling.
     const maxOutput = this.environment.integer("BERRY_MAX_OUTPUT", 0)
     this.#overrides = maxOutput > 0 ? { maxOutput } : undefined
-    this.#model = this.#factory.create(this.#modelName, this.#overrides)
+    this.#wire("sharp")
 
     const heads = new FileHead(directory)
     const bundle = heads.read() === undefined ? compileSeed(readSource(join(ROOT, "seed")), "shell") : undefined
@@ -127,7 +129,11 @@ export class Composition {
     const machine = new Machine({
       memory,
       heads,
-      model: () => this.#model,
+      model: (_target, _registers, context) => {
+        const depth = spiralDepth(context)
+        if (depth > 0) this.logger.channel("governor").info("effort", { tier: "calm", spirals: depth })
+        return this.#wire(depth > 0 ? "calm" : "sharp")
+      },
       resultBytes: this.environment.integer("BERRY_RESULT_BYTES", 16 * 1024),
       tools: connected,
       observe: diagnostics.observe,
@@ -150,8 +156,19 @@ export class Composition {
 
   select(name: string): void {
     if (this.world.busy) throw new Error("cannot select a model while the machine is running")
-    this.#model = this.#factory.create(name, this.#overrides)
+    this.#wires.clear()
     this.#modelName = name
+    this.#wire("sharp")
+  }
+
+  #wire(tier: "sharp" | "calm"): Model {
+    const standing = this.#wires.get(tier)
+    if (standing !== undefined) return standing
+    const model = tier === "sharp"
+      ? this.#factory.create(this.#modelName, this.#overrides)
+      : this.#factory.create(this.#modelName, { maxOutput: Math.min(this.#overrides?.maxOutput ?? CALM_OUTPUT, CALM_OUTPUT), reasoningEffort: "low" })
+    this.#wires.set(tier, model)
+    return model
   }
 
   async shutdown(): Promise<void> {

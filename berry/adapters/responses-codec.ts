@@ -7,6 +7,15 @@ import { decodeBase64, encodeBase64 } from "../utils/base64.ts"
 import type { Context, ContextMessage, Generation, GenerationItem, MessagePart, ToolDefinition } from "../processor/model.ts"
 
 export type ResponsesIdentity = Readonly<{ model: string; endpoint: string; provider: "openai" | "openrouter"; vision?: boolean }>
+
+/** A failure the provider reported inside a 200 response body, with its code. */
+export class ResponsesError extends Error {
+  readonly code: string
+  constructor(model: string, code: string) {
+    super(`${model} Responses error: ${code}`)
+    this.code = code
+  }
+}
 const continuationMediaType = "application/vnd.berry.responses+json"
 
 /** Admission includes schemas, media and the complete native continuation. */
@@ -124,7 +133,7 @@ export const responsesTool = (tool: ToolDefinition, parameters: Readonly<Record<
 })
 
 export const responsesGeneration = (identity: ResponsesIdentity, response: Response): Generation => {
-  if (response.error != null) throw new Error(`${identity.model} Responses error: ${response.error.code}`)
+  if (response.error != null) throw new ResponsesError(identity.model, String(response.error.code))
   if (!Array.isArray(response.output)) throw new Error(`${identity.model} returned no Responses output`)
   if (response.status !== "completed" && !(response.status === "incomplete" && response.incomplete_details?.reason === "max_output_tokens")) throw new Error(`${identity.model} returned unsupported Responses status: ${response.status}`)
   const output = response.output as unknown as readonly Json[]

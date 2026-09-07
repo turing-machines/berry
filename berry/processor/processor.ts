@@ -1,5 +1,8 @@
 import { errorMessage } from "../utils/errors.cjs"
 import { observeSafely } from "../utils/observation.ts"
+
+/** A generation that reached its output limit carrying nothing: the reasoning spiral the effort governor reads. */
+export const EMPTY_LIMIT_REASON = "the generation reached its output limit before any text or tool call; reply with the next tool call or the answer directly and keep hidden reasoning short"
 import { jsonObject } from "../utils/json.ts"
 import { mediaType } from "../utils/media.ts"
 import { Address } from "../memory/address.ts"
@@ -190,7 +193,7 @@ export class Processor {
       })
       const invocations = items.filter(isInvocation)
       if (generation.finishReason === "limit" && items.length === 0) {
-        throw new Error(generation.limit ?? "the generation reached its output limit before any text or tool call; reply with the next tool call or the answer directly and keep hidden reasoning short")
+        throw new Error(generation.limit ?? EMPTY_LIMIT_REASON)
       }
       if (generation.finishReason === "tool" && invocations.length === 0) {
         throw new Error("model finish reason tool has no invocation")

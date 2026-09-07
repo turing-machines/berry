@@ -5,7 +5,7 @@ import { isJsonObject, type Json } from "../utils/json.ts"
 import type { Logger, WireSink } from "../utils/log.ts"
 import type { ReasoningEffort } from "../model/catalog.ts"
 import type { Context, Generation, Model } from "../processor/model.ts"
-import { assertRequestBytes, responsesGeneration, responsesInput, responsesTool, type ResponsesIdentity } from "./responses-codec.ts"
+import { assertRequestBytes, responsesGeneration, responsesInput, responsesTool, ResponsesError, type ResponsesIdentity } from "./responses-codec.ts"
 import { observeGeneration } from "./model-diagnostics.ts"
 
 export type ResponsesModelOptions = Readonly<{
@@ -70,6 +70,7 @@ const brokenTransport = (error: unknown): boolean => {
 
 const retryReason = (error: unknown, provider: ResponsesIdentity["provider"]): "route" | "rate" | "server" | "connection" | undefined => {
   if (brokenTransport(error)) return "connection"
+  if (error instanceof ResponsesError) return error.code === "server_error" ? "server" : error.code === "rate_limit_exceeded" ? "rate" : undefined
   if (!(error instanceof OpenAI.APIError) || typeof error.status !== "number") return undefined
   if (provider === "openrouter" && error.status === 404 && /no endpoints found/i.test(error.message)) return "route"
   if (error.status === 408 || error.status === 409 || error.status === 429) return "rate"
