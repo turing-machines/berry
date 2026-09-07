@@ -778,7 +778,9 @@ and the next offset, never a new Block; an offset past the end is refused with
 the source size. A connected result whose bytes carry an image signature
 reaches the window as an image part beside a stub naming its type and size;
 a catalog row marked `vision: false` receives that label alone, never the
-bytes, because the router refuses the request otherwise. A connected tool may declare how its own arguments window the
+bytes, because the router refuses the request otherwise. A result whose bytes are exactly a text the invocation's own
+argument supplied is not shown twice: the receipt names the Block and its size,
+the text already stands as the model's words. A connected tool may declare how its own arguments window the
 value it returns: `read_file` declares a line window (`offset`, `limit`) whose
 projection states the next `read_file` call, and the returned value is still
 the whole file. A `store` argument is exactly `{value}`; its handler applies

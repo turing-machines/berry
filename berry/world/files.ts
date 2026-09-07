@@ -426,7 +426,7 @@ export class FileTools {
     const name = "write_file"
     const definition: ToolDefinition = {
       name,
-      description: "Write exact bytes to one workspace file. Supply complete new UTF-8 text, or a visible sha256: Block reference in from: from writes that entire Block however much of it was shown, so a loaded or returned value needs no copying through text. The returned value is the written byte Block; replay writes the same value.",
+      description: "Write exact bytes to one workspace file. Supply complete new UTF-8 text, or a visible sha256: Block reference in from: from writes that entire Block however much of it was shown, so a loaded or returned value needs no copying through text. For a file that already stands, prefer edit_file: rewriting it whole costs its entire text again in every call. The returned value is the written byte Block, the compare value for a later edit_file; replay writes the same value.",
       parameters: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" }, text: { type: "string" }, from: { type: "string", pattern: REFERENCE_PATTERN } } },
     }
     return fileTool(definition,
@@ -456,7 +456,7 @@ export class FileTools {
     const name = "edit_file"
     const definition: ToolDefinition = {
       name,
-      description: "Replace exact text or insert after a line in one UTF-8 workspace file. from is the visible sha256: reference returned by read_file and is the compare value: a different current value is refused, and a successful whole-file replacement is atomic. All edits are located in that immutable source before any replacement.",
+      description: "Change one UTF-8 workspace file by exact text replacements and line insertions, all at once or not at all: the road for every change to a standing file, at the cost of the changed lines only. from is the visible sha256: reference returned by read_file or by the write_file that last wrote the file, and is the compare value: a different current value is refused, and a successful whole-file replacement is atomic. All edits are located in that immutable source before any replacement.",
       parameters: {
         type: "object",
         required: ["path", "from", "edits"],

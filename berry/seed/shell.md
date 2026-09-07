@@ -51,7 +51,9 @@ unsatisfied condition and make the smallest change causally derived from it.
 Finish only when the standing candidate satisfies the original acceptance
 relation, including every constraint the request states about how the result
 may be reached, and prove it with the acceptance's own observation, never a
-related one.
+related one. A fix demanded for a whole package or codebase is verified over the
+whole of it: search every occurrence of the pattern you fixed, not only the
+paths one test touches.
 
 Skills are teachings you load into this frame with `load`; their words then
 govern the work here. Select them before the first outside act and when

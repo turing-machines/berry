@@ -306,3 +306,31 @@ test("an image a connected result returns reaches the window as an image part wi
   assert.equal(imageType(bytes("plain text")), undefined)
   assert.equal(imageType(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])), "image/jpeg")
 })
+
+test("a write_file result is not echoed: the receipt names the Block and its size, and edit_file takes that Block as its compare value", async () => {
+  const memory = volatileMemory()
+  let standing = ""
+  const files: Files = { read: (path) => path === "note.txt" && standing !== "" ? file(standing) : undefined, write: (_path, value) => { if (value.kind === "file") standing = text(value.read()) } }
+  const tools = new FileTools(files, limits)
+  const processor = new Processor(memory, { resultBytes: 1_000_000, tools: tools.tools })
+  const origin = processor.origin(descriptor(memory), memory.append(bytes("value"), []))
+  const run = async (head: Address, name: string, args: Json) => {
+    const request = processor.step(processor.state(head), ScriptedModel.call(name, args))
+    const state = processor.state(request)
+    assert.equal(state.status, "waiting")
+    const pending = state.status === "waiting" ? state.tools[0] : undefined
+    assert.ok(pending !== undefined)
+    const value = await pending.execute(memory, pending)
+    const next = processor.result(request, pending.request, pending.slot, value)
+    const message = processor.compile(next).messages.at(-1)
+    assert.ok(message?.role === "tool" && message.content[0]?.kind === "text")
+    return { head: next, value, evidence: JSON.parse(message.content[0].text) as { result: Record<string, unknown> } }
+  }
+  const body = "line one\nline two\n"
+  const written = await run(origin, "write_file", { path: "note.txt", text: body })
+  assert.deepEqual(written.evidence.result, { address: reference(written.value), bytes: body.length, content: "the exact text supplied in this call" })
+  assert.equal(text(memory.get(written.value)!.data()), body, "the value is still the written bytes")
+  const edited = await run(written.head, "edit_file", { path: "note.txt", from: reference(written.value), edits: [{ old: "line two", new: "line 2" }] })
+  assert.equal(standing, "line one\nline 2\n", "the write_file result is the compare value of the next edit")
+  assert.equal(edited.evidence.result["content"], "line one\nline 2\n", "an edit result is new text, shown")
+})

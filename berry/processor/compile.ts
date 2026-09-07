@@ -1,4 +1,5 @@
-import { decodeUtf8 } from "../utils/utf8.ts"
+import { decodeUtf8, encodeUtf8 } from "../utils/utf8.ts"
+import { equalBytes } from "../utils/bytes.ts"
 import { encodeHex } from "../utils/hex.ts"
 import { decodeJson, isJsonObject, jsonText, type Json } from "../utils/json.ts"
 import { Address } from "../memory/address.ts"
@@ -88,6 +89,15 @@ const describeValue = (block: Block, resultBytes: number, window?: Window): Read
   return { address: reference(block.address), ...(value === undefined ? { content: blockText(block, resultBytes, window) } : { value }) }
 }
 
+/** THE ECHO IS NOT SHOWN TWICE: a result whose bytes are exactly a text the invocation's own argument supplied
+ * (write_file text, stdin text) already stands in the window as the model's words; the receipt names the Block
+ * and its size instead of repeating the text. */
+const echoedArgument = (block: Block, args: Json | undefined): boolean => {
+  if (!isJsonObject(args)) return false
+  const data = block.data()
+  return Object.values(args).some((value) => typeof value === "string" && value.length > 0 && equalBytes(encodeUtf8(value), data))
+}
+
 export type Compiled = Readonly<{
   target: Address
   context: Context
@@ -116,7 +126,7 @@ const contextFrame = (memory: Memory, head: Address, read: EventReader) => {
   return frame
 }
 
-const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result" }>, terminal: Address | undefined, caller: string, resultBytes: number, read: EventReader, window?: Window): Readonly<{ content: readonly MessagePart[]; addresses: readonly Address[] }> => {
+const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result" }>, terminal: Address | undefined, caller: string, resultBytes: number, read: EventReader, window?: Window, args?: Json): Readonly<{ content: readonly MessagePart[]; addresses: readonly Address[] }> => {
   const block = memory.get(result.value)
   if (block === undefined) throw new Error(`tool result does not stand: ${result.value}`)
   let returnedContent: readonly MessagePart[] | undefined
@@ -154,7 +164,9 @@ const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result
   // THE PICTURE IS SHOWN: a connected result whose bytes are an image reaches the window as an image part,
   // with a stub naming its type and size, so an image-reading model sees what read_file or load returned.
   const image = terminal === undefined ? imageType(block.data()) : undefined
+  const echoed = terminal === undefined && image === undefined && window === undefined && echoedArgument(block, args)
   const description = image !== undefined ? { address: reference(block.address), mediaType: image, bytes: block.data().length, ...(block.data().length > MEDIA_BYTES ? { shown: false } : {}) }
+    : echoed ? { address: reference(block.address), bytes: block.data().length, content: "the exact text supplied in this call" }
     : returnedContent === undefined ? describeValue(block, resultBytes, window) : {
     address: reference(block.address),
     content: returnedContent.every(part => part.kind === "text") ? returnedContent.map(part => part.text).join("\n")
@@ -340,8 +352,9 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       const id = requestId(event.request, event.slot)
       const terminal = target.edges.length === 0 ? undefined : selected.get(id)
       if (target.edges.length !== 0 && terminal === undefined) throw new Error("context result has no selected return")
-      const window = tools.addressed(requested.tool)?.window?.(inlineValue(argumentBlock(requested.argument)), resultBytes)
-      const projection = resultProjection(memory, event, terminal, invoked.request, resultBytes, read, window)
+      const args = inlineValue(argumentBlock(requested.argument))
+      const window = tools.addressed(requested.tool)?.window?.(args, resultBytes)
+      const projection = resultProjection(memory, event, terminal, invoked.request, resultBytes, read, window, args)
       for (const address of projection.addresses) addresses.add(address.toString())
       if (terminal === undefined) receipt({ role: "tool", call: id, address: reference(event.value), content: projection.content })
       else deliver({ role: "user", source: "machine", call: id, address: reference(event.value), content: projection.content })
