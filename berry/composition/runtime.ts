@@ -18,7 +18,7 @@ import { ComputerTools } from "../world/computer-tools.ts"
 import { FileTools } from "../world/files.ts"
 import { World } from "../world/world.ts"
 import { Build } from "./build.ts"
-import { spiralDepth } from "./governor.ts"
+import { effort } from "./governor.ts"
 import { Diagnostics } from "./diagnostics.ts"
 import { compileSeed } from "./seed.ts"
 import { readSource } from "./source.ts"
@@ -140,10 +140,9 @@ export class Composition {
       memory,
       heads,
       model: (_target, registers) => {
-        const depth = spiralDepth(memory, registers.head)
-        const tier = depth > 0 ? "calm" : "sharp"
-        this.logger.channel("governor")[depth > 0 ? "info" : "trace"]("effort", { tier, spirals: depth })
-        return this.#wire(tier)
+        const held = effort(memory, registers.head)
+        this.logger.channel("governor")[held.reason === "routine" ? "trace" : "info"]("effort", held)
+        return this.#wire(held.tier)
       },
       resultBytes: this.environment.integer("BERRY_RESULT_BYTES", 16 * 1024),
       tools: connected,

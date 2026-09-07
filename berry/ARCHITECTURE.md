@@ -637,11 +637,14 @@ empty assistant turn. Ending the turn empty is the wait gesture only while an
 invocation is pending on the line or something arrived since the snapshot. A
 tool call the limit interrupted is such a generation, carrying why, and never a
 provider failure. Model selection reads the record at the registers' head: the
-composition's effort governor answers an empty-generation rejection with a
-calm wire, hidden reasoning off and the output budget untouched, since visible
-work is never what spiralled, for a run of generations
-that doubles with each spiral on the line: one spiral calms one generation, a
-line that spirals, acts and spirals again earns a longer calm each time. The composition's reasoning wall bounds the spiral itself: under
+composition's effort governor follows the observed load in both directions:
+the opening of a line and trouble, a refused invocation or a rejected
+generation since the last output, run sharp; a routine continuation rides the
+calm wire, hidden reasoning off with the output budget untouched, since visible
+work is never what spiralled; and an empty-generation rejection calms a run of
+generations that doubles with each spiral on the line, whatever else stands:
+one spiral calms one generation, a line that spirals, acts and spirals again
+earns a longer calm each time. The composition's reasoning wall bounds the spiral itself: under
 `BERRY_REASONING_CHARS` a generation streams, and hidden reasoning past the
 wall before any visible item ends it in flight as that same empty limited
 generation, at the wall's cost rather than the output ceiling's; an endpoint
