@@ -55,3 +55,16 @@ test("without a wall the generation is one response and never streams", async ()
   const generation = await new ResponsesModel(plain).generate(context)
   assert.deepEqual(generation.items, [{ kind: "text", text: "plain" }])
 })
+
+test("a stream that ends before its final event is a broken connection the retry loop outlives", async () => {
+  const message = { id: "msg_1", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "whole", annotations: [] }] }
+  const response = { id: "resp_4", object: "response", status: "completed", output: [message], usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } }
+  const whole = created + frame({ type: "response.output_item.added", output_index: 0, sequence_number: 1, item: message }) + frame({ type: "response.completed", sequence_number: 2, response })
+  const bodies = [whole.slice(0, whole.length - 40), created + reasoningAdded, whole]
+  let attempts = 0
+  const fetch: typeof globalThis.fetch = async () => new Response(bodies[attempts++], { headers: { "content-type": "text/event-stream" } })
+  const generation = await new ResponsesModel({ ...modelOptions(fetch, 1000), maxAttempts: 3 }).generate(context)
+  assert.equal(attempts, 3, "a body cut inside its final event and a body cut at an event boundary are each retried")
+  assert.deepEqual(generation.items, [{ kind: "text", text: "whole" }])
+  await assert.rejects(new ResponsesModel({ ...modelOptions(async () => new Response(created, { headers: { "content-type": "text/event-stream" } }), 1000), maxAttempts: 1 }).generate(context), /stream ended before its final event/)
+})

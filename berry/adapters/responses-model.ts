@@ -130,26 +130,47 @@ export class ResponsesModel implements Model {
 
   /** One streamed generation under the reasoning wall. The final event carries the whole response, read by the same
    * codec as an unstreamed one; hidden reasoning past the wall before any visible item aborts the stream and stands
-   * as an empty limited generation. */
+   * as an empty limited generation. THE FINAL EVENT: a body that ends before it is a broken connection the retry loop
+   * outlives, whether it ends at an event boundary or inside an event, which the SDK, parsing each event as it
+   * arrives, surfaces as a syntax error. */
   async #walled(client: OpenAI, request: ResponseCreateParamsNonStreaming, wall: number, log: Logger, requestOptions: Readonly<{ signal: AbortSignal }> | undefined): Promise<Readonly<{ completion: Response; generation: Generation }>> {
+    const began = performance.now()
     const stream = await client.responses.create({ ...request, stream: true }, requestOptions)
     let hidden = 0
     let visible = false
+    let visibleMs: number | undefined
+    let events = 0
+    let items = 0
     let id = ""
-    for await (const event of stream) {
-      if (event.type === "response.created") id = event.response.id
-      else if (event.type === "response.reasoning_text.delta" || event.type === "response.reasoning_summary_text.delta") hidden += event.delta.length
-      else if (event.type === "response.output_item.added") visible ||= event.item.type !== "reasoning"
-      else if (event.type === "response.completed" || event.type === "response.incomplete" || event.type === "response.failed") {
-        return { completion: event.response, generation: responsesGeneration(this.#identity, event.response) }
+    let final: Response | undefined
+    const streamEnd = (end: string): void => log.debug("model.stream.end", () => ({ end, events, items, hiddenChars: hidden, ...(visibleMs === undefined ? {} : { visibleMs: Math.round(visibleMs) }), ms: Math.round(performance.now() - began) }))
+    try {
+      for await (const event of stream) {
+        events += 1
+        if (event.type === "response.created") id = event.response.id
+        else if (event.type === "response.reasoning_text.delta" || event.type === "response.reasoning_summary_text.delta") hidden += event.delta.length
+        else if (event.type === "response.output_item.added") {
+          items += 1
+          if (!visible && event.item.type !== "reasoning") { visible = true; visibleMs = performance.now() - began }
+        }
+        else if (event.type === "response.completed" || event.type === "response.incomplete" || event.type === "response.failed") { final = event.response; streamEnd(event.type); break }
+        if (!visible && hidden > wall) {
+          stream.controller.abort()
+          log.warn("model.reasoning.wall", { wall, hidden })
+          streamEnd("reasoning_wall")
+          const completion = { id, status: "incomplete", incomplete_details: { reason: "reasoning_wall" }, output: [] } as unknown as Response
+          return { completion, generation: { items: [], finishReason: "limit" } }
+        }
       }
-      if (!visible && hidden > wall) {
-        stream.controller.abort()
-        log.warn("model.reasoning.wall", { wall, hidden })
-        const completion = { id, status: "incomplete", incomplete_details: { reason: "reasoning_wall" }, output: [] } as unknown as Response
-        return { completion, generation: { items: [], finishReason: "limit" } }
-      }
+    } catch (error) {
+      streamEnd("broken")
+      if (brokenTransport(error)) throw error
+      throw new OpenAI.APIConnectionError({ message: `${this.#identity.model} stream broke before its final event`, ...(error instanceof Error ? { cause: error } : {}) })
     }
-    throw new Error(`${this.#identity.model} stream ended without a final response`)
+    if (final === undefined) {
+      streamEnd("ended")
+      throw new OpenAI.APIConnectionError({ message: `${this.#identity.model} stream ended before its final event` })
+    }
+    return { completion: final, generation: responsesGeneration(this.#identity, final) }
   }
 }

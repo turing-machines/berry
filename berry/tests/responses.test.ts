@@ -29,6 +29,9 @@ test("Responses statuses cannot turn provider failure or a partial batch into su
   assert.equal(cut.finishReason, "limit")
   assert.deepEqual(cut.items, [], "a batch the limit interrupted executes nothing: it is a limited generation that carries why")
   assert.match(cut.limit ?? "", /interrupted a tool call/)
+  const torn = response({ status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [message, { ...call, status: "in_progress", arguments: '{"value":"abc' }] })
+  assert.equal(torn.finishReason, "limit")
+  assert.deepEqual(torn.items, [], "the cut call's argument text is never read, whatever status the provider gives the cut item")
 })
 
 test("a text-only model receives a media part's label, never its bytes", () => {

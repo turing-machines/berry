@@ -137,10 +137,11 @@ export const responsesGeneration = (identity: ResponsesIdentity, response: Respo
   if (!Array.isArray(response.output)) throw new Error(`${identity.model} returned no Responses output`)
   if (response.status !== "completed" && !(response.status === "incomplete" && response.incomplete_details?.reason === "max_output_tokens")) throw new Error(`${identity.model} returned unsupported Responses status: ${response.status}`)
   const output = response.output as unknown as readonly Json[]
-  const items = outputItems(output)
   const ids = output.flatMap(value => { const item = jsonObject(value, "Responses output item"); return item["type"] === "function_call" ? [text(item["call_id"], "call ID")] : [] })
   if (new Set(ids).size !== ids.length) throw new Error("Responses output has duplicate call IDs")
   const continuation = { mediaType: continuationMediaType, data: encodeJson({ ...identity, output }) }
+  // THE CUT CALL: the limit interrupted a call, so no argument is read; a cut argument repairs into a whole one that
+  // says something else, and the cut item's own status is the provider's to spell.
   if (response.status === "incomplete" && ids.length > 0) return Object.freeze({
     items: Object.freeze([]),
     finishReason: "limit",
@@ -148,7 +149,7 @@ export const responsesGeneration = (identity: ResponsesIdentity, response: Respo
     continuation,
   })
   return Object.freeze({
-    items: Object.freeze(items),
+    items: Object.freeze(outputItems(output)),
     finishReason: response.status === "incomplete" ? "limit" : ids.length > 0 ? "tool" : "stop",
     continuation,
   })
