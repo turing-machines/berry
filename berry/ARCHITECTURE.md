@@ -627,10 +627,10 @@ again under the ordinary step bound. It never fabricates an invocation. A
 Generation that reached its output limit with no text and no call is also a
 rejection: the window must change and teach, never grow by an empty assistant
 turn. A tool call the limit interrupted is such a generation, carrying why, and
-never a provider failure. Model selection reads the compiled window: the
-composition's effort governor answers a trailing empty-limit rejection with a
-calm wire, low reasoning effort and a bounded output, until a generation
-produces. A provider failure reported inside a response body (`server_error`,
+never a provider failure. Model selection reads the record at the registers'
+head: the composition's effort governor answers a trailing empty-limit
+rejection with a calm wire, low reasoning effort and a bounded output, until a
+generation produces. A provider failure reported inside a response body (`server_error`,
 `rate_limit_exceeded`) is retried like its HTTP kin. `BERRY_MAX_OUTPUT` is deployment policy over one
 generation's output; the catalog holds the model's own ceiling. A
 raw call whose visible target cannot decode as a ContextDescriptor and is not

@@ -16,8 +16,8 @@ export interface HeadStorage {
   compareExchange(expected: Address | undefined, replacement: Address): boolean
 }
 
-/** Model selection is Machine scheduling state, judged fresh from the compiled window; it is never embedded in a Block. */
-export type ModelSelection = (target: Address, registers: Registers, context: Context) => Model
+/** Model selection is Machine scheduling state, judged fresh from the record at the registers' head; it is never embedded in a Block. */
+export type ModelSelection = (target: Address, registers: Registers) => Model
 
 export type MachineTrace =
   | Readonly<{ kind: "machine.start"; head: string; restored: boolean }>
@@ -287,7 +287,7 @@ export class Machine {
           this.#observe?.({ kind: "machine.model", head: decision.toString(), target: compiled.target.toString(), tag: registers.tag.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }), request: compiled.context.request, turn: compiled.context.messages.length, step })
           const generation = await Promise.resolve().then(() => {
             cancellation.throwIfAborted()
-            return this.#model(compiled.target, registers, compiled.context).generate(compiled.context, cancellation)
+            return this.#model(compiled.target, registers).generate(compiled.context, cancellation)
           }).catch((error: unknown) => {
             this.#observe?.({ kind: "machine.model.failed", head: decision.toString(), step, cancelled: cancellation.aborted })
             cancellation.throwIfAborted()

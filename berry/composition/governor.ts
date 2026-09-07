@@ -1,20 +1,29 @@
-import { isObservation, type Context } from "../processor/model.ts"
+import type { Address } from "../memory/address.ts"
+import type { Memory } from "../memory/memory.ts"
+import { readEvent } from "../processor/record.ts"
+import { predecessor } from "../processor/registers.ts"
 import { EMPTY_LIMIT_REASON } from "../processor/processor.ts"
 
 /** THE EFFORT GOVERNOR (cpufreq canon: the performance state follows the observed load; the processor stays
- * timeless and economy stays composition policy). Each generation is judged fresh from the compiled window: the
- * number of trailing rejections that were reasoning spirals, generations that reached their output limit
- * carrying nothing. One or more means the next generation runs calm: low reasoning effort and a bounded output,
- * so a spiral costs a fraction of the budget and the model is pushed to act. A generation that produces
- * anything ends the calm. */
-export const spiralDepth = (context: Context): number => {
+ * timeless and economy stays composition policy). Each generation is judged fresh from the record at the
+ * registers' head: the number of trailing rejections that were reasoning spirals, generations that reached their
+ * output limit carrying nothing. One or more means the next generation runs calm: low reasoning effort and a
+ * bounded output, so a spiral costs a fraction of the budget and the model is pushed to act. A generation that
+ * produced anything, or any other event, ends the calm. */
+export const spiralDepth = (memory: Memory, head: Address): number => {
   let depth = 0
-  for (let at = context.messages.length - 1; at >= 0; at -= 1) {
-    const message = context.messages[at]!
-    if (isObservation(message)) continue
-    const text = message.role === "user" && !("source" in message) && message.content[0]?.kind === "text" ? message.content[0].text : ""
-    if (!text.startsWith(`generation rejected: ${EMPTY_LIMIT_REASON}`)) break
+  let cursor: Address | undefined = head
+  let event = readEvent(memory, cursor)
+  if (event.kind === "observation") {
+    cursor = predecessor(memory, event)
+    if (cursor === undefined) return 0
+    event = readEvent(memory, cursor)
+  }
+  while (event.kind === "rejection" && event.reason === EMPTY_LIMIT_REASON) {
     depth += 1
+    cursor = predecessor(memory, event)
+    if (cursor === undefined) break
+    event = readEvent(memory, cursor)
   }
   return depth
 }

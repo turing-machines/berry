@@ -116,7 +116,7 @@ Before each Model generation, Machine records an addressed observation of the
 shared run budget and the current computation's own step usage. The runtime's
 explicit clock also supplies elapsed milliseconds, and under `BERRY_DEADLINE_S`
 the remaining wall clock beside them. The composition's effort governor reads
-the compiled window: after a generation that reached its output limit carrying
+the record at the head: after a generation that reached its output limit carrying
 nothing, the next one runs calm (low reasoning effort, output bounded to 8192)
 until a generation produces something. Counts include the admitted
 generation; resuming begins a new run budget. Processor projects the current

@@ -129,8 +129,8 @@ export class Composition {
     const machine = new Machine({
       memory,
       heads,
-      model: (_target, _registers, context) => {
-        const depth = spiralDepth(context)
+      model: (_target, registers) => {
+        const depth = spiralDepth(memory, registers.head)
         if (depth > 0) this.logger.channel("governor").info("effort", { tier: "calm", spirals: depth })
         return this.#wire(depth > 0 ? "calm" : "sharp")
       },
