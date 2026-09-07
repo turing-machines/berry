@@ -38,6 +38,7 @@ export class Composition {
   readonly world: World
   readonly modelNames: readonly string[]
   readonly #factory: ModelFactory
+  readonly #catalog: ModelCatalog
   readonly #computerTools: ComputerTools
   #modelName: string
   readonly #overrides: Readonly<{ maxOutput: number }> | undefined
@@ -57,6 +58,7 @@ export class Composition {
     const diagnostics = new Diagnostics(this.logger, () => performance.now())
     const memory = new Memory(new FileStorage(join(directory, "blocks")), diagnostics.observe)
     const catalog = ModelCatalog.fromFile(join(ROOT, "catalog", "models.yaml"))
+    this.#catalog = catalog
     this.modelNames = catalog.names()
     this.#factory = new ModelFactory({
       catalog,
@@ -164,9 +166,11 @@ export class Composition {
   #wire(tier: "sharp" | "calm"): Model {
     const standing = this.#wires.get(tier)
     if (standing !== undefined) return standing
+    // The calm wire turns hidden reasoning off: measured 2026-09-07 on minimax-m3 behind the router, effort low still
+    // reasoned to the cap while effort none answered at once; an OpenAI endpoint takes minimal as its floor.
     const model = tier === "sharp"
       ? this.#factory.create(this.#modelName, this.#overrides)
-      : this.#factory.create(this.#modelName, { maxOutput: Math.min(this.#overrides?.maxOutput ?? CALM_OUTPUT, CALM_OUTPUT), reasoningEffort: "low" })
+      : this.#factory.create(this.#modelName, { maxOutput: Math.min(this.#overrides?.maxOutput ?? CALM_OUTPUT, CALM_OUTPUT), reasoningEffort: this.#catalog.entry(this.#modelName).provider.protocol === "openrouter" ? "none" : "minimal" })
     this.#wires.set(tier, model)
     return model
   }

@@ -7,8 +7,8 @@ import { EMPTY_LIMIT_REASON } from "../processor/processor.ts"
 /** THE EFFORT GOVERNOR (cpufreq canon: the performance state follows the observed load; the processor stays
  * timeless and economy stays composition policy). Each generation is judged fresh from the record at the
  * registers' head: the number of trailing rejections that were reasoning spirals, generations that reached their
- * output limit carrying nothing. One or more means the next generation runs calm: low reasoning effort and a
- * bounded output, so a spiral costs a fraction of the budget and the model is pushed to act. A generation that
+ * output limit carrying nothing. One or more means the next generation runs calm: hidden reasoning off (or at the
+ * endpoint's floor) and a bounded output, so a spiral costs a fraction of the budget and the model is pushed to act. A generation that
  * produced anything, or any other event, ends the calm. */
 export const spiralDepth = (memory: Memory, head: Address): number => {
   let depth = 0

@@ -119,8 +119,8 @@ shared run budget and the current computation's own step usage. The runtime's
 explicit clock also supplies elapsed milliseconds, and under `BERRY_DEADLINE_S`
 the remaining wall clock beside them. The composition's effort governor reads
 the record at the head: after a generation that reached its output limit carrying
-nothing, the next one runs calm (low reasoning effort, output bounded to 8192)
-until a generation produces something. Counts include the admitted
+nothing, the next one runs calm (hidden reasoning off, or at the endpoint's
+floor, output bounded to 8192) until a generation produces something. Counts include the admitted
 generation; resuming begins a new run budget. Processor projects the current
 sample as a machine-attributed message, while older samples remain in the graph.
 Provider adapters encode the resulting Context without adding machine policy.
