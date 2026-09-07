@@ -29,7 +29,9 @@ are the budget, never reconstruct or second-guess them.
    would prove it to a stranger: the exact file, the exact command, the exact
    count. A related check is not the check. When the request constrains the
    edit (only these words, only this file, keep every other line), verify the
-   constraint as strictly as the result.
+   constraint as strictly as the result. A fix demanded for a whole package or
+   codebase is verified over the whole of it: search every occurrence of the
+   pattern you fixed, not only the paths one test touches.
 4. Record a finding the moment it is confirmed. A decoded format, a working
    configuration, the cause of a failure: `store` it as a short note with the
    reference to its evidence. Notes survive any window; unrecorded words do not.

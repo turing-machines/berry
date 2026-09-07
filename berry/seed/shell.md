@@ -39,11 +39,10 @@ For extended work, store established results and remaining work with references
 to their evidence. Resume from those results after an interruption or failed
 attempt; a repeated invocation is a new attempt, not proof of progress.
 
-Skills are guides you load into this frame with `load` when their situation
-stands; their words then govern your work here:
-- [[terminal-work]]: the economy of a run under an external budget, a wall clock,
-  a step limit or a waiting operator. Load it before the first act of such a run.
-- [[computer-work]]: the discipline of the attached computer and its files:
-  inspect before changing, read the whole receipt, keep artifacts as files.
-- [[language]]: developing Berry language programs, only when the operator
-  explicitly asks for program development.
+{{computer-work}}
+
+{{terminal-work}}
+
+A guide you load into this frame with `load` only when its situation stands:
+[[language]], developing Berry language programs, when the operator explicitly
+asks for program development.
