@@ -256,8 +256,49 @@ const lineSites = (text: string, lines: readonly string[], edit: Extract<Edit, {
   return sites
 }
 
-/** Why an old text is absent, with the mending act: the closest lines the file does hold. */
-const absence = (lines: readonly string[], old: string): string => {
+const clip = (line: string, around: number, width = 160): string => {
+  const start = Math.max(0, around - Math.floor(width / 2))
+  const end = Math.min(line.length, start + width)
+  return `${start > 0 ? "…" : ""}${line.slice(start, end)}${end < line.length ? "…" : ""}`
+}
+
+/** Where two texts of one length part: the shared prefix and suffix around the difference. */
+const divergence = (left: string, right: string): Readonly<{ prefix: number; suffix: number }> => {
+  let prefix = 0
+  while (prefix < left.length && prefix < right.length && left[prefix] === right[prefix]) prefix += 1
+  let suffix = 0
+  while (suffix < left.length - prefix && suffix < right.length - prefix && left[left.length - 1 - suffix] === right[right.length - 1 - suffix]) suffix += 1
+  return { prefix, suffix }
+}
+
+const FRAGMENT_TEXT = 512 * 1024
+const FRAGMENT_OLD = 400
+
+/** A single-line old against every window of its length in the file: the closest fragment, its line and column, and the exact
+ * place it parts from old. Bigram containment over whole lines would call any fragment 99% present in a paragraph-long line. */
+const closestFragment = (text: string, lines: readonly string[], old: string): string | undefined => {
+  if (old.includes("\n") || old.length < 4 || old.length > FRAGMENT_OLD || text.length > FRAGMENT_TEXT) return undefined
+  const target = old.trim()
+  let best = { score: 0, at: 0 }
+  for (let at = 0; at + target.length <= text.length; at += 1) {
+    const score = similarity(target, text.slice(at, at + target.length))
+    if (score > best.score) best = { score, at }
+  }
+  if (best.score < 0.6) return undefined
+  const fragment = text.slice(best.at, best.at + target.length)
+  const line = lineAt(text, best.at)
+  const lineStart = lineStarts(lines)[line - 1] ?? 0
+  const column = best.at - lineStart + 1
+  const { prefix, suffix } = divergence(target, fragment)
+  const oldPart = target.slice(prefix, target.length - suffix)
+  const filePart = fragment.slice(prefix, fragment.length - suffix)
+  return `old text does not occur; the closest text is at line ${line}, column ${column}: ${JSON.stringify(clip(fragment, prefix, 200))}${oldPart === "" && filePart === "" ? "" : ` (old says ${JSON.stringify(oldPart)} where the file says ${JSON.stringify(filePart)})`}; copy the file's text exactly`
+}
+
+/** Why an old text is absent, with the mending act: the closest fragment or the closest lines the file does hold. */
+const absence = (lines: readonly string[], old: string, text: string): string => {
+  const fragment = closestFragment(text, lines, old)
+  if (fragment !== undefined) return fragment
   const wanted = old.split("\n").map((line) => line.trim()).filter((line, at, held) => !(line === "" && (at === 0 || at === held.length - 1)))
   if (wanted.length === 0 || wanted.length > 40) return "old text does not occur"
   const target = wanted.join("\n")
@@ -269,7 +310,7 @@ const absence = (lines: readonly string[], old: string): string => {
   if (best.score < 0.5) return "old text does not occur"
   const from = best.at + 1
   const to = best.at + wanted.length
-  const quoted = lines.slice(best.at, to).map((line, k) => `${from + k}\t${line}`).join("\n")
+  const quoted = lines.slice(best.at, to).map((line, k) => `${from + k}\t${line.length > 240 ? clip(line, 0, 240) : line}`).join("\n")
   return `old text does not occur; the closest lines are ${from === to ? `line ${from}` : `lines ${from}-${to}`} (they hold ${Math.min(99, Math.round(best.score * 100))}% of old's text), copy them exactly:\n${quoted}`
 }
 
@@ -287,7 +328,7 @@ const locate = (text: string, lines: readonly string[], edit: Extract<Edit, { ki
   if (sites.length === 0) {
     // THE STANDING EDIT: the new text already stands once where the old is absent; the edit was made
     if (edit.replacement.trim() !== "" && offsetsOf(text, edit.replacement).length === 1) return []
-    throw new Error(`${label}: ${absence(lines, edit.old)}`)
+    throw new Error(`${label}: ${absence(lines, edit.old, text)}`)
   }
   if (edit.expect !== undefined && sites.length !== edit.expect) throw new Error(`${label} expected ${edit.expect} matches, found ${sites.length}`)
   if (!edit.all && sites.length !== 1) {
