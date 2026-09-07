@@ -41,7 +41,7 @@ export class Composition {
   readonly #catalog: ModelCatalog
   readonly #computerTools: ComputerTools
   #modelName: string
-  readonly #overrides: Readonly<{ maxOutput: number }> | undefined
+  readonly #overrides: Readonly<{ maxOutput?: number; reasoningWall?: number }>
   /** The wires of the selected catalog row: sharp, and calm for the generation after a reasoning spiral. */
   #wires = new Map<"sharp" | "calm", Model>()
 
@@ -75,7 +75,10 @@ export class Composition {
     this.#modelName = this.environment.get("BERRY_MODEL") ?? "gpt-4o-mini"
     // BERRY_MAX_OUTPUT is deployment policy over one generation's output; the catalog holds the model's own ceiling.
     const maxOutput = this.environment.integer("BERRY_MAX_OUTPUT", 0)
-    this.#overrides = maxOutput > 0 ? { maxOutput } : undefined
+    // BERRY_REASONING_CHARS is the reasoning wall: hidden reasoning one generation may spend before its first visible
+    // item, in characters of the streamed reasoning text (about four per token). 0 removes the wall and the stream.
+    const reasoningWall = this.environment.integer("BERRY_REASONING_CHARS", 65_536)
+    this.#overrides = { ...(maxOutput > 0 ? { maxOutput } : {}), ...(reasoningWall > 0 ? { reasoningWall } : {}) }
     this.#wire("sharp")
 
     const heads = new FileHead(directory)
@@ -170,7 +173,7 @@ export class Composition {
     // reasoned to the cap while effort none answered at once; an OpenAI endpoint takes minimal as its floor.
     const model = tier === "sharp"
       ? this.#factory.create(this.#modelName, this.#overrides)
-      : this.#factory.create(this.#modelName, { maxOutput: Math.min(this.#overrides?.maxOutput ?? CALM_OUTPUT, CALM_OUTPUT), reasoningEffort: this.#catalog.entry(this.#modelName).provider.protocol === "openrouter" ? "none" : "minimal" })
+      : this.#factory.create(this.#modelName, { ...this.#overrides, maxOutput: Math.min(this.#overrides.maxOutput ?? CALM_OUTPUT, CALM_OUTPUT), reasoningEffort: this.#catalog.entry(this.#modelName).provider.protocol === "openrouter" ? "none" : "minimal" })
     this.#wires.set(tier, model)
     return model
   }

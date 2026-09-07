@@ -55,7 +55,13 @@ export const observeGeneration = async (
         requestId: response.headers.get("x-request-id"),
         retryAfter: response.headers.get("retry-after"),
       })
-      if (options.wire !== undefined) options.wire.capture({ ...exchange, attempt, requestBody, status: response.status, responseBody: await response.clone().text() })
+      if (options.wire !== undefined) {
+        const wire = options.wire
+        const capture = (responseBody: string): void => wire.capture({ ...exchange, attempt, requestBody, status: response.status, responseBody })
+        // A streamed body is read by the SDK as it arrives; the copy is captured when the stream ends, or aborts.
+        if (/^text\/event-stream/.test(response.headers.get("content-type") ?? "")) void response.clone().text().then(capture, (error: unknown) => wire.capture({ ...exchange, attempt, requestBody, error: errorMessage(error) }))
+        else capture(await response.clone().text())
+      }
       return response
     } catch (error) {
       log[signal?.aborted === true ? "info" : "warn"]("model.http.failed", { attempt, ms: performance.now() - began, ...modelError(error) })

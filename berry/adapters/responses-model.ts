@@ -1,5 +1,5 @@
 import OpenAI from "openai"
-import type { ResponseCreateParamsNonStreaming } from "openai/resources/responses/responses"
+import type { Response, ResponseCreateParamsNonStreaming } from "openai/resources/responses/responses"
 import { setTimeout as delay } from "node:timers/promises"
 import { isJsonObject, type Json } from "../utils/json.ts"
 import type { Logger, WireSink } from "../utils/log.ts"
@@ -18,6 +18,12 @@ export type ResponsesModelOptions = Readonly<{
   /** Whether the model takes image input; default true. */
   vision?: boolean
   reasoningEffort?: ReasoningEffort
+  /** THE REASONING WALL: characters of hidden reasoning one generation may spend before its first visible item.
+   * Under a wall the generation streams; reasoning past the wall with nothing visible yet ends the generation as an
+   * empty limited one, the spiral the processor rejects and the effort governor calms, at the wall's cost instead of
+   * the output ceiling's. Absent, the generation is one response. Endpoints that do not stream hidden reasoning
+   * never reach the wall. */
+  reasoningWall?: number
   upstream?: readonly string[]
   maxAttempts: number
   timeoutMs: number
@@ -85,6 +91,7 @@ export class ResponsesModel implements Model {
 
   constructor(options: ResponsesModelOptions) {
     for (const key of ["maxOutput", "maxRequestBytes", "maxAttempts", "timeoutMs"] as const) if (!Number.isSafeInteger(options[key]) || options[key] <= 0) throw new Error(`${key} must be a positive integer`)
+    if (options.reasoningWall !== undefined && (!Number.isSafeInteger(options.reasoningWall) || options.reasoningWall <= 0)) throw new Error("reasoningWall must be a positive integer")
     this.#options = options
     this.#identity = { provider: options.provider, model: options.model, endpoint: options.endpoint ?? (options.provider === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.openai.com/v1"), vision: options.vision ?? true }
     this.#client = new OpenAI({ apiKey: options.key, baseURL: this.#identity.endpoint, maxRetries: 0, timeout: options.timeoutMs, fetch: options.fetch, logLevel: "off" })
@@ -105,7 +112,10 @@ export class ResponsesModel implements Model {
       const started = performance.now()
       for (let attempt = 1; ; attempt++) {
         try {
-          const completion = await this.#client.withOptions({ fetch }).responses.create(request, signal === undefined ? undefined : { signal })
+          const client = this.#client.withOptions({ fetch })
+          const requestOptions = signal === undefined ? undefined : { signal }
+          if (options.reasoningWall !== undefined) return await this.#walled(client, request, options.reasoningWall, log, requestOptions)
+          const completion = await client.responses.create(request, requestOptions)
           return { completion, generation: responsesGeneration(this.#identity, completion) }
         } catch (error) {
           const reason = retryReason(error, options.provider)
@@ -116,5 +126,30 @@ export class ResponsesModel implements Model {
         }
       }
     })
+  }
+
+  /** One streamed generation under the reasoning wall. The final event carries the whole response, read by the same
+   * codec as an unstreamed one; hidden reasoning past the wall before any visible item aborts the stream and stands
+   * as an empty limited generation. */
+  async #walled(client: OpenAI, request: ResponseCreateParamsNonStreaming, wall: number, log: Logger, requestOptions: Readonly<{ signal: AbortSignal }> | undefined): Promise<Readonly<{ completion: Response; generation: Generation }>> {
+    const stream = await client.responses.create({ ...request, stream: true }, requestOptions)
+    let hidden = 0
+    let visible = false
+    let id = ""
+    for await (const event of stream) {
+      if (event.type === "response.created") id = event.response.id
+      else if (event.type === "response.reasoning_text.delta" || event.type === "response.reasoning_summary_text.delta") hidden += event.delta.length
+      else if (event.type === "response.output_item.added") visible ||= event.item.type !== "reasoning"
+      else if (event.type === "response.completed" || event.type === "response.incomplete" || event.type === "response.failed") {
+        return { completion: event.response, generation: responsesGeneration(this.#identity, event.response) }
+      }
+      if (!visible && hidden > wall) {
+        stream.controller.abort()
+        log.warn("model.reasoning.wall", { wall, hidden })
+        const completion = { id, status: "incomplete", incomplete_details: { reason: "reasoning_wall" }, output: [] } as unknown as Response
+        return { completion, generation: { items: [], finishReason: "limit" } }
+      }
+    }
+    throw new Error(`${this.#identity.model} stream ended without a final response`)
   }
 }

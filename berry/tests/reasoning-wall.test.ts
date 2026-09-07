@@ -1,0 +1,57 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { ResponsesModel } from "../adapters/responses-model.ts"
+import type { Context } from "../processor/model.ts"
+
+const context: Context = { request: "r", system: "S", messages: [{ role: "user", content: [{ kind: "text", text: "hi" }] }], tools: [], addresses: [] }
+const frame = (event: Record<string, unknown>): string => `event: ${String(event["type"])}\ndata: ${JSON.stringify(event)}\n\n`
+const created = frame({ type: "response.created", sequence_number: 0, response: { id: "resp_1", object: "response", status: "in_progress", output: [] } })
+const reasoningAdded = frame({ type: "response.output_item.added", output_index: 0, sequence_number: 1, item: { id: "rs_1", type: "reasoning", status: "in_progress", summary: [] } })
+const delta = (n: number): string => frame({ type: "response.reasoning_text.delta", output_index: 0, item_id: "rs_1", content_index: 0, sequence_number: n, delta: "x".repeat(100) })
+const modelOptions = (fetch: typeof globalThis.fetch, reasoningWall: number) =>
+  ({ provider: "openrouter" as const, key: "fixture", model: "fixture-model", maxOutput: 4096, maxRequestBytes: 100_000, maxAttempts: 1, timeoutMs: 1000, reasoningWall, fetch })
+
+test("the reasoning wall ends a streamed spiral in flight: an empty limited generation, the request aborted", async () => {
+  let signal: AbortSignal | null | undefined
+  let cancelled = false
+  let sent = 0
+  const encoder = new TextEncoder()
+  const fetch: typeof globalThis.fetch = async (_url, init) => {
+    signal = init?.signal
+    assert.equal((JSON.parse(init!.body as string) as { stream?: boolean }).stream, true, "under a wall the generation streams")
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += 1
+        controller.enqueue(encoder.encode(sent === 1 ? created + reasoningAdded : delta(sent)))
+      },
+      cancel() { cancelled = true },
+    })
+    return new Response(body, { headers: { "content-type": "text/event-stream" } })
+  }
+  const generation = await new ResponsesModel(modelOptions(fetch, 1000)).generate(context)
+  assert.deepEqual(generation, { items: [], finishReason: "limit" })
+  assert.ok(sent >= 11 && sent < 40, `the stream stopped at the wall, not at the ceiling: ${sent} frames`)
+  assert.equal(signal?.aborted, true)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(cancelled, true, "the body is released")
+})
+
+test("under the wall a streamed generation is read whole from its final event by the one codec", async () => {
+  const message = { id: "msg_1", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "done", annotations: [] }] }
+  const response = { id: "resp_2", object: "response", status: "completed", output: [{ id: "rs_1", type: "reasoning", summary: [] }, message], usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } }
+  const body = created + reasoningAdded + delta(2) + delta(3) + frame({ type: "response.output_item.added", output_index: 1, sequence_number: 4, item: message }) + frame({ type: "response.completed", sequence_number: 5, response })
+  const fetch: typeof globalThis.fetch = async () => new Response(body, { headers: { "content-type": "text/event-stream" } })
+  const generation = await new ResponsesModel(modelOptions(fetch, 1000)).generate(context)
+  assert.equal(generation.finishReason, "stop")
+  assert.deepEqual(generation.items, [{ kind: "text", text: "done" }])
+})
+
+test("without a wall the generation is one response and never streams", async () => {
+  const fetch: typeof globalThis.fetch = async (_url, init) => {
+    assert.equal((JSON.parse(init!.body as string) as { stream?: boolean }).stream, undefined)
+    return new Response(JSON.stringify({ id: "resp_3", status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "plain" }] }] }), { headers: { "content-type": "application/json" } })
+  }
+  const { reasoningWall: _wall, ...plain } = modelOptions(fetch, 1)
+  const generation = await new ResponsesModel(plain).generate(context)
+  assert.deepEqual(generation.items, [{ kind: "text", text: "plain" }])
+})

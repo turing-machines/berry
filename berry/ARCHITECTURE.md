@@ -639,7 +639,11 @@ tool call the limit interrupted is such a generation, carrying why, and never a
 provider failure. Model selection reads the record at the registers' head: the
 composition's effort governor answers a trailing empty-generation rejection
 with a calm wire, hidden reasoning off and a bounded output, until a generation
-produces. A provider failure reported inside a response body (`server_error`,
+produces. The composition's reasoning wall bounds the spiral itself: under
+`BERRY_REASONING_CHARS` a generation streams, and hidden reasoning past the
+wall before any visible item ends it in flight as that same empty limited
+generation, at the wall's cost rather than the output ceiling's; an endpoint
+that streams no hidden reasoning never reaches the wall. A provider failure reported inside a response body (`server_error`,
 `rate_limit_exceeded`) is retried like its HTTP kin. `BERRY_MAX_OUTPUT` is deployment policy over one
 generation's output; the catalog holds the model's own ceiling. A
 raw call whose visible target cannot decode as a ContextDescriptor and is not
@@ -806,7 +810,12 @@ authority cannot reinterpret an immutable historical result.
 
 `read_file`, `write_file`, `edit_file`, `import_directory`, and
 `export_directory` are independently connected World tools over a confined
-filesystem port. Paths remain external arguments. File bytes become ordinary
+filesystem port. Paths remain external arguments. `write_file` creates: a file
+that stands is changed by `edit_file` at the cost of the changed lines, or
+replaced whole only by naming its standing content in `replace`, the compare
+value `edit_file` takes in `from`, so nothing is overwritten unseen and a whole
+rewrite is an explicit act; writing the standing content again is the replay.
+File bytes become ordinary
 Blocks; directory structure uses the application graph protocol in section 7.
 A directory import is admitted whole, against the byte, entry and depth limits,
 before its first Block: a refused tree leaves no trace, and the refusal names

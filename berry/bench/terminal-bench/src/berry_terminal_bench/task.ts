@@ -2,9 +2,13 @@
  * One Terminal-Bench attempt on the language machine.
  *
  * The task instruction is the operator's input; the machine runs until its head
- * is terminal or the run faults (step budget, provider failure). The last stdout
- * line is a {"berry": ...} summary the Harbor adapter records as trial metadata.
- * The process always exits 0: the verifier judges what stands in /app.
+ * is terminal or the run faults (step budget, provider failure). THE SECOND LOOK:
+ * a return that arrives with wall clock to spare is answered once, as an operator
+ * would answer "let me write the file:" with "go on": the runner delivers one more
+ * input naming the remaining time and asking for the acceptance's own proof; the
+ * next return is final. The last stdout line is a {"berry": ...} summary the
+ * Harbor adapter records as trial metadata. The process always exits 0: the
+ * verifier judges what stands in /app.
  *
  *   BERRY_DIR=/logs/agent/berry/.berry BERRY_WORKSPACE=/app BERRY_MODEL=minimax-m3 \
  *   BERRY_COMPUTER_UNSAFE=1 node scripts/task.ts --file instruction.md
@@ -18,13 +22,25 @@ const file = at === -1 ? undefined : process.argv[at + 1]
 if (file === undefined) throw new Error("usage: node scripts/task.ts --file <instruction.md>")
 const text = readFileSync(resolve(file), "utf8")
 
+/** Below this much remaining wall clock a second look could not finish; the first return stands. */
+const SECOND_LOOK_FLOOR_MS = 90_000
+const secondLook = (seconds: number): string =>
+  `The run has not ended: ${seconds} seconds of the wall-clock budget remain, and no one has judged the result yet. Prove the acceptance relation the task states with its own observation on the destination, and continue the work if it does not hold. When it holds, end the turn: that ends the run.`
+
 const composition = new Composition(process.env)
 const started = Date.now()
+const deadlineMs = Number(process.env["BERRY_DEADLINE_S"] ?? 0) * 1000
 const summary: Record<string, unknown> = { model: composition.modelName, origin: composition.world.head.toString() }
 try {
   const result = await composition.world.input([{ kind: "text", text }])
   summary.steps = result.steps
   summary.outcome = "returned"
+  const remaining = deadlineMs > 0 ? deadlineMs - (Date.now() - started) : 0
+  if (remaining > SECOND_LOOK_FLOOR_MS) {
+    const look = await composition.world.input([{ kind: "text", text: secondLook(Math.round(remaining / 1000)) }])
+    summary.steps = result.steps + look.steps
+    summary.secondLook = { remainingMs: remaining, steps: look.steps }
+  }
 } catch (error) {
   summary.outcome = "fault"
   summary.fault = error instanceof Error ? error.message : String(error)

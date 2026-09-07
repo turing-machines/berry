@@ -27,7 +27,7 @@ export class ModelFactory {
     this.#scheduler = options.maxConcurrency === undefined ? undefined : new ModelScheduler(options.maxConcurrency, options.log)
   }
 
-  create(name: string, overrides?: Readonly<{ maxOutput?: number; reasoningEffort?: ReasoningEffort }>): Model {
+  create(name: string, overrides?: Readonly<{ maxOutput?: number; reasoningEffort?: ReasoningEffort; reasoningWall?: number }>): Model {
     const entry = this.#options.catalog.entry(name)
     const key = this.#options.environment[entry.provider.authEnv]
     if (key === undefined || key === "") throw new Error(`model ${name}: set ${entry.provider.authEnv}`)
@@ -38,6 +38,7 @@ export class ModelFactory {
       maxOutput: overrides?.maxOutput ?? entry.maxOutput,
       vision: entry.vision,
       ...((overrides?.reasoningEffort ?? entry.reasoningEffort) === undefined ? {} : { reasoningEffort: overrides?.reasoningEffort ?? entry.reasoningEffort }),
+      ...(overrides?.reasoningWall === undefined ? {} : { reasoningWall: overrides.reasoningWall }),
       ...(entry.upstream === undefined ? {} : { upstream: entry.upstream }),
       maxAttempts: this.#options.maxAttempts,
       maxRequestBytes: this.#options.maxRequestBytes,

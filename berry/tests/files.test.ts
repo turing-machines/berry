@@ -334,3 +334,21 @@ test("a write_file result is not echoed: the receipt names the Block and its siz
   assert.equal(standing, "line one\nline 2\n", "the write_file result is the compare value of the next edit")
   assert.equal(edited.evidence.result["content"], "line one\nline 2\n", "an edit result is new text, shown")
 })
+
+test("write_file creates: a standing file is changed by edit_file or replaced whole by naming its standing content", async () => {
+  const memory = volatileMemory()
+  let standing = ""
+  const files: Files = { read: (path) => path === "note.txt" && standing !== "" ? file(standing) : undefined, write: (_path, value) => { if (value.kind === "file") standing = text(value.read()) } }
+  const write = selected(new FileTools(files, limits), "write_file")
+  const call = (args: Json, visible: readonly Address[] = []) => write.execute(memory, invocation(memory, write, materialize(memory, context(visible), args, "write_file arguments")))
+  const first = await call({ path: "note.txt", text: "one\n" })
+  assert.equal(standing, "one\n")
+  assert.equal((await call({ path: "note.txt", text: "one\n" })).toString(), first.toString(), "writing the standing content again is the replay, not a change")
+  await assert.rejects(call({ path: "note.txt", text: "two\n" }), /already stands \(4 bytes\); change it with edit_file at the cost of the changed lines, or replace it whole with replace/)
+  assert.equal(standing, "one\n", "a refused write leaves the file")
+  const second = await call({ path: "note.txt", text: "two\n", replace: reference(first) }, [first])
+  assert.equal(standing, "two\n")
+  await assert.rejects(call({ path: "note.txt", text: "three\n", replace: reference(first) }, [first]), /changed after it was read: replace does not name the standing content/)
+  assert.equal(standing, "two\n")
+  await assert.rejects(call({ path: "other.txt", text: "x", replace: reference(second) }, [second]), /nothing stands at other.txt; write without replace/)
+})

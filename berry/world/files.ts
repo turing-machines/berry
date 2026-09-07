@@ -426,13 +426,13 @@ export class FileTools {
     const name = "write_file"
     const definition: ToolDefinition = {
       name,
-      description: "Write exact bytes to one workspace file. Supply complete new UTF-8 text, or a visible sha256: Block reference in from: from writes that entire Block however much of it was shown, so a loaded or returned value needs no copying through text. For a file that already stands, prefer edit_file: rewriting it whole costs its entire text again in every call. The returned value is the written byte Block, the compare value for a later edit_file; replay writes the same value.",
-      parameters: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" }, text: { type: "string" }, from: { type: "string", pattern: REFERENCE_PATTERN } } },
+      description: "Create one workspace file with exact bytes. Supply complete UTF-8 text, or a visible sha256: Block reference in from: from writes that entire Block however much of it was shown, so a loaded or returned value needs no copying through text. A file that already stands is changed with edit_file at the cost of the changed lines; to replace it whole, pass replace: the visible sha256: reference of its standing content, as returned by read_file or by the write_file that wrote it. replace is the compare value: a different current value is refused. The returned value is the written byte Block, the compare value for a later edit_file; replay writes the same value.",
+      parameters: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" }, text: { type: "string" }, from: { type: "string", pattern: REFERENCE_PATTERN }, replace: { type: "string", pattern: REFERENCE_PATTERN, description: "The standing content this write replaces whole: the sha256: reference read_file or write_file returned for this path. Omit when the file does not exist yet." } } },
     }
     return fileTool(definition,
       async (memory, invocation) => {
         const args = argumentObject(memory, invocation.argument, name)
-        exactArguments(args, ["path"], ["text", "from"])
+        exactArguments(args, ["path"], ["text", "from", "replace"])
         const path = pathArgument(args, name)
         if ((args["text"] === undefined) === (args["from"] === undefined)) throw new Error(`${name} requires exactly one of text and from. To write new text, retry with only {path, text}: remove the from field entirely, including empty, null, or placeholder values. To copy a Block, use only {path, from}.`)
         let source: Address
@@ -447,6 +447,19 @@ export class FileTools {
         const block = memory.get(source)
         if (block === undefined) throw new Error(`${name} source does not stand: ${source}`)
         if (block.data().length > this.#limits.bytes) throw new Error(`${name} exceeds byte limit ${this.#limits.bytes}`)
+        // THE STANDING FILE: write_file creates. A file that stands is replaced only by naming its standing content,
+        // the compare value edit_file takes, so nothing is overwritten unseen and a whole rewrite is an explicit act
+        // rather than the habit of the cheapest call. Writing the standing content again is the replay, not a change.
+        const current = this.#files.read(path)
+        if (current !== undefined) {
+          if (current.kind !== "file") throw new Error(`filesystem value is not a file: ${path}`)
+          if (current.size > this.#limits.bytes) throw new Error(`${name} exceeds byte limit ${this.#limits.bytes}`)
+          const standing = memory.append(fileBytes(current), [])
+          if (standing.equals(source)) return source
+          if (args["replace"] === undefined) throw new Error(`${name} refused: ${path} already stands (${current.size} bytes); change it with edit_file at the cost of the changed lines, or replace it whole with replace: the visible sha256: reference of its standing content, as returned by read_file or by the write_file that wrote it`)
+          const expected = argumentEdge(memory, invocation.argument, args["replace"], `${name}.replace`)
+          if (!standing.equals(expected)) throw new Error(`${name} refused because the file changed after it was read: replace does not name the standing content of ${path}`)
+        } else if (args["replace"] !== undefined) throw new Error(`${name}.replace names standing content, but nothing stands at ${path}; write without replace`)
         this.#files.write(path, fileValue(block.data()))
         return source
       })
