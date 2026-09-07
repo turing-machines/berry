@@ -335,6 +335,14 @@ test("a write_file result is not echoed: the receipt names the Block and its siz
   }
   const body = "line one\nline two\n"
   const written = await run(origin, "write_file", { path: "note.txt", text: body })
+  const once = await run(written.head, "read_file", { path: "note.txt" })
+  assert.equal(once.evidence.result["content"], body)
+  assert.equal("repeated" in (once.evidence as Record<string, unknown>), false, "a first result carries no repetition")
+  const twice = await run(once.head, "read_file", { path: "note.txt" })
+  assert.equal((twice.evidence as Record<string, unknown>)["repeated"], "identical call and identical value for the 2nd time on this line, last 1 generation ago", "THE LOOP GUARD names an identical call with an identical value")
+  const raw = memory.append(bytes("#!/usr/bin/env node\nconsole.log(1)\n"), [])
+  const tool = tools.tools.find((held) => held.definition.name === "write_file")!
+  await assert.rejects(tool.execute(memory, { request: origin, slot: 0, tool: memory.append(encodeJson(tool.definition), []), argument: raw }), (error: unknown) => error instanceof Error && error.message.startsWith("write_file argument must be a JSON object of its parameters, and this argument Block is not JSON (") && error.message.includes('beginning "#!/usr/bin/env node') && error.message.endsWith("name its sha256: reference in the field that takes one"), "a text Block handed as the argument is refused by name, with the road")
   assert.deepEqual(written.evidence.result, { address: reference(written.value), bytes: body.length, content: "the exact text supplied in this call" })
   assert.equal(text(memory.get(written.value)!.data()), body, "the value is still the written bytes")
   const edited = await run(written.head, "edit_file", { path: "note.txt", from: reference(written.value), edits: [{ old: "line two", new: "line 2" }] })

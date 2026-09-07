@@ -92,6 +92,8 @@ const describeValue = (block: Block, resultBytes: number, window?: Window): Read
 /** THE ECHO IS NOT SHOWN TWICE: a result whose bytes are exactly a text the invocation's own argument supplied
  * (write_file text, stdin text) already stands in the window as the model's words; the receipt names the Block
  * and its size instead of repeating the text. */
+const ordinal = (n: number): string => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd", "th", "th", "th", "th", "th", "th"][n % 10]}`
+
 const echoedArgument = (block: Block, args: Json | undefined): boolean => {
   if (!isJsonObject(args)) return false
   const data = block.data()
@@ -126,7 +128,7 @@ const contextFrame = (memory: Memory, head: Address, read: EventReader) => {
   return frame
 }
 
-const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result" }>, terminal: Address | undefined, caller: string, resultBytes: number, read: EventReader, window?: Window, args?: Json): Readonly<{ content: readonly MessagePart[]; addresses: readonly Address[] }> => {
+const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result" }>, terminal: Address | undefined, caller: string, resultBytes: number, read: EventReader, window?: Window, args?: Json, repeated?: string): Readonly<{ content: readonly MessagePart[]; addresses: readonly Address[] }> => {
   const block = memory.get(result.value)
   if (block === undefined) throw new Error(`tool result does not stand: ${result.value}`)
   let returnedContent: readonly MessagePart[] | undefined
@@ -178,6 +180,7 @@ const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result
     ...(terminal === undefined ? {} : { source: "machine", status: returnedContent === undefined ? "failed" : "completed" }),
     result: description,
     ...(references.length === 0 ? {} : { references }),
+    ...(repeated === undefined ? {} : { repeated }),
   }
   return {
     // Presentation order is deliberate: the answer precedes its linked evidence.
@@ -253,6 +256,11 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   const pending = new Set<string>()
   const deferred: ContextMessage[] = []
   let generating = false
+  // THE LOOP GUARD: a call whose tool, argument and value all stand at the same addresses as an earlier result on
+  // this line is named as such in its receipt, with the count and the distance, so a model asking the computer the
+  // same question and getting the same answer reads the fact instead of inferring progress from the asking.
+  const identical = new Map<string, Readonly<{ times: number; generation: number }>>()
+  let generation = 0
   const flush = (): void => {
     if (!generating && pending.size === 0) messages.push(...deferred.splice(0))
   }
@@ -323,6 +331,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       const projected = invocations.map((item) => toolCall(argumentBlock(item.argument), item, contexts, tools, resultBytes))
       for (const visible of projected.flatMap((held) => held.addresses)) addresses.add(visible.toString())
       const calls = projected.map(({ call }, slot) => ({ id: requestId(address, slot), ...call }))
+      generation += 1
       for (const call of calls) pending.add(call.id)
       if (calls.length > 0) addresses.add(address.toString())
       messages.push({ role: "assistant", content: contentParts(memory, words), ...(calls.length === 0 ? {} : { calls }), ...continuationProjection(memory, event) })
@@ -354,7 +363,11 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       if (target.edges.length !== 0 && terminal === undefined) throw new Error("context result has no selected return")
       const args = inlineValue(argumentBlock(requested.argument))
       const window = tools.addressed(requested.tool)?.window?.(args, resultBytes)
-      const projection = resultProjection(memory, event, terminal, invoked.request, resultBytes, read, window, args)
+      const key = `${requested.tool}:${requested.argument}:${event.value}`
+      const seen = identical.get(key)
+      identical.set(key, { times: (seen?.times ?? 0) + 1, generation })
+      const repeated = seen === undefined ? undefined : `identical call and identical value for the ${ordinal(seen.times + 1)} time on this line, last ${generation - seen.generation} generation${generation - seen.generation === 1 ? "" : "s"} ago`
+      const projection = resultProjection(memory, event, terminal, invoked.request, resultBytes, read, window, args, repeated)
       for (const address of projection.addresses) addresses.add(address.toString())
       if (terminal === undefined) receipt({ role: "tool", call: id, address: reference(event.value), content: projection.content })
       else deliver({ role: "user", source: "machine", call: id, address: reference(event.value), content: projection.content })

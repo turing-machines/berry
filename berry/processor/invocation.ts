@@ -1,4 +1,5 @@
 import { decodeJson, encodeJson, isJsonObject, jsonObject, jsonText, type Json } from "../utils/json.ts"
+import { decodeUtf8 } from "../utils/utf8.ts"
 import { boundedEditDistance } from "../utils/text.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { Address } from "../memory/address.ts"
@@ -178,7 +179,13 @@ export class ToolSet {
 export const argumentObject = (memory: Memory, address: Address, name: string): Readonly<Record<string, Json>> => {
   const block = memory.get(address)
   if (block === undefined) throw new Error(`${name} argument does not stand: ${address}`)
-  return jsonObject(decodeJson(block.data()), `${name} argument`)
+  let value: Json
+  try { value = decodeJson(block.data()) } catch {
+    // THE REFUSAL NAMES THE CAUSE: a Block of text handed as the argument itself is not the object of parameters
+    const head = decodeUtf8(block.data().slice(0, 40), false)
+    throw new Error(`${name} argument must be a JSON object of its parameters, and this argument Block is not JSON (${block.data().length} bytes beginning ${JSON.stringify(head)}); to hand a Block's content to a tool, name its sha256: reference in the field that takes one`)
+  }
+  return jsonObject(value, `${name} argument`)
 }
 
 export const exactArguments = (value: Readonly<Record<string, Json>>, required: readonly string[], optional: readonly string[] = []): void => {
