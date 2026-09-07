@@ -23,8 +23,10 @@ not become a value merely because it exists.
    Pipes, redirects, heredocs and `cd` work as typed; do not wrap the line in
    `bash -c`. The receipt is data whatever happened: read `exitCode`, `stdout`
    and `stderr` together; a nonzero exit is not success even when useful text
-   was printed. A stream longer than the inline bound rests as its own Block the
-   receipt names: `load` reads it, `write_file {"path","from"}` places it whole.
+   was printed. Leave `stderr` visible: `2>/dev/null` hides a missing program,
+   which the shell reports as exit 127 and the receipt names in words. A stream
+   longer than the inline bound rests as its own Block the receipt names: `load`
+   reads it, `write_file {"path","from"}` places it whole.
 3. Bound every command by its own nature. Past `timeoutMs` the process is
    stopped and the receipt says so with everything it said; a server, a REPL or
    a watcher this machine will talk to runs under `spawn`, whose output is held

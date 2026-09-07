@@ -22,6 +22,8 @@ const INLINE_BYTES = 8_192
 const HEAD_CHARS = 1_024
 const ENDED_REMEMBERED = 256
 const STILL_RUNNING = "still running: stdin {process, waitMs} returns further output; stop ends the process"
+/** The shell's reserved exit statuses, spelled as the receipt spells a signal: a silenced stderr hides their words. */
+const EXIT_WORDS: Readonly<Record<number, string>> = { 126: "exit 126: a command on the line was found but is not executable", 127: "exit 127: a command on the line was not found" }
 const IDENTITY = /^[0-9a-f]{64}$/
 
 type Observation = Readonly<{ state: "running" | "exited"; events: readonly ComputerEvent[]; truncated: boolean }>
@@ -355,6 +357,7 @@ export class ComputerTools {
           await session.write(input === undefined ? new Uint8Array() : encodeUtf8(input), true, signal)
           const run = await session.run(wall, signal)
           const exit = run.events.find((event) => event.kind === "exit")
+          const words = exit?.kind === "exit" && exit.code !== null ? EXIT_WORDS[exit.code] : undefined
           const stream = (kind: "stdout" | "stderr"): Uint8Array => {
             let held: Uint8Array = new Uint8Array()
             for (const event of run.events) if (event.kind === kind) held = concat(held, event.bytes)
@@ -368,6 +371,7 @@ export class ComputerTools {
             stdout: streamJson(memory, stream("stdout")),
             stderr: streamJson(memory, stream("stderr")),
             ...(run.truncated ? { truncated: true } : {}),
+            ...(words === undefined ? {} : { note: words }),
             ...(run.timedOut ? { outcome: "timeout", note: `the foreground wall stood at ${wall} ms and the process was stopped; everything it said is above. A server or a REPL this machine will talk to runs under spawn, a session that ends when the machine stops, its output held for stdin {process, waitMs}; a process that must be left running after the run is started detached, nohup … > log 2>&1 &` } : {}),
           }, "bash receipt")
         } finally {
