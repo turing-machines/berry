@@ -635,7 +635,7 @@ rejection: the window must change and teach, never grow by an empty assistant
 turn. A tool call the limit interrupted is such a generation, carrying why, and
 never a provider failure. Model selection reads the record at the registers'
 head: the composition's effort governor answers a trailing empty-limit
-rejection with a calm wire, low reasoning effort and a bounded output, until a
+rejection with a calm wire, hidden reasoning off and a bounded output, until a
 generation produces. A provider failure reported inside a response body (`server_error`,
 `rate_limit_exceeded`) is retried like its HTTP kin. `BERRY_MAX_OUTPUT` is deployment policy over one
 generation's output; the catalog holds the model's own ceiling. A
