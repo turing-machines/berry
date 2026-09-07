@@ -146,8 +146,13 @@ Source syntax is a frontend concern. A compiler erases that syntax into a
 `RelocatableGraph`: named blocks of bytes whose dependencies are still source
 symbols. The linker knows only those blocks, dependency symbols, and one root
 symbol. Each relocatable Block contains byte parts, edge symbols, and optional
-relocations that emit either the resolved 32-byte Address or its `u32be` index
-in the canonical edge set. The linker writes dependencies before referrers and
+relocations that emit the resolved 32-byte Address, its `u32be` index in the
+canonical edge set, or its textual `sha256:` reference spelling. In the
+Markdown frontend `[[name]]` inside a definition body is a reference to that
+definition's system Block: the linker spells it and the body's system Block
+carries it as an edge, so the skill it names is visible to the Model and `load`
+brings it into the frame. Fenced code is left as written; a reference to an
+unknown definition or to the definition's own system is refused. The linker writes dependencies before referrers and
 erases every symbol. A symbolic dependency
 cycle is rejected because a direct content-addressed cycle has no finite
 construction under the standing-parent law.

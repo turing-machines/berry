@@ -1,0 +1,43 @@
+---
+name: computer-work
+description: The discipline of the attached computer and its files; load it when the work runs commands, edits files or builds anything on the host.
+parameters:
+  type: object
+  additionalProperties: true
+tools: []
+---
+# computer work
+
+The attached computer is an outside device reached through `bash`, `spawn`,
+`stdin`, `stop` and the file tools. Its workspace is mutable host state, not
+memory: a tool receipt is the observation that enters the record, a file does
+not become a value merely because it exists.
+
+1. Inspect before changing. Establish the actual files, tools and state with
+   `bash` (`ls`, `find`, `cat`, `which`) before relying on them; never guess a
+   path or an installed program. Installing a missing observer through the
+   system's package manager is part of the work when the environment permits.
+   A running artifact answers questions about itself cheaper than its static
+   text: prefer a probe run over deriving behavior by reading alone.
+2. One `bash` call is one shell line, run to termination under `bash -lc`.
+   Pipes, redirects, heredocs and `cd` work as typed; do not wrap the line in
+   `bash -c`. The receipt is data whatever happened: read `exitCode`, `stdout`
+   and `stderr` together; a nonzero exit is not success even when useful text
+   was printed. A stream longer than the inline bound rests as its own Block the
+   receipt names: `load` reads it, `write_file {"path","from"}` places it whole.
+3. Bound every command by its own nature. Past `timeoutMs` the process is
+   stopped and the receipt says so with everything it said; a server, a REPL or
+   a watcher runs under `spawn`, whose output is held for `stdin {"process",
+   "waitMs"}` and whose identity is the `process` field of its receipt.
+4. Read a file with `read_file`, by lines (`offset`, `limit`) when it is long;
+   the value is always the whole file. Change it with `edit_file`, whose `old`
+   is copied from the file as it stands; a refusal names the closest text and
+   where old parts from it, so copy that, never retype from memory. Write new
+   content with `write_file` in one gesture rather than through shell heredocs.
+5. A directory is browsed with `bash`; `import_directory` copies a whole tree
+   into memory and is for handing a tree on, not for looking around.
+6. Keep artifacts as files at their requested paths and learned facts in
+   memory with `store`. Never print secrets or host environment values into a
+   result.
+7. Verify with the same observable command that proves the requested outcome,
+   then return the verified deliverable as the final words of this frame.

@@ -67,9 +67,9 @@ const cases: readonly Case[] = [
       const memory = volatileMemory()
       const root = importBundle(memory, compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell"))
       assert.equal(readContextDescriptor(memory, root).name, "shell")
-      assert.equal(closure(memory, root).length, 4)
+      assert.equal(closure(memory, root).length, 5)
       const processor = new Processor(memory, { resultBytes })
-      assert.deepEqual(processor.compile(processor.origin(root, unit(memory))).tools.map((tool) => tool.name), ["language", "load", "store"])
+      assert.deepEqual(processor.compile(processor.origin(root, unit(memory))).tools.map((tool) => tool.name), ["load", "store"])
     },
   },
   {

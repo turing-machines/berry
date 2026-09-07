@@ -7,6 +7,7 @@ import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { compileSeed } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
+import { compileSource } from "../compiler/compile.ts"
 import { link as linkGraph } from "../compiler/link.ts"
 import type { ContextDescriptorSource } from "../compiler/source-format.ts"
 import { Machine } from "../machine.ts"
@@ -163,42 +164,57 @@ test("link preserves operand roles across edge permutations and shared targets",
   assert.deepEqual(values(shared), ["left", "left"])
 })
 
-test("source compilation emits ContextDescriptor closure and erases source syntax", () => {
+test("source compilation emits ContextDescriptor closure and erases source syntax", async () => {
   const bundle = compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell")
   const memory = volatileMemory()
   const root = importBundle(memory, bundle)
   const shell = readContextDescriptor(memory, root)
-  const tools = shell.tools.map((address) => readContextDescriptor(memory, address)).sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0)
-  const language = tools[0]
-
-  assert.ok(language !== undefined)
   assert.equal(shell.name, "shell")
-  assert.deepEqual(tools.map((tool) => tool.name), ["language"])
-  assert.equal(language.tools.length, 0)
-  assert.deepEqual(language.parameters["required"], ["task"])
-  const languageSystem = memory.get(language.system)
-  assert.ok(languageSystem !== undefined)
-  assert.match(new TextDecoder().decode(languageSystem.data()), /write_file[\s\S]*build[\s\S]*call/)
-  assert.equal(closure(memory, root).length, 4)
+  assert.equal(shell.tools.length, 0, "skills are loaded into the frame, not called")
+  const system = memory.get(shell.system)
+  assert.ok(system !== undefined)
+  const text = new TextDecoder().decode(system.data())
+  const spelled = [...text.matchAll(/sha256:[0-9a-f]{64}/g)].map((match) => match[0])
+  assert.equal(spelled.length, 3)
+  assert.equal(system.edges.length, 3, "every skill the text spells is an edge of the system Block")
+  assert.deepEqual(new Set(spelled), new Set(system.edges.map(reference)))
+  assert.doesNotMatch(text, /\[\[|frontmatter|SKILL\.md|Programs:/)
+  const skills = new Map(system.edges.map((edge) => [reference(edge), new TextDecoder().decode(memory.get(edge)!.data())]))
+  const guide = [...skills].find(([, held]) => held.includes("You develop programs for the Berry language machine"))
+  assert.ok(guide !== undefined)
+  assert.match(guide[1], /write_file[\s\S]*build[\s\S]*call/)
+  assert.match(guide[1], /source Block may contain one\s+definition or several/)
+  assert.ok([...skills.values()].some((held) => held.startsWith("# terminal work")))
+  assert.ok([...skills.values()].some((held) => held.startsWith("# computer work")))
+  assert.equal(closure(memory, root).length, 5, "shell, its system, and three skill systems; no skill descriptor is linked")
   const processor = new Processor(memory, processorOptions)
   const origin = processor.origin(root, argument(memory))
   const context = processor.compile(origin)
-  assert.deepEqual(context.tools.map((tool) => tool.name), ["language", "load", "store"])
-  assert.doesNotMatch(context.system, /frontmatter|SKILL\.md|Programs:/)
+  assert.deepEqual(context.tools.map((tool) => tool.name), ["load", "store"])
+  for (const held of spelled) assert.ok(context.addresses.includes(held.slice(7)), "a skill the system text spells is visible")
   assert.match(messageText(context.messages[0]), /^Execute this invocation using your instructions\.\n\nArgument: \{\}\nArgument address: sha256:[0-9a-f]{64}$/)
-  const caller = processor.step(processor.state(origin), ScriptedModel.call("language", { task: "create a program" }))
-  const waiting = processor.state(caller)
-  const child = waiting.children[0]?.head
-  assert.ok(child !== undefined)
-  const guide = processor.compile(child).system
-  assert.match(guide, /source Block may contain one\s+definition or several/)
-  assert.match(guide, /There is no\s+execution-selector field/)
-  assert.match(guide, /Classical computer execution remains a world-tool action/)
+  let head = processor.step(processor.state(origin), ScriptedModel.call("load", { from: guide[0] }))
+  head = await executeResult(processor, memory, head)
+  const loaded = processor.compile(head).messages.at(-1)
+  assert.equal(loaded?.role === "tool" ? loaded.address : undefined, guide[0])
+  assert.match(messageText(loaded), /You develop programs for the Berry language machine[\s\S]*There is no\s+execution-selector field/)
+})
 
-  const workflowMemory = volatileMemory()
-  const workflow = importBundle(workflowMemory, compileSeed(readSource(new URL("./fixtures/workflow", import.meta.url).pathname), "workflow"))
-  assert.equal(readContextDescriptor(workflowMemory, workflow).name, "workflow")
-  assert.equal(closure(workflowMemory, workflow).length, 16)
+test("[[name]] in a body links the named system Block by its spelled reference; unknown, self and fenced references are handled", () => {
+  const definition = (name: string, body: string, tools: readonly string[] = []): readonly [string, ContextDescriptorSource] => [name, Object.freeze({ name, description: name, parameters: { type: "object" }, tools: Object.freeze([...tools]), body })]
+  const source = new Map([definition("root", "Guides: [[skill]] and again [[skill]].\n```\n[[skill]] inside a fence stays text\n```"), definition("skill", "the skill")])
+  const memory = volatileMemory()
+  const root = linkGraph(memory, compileSource(source, "root"))
+  const system = memory.get(readContextDescriptor(memory, root).system)!
+  const text = new TextDecoder().decode(system.data())
+  assert.equal(system.edges.length, 1)
+  const spelled = reference(system.edges[0]!)
+  assert.equal(text, `Guides: ${spelled} and again ${spelled}.\n\`\`\`\n[[skill]] inside a fence stays text\n\`\`\``)
+  assert.equal(new TextDecoder().decode(memory.get(system.edges[0]!)!.data()), "the skill")
+  assert.equal(closure(memory, root).length, 3, "the skill's callable descriptor is not linked")
+  assert.throws(() => compileSource(new Map([definition("root", "[[missing]]")]), "root"), /root: \[\[missing\]\] names no definition/)
+  assert.throws(() => compileSource(new Map([definition("root", "[[root]]")]), "root"), /cannot reference its own system/)
+  assert.throws(() => compileSource(new Map([definition("root", "plain"), definition("orphan", "x")]), "root"), /unreachable context descriptors: orphan/)
 })
 
 test("source tool order has no linked meaning", () => {

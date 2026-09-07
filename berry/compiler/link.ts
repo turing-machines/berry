@@ -2,10 +2,15 @@ import { edgeSet } from "../memory/block.ts"
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 
+/** A relocation emits the resolved Address as 32 bytes, as its u32be index in the canonical edge set, or as the
+ * textual reference spelling the Model boundary reads (`sha256:` and 64 lowercase hex digits). */
 type Relocation = Readonly<{
   symbol: string
-  value: "address" | "index"
+  value: "address" | "index" | "reference"
 }>
+
+const REFERENCE_PREFIX = "sha256:"
+const encoder = new TextEncoder()
 
 export type RelocatableBlock = Readonly<{
   data: readonly (Uint8Array | Relocation)[]
@@ -55,6 +60,7 @@ export const link = (memory: Memory, graph: RelocatableGraph): Address => {
       const address = resolved.get(part.symbol)
       if (address === undefined) throw new Error(`${symbol}: relocation names no edge ${part.symbol}`)
       if (part.value === "address") return address.bytes()
+      if (part.value === "reference") return encoder.encode(`${REFERENCE_PREFIX}${address}`)
       const index = indices.get(address.toString())
       if (index === undefined) throw new Error(`${symbol}: resolved edge has no index ${part.symbol}`)
       return indexBytes(index)
