@@ -1,5 +1,6 @@
 import type { FunctionTool, Response, ResponseInputItem } from "openai/resources/responses/responses"
 import { dataUrl, extension } from "../utils/media.ts"
+import { parseJson } from "../utils/parse-json.cjs"
 import { decodeUtf8 } from "../utils/utf8.ts"
 import { decodeJson, encodeJson, jsonObject, jsonText, type Json } from "../utils/json.ts"
 import { decodeBase64, encodeBase64 } from "../utils/base64.ts"
@@ -44,17 +45,36 @@ const text = (value: Json | undefined, name: string): string => {
   return value
 }
 
-/** WHOLE OR NOTHING: an argument is read as the JSON it is, never repaired, since a cut argument repairs into a whole
- * one that says something else, a truncated file written in silence. */
+/** WHOLE IN STRUCTURE, MENDED IN FLAVOR: an argument is read only once its structure closed, every object, array and
+ * string it opened ended, since a cut argument repairs into a whole one that says something else, a truncated file
+ * written in silence; a closed structure in a provider's flavor (bare words, single quotes) is then repaired. */
 const parsedArguments = (value: Json | undefined): Json => {
-  const parsed = JSON.parse(text(value, "arguments")) as Json
+  const parsed = parseJson(text(value, "arguments")) as Json
   encodeJson(parsed)
   return parsed
 }
 
-/** Whether a call's argument text arrived whole: a text that does not parse was cut. */
+const whole = (source: string): boolean => {
+  let depth = 0
+  let quote: string | undefined
+  let opened = false
+  for (let at = 0; at < source.length; at += 1) {
+    const char = source[at] as string
+    if (quote !== undefined) {
+      if (char === "\\") at += 1
+      else if (char === quote) quote = undefined
+    } else if (char === '"' || char === "'") quote = char
+    else if (char === "{" || char === "[") { depth += 1; opened = true }
+    else if (char === "}" || char === "]") depth -= 1
+  }
+  return opened && depth === 0 && quote === undefined
+}
+
+/** Whether a call's argument text arrived whole: a structure still open at the end was cut. */
 const delivered = (item: Readonly<Record<string, Json>>): boolean => {
-  try { parsedArguments(item["arguments"]); return true } catch { return false }
+  const value = item["arguments"]
+  if (typeof value !== "string" || !whole(value)) return false
+  try { parsedArguments(value); return true } catch { return false }
 }
 
 const outputItems = (output: readonly Json[]): GenerationItem[] => output.flatMap((value): GenerationItem[] => {
