@@ -335,7 +335,7 @@ test("the machine observation is the tail of the conversation and counts toward 
 test("invalid clocks fail without dispatch and do not hold Machine lifecycle", async () => {
   const memory = volatileMemory()
   const root = descriptor(memory, "root")
-  const model = new ScriptedModel([])
+  const model = new ScriptedModel([ScriptedModel.say("done")])
   let clock = NaN
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, clock: () => clock, model: () => model })
   machine.start(exportBundle(memory, root), appendValue(memory, {}))
@@ -349,7 +349,7 @@ test("invalid clocks fail without dispatch and do not hold Machine lifecycle", a
 test("cancellation at observation publication prevents provider dispatch", async () => {
   const memory = volatileMemory()
   const root = descriptor(memory, "root")
-  const model = new ScriptedModel([])
+  const model = new ScriptedModel([ScriptedModel.say("done")])
   const abort = new AbortController()
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model })
   machine.start(exportBundle(memory, root), appendValue(memory, {}))

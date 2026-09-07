@@ -1,7 +1,10 @@
 import { errorMessage } from "../utils/errors.cjs"
-import { readFileSync } from "node:fs"
+import { readFileSync, statSync } from "node:fs"
+import { join } from "node:path"
+import { FileHead, FileStorage } from "../adapters/file-storage.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { importBundle } from "../memory/bundle.ts"
+import { Memory } from "../memory/memory.ts"
 import { closure } from "../memory/graph.ts"
 import type { Address } from "../memory/address.ts"
 import type { Context, MessagePart } from "../processor/model.ts"
@@ -12,13 +15,21 @@ import { decodeJson } from "../utils/json.ts"
 import { decodeUtf8 } from "../utils/utf8.ts"
 
 /** Folds a saved record into the exact window each generation received.
- * Usage: node scripts/window.ts BUNDLE [TEXT] [--outputs] [--tools] [--brief] */
+ * Usage: node scripts/window.ts BUNDLE|.berry-DIRECTORY [TEXT] [--outputs] [--tools] [--brief] */
 const [file, ...rest] = process.argv.slice(2)
-if (file === undefined) throw new Error("supply a .bundle path, an optional match text, and --outputs, --tools or --brief")
+if (file === undefined) throw new Error("supply a .bundle path or a .berry directory, an optional match text, and --outputs, --tools or --brief")
 const flags = new Set(rest.filter((word) => word.startsWith("--")))
 const match = rest.find((word) => !word.startsWith("--"))
-const memory = volatileMemory()
-const head = importBundle(memory, new Uint8Array(readFileSync(file)))
+const open = (): Readonly<{ memory: Memory; head: Address }> => {
+  if (!statSync(file).isDirectory()) {
+    const memory = volatileMemory()
+    return { memory, head: importBundle(memory, new Uint8Array(readFileSync(file))) }
+  }
+  const head = new FileHead(file).read()
+  if (head === undefined) throw new Error(`${file} has no selected head`)
+  return { memory: new Memory(new FileStorage(join(file, "blocks"))), head }
+}
+const { memory, head } = open()
 const processor = new Processor(memory, { resultBytes: 1_000_000 })
 
 const value = (address: Address): string => {

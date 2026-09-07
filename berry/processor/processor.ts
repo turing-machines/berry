@@ -1,8 +1,9 @@
 import { errorMessage } from "../utils/errors.cjs"
 import { observeSafely } from "../utils/observation.ts"
 
-/** A generation that reached its output limit carrying nothing: the reasoning spiral the effort governor reads. */
-export const EMPTY_LIMIT_REASON = "the generation reached its output limit before any text or tool call; reply with the next tool call or the answer directly and keep hidden reasoning short"
+/** THE EMPTY GENERATION: a generation that carried nothing, no text, no data, no call, is not a decision, whether
+ * the output limit cut it or hidden reasoning ended it. It is the reasoning spiral the effort governor reads. */
+export const EMPTY_GENERATION_REASON = "the generation ended before any text or tool call; reply with the next tool call or the answer directly and keep hidden reasoning short"
 import { jsonObject } from "../utils/json.ts"
 import { mediaType } from "../utils/media.ts"
 import { Address } from "../memory/address.ts"
@@ -192,8 +193,11 @@ export class Processor {
         return [invocation(this.#memory, this.#tools, item, compiled)]
       })
       const invocations = items.filter(isInvocation)
-      if (generation.finishReason === "limit" && items.length === 0) {
-        throw new Error(generation.limit ?? EMPTY_LIMIT_REASON)
+      // Ending the turn empty is the wait gesture only while an invocation is pending or something arrived since
+      // the snapshot. On an idle line it is a lapse, whatever ended it: a return carries words.
+      const idle = !unread && state.children.length === 0 && state.tools.length === 0
+      if (items.length === 0 && (generation.finishReason === "limit" || (generation.finishReason === "stop" && idle))) {
+        throw new Error(generation.limit ?? EMPTY_GENERATION_REASON)
       }
       if (generation.finishReason === "tool" && invocations.length === 0) {
         throw new Error("model finish reason tool has no invocation")

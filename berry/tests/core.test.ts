@@ -558,14 +558,16 @@ test("a load past the end names the source size and no window ever mints a Block
   await assert.rejects(executeResult(processor, memory, head), /load\.offset 40 exceeds the source size of 10 bytes \(sha256:[0-9a-f]{64}\); the window is shown from the result, never as a new Block/)
 })
 
-test("an output-limited generation that carried nothing is a rejection that teaches, not an empty turn", () => {
+test("a generation that carried nothing is a rejection that teaches, not an empty turn", () => {
   const memory = volatileMemory()
   const root = descriptor(memory, "root", "ROOT")
   const processor = new Processor(memory, processorOptions)
   const origin = processor.origin(root, argument(memory))
   const head = processor.step(processor.state(origin), { items: [], finishReason: "limit" })
   assert.equal(readEvent(memory, head).kind, "rejection")
-  assert.match(messageText(processor.compile(head).messages.at(-1)), /generation rejected: the generation reached its output limit before any text or tool call; reply with the next tool call or the answer directly and keep hidden reasoning short/)
+  assert.match(messageText(processor.compile(head).messages.at(-1)), /generation rejected: the generation ended before any text or tool call; reply with the next tool call or the answer directly and keep hidden reasoning short/)
+  const reasoned = processor.step(processor.state(origin), { items: [], finishReason: "stop" })
+  assert.equal(readEvent(memory, reasoned).kind, "rejection", "hidden reasoning that ended the generation on an idle line is the same lapse")
   const partial = processor.step(processor.state(origin), { items: [{ kind: "text", text: "half" }], finishReason: "limit" })
   assert.equal(readEvent(memory, partial).kind, "output", "words that did arrive are kept")
 })
@@ -786,7 +788,7 @@ test("reading historical Content preserves recorded bindings without applying th
   }
 })
 
-test("an empty stop delivers empty content instead of selecting the latest store", async () => {
+test("a return carries words: an empty stop on an idle line is rejected and never selects the latest store", async () => {
   const memory = volatileMemory()
   const root = descriptor(memory, "root", "ROOT")
   const processor = new Processor(memory, processorOptions)
@@ -795,10 +797,11 @@ test("an empty stop delivers empty content instead of selecting the latest store
   head = await executeResult(processor, memory, head)
   const stored = readEvent(memory, head)
   assert.ok(stored.kind === "result")
-  const terminal = readEvent(memory, processor.step(processor.state(head), { items: [], finishReason: "stop" }))
+  const lapsed = processor.step(processor.state(head), { items: [], finishReason: "stop" })
+  assert.equal(readEvent(memory, lapsed).kind, "rejection")
+  const terminal = readEvent(memory, processor.step(processor.state(lapsed), ScriptedModel.say("done")))
   assert.ok(terminal.kind === "return")
   assert.notEqual(terminal.value.toString(), stored.value.toString())
-  assert.deepEqual(decodeJson(memory.get(terminal.value)!.data()), [])
 })
 
 test("terminal content has one authority and rejects a second spelling", () => {

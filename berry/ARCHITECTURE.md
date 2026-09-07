@@ -630,13 +630,16 @@ A Generation that cannot be lowered to the standing algebra appends
 `rejection(predecessor, reason)` instead of an output. This makes the proposal's
 failure and its correction durable and immediately schedules the same Model
 again under the ordinary step bound. It never fabricates an invocation. A
-Generation that reached its output limit with no text and no call is also a
-rejection: the window must change and teach, never grow by an empty assistant
-turn. A tool call the limit interrupted is such a generation, carrying why, and
-never a provider failure. Model selection reads the record at the registers'
-head: the composition's effort governor answers a trailing empty-limit
-rejection with a calm wire, hidden reasoning off and a bounded output, until a
-generation produces. A provider failure reported inside a response body (`server_error`,
+Generation that carried nothing, no text, no data and no call, is also a
+rejection whether the output limit cut it or hidden reasoning ended it: a
+return carries words, and the window must change and teach, never grow by an
+empty assistant turn. Ending the turn empty is the wait gesture only while an
+invocation is pending on the line or something arrived since the snapshot. A
+tool call the limit interrupted is such a generation, carrying why, and never a
+provider failure. Model selection reads the record at the registers' head: the
+composition's effort governor answers a trailing empty-generation rejection
+with a calm wire, hidden reasoning off and a bounded output, until a generation
+produces. A provider failure reported inside a response body (`server_error`,
 `rate_limit_exceeded`) is retried like its HTTP kin. `BERRY_MAX_OUTPUT` is deployment policy over one
 generation's output; the catalog holds the model's own ceiling. A
 raw call whose visible target cannot decode as a ContextDescriptor and is not

@@ -162,7 +162,8 @@ test("snapshot admission cannot use references from intervening input or overtak
   assert.equal(readEvent(memory, stopped).kind, "output")
   assert.equal(processor.status(stopped), "ready")
   assert.throws(() => processor.step(snapshot, stop, stopped), /overtake another decision/)
-  assert.equal(processor.status(processor.step(processor.state(stopped), stop)), "terminal")
+  assert.equal(readEvent(memory, processor.step(processor.state(stopped), stop)).kind, "rejection", "an empty stop on the idle line is a lapse, not an end")
+  assert.equal(processor.status(processor.step(processor.state(stopped), ScriptedModel.say("done"))), "terminal")
 })
 
 test("child progress does not wake a stopped parent, but operator input does", () => {
