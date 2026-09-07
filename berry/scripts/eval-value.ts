@@ -1,7 +1,35 @@
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
+import { decodeJson, isJsonObject, jsonObject, type Json } from "../utils/json.ts"
+import type { Context, ContextMessage } from "../processor/model.ts"
 import { parseJson } from "../utils/parse-json.cjs"
+
+/** Scripted evaluators consume the result selected by the message's actual call. */
+export type ResultMessage = Extract<ContextMessage, { call: string }>
+
+/** A routine receipt closes the native exchange, but carries no computed value. */
+export const isResultMessage = (message: ContextMessage): message is ResultMessage => {
+  if (!("call" in message)) return false
+  const first = message.content[0]
+  return first?.kind === "text" && Object.hasOwn(jsonObject(parseJson(first.text), "invocation evidence"), "result")
+}
+
+export const resultMessages = (context: Context): readonly ResultMessage[] => context.messages.filter(isResultMessage)
+
+export const pendingCalls = (context: Context) => {
+  const completed = new Set(resultMessages(context).map(message => message.call))
+  return context.messages.flatMap(message => message.role === "assistant" ? message.calls ?? [] : []).filter(call => !completed.has(call.id))
+}
+
+export const presentedResult = (message: ResultMessage): Readonly<Record<string, Json>> => {
+  const first = message.content[0]
+  if (first?.kind !== "text") throw new Error("result presentation is not text")
+  const evidence = jsonObject(parseJson(first.text), "result presentation")
+  if (evidence.invocation !== message.call) throw new Error("result presentation belongs to another invocation")
+  const result = jsonObject(evidence.result, "returned Block")
+  if (result.address !== message.address) throw new Error("result presentation names another Block")
+  return result
+}
 
 /** Task oracles interpret final speech; the runtime never parses it as JSON. */
 export const speechValue = (value: Json): Json => {

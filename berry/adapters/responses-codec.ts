@@ -28,17 +28,6 @@ const nativeContent = (parts: readonly MessagePart[], provider: ResponsesIdentit
   })
 }
 
-const toolOutput = (message: Extract<ContextMessage, { role: "tool" }>, provider: ResponsesIdentity["provider"]): string | Json[] => {
-  const part = message.content.length === 1 ? message.content[0] : undefined
-  if (part?.kind === "data" && part.mediaType === "application/json" && message.address === `sha256:${part.address}`) {
-    return jsonText({ address: message.address, value: parseJson(decodeUtf8(part.data)) as Json })
-  }
-  if (message.content.some(part => part.kind === "data" && part.mediaType !== "text/plain" && part.mediaType !== "application/json")) {
-    return [{ type: "input_text", text: jsonText({ address: message.address }) }, ...nativeContent(message.content, provider) as Json[]]
-  }
-  return jsonText({ address: message.address, content: message.content.map(part => part.kind === "text" ? part.text : decodeUtf8(part.data)).join("\n") })
-}
-
 const text = (value: Json | undefined, name: string): string => {
   if (typeof value !== "string") throw new Error(`Responses ${name} is not text`)
   return value
@@ -100,7 +89,7 @@ export const responsesInput = (context: Context, identity?: ResponsesIdentity): 
       const id = pending.get(message.call)
       if (id === undefined) throw new Error(`tool result has no pending provider call: ${message.call}`)
       pending.delete(message.call)
-      input.push({ type: "function_call_output", call_id: id, output: toolOutput(message, provider) } as ResponseInputItem)
+      input.push({ type: "function_call_output", call_id: id, output: nativeContent(message.content, provider) } as ResponseInputItem)
       continue
     }
     if (pending.size > 0) throw new Error(`${message.role} message precedes completion of a provider tool-call batch`)

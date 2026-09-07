@@ -10,7 +10,8 @@ import { decodeContent, invocationAt, isInvocation, isOutputContent, readEvent, 
 import { decodeJson, isJsonObject, jsonObject, jsonText, type Json } from "../utils/json.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { expectedTotal, planDepth, planSize, type DeepScenario, type Plan } from "./deep-workload.ts"
-import { speechValue } from "./eval-value.ts"
+import { resultMessages, speechValue } from "./eval-value.ts"
+import { responsesInput } from "../adapters/responses-codec.ts"
 
 export const readObject = (memory: Memory, value: Address | string): Readonly<Record<string, Json>> => {
   const address = typeof value === "string" ? Address.parse(value.replace(/^sha256:/, "")) : value
@@ -83,7 +84,7 @@ export const checkDeepIntegrity = (memory: Memory, machine: Machine, trace: read
   if (machine.status === "terminal") assert.equal(results.size, requested.size, "terminal root cannot leave unresolved invocations")
   for (const { address, event } of events) if (event.kind === "return") {
     const base = line(memory, address, undefined, "computation")[0]?.event
-    if (base?.kind === "frame") {
+    if (base?.kind === "frame" && processor.status(address) === "terminal") {
       const result = results.get(requestId(base.request, base.slot))
       if (result !== undefined || machine.status === "terminal") assert.ok(result?.equals(event.value), "child result must arrive without rewriting")
     }
@@ -92,7 +93,7 @@ export const checkDeepIntegrity = (memory: Memory, machine: Machine, trace: read
   for (const event of trace) if (event.kind === "machine.model") {
     const at = Address.parse(event.head)
     const state = processor.state(at)
-    assert.equal(state.status, "ready", "Model may only run after all its own pending calls have results")
+    assert.equal(state.status, "ready", "Model may run with open children, but not unresolved connected tools")
     const compiled = processor.compile(at)
     assert.deepEqual(cold.compile(at), compiled, "all decision contexts must reconstruct from the root Bundle")
     const own = line(memory, at, undefined, "computation")
@@ -107,8 +108,11 @@ export const checkDeepIntegrity = (memory: Memory, machine: Machine, trace: read
     const projectedCalls = compiled.messages.flatMap(message => message.role === "assistant" ? message.calls?.map(call => call.id) ?? [] : [])
     assert.deepEqual(projectedCalls, expectedCalls, "child and sibling calls must not leak into this computation")
     const expectedResults = own.flatMap(({ event }) => event.kind === "result" ? [requestId(event.request, event.slot)] : [])
-    assert.deepEqual(compiled.messages.flatMap(message => message.role === "tool" ? [message.call] : []), expectedResults, "result identity and arrival order survive projection")
-    assert.deepEqual([...projectedCalls].sort(), [...expectedResults].sort(), "each decision has complete native batches")
+    assert.deepEqual(resultMessages(compiled).map(message => message.call).sort(), [...expectedResults].sort(), "all actual results retain their identity, separately from launch receipts")
+    const expectedCompletions = expectedResults.filter(id => resultMessages(compiled).some(message => message.role === "user" && message.call === id))
+    assert.deepEqual(resultMessages(compiled).filter(message => message.role === "user").map(message => message.call), expectedCompletions, "completion delivery retains arrival order")
+    assert.deepEqual([...projectedCalls].sort(), compiled.messages.flatMap(message => message.role === "tool" ? [message.call] : []).sort(), "each decision has exactly one native receipt per call")
+    assert.doesNotThrow(() => responsesInput(compiled))
     const invoked = contextInvocation(memory, state.registers)
     assert.equal(compiled.request, invoked.request)
     const first = compiled.messages.find(message => message.role === "user")?.content[0]

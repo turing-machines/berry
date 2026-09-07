@@ -14,7 +14,7 @@ Bundle --import--> Memory + root
 Memory + Bundle + HeadStorage --Machine.start--> computation
 Memory + head --Processor.compile--> Context
 Context + Model --generate--> Generation
-head --Processor.state--> terminal | waiting(children, tools) | ready(Compiled)
+head --Processor.state--> terminal | waiting | ready(Compiled), each with open children and tools
 ready(Compiled) + Generation --Processor.step--> head
 Tool invocation + handler --Machine--> result Address
 ```
@@ -334,11 +334,14 @@ Invocation = Tool Address x Argument Address
 
 The Address is held by an event edge and becomes visible to the callee without
 copying or recursively expanding its graph. Values use one JSON notation with
-reserved reference literals: a string beginning with `sha256:` must contain
-exactly 64 lowercase hexadecimal digits after that prefix and denotes a Block.
-Malformed reference literals are errors, never ordinary text. Every other string
-is text. This rule applies at every nesting depth; object keys have no special
-meaning to materialization.
+reserved reference literals: an exact `sha256:` followed by 64 lowercase
+hexadecimal digits selects a Block. Complete reference tokens inside text bind
+the same edges, including inside JSON-looking strings and object names. Tokens
+cannot be embedded in a longer alphanumeric or underscore token. One Processor
+reference scanner governs materialization and final speech. A standalone
+malformed `sha256:` operand is an error; abbreviated spellings inside prose
+remain text and grant no authority. Every recognized reference must pass the
+calling boundary's authority check before the value is appended.
 
 All materialized values, including strings, use canonical JSON bytes. Thus
 `"1"` and `1` are distinct; decoding retains the value notation. Object fields
@@ -416,12 +419,32 @@ user message; this derived message is not an `input` event. It begins with
 `Argument: <rendered value>` followed by `Argument address: <reference>`.
 The same execution directive applies to every origin and child frame, including
 an empty-object argument: the program has already been invoked. It changes only
-the Context presentation, never the argument Block or its identity. It then maps each
-projected event after `frame ?? tag` to exactly one message: input becomes its user content, output becomes an
-assistant message with optional calls, result becomes a tool message, and a
+the Context presentation, never the argument Block or its identity. Input becomes
+its user content, output becomes an assistant message with optional calls, and a
 rejected invalid Generation becomes one user-role correction for the next Model
-step without becoming operator input. Frame
-and selection are execution structure and remain unprojected. The system remains
+step without becoming operator input. A routine's first selection projects one
+native tool receipt `{invocation, status:"running", message}`; subsequent selections remain
+unprojected. The receipt explains in plain language that this call successfully
+started a child, its answer or execution error will arrive automatically in a
+later machine message with the same explicit invocation ID, and calling again
+starts separate work rather than polling. It explains that independent work may
+continue; otherwise ending the assistant turn without calls waits for a child
+result or new input to resume it. This is Processor-owned presentation of the
+standing execution laws, shared by named and addressed routine calls and all
+Models. It adds neither a scheduling operation nor a task-success claim.
+The receipt's addressed provenance is the initial frame; it is not
+the child's output or a new value Block. Its later result projects a user-role message with `source:"machine"`,
+the same `call` identifier, and the result Address. This is a machine execution
+event, not operator input or the parent's own speech. Connected results remain
+native tool messages. There is exactly one native result per call; a routine's
+completion is never a second tool result. The admission observation identifies
+the snapshot consumed by a generation. Input and completion events arriving
+after that observation are delivered after its response, so stale assistant
+words cannot appear to acknowledge facts they never consumed. If that response
+opens a native call batch, delivery follows its complete receipts. A new
+observation also releases arrivals from a cancelled generation. Incoming messages
+retain their relative order; their graph events remain in actual arrival order.
+No new decision event or scheduling barrier is introduced. The system remains
 the separate system projection. A call identifier is exactly `request:slot`; a
 result's `address` identifies its returned Block. Its `call` identifies the
 invocation that produced the observation. The underlying result event still
@@ -430,7 +453,7 @@ These fields are the model message algebra, not provider identifiers.
 Text and addressed data remain ordered content parts. Compilation reads the
 addressed Block into a transient `{address, data, mediaType}` part; clients omit
 the bytes and providers encode them in their native multimodal wire shape.
-Base64, data URLs, image/audio/video/file discriminators, and previews exist
+Base64, data URLs, image/audio/video/file discriminators, and media previews exist
 only in transports and adapters. Provider adapters render addressed UTF-8
 text/plain and application/json data as native text content while preserving
 the addressed content part in Context and the graph. This permits structured
@@ -438,14 +461,34 @@ outside evidence to retain graph edges without requiring a binary-file modality.
 Connected results and executor failures use bounded Block projection. Normally
 completed context results use the final-message projection described below.
 An untruncated Block whose JSON notation reconstructs its complete identity,
-including edges, projects as an addressed `application/json` data part. This
-uses the existing content algebra and supplies the interpretation at its use
-site; it adds no Memory type. Providers present this observation as
-`{address, value}` with the actual JSON value, preserving numbers, strings,
-objects, arrays and nested references. Other textual observations use
-`{address, content}`. Raw bytes, noncanonical JSON and JSON that cannot encode
-its Block edges retain their bounded byte/edge presentation. Providers do not
-guess structured values by parsing arbitrary textual result content.
+including edges, retains that JSON value in projection. Machine observations
+use an addressed `application/json` data part. This uses the existing content
+algebra and adds no Memory type. Processor presents each invocation result as
+`{invocation, caller, result:{address,value|content}, references?}`. Routine completion
+also includes `source:"machine"` and `status:"completed"|"failed"`. Completed means
+execution ended, never that its answer is correct. The result
+object names the returned Block itself; a child's final text stays inside its
+content field, attributed to that invocation. Attribution and the returned
+Block precede linked evidence in the transient message; canonical Block bytes
+are unaffected by this presentation order. Numbers, strings, objects and
+arrays retain their actual values. Raw bytes, noncanonical JSON and JSON that
+cannot encode their Block edges retain their bounded byte/edge presentation.
+Adapters only encode these already-composed content parts into native messages;
+they do not construct an address/value wrapper or interpret execution facts.
+
+Every direct result edge is listed separately by exact Address. For a normally
+completed child result, Processor may show its UTF-8 content within one shared allowance of min(resultBytes, 4096)
+bytes, in canonical edge order. This is a one-level projection, never a recursive
+closure expansion or implicit selection of a final artifact. Each entry states
+whether its content is shown. Unshown entries carry exact `load {from}` operands.
+A shown Block's own edges are listed and become visible like an explicit read;
+their contents are not expanded. The allowance bounds preview data, not reference
+metadata. Previewing creates no Blocks and changes no stored bytes. Invocation
+identity and caller identity are execution facts, never a judgment of task success.
+Connected results, including load and store, show the selected value and list its
+neighbors as unshown with exact load operands. They never preview those neighbors
+or grant visibility to their unprinted descendants. A read of B must not also
+unfold C merely because B points to C.
 
 An observation uses the same bounded value projection as a tool result and
 exposes its value Address and projected edges under the ordinary visibility
@@ -458,9 +501,30 @@ event line remains unchanged. It must not add a new user turn after a tool
 result or interrupt a native tool-call continuation. Earlier measurements remain in the graph and
 never build up in the conversational history or become a current reading. Compilation is
 pure: it never samples a clock or reads live scheduling counters.
+The same preamble projects `runningInvocations` from this computation's selected
+children without a delivered result at that observation boundary. Each entry
+identifies the invocation, descriptor name, target Address, and `argumentAddress`.
+When the exact argument value fits the preview allowance and reconstructs its
+Block identity, `args` contains that value directly, never a presentation wrapper.
+Address and preview metadata are sibling fields, not part of `args`. Otherwise
+`args` is omitted; `argsPreview` may show bounded byte/edge content and `load {from}`
+selects the exact argument. Omission means not inlined, never an empty or null
+argument. Real null, false, zero, arrays, strings, and user objects retain their
+values, including objects with their own `address` and `value` fields.
+Argument previews share one `resultBytes` allowance; entries beyond it retain
+their identity and exact `load {from}` operands. No entry is silently omitted.
+Shown arguments expose their own edges, never recursively expand linked artifacts,
+and remain recorded task data rather than new instructions. Target and argument
+Addresses are visible; child execution history is not. Completed calls disappear
+from the list on the next admission, and identical calls retain distinct invocation
+IDs. This is a pure projection of the selected graph, not a persisted task registry
+or another Machine measurement. Recompilation and Bundle replay reconstruct it.
 Processor supplies the message content and its explicit attribution to Machine
-and the current invocation. The preamble identifies sampled evidence without
-adding instructions to continue working or choose tools. The observation is not operator instructions
+and the current invocation. The preamble identifies sampled evidence and explains
+the execution meaning of ending a turn: with running children it suspends,
+otherwise it finishes the invocation. A new routine call starts new work; waiting
+needs no tool invocation. These are universal execution semantics, not a task
+policy or a provider-specific prompt. The observation is not operator instructions
 or a claim of task success. Adapters only encode the already-compiled messages
 in the provider protocol; they neither construct feedback nor interpret its
 fields, scope, or policy. No tool call or result is fabricated for this encoding.
@@ -504,8 +568,8 @@ Unknown output acts fail rather than silently disappearing. Provider media
 extensions stay in the codec. There is no Chat Completions fallback.
 
 A terminal result is the canonical Content Block of the child's final message.
-Compilation renders its native text and media, with that Block's address and
-bound references, without expanding the child's history or referenced artifacts.
+Compilation renders its text and media with that Block's address and bound
+references under the result projection above. It never expands child history.
 Historical calls inline JSON arguments only within `resultBytes` and when applying the standing value
 notation reconstructs the exact argument Block, including its edges. Named calls
 require such an object argument; raw calls can inline any such JSON value.
@@ -525,21 +589,33 @@ invocation and lowers `limit` to a nonterminal invocation-free output. `stop`
 lowers to `return(value)`, where value is the canonical by-value Content Block
 and the sole source of final content. The event stores no duplicate content or
 direct media edges; those dependencies stand in its value Block. There is no model-facing return operation or selected return
-operand. The internal return event records completion; only normal provider
-stop completes a model computation. A stop cannot accompany an invocation.
+operand. The internal return event records a stop. With open children it suspends
+the caller; child selections alone do not wake it, while a result or operator
+input makes it ready again. With no open invocations it is terminal. A stop cannot
+accompany an invocation. If input or a result arrived during generation, stop is
+instead recorded as nonterminal output so the next decision consumes that evidence.
 
-Final text remains exact text, including JSON-looking text. Complete
-`sha256:<64 lowercase hex>` tokens in it bind only addresses already visible
-in the emitting Context. Tokens cannot be embedded in a longer alphanumeric
-or underscore token. These references join the Content Block's media edges;
-unknown or malformed spellings remain unbound text and grant no authority.
+Final text remains exact text, including JSON-looking text. Its references use
+the same scanner and visibility validation as materialized values. A recognized
+reference outside visibility rejects the generation, as it rejects a store or
+call argument; no address is silently repaired. These references join the
+Content Block's media edges. Abbreviated prose references remain unbound text.
 No JSON parsing, implicit last-store selection, or recursive content expansion
 occurs. A final message may contain the answer itself or hand off one or more
 stored artifacts. The caller receives the message address, its native content,
-and its bound references. This binding applies to final model speech, not
-arbitrary stored strings or outside file bytes. A computation is
-terminal exactly when its selected head is a return and its segment has no
-unresolved invocation.
+and its bound references. The same text binding applies to materialized strings;
+outside file bytes retain their explicitly supplied graph edges. A computation is
+terminal exactly when its latest non-selection event is a return and its segment
+has no unresolved invocation. Open connected tools always suspend generation;
+open routines alone do not.
+
+Content decoding validates canonical bytes, media indices and the recorded edge
+set. Every recorded edge must be mentioned by exact text or used by a media part.
+Printed references without recorded edges remain unbound text during reading;
+compilation never retroactively applies current write admission to historical
+Content. This preserves earlier Blocks and their visibility without rewriting
+bytes, changing addresses or accepting unused edges. New final speech still
+passes the unified reference and visibility checks before append.
 
 A Generation that cannot be lowered to the standing algebra appends
 `rejection(predecessor, reason)` instead of an output. This makes the proposal's
@@ -590,10 +666,11 @@ returned it; adapter-specific representations may improve semantics but cannot
 widen the Context boundary.
 
 For execution, `Processor.state(head)` obtains the indexed fold. It returns terminal,
-waiting with the exact open `{frame, head}` children and connected tool
-invocations, or ready with the registers and one compiled Context plus its
-transient bindings. `Processor.step` consumes that
-ready state and one Generation. The binding used to validate a Generation is
+waiting, or ready with one compiled Context and its transient bindings. All states
+carry the registers, exact open children and connected invocations. `Processor.step`
+consumes that ready snapshot, one Generation and the current append head. Between
+snapshot and append, only input, result and selection events may intervene; another
+decision cannot be overtaken. The binding used to validate a Generation is
 therefore the same binding that produced its Context; Machine does not repeat the
 line fold or Context compilation around a model call.
 
@@ -724,8 +801,8 @@ mechanism:
 1. The Model output records the request on the caller line.
 2. The Processor appends a frame containing only the request and slot. Its
    predecessor, target, and argument are derived from that invocation.
-3. A non-projected selection advances the caller line and names its selected
-   child head. Its first value is the frame itself.
+3. A selection advances the caller line and names its selected child head. Its
+   first value is the frame itself and projects the immediate running receipt.
 4. The frame Address is the initial child head. Folding it selects the child
    target and its ContextDescriptor system edge while inheriting the caller's
    `tag`.
@@ -742,8 +819,7 @@ mechanism:
    projects the returned value under section 10 and renders an error as an
    ordinary Block; the result copies neither content nor value bytes.
 7. Every join advances the caller immediately even while sibling frames remain
-   open. The next Model step waits until every invocation from that assistant
-   output has a result, preserving the native assistant-tool message protocol.
+   open and makes it ready unless connected tools still need native results.
 
 Frame folding requires its request and slot to name a recorded invocation.
 Syntax alone cannot open a frame.
@@ -751,8 +827,8 @@ Syntax alone cannot open a frame.
 An invocation whose tool Address is present in `ToolSet` opens no frame. Machine
 runs its handler, then appends the same `result(request, slot, value)` used by a
 joined child. `Processor.result` is the sole result transition for either
-executor. A complete provider tool-call batch resumes its Model only after every
-invocation has one result. The output event and stable `request:slot` therefore
+executor. Native call batches close with routine launch receipts and connected
+tool results. The output event and stable `request:slot` therefore
 determine scheduling and replay for both cases.
 
 ## 13. Ownership
@@ -776,6 +852,13 @@ are supplied through the separate recorded observation transition below, never
 by consuming diagnostic observer callbacks. Cancellation is a lifecycle
 outcome; rejected proposals and contained executor failures are warnings;
 storage, transition, and uncaught run failures are faults.
+
+Workflow evaluation separates result correspondence from completion: every
+delivered result must identify one requested invocation and appear at most once.
+Stopping at a run bound may leave pending invocations; this fails completion,
+not correspondence. A successful workflow still requires all invocations to
+settle, a terminal computation, and its accepted artifact. Reports retain the
+requested and delivered counts and the pending invocation identifiers.
 
 Host diagnostics use one structured JSON record per line with a timestamp,
 level, channel, event, optional correlation fields, and event data. Thresholds
@@ -820,9 +903,10 @@ its exact descriptor Address.
 Machine drives open frames and unresolved connected tools concurrently. Each
 result, including an executor failure value, is recorded in settlement order and
 observers see every new head; no completion cancels a sibling. The
-caller's next Model step occurs after the complete assistant tool-call batch is
-resolved: provider chat protocols require one tool result for every tool call
-before another assistant message. A provider `stop` cannot terminate a caller
+caller's next Model step needs complete native pairs, satisfied immediately for
+routines by their running receipts. Its generation and further calls may overlap
+open children. A stopped caller resumes on each result or operator input, even
+while other children run. A provider `stop` cannot terminate a caller
 while either kind remains. A run has an explicit positive step bound and
 optional caller cancellation. One Machine admits only one run at a time.
 Composition may also bound Model steps in each child frame for one run. The
@@ -831,18 +915,23 @@ Exhaustion is an invocation failure recorded on its caller, so one unproductive
 worker cannot consume the entire global budget while siblings have completed.
 The Node default is 256 (BERRY_FRAME_STEPS); the root retains the global run
 bound. This budget counts the frame's own Model steps, not its descendants.
-Each executor installs one completion callback. A transient FIFO retains
-settlements while the caller yields; re-racing already-settled Promises would
-reorder completions by dispatch order and accumulate callbacks quadratically.
-The queue is scheduling state only; after restart the standing graph determines
-which invocations still need results.
+Each executor installs one completion callback that commits onto the current
+caller head immediately, including during a parent generation. No settlement queue
+or batch barrier owns execution state. After restart the standing graph determines
+which invocations still need results; compiling the first selection reconstructs
+the receipt without adding a second one.
 
 After admitting a Model generation and before dispatching it, Machine records
 one observation on that computation and publishes the advanced head. The
-generation consumes the Context compiled from that recorded head and its output
-advances that same head. The observation reports the run's starting-head
+generation consumes the Context compiled from that recorded head; its output
+advances the latest head under the snapshot admission law in section 10. New
+events cannot retroactively grant operands to an in-flight decision.
+The observation reports the run's starting-head
 identifier, shared Model steps admitted/limit/remaining, and this computation's
-own admitted steps and optional per-frame limit/remaining. Admission includes
+own admitted steps and optional per-frame limit/remaining. Processor supplies
+the graph-derived running invocation details when compiling the observation;
+Machine does not duplicate that list in the measurement value.
+Admission includes
 the upcoming generation, including one that subsequently fails or is cancelled.
 The shared remainder is a sample, not a reservation for every child. These are
 measurements of the existing owners, not additional restoration registers;
@@ -858,7 +947,7 @@ this same event law; physical Memory gains no type or operation.
 
 Composition may supply a cancellable host-yield function to Machine. When
 present, each scheduling pass yields before observing state and before applying
-a Model response or executor settlement, allowing host I/O and cancellation
+a Model response, allowing host I/O and cancellation
 timers to progress during large batches of already-ready work or simultaneous
 responses.
 The Node composition supplies a per-Machine FIFO immediate-task adapter, giving
@@ -907,9 +996,12 @@ or the common message algebra.
 ## 15. World
 
 World is the single outside door around a started Machine. It commits operator
-`input` only after a superseded generation has drained, serializes competing
-inputs, and owns the active cancellation signal. `resume` drives standing open
-work without fabricating an input event.
+`input` immediately to the selected head, waking a stopped caller without
+cancelling generations or children. The next decision consumes it. World owns
+the active cancellation signal; only explicit interruption cancels and drains
+the running computation tree. Concurrent `resume` calls share that run's promise;
+there is no queue of superseding runs. `resume` drives standing open work without
+fabricating an input event.
 
 World may expose read-only context, Block, Bundle, head, and activity
 projections. It does not interpret Block data, mutate registers, choose Models,

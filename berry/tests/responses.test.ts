@@ -31,7 +31,10 @@ test("Responses statuses cannot turn provider failure or a partial batch into su
 test("Responses pairs addressed media results with their actual function call", () => {
   const context: Context = { request: "request", system: "program", tools: [], addresses: [], messages: [
     { role: "assistant", content: [], calls: [{ id: "request:0", tool: "capture", args: {} }] },
-    { role: "tool", call: "request:0", address: "sha256:result", content: [{ kind: "data", address: "image", mediaType: "image/png", data: new Uint8Array([1, 2]) }] },
+    { role: "tool", call: "request:0", address: "sha256:result", content: [
+      { kind: "text", text: '{"address":"sha256:result"}' },
+      { kind: "data", address: "image", mediaType: "image/png", data: new Uint8Array([1, 2]) },
+    ] },
   ] }
   const wire = responsesInput(context, identity)
   assert.deepEqual(wire[0], { type: "function_call", call_id: "call_0", name: "capture", arguments: "{}" })

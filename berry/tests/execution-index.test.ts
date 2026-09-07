@@ -21,10 +21,10 @@ const snapshot = (state: ProcessorState) => ({
   status: state.status, length: state.historyLength,
   registers: Object.fromEntries(Object.entries(state.registers).map(([name, address]) => [name, address.toString()])),
   ...(state.status === "ready" ? { target: state.compiled.target.toString(), context: state.compiled.context } : {}),
-  ...(state.status === "waiting" ? {
+  ...{
     children: state.children.map((child) => [child.request.toString(), child.slot, child.frame.toString(), child.head.toString()]),
     tools: state.tools.map((tool) => [tool.request.toString(), tool.slot, tool.tool.toString(), tool.argument.toString()]),
-  } : {}),
+  },
 })
 
 test("indexed execution equals a fresh fold at every saved head and after rewinding", async () => {
@@ -92,7 +92,7 @@ test("a new worker context does not reread its caller's thousand-event prefix", 
   for (let index = 0; index < 1000; index++) head = appendEvent(memory, { kind: "input", predecessor: head, content: [] })
   head = processor.step(processor.state(head), ScriptedModel.call("worker", { id: "isolated", n: 1 }))
   const waiting = processor.state(head)
-  assert.ok(waiting.status === "waiting")
+  assert.ok(waiting.status === "ready")
   const child = waiting.children[0]!.head
   reads = 0
   const ready = processor.state(child)

@@ -29,6 +29,7 @@ export type MessagePart =
 export type ContextMessage =
   | Readonly<{ role: "system"; content: readonly MessagePart[]; source: "machine" }>
   | Readonly<{ role: "user"; content: readonly MessagePart[] }>
+  | Readonly<{ role: "user"; source: "machine"; call: string; address: string; content: readonly MessagePart[] }>
   | Readonly<{
       role: "assistant"
       content: readonly MessagePart[]

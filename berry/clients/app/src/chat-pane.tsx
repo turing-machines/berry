@@ -19,7 +19,7 @@ export const ChatPane = ({ machine, onMedia }: Readonly<{
   const [atTail, setAtTail] = useState(true)
   const [composerHeight, setComposerHeight] = useState(76)
   const messages = machine.context?.messages.filter(message => message.role !== "system").slice(1) ?? []
-  const results = useMemo(() => new Map(messages.flatMap((message) => message.role === "tool" ? [[message.call, message] as const] : [])), [messages])
+  const results = useMemo(() => new Map(messages.flatMap((message) => "call" in message ? [[message.call, message] as const] : [])), [messages])
 
   const pin = useCallback(() => {
     if (following.current) scroll.current?.scrollToEnd({ animated: false })

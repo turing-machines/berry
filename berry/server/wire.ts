@@ -19,6 +19,7 @@ export type WireInputPart =
 export type WireMessage =
   | Readonly<{ role: "system"; content: readonly WirePart[]; source: "machine" }>
   | Readonly<{ role: "user"; content: readonly WirePart[] }>
+  | Readonly<{ role: "user"; source: "machine"; call: string; address: string; content: readonly WirePart[] }>
   | Readonly<{
       role: "assistant"
       content: readonly WirePart[]

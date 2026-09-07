@@ -4,7 +4,7 @@ import { encodeJson } from "../utils/json.ts"
 import assert from "node:assert/strict"
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import { reference } from "../processor/invocation.ts"
+import { reference } from "../processor/references.ts"
 
 export const stressJobs = (memory: Memory, count: number) => {
   if (!Number.isSafeInteger(count) || count < 1 || count > 1_000) throw new Error("stress worker count must be an integer from 1 through 1000")

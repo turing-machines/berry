@@ -19,7 +19,8 @@ Memory → Processor → Machine → World
 - `machine.ts` owns the selected head, asks the selected Model for each ready
   frame's next generation, drives fanout concurrently, records each success or
   executor failure through one result transition without cancelling siblings,
-  and resumes a caller after its native tool-call batch is resolved.
+  and lets a caller continue after routine launch receipts. Child results arrive
+  later as correlated machine events; connected tools keep native result pairs.
 - `world/` is the serialized outside door for operator input, cancellation,
   observation, selected-head Bundle export, and explicitly connected host tools.
 - `adapters/responses-codec.ts` owns the shared Responses item codec;
@@ -56,7 +57,9 @@ on-demand guide for this cycle; its source name is resolved and erased by the
 same linker as every other direct tool.
 At the Model boundary `sha256:<64 lowercase hex>` is a reference literal and
 must name a visible Block. The `sha256:` prefix is reserved: malformed references
-are errors. Every other string is ordinary text. The rule applies at every nesting depth.
+are errors when supplied as standalone operands. Complete reference tokens inside
+text bind too, including JSON-looking strings and object names. Abbreviated prose
+references grant no authority. The rule applies at every nesting depth.
 `store({value})` and `call.argument` share canonical JSON
 materialization: references derive the unordered edge set, fields preserve roles,
 and arrays preserve order and repetitions. Strings and numbers remain distinct.
@@ -68,6 +71,11 @@ Its exact text and media become the result; complete visible sha256 references
 in its text become graph edges available to the caller. The runtime does not
 parse final speech as JSON or select the last stored value. A stored artifact
 can be handed off by mentioning its address, without copying its contents.
+Store and final speech use the same reference scanner and visibility validation.
+Processor presents results as `{invocation,caller,result:{address,value|content},references?}`.
+Completed child results have one level of small text previews within a shared 4096-byte
+allowance, capped by the result limit. Unshown contents carry exact `load` arguments.
+This presentation neither selects an artifact nor declares the task correctly solved.
 
 All application JSON text parsing uses `utils/parse-json.cjs`. Valid JSON
 passes unchanged; syntax errors fall back to the pinned `jsonrepair` dependency,
@@ -91,7 +99,7 @@ head --Processor.compile--> Context
 Context --Model.generate--> Generation
 head --Processor.state--> terminal | waiting | ready
 ready + Generation --Processor.step--> head
-waiting + completed child/handler --Machine--> result + head
+open child/handler + completion --Machine--> result + current head
 ```
 
 Processor registers are derived from the selected graph line:
@@ -128,9 +136,16 @@ The initial argument preview, inline historical arguments, connected-tool result
 projection and each `load` span are bounded by
 `BERRY_RESULT_BYTES` (16384); larger immutable Blocks remain addressable and
 are read through successive offsets.
-Tool observations carry their producing call identity and returned Block address.
-Complete graph JSON values reach providers as `{address, value}` with their
-original JSON types; text and bounded byte previews use `{address, content}`.
+Routine calls get immediate `{invocation, status:"running", message}` tool receipts. Their
+results arrive later as user-role events marked `source:"machine"`, carrying the
+same invocation ID and `status:"completed"|"failed"`. The parent may continue
+independent work while children run. A stop waits when children remain; completion
+or operator input wakes it. Input never cancels the children; explicit interrupt
+does. Completion reports execution, not answer correctness.
+Actual results carry their producing call identity and returned Block address.
+The `result` field contains `{address, value}` with original JSON types, or
+`{address, content}` for text and bounded bytes. Load and store list neighboring
+blocks as unshown with exact load operands; they do not expand those neighbors.
 Raw `call` is offered only when visible callable references exist, and its target
 schema lists those references. Named tools retain their direct bindings.
 The complete provider request is bounded by `BERRY_MODEL_REQUEST_BYTES`
@@ -173,6 +188,19 @@ actual invocation provenance. A skipped immediate child remains a failure.
 arguments, operations, and results without invoking a Model. The matching tests
 also vary settlement order, cancel and restore at depths five through seven,
 inject a deep provider failure, and reject an invalid mixed batch atomically.
+
+`EVAL_RUNS=3 node scripts/result-eval.ts minimax-m3 gpt-5-mini glm-5.3`
+isolates five known result-consumption failures: artifact handoff, child/descendant
+perspective, an explicitly loaded child artifact, a completed parallel batch,
+and dependent-stage provenance. Each run
+restores a deterministic prefix and evaluates the resumed parent with the chosen
+Model; descendants remain scripted. These `parentOnly` results measure the
+handoff boundary, not full-model deep-program success. `EVAL_DIR`, Bundles, traces,
+summaries and `deep-inspect.ts` provide the same inspection path as deep runs.
+Pipeline stages that always consume a previous result declare it required in
+their tool schema and task value. The program returns an input error if it is
+missing; the caller retries that stage with corrected arguments. This is a
+program contract, not a Processor rule that guesses dependencies or arithmetic.
 
 `eval:core` is deterministic and includes runtime source compilation followed
 by an addressed call and an addressed Computer tool that is never mistaken for

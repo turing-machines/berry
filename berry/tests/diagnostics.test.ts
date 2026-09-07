@@ -1,3 +1,4 @@
+import { resultMessages, pendingCalls } from "../scripts/eval-value.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
@@ -14,7 +15,8 @@ import { LogConfig, Logger, StderrSink } from "../utils/log.ts"
 import { Machine, type MachineTrace } from "../machine.ts"
 import { Memory } from "../memory/memory.ts"
 import { readContextDescriptor } from "../processor/context-descriptor.ts"
-import { materialize, reference, visibleAddress } from "../processor/invocation.ts"
+import { materialize, visibleAddress } from "../processor/invocation.ts"
+import { reference } from "../processor/references.ts"
 import { encodeJson } from "../utils/json.ts"
 import type { Context, Model } from "../processor/model.ts"
 import { Processor, type ProcessorTrace } from "../processor/processor.ts"
@@ -230,6 +232,25 @@ test("provider failure and cancellation are distinguishable and preserve origina
   assert.ok(!lines.join("\n").includes("PRIVATE_"))
 })
 
+test("a workflow budget stop reports pending work separately from result correspondence", async () => {
+  const memory = new Memory(new VolatileStorage())
+  const trace: (MachineTrace | ProcessorTrace)[] = []
+  const bundle = compileSeed(readSource(new URL("./fixtures/workflow", import.meta.url).pathname), "workflow")
+  const model = new ScriptedModel([ScriptedModel.bundle({ tool: "alpha_worker", args: {} }, { tool: "beta_worker", args: {} })])
+  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, model: () => model, observe: event => trace.push(event) })
+  const initial = machine.start(bundle, memory.append(encodeJson({}), []))
+  await assert.rejects(machine.run(1), /exceeded 1 processor steps/)
+  const report = checkWorkflow(memory, machine, initial.tag, trace)
+  assert.equal(report.mechanicsOk, true)
+  assert.equal(report.checks["resultCorrespondence"]?.ok, true)
+  assert.equal(report.completionOk, false)
+  assert.equal(report.checks["resultsExactlyOnce"]?.ok, false)
+  assert.equal(report.settlement.requested, 2)
+  assert.equal(report.settlement.delivered, 0)
+  assert.equal(report.settlement.pending.length, 2)
+  assert.equal(report.ok, false, "an incomplete run is never accepted")
+})
+
 test("workflow accepts alternate paths and wording but rejects an incorrect final artifact", async () => {
   for (const variant of ["sequential", "parallel", "wrong-bytes", "wrong-edges", "wrapped-results"]) {
     const parallel = variant === "parallel"
@@ -237,7 +258,8 @@ test("workflow accepts alternate paths and wording but rejects an incorrect fina
     const trace: (MachineTrace | ProcessorTrace)[] = []
     const bundle = compileSeed(readSource(new URL("./fixtures/workflow", import.meta.url).pathname), "workflow")
     const choose = (name: string): Model => ({ generate: async (context) => {
-      const results = context.messages.filter((message) => message.role === "tool")
+      if (pendingCalls(context).length > 0) return { items: [], finishReason: "stop" }
+      const results = resultMessages(context)
       if (name === "workflow") {
         if (results.length === 0) return ScriptedModel.bundle({ tool: "alpha_worker", args: {} }, { tool: "beta_worker", args: {} })
         if (results.length === 2) return ScriptedModel.call("reducer", { results: ["ALPHA_COMPLETE", "BETA_COMPLETE"] })
@@ -261,6 +283,8 @@ test("workflow accepts alternate paths and wording but rejects an incorrect fina
     await machine.run(32)
     const report = checkWorkflow(memory, machine, initial.tag, trace)
     assert.equal(report.mechanicsOk, true)
+    assert.equal(report.completionOk, true)
+    assert.deepEqual(report.settlement.pending, [])
     assert.equal(report.artifactOk, !variant.startsWith("wrong-"))
     assert.equal(report.signals.exactResponse, false)
     assert.equal(report.ok, !variant.startsWith("wrong-"))

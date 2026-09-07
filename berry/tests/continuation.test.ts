@@ -97,8 +97,7 @@ test("continuations remain in their own computation and never become child resul
   const continuation = { data: encodeJson({ opaque: "parent" }), mediaType: "application/octet-stream" }
   let caller = processor.step(processor.state(origin), { ...ScriptedModel.call("child", {}), continuation })
   const pending = processor.state(caller)
-  assert.equal(pending.status, "waiting")
-  if (pending.status !== "waiting") return
+  assert.equal(pending.status, "ready")
   const frame = pending.children[0]!.head
   assert.ok(processor.compile(frame).messages.every(message => message.role !== "assistant" || message.continuation === undefined))
   const returned = processor.step(processor.state(frame), { ...ScriptedModel.say("child-result"), continuation: { ...continuation, data: encodeJson({ opaque: "child" }) } })
@@ -113,8 +112,13 @@ test("continuations remain in their own computation and never become child resul
   assert.deepEqual(assistants[0]!.continuation?.data, continuation.data)
   assert.ok(!context.addresses.includes(terminal.continuation.address.toString()))
   const tool = context.messages.at(-1)
-  assert.ok(tool?.role === "tool")
-  assert.deepEqual(tool.content, [{ kind: "text", text: "child-result" }])
+  assert.ok(tool?.role === "user" && "source" in tool && tool.source === "machine")
+  assert.ok(tool.content[0]?.kind === "text")
+  const evidence = JSON.parse(tool.content[0].text)
+  assert.equal(evidence.result.content, "child-result")
+  assert.equal(evidence.result.address, tool.address)
+  assert.equal(evidence.invocation, tool.call)
+  assert.equal(evidence.caller, context.request)
   const replay = volatileMemory()
   const replayHead = importBundle(replay, exportBundle(memory, caller))
   assert.deepEqual(new Processor(replay, options).compile(replayHead), context)

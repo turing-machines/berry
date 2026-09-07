@@ -53,9 +53,9 @@ export type RunResult = Readonly<{ head: Address; steps: number }>
 type RunBudget = { start: Address; steps: number; maxSteps: number; started?: number }
 
 type Settlement =
-  | Readonly<{ ok: true; key: string; kind: "child"; head: Address }>
-  | Readonly<{ ok: true; key: string; kind: "tool"; request: Address; slot: number; value: Address }>
-  | Readonly<{ ok: false; key: string; request: Address; slot: number; error: unknown }>
+  | Readonly<{ ok: true; kind: "child"; head: Address }>
+  | Readonly<{ ok: true; kind: "tool"; request: Address; slot: number; value: Address }>
+  | Readonly<{ ok: false; request: Address; slot: number; error: unknown }>
 
 
 class InvocationFailure extends Error {
@@ -66,6 +66,7 @@ class InvocationFailure extends Error {
 
 type Transition = Extract<MachineTrace, { kind: "machine.head" }>["transition"]
 type Publish = (head: Address, transition: Transition) => void
+type ExecutionLine = Readonly<{ head: () => Address; publish: Publish }>
 
 /** Owns the selected head and schedules Processor frames to completion. */
 export class Machine {
@@ -80,6 +81,7 @@ export class Machine {
   readonly #listeners = new Set<(head: Address) => void>()
   #head: Address | undefined
   #driving = false
+  #inputWake: (() => void) | undefined
 
   constructor(options: MachineOptions) {
     if (options.frameSteps !== undefined && (!Number.isSafeInteger(options.frameSteps) || options.frameSteps < 1)) throw new Error("frameSteps must be a positive integer")
@@ -142,9 +144,9 @@ export class Machine {
   }
 
   input(content: InputContent): Address {
-    if (this.#driving) throw new Error("input cannot overtake a running step")
     const head = this.#processor.input(this.head, content)
     this.#commit(head, "input")
+    this.#inputWake?.()
     return head
   }
 
@@ -170,7 +172,7 @@ export class Machine {
     this.#driving = true
     this.#observe?.({ kind: "machine.run.begin", head: this.head.toString(), maxSteps })
     try {
-      const head = await this.#drive(initial, budget, (advanced, transition) => this.#commit(advanced, transition), signal)
+      const head = await this.#drive({ head: () => this.head, publish: (advanced, transition) => this.#commit(advanced, transition) }, budget, signal, true)
       this.#observe?.({ kind: "machine.run.end", head: head.toString(), steps: budget.steps })
       return Object.freeze({ head, steps: budget.steps })
     } catch (error) {
@@ -182,31 +184,72 @@ export class Machine {
     }
   }
 
-  async #drive(initial: Address, budget: RunBudget, publish: Publish, signal?: AbortSignal): Promise<Address> {
-    let head = initial
+  async #drive(scope: ExecutionLine, budget: RunBudget, signal?: AbortSignal, root = false): Promise<Address> {
     let frameSteps = 0
     const controller = new AbortController()
     const cancellation = signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal])
-    const active = new Map<string, Promise<Settlement>>()
-    const completed: Settlement[] = []
-    let receive: ((settled: Settlement) => void) | undefined
+    const active = new Map<string, Promise<void>>()
+    let receive: (() => void) | undefined
+    const wake = (): void => { const resolve = receive; receive = undefined; resolve?.() }
+    if (root) this.#inputWake = wake
+    cancellation.addEventListener("abort", wake)
+    const settle = (settled: Settlement): void => {
+      if (!settled.ok) {
+        if (cancellation.aborted) return
+        if (!(settled.error instanceof InvocationFailure)) throw settled.error
+        this.#observe?.({ kind: "machine.invocation.failure", request: settled.request.toString(), slot: settled.slot, reason: errorMessage(settled.error) })
+        const value = this.#memory.append(encodeJson({ error: errorMessage(settled.error) }), [])
+        scope.publish(this.#processor.result(scope.head(), settled.request, settled.slot, value), "result")
+      } else if (settled.kind === "child") {
+        scope.publish(this.#processor.join(scope.head(), settled.head), "result")
+      } else {
+        scope.publish(this.#processor.result(scope.head(), settled.request, settled.slot, settled.value), "result")
+      }
+    }
     const track = (key: string, running: Promise<Settlement>): void => {
       active.set(key, running.then((settled) => {
-        const waiting = receive
-        receive = undefined
-        if (waiting === undefined) completed.push(settled)
-        else waiting(settled)
-        return settled
+        try { settle(settled) } catch (error) { controller.abort(error) }
+        finally { active.delete(key); wake() }
       }))
     }
     try {
       for (;;) {
         cancellation.throwIfAborted()
         if (this.#yield !== undefined) await this.#yield(cancellation)
-        this.#observe?.({ kind: "machine.state.begin", head: head.toString() })
-        let state = this.#processor.state(head)
-        this.#observe?.({ kind: "machine.state.end", head: head.toString(), status: state.status, history: state.historyLength, children: state.status === "waiting" ? state.children.length : 0, tools: state.status === "waiting" ? state.tools.length : 0 })
-        if (state.status === "terminal") return head
+        this.#observe?.({ kind: "machine.state.begin", head: scope.head().toString() })
+        let state = this.#processor.state(scope.head())
+        this.#observe?.({ kind: "machine.state.end", head: scope.head().toString(), status: state.status, history: state.historyLength, children: state.children.length, tools: state.tools.length })
+        if (state.status === "terminal") return scope.head()
+        for (const child of state.children) {
+          const { frame, request, slot } = child
+          const key = frame.toString()
+          if (active.has(key)) continue
+          let childHead = child.head
+          const running = this.#drive({ head: () => childHead, publish: (advanced) => {
+            childHead = advanced
+            scope.publish(this.#processor.select(scope.head(), advanced), "selection")
+          } }, budget, cancellation).then(
+            (head): Settlement => ({ ok: true, kind: "child", head }),
+            (error: unknown): Settlement => ({ ok: false, request, slot, error }),
+          )
+          track(key, running)
+        }
+        for (const invocation of state.tools) {
+          const key = requestId(invocation.request, invocation.slot)
+          if (active.has(key)) continue
+          this.#observe?.({ kind: "machine.tool.begin", request: invocation.request.toString(), slot: invocation.slot, tool: invocation.tool.toString(), argument: invocation.argument.toString() })
+          const running = Promise.resolve().then(() => invocation.execute(this.#memory, invocation, cancellation)).then(
+            (value): Settlement => {
+              this.#observe?.({ kind: "machine.tool.end", request: invocation.request.toString(), slot: invocation.slot, outcome: "success" })
+              return { ok: true, kind: "tool", request: invocation.request, slot: invocation.slot, value }
+            },
+            (error: unknown): Settlement => {
+              this.#observe?.({ kind: "machine.tool.end", request: invocation.request.toString(), slot: invocation.slot, outcome: cancellation.aborted ? "cancelled" : "failure" })
+              return { ok: false, request: invocation.request, slot: invocation.slot, error: new InvocationFailure(error) }
+            },
+          )
+          track(key, running)
+        }
         if (state.status === "ready") {
           if (state.registers.frame !== undefined && this.#frameSteps !== undefined && frameSteps >= this.#frameSteps) throw new InvocationFailure(new Error(`frame exceeded ${this.#frameSteps} processor steps`))
           if (budget.steps >= budget.maxSteps) throw new Error(`machine exceeded ${budget.maxSteps} processor steps`)
@@ -229,81 +272,33 @@ export class Machine {
             },
             currentGenerationIncluded: true,
           }), [])
-          head = this.#processor.observation(head, value)
-          publish(head, "observation")
-          state = this.#processor.state(head)
+          scope.publish(this.#processor.observation(scope.head(), value), "observation")
+          state = this.#processor.state(scope.head())
           if (state.status !== "ready") throw new Error("observation changed computation readiness")
           const { registers, compiled } = state
-          this.#observe?.({ kind: "machine.model", head: head.toString(), target: compiled.target.toString(), tag: registers.tag.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }), request: compiled.context.request, turn: compiled.context.messages.length, step })
+          const decision = state.registers.head
+          this.#observe?.({ kind: "machine.model", head: decision.toString(), target: compiled.target.toString(), tag: registers.tag.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }), request: compiled.context.request, turn: compiled.context.messages.length, step })
           const generation = await Promise.resolve().then(() => {
             cancellation.throwIfAborted()
-            return this.#model(compiled.target, registers).generate(compiled.context, signal)
+            return this.#model(compiled.target, registers).generate(compiled.context, cancellation)
           }).catch((error: unknown) => {
-            this.#observe?.({ kind: "machine.model.failed", head: head.toString(), step, cancelled: signal?.aborted === true })
+            this.#observe?.({ kind: "machine.model.failed", head: decision.toString(), step, cancelled: cancellation.aborted })
+            cancellation.throwIfAborted()
             throw new InvocationFailure(error)
           })
-          this.#observe?.({ kind: "machine.model.end", head: head.toString(), step, finishReason: generation.finishReason, items: generation.items.length })
+          this.#observe?.({ kind: "machine.model.end", head: decision.toString(), step, finishReason: generation.finishReason, items: generation.items.length })
           if (this.#yield !== undefined) await this.#yield(cancellation)
-          head = this.#processor.step(state, generation)
-          publish(head, "step")
+          cancellation.throwIfAborted()
+          scope.publish(this.#processor.step(state, generation, scope.head()), "step")
           continue
-        }
-
-        for (const child of state.children) {
-          const { frame, request, slot } = child
-          const key = frame.toString()
-          if (active.has(key)) continue
-          const running = this.#drive(child.head, budget, (advanced) => {
-            head = this.#processor.select(head, advanced)
-            publish(head, "selection")
-          }, cancellation).then(
-            (completed): Settlement => ({ ok: true, key, kind: "child", head: completed }),
-            (error: unknown): Settlement => ({ ok: false, key, request, slot, error }),
-          )
-          track(key, running)
-        }
-        for (const invocation of state.tools) {
-          const key = requestId(invocation.request, invocation.slot)
-          if (active.has(key)) continue
-          this.#observe?.({ kind: "machine.tool.begin", request: invocation.request.toString(), slot: invocation.slot, tool: invocation.tool.toString(), argument: invocation.argument.toString() })
-          const running = Promise.resolve().then(() => invocation.execute(this.#memory, invocation, cancellation)).then(
-            (value): Settlement => {
-              this.#observe?.({ kind: "machine.tool.end", request: invocation.request.toString(), slot: invocation.slot, outcome: "success" })
-              return { ok: true, key, kind: "tool", request: invocation.request, slot: invocation.slot, value }
-            },
-            (error: unknown): Settlement => {
-              this.#observe?.({ kind: "machine.tool.end", request: invocation.request.toString(), slot: invocation.slot, outcome: cancellation.aborted ? "cancelled" : "failure" })
-              return { ok: false, key, request: invocation.request, slot: invocation.slot, error: new InvocationFailure(error) }
-            },
-          )
-          track(key, running)
         }
 
         if (active.size === 0) throw new Error("process is waiting without an open frame")
-        const settled = completed.shift() ?? await new Promise<Settlement>((resolve) => { receive = resolve })
-        if (this.#yield !== undefined) await this.#yield(cancellation)
-        active.delete(settled.key)
-        if (!settled.ok) {
-          if (cancellation.aborted || !(settled.error instanceof InvocationFailure)) {
-            controller.abort(settled.error)
-            await Promise.all(active.values())
-            throw settled.error
-          }
-          this.#observe?.({ kind: "machine.invocation.failure", request: settled.request.toString(), slot: settled.slot, reason: errorMessage(settled.error) })
-          const value = this.#memory.append(encodeJson({ error: errorMessage(settled.error) }), [])
-          head = this.#processor.result(head, settled.request, settled.slot, value)
-          publish(head, "result")
-          continue
-        }
-        if (settled.kind === "child") {
-          head = this.#processor.join(head, settled.head)
-          publish(head, "result")
-        } else {
-          head = this.#processor.result(head, settled.request, settled.slot, settled.value)
-          publish(head, "result")
-        }
+        await new Promise<void>((resolve) => { receive = resolve })
       }
     } finally {
+      if (root) this.#inputWake = undefined
+      cancellation.removeEventListener("abort", wake)
       if (active.size > 0) {
         controller.abort(new DOMException("parent process ended", "AbortError"))
         await Promise.all(active.values())

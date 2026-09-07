@@ -8,9 +8,11 @@ import { readSource } from "../composition/source.ts"
 import { Machine } from "../machine.ts"
 import { importBundle } from "../memory/bundle.ts"
 import { parseJson } from "../utils/parse-json.cjs"
-import { appendValue, reference } from "../processor/invocation.ts"
+import { appendValue } from "../processor/invocation.ts"
+import { reference } from "../processor/references.ts"
 import type { Model } from "../processor/model.ts"
 import { checkRecursion } from "../scripts/recursion-check.ts"
+import { presentedResult, resultMessages } from "../scripts/eval-value.ts"
 
 const bundle = compileSeed(readSource(new URL("./fixtures/recursion", import.meta.url).pathname), "main")
 
@@ -29,12 +31,12 @@ const recursiveModel = (variant = "normal"): Model => ({ generate: async (contex
   if (variant === "direct") {
     for (let factor = 2; factor <= argument.n; factor += 1) value *= factor
   } else if (call !== undefined) {
-    const result = context.messages.find((message) => message.role === "tool" && message.call === call.id)
-    assert.ok(result?.role === "tool")
+    const result = resultMessages(context).find(message => message.call === call.id)
+    if (result === undefined) return { items: [], finishReason: "stop" }
     assert.deepEqual(call.args, { tool: argument.self, argument: { self: argument.self, n: argument.n - 1 } })
-    const presented = result.content[0]
-    assert.ok(presented?.kind === "text")
-    value = argument.n * Number(parseJson(presented.text))
+    const presented = presentedResult(result)
+    assert.ok(typeof presented.content === "string")
+    value = argument.n * Number(parseJson(presented.content))
   }
   if (variant === "wrong" && argument.n === 4) value += 1
   return ScriptedModel.say(JSON.stringify(variant === "numeric-string" ? String(value) : value))

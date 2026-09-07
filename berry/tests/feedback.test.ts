@@ -10,12 +10,15 @@ import { edgeSet } from "../memory/block.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
-import { appendValue, exactArguments, reference } from "../processor/invocation.ts"
+import { appendValue, exactArguments } from "../processor/invocation.ts"
+import { reference } from "../processor/references.ts"
 import type { Context, Model } from "../processor/model.ts"
 import { Processor } from "../processor/processor.ts"
 import { appendEvent, readEvent } from "../processor/record.ts"
 import { computationStart } from "../processor/registers.ts"
 import { decodeJson, jsonObject } from "../utils/json.ts"
+import { parseJson } from "../utils/parse-json.cjs"
+import { pendingCalls, resultMessages } from "../scripts/eval-value.ts"
 
 const options = { resultBytes: 4096 }
 const descriptor = (memory: Memory, name: string, tools: readonly Address[] = []): Address => {
@@ -29,6 +32,103 @@ const reading = (context: Context) => {
   assert.ok(part?.kind === "data")
   return jsonObject(decodeJson(part.data), "observation")
 }
+const runningInvocations = (context: Context) => {
+  const part = observation(context)?.content[1]
+  assert.ok(part?.kind === "text")
+  const entries = jsonObject(parseJson(part.text), "execution snapshot")["runningInvocations"]
+  assert.ok(Array.isArray(entries))
+  return entries.map(entry => jsonObject(entry, "running invocation"))
+}
+
+test("observation identifies each running call and argument, isolates frames, and drops delivered children", () => {
+  const memory = volatileMemory()
+  const processor = new Processor(memory, options)
+  const worker = descriptor(memory, "worker")
+  const root = descriptor(memory, "root", [worker])
+  const artifact = appendValue(memory, { privateChildData: "do not unfold this artifact" })
+  const argument = { n: 0, artifact: reference(artifact) }
+  const origin = processor.origin(root, appendValue(memory, argument))
+  const launched = processor.step(processor.state(origin), ScriptedModel.bundle(
+    { tool: "worker", args: argument }, { tool: "worker", args: argument },
+  ))
+  const sample = appendValue(memory, { elapsedMilliseconds: 1 })
+  const head = processor.observation(launched, sample)
+  const context = processor.compile(head)
+  const calls = context.messages.flatMap(message => message.role === "assistant" ? message.calls ?? [] : [])
+  assert.equal(calls.length, 2)
+  assert.deepEqual(runningInvocations(context), calls.map(call => ({
+    invocation: call.id, tool: "worker", target: reference(worker),
+    argumentAddress: reference(appendValue(memory, argument)), args: argument,
+  })))
+  assert.notEqual(calls[0]!.id, calls[1]!.id)
+  assert.doesNotMatch(JSON.stringify(observation(context)), /privateChildData/)
+  const children = processor.state(head).children
+  const childObservation = processor.observation(children[0]!.head, sample)
+  assert.deepEqual(runningInvocations(processor.compile(childObservation)), [], "a child does not inherit its parent's running work")
+
+  const finished = processor.step(processor.state(children[1]!.head), ScriptedModel.say("second finished"))
+  const joined = processor.join(processor.select(head, finished), finished)
+  const next = processor.observation(joined, sample)
+  assert.deepEqual(runningInvocations(processor.compile(next)), runningInvocations(context).slice(0, 1))
+  assert.deepEqual(processor.compile(head), context, "later arrivals do not rewrite an admitted snapshot")
+  assert.doesNotThrow(() => responsesInput(processor.compile(next)))
+  const restored = volatileMemory()
+  const restoredHead = importBundle(restored, exportBundle(memory, next))
+  assert.deepEqual(new Processor(restored, options).compile(restoredHead), processor.compile(next))
+})
+
+test("running argument previews share a bound and preserve raw-call identity and load operands", () => {
+  const memory = volatileMemory()
+  const processor = new Processor(memory, { resultBytes: 64 })
+  const worker = descriptor(memory, "worker")
+  const root = descriptor(memory, "root")
+  const large = appendValue(memory, { query: "x".repeat(1000) })
+  const empty = appendValue(memory, {})
+  const origin = processor.origin(root, appendValue(memory, { worker: reference(worker), large: reference(large), empty: reference(empty) }))
+  const launched = processor.step(processor.state(origin), ScriptedModel.bundle(
+    { tool: "call", args: { tool: reference(worker), argument: reference(large) } },
+    { tool: "call", args: { tool: reference(worker), argument: reference(empty) } },
+  ))
+  const head = processor.observation(launched, appendValue(memory, {}))
+  const context = processor.compile(head)
+  const entries = runningInvocations(context)
+  assert.equal(entries.length, 2, "exhausting the preview allowance never hides pending work")
+  assert.ok(entries.every(entry => entry["tool"] === "worker" && entry["target"] === reference(worker)))
+  const first = entries[0]!
+  assert.equal(first["argumentAddress"], reference(large))
+  assert.equal(typeof first["argsPreview"], "string")
+  assert.match(first["argsPreview"] as string, /showing 0:64; continue with load/)
+  assert.doesNotMatch(first["argsPreview"] as string, /x{100}/)
+  assert.ok(entries.every(entry => !Object.hasOwn(entry, "args")), "a preview or omitted value is never an operand")
+  assert.deepEqual(first["load"], { from: reference(large) })
+  assert.equal(entries[1]!["argumentAddress"], reference(empty))
+  assert.equal(entries[1]!["argsPreview"], undefined)
+  assert.deepEqual(entries[1]!["load"], { from: reference(empty) })
+  const reading = processor.step(processor.state(head), ScriptedModel.call("load", { from: reference(empty) }))
+  assert.equal(readEvent(memory, reading).kind, "output", "the unshown argument remains readable")
+  const restored = volatileMemory()
+  const restoredHead = importBundle(restored, exportBundle(memory, head))
+  assert.deepEqual(new Processor(restored, { resultBytes: 64 }).compile(restoredHead), context)
+})
+
+test("observation args retain exact values without adding or interpreting metadata wrappers", () => {
+  const memory = volatileMemory()
+  const processor = new Processor(memory, options)
+  const worker = descriptor(memory, "worker")
+  const values = [null, false, 0, "hello", [], {}, { address: "user address", value: { n: 3 } }]
+  const origin = processor.origin(descriptor(memory, "root"), appendValue(memory, { worker: reference(worker) }))
+  const launched = processor.step(processor.state(origin), ScriptedModel.bundle(...values.map(argument => ({
+    tool: "call", args: { tool: reference(worker), argument },
+  }))))
+  const context = processor.compile(processor.observation(launched, appendValue(memory, {})))
+  const entries = runningInvocations(context)
+  assert.deepEqual(entries.map(entry => entry["args"]), values)
+  for (const entry of entries) {
+    assert.ok(Object.hasOwn(entry, "args"), "null and false are present operands, not omitted previews")
+    assert.equal(reference(appendValue(memory, entry["args"]!)), entry["argumentAddress"], "args alone reconstructs the original argument Block")
+    assert.ok(!Object.hasOwn(entry, "argsPreview") && !Object.hasOwn(entry, "load"))
+  }
+})
 
 test("operand failures expose the complete field mismatch without interpreting a wrapper", () => {
   assert.throws(() => exactArguments({ arguments: '{"from":"some-address"}' }, ["from"], ["offset", "length"]), {
@@ -97,7 +197,8 @@ test("Machine records shared admissions and local frame measurements before ever
   const model: Model = { generate: async (context) => {
     contexts.push(context)
     assert.deepEqual(new Processor(memory, options).compile(modelHeads.get(context.request)!), context)
-    const completed = context.messages.filter(message => message.role === "tool")
+    if (pendingCalls(context).length > 0) return { items: [], finishReason: "stop" }
+    const completed = resultMessages(context)
     if (context.system === "root" && completed.length === 0) return ScriptedModel.bundle({ tool: "a", args: { n: 1 } }, { tool: "b", args: { n: 2 } })
     if (context.system === "root") assert.equal(completed.length, 2)
     return ScriptedModel.say(context.system)
@@ -114,7 +215,8 @@ test("Machine records shared admissions and local frame measurements before ever
   } })
   const start = machine.start(exportBundle(memory, root), appendValue(memory, {})).head
   await machine.run(8)
-  assert.equal(contexts.length, 4)
+  assert.equal(contexts.length, 5)
+  const localSteps = new Map<string, number>()
   for (const [index, context] of contexts.entries()) {
     const observation = reading(context)
     const run = jsonObject(observation["run"], "run")
@@ -124,14 +226,16 @@ test("Machine records shared admissions and local frame measurements before ever
     assert.equal(run["elapsedMilliseconds"], (index + 1) * 10)
     assert.equal(observation["currentGenerationIncluded"], true)
     assert.equal(computation["request"], context.request)
-    assert.deepEqual(computation["modelSteps"], context.system === "root" ? { admitted: index === 0 ? 1 : 2 } : { admitted: 1, limit: 3, remaining: 2 })
-    assert.equal(context.messages.filter(message => message.role === "user").length, 1)
+    const admitted = (localSteps.get(context.request) ?? 0) + 1
+    localSteps.set(context.request, admitted)
+    assert.deepEqual(computation["modelSteps"], context.system === "root" ? { admitted } : { admitted, limit: 3, remaining: 3 - admitted })
+    assert.equal(context.messages.filter(message => message.role === "user" && !("source" in message)).length, 1)
     const native = responsesInput(context)
     assert.equal(native.filter(message => JSON.stringify(message).includes("Current machine observation")).length, 1)
     assert.ok(native[0]?.type === "message" && native[0].role === "system")
-    assert.equal(native.at(-1)?.type, context.messages.some(message => message.role === "tool") ? "function_call_output" : "message")
+    assert.equal(native.at(-1)?.type, context.messages.at(-1)?.role === "tool" ? "function_call_output" : "message")
   }
-  assert.equal(machine.trace().events.filter(({ event }) => event.kind === "observation").length, 4)
+  assert.equal(machine.trace().events.filter(({ event }) => event.kind === "observation").length, contexts.length)
   assert.equal(observation(machine.compile()), undefined)
 })
 

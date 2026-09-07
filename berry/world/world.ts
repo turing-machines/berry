@@ -11,7 +11,7 @@ export type WorldTrace =
   | Readonly<{ kind: "world.input"; head: string }>
   | Readonly<{ kind: "world.run.begin"; head: string }>
   | Readonly<{ kind: "world.run.end"; head: string; steps: number }>
-  | Readonly<{ kind: "world.interrupt"; active: boolean; cause: "input" | "operator" }>
+  | Readonly<{ kind: "world.interrupt"; active: boolean; cause: "operator" }>
   | Readonly<{ kind: "world.fault"; reason: string }>
 
 export type WorldOptions = Readonly<{
@@ -21,15 +21,14 @@ export type WorldOptions = Readonly<{
 }>
 
 
-/** Serializes outside input and cancellation around one Machine. */
+/** Owns outside input and cancellation around one active Machine run. */
 export class World {
   readonly #machine: Machine
   readonly #maxSteps: number
   readonly #observe: ((event: WorldTrace) => void) | undefined
   readonly #fault: (error: unknown) => void
   readonly #activity = new Set<(busy: boolean) => void>()
-  #tail: Promise<void> = Promise.resolve()
-  #active: AbortController | undefined
+  #active: Readonly<{ controller: AbortController; result: Promise<RunResult> }> | undefined
 
   constructor(machine: Machine, options: WorldOptions) {
     if (!Number.isSafeInteger(options.maxSteps) || options.maxSteps <= 0) throw new Error("maxSteps must be a positive integer")
@@ -76,25 +75,23 @@ export class World {
     return () => this.#activity.delete(listener)
   }
 
-  /** Operator input is committed only after the superseded generation drains. */
-  input(content: InputContent): Promise<RunResult> {
-    this.#abort("input")
-    return this.#enqueue(async () => {
-      const head = this.#machine.input(content)
-      this.#observe?.({ kind: "world.input", head: head.toString() })
-      return await this.#run()
-    })
+  /** Input wakes the caller without cancelling its generation or children. */
+  async input(content: InputContent): Promise<RunResult> {
+    const head = this.#machine.input(content)
+    this.#observe?.({ kind: "world.input", head: head.toString() })
+    return this.resume()
   }
 
   /** Resume standing open work without fabricating an input event. */
   resume(): Promise<RunResult> {
-    return this.#enqueue(() => this.#run())
+    return this.#active?.result ?? this.#run()
   }
 
   async interrupt(): Promise<boolean> {
     const active = this.#active
-    this.#abort("operator")
-    await this.#tail
+    this.#observe?.({ kind: "world.interrupt", active: active !== undefined, cause: "operator" })
+    active?.controller.abort(new DOMException("interrupted", "AbortError"))
+    await active?.result.catch(() => undefined)
     return active !== undefined
   }
 
@@ -103,37 +100,28 @@ export class World {
     this.#machine.stop()
   }
 
-  #enqueue(run: () => Promise<RunResult>): Promise<RunResult> {
-    const pending = this.#tail.then(run)
-    this.#tail = pending.then(() => undefined, () => undefined)
-    return pending
-  }
-
-  #abort(cause: "input" | "operator"): void {
-    const active = this.#active
-    this.#observe?.({ kind: "world.interrupt", active: active !== undefined, cause })
-    active?.abort(new DOMException(cause === "input" ? "superseded by input" : "interrupted", "AbortError"))
-  }
-
-  async #run(): Promise<RunResult> {
+  #run(): Promise<RunResult> {
     const controller = new AbortController()
-    this.#active = controller
+    const result = Promise.resolve().then(async () => {
+      try {
+        const result = await this.#machine.run(this.#maxSteps, controller.signal)
+        this.#observe?.({ kind: "world.run.end", head: result.head.toString(), steps: result.steps })
+        return result
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          this.#observe?.({ kind: "world.fault", reason: errorMessage(error) })
+          this.#fault(error)
+        }
+        throw error
+      } finally {
+        this.#active = undefined
+        this.#notifyActivity(false)
+      }
+    })
+    this.#active = { controller, result }
     this.#notifyActivity(true)
     this.#observe?.({ kind: "world.run.begin", head: this.head.toString() })
-    try {
-      const result = await this.#machine.run(this.#maxSteps, controller.signal)
-      this.#observe?.({ kind: "world.run.end", head: result.head.toString(), steps: result.steps })
-      return result
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        this.#observe?.({ kind: "world.fault", reason: errorMessage(error) })
-        this.#fault(error)
-      }
-      throw error
-    } finally {
-      if (this.#active === controller) this.#active = undefined
-      this.#notifyActivity(false)
-    }
+    return result
   }
 
   #notifyActivity(busy: boolean): void {

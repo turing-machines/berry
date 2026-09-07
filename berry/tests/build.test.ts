@@ -1,3 +1,4 @@
+import { resultMessages, pendingCalls } from "../scripts/eval-value.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
@@ -13,7 +14,8 @@ import { exportBundle, importBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
 import { encodeJson, isJsonObject } from "../utils/json.ts"
-import { materialize, parseReference, reference } from "../processor/invocation.ts"
+import { materialize } from "../processor/invocation.ts"
+import { parseReference, reference } from "../processor/references.ts"
 import type { Context, Model } from "../processor/model.ts"
 import { decodeText } from "../processor/text.ts"
 import { FileTools, type Files, type FileValue } from "../world/files.ts"
@@ -113,7 +115,8 @@ test("a running shell builds and immediately calls a nested fanout program", asy
   let built: Address | undefined
   const model: Model = {
     generate: async (compiled) => {
-      const results = compiled.messages.filter((message) => message.role === "tool")
+      if (pendingCalls(compiled).length > 0) return { items: [], finishReason: "stop" }
+      const results = resultMessages(compiled)
       const calls = compiled.messages.flatMap((message) => message.role === "assistant" ? message.calls ?? [] : [])
       const current = compiled.system
       if (current === "LEFT") return ScriptedModel.say("LEFT_OK")
@@ -164,7 +167,7 @@ test("a running shell builds and immediately calls a nested fanout program", asy
   machine.start(exportBundle(memory, root), memory.append(encodeJson({}), []))
   const result = await machine.run(16)
 
-  assert.equal(result.steps, 8)
+  assert.equal(result.steps, 10)
   assert.equal(machine.status, "terminal")
   assert.equal(messageText(machine.compile()), "SHELL_OK")
   assert.ok(built !== undefined)
@@ -199,7 +202,7 @@ test("the seed language context receives the live development tools on demand", 
   machine.start(compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell"), memory.append(encodeJson({}), []))
   const result = await machine.run(8)
 
-  assert.equal(result.steps, 3)
+  assert.equal(result.steps, 4)
   assert.equal(machine.status, "terminal")
   assert.equal(messageText(machine.compile()), "SHELL_OK")
 })

@@ -13,7 +13,7 @@ import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import { encodeJson } from "../utils/json.ts"
 import type { Generation, Model } from "../processor/model.ts"
 import { checkFanout, checkStress, fanoutJobs } from "../scripts/fanout-check.ts"
-import { evalValue } from "../scripts/eval-value.ts"
+import { evalValue, resultMessages, pendingCalls } from "../scripts/eval-value.ts"
 
 const bundle = compileSeed(readSource(new URL("./fixtures/fanout", import.meta.url).pathname), "main")
 
@@ -48,7 +48,8 @@ const evaluate = async (variant: string) => {
     })
   } }
   const main: Model = { generate: async (context) => {
-    const results = context.messages.filter((message) => message.role === "tool")
+    if (pendingCalls(context).length > 0) return { items: [], finishReason: "stop" }
+    const results = resultMessages(context)
     if (results.length < fanoutJobs.length) {
       const jobs = variant === "sequential" ? fanoutJobs.slice(results.length, results.length + 1) : fanoutJobs
       return ScriptedModel.bundle(...jobs.map((job) => ({ tool: "worker", args: job })))

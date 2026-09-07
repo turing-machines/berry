@@ -14,7 +14,8 @@ import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData, toolDefinitionData } from "../processor/context-descriptor.ts"
 import { encodeJson, type Json } from "../utils/json.ts"
 import type { Context, Model } from "../processor/model.ts"
-import { reference, type Tool } from "../processor/invocation.ts"
+import { type Tool } from "../processor/invocation.ts"
+import { reference } from "../processor/references.ts"
 import type { Computer, ComputerEvent, ComputerProcess } from "../world/computer.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 
@@ -78,7 +79,7 @@ const descriptor = (memory: Memory, payload: ReturnType<Memory["append"]>) => {
 const toolValue = (context: Context): Readonly<Record<string, unknown>> => {
   const message = context.messages.filter((held) => held.role === "tool").at(-1)
   const text = message?.content.flatMap((part) => part.kind === "text" ? [part.text] : part.mediaType === "application/json" ? [new TextDecoder().decode(part.data)] : []).join("\n") ?? ""
-  return JSON.parse(text.split("\n", 1)[0] as string) as Readonly<Record<string, unknown>>
+  return JSON.parse(text.split("\n", 1)[0] as string).result.value as Readonly<Record<string, unknown>>
 }
 
 test("spawn, stdin, and stop are independent addressed tools", async () => {
@@ -158,7 +159,7 @@ test("process output has one lifetime byte bound across observations", async () 
   }
 })
 
-test("one native batch waits for both a context frame and a world tool", async () => {
+test("a mixed native batch closes with a routine receipt and a world-tool result", async () => {
   const process = new Process()
   const tools = new ComputerTools({ spawn: () => Promise.resolve(process) }, 1_024)
   const source = volatileMemory()
@@ -202,8 +203,8 @@ test("one native batch waits for both a context frame and a world tool", async (
 
   const run = await machine.run(6)
 
-  assert.equal(run.steps, 3)
-  assert.equal(rootContexts.length, 2)
+  assert.equal(run.steps, 4)
+  assert.equal(rootContexts.length, 3)
   assert.equal(rootContexts[1]?.messages.filter((message) => message.role === "tool").length, 2)
   assert.equal(transitions.filter((transition) => transition === "result").length, 2)
   await tools.shutdown()

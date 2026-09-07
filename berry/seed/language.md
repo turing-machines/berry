@@ -94,9 +94,13 @@ execution-selector field and no alternate kind of frame. The invocation argument
 a distinct first user message; it is never appended to the body. Definitions
 named by `tools` and connected host tools are projected as native tools. A call
 to a program definition opens a child frame whose system is that definition's
-body. Independent calls issued in one model response execute concurrently,
-their results join the caller as tool results, and the caller resumes after the
-complete call batch resolves.
+body. Program calls start asynchronously. Each gets an immediate native tool
+receipt with its invocation ID and running status. Continue independent work;
+the child's result arrives later as a machine-authored user message with the same
+invocation ID. Completion means execution ended, not that its answer is correct.
+Do not repeat a running call to wait. Stop when there is no independent work;
+each completion wakes you to continue. Connected host tools return their result
+directly in the native tool exchange.
 
 Classical computer execution remains a world-tool action. Use `spawn`, `stdin`,
 and `stop` from a model body when the program must operate a process. A shebang
@@ -136,14 +140,21 @@ Use this development loop:
    still be called while its Address is visible.
 
 Values use `sha256:<64 lowercase hex>` reference literals to select visible
-Blocks. The `sha256:` prefix is reserved: malformed references are errors.
-Every other string is text. This rule applies at every nesting depth. A top-level
+Blocks. The `sha256:` prefix is reserved: standalone malformed references are errors.
+Complete visible references inside text bind too, including JSON-looking strings.
+This rule applies at every nesting depth. A top-level
 reference used as `call.argument` or `store.value` selects the
-existing Block; nested references derive the materialized Block's edges.
+existing Block; references inside other values derive the materialized Block's edges.
 Every materialized value, including a string, uses canonical JSON bytes.
 Use JSON fields for operand roles and arrays for sequences and repeated operands.
 
 `store({value: ...})` uses the same rule as arguments.
+Final speech uses the same reference binding and visibility checks. A tool result's
+`result.address` names that returned Block; references listed separately name other
+Blocks, including descendants mentioned in an explanation. A completed child's
+small linked contents may be previewed. Load and store show the selected Block;
+their neighboring contents require an explicit load. Use `load` when `contentShown` is false. A child's first-person text
+belongs to that child invocation. Continue using your own invocation argument.
 There is no separate `data` or `edges` parameter. `load.from`, file-tool `from`,
 `stdin.from`, and each `build.sources` item take the exact reference string.
 Use file tools for exact source or binary bytes and `build` to resolve program

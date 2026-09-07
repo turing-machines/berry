@@ -9,17 +9,75 @@ import { Machine, type MachineObserver } from "../machine.ts"
 import { importBundle } from "../memory/bundle.ts"
 import { Address } from "../memory/address.ts"
 import { Processor } from "../processor/processor.ts"
+import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import type { Context, Model } from "../processor/model.ts"
 import { readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
 import { checkDeep } from "../scripts/deep-check.ts"
 import { deepArgument, scriptedDeep } from "../scripts/deep-scripted.ts"
 import { deepScenarios, prepareDeep } from "../scripts/deep-workload.ts"
-import { decodeJson, jsonObject } from "../utils/json.ts"
-import { evalValue, speechValue } from "../scripts/eval-value.ts"
+import { prepareResult, resultScenarios } from "../scripts/result-workload.ts"
+import { decodeJson, isJsonObject, jsonObject } from "../utils/json.ts"
+import { evalValue, presentedResult, speechValue, resultMessages, pendingCalls } from "../scripts/eval-value.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 
 const options = { resultBytes: 1_000_000, frameSteps: 24 }
+
+test("a pipeline program reports a missing dependency and retries only the rejected stage", async () => {
+  const scenario = resultScenarios.find(scenario => scenario.name === "pipeline-perspective")!
+  const memory = volatileMemory()
+  const prepared = prepareDeep(memory, scenario)
+  const definitions = readContextDescriptor(memory, prepared.root).tools.map(address => readContextDescriptor(memory, address))
+  assert.deepEqual(definitions.find(tool => tool.name === "transform")!.parameters.required, ["task", "previous"])
+  assert.deepEqual(definitions.find(tool => tool.name === "audit")!.parameters.required, ["task", "previous"])
+  assert.deepEqual(definitions.find(tool => tool.name === "producer_4")!.parameters.required, ["task"])
+  const trace: Parameters<MachineObserver>[0][] = []
+  let injected = false
+  const model: Model = { generate: async context => {
+    const generation = scriptedDeep(context)
+    return { ...generation, items: generation.items.map(item => {
+      if (injected || item.kind !== "call" || item.tool !== "transform") return item
+      injected = true
+      return { ...item, arguments: { task: jsonObject(item.arguments, "stage arguments").task! } }
+    }) }
+  } }
+  const machine = new Machine({ ...options, memory, heads: new VolatileHead(), model: () => model, observe: event => trace.push(event) })
+  machine.start(prepared.bundle, prepared.argument)
+  await machine.run(64)
+  const report = checkDeep(memory, machine, trace, scenario)
+  assert.ok(injected)
+  assert.equal(report.ok, true, JSON.stringify(report.errors))
+  assert.equal(report.framesByTask.transform, 2)
+  assert.equal(report.framesByTask.producer_4, 1)
+  assert.equal(report.framesByTask.audit, 1)
+  const errors = machine.trace().events.flatMap(({ event }) => {
+    if (event.kind !== "return") return []
+    const value = speechValue(decodeJson(memory.get(event.value)!.data()))
+    return isJsonObject(value) && value.error !== undefined ? [value.error] : []
+  })
+  assert.deepEqual(errors, ["missing argument: previous; retry this stage with the preceding successful result address"])
+  assert.equal(report.failures.length, 0, "a program's input error is its own result, not an executor fault")
+})
+
+test("result failure fixtures resume from only their Bundle and visible evidence", async () => {
+  for (const scenario of resultScenarios) {
+    const fixture = await prepareResult(scenario)
+    const memory = volatileMemory()
+    const head = importBundle(memory, fixture.bundle)
+    const heads = new VolatileHead()
+    heads.compareExchange(undefined, head)
+    const trace = [...fixture.trace]
+    const machine = new Machine({ ...options, memory, heads,
+      model: (_target, state) => state.frame === undefined ? { generate: async context => scriptedDeep(context) } : fixture.child,
+      observe: event => trace.push(event),
+    })
+    machine.start()
+    await machine.run(48)
+    const report = checkDeep(memory, machine, trace, scenario)
+    assert.equal(report.ok, true, scenario.name + ": " + JSON.stringify(report.errors))
+    assert.equal(report.coverage?.repeatedFrames, 0)
+  }
+})
 
 test("deep asymmetric, recursive, dependent and aliased programs retain the same artifact across settlement schedules", { timeout: 30_000 }, async () => {
   for (const scenario of deepScenarios) {
@@ -101,16 +159,17 @@ test("a depth-seven provider failure is returned once and its parent can retry w
   const model: Model = { generate: async context => {
     const args = deepArgument(context)
     if (args.task === prepared.tasks.get("deep_leaf") && !failed) { failed = true; throw new Error("injected provider failure at depth seven") }
-    const results = context.messages.filter(message => message.role === "tool")
+    if (pendingCalls(context).length > 0) return { items: [], finishReason: "stop" }
+    const results = resultMessages(context)
     const failedCalls = new Set(results.filter(message => {
-      const part = message.content[0]
-      return part?.kind === "data" && jsonObject(decodeJson(part.data), "result").error !== undefined
+      const result = presentedResult(message)
+      return isJsonObject(result.value) && result.value.error !== undefined
     }).map(message => message.call))
     const calls = context.messages.flatMap(message => message.role === "assistant" ? message.calls ?? [] : [])
     const last = calls.at(-1)
     if (last !== undefined && failedCalls.has(last.id)) return ScriptedModel.call(last.tool, last.args)
     const continued: Context = { ...context, messages: context.messages.flatMap(message => {
-      if (message.role === "tool" && failedCalls.has(message.call)) return []
+      if ("call" in message && failedCalls.has(message.call)) return []
       if (message.role === "assistant" && message.calls !== undefined) return [{ ...message, calls: message.calls.filter(call => !failedCalls.has(call.id)) }]
       return [message]
     }) }
@@ -233,7 +292,7 @@ test("pipeline dependencies can use result messages while the final list names t
   const trace: Parameters<MachineObserver>[0][] = []
   const model: Model = { generate: async context => {
     const generation = scriptedDeep(context)
-    if (deepArgument(context).task !== prepared.tasks.get("root") && generation.finishReason === "stop") {
+    if (deepArgument(context).task !== prepared.tasks.get("root") && generation.finishReason === "stop" && generation.items.length > 0) {
       const text = generation.items[0]
       assert.ok(text?.kind === "text")
       const value = jsonObject(parseJson(text.text), "result")
@@ -265,7 +324,7 @@ test("a correct sum and real descendant edge cannot disguise a skipped immediate
   const trace: Parameters<MachineObserver>[0][] = []
   const model: Model = { generate: async context => {
     const generation = scriptedDeep(context)
-    if (deepArgument(context).task !== prepared.tasks.get("recursive_3") || generation.finishReason !== "stop") return generation
+    if (deepArgument(context).task !== prepared.tasks.get("recursive_3") || generation.finishReason !== "stop" || generation.items.length === 0) return generation
     const text = generation.items[0]
     assert.ok(text?.kind === "text")
     const value = jsonObject(parseJson(text.text), "result")

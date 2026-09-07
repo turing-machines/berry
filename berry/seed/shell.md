@@ -14,7 +14,8 @@ The supplied tool definitions are the complete callable surface.
 
 Pass ordinary text and JSON directly as tool arguments.
 An exact `sha256:<Address>` reference selects a visible Block; nested references
-become edges. The `sha256:` prefix is reserved: malformed references are errors.
+become edges, including references inside text. Final speech uses the same binding.
+The `sha256:` prefix is reserved: malformed standalone references are errors.
 Express operand roles with JSON fields and sequences with arrays, preserving
 repeated operands there. `store({value: ...})` uses this same notation.
 Use file tools for exact bytes and `build` for executable programs.

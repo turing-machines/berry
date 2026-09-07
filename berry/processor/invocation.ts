@@ -7,15 +7,14 @@ import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorAt, toolDefinition } from "./context-descriptor.ts"
 import type { Context, ToolDefinition } from "./model.ts"
 import type { Invocation } from "./record.ts"
+import { parseReference, reference, REFERENCE_PREFIX, textReferences } from "./references.ts"
 
 const CALL_OPERANDS = ["tool", "argument"] as const
-export const REFERENCE_PREFIX = "sha256:"
-export const REFERENCE_PATTERN = `^${REFERENCE_PREFIX}[0-9a-f]{64}$`
 export const CALL_NAME = "call"
 
 const invocationDefinition = (candidates: readonly Address[]): ToolDefinition => toolDefinition({
   name: CALL_NAME,
-  description: `Invoke a ContextDescriptor or connected tool by its visible ${REFERENCE_PREFIX}<Address>. A ContextDescriptor runs in a separate computation with its own argument. After its result arrives, continue this computation with your original invocation argument; the child argument does not replace yours. Use an available named tool directly when its name is known. argument accepts any JSON value. An exact sha256:<Address> selects an existing Block; nested references derive edges. The sha256: prefix is reserved: malformed references are errors.`,
+  description: `Invoke a ContextDescriptor or connected tool by its visible ${REFERENCE_PREFIX}<Address>. A ContextDescriptor starts asynchronously with its own argument: the tool response acknowledges a running invocation, and a later machine event delivers its final result with the same invocation ID. Completion reports execution, not answer correctness. Do not repeat a running call to wait for it. Stop when no independent work remains; child completion resumes you with your original argument. A connected tool returns its result directly. Use an available named tool when known. argument accepts any JSON value. An exact sha256:<Address> selects an existing Block; complete visible references inside text, objects and arrays derive edges. Standalone malformed references are errors.`,
   parameters: {
     type: "object",
     required: CALL_OPERANDS,
@@ -26,11 +25,6 @@ const invocationDefinition = (candidates: readonly Address[]): ToolDefinition =>
     },
   },
 }, "call definition")
-
-export const parseReference = (value: Json | undefined, name: string): Address => {
-  if (typeof value !== "string" || !value.startsWith(REFERENCE_PREFIX)) throw new Error(`${name} is not a ${REFERENCE_PREFIX} reference`)
-  try { return Address.parse(value.slice(REFERENCE_PREFIX.length)) } catch { throw new Error(`${name} is not a valid ${REFERENCE_PREFIX} reference`) }
-}
 
 export const visibleAddress = (context: Context, value: Json | undefined, name: string): Address => {
   let reason: string
@@ -55,21 +49,24 @@ export const argumentEdge = (memory: Memory, argument: Address, value: Json | un
   return address
 }
 
-export const reference = (address: Address): string => `${REFERENCE_PREFIX}${address}`
-
 /** Encoding is pure so historical call projection can verify the same value law. */
 export const encodeValue = (value: Json, name = "value", check = (_value: string, _path: string): void => {}): Address | Block => {
   const data = encodeJson(value)
   const found: Address[] = []
   const visit = (held: Json, path: string): Address | undefined => {
-    if (typeof held === "string" && held.startsWith(REFERENCE_PREFIX)) {
-      check(held, path)
-      const address = parseReference(held, path)
-      found.push(address)
-      return address
+    if (typeof held === "string") {
+      const references = textReferences(held)
+      for (const token of references) {
+        check(token, path)
+        found.push(parseReference(token, path))
+      }
+      return references.length === 1 && held === references[0] ? parseReference(held, path) : undefined
     }
     if (Array.isArray(held)) held.forEach((item, index) => visit(item, `${path}[${index}]`))
-    else if (isJsonObject(held)) for (const [key, item] of Object.entries(held)) visit(item, `${path}.${key}`)
+    else if (isJsonObject(held)) for (const [key, item] of Object.entries(held)) {
+      visit(key, `${path} key`)
+      visit(item, `${path}.${key}`)
+    }
     return undefined
   }
   const selected = visit(value, name)

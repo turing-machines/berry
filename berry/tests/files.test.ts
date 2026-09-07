@@ -10,7 +10,8 @@ import { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
-import { materialize, parseReference, reference, type Tool, type ToolInvocation } from "../processor/invocation.ts"
+import { materialize, type Tool, type ToolInvocation } from "../processor/invocation.ts"
+import { parseReference, reference } from "../processor/references.ts"
 import { decodeJson, encodeJson, isJsonObject } from "../utils/json.ts"
 import type { Context } from "../processor/model.ts"
 import { Processor } from "../processor/processor.ts"
@@ -166,7 +167,7 @@ test("a named file call projects its explicit argument edge as visible authority
     assert.equal(compiled.addresses.includes(parseReference(from, "write_file.from").toString()), true)
     const projected = compiled.messages.at(-1)
     assert.equal(projected?.role, "tool")
-    assert.equal(projected?.content[0]?.kind === "text" ? projected.content[0].text : undefined, "value")
+    assert.equal(projected?.content[0]?.kind === "text" ? JSON.parse(projected.content[0].text).result.content : undefined, "value")
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

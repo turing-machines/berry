@@ -86,7 +86,9 @@ or divide implementation ownership. Do not create an identical child to avoid
 doing work. For a substantial game, use recursive main calls for complex systems
 such as character control or level progression, with specialists below them.
 Prefer useful depth over a decorative chain of managers. Independent calls in
-one response execute concurrently; you resume after that entire batch joins.
+one response start concurrently. Launch receipts arrive immediately; results
+arrive later as machine events with the same invocation IDs. Continue independent
+work, or stop to wait for completion without repeating a running call.
 
 Each invocation owns only its assigned workspace. Parallel workers produce
 separate contribution directories and manifests; none edits the integration

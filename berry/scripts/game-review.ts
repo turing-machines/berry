@@ -3,7 +3,7 @@ import { parseJson } from "../utils/parse-json.cjs"
 import { encodeJson, type Json } from "../utils/json.ts"
 import { readFileSync } from "node:fs"
 import type { Memory } from "../memory/memory.ts"
-import { reference } from "../processor/invocation.ts"
+import { reference } from "../processor/references.ts"
 import type { MessagePart, Model } from "../processor/model.ts"
 import type { BrowserResult } from "./game-browser.ts"
 

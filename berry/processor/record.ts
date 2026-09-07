@@ -2,6 +2,7 @@ import { equalBytes } from "../utils/bytes.ts"
 import { decodeJson, encodeJson, jsonObject, type Json } from "../utils/json.ts"
 import { mediaType } from "../utils/media.ts"
 import { Address } from "../memory/address.ts"
+import { parseReference, reference, textReferences } from "./references.ts"
 import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Block } from "../memory/block.ts"
@@ -212,25 +213,26 @@ export const invocationAt = (memory: Memory, request: Address, slot: number, rea
 }
 
 /** Canonical by-value representation of one model Content value. */
-export const contentBlock = (content: Content, visible: readonly string[] = []): Block => {
-  // Final speech can hand off existing artifacts without a second model act.
-  // A spelling alone grants nothing: only references visible at emission bind.
-  const admitted = new Set(visible)
+export const contentBlock = (content: Content): Block => {
   const references = content.flatMap(part => part.kind !== "text" ? []
-    : [...part.text.matchAll(/(?<![A-Za-z0-9_])sha256:([0-9a-f]{64})(?![A-Za-z0-9_])/g)]
-      .flatMap(match => admitted.has(match[1]!) ? [Address.parse(match[1]!)] : []))
+    : textReferences(part.text).map(token => parseReference(token, "content")))
   const edges = edgeSet([...contentEdges(content), ...references])
   const edge = indexer(edges)
   return new Block(encodeJson(content.map((part) => contentJson(part, edge))), edges)
 }
 
-export const appendContent = (memory: Memory, content: Content, visible: readonly string[] = []): Address => {
-  const block = contentBlock(content, visible)
+export const appendContent = (memory: Memory, content: Content): Address => {
+  const block = contentBlock(content)
   return memory.append(block.data(), block.edges)
 }
 
 export const decodeContent = (block: Block): Content => {
   const content = parseContent(decodeJson(block.data()), block.edges)
-  if (!contentBlock(content, block.edges.map(String)).equals(block)) throw new Error(`content is not canonical: ${block.address}`)
+  // Reads validate the recorded bindings; today's write policy cannot add edges
+  // to historical speech or turn an unbound printed address into authority.
+  const mentioned = new Set([...contentEdges(content).map(reference), ...content.flatMap(part => part.kind === "text" ? textReferences(part.text) : [])])
+  const edge = indexer(block.edges)
+  const encoded = encodeJson(content.map(part => contentJson(part, edge)))
+  if (block.edges.some(edge => !mentioned.has(reference(edge))) || !equalBytes(encoded, block.data())) throw new Error(`content is not canonical: ${block.address}`)
   return content
 }

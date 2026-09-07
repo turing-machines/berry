@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { evalValue } from "../scripts/eval-value.ts"
+import { evalValue, resultMessages, pendingCalls } from "../scripts/eval-value.ts"
 import test from "node:test"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
@@ -10,7 +10,7 @@ import { Machine, type MachineObserver } from "../machine.ts"
 import { Address } from "../memory/address.ts"
 import { Memory } from "../memory/memory.ts"
 import { readContextDescriptor } from "../processor/context-descriptor.ts"
-import { reference } from "../processor/invocation.ts"
+import { reference } from "../processor/references.ts"
 import { encodeJson } from "../utils/json.ts"
 import type { Generation, Model } from "../processor/model.ts"
 import { checkFanout, checkStress } from "../scripts/fanout-check.ts"
@@ -30,7 +30,8 @@ test("a repeating invalid worker exhausts its own budget without aborting its ca
       : ScriptedModel.say(JSON.stringify({ id: argument.id, value: 0 }))
   } }
   const main: Model = { generate: async (context) => {
-    const results = context.messages.filter((message) => message.role === "tool")
+    if (pendingCalls(context).length > 0) return { items: [], finishReason: "stop" }
+    const results = resultMessages(context)
     if (results.length === 0) return ScriptedModel.bundle(...jobs.map((job) => ({ tool: "worker", args: job })))
     assert.equal(results.length, 2)
     const values = results.map((result) => JSON.parse(new TextDecoder().decode(memory.get(Address.parse(result.address.slice(7)))!.data())) as Record<string, unknown>)
@@ -44,7 +45,7 @@ test("a repeating invalid worker exhausts its own budget without aborting its ca
   assert.equal(report.ok, true)
   assert.equal(report.signals.rejections, 3)
   assert.equal(report.signals.executorFailures, 1)
-  assert.equal(trace.filter((event) => event.kind === "machine.model").length, 6)
+  assert.equal(trace.filter((event) => event.kind === "machine.model").length, 8)
 })
 
 test("ledger oracle excludes void and nonpositive rows and retains integer cents", () => {
@@ -73,7 +74,8 @@ test("one hundred identical workers read distinct ledgers and join after reverse
     assert.ok(first?.kind === "text")
     const job = JSON.parse(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { id: string; task: string }
     assert.ok(context.addresses.includes(job.task.slice(7)))
-    const results = context.messages.filter((message) => message.role === "tool")
+    if (pendingCalls(context).length > 0) return { items: [], finishReason: "stop" }
+    const results = resultMessages(context)
     if (results.length === 0) return ScriptedModel.call("load", { from: job.task })
     assert.equal(results.length, 1)
     assert.equal(results[0]!.address, job.task)
@@ -88,7 +90,8 @@ test("one hundred identical workers read distinct ledgers and join after reverse
     })
   } }
   const main: Model = { generate: async (context) => {
-    const results = context.messages.filter((message) => message.role === "tool")
+    if (pendingCalls(context).length > 0) return { items: [], finishReason: "stop" }
+    const results = resultMessages(context)
     if (results.length === 0) return ScriptedModel.bundle(...jobs.map((job) => ({ tool: "worker", args: job })))
     assert.equal(results.length, jobs.length)
     const total = results.reduce((sum, result) => {
@@ -103,10 +106,13 @@ test("one hundred identical workers read distinct ledgers and join after reverse
   const argument = memory.append(encodeJson({ jobs }), jobs.map((job) => Address.parse(job.task.slice(7))))
   const initial = machine.start(bundle, argument)
   reads = 0
-  await machine.run(250)
-  // Full-history folds used hundreds of thousands of reads for this batch.
-  // Leave room for integrity checks while guarding the incremental execution path.
-  assert.ok(reads < jobs.length * 200, `execution reread ${reads} Blocks for ${jobs.length} workers`)
+  await machine.run(400)
+  // Async completion permits a fresh parent decision after every arrival. Each
+  // decision must reverify its visible history; bound work by delivered history,
+  // not by the old barrier's single aggregation turn. Index-only bounds have
+  // their own corruption and wide-request witnesses.
+  const projectedMessages = trace.reduce((sum, event) => sum + (event.kind === "machine.model" ? event.turn : 0), 0)
+  assert.ok(reads < jobs.length * 200 + projectedMessages * 16, `execution reread ${reads} Blocks for ${projectedMessages} projected messages`)
   const report = checkFanout(memory, machine, initial.tag, trace)
   assert.equal(report.ok, true, JSON.stringify(report.checks))
   assert.equal(loaded.size, 100)
@@ -147,7 +153,8 @@ test("a hundred-worker batch contains one executor failure and drains cancellati
       return ScriptedModel.say(JSON.stringify({ id: job.id, value: 0 }))
     } }
     const main: Model = { generate: async (context) => {
-      const results = context.messages.filter((message) => message.role === "tool")
+      if (pendingCalls(context).length > 0) return { items: [], finishReason: "stop" }
+      const results = resultMessages(context)
       if (results.length === 0) return ScriptedModel.bundle(...jobs.map((job) => ({ tool: "worker", args: job })))
       assert.equal(results.length, 100)
       return ScriptedModel.say(JSON.stringify({ results: results.map((result) => result.address), total: 0 }))
@@ -158,10 +165,10 @@ test("a hundred-worker batch contains one executor failure and drains cancellati
       await assert.rejects(machine.run(250, cancellation.signal), /cancelled workload/)
       assert.equal(started, 100)
       assert.equal(drained, 100)
-      assert.equal(machine.status, "waiting")
+      assert.ok(machine.status === "waiting" || machine.status === "ready")
       resume = true
     }
-    await machine.run(250)
+    await machine.run(400)
     const report = checkStress(memory, machine, initial.tag, trace)
     assert.equal(report.ok, true, JSON.stringify(report.checks))
     assert.equal(report.artifactOk, false, "synthetic worker values do not define stress success")

@@ -1,3 +1,4 @@
+import { resultMessages, pendingCalls } from "./eval-value.ts"
 import { encodeUtf8 } from "../utils/utf8.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { decodeJson, encodeJson } from "../utils/json.ts"
@@ -19,7 +20,7 @@ import { Processor } from "../processor/processor.ts"
 import { invocationAt, readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
-import { reference } from "../processor/invocation.ts"
+import { reference } from "../processor/references.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 
 const resultBytes = 1_000_000
@@ -90,7 +91,7 @@ const cases: readonly Case[] = [
       assert.ok(processor.compile(head).addresses.includes(program.toString()))
       head = processor.step(processor.state(head), ScriptedModel.call("call", { tool: reference(program), argument: { job: "smoke" } }))
       const running = processor.state(head)
-      const child = running.status === "waiting" ? running.children[0]?.head : undefined
+      const child = running.children[0]?.head
       assert.ok(child !== undefined)
       assert.equal(processor.compile(child).system, "PROGRAM")
       assert.match(text(processor.compile(child)), /^Execute this invocation using your instructions\.\n\nArgument: \{"job":"smoke"\}/)
@@ -113,7 +114,10 @@ const cases: readonly Case[] = [
       assert.ok(argument !== undefined)
       assert.deepEqual(decodeJson(argument.data()), { token: 7 })
       assert.deepEqual(argument.edges, [])
-      assert.deepEqual(processor.compile(caller).messages.at(-1)?.role, "assistant")
+      const context = processor.compile(caller)
+      assert.deepEqual(context.messages.at(-2)?.role, "assistant")
+      assert.deepEqual(context.messages.at(-1)?.role, "tool")
+      assert.equal(resultMessages(context).length, 0, "the receipt is not the child's computed result")
     },
   },
   {
@@ -130,7 +134,7 @@ const cases: readonly Case[] = [
       assert.equal(context.tools.some((tool) => tool.name === "child"), false)
       const caller = processor.step(processor.state(origin), ScriptedModel.call("call", { tool: reference(child), argument: reference(supplied) }))
       const state = processor.state(caller)
-      assert.equal(state.status === "waiting" ? state.children.length : 0, 1)
+      assert.equal(state.children.length, 1)
     },
   },
   {
@@ -140,16 +144,18 @@ const cases: readonly Case[] = [
       const left = descriptor(source, "left", "LEFT")
       const right = descriptor(source, "right", "RIGHT")
       const root = descriptor(source, "root", "ROOT", [left, right])
-      const rootModel = new ScriptedModel([
-        ScriptedModel.bundle({ tool: "left", args: {} }, { tool: "right", args: {} }),
-        ScriptedModel.say("ROOT_OK"),
-      ])
+      const rootModel: Model = { generate: async context => {
+        if (pendingCalls(context).length > 0) return { items: [], finishReason: "stop" }
+        return resultMessages(context).length === 0
+          ? ScriptedModel.bundle({ tool: "left", args: {} }, { tool: "right", args: {} })
+          : ScriptedModel.say("ROOT_OK")
+      } }
       const child = new ScriptedModel([ScriptedModel.say("CHILD_OK"), ScriptedModel.say("CHILD_OK")])
       const memory = volatileMemory()
       const machine = new Machine({ memory, heads: new VolatileHead(), model: (target) => target.equals(root) ? rootModel : child, resultBytes })
       machine.start(exportBundle(source, root), unit(memory))
       const result = await machine.run(8)
-      assert.equal(result.steps, 4)
+      assert.equal(result.steps, 5)
       assert.equal(machine.status, "terminal")
       assert.equal(text(machine.compile()), "ROOT_OK")
     },
@@ -222,10 +228,10 @@ const cases: readonly Case[] = [
       const kinds: string[] = []
       const invocationNames: string[] = []
       const forks: string[] = []
-      const returns: string[] = []
       const model: Model = {
         generate: async (context) => {
-          const results = context.messages.filter((message) => message.role === "tool").length
+          if (pendingCalls(context).length > 0) return { items: [], finishReason: "stop" }
+          const results = resultMessages(context).length
           const current = context.system
           const leaf = Object.values(artifacts).find((address) => current === `RETURN ${reference(address)}`)
           if (leaf !== undefined) return ScriptedModel.say(JSON.stringify(reference(leaf)))
@@ -252,7 +258,6 @@ const cases: readonly Case[] = [
             invocationNames.push(...event.invocations.map((invocation) => invocation.name))
           }
           if (event.kind === "processor.fork") forks.push(event.request)
-          if (event.kind === "processor.return") returns.push(event.value)
         },
       })
       machine.start(exportBundle(source, root), unit(memory))
@@ -264,7 +269,8 @@ const cases: readonly Case[] = [
       assert.deepEqual(memory.get(rightAggregate)?.edges.map(String), [artifacts["right_a"]!, artifacts["right_b"]!].sort((a, b) => Address.compare(a, b)).map(String))
       assert.equal(invocationNames.filter((name) => name !== "store").length, 6)
       assert.equal(invocationNames.filter((name) => name === "store").length, 3)
-      assert.equal(returns.length, 7)
+      const processor = new Processor(memory, { resultBytes })
+      assert.equal(machine.trace().events.filter(({ address, event }) => event.kind === "return" && processor.status(address) === "terminal").length, 7)
       assert.deepEqual(fanouts(forks), [2, 2, 2])
     },
   },
@@ -290,7 +296,8 @@ const cases: readonly Case[] = [
       const forks: string[] = []
       const model: Model = {
         generate: async (context) => {
-          const results = context.messages.filter((message) => message.role === "tool").length
+          if (pendingCalls(context).length > 0) return { items: [], finishReason: "stop" }
+          const results = resultMessages(context).length
           const current = context.system
           if (current === "PROGRAM_A") return ScriptedModel.say("PROGRAM_A_OK")
           if (current === "PROGRAM_B") return ScriptedModel.say("PROGRAM_B_OK")

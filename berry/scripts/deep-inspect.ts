@@ -12,20 +12,21 @@ import { parseJson } from "../utils/parse-json.cjs"
 import { decodeUtf8 } from "../utils/utf8.ts"
 import { checkDeep, readArtifact, readObject } from "./deep-check.ts"
 import { deepScenarios, expectedTotal, type Plan } from "./deep-workload.ts"
+import { resultScenarios } from "./result-workload.ts"
 import { errorMessage } from "../utils/errors.cjs"
 
 const directory = resolve(process.argv[2] ?? ".")
 for (const file of readdirSync(directory).filter(file => file.endsWith(".summary.json") && file.startsWith(process.argv[3] ?? "")).sort()) {
-  const original = parseJson(readFileSync(join(directory, file), "utf8")) as { model: string; scenario: string; run: number; generations: number; milliseconds: number; executionError?: string; artifacts: { bundle: string; trace: string } }
-  const scenario = deepScenarios.find(scenario => scenario.name === original.scenario)
+  const original = parseJson(readFileSync(join(directory, file), "utf8")) as { model: string; scenario: string; run: number; generations?: number; parentGenerations?: number; parentOnly?: boolean; milliseconds: number; executionError?: string; artifacts?: { bundle: string; trace: string } }
+  const scenario = [...deepScenarios, ...resultScenarios].find(scenario => scenario.name === original.scenario)
   if (scenario === undefined) throw new Error("unknown scenario: " + original.scenario)
   const memory = volatileMemory()
-  const head = importBundle(memory, readFileSync(join(directory, basename(original.artifacts.bundle))))
+  const head = importBundle(memory, readFileSync(join(directory, original.artifacts === undefined ? file.replace(/\.summary\.json$/, ".bundle") : basename(original.artifacts.bundle))))
   const heads = new VolatileHead()
   heads.compareExchange(undefined, head)
   const machine = new Machine({ memory, heads, resultBytes: 1_000_000, model: () => ({ generate: async () => { throw new Error("inspection must never call a Model") } }) })
   machine.start()
-  const trace = parseJson(readFileSync(join(directory, basename(original.artifacts.trace)), "utf8")) as Parameters<MachineObserver>[0][]
+  const trace = parseJson(readFileSync(join(directory, original.artifacts === undefined ? file.replace(/\.summary\.json$/, ".trace.json") : basename(original.artifacts.trace)), "utf8")) as Parameters<MachineObserver>[0][]
   const report = checkDeep(memory, machine, trace, scenario)
   const inspectValue = (address: Address): Json => {
     const bytes = memory.get(address)!.data()
@@ -82,6 +83,7 @@ for (const file of readdirSync(directory).filter(file => file.endsWith(".summary
     }
   })
   const summary = { model: original.model, scenario: original.scenario, run: original.run, generations: original.generations,
+    parentGenerations: original.parentGenerations, parentOnly: original.parentOnly,
     milliseconds: original.milliseconds, executionError: original.executionError, ...report, ok: report.ok && original.executionError === undefined }
   writeFileSync(join(directory, file.replace(/\.summary\.json$/, ".inspection.json")), JSON.stringify({ ...summary, frames }, null, 2) + "\n")
   console.log(JSON.stringify(summary))

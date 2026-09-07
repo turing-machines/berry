@@ -5,7 +5,8 @@ import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { ToolDefinition } from "../processor/model.ts"
 import { requestId } from "../processor/record.ts"
-import { argumentEdge, argumentObject, exactArguments, REFERENCE_PATTERN, type Tool, type ToolInvocation } from "../processor/invocation.ts"
+import { argumentEdge, argumentObject, exactArguments, type Tool, type ToolInvocation } from "../processor/invocation.ts"
+import { REFERENCE_PATTERN } from "../processor/references.ts"
 import type { Computer, ComputerEvent, ComputerLaunch, ComputerProcess } from "./computer.ts"
 
 type Observation = Readonly<{ state: "running" | "exited"; events: readonly ComputerEvent[]; truncated: boolean }>

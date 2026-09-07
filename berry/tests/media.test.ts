@@ -80,7 +80,7 @@ test("Processor stores binary model output in the same algebra", () => {
   assert.deepEqual(cold.compile(cold.input(restoredHead, [{ kind: "text", text: "continue" }])).messages.slice(0, -1), processor.compile(output).messages)
 })
 
-test("context result preserves binary output as tool-result content", () => {
+test("context completion preserves binary output in its machine event", () => {
   const memory = volatileMemory()
   const childSystem = descriptor(memory, "child", "CHILD")
   const rootSystem = descriptor(memory, "root", "ROOT", [childSystem])
@@ -91,14 +91,15 @@ test("context result preserves binary output as tool-result content", () => {
     finishReason: "tool",
   })
   const waiting = processor.state(caller)
-  const frame = waiting.status === "waiting" ? waiting.children[0]?.head : undefined
+  const frame = waiting.children[0]?.head
   assert.ok(frame !== undefined)
   const child = processor.step(processor.state(frame), { items: [{ kind: "data", data: bytes(4, 5, 6), mediaType: "image/png" }], finishReason: "stop" })
   const selected = processor.select(caller, child)
   const joined = processor.join(selected, child)
   const result = processor.compile(joined).messages.at(-1)
-  assert.equal(result?.role, "tool")
-  const part = result?.role === "tool" ? result.content[0] : undefined
+  assert.equal(result?.role, "user")
+  assert.ok(result?.role === "user" && "source" in result && result.source === "machine")
+  const part = result.content.find(part => part.kind === "data")
   assert.ok(part?.kind === "data")
   assert.deepEqual(part.data, bytes(4, 5, 6))
 })
@@ -149,12 +150,15 @@ test("native tool results retain call provenance and do not reinterpret textual 
   const wire = responsesInput(context)
   const structured = wire[3]
   const textual = wire[4]
-  assert.ok(structured?.type === "function_call_output" && typeof structured.output === "string")
+  assert.ok(structured?.type === "function_call_output" && Array.isArray(structured.output))
   assert.ok(textual?.type === "function_call_output" && typeof textual.output === "string")
   assert.equal(structured.call_id, "call_1")
   assert.equal(textual.call_id, "call_0")
-  assert.deepEqual(JSON.parse(structured.output), { address: `sha256:${address}`, value: { results: [1, 4, 9], total: 14 } })
-  assert.deepEqual(JSON.parse(textual.output), { address: `sha256:${"2".repeat(64)}`, content: "{\"total\":14}" })
+  assert.deepEqual(structured.output, [
+    { type: "input_text", text: `data ${address} application/json` },
+    { type: "input_text", text: '{"results":[1,4,9],"total":14}' },
+  ])
+  assert.equal(textual.output, "{\"total\":14}")
 })
 
 test("OpenRouter adapter owns its audio and video extensions", async () => {

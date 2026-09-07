@@ -38,7 +38,8 @@ class Projection {
   }
 
   get status(): ProcessorStatus {
-    return this.unresolved.size > 0 ? "waiting" : this.last === "return" ? "terminal" : "ready"
+    if (this.tools.size > 0) return "waiting"
+    return this.last === "return" ? this.children.size > 0 ? "waiting" : "terminal" : "ready"
   }
 }
 
@@ -157,7 +158,7 @@ export class ExecutionIndex {
     }
     prior.current = current
     prior.length += 1
-    prior.last = event.kind
+    if (event.kind !== "selection") prior.last = event.kind
     return prior
   }
 

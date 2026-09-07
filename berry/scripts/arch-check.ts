@@ -100,11 +100,11 @@ if (existsSync(resolve(root, "spec"))) violations.push("spec is retired")
 
 const processor = source("processor/processor.ts")
 if (processor.includes(".generate(") || processor.includes(".execute(")) violations.push("Processor invokes an execution unit; Machine alone schedules execution")
-if (!processor.includes("step(state: ProcessorState, generation: Generation)")) violations.push("Processor step does not consume one prepared state and Generation")
+if (!processor.includes("step(state: ProcessorState, generation: Generation, head: Address = state.registers.head)")) violations.push("Processor step does not consume a prepared snapshot, Generation and append head")
 
 const machine = source("machine.ts")
-if (!machine.includes("this.#model(compiled.target, registers).generate(compiled.context, signal)")) violations.push("Machine does not own Context → Model scheduling")
-if (!machine.includes("this.#processor.step(state, generation)")) violations.push("Machine does not commit Generation through Processor step")
+if (!machine.includes("this.#model(compiled.target, registers).generate(compiled.context, cancellation)")) violations.push("Machine does not own Context → Model scheduling")
+if (!machine.includes("this.#processor.step(state, generation, scope.head())")) violations.push("Machine does not commit Generation through Processor snapshot admission")
 
 const world = source("world/world.ts")
 if (!world.includes("this.#machine.input(content)")) violations.push("World does not commit operator input through Machine")

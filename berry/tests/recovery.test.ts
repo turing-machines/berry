@@ -1,3 +1,4 @@
+import { resultMessages, pendingCalls } from "../scripts/eval-value.ts"
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -51,7 +52,8 @@ test("every selected child head survives restart through the root head", async (
         const seen = requests.get(current) ?? new Set<string>()
         seen.add(context.request)
         requests.set(current, seen)
-        const results = context.messages.filter((message) => message.role === "tool").length
+        if (pendingCalls(context).length > 0) return { items: [], finishReason: "stop" }
+        const results = resultMessages(context).length
         if (current === "root" && results === 0) return ScriptedModel.call("middle", {})
         if (current === "middle" && results === 0) return ScriptedModel.call("leaf", {})
         return ScriptedModel.say(`${current}:done`)

@@ -12,7 +12,7 @@ import { line } from "../processor/registers.ts"
 
 /** Acceptance depends on the final graph value and machine laws, not a model's path. */
 export const checkWorkflow = (memory: Memory, machine: Machine, tag: Address, trace: readonly (MachineTrace | ProcessorTrace)[]) => {
-  type Group = "mechanics" | "artifact"
+  type Group = "mechanics" | "completion" | "artifact"
   const checks: Record<string, Readonly<{ group: Group; ok: boolean; error?: string }>> = {}
   const check = (name: string, group: Group, run: () => void): void => {
     try { run(); checks[name] = { group, ok: true } } catch (error) {
@@ -20,17 +20,28 @@ export const checkWorkflow = (memory: Memory, machine: Machine, tag: Address, tr
     }
   }
   let finalText: string | undefined
-  check("terminal", "mechanics", () => {
+  check("computationIdentity", "mechanics", () => {
+    assert.equal(machine.registers.tag.toString(), tag.toString())
+  })
+  check("terminal", "completion", () => {
     assert.equal(machine.status, "terminal")
     const terminal = readEvent(memory, machine.head)
     assert.equal(terminal.kind, "return")
-    assert.equal(machine.registers.tag.toString(), tag.toString())
     if (terminal.kind === "return") finalText = decodeContent(memory.get(terminal.value)!).flatMap((item) => item.kind === "text" ? [item.text] : []).join("\n")
   })
-  check("resultsExactlyOnce", "mechanics", () => {
+  let expected: string[] = []
+  let actual: string[] = []
+  check("resultCorrespondence", "mechanics", () => {
     const events = machine.trace().events
-    const expected = events.flatMap(({ address, event }) => event.kind === "output" ? event.items.filter(isInvocation).map((_, slot) => requestId(address, slot)) : [])
-    const actual = events.flatMap(({ event }) => event.kind === "result" ? [requestId(event.request, event.slot)] : [])
+    expected = events.flatMap(({ address, event }) => event.kind === "output" ? event.items.filter(isInvocation).map((_, slot) => requestId(address, slot)) : [])
+    actual = events.flatMap(({ event }) => event.kind === "result" ? [requestId(event.request, event.slot)] : [])
+    assert.equal(new Set(actual).size, actual.length, "a result must land at most once per invocation")
+    const requested = new Set(expected)
+    for (const id of actual) assert.ok(requested.has(id), `result has no invocation: ${id}`)
+  })
+  // Cancellation can leave requested work unresolved without duplicating or
+  // misbinding any delivered result. Completion is still required for acceptance.
+  check("resultsExactlyOnce", "completion", () => {
     assert.deepEqual(actual.sort(), expected.sort())
   })
   let artifact: string | undefined
@@ -61,9 +72,11 @@ export const checkWorkflow = (memory: Memory, machine: Machine, tag: Address, tr
     exactResponse: finalText === "WORKFLOW_COMPLETE",
   }
   const passed = (group: Group): boolean => Object.values(checks).filter((check) => check.group === group).every((check) => check.ok)
+  const delivered = new Set(actual)
   return {
     ok: Object.values(checks).every((check) => check.ok),
-    mechanicsOk: passed("mechanics"), artifactOk: passed("artifact"),
+    mechanicsOk: passed("mechanics"), completionOk: passed("completion"), artifactOk: passed("artifact"),
+    settlement: { requested: expected.length, delivered: actual.length, pending: expected.filter(id => !delivered.has(id)) },
     checks, signals, invocations, fanouts, maxDepth, artifact, finalText: finalText?.slice(0, 1_024),
   }
 }

@@ -9,7 +9,8 @@ import { encodeJson } from "../utils/json.ts"
 import { Processor } from "../processor/processor.ts"
 import { appendEvent } from "../processor/record.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
-import { appendValue, reference } from "../processor/invocation.ts"
+import { appendValue } from "../processor/invocation.ts"
+import { reference } from "../processor/references.ts"
 
 test("one fold shares a wide request decoding but a later observation detects corrupted storage", () => {
   const stored = new Map<string, Uint8Array>()
@@ -33,10 +34,10 @@ test("one fold shares a wide request decoding but a later observation detects co
   const call = output.event.items.find((item) => item.kind === "invoke")!
   const target = call.tool.toString()
   reads.clear()
-  assert.equal(processor.state(head).status, "waiting")
+  assert.equal(processor.status(head), "ready")
   assert.equal(reads.get(request), 1, "100 frames should share one validated request in this observation")
   assert.equal(reads.get(target), 1, "100 invocations share one descriptor validation in this observation")
-  assert.equal(processor.state(head).status, "waiting")
+  assert.equal(processor.status(head), "ready")
   assert.equal(reads.get(request), 2, "the next observation must read and verify the request again")
   assert.equal(reads.get(target), 2)
   const originalTarget = stored.get(target)!

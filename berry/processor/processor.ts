@@ -11,7 +11,8 @@ import { line, predecessor, registers, type Line, type Registers } from "./regis
 import { ExecutionIndex, type Child, type PendingTool, type ProcessorStatus } from "./execution.ts"
 export type { Child, PendingTool, ProcessorStatus } from "./execution.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
-import { decodeInvocation, CALL_NAME, materialize, ToolSet, type Tool, type ToolInvocation } from "./invocation.ts"
+import { decodeInvocation, CALL_NAME, materialize, visibleAddress, ToolSet, type Tool, type ToolInvocation } from "./invocation.ts"
+import { textReferences } from "./references.ts"
 import { processorTools } from "./tools.ts"
 
 export type ProcessorTrace =
@@ -42,11 +43,11 @@ export type InputContent = readonly (
   | Readonly<{ kind: "data"; data: Uint8Array; mediaType: string }>
 )[]
 
-type StandingState = Readonly<{ historyLength: number; registers: Registers }>
+type StandingState = Readonly<{ historyLength: number; registers: Registers; children: readonly Child[]; tools: readonly PendingTool[] }>
 
 export type ProcessorState = StandingState & (
   | Readonly<{ status: "terminal" }>
-  | Readonly<{ status: "waiting"; children: readonly Child[]; tools: readonly PendingTool[] }>
+  | Readonly<{ status: "waiting" }>
   | Readonly<{ status: "ready"; compiled: Compiled }>
 )
 
@@ -131,12 +132,12 @@ export class Processor {
     const read = eventReader(this.#memory)
     const projection = this.#execution.observe(head, read)
     const { current, length: historyLength, status } = projection
-    if (status === "terminal") return Object.freeze({ historyLength, registers: current, status })
-    if (status === "waiting") return Object.freeze({ historyLength, registers: current, status, children: Object.freeze([...projection.children.values()]), tools: Object.freeze([...projection.tools.values()]) })
+    const standing = { historyLength, registers: current, children: Object.freeze([...projection.children.values()]), tools: Object.freeze([...projection.tools.values()]) }
+    if (status !== "ready") return Object.freeze({ ...standing, status })
     const history = line(this.#memory, head, read, "computation")
     const compiled = compileContext(this.#memory, history, current, this.#tools, this.#resultBytes, read)
     this.#observe?.({ kind: "processor.context", head: current.head.toString(), messages: compiled.context.messages.length, visibleAddresses: compiled.context.addresses.length })
-    return Object.freeze({ historyLength, registers: current, status: "ready", compiled })
+    return Object.freeze({ ...standing, status: "ready", compiled })
   }
 
   compile(head: Address): Context {
@@ -152,19 +153,36 @@ export class Processor {
     return this.#execution.observe(head, eventReader(this.#memory)).status
   }
 
-  step(state: ProcessorState, generation: Generation): Address {
+  step(state: ProcessorState, generation: Generation, head: Address = state.registers.head): Address {
     if (state.status !== "ready") throw new Error(`processor state is ${state.status}`)
-    return this.#transition("step", state.registers.head, () => this.#step(state, generation))
+    return this.#transition("step", head, () => {
+      // The model's authority is its original snapshot. Only outside input and
+      // child progress may arrive before that decision is committed.
+      const read = eventReader(this.#memory)
+      let cursor: Address | undefined = head
+      let unread = false
+      while (cursor !== undefined && !cursor.equals(state.registers.head)) {
+        const event = read(cursor)
+        if (event.kind !== "selection" && event.kind !== "input" && event.kind !== "result") throw new Error("generation cannot overtake another decision")
+        unread ||= event.kind !== "selection"
+        cursor = predecessor(this.#memory, event, read)
+      }
+      if (cursor === undefined) throw new Error("generation head does not extend its snapshot")
+      return this.#step(state, generation, head, unread)
+    })
   }
 
-  #step(state: Extract<ProcessorState, { status: "ready" }>, generation: Generation): Address {
+  #step(state: Extract<ProcessorState, { status: "ready" }>, generation: Generation, head: Address, unread: boolean): Address {
     const { registers: before, compiled } = state
     this.#observe?.({ kind: "processor.step.begin", head: before.head.toString(), tag: before.tag.toString(), ...(before.frame === undefined ? {} : { frame: before.frame.toString() }) })
     let items: OutputItem[]
     let continuation: Readonly<{ continuation?: Data }> = {}
     try {
       items = generation.items.flatMap((item): OutputItem[] => {
-        if (item.kind === "text") return [item]
+        if (item.kind === "text") {
+          if (generation.finishReason === "stop") for (const token of textReferences(item.text)) visibleAddress(compiled.context, token, "final content")
+          return [item]
+        }
         if (item.kind === "data") {
           return [{ kind: "data", address: this.#memory.append(item.data, []), mediaType: mediaType(item.mediaType) }]
         }
@@ -182,29 +200,29 @@ export class Processor {
       }
     } catch (error) {
       const why = errorMessage(error)
-      const rejected = appendEvent(this.#memory, { kind: "rejection", predecessor: before.head, reason: why })
+      const rejected = appendEvent(this.#memory, { kind: "rejection", predecessor: head, reason: why })
       this.#observe?.({ kind: "processor.rejection", before: before.head.toString(), after: rejected.toString(), reason: why })
       this.#observe?.({ kind: "processor.step.end", before: before.head.toString(), after: rejected.toString() })
       return rejected
     }
 
     const content = items.filter(isOutputContent)
-    if (generation.finishReason === "stop") {
-      const value = appendContent(this.#memory, content, compiled.context.addresses)
-      const completed = appendEvent(this.#memory, { kind: "return", predecessor: before.head, value, ...continuation })
+    if (generation.finishReason === "stop" && !unread) {
+      const value = appendContent(this.#memory, content)
+      const completed = appendEvent(this.#memory, { kind: "return", predecessor: head, value, ...continuation })
       this.#observe?.({ kind: "processor.return", address: completed.toString(), value: value.toString() })
       this.#observe?.({ kind: "processor.step.end", before: before.head.toString(), after: completed.toString() })
       return completed
     }
 
-    const output = appendEvent(this.#memory, { kind: "output", predecessor: before.head, items, ...continuation })
+    const output = appendEvent(this.#memory, { kind: "output", predecessor: head, items, ...continuation })
     this.#observe?.({
       kind: "processor.output",
       address: output.toString(),
       kinds: items.map((item) => item.kind),
       invocations: items.filter(isInvocation).map((held) => ({ tool: held.tool.toString(), argument: held.argument.toString(), name: invocationName(this.#memory, this.#tools, held) })),
     })
-    let head = output
+    head = output
     items.filter(isInvocation).forEach((item, slot) => {
       if (this.#tools.addressed(item.tool) !== undefined) return
       const frame = appendEvent(this.#memory, { kind: "frame", request: output, slot })

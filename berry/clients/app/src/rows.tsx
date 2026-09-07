@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons"
 import { createElement, useState } from "react"
 import { Platform, Pressable, StyleSheet, Text, View, type TextStyle } from "react-native"
 import type { WireMessage, WirePart } from "../../../server/wire.ts"
+import { parseJson } from "../../../utils/parse-json.cjs"
 import { dataEntries, Gallery, type MediaEntry } from "./attachments.tsx"
 import { renderMarkdown } from "./prose.ts"
 import { color, font } from "./theme.ts"
@@ -49,10 +50,11 @@ const Content = ({ parts, assistant, source, onMedia }: Readonly<{
 
 export const FeedRow = ({ message, results, source, onMedia }: Readonly<{
   message: WireMessage
-  results: ReadonlyMap<string, Extract<WireMessage, { role: "tool" }>>
+  results: ReadonlyMap<string, Extract<WireMessage, { call: string }>>
   source(address: string): string
   onMedia(entries: readonly MediaEntry[], index: number): void
 }>) => {
+  if ("source" in message && message.source === "machine") return null
   if (message.role === "user") return (
     <View style={styles.userStack}>
       <Content parts={message.content} assistant={false} source={source} onMedia={onMedia} />
@@ -65,7 +67,14 @@ export const FeedRow = ({ message, results, source, onMedia }: Readonly<{
       {(message.calls ?? []).map((call) => {
         const result = results.get(call.id)
         const returned = result === undefined ? [] : [result.address, ...result.content.map((part) => part.text ?? (part.kind === "data" ? `${part.mediaType} ${part.address}` : ""))]
-        return <Disclosure key={call.id} label={call.tool} detail={[JSON.stringify(call.args, null, 2), ...returned].join("\n→ ")} pending={result === undefined} />
+        const running = result?.role === "tool" && result.content.some(part => {
+          if (part.kind !== "text") return false
+          try {
+            const receipt = parseJson(part.text) as { invocation?: unknown; status?: unknown } | null
+            return receipt?.invocation === call.id && receipt.status === "running"
+          } catch { return false }
+        })
+        return <Disclosure key={call.id} label={call.tool} detail={[JSON.stringify(call.args, null, 2), ...returned].join("\n→ ")} pending={result === undefined || running} />
       })}
     </View>
   )

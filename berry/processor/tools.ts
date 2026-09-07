@@ -1,7 +1,8 @@
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { ToolDefinition } from "./model.ts"
-import { appendValue, argumentEdge, argumentObject, exactArguments, REFERENCE_PATTERN, type Tool, type ToolInvocation } from "./invocation.ts"
+import { appendValue, argumentEdge, argumentObject, exactArguments, type Tool, type ToolInvocation } from "./invocation.ts"
+import { REFERENCE_PATTERN } from "./references.ts"
 
 class Load implements Tool {
   readonly definition: ToolDefinition
@@ -36,7 +37,7 @@ class Load implements Tool {
 class Store implements Tool {
   readonly definition: ToolDefinition = {
     name: "store",
-    description: "Store a JSON value. An exact visible sha256:<Address> selects an existing Block; nested references derive edges. Arrays preserve order and repetitions; object fields preserve roles. The sha256: prefix is reserved: malformed references are errors. The returned Address is derived. Use file tools for exact bytes and build for programs.",
+    description: "Store a JSON value. An exact visible sha256:<Address> selects an existing Block. Complete visible sha256 references inside text, objects and arrays derive edges, just as in final speech. Arrays preserve order and repetitions; object fields preserve roles. Standalone malformed references are errors. The result shows the stored content and its derived Address.",
     parameters: { type: "object", required: ["value"], additionalProperties: false, properties: { value: {} } },
   }
 
