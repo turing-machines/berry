@@ -209,7 +209,7 @@ test("[[name]] in a body links the named system Block by its spelled reference; 
   const text = new TextDecoder().decode(system.data())
   assert.equal(system.edges.length, 1)
   const spelled = reference(system.edges[0]!)
-  assert.equal(text, `Guides: ${spelled} and again ${spelled}.\n\`\`\`\n[[skill]] inside a fence stays text\n\`\`\``)
+  assert.equal(text, `Guides: skill ${spelled} and again skill ${spelled}.\n\`\`\`\n[[skill]] inside a fence stays text\n\`\`\``)
   assert.equal(new TextDecoder().decode(memory.get(system.edges[0]!)!.data()), "the skill")
   assert.equal(closure(memory, root).length, 3, "the skill's callable descriptor is not linked")
   assert.throws(() => compileSource(new Map([definition("root", "[[missing]]")]), "root"), /root: \[\[missing\]\] names no definition/)

@@ -5,9 +5,10 @@ import type { ContextDescriptorSource, SourceSet } from "./source-format.ts"
 
 const systemSymbol = (name: string): string => `${name}\u0000system`
 
-/** THE SKILL REFERENCE: `[[name]]` in a definition body names another definition's system Block. The linker spells
- * it as a reference and the system Block carries it as an edge, so the named skill is visible to the Model and
- * `load` brings it into the frame. Fenced code is left as written. */
+/** THE SKILL REFERENCE: `[[name]]` in a definition body names another definition's system Block. It is rendered as
+ * the name followed by the spelled reference (`name sha256:…`): the name is the handle the Model recalls, the
+ * reference is its authority. The system Block carries the edge, so the skill is visible and `load` brings it into
+ * the frame. Fenced code is left as written. */
 const REFERENCE = new RegExp(`\\[\\[(${TOOL_NAME_PATTERN.replace(/^\^|\$$/g, "")})\\]\\]`, "g")
 
 type BodyPart = Uint8Array | Readonly<{ symbol: string; value: "reference" }>
@@ -38,7 +39,7 @@ const bodyParts = (descriptor: ContextDescriptorSource, source: SourceSet): Read
       const name = match[1] as string
       if (!source.has(name)) throw new Error(`${descriptor.name}: [[${name}]] names no definition`)
       if (name === descriptor.name) throw new Error(`${descriptor.name}: a definition cannot reference its own system`)
-      text += line.slice(at, match.index)
+      text += `${line.slice(at, match.index)}${name} `
       flush()
       parts.push(Object.freeze({ symbol: systemSymbol(name), value: "reference" as const }))
       if (!references.includes(name)) references.push(name)
