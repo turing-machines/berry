@@ -40,8 +40,10 @@ not become a value merely because it exists.
    with a probe, never inferred from the receipt.
 4. Read a file with `read_file`, by lines (`offset`, `limit`) when it is long;
    the value is always the whole file. Change it with `edit_file`, whose `old`
-   is copied from the file as it stands; a refusal names the closest text and
-   where old parts from it, so copy that, never retype from memory. Write new
+   is copied from the file as it stands; its receipt names the new content,
+   the next edit's `from`, and quotes the changed lines; a refusal names the
+   closest text and where old parts from it, so copy that, never retype from
+   memory. Write new
    content with `write_file` in one gesture rather than through shell heredocs;
    a file that stands is changed with `edit_file`, or replaced whole only by
    naming its standing content in `replace`.

@@ -5,8 +5,8 @@ import { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { ToolDefinition } from "../processor/model.ts"
-import { argumentEdge, argumentObject, exactArguments, type Tool, type Window } from "../processor/invocation.ts"
-import { REFERENCE_PATTERN } from "../processor/references.ts"
+import { appendValue, argumentEdge, argumentObject, exactArguments, type Tool, type Window } from "../processor/invocation.ts"
+import { REFERENCE_PATTERN, reference } from "../processor/references.ts"
 
 export type FileValue =
   | Readonly<{ kind: "file"; size: number; read(): Uint8Array }>
@@ -302,6 +302,10 @@ const closestFragment = (text: string, lines: readonly string[], old: string): s
   return `old text does not occur; the closest text is at line ${line}, column ${column}: ${JSON.stringify(clip(fragment, prefix, 200))}${parting}; copy the file's text exactly`
 }
 
+/** Lines from through to, 1-based, each with its number; a long line is clipped. */
+const quoteLines = (lines: readonly string[], from: number, to: number): string =>
+  lines.slice(from - 1, to).map((line, k) => `${from + k}\t${line.length > 240 ? clip(line, 0, 240) : line}`).join("\n")
+
 /** Why an old text is absent, with the mending act: the closest fragment or the closest lines the file does hold. */
 const absence = (lines: readonly string[], old: string, text: string): string => {
   const fragment = closestFragment(text, lines, old)
@@ -317,8 +321,7 @@ const absence = (lines: readonly string[], old: string, text: string): string =>
   if (best.score < 0.5) return "old text does not occur"
   const from = best.at + 1
   const to = best.at + wanted.length
-  const quoted = lines.slice(best.at, to).map((line, k) => `${from + k}\t${line.length > 240 ? clip(line, 0, 240) : line}`).join("\n")
-  return `old text does not occur; the closest lines are ${from === to ? `line ${from}` : `lines ${from}-${to}`} (they hold ${Math.min(99, Math.round(best.score * 100))}% of old's text), copy them exactly:\n${quoted}`
+  return `old text does not occur; the closest lines are ${from === to ? `line ${from}` : `lines ${from}-${to}`} (they hold ${Math.min(99, Math.round(best.score * 100))}% of old's text), copy them exactly:\n${quoteLines(lines, from, to)}`
 }
 
 const locate = (text: string, lines: readonly string[], edit: Extract<Edit, { kind: "replace" }>, at: number): Site[] => {
@@ -345,7 +348,8 @@ const locate = (text: string, lines: readonly string[], edit: Extract<Edit, { ki
   return sites
 }
 
-const applyEdits = (text: string, edits: readonly Edit[]): string => {
+/** The edited text and, for the receipt, each change as it now stands: its lines quoted with their numbers. */
+const applyEdits = (text: string, edits: readonly Edit[]): Readonly<{ text: string; changed: readonly string[] }> => {
   const lines = text.split("\n")
   const changes: Change[] = []
   edits.forEach((edit, at) => {
@@ -363,8 +367,15 @@ const applyEdits = (text: string, edits: readonly Edit[]): string => {
     if (current.start < prior.end || (current.start === prior.start && current.end === current.start && prior.end === prior.start)) throw new Error(`edit_file edits ${prior.edit + 1} and ${current.edit + 1} overlap at line ${lineAt(text, current.start)}`)
   }
   let result = text
-  for (const change of changes.reverse()) result = result.slice(0, change.start) + change.replacement + result.slice(change.end)
-  return result
+  for (const change of [...changes].reverse()) result = result.slice(0, change.start) + change.replacement + result.slice(change.end)
+  const resultLines = result.split("\n")
+  let shift = 0
+  const changed = changes.map((change) => {
+    const start = change.start + shift
+    shift += change.replacement.length - (change.end - change.start)
+    return quoteLines(resultLines, lineAt(result, start), lineAt(result, Math.max(start, start + change.replacement.length - 1)))
+  })
+  return { text: result, changed }
 }
 
 const fileTool = (definition: ToolDefinition, execute: Tool["execute"], window?: Tool["window"]): Tool => Object.freeze({ definition, execute, ...(window === undefined ? {} : { window }) })
@@ -426,7 +437,7 @@ export class FileTools {
     const name = "write_file"
     const definition: ToolDefinition = {
       name,
-      description: "Create one workspace file with exact bytes. Supply complete UTF-8 text, or a visible sha256: Block reference in from: from writes that entire Block however much of it was shown, so a loaded or returned value needs no copying through text. A file that already stands is changed with edit_file at the cost of the changed lines; to replace it whole, pass replace: the visible sha256: reference of its standing content, as returned by read_file or by the write_file that wrote it. replace is the compare value: a different current value is refused. The returned value is the written byte Block, the compare value for a later edit_file; replay writes the same value.",
+      description: "Create one workspace file with exact bytes. Supply complete UTF-8 text, or a visible sha256: Block reference in from: from writes that entire Block however much of it was shown, so a loaded or returned value needs no copying through text. A file that already stands is changed with edit_file at the cost of the changed lines; to replace it whole, pass replace: the visible sha256: reference of its standing content, as returned by read_file or write_file or named as file by edit_file. replace is the compare value: a different current value is refused. The returned value is the written byte Block, the compare value for a later edit_file; replay writes the same value.",
       parameters: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" }, text: { type: "string" }, from: { type: "string", pattern: REFERENCE_PATTERN }, replace: { type: "string", pattern: REFERENCE_PATTERN, description: "The standing content this write replaces whole: the sha256: reference read_file or write_file returned for this path. Omit when the file does not exist yet." } } },
     }
     return fileTool(definition,
@@ -456,7 +467,7 @@ export class FileTools {
           if (current.size > this.#limits.bytes) throw new Error(`${name} exceeds byte limit ${this.#limits.bytes}`)
           const standing = memory.append(fileBytes(current), [])
           if (standing.equals(source)) return source
-          if (args["replace"] === undefined) throw new Error(`${name} refused: ${path} already stands (${current.size} bytes); change it with edit_file at the cost of the changed lines, or replace it whole with replace: the visible sha256: reference of its standing content, as returned by read_file or by the write_file that wrote it`)
+          if (args["replace"] === undefined) throw new Error(`${name} refused: ${path} already stands (${current.size} bytes); change it with edit_file at the cost of the changed lines, or replace it whole with replace: the visible sha256: reference of its standing content, as returned by read_file or write_file or named as file by edit_file`)
           const expected = argumentEdge(memory, invocation.argument, args["replace"], `${name}.replace`)
           if (!standing.equals(expected)) throw new Error(`${name} refused because the file changed after it was read: replace does not name the standing content of ${path}`)
         } else if (args["replace"] !== undefined) throw new Error(`${name}.replace names standing content, but nothing stands at ${path}; write without replace`)
@@ -469,7 +480,7 @@ export class FileTools {
     const name = "edit_file"
     const definition: ToolDefinition = {
       name,
-      description: "Change one UTF-8 workspace file by exact text replacements and line insertions, all at once or not at all: the road for every change to a standing file, at the cost of the changed lines only. from is the visible sha256: reference returned by read_file or by the write_file that last wrote the file, and is the compare value: a different current value is refused, and a successful whole-file replacement is atomic. All edits are located in that immutable source before any replacement.",
+      description: "Change one UTF-8 workspace file by exact text replacements and line insertions, all at once or not at all: the road for every change to a standing file, at the cost of the changed lines only. from is the visible sha256: reference of the standing content, returned by read_file or write_file or named as file by the last edit_file receipt, and is the compare value: a different current value is refused, and a successful whole-file replacement is atomic. All edits are located in that immutable source before any replacement. The receipt names the new content as file, the compare value for the next edit, and quotes each changed place with its line numbers; the file is not echoed.",
       parameters: {
         type: "object",
         required: ["path", "from", "edits"],
@@ -497,18 +508,28 @@ export class FileTools {
         if (expectedBlock === undefined) throw new Error(`${name} source does not stand: ${expected}`)
         let source: string
         try { source = decodeUtf8(expectedBlock.data()) } catch { throw new Error(`${name} source is not UTF-8`) }
-        const resultBytes = encodeUtf8(applyEdits(source, editArguments(args["edits"])))
-        if (resultBytes.length > this.#limits.bytes) throw new Error(`${name} result exceeds byte limit ${this.#limits.bytes}`)
-        const result = memory.append(resultBytes, [])
         const current = this.#files.read(path)
         if (current === undefined) throw new Error(`filesystem value does not stand: ${path}`)
         if (current.kind !== "file") throw new Error(`filesystem value is not a file: ${path}`)
         if (current.size > this.#limits.bytes) throw new Error(`${name} exceeds byte limit ${this.#limits.bytes}`)
         const currentAddress = memory.append(fileBytes(current), [])
-        if (currentAddress.equals(result)) return result
-        if (!currentAddress.equals(expected)) throw new Error(`${name} refused because the file changed after read_file`)
+        // THE REFUSAL NAMES THE CAUSE: an old text absent from a from that is not the standing content is a stale
+        // compare value, not a copying error, and only a replay of an edit already made passes such a from.
+        const stale = !currentAddress.equals(expected)
+        let applied: ReturnType<typeof applyEdits>
+        try { applied = applyEdits(source, editArguments(args["edits"])) } catch (error) {
+          throw stale ? new Error(`${name} refused: from does not name the standing content of ${path} (${current.size} bytes); read_file it again and copy old from what it shows`) : error
+        }
+        const resultBytes = encodeUtf8(applied.text)
+        if (resultBytes.length > this.#limits.bytes) throw new Error(`${name} result exceeds byte limit ${this.#limits.bytes}`)
+        const result = memory.append(resultBytes, [])
+        // THE CHANGED LINES ARE THE RECEIPT: the new content stands as its own Block the receipt names, and only the
+        // places that changed are quoted, so a one-line edit of a long file costs the window one line, not the file.
+        const receipt = (): Address => appendValue(memory, { file: reference(result), bytes: resultBytes.length, changed: applied.changed }, `${name} receipt`)
+        if (currentAddress.equals(result)) return receipt()
+        if (stale) throw new Error(`${name} refused because the file changed after read_file`)
         this.#files.write(path, fileValue(resultBytes))
-        return result
+        return receipt()
       })
   }
 

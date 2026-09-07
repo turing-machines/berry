@@ -109,11 +109,15 @@ test("file tools admit exact bytes, compare edits, and round-trip directory grap
       edits: [{ old: "alpha", new: "ALPHA" }, { after: 2, new: "gamma\n" }],
     }, "edit_file arguments")
     const edited = await edit.execute(memory, invocation(memory, edit, editArgument))
-    assert.equal(text(memory.get(edited)!.data()), "ALPHA\nbeta\ngamma\n")
-    assert.equal((await edit.execute(memory, invocation(memory, edit, editArgument))).toString(), edited.toString())
+    const receipt = JSON.parse(text(memory.get(edited)!.data())) as { file: string; bytes: number; changed: string[] }
+    assert.equal(text(memory.get(parseReference(receipt.file, "file"))!.data()), "ALPHA\nbeta\ngamma\n")
+    assert.deepEqual(receipt, { bytes: 17, changed: ["1\tALPHA", "3\tgamma"], file: receipt.file }, "the receipt quotes each changed place as it now stands")
+    assert.equal((await edit.execute(memory, invocation(memory, edit, editArgument))).toString(), edited.toString(), "replay returns the same receipt")
 
     files.write("note.txt", file("concurrent"))
     await assert.rejects(edit.execute(memory, invocation(memory, edit, editArgument)), /file changed/)
+    const receiptAsFrom = materialize(memory, context([edited]), { path: "note.txt", from: reference(edited), edits: [{ old: "beta", new: "BETA" }] }, "edit_file arguments")
+    await assert.rejects(edit.execute(memory, invocation(memory, edit, receiptAsFrom)), /refused: from does not name the standing content of note\.txt \(10 bytes\); read_file it again/, "a from that is not the file names the stale compare value, not a copying error")
 
     files.write("source", directory(
       ["a.txt", file("A")],
@@ -214,7 +218,8 @@ const applied = async (files: Files, memory: Memory, path: string, edits: readon
   const observed = await read.execute(memory, invocation(memory, read, materialize(memory, context(), { path }, "read_file arguments")))
   const argument = materialize(memory, context([observed]), { path, from: reference(observed), edits }, "edit_file arguments")
   const result = await edit.execute(memory, invocation(memory, edit, argument))
-  return text(memory.get(result)!.data())
+  const receipt = JSON.parse(text(memory.get(result)!.data())) as { file: string }
+  return text(memory.get(parseReference(receipt.file, "edit_file receipt file"))!.data())
 }
 
 test("edit_file climbs the anchor ladder: line endings, trailing whitespace, indentation with re-indent, typographic punctuation, the standing edit", async () => {
@@ -332,7 +337,9 @@ test("a write_file result is not echoed: the receipt names the Block and its siz
   assert.equal(text(memory.get(written.value)!.data()), body, "the value is still the written bytes")
   const edited = await run(written.head, "edit_file", { path: "note.txt", from: reference(written.value), edits: [{ old: "line two", new: "line 2" }] })
   assert.equal(standing, "line one\nline 2\n", "the write_file result is the compare value of the next edit")
-  assert.equal(edited.evidence.result["content"], "line one\nline 2\n", "an edit result is new text, shown")
+  const receipt = edited.evidence.result["value"] as Record<string, unknown>
+  assert.deepEqual(receipt["changed"], ["2\tline 2"], "an edit receipt quotes the changed lines with their numbers, not the file")
+  assert.equal(text(memory.get(parseReference(receipt["file"] as string, "file"))!.data()), "line one\nline 2\n", "the receipt names the new content, the next compare value")
 })
 
 test("write_file creates: a standing file is changed by edit_file or replaced whole by naming its standing content", async () => {

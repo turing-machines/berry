@@ -1113,7 +1113,9 @@ from ordinary graph values, enforce explicit byte, entry, and depth limits,
 and reject symbolic-link escape. Whole-file replacement and a new directory
 write use an adapter-side atomic rename. `edit_file` requires the Address of a
 prior file observation as its compare value, refuses a different value observed
-before replacement, and recognizes the already written result on replay. The
+before replacement, and recognizes the already written result on replay; its
+receipt names the new content Block, the next compare value, and quotes only the
+changed lines with their numbers, never the whole file. The
 successful whole-file replacement itself is atomic. Its anchor ladder finds an
 old text exactly, then with line endings normalized, then line by line with
 trailing whitespace ignored, then with indentation ignored and the replacement
