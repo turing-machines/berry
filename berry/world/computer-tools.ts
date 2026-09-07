@@ -23,7 +23,7 @@ const HEAD_CHARS = 1_024
 const ENDED_REMEMBERED = 256
 const STILL_RUNNING = "still running: stdin {process, waitMs} returns further output; stop ends the process"
 /** The shell's reserved exit statuses, spelled as the receipt spells a signal: a silenced stderr hides their words. */
-const EXIT_WORDS: Readonly<Record<number, string>> = { 126: "exit 126: a command on the line was found but is not executable", 127: "exit 127: a command on the line was not found" }
+const EXIT_WORDS: Readonly<Record<number, string>> = { 126: "exit 126: a command on the line was found but is not executable", 127: "exit 127: a command on the line was not found", 141: "exit 141: a writer in the pipeline was stopped by SIGPIPE when its reader, such as head, closed early; the output shown is what the reader took" }
 const IDENTITY = /^[0-9a-f]{64}$/
 
 type Observation = Readonly<{ state: "running" | "exited"; events: readonly ComputerEvent[]; truncated: boolean }>
@@ -339,7 +339,7 @@ export class ComputerTools {
   #bash(): Tool {
     const definition: ToolDefinition = {
       name: "bash",
-      description: `Run one shell line to termination in the workspace under bash -lc with pipefail. Pipes, redirects, heredocs and cd work as typed: do not wrap the line in bash -c or quote it again. stdout, stderr, exitCode, signal and ms return as data whatever the status; a stream longer than ${INLINE_BYTES} bytes rests as its own Block the receipt names with its head. input is complete stdin, written whole before EOF; absent, stdin starts closed. Past timeoutMs (default ${BASH_WALL_MS}) the process is stopped and the receipt says so with everything it said. The line returns when the shell exits: a child it leaves in the background, cmd &, stays on the computer, its output discarded unless redirected. A server, a REPL or a watcher this machine will talk to runs under spawn.`,
+      description: `Run one shell line to termination under bash -lc with pipefail, starting in the workspace root, or in cwd when given. Pipes, redirects, heredocs and cd work as typed within the line, and the line's directory and variables end with it: the next line starts fresh. Do not wrap the line in bash -c or quote it again. stdout, stderr, exitCode, signal and ms return as data whatever the status; a stream longer than ${INLINE_BYTES} bytes rests as its own Block the receipt names with its head. input is complete stdin, written whole before EOF; absent, stdin starts closed. Past timeoutMs (default ${BASH_WALL_MS}) the process is stopped and the receipt says so with everything it said. The line returns when the shell exits: a child it leaves in the background, cmd &, stays on the computer, its output discarded unless redirected. A server, a REPL or a watcher this machine will talk to runs under spawn.`,
       parameters: {
         type: "object",
         required: ["command"],
@@ -395,7 +395,7 @@ export class ComputerTools {
   #spawn(): Tool {
     const definition: ToolDefinition = {
       name: "spawn",
-      description: `Start one persistent process from one shell line under bash -lc: a server, a REPL, a watcher this machine will talk to. The process belongs to the computer, like a file this machine writes: it stays after this machine stops, as long as the computer stands, until it exits or stop ends it. For a command that should simply run and finish, use bash. The response carries the output so far and returns when the process exits, when its output pauses, or after waitMs (default ${SPAWN_WAIT_MS}); the returned process identity works with stdin and stop until the process exits.`,
+      description: `Start one persistent process from one shell line under bash -lc, in the workspace root or in cwd: a server, a REPL, a watcher this machine will talk to. The process belongs to the computer, like a file this machine writes: it stays after this machine stops, as long as the computer stands, until it exits or stop ends it. For a command that should simply run and finish, use bash. The response carries the output so far and returns when the process exits, when its output pauses, or after waitMs (default ${SPAWN_WAIT_MS}); the returned process identity works with stdin and stop until the process exits.`,
       parameters: {
         type: "object",
         required: ["command"],

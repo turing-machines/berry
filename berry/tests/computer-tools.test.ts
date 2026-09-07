@@ -339,6 +339,23 @@ test("stopping and closing an already exited host process both settle", { timeou
   }
 })
 
+test("an exit that arrives while the output files are still opening is not lost", { timeout: 5000 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "berry-fast-exit-"))
+  const lifetime = new AbortController()
+  try {
+    const computer = new HostComputer({ root, environment: {}, isolated: false })
+    const processes = await Promise.all(Array.from({ length: 16 }, (_, at) => computer.spawn({ request: `fast-${at}`, command: "true" }, lifetime.signal)))
+    for (const process of processes) {
+      let exit: ComputerEvent | undefined
+      for await (const event of process.events()) if (event.kind === "exit") exit = event
+      assert.deepEqual(exit, { kind: "exit", code: 0, signal: null })
+    }
+  } finally {
+    lifetime.abort()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 class ChunkedProcess implements ComputerProcess {
   readonly #events: ComputerEvent[] = []
   readonly #waiters = new Set<() => void>()

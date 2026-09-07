@@ -30,7 +30,7 @@ const open = (): Readonly<{ memory: Memory; head: Address }> => {
   return { memory: new Memory(new FileStorage(join(file, "blocks"))), head }
 }
 const { memory, head } = open()
-const processor = new Processor(memory, { resultBytes: 1_000_000 })
+const processor = new Processor(memory, { resultBytes: Number(process.env["BERRY_RESULT_BYTES"] ?? 16 * 1024) })
 
 const value = (address: Address): string => {
   const bytes = memory.get(address)!.data()

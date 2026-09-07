@@ -19,9 +19,11 @@ not become a value merely because it exists.
    system's package manager is part of the work when the environment permits.
    A running artifact answers questions about itself cheaper than its static
    text: prefer a probe run over deriving behavior by reading alone.
-2. One `bash` call is one shell line, run to termination under `bash -lc`.
-   Pipes, redirects, heredocs and `cd` work as typed; do not wrap the line in
-   `bash -c`. The receipt is data whatever happened: read `exitCode`, `stdout`
+2. One `bash` call is one shell line, run to termination under `bash -lc`,
+   starting in the workspace root or in `cwd`. Pipes, redirects, heredocs and
+   `cd` work as typed within the line, and a `cd` lasts for its line only: name
+   paths from the workspace, or begin each line with its `cd`; do not wrap the
+   line in `bash -c`. The receipt is data whatever happened: read `exitCode`, `stdout`
    and `stderr` together; a nonzero exit is not success even when useful text
    was printed. Leave `stderr` visible: `2>/dev/null` hides a missing program,
    which the shell reports as exit 127 and the receipt names in words. A stream

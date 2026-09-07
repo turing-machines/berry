@@ -81,26 +81,22 @@ export class HostComputer implements Computer {
         detached: true,
         stdio: isolated === undefined ? ["pipe", sinks[0]!, sinks[1]!] : ["pipe", sinks[0]!, sinks[1]!, "pipe"],
       }) as ChildProcessByStdio<Writable, null, null>
-      if (isolated !== undefined) {
-        const options = child.stdio[ISOLATOR_ARGS_FD] as Writable
-        options.on("error", () => undefined)
-        options.end(Buffer.concat(isolated.options.map((word) => Buffer.from(`${word}\0`))))
-      }
-      await new Promise<void>((ready, reject) => {
-        child.once("spawn", ready)
-        child.once("error", reject)
-      })
     } catch (error) {
-      for (const sink of sinks) closeSync(sink)
       rmSync(output, { recursive: true, force: true })
       throw error
+    } finally {
+      for (const sink of sinks) closeSync(sink)
     }
-    for (const sink of sinks) closeSync(sink)
-    const streams: Stream[] = [
-      { kind: "stdout", handle: await open(join(output, "out"), "r"), offset: 0 },
-      { kind: "stderr", handle: await open(join(output, "err"), "r"), offset: 0 },
-    ]
-    return new HostProcess(child, output, streams, this.#grace, lifetime)
+    // THE LISTENER STANDS BEFORE THE FIRST YIELD: the process owns its child from the instant of the spawn, so an
+    // exit that arrives while anything else is awaited, the output files opening among it, is never lost.
+    const process = new HostProcess(child, output, this.#grace, lifetime)
+    if (isolated !== undefined) {
+      const options = child.stdio[ISOLATOR_ARGS_FD] as Writable
+      options.on("error", () => undefined)
+      options.end(Buffer.concat(isolated.options.map((word) => Buffer.from(`${word}\0`))))
+    }
+    await process.spawned
+    return process
   }
 
   /** Without isolation the host is the sandbox: any existing directory may be the working directory, as in the shell. */
@@ -159,12 +155,14 @@ type Stream = { readonly kind: "stdout" | "stderr"; readonly handle: FileHandle;
 class HostProcess implements ComputerProcess {
   readonly #child: ChildProcessByStdio<Writable, null, null>
   readonly #output: string
-  readonly #streams: readonly Stream[]
+  readonly #streams: Stream[] = []
   readonly #queue: ComputerEvent[] = []
   readonly #closed: Promise<void>
   readonly #grace: number
   readonly #lifetime: AbortSignal
   readonly #abort = (): void => this.terminate()
+  /** Resolves once the child runs; rejects when it never started, and the process then ends as exited. */
+  readonly spawned: Promise<void>
   #notify: (() => void) | undefined
   #wake: (() => void) | undefined
   #exit: Extract<ComputerEvent, { kind: "exit" }> | undefined
@@ -173,14 +171,23 @@ class HostProcess implements ComputerProcess {
   #terminating = false
   #stdinClosed = false
 
-  constructor(child: ChildProcessByStdio<Writable, null, null>, output: string, streams: readonly Stream[], grace: number, lifetime: AbortSignal) {
+  constructor(child: ChildProcessByStdio<Writable, null, null>, output: string, grace: number, lifetime: AbortSignal) {
     this.#child = child
     this.#output = output
-    this.#streams = streams
     this.#grace = grace
     this.#lifetime = lifetime
     child.stdin.on("error", () => undefined)
-    child.on("error", (error) => this.#push({ kind: "stderr", bytes: encodeUtf8(`${String(error)}\n`) }))
+    this.spawned = new Promise<void>((ready, reject) => {
+      child.once("spawn", ready)
+      child.once("error", reject)
+    })
+    child.on("error", (error) => {
+      this.#push({ kind: "stderr", bytes: encodeUtf8(`${String(error)}\n`) })
+      if (child.pid === undefined && this.#exit === undefined) {
+        this.#exit = { kind: "exit", code: null, signal: null }
+        this.#wake?.()
+      }
+    })
     child.once("exit", (code, signal) => {
       this.#exit = { kind: "exit", code, signal }
       this.#wake?.()
@@ -255,6 +262,7 @@ class HostProcess implements ComputerProcess {
   /** Reads the output files while the process lives and once more after it exits; a release ends the reading. */
   async #drive(): Promise<void> {
     try {
+      for (const [kind, name] of [["stdout", "out"], ["stderr", "err"]] as const) this.#streams.push({ kind, handle: await open(join(this.#output, name), "r"), offset: 0 })
       while (!this.#released) {
         await this.#drain()
         if (this.#exit !== undefined) {
