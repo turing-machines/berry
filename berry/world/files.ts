@@ -397,7 +397,7 @@ export class FileTools {
     const name = "read_file"
     const definition: ToolDefinition = {
       name,
-      description: "Read one workspace file into immutable graph memory. The returned value is always the exact whole file and its Address; offset (first line, 1-based) and limit (lines) show a window of a text file and the shown window states the next offset.",
+      description: "Read one workspace file into immutable graph memory. The returned value is always the exact whole file and its Address; offset (first line, 1-based) and limit (lines) show a window of a text file and the shown window states the next offset. An image file (PNG, JPEG, GIF, WebP) reaches you as the picture itself when your model sees images, so look at it here rather than through pixel code; a text-only model receives its type and size.",
       parameters: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" }, offset: { type: "integer", minimum: 1 }, limit: { type: "integer", minimum: 1 } } },
     }
     const lineWindow = (args: Json | undefined): Readonly<{ path: string; offset: number; limit: number }> | undefined => {
