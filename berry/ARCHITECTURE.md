@@ -647,7 +647,8 @@ wall before any visible item ends it in flight as that same empty limited
 generation, at the wall's cost rather than the output ceiling's; an endpoint
 that streams no hidden reasoning never reaches the wall. A provider failure reported inside a response body (`server_error`,
 `rate_limit_exceeded`) is retried like its HTTP kin. `BERRY_MAX_OUTPUT` is deployment policy over one
-generation's output; the catalog holds the model's own ceiling. A
+generation's output, and `BERRY_REASONING_EFFORT` over the sharp wire's hidden
+reasoning; the catalog holds the model's own ceiling and effort. A
 raw call whose visible target cannot decode as a ContextDescriptor and is not
 a connected tool identifies that target in its rejection, rather than exposing
 an incidental byte-decoder failure as the Model's correction. When exactly one

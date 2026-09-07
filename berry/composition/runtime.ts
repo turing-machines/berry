@@ -10,7 +10,7 @@ import { WebFetch } from "../adapters/web-fetch.ts"
 import { WebSearch } from "../adapters/web-search.ts"
 import { Machine } from "../machine.ts"
 import { Memory } from "../memory/memory.ts"
-import { ModelCatalog } from "../model/catalog.ts"
+import { ModelCatalog, REASONING_EFFORTS, type ReasoningEffort } from "../model/catalog.ts"
 import { appendValue } from "../processor/invocation.ts"
 import type { Json } from "../utils/json.ts"
 import type { Model } from "../processor/model.ts"
@@ -41,7 +41,7 @@ export class Composition {
   readonly #catalog: ModelCatalog
   readonly #computerTools: ComputerTools
   #modelName: string
-  readonly #overrides: Readonly<{ maxOutput?: number; reasoningWall?: number }>
+  readonly #overrides: Readonly<{ maxOutput?: number; reasoningWall?: number; reasoningEffort?: ReasoningEffort }>
   /** The wires of the selected catalog row: sharp, and calm for the generation after a reasoning spiral. */
   #wires = new Map<"sharp" | "calm", Model>()
 
@@ -80,7 +80,10 @@ export class Composition {
     // 32768 by measurement (27 Terminal-Bench tapes, 2026-09-07): productive generations reason p95 5.4k tokens,
     // 3.7% past 8k; a ceiling spiral cost 260 s, a 64K wall 162 s.
     const reasoningWall = this.environment.integer("BERRY_REASONING_CHARS", 32_768)
-    this.#overrides = { ...(maxOutput > 0 ? { maxOutput } : {}), ...(reasoningWall > 0 ? { reasoningWall } : {}) }
+    // BERRY_REASONING_EFFORT is deployment policy over the sharp wire's hidden reasoning; the catalog holds the model's own.
+    const reasoningEffort = this.environment.get("BERRY_REASONING_EFFORT")
+    if (reasoningEffort !== undefined && !(REASONING_EFFORTS as readonly string[]).includes(reasoningEffort)) throw new Error(`BERRY_REASONING_EFFORT must be one of ${REASONING_EFFORTS.join(", ")}`)
+    this.#overrides = { ...(maxOutput > 0 ? { maxOutput } : {}), ...(reasoningWall > 0 ? { reasoningWall } : {}), ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort as ReasoningEffort }) }
     this.#wire("sharp")
 
     const heads = new FileHead(directory)
