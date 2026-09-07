@@ -17,17 +17,17 @@ const refused = (memory: Memory, value: Address): boolean => {
   } catch { return false }
 }
 
-/** THE EFFORT GOVERNOR (cpufreq canon: the performance state follows the observed load in both directions, with
- * hysteresis; the processor stays timeless and economy stays composition policy). Each generation is judged fresh
- * from the record at the registers' head:
- * - a spiral, a rejected generation that carried nothing, whether the output limit cut it or hidden reasoning
- *   ended it, calms the next 2^(k-1) generations after the k-th spiral on the line, whatever else stands: hidden
- *   reasoning off (or at the endpoint's floor) so the model is pushed to act, the output budget whole, since
- *   visible work is never what spiralled;
- * - the opening of a line, before any output, shapes the plan: sharp;
- * - trouble, an invocation the machine refused or a generation it rejected among what arrived since the last
- *   output, means the cheap path just failed: sharp;
- * - a routine continuation, the model acting and its acts landing, rides the calm wire. */
+/** THE EFFORT GOVERNOR (cpufreq canon: the performance state follows the observed load with hysteresis; the
+ * processor stays timeless and economy stays composition policy). Each generation is judged fresh from the record
+ * at the registers' head. The model decides its own hidden reasoning on the way: a routine continuation, the
+ * opening of a line and trouble, a refused invocation or a rejected generation since the last output, all run
+ * sharp, and the reason is only spelled for the log. Measured 2026-09-07 on minimax-m3 (round 9k): a calm routine
+ * made qemu seven times faster and turned every judgment-heavy task into a blind loop, hbox 28 → 183 steps, ocaml
+ * 64 → 256, cython's package-wide search skipped; the model's own judgment of when to think beat the heuristic.
+ * The governor intervenes only where the record shows that judgment failed: a spiral, a rejected generation that
+ * carried nothing, whether the output limit cut it or hidden reasoning ended it, calms the next 2^(k-1) generations
+ * after the k-th spiral on the line: hidden reasoning off (or at the endpoint's floor) so the model is pushed to
+ * act, the output budget whole, since visible work is never what spiralled. */
 export const effort = (memory: Memory, head: Address): Effort => {
   let spirals = 0
   let produced = 0
@@ -49,5 +49,5 @@ export const effort = (memory: Memory, head: Address): Effort => {
   if (spirals > 0 && produced < 2 ** (spirals - 1)) return { tier: "calm", reason: "spiral", spirals }
   if (!opened) return { tier: "sharp", reason: "opening", spirals: 0 }
   if (trouble) return { tier: "sharp", reason: "trouble", spirals: 0 }
-  return { tier: "calm", reason: "routine", spirals: 0 }
+  return { tier: "sharp", reason: "routine", spirals: 0 }
 }

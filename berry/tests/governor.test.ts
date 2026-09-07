@@ -15,7 +15,7 @@ const descriptor = (memory: Memory): Address => {
   return memory.append(contextDescriptorData({ name: "root", description: "root", parameters: { type: "object" } }, 0), edgeSet([system]))
 }
 
-test("the effort governor follows the observed load both ways: sharp at the opening and after trouble, calm on routine and after a spiral, with hysteresis", () => {
+test("the effort governor calms only after a spiral, with hysteresis; the opening, trouble and routine run sharp and are only named", () => {
   const memory = volatileMemory()
   const processor = new Processor(memory, { resultBytes: 4096 })
   const origin = processor.origin(descriptor(memory), appendValue(memory, {}))
@@ -34,7 +34,7 @@ test("the effort governor follows the observed load both ways: sharp at the open
   const acted = act(origin)
   assert.equal(at(acted).reason, "routine", "once the line has an output, a continuation is routine")
   const fine = landed(acted, appendValue(memory, { ok: true }))
-  assert.deepEqual(at(processor.observation(fine, sample())), { tier: "calm", reason: "routine", spirals: 0 }, "an act that landed is routine")
+  assert.deepEqual(at(processor.observation(fine, sample())), { tier: "sharp", reason: "routine", spirals: 0 }, "an act that landed is routine, and routine runs sharp: the model decides its own reasoning")
   const refused = landed(act(fine), appendValue(memory, { error: "refused" }))
   assert.deepEqual(at(refused), { tier: "sharp", reason: "trouble", spirals: 0 }, "a refused invocation since the last output is trouble")
   assert.equal(at(act(refused)).reason, "routine", "the next output closes the trouble")
@@ -43,7 +43,7 @@ test("the effort governor follows the observed load both ways: sharp at the open
 
   const first = processor.step(processor.state(fine), { items: [], finishReason: "limit" })
   assert.deepEqual(at(processor.observation(first, sample())), { tier: "calm", reason: "spiral", spirals: 1 })
-  assert.deepEqual(at(act(first)), { tier: "calm", reason: "routine", spirals: 0 }, "one spiral calms one generation")
+  assert.deepEqual(at(act(first)), { tier: "sharp", reason: "routine", spirals: 0 }, "one spiral calms one generation")
   const second = processor.step(processor.state(first), { items: [], finishReason: "limit" })
   assert.equal(at(processor.observation(second, sample())).spirals, 2)
   assert.equal(at(second).spirals, 2, "with or without the observation at the head")
