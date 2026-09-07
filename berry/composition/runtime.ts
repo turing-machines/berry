@@ -108,7 +108,7 @@ export class Composition {
       },
     })
     const computerOutputBytes = this.environment.integer("BERRY_COMPUTER_OUTPUT_BYTES", 1_048_576)
-    this.#computerTools = new ComputerTools(computer, computerOutputBytes)
+    this.#computerTools = new ComputerTools(computer, computerOutputBytes, diagnostics.observe)
     const fileTools = new FileTools(files, {
       bytes: this.environment.integer("BERRY_FILE_BYTES", 16 * 1024 * 1024),
       entries: this.environment.integer("BERRY_FILE_ENTRIES", 10_000),
@@ -138,8 +138,9 @@ export class Composition {
       heads,
       model: (_target, registers) => {
         const depth = spiralDepth(memory, registers.head)
-        if (depth > 0) this.logger.channel("governor").info("effort", { tier: "calm", spirals: depth })
-        return this.#wire(depth > 0 ? "calm" : "sharp")
+        const tier = depth > 0 ? "calm" : "sharp"
+        this.logger.channel("governor")[depth > 0 ? "info" : "trace"]("effort", { tier, spirals: depth })
+        return this.#wire(tier)
       },
       resultBytes: this.environment.integer("BERRY_RESULT_BYTES", 16 * 1024),
       tools: connected,

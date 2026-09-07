@@ -522,3 +522,45 @@ test("a process identity without its slot resolves when unique; a wrong one is r
     rmSync(workspace, { recursive: true, force: true })
   }
 })
+
+test("diagnostics carry a receipt's numeric face and the process lifecycle, never its words", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-computer-face-"))
+  try {
+    const source = volatileMemory()
+    const payload = source.append(encoder.encode("payload"), [])
+    const root = descriptor(source, payload)
+    const memory = volatileMemory()
+    const events: unknown[] = []
+    const observe = (event: unknown): void => { events.push(event) }
+    const tools = new ComputerTools(new HostComputer({ root: workspace, environment: {}, isolated: false }), 4_096, observe)
+    const model: Model = {
+      generate: async (context) => context.messages.some((message) => message.role === "tool")
+        ? ScriptedModel.say("DONE")
+        : ScriptedModel.call("bash", { command: "printf SECRETWORD; exit 3", timeoutMs: 5_000 }),
+    }
+    const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes, model: () => model, tools: tools.tools, observe })
+    machine.start(exportBundle(source, root), memory.append(encodeJson({}), []))
+    await machine.run(3)
+    const kinds = events.map((event) => (event as { kind: string }).kind)
+    const begin = events.find((event) => (event as { kind: string }).kind === "machine.tool.begin") as { argumentBytes: number; facts: Record<string, unknown> }
+    const end = events.find((event) => (event as { kind: string }).kind === "machine.tool.end") as { value: string; valueBytes: number; facts: Record<string, unknown> }
+    assert.equal(begin.facts["timeoutMs"], 5_000)
+    assert.ok(begin.argumentBytes > 0)
+    assert.equal(end.facts["exitCode"], 3)
+    assert.equal(end.facts["ok"], true)
+    assert.equal(typeof end.facts["ms"], "number")
+    assert.match(end.value, /^[0-9a-f]{64}$/)
+    assert.ok(end.valueBytes > 0)
+    assert.deepEqual(kinds.filter((kind) => kind.startsWith("computer.")), ["computer.launch", "computer.exit"])
+    const exit = events.find((event) => (event as { kind: string }).kind === "computer.exit") as { code: number | null; outputBytes: number }
+    assert.equal(exit.code, 3)
+    assert.equal(exit.outputBytes, "SECRETWORD".length)
+    const generation = events.find((event) => (event as { kind: string }).kind === "machine.model") as { frameSteps: number }
+    assert.equal(generation.frameSteps, 1)
+    assert.ok(!JSON.stringify(events).includes("SECRETWORD") && !JSON.stringify(events).includes("printf"), "words of the argument and the receipt stay in the record")
+    await tools.shutdown()
+    assert.deepEqual((events.at(-1) as { kind: string; sessions: number }).kind, "computer.shutdown")
+  } finally {
+    rmSync(workspace, { recursive: true, force: true })
+  }
+})

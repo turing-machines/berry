@@ -912,8 +912,19 @@ bounded nested values. A repeated event kind is omitted from that projection.
 Files and redirected stderr retain the complete JSONL record. Presentation
 never changes the observed event or the durable diagnostic record.
 Provider diagnostics retain request identity, HTTP attempts, status, durations,
-finish reason, sizes, and allowlisted usage counts. They do not record request
-bodies, response bodies, credentials, or arbitrary provider error objects.
+finish reason, sizes, and allowlisted usage counts; a streamed generation also
+retains its event and item counts, hidden reasoning size, time to the first
+visible item and how the stream ended. A failure keeps its name, the name and
+transport code of its cause, its status and request identity, never a message:
+provider and transport errors may echo credentials or input. They do not record
+request bodies, response bodies, credentials, or arbitrary provider error objects.
+THE NUMERIC FACE: a tool observation carries the argument's and the receipt's
+addresses and sizes and their top-level numbers, booleans and nulls; words are
+payload and stay in the record. Machine observations delimit the idle wait for
+children and connected tools, and the model observation carries the gauge the
+generation sees: frame steps, elapsed and remaining wall clock. Computer
+observations delimit process launch, exit with its code and output size, and
+the shutdown of what still runs. A Terminal-Bench attempt runs at `trace`.
 
 There are intentionally no compatibility aliases. New structure is admitted
 only when it cannot be expressed as a finite composition of these laws.

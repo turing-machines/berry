@@ -13,11 +13,13 @@ type Options = Readonly<{
   signal?: AbortSignal
 }>
 
-/** Allowlisted transport metadata: provider errors may echo credentials or input. */
+/** Allowlisted transport metadata: provider and transport errors may echo credentials or input, so a failure keeps
+ * its name, the name and transport code of its cause, its status and its request identity; never a message. */
 const modelError = (error: unknown): Readonly<Record<string, unknown>> => {
   if (!(error instanceof Error)) return { name: "UnknownError" }
   return {
     name: error.name,
+    ...(error.cause instanceof Error ? { causeName: error.cause.name } : {}),
     ...(error.cause instanceof Error && "code" in error.cause && typeof error.cause.code === "string" && /^(?:UND_ERR_[A-Z_]+|E[A-Z]+)$/.test(error.cause.code) ? { causeCode: error.cause.code } : {}),
     ...("status" in error && typeof error.status === "number" ? { status: error.status } : {}),
     ...("request_id" in error && typeof error.request_id === "string" ? { requestId: error.request_id } : {}),

@@ -1,6 +1,6 @@
 import { errorMessage } from "./utils/errors.cjs"
 import { observeSafely } from "./utils/observation.ts"
-import { encodeJson } from "./utils/json.ts"
+import { decodeJson, encodeJson, isJsonObject } from "./utils/json.ts"
 import { Address } from "./memory/address.ts"
 import type { Block } from "./memory/block.ts"
 import { exportBundle, importBundle, type Bundle } from "./memory/bundle.ts"
@@ -19,16 +19,21 @@ export interface HeadStorage {
 /** Model selection is Machine scheduling state, judged fresh from the record at the registers' head; it is never embedded in a Block. */
 export type ModelSelection = (target: Address, registers: Registers) => Model
 
+/** THE NUMERIC FACE: a value's numbers, booleans and nulls are diagnostics; its words are payload and stay in the record. */
+export type Facts = Readonly<Record<string, number | boolean | null>>
+
 export type MachineTrace =
   | Readonly<{ kind: "machine.start"; head: string; restored: boolean }>
   | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "origin" | "input" | "observation" | "step" | "selection" | "result" }>
-  | Readonly<{ kind: "machine.model"; head: string; target: string; tag: string; frame?: string; request: string; turn: number; step: number }>
+  | Readonly<{ kind: "machine.model"; head: string; target: string; tag: string; frame?: string; request: string; turn: number; step: number; frameSteps: number; elapsedMs?: number; remainingMs?: number }>
   | Readonly<{ kind: "machine.model.end"; head: string; step: number; finishReason: string; items: number }>
   | Readonly<{ kind: "machine.model.failed"; head: string; step: number; cancelled: boolean }>
   | Readonly<{ kind: "machine.state.begin"; head: string }>
   | Readonly<{ kind: "machine.state.end"; head: string; status: ProcessorStatus; history: number; children: number; tools: number }>
-  | Readonly<{ kind: "machine.tool.begin"; request: string; slot: number; tool: string; argument: string }>
-  | Readonly<{ kind: "machine.tool.end"; request: string; slot: number; outcome: "success" | "failure" | "cancelled" }>
+  | Readonly<{ kind: "machine.tool.begin"; request: string; slot: number; tool: string; argument: string; argumentBytes: number; facts: Facts }>
+  | Readonly<{ kind: "machine.tool.end"; request: string; slot: number; outcome: "success" | "failure" | "cancelled"; value?: string; valueBytes?: number; facts?: Facts }>
+  | Readonly<{ kind: "machine.wait"; head: string; active: number }>
+  | Readonly<{ kind: "machine.wake"; head: string; active: number }>
   | Readonly<{ kind: "machine.invocation.failure"; request: string; slot: number; reason: string }>
   | Readonly<{ kind: "machine.run.begin"; head: string; maxSteps: number }>
   | Readonly<{ kind: "machine.run.end"; head: string; steps: number }>
@@ -60,6 +65,22 @@ type Settlement =
   | Readonly<{ ok: true; kind: "tool"; request: Address; slot: number; value: Address }>
   | Readonly<{ ok: false; request: Address; slot: number; error: unknown }>
 
+
+const FACTS_LIMIT = 24
+
+/** The numeric face of a JSON value in Memory: its top-level numbers, booleans and nulls, bounded; no words. */
+const face = (memory: Memory, address: Address): Readonly<{ bytes: number; facts: Facts }> => {
+  const block = memory.get(address)
+  if (block === undefined) return { bytes: 0, facts: {} }
+  const bytes = block.data().length
+  try {
+    const held = decodeJson(block.data())
+    if (!isJsonObject(held)) return { bytes, facts: {} }
+    return { bytes, facts: Object.fromEntries(Object.entries(held).filter(([, value]) => typeof value === "number" || typeof value === "boolean" || value === null).slice(0, FACTS_LIMIT)) as Facts }
+  } catch {
+    return { bytes, facts: {} }
+  }
+}
 
 class InvocationFailure extends Error {
   constructor(error: unknown) {
@@ -243,10 +264,16 @@ export class Machine {
         for (const invocation of state.tools) {
           const key = requestId(invocation.request, invocation.slot)
           if (active.has(key)) continue
-          this.#observe?.({ kind: "machine.tool.begin", request: invocation.request.toString(), slot: invocation.slot, tool: invocation.tool.toString(), argument: invocation.argument.toString() })
+          if (this.#observe !== undefined) {
+            const argument = face(this.#memory, invocation.argument)
+            this.#observe({ kind: "machine.tool.begin", request: invocation.request.toString(), slot: invocation.slot, tool: invocation.tool.toString(), argument: invocation.argument.toString(), argumentBytes: argument.bytes, facts: argument.facts })
+          }
           const running = Promise.resolve().then(() => invocation.execute(this.#memory, invocation, cancellation)).then(
             (value): Settlement => {
-              this.#observe?.({ kind: "machine.tool.end", request: invocation.request.toString(), slot: invocation.slot, outcome: "success" })
+              if (this.#observe !== undefined) {
+                const receipt = face(this.#memory, value)
+                this.#observe({ kind: "machine.tool.end", request: invocation.request.toString(), slot: invocation.slot, outcome: "success", value: value.toString(), valueBytes: receipt.bytes, facts: receipt.facts })
+              }
               return { ok: true, kind: "tool", request: invocation.request, slot: invocation.slot, value }
             },
             (error: unknown): Settlement => {
@@ -284,7 +311,7 @@ export class Machine {
           if (state.status !== "ready") throw new Error("observation changed computation readiness")
           const { registers, compiled } = state
           const decision = state.registers.head
-          this.#observe?.({ kind: "machine.model", head: decision.toString(), target: compiled.target.toString(), tag: registers.tag.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }), request: compiled.context.request, turn: compiled.context.messages.length, step })
+          this.#observe?.({ kind: "machine.model", head: decision.toString(), target: compiled.target.toString(), tag: registers.tag.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }), request: compiled.context.request, turn: compiled.context.messages.length, step, frameSteps, ...(elapsedMilliseconds === undefined ? {} : { elapsedMs: Math.round(elapsedMilliseconds) }), ...(elapsedMilliseconds === undefined || this.#deadlineMs === undefined ? {} : { remainingMs: Math.max(0, Math.round(this.#deadlineMs - elapsedMilliseconds)) }) })
           const generation = await Promise.resolve().then(() => {
             cancellation.throwIfAborted()
             return this.#model(compiled.target, registers).generate(compiled.context, cancellation)
@@ -301,7 +328,10 @@ export class Machine {
         }
 
         if (active.size === 0) throw new Error("process is waiting without an open frame")
+        const parked = scope.head().toString()
+        this.#observe?.({ kind: "machine.wait", head: parked, active: active.size })
         await new Promise<void>((resolve) => { receive = resolve })
+        this.#observe?.({ kind: "machine.wake", head: parked, active: active.size })
       }
     } finally {
       if (root) this.#inputWake = undefined

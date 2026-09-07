@@ -3,8 +3,9 @@ import type { MachineTrace } from "../machine.ts"
 import type { MemoryTrace } from "../memory/memory.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"
 import type { WorldTrace } from "../world/world.ts"
+import type { ComputerTrace } from "../world/computer-tools.ts"
 
-type Event = MemoryTrace | ProcessorTrace | WorldTrace | MachineTrace
+type Event = MemoryTrace | ProcessorTrace | WorldTrace | MachineTrace | ComputerTrace
 type Timing = { count: number; totalMs: number; maxMs: number }
 
 const level = (event: Event): LogLevel => {
@@ -13,8 +14,8 @@ const level = (event: Event): LogLevel => {
   if (event.kind === "machine.model.failed") return event.cancelled ? "info" : "warn"
   if (event.kind === "machine.model.end" && event.finishReason === "limit") return "warn"
   if (event.kind === "machine.tool.end" && event.outcome === "failure") return "warn"
-  if (event.kind.startsWith("world.") || event.kind.startsWith("machine.run.") || event.kind === "machine.start") return "info"
-  if (event.kind.startsWith("memory.") || event.kind.startsWith("machine.state.") || event.kind === "processor.context" || event.kind === "processor.select" || event.kind.startsWith("processor.step.")) return "trace"
+  if (event.kind.startsWith("world.") || event.kind.startsWith("machine.run.") || event.kind === "machine.start" || event.kind === "computer.shutdown") return "info"
+  if (event.kind.startsWith("memory.") || event.kind.startsWith("machine.state.") || event.kind === "machine.wait" || event.kind === "machine.wake" || event.kind === "processor.context" || event.kind === "processor.select" || event.kind.startsWith("processor.step.")) return "trace"
   return "debug"
 }
 
@@ -27,7 +28,7 @@ export class Diagnostics {
   readonly #timings: Record<string, Timing> = {}
 
   constructor(log: Logger, now: () => number) {
-    this.#logs = Object.fromEntries(["memory", "processor", "machine", "world"].map((name) => [name, log.channel(name)]))
+    this.#logs = Object.fromEntries(["memory", "processor", "machine", "world", "computer"].map((name) => [name, log.channel(name)]))
     this.#now = now
   }
 
@@ -44,6 +45,10 @@ export class Diagnostics {
       case "machine.model.end": case "machine.model.failed": key = `model:${event.step}`; break
       case "machine.tool.begin": key = `tool:${event.request}:${event.slot}`; begin = true; break
       case "machine.tool.end": key = `tool:${event.request}:${event.slot}`; break
+      case "machine.wait": key = `wait:${event.head}`; begin = true; break
+      case "machine.wake": key = `wait:${event.head}`; break
+      case "computer.launch": key = `process:${event.process}`; begin = true; break
+      case "computer.exit": key = `process:${event.process}`; break
       case "processor.fork": key = `frame:${event.frame}`; begin = true; break
       case "processor.join": key = `frame:${event.frame}`; break
     }

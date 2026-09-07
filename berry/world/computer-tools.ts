@@ -1,4 +1,5 @@
 import { encodeUtf8, decodeUtf8 } from "../utils/utf8.ts"
+import { observeSafely } from "../utils/observation.ts"
 import { encodeHex } from "../utils/hex.ts"
 import { encodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import { Address } from "../memory/address.ts"
@@ -24,6 +25,12 @@ const STILL_RUNNING = "still running: stdin {process, waitMs} returns further ou
 const IDENTITY = /^[0-9a-f]{64}$/
 
 type Observation = Readonly<{ state: "running" | "exited"; events: readonly ComputerEvent[]; truncated: boolean }>
+
+/** Process lifecycle observations: launch, exit and the machine's shutdown of what still runs. No command text. */
+export type ComputerTrace =
+  | Readonly<{ kind: "computer.launch"; process: string; tool: "bash" | "spawn" }>
+  | Readonly<{ kind: "computer.exit"; process: string; code: number | null; signal: string | null; outputBytes: number; truncated: boolean }>
+  | Readonly<{ kind: "computer.shutdown"; sessions: number; foreground: number }>
 type Run = Readonly<{ events: readonly ComputerEvent[]; timedOut: boolean; ms: number; truncated: boolean }>
 
 /** Output is text when its bytes are UTF-8 and {hex} otherwise: the law every projected Block obeys. */
@@ -87,11 +94,17 @@ class Session {
   readonly #driving: Promise<void>
   #bytes = 0
   #done = false
+  #exit: Extract<ComputerEvent, { kind: "exit" }> | undefined
 
   constructor(process: ComputerProcess, limit: number) {
     this.#process = process
     this.#limit = limit
     this.#driving = this.#drive()
+  }
+
+  /** Resolves when the process has ended, with its exit event when one arrived and the output bytes it produced. */
+  get ended(): Promise<Readonly<{ exit: Extract<ComputerEvent, { kind: "exit" }> | undefined; bytes: number; truncated: boolean }>> {
+    return this.#driving.then(() => ({ exit: this.#exit, bytes: this.#bytes, truncated: this.#bytes > this.#limit }))
   }
 
   async write(bytes: Uint8Array, end: boolean, signal?: AbortSignal): Promise<number> {
@@ -150,7 +163,7 @@ class Session {
   async #drive(): Promise<void> {
     try {
       for await (const event of this.#process.events()) {
-        if (event.kind === "exit") this.#events.push(event)
+        if (event.kind === "exit") { this.#exit = event; this.#events.push(event) }
         else {
           const remaining = this.#limit - this.#bytes
           if (remaining > 0) this.#events.push({ kind: event.kind, bytes: event.bytes.slice(0, remaining) })
@@ -251,15 +264,18 @@ export class ComputerTools {
   readonly #foreground = new Set<Session>()
   readonly #ended = new Set<string>()
   readonly #effects = new Map<string, Promise<Address>>()
+  readonly #observe: ((event: ComputerTrace) => void) | undefined
 
-  constructor(computer: Computer, outputBytes: number) {
+  constructor(computer: Computer, outputBytes: number, observe?: (event: ComputerTrace) => void) {
     if (!Number.isSafeInteger(outputBytes) || outputBytes <= 0) throw new Error("outputBytes must be a positive integer")
     this.#computer = computer
     this.#outputBytes = outputBytes
+    this.#observe = observeSafely(observe)
     this.tools = Object.freeze([this.#bash(), this.#spawn(), this.#stdin(), this.#stop()])
   }
 
   async shutdown(): Promise<void> {
+    this.#observe?.({ kind: "computer.shutdown", sessions: this.#sessions.size, foreground: this.#foreground.size })
     await Promise.all([...this.#sessions.values(), ...this.#foreground].map((session) => session.stop()))
     this.#sessions.clear()
     this.#foreground.clear()
@@ -274,9 +290,15 @@ export class ComputerTools {
     return pending
   }
 
-  async #launch(id: string, launch: Omit<ComputerLaunch, "request">, signal?: AbortSignal): Promise<Session> {
+  async #launch(id: string, tool: "bash" | "spawn", launch: Omit<ComputerLaunch, "request">, signal?: AbortSignal): Promise<Session> {
     const process = await this.#computer.spawn({ request: id, ...launch }, signal ?? new AbortController().signal)
-    return new Session(process, this.#outputBytes)
+    const session = new Session(process, this.#outputBytes)
+    if (this.#observe !== undefined) {
+      const observe = this.#observe
+      observe({ kind: "computer.launch", process: id, tool })
+      void session.ended.then(({ exit, bytes, truncated }) => observe({ kind: "computer.exit", process: id, code: exit?.code ?? null, signal: exit?.signal ?? null, outputBytes: bytes, truncated }))
+    }
+    return session
   }
 
   /** A process identity is the process field of a spawn receipt, <request>:<slot>; an identity spelled without its
@@ -327,7 +349,7 @@ export class ComputerTools {
         if (input !== undefined && typeof input !== "string") throw new Error("bash.input must be a string")
         const wall = bound("bash.timeoutMs", args["timeoutMs"], BASH_WALL_MS)
         const id = requestId(invocation.request, invocation.slot)
-        const session = await this.#launch(id, launch, signal)
+        const session = await this.#launch(id, "bash", launch, signal)
         this.#foreground.add(session)
         try {
           await session.write(input === undefined ? new Uint8Array() : encodeUtf8(input), true, signal)
@@ -378,7 +400,7 @@ export class ComputerTools {
         const launch = launchArguments("spawn", args, ["waitMs"])
         const waitMs = bound("spawn.waitMs", args["waitMs"], SPAWN_WAIT_MS)
         const id = requestId(invocation.request, invocation.slot)
-        const session = await this.#launch(id, launch, signal)
+        const session = await this.#launch(id, "spawn", launch, signal)
         this.#sessions.set(id, session)
         const observation = await session.observe(waitMs, signal)
         this.#settle(id, observation)

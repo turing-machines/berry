@@ -137,7 +137,7 @@ class BerryAgent(BaseInstalledAgent):
                 f"BERRY_COMPUTER_UNSAFE=1 BERRY_DIR={LOGS}/.berry BERRY_WORKSPACE=/app "
                 f"BERRY_MODEL={model} BERRY_STEPS={shlex.quote(STEPS)} BERRY_MAX_OUTPUT={shlex.quote(MAX_OUTPUT)} "
                 + (f"BERRY_DEADLINE_S={deadline} " if deadline is not None else "")
-                + "LOG=info "
+                + "LOG=trace "
                 f"node scripts/task.ts --file {LOGS}/instruction.md "
                 f"2>{LOGS}/berry.log </dev/null | tee {LOGS}/berry.out"
             ),
