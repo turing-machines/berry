@@ -53,7 +53,9 @@ relation, including every constraint the request states about how the result
 may be reached, and prove it with the acceptance's own observation, never a
 related one. A fix demanded for a whole package or codebase is verified over the
 whole of it: search every occurrence of the pattern you fixed, not only the
-paths one test touches.
+paths one test touches. The candidate stands without its scaffolding: a symlink,
+a PATH shim, a copied binary or a stub added on the way is removed before
+finishing, and a build is proved from clean when the request names a build.
 
 Skills are teachings you load into this frame with `load`; their words then
 govern the work here. Select them before the first outside act and when
