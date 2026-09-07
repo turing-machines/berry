@@ -133,6 +133,25 @@ test("a route without endpoints is retried with patience measured in time, not a
   assert.equal(calls, 2, "the attempt bound holds under an open wall")
 })
 
+test("a raw transport failure is retried like the SDK's wrapped one", async () => {
+  const memory = volatileMemory()
+  const processor = new Processor(memory, options)
+  const origin = processor.origin(descriptor(memory, "root"), appendValue(memory, {}))
+  let calls = 0
+  const fetch: typeof globalThis.fetch = async () => {
+    calls += 1
+    if (calls === 1) throw new TypeError("terminated", { cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }) })
+    return new Response(JSON.stringify({ id: "response", status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "back" }] }] }), { headers: { "content-type": "application/json" } })
+  }
+  const base = { provider: "openrouter" as const, key: "fixture", model: "fixture/model", maxOutput: 4096, maxRequestBytes: 100_000, maxAttempts: 3, timeoutMs: 1000, patienceMs: 10_000, fetch }
+  const generation = await new ResponsesModel(base).generate(processor.compile(origin))
+  assert.equal(calls, 2)
+  assert.deepEqual(generation.items, [{ kind: "text", text: "back" }])
+  calls = 0
+  await assert.rejects(new ResponsesModel({ ...base, maxAttempts: 1 }).generate(processor.compile(origin)), /Connection error|terminated/)
+  assert.equal(calls, 1, "one attempt is one attempt: a fixture that fails stays terminal")
+})
+
 test("continuations remain in their own computation and never become child results", () => {
   const memory = volatileMemory()
   const processor = new Processor(memory, options)

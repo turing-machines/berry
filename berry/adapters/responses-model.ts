@@ -57,8 +57,19 @@ const BACKOFF_CAP_MS = 30_000
 
 /** A failure the next attempt may outlive: the router found no endpoint, the host is rate limited or failing, the
  * request timed out or the connection broke. The SDK's own retries are off: this loop is the one retry mechanism. */
+const TRANSPORT_CODE = /^(?:UND_ERR_[A-Z_]+|E[A-Z]+)$/
+
+/** A broken transport, however it surfaces: the SDK's wrapper, or the raw fetch failure undici throws with its cause code. */
+const brokenTransport = (error: unknown): boolean => {
+  if (error instanceof OpenAI.APIConnectionError) return true
+  if (!(error instanceof Error)) return false
+  const cause = error.cause
+  if (cause instanceof Error && "code" in cause && typeof cause.code === "string" && TRANSPORT_CODE.test(cause.code)) return true
+  return error instanceof TypeError && /fetch failed|terminated|network|socket/i.test(error.message)
+}
+
 const retryReason = (error: unknown, provider: ResponsesIdentity["provider"]): "route" | "rate" | "server" | "connection" | undefined => {
-  if (error instanceof OpenAI.APIConnectionError) return "connection"
+  if (brokenTransport(error)) return "connection"
   if (!(error instanceof OpenAI.APIError) || typeof error.status !== "number") return undefined
   if (provider === "openrouter" && error.status === 404 && /no endpoints found/i.test(error.message)) return "route"
   if (error.status === 408 || error.status === 409 || error.status === 429) return "rate"
