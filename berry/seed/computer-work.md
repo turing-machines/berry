@@ -44,10 +44,14 @@ not become a value merely because it exists.
    is copied from the file as it stands; its receipt names the new content,
    the next edit's `from`, and quotes the changed lines; a refusal names the
    closest text and where old parts from it, so copy that, never retype from
-   memory. Write new
-   content with `write_file` in one gesture rather than through shell heredocs;
-   a file that stands is changed with `edit_file`, or replaced whole only by
-   naming its standing content in `replace`.
+   memory. A file that will stand, a deliverable, a program the work will run
+   again, edit or hand on, is written with `write_file` in one gesture, never
+   through a shell heredoc, so its content is a Block the next edit names; a
+   file that stands is changed with `edit_file`, or replaced whole only by
+   naming its standing content in `replace`. A probe run once to answer one
+   question is no file: run it inline in its `bash` line (a heredoc to the
+   interpreter), so the question and its answer cost one generation and leave
+   nothing behind.
 5. A directory is browsed with `bash`; `import_directory` copies a whole tree
    into memory and is for handing a tree on, not for looking around.
 6. Keep artifacts as files at their requested paths and learned facts in
