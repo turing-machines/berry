@@ -757,6 +757,7 @@ test("THE PROCESS JOURNAL: output rests under a known directory with pid and exi
     assert.equal(readFileSync(join(journal, id, "out"), "utf8"), "hello\n", "the journal holds what the process said")
     const pid = Number(readFileSync(join(journal, id, "pid"), "utf8").trim())
     assert.ok(alive(pid), "the pid file names the live process")
+    assert.deepEqual(JSON.parse(readFileSync(join(journal, id, "launch"), "utf8")), { command: "echo hello; sleep 3; echo bye", cwd: ".", environment: [] }, "THE RECORDED LAUNCH: the journal spells what was launched")
     tools.shutdown()
     await pause(100)
     assert.ok(alive(pid), "release lets the process be")

@@ -1297,7 +1297,10 @@ machine's priority, so the record and the window are served at the machine's
 own speed whatever the workload.
 
 THE PROCESS JOURNAL. A computer that keeps one writes every process's output
-to `<journal>/<identity>/{out, err, pid, exit}` at a known place (the
+to `<journal>/<identity>/{out, err, pid, exit, launch}` at a known place
+(THE RECORDED LAUNCH: `launch` spells the command, the directory and the
+environment's keys, so a later reader knows what it reads and what to launch
+again) (the
 composition names `BERRY_JOURNAL_DIR`, default the record directory's
 `journal`), kept after the process ends, so any reader can read what a
 process said and is saying: this machine, this machine after a restart, or a

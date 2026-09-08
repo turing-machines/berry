@@ -53,7 +53,7 @@ export type HostComputerOptions = Readonly<{
 }>
 
 /** What a journal directory holds. */
-const JOURNAL = { out: "out", err: "err", pid: "pid", exit: "exit" } as const
+const JOURNAL = { out: "out", err: "err", pid: "pid", exit: "exit", launch: "launch" } as const
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
 const readPid = (directory: string): number | undefined => {
   try { const pid = Number(readFileSync(join(directory, JOURNAL.pid), "utf8").trim()); return Number.isInteger(pid) && pid > 0 ? pid : undefined } catch { return undefined }
@@ -131,7 +131,12 @@ export class HostComputer implements Computer {
       for (const sink of sinks) closeSync(sink)
     }
     if (child.pid !== undefined) try { setPriority(child.pid, WORKLOAD_NICENESS) } catch { /* the computer keeps its own scheduling */ }
-    if (this.#journal !== undefined && child.pid !== undefined) writeFileSync(join(output, JOURNAL.pid), `${child.pid}\n`)
+    if (this.#journal !== undefined && child.pid !== undefined) {
+      // THE RECORDED LAUNCH: the journal spells what was launched, so a later reader knows what it reads and what
+      // to launch again; the environment's values stay out (a secret is not a fact of the launch).
+      writeFileSync(join(output, JOURNAL.pid), `${child.pid}\n`)
+      writeFileSync(join(output, JOURNAL.launch), `${JSON.stringify({ command: launch.command, cwd: launch.cwd ?? ".", environment: Object.keys(launch.environment ?? {}) })}\n`)
+    }
     // THE LISTENER STANDS BEFORE THE FIRST YIELD: the process owns its child from the instant of the spawn, so an
     // exit that arrives while anything else is awaited, the output files opening among it, is never lost.
     const process = new HostProcess(child, output, this.#grace, lifetime, isolated === undefined ? cwd : join(SANDBOX_WORKSPACE, relative(this.#root, cwd)), isolated === undefined, this.#journal !== undefined, this.#journalBytes)
