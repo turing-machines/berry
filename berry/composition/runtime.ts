@@ -10,11 +10,11 @@ import { WebFetch } from "../adapters/web-fetch.ts"
 import { WebSearch } from "../adapters/web-search.ts"
 import { Machine } from "../machine.ts"
 import { Memory } from "../memory/memory.ts"
-import { ModelCatalog, REASONING_EFFORTS, type ReasoningEffort } from "../model/catalog.ts"
+import { ModelCatalog } from "../adapters/model-catalog.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import type { Json } from "../utils/json.ts"
-import type { Model } from "../processor/model.ts"
+import { REASONING_EFFORTS, type ReasoningEffort, type Model } from "../model.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 import { FileTools } from "../world/files.ts"
 import { World } from "../world/world.ts"
@@ -39,12 +39,10 @@ export class Composition {
   readonly world: World
   readonly modelNames: readonly string[]
   readonly #factory: ModelFactory
-  readonly #catalog: ModelCatalog
   readonly #computerTools: ComputerTools
   #modelName: string
   readonly #overrides: Readonly<{ maxOutput?: number; reasoningWall?: number; reasoningEffort?: ReasoningEffort }>
-  /** The wires of the selected catalog row: sharp, and calm for the generation after a reasoning spiral. */
-  #wires = new Map<"sharp" | "calm", Model>()
+  #model: Model
 
   constructor(values: Readonly<Record<string, string | undefined>>, argument?: Json) {
     this.environment = new Environment(values)
@@ -59,7 +57,6 @@ export class Composition {
     const diagnostics = new Diagnostics(this.logger, () => performance.now())
     const memory = new Memory(new FileStorage(join(directory, "blocks")), diagnostics.observe)
     const catalog = ModelCatalog.fromFile(join(ROOT, "catalog", "models.yaml"))
-    this.#catalog = catalog
     this.modelNames = catalog.names()
     this.#factory = new ModelFactory({
       catalog,
@@ -81,11 +78,11 @@ export class Composition {
     // 32768 by measurement (27 Terminal-Bench tapes, 2026-09-07): productive generations reason p95 5.4k tokens,
     // 3.7% past 8k; a ceiling spiral cost 260 s, a 64K wall 162 s.
     const reasoningWall = this.environment.integer("BERRY_REASONING_CHARS", 32_768)
-    // BERRY_REASONING_EFFORT is deployment policy over the sharp wire's hidden reasoning; the catalog holds the model's own.
+    // BERRY_REASONING_EFFORT supplies the deployment default; recovery requests are per generation.
     const reasoningEffort = this.environment.get("BERRY_REASONING_EFFORT")
     if (reasoningEffort !== undefined && !(REASONING_EFFORTS as readonly string[]).includes(reasoningEffort)) throw new Error(`BERRY_REASONING_EFFORT must be one of ${REASONING_EFFORTS.join(", ")}`)
     this.#overrides = { ...(maxOutput > 0 ? { maxOutput } : {}), ...(reasoningWall > 0 ? { reasoningWall } : {}), ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort as ReasoningEffort }) }
-    this.#wire("sharp")
+    this.#model = this.#factory.create(this.#modelName, this.#overrides)
 
     const heads = new FileHead(directory)
     const bundle = heads.read() === undefined ? compileSeed(readSource(join(ROOT, "seed")), "shell") : undefined
@@ -143,7 +140,8 @@ export class Composition {
       model: (_target, registers) => {
         const held = effort(memory, registers.head)
         this.logger.channel("governor")[held.reason === "routine" ? "trace" : "info"]("effort", held)
-        return this.#wire(held.tier)
+        const model = this.#model
+        return { generate: (context, signal) => model.generate(context, signal, held) }
       },
       resultBytes: this.environment.integer("BERRY_RESULT_BYTES", 16 * 1024),
       contextBytes: this.environment.integer("BERRY_CONTEXT_BYTES", 256 * 1024),
@@ -169,21 +167,9 @@ export class Composition {
 
   select(name: string): void {
     if (this.world.busy) throw new Error("cannot select a model while the machine is running")
-    this.#wires.clear()
+    const model = this.#factory.create(name, this.#overrides)
     this.#modelName = name
-    this.#wire("sharp")
-  }
-
-  #wire(tier: "sharp" | "calm"): Model {
-    const standing = this.#wires.get(tier)
-    if (standing !== undefined) return standing
-    // The calm wire turns hidden reasoning off: measured 2026-09-07 on minimax-m3 behind the router, effort low still
-    // reasoned to the cap while effort none answered at once; an OpenAI endpoint takes minimal as its floor.
-    const model = tier === "sharp"
-      ? this.#factory.create(this.#modelName, this.#overrides)
-      : this.#factory.create(this.#modelName, { ...this.#overrides, reasoningEffort: this.#catalog.entry(this.#modelName).provider.protocol === "openrouter" ? "none" : "minimal" })
-    this.#wires.set(tier, model)
-    return model
+    this.#model = model
   }
 
   async shutdown(): Promise<void> {

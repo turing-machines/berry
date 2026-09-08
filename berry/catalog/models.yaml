@@ -29,6 +29,7 @@ models:
     provider: openrouter
     wire: openai/gpt-5-mini
     max_output: 128000
+    reasoning_floor: minimal
   gpt-4o-mini:
     provider: openrouter
     wire: openai/gpt-4o-mini
@@ -52,12 +53,14 @@ models:
     # measured 2026-08-22 on one live window: DeepInfra dropped 4 of 12 tool calls (finish `stop`, the words alone); MiniMax 0 of 16
     upstream: [MiniMax]
     max_output: 262144
+    reasoning_floor: none
   glm-5.3:
     provider: openrouter
     wire: z-ai/glm-5.3
     vision: false
     # 2026-08-28: one upstream host exists (Z.ai) — pin on the first multi-host sighting
     max_output: 131072
+    reasoning_floor: low
   glm-5.3-flash:
     provider: openrouter
     wire: z-ai/glm-5.3-flash

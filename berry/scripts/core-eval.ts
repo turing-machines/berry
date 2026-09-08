@@ -15,7 +15,7 @@ import { Block, edgeSet } from "../memory/block.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import { closure } from "../memory/graph.ts"
 import type { Memory } from "../memory/memory.ts"
-import type { Model } from "../processor/model.ts"
+import type { Model } from "../model.ts"
 import { Processor } from "../processor/processor.ts"
 import { invocationAt, readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
@@ -67,9 +67,9 @@ const cases: readonly Case[] = [
       const memory = volatileMemory()
       const root = importBundle(memory, compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell"))
       assert.equal(readContextDescriptor(memory, root).name, "shell")
-      assert.equal(closure(memory, root).length, 8)
+      assert.equal(closure(memory, root).length, 10)
       const processor = new Processor(memory, { resultBytes })
-      assert.deepEqual(processor.compile(processor.origin(root, unit(memory))).tools.map((tool) => tool.name), ["language", "workflow", "load", "store"])
+      assert.deepEqual(processor.compile(processor.origin(root, unit(memory))).tools.map((tool) => tool.name), ["compact", "language", "workflow", "load", "store"])
     },
   },
   {

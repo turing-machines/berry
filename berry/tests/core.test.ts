@@ -21,11 +21,11 @@ import { contextDescriptorData, readContextDescriptor } from "../processor/conte
 import { appendValue, type Tool } from "../processor/invocation.ts"
 import { reference, parseReference } from "../processor/references.ts"
 import { decodeJson, encodeJson, isJsonObject, type Json } from "../utils/json.ts"
-import type { Context, Model } from "../processor/model.ts"
+import type { Context, Model } from "../model.ts"
 import { appendEvent, decodeContent, invocationAt, readEvent, requestId } from "../processor/record.ts"
 import { computationStart } from "../processor/registers.ts"
 import { presentedResult, isResultMessage, resultMessages, pendingCalls } from "../scripts/eval-value.ts"
-import { isObservation } from "../processor/model.ts"
+import { isObservation } from "../processor/compile.ts"
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
 const processorOptions = Object.freeze({ resultBytes: 1_000_000 })
@@ -524,7 +524,8 @@ test("result projection folds every large Block and load reads bounded spans", a
   const stored = new Block(encodeJson("abcdefgh"), []).address
   head = await executeResult(processor, memory, head)
   const folded = messageText(processor.compile(head).messages.at(-1))
-  assert.match(folded, /^"abc\nvalue sha256:[0-9a-f]{64} · 10 bytes · showing 0:4; continue with load/)
+  assert.match(folded, /^Partial view of this Block\./)
+  assert.match(folded, /10 bytes · showing 0:4; continue with load[^\n]+\n"abc$/)
   assert.ok(processor.compile(head).addresses.includes(stored.toString()))
   const wire = responsesInput(processor.compile(head)).at(-1)
   assert.ok(wire?.type === "function_call_output" && typeof wire.output === "string")
@@ -532,12 +533,12 @@ test("result projection folds every large Block and load reads bounded spans", a
 
   head = processor.step(processor.state(head), ScriptedModel.call("load", { from: reference(stored), offset: 4, length: 4 }))
   head = await executeResult(processor, memory, head)
-  assert.match(messageText(processor.compile(head).messages.at(-1)), /^defg\nvalue sha256:[0-9a-f]{64} · 10 bytes · showing 4:8; continue with load \{"from":"sha256:[0-9a-f]{64}","offset":8,"length":4\}$/)
+  assert.match(messageText(processor.compile(head).messages.at(-1)), /10 bytes · showing 4:8; continue with load \{"from":"sha256:[0-9a-f]{64}","offset":8,"length":4\}\ndefg$/)
   const windowed = processor.compile(head).messages.at(-1)
   assert.equal(windowed?.role === "tool" ? windowed.address : undefined, reference(stored), "a load window never mints a new Block: the result is the source")
   assert.equal(decodeJson(memory.get(stored)!.data()), "abcdefgh")
   const invoked = processor.origin(root, stored)
-  assert.match(messageText(processor.compile(invoked).messages[0]), /^Execute this invocation using your instructions\.\n\nArgument: "abc\nvalue sha256:/)
+  assert.match(messageText(processor.compile(invoked).messages[0]), /^Execute this invocation using your instructions\.\n\nArgument: Partial view of this Block\./)
   assert.equal(processor.compile(invoked).messages.length, 1)
 })
 

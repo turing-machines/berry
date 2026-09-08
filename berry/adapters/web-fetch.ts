@@ -5,7 +5,7 @@ import { convert } from "html-to-text"
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { argumentObject, exactArguments, type Tool, type ToolInvocation } from "../processor/invocation.ts"
-import type { ToolDefinition } from "../processor/model.ts"
+import type { ToolDefinition } from "../model.ts"
 import { requestId } from "../processor/record.ts"
 import type { Files } from "../world/files.ts"
 

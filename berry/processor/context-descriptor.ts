@@ -1,7 +1,7 @@
 import { decodeJson, encodeJson, isJsonObject, jsonObject } from "../utils/json.ts"
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import type { ToolDefinition } from "./model.ts"
+import type { ToolDefinition } from "../model.ts"
 import { decodeText } from "./text.ts"
 
 export const TOOL_NAME_PATTERN = "^[A-Za-z0-9_-]{1,64}$"

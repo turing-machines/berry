@@ -1,7 +1,7 @@
 import { encodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import { parse } from "yaml"
 import { TOOL_NAME_PATTERN } from "../processor/context-descriptor.ts"
-import type { ToolDefinition } from "../processor/model.ts"
+import type { ToolDefinition } from "../model.ts"
 
 const TOOL_NAME = new RegExp(TOOL_NAME_PATTERN)
 

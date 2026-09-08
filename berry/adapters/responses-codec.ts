@@ -4,7 +4,7 @@ import { parseJson } from "../utils/parse-json.cjs"
 import { decodeUtf8 } from "../utils/utf8.ts"
 import { decodeJson, encodeJson, jsonObject, jsonText, type Json } from "../utils/json.ts"
 import { decodeBase64, encodeBase64 } from "../utils/base64.ts"
-import type { Context, ContextMessage, Generation, GenerationItem, MessagePart, ToolDefinition } from "../processor/model.ts"
+import type { Context, ContextMessage, Generation, GenerationItem, MessagePart, ToolDefinition } from "../model.ts"
 
 export type ResponsesIdentity = Readonly<{ model: string; endpoint: string; provider: "openai" | "openrouter"; vision?: boolean }>
 

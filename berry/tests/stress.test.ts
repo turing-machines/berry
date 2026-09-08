@@ -12,7 +12,7 @@ import { Memory } from "../memory/memory.ts"
 import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import { reference } from "../processor/references.ts"
 import { encodeJson } from "../utils/json.ts"
-import type { Generation, Model } from "../processor/model.ts"
+import type { Generation, Model } from "../model.ts"
 import { checkFanout, checkStress } from "../scripts/fanout-check.ts"
 import { stressExpected, stressJobs } from "../scripts/stress-workload.ts"
 

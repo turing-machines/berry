@@ -1,4 +1,4 @@
-import type { Json } from "../utils/json.ts"
+import type { Json } from "./utils/json.ts"
 
 export type ToolDefinition = Readonly<{
   name: string
@@ -30,7 +30,7 @@ export type MessagePart =
 
 export type ContextMessage =
   | Readonly<{ role: "user"; content: readonly MessagePart[] }>
-  | Readonly<{ role: "user"; source: "machine"; content: readonly MessagePart[] }>
+  | Readonly<{ role: "user"; source: "machine"; observation?: true; content: readonly MessagePart[] }>
   | Readonly<{ role: "user"; source: "machine"; call: string; address: string; content: readonly MessagePart[] }>
   | Readonly<{
       role: "assistant"
@@ -40,10 +40,6 @@ export type ContextMessage =
     }>
   | Readonly<{ role: "tool"; call: string; address: string; content: readonly MessagePart[] }>
 
-/** The machine observation: attributed to the machine, tied to no call, and the tail of the compiled conversation. */
-export const isObservation = (message: ContextMessage): message is Extract<ContextMessage, { role: "user"; source: "machine" }> & Readonly<{ call?: undefined }> =>
-  message.role === "user" && "source" in message && !("call" in message)
-
 export type Context = Readonly<{
   request: string
   system: string
@@ -52,6 +48,12 @@ export type Context = Readonly<{
   addresses: readonly string[]
 }>
 
+export const REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number]
+/** An omitted effort leaves the configured model default. An adapter resolves
+ * a requested effort against the endpoint's capabilities. */
+export type GenerationOptions = Readonly<{ reasoningEffort?: ReasoningEffort }>
+
 export interface Model {
-  generate(context: Context, signal?: AbortSignal): Promise<Generation>
+  generate(context: Context, signal?: AbortSignal, options?: GenerationOptions): Promise<Generation>
 }

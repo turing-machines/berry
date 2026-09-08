@@ -13,7 +13,7 @@ import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { materialize, type Tool, type ToolInvocation } from "../processor/invocation.ts"
 import { parseReference, reference } from "../processor/references.ts"
 import { decodeJson, encodeJson, isJsonObject, type Json } from "../utils/json.ts"
-import type { Context } from "../processor/model.ts"
+import type { Context } from "../model.ts"
 import { Processor } from "../processor/processor.ts"
 import { FileTools, type Files, type FileValue } from "../world/files.ts"
 import { imageType } from "../utils/media.ts"
@@ -282,11 +282,34 @@ test("read_file shows a line window and states the next offset; the value stays 
   const whole = memory.append(bytes(body), [])
   const first = await page({ path: "big.txt", offset: 1, limit: 5 })
   assert.equal(first.address, reference(whole))
-  assert.match(first.text, /^line 1\nline 2\nline 3\nline 4\nline 5\nvalue sha256:[0-9a-f]{64} · 12 lines · showing lines 1:5; continue with read_file \{"path":"big\.txt","offset":6,"limit":5\}$/)
+  assert.match(first.text, /^Partial view of this Block\./)
+  assert.match(first.text, /12 lines · showing lines 1:5; continue with read_file \{"path":"big\.txt","offset":6,"limit":5\}\nline 1\nline 2\nline 3\nline 4\nline 5$/)
   const last = await page({ path: "big.txt", offset: 11, limit: 5 })
-  assert.match(last.text, /^line 11\nline 12\nvalue sha256:[0-9a-f]{64} · 12 lines · showing lines 11:12 \(end\)$/)
+  assert.match(last.text, /12 lines · showing lines 11:12 \(end\)\nline 11\nline 12$/)
   const read = selected(tools, "read_file")
   await assert.rejects(read.execute(memory, invocation(memory, read, materialize(memory, context(), { path: "big.txt", offset: 40 }, "read_file arguments"))), /read_file\.offset 40 is past the end of big\.txt \(12 lines\)/)
+})
+
+test("one oversized file line uses bounded byte paging with the same source address", async () => {
+  const memory = volatileMemory()
+  const body = "header\n" + "x".repeat(5000) + "\nend\n"
+  const tools = new FileTools({ read: () => file(body), write: () => undefined }, limits)
+  const processor = new Processor(memory, { resultBytes: 128, tools: tools.tools })
+  const origin = processor.origin(descriptor(memory), memory.append(bytes("value"), []))
+  const request = processor.step(processor.state(origin), ScriptedModel.call("read_file", { path: "long.txt", offset: 2, limit: 1 }))
+  const state = processor.state(request)
+  assert.equal(state.status, "waiting")
+  const pending = state.status === "waiting" ? state.tools[0] : undefined
+  assert.ok(pending)
+  const value = await pending.execute(memory, pending)
+  const head = processor.result(request, pending.request, pending.slot, value)
+  const message = processor.compile(head).messages.at(-1)
+  assert.ok(message?.role === "tool" && message.content[0]?.kind === "text")
+  const result = (JSON.parse(message.content[0].text) as { result: { address: string; content: string } }).result
+  assert.equal(result.address, reference(memory.append(bytes(body), [])))
+  assert.match(result.content, /showing 7:135; continue with load/)
+  assert.match(result.content, /"offset":135,"length":128/)
+  assert.equal(result.content.split("\n").at(-1), "x".repeat(128))
 })
 
 test("an image a connected result returns reaches the window as an image part with a stub naming type and size", async () => {

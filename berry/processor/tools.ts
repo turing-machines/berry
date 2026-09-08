@@ -1,7 +1,7 @@
 import { Address } from "../memory/address.ts"
 import { isJsonObject, type Json } from "../utils/json.ts"
 import type { Memory } from "../memory/memory.ts"
-import type { ToolDefinition } from "./model.ts"
+import type { ToolDefinition } from "../model.ts"
 import { appendValue, argumentEdge, argumentObject, exactArguments, type Tool, type ToolInvocation, type Window } from "./invocation.ts"
 import { REFERENCE_PATTERN, reference } from "./references.ts"
 

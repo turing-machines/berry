@@ -4,7 +4,7 @@ import type { Address } from "../memory/address.ts"
 import type { Block } from "../memory/block.ts"
 import type { Bundle } from "../memory/bundle.ts"
 import type { Machine, RunResult } from "../machine.ts"
-import type { Context } from "../processor/model.ts"
+import type { Context } from "../model.ts"
 import type { ExecutionTrace, InputContent, ProcessorStatus } from "../processor/processor.ts"
 
 export type WorldTrace =

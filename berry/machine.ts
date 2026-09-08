@@ -6,7 +6,7 @@ import type { Block } from "./memory/block.ts"
 import { exportBundle, importBundle, type Bundle } from "./memory/bundle.ts"
 import type { Memory } from "./memory/memory.ts"
 import { closure } from "./memory/graph.ts"
-import type { Context, Model } from "./processor/model.ts"
+import type { Context, Model } from "./model.ts"
 import { Processor, type ExecutionTrace, type InputContent, type ProcessorStatus, type ProcessorTrace } from "./processor/processor.ts"
 import { line, type Registers } from "./processor/registers.ts"
 import { appendValue, type Tool } from "./processor/invocation.ts"
@@ -58,7 +58,8 @@ export type MachineOptions = Readonly<{
   clock?: () => number
   /** The wall the run lives under, in clock milliseconds: the observation counts it down beside the steps. */
   deadlineMs?: number
-  /** Portable context admission bound; automatic compaction starts at 75%. */
+  /** Portable working-window bound. An inherited frame also reserves one frozen
+   * source window; automatic compaction starts at half the working bound. */
   contextBytes?: number
   /** Select an ordinary routine from the already imported root closure. */
   compaction?: (root: Address) => Address | undefined
@@ -121,7 +122,7 @@ export class Machine {
 
   constructor(options: MachineOptions) {
     this.#contextBytes = options.contextBytes ?? 256 * 1024
-    if (!Number.isSafeInteger(this.#contextBytes) || this.#contextBytes < 1) throw new Error("contextBytes must be a positive integer")
+    if (!Number.isSafeInteger(this.#contextBytes) || this.#contextBytes < 1 || this.#contextBytes > Math.floor(Number.MAX_SAFE_INTEGER / 2)) throw new Error("contextBytes must be a positive integer with room for one inherited reserve")
     this.#compaction = options.compaction
     if (options.frameSteps !== undefined && (!Number.isSafeInteger(options.frameSteps) || options.frameSteps < 1)) throw new Error("frameSteps must be a positive integer")
     if (options.deadlineMs !== undefined && (!Number.isFinite(options.deadlineMs) || options.deadlineMs <= 0)) throw new Error("deadlineMs must be positive")
@@ -319,6 +320,11 @@ export class Machine {
         }
         if (state.status === "ready") {
           if (this.#compact(scope)) continue
+          // Inheritance retains a frozen caller window alongside the frame's
+          // own continuation. Reserve one additional window for any such frame,
+          // derived from base, through the same bounded admission path.
+          const inherited = state.registers.frame !== undefined && !line(this.#memory, state.registers.head, undefined, "computation").some(entry => entry.address.equals(state.registers.base))
+          const limitBytes = this.#contextBytes * (inherited ? 2 : 1)
           const compacting = this.#compactionTarget?.equals(state.compiled.target) === true
           const frameLimit = state.registers.frame === undefined ? undefined : compacting ? Math.min(this.#frameSteps ?? 12, 12) : this.#frameSteps
           if (frameLimit !== undefined && frameSteps >= frameLimit) throw new InvocationFailure(new Error(`frame exceeded ${frameLimit} processor steps`))
@@ -339,16 +345,16 @@ export class Machine {
               modelSteps: { admitted: frameSteps + 1, ...(frameLimit === undefined ? {} : { limit: frameLimit, remaining: frameLimit - frameSteps - 1 }) },
             },
             currentGenerationIncluded: true,
-            context: { projectionBytes: contextBytes(state.compiled.context), limitBytes: this.#contextBytes, observationIncluded: false },
+            context: { projectionBytes: contextBytes(state.compiled.context), limitBytes, observationIncluded: false },
           }), [])
           const observed = this.#processor.observation(scope.head(), value)
           state = this.#processor.state(observed)
           if (state.status !== "ready") throw new Error("observation changed computation readiness")
           const size = contextBytes(state.compiled.context)
-          if (size > this.#contextBytes) {
+          if (size > limitBytes) {
             if (state.children.some(child => this.#compactionTarget?.equals(child.tool))) { await wait(); continue }
             if (this.#compact(scope, true)) continue
-            throw new InvocationFailure(new Error(`context projection requires ${size} bytes, exceeding ${this.#contextBytes}`))
+            throw new InvocationFailure(new Error(`context projection requires ${size} bytes, exceeding ${limitBytes}`))
           }
           budget.steps += 1
           frameSteps += 1
@@ -451,7 +457,7 @@ export class Machine {
     // remains ordinary evidence; the scheduler must not start a retry loop.
     if (recent.some(({ event }) => event.kind === "output" && event.items.some(item => isInvocation(item) && item.tool.equals(target)))) return false
     if (lastBase >= 0 && !recent.some(({ event }) => event.kind === "input" || event.kind === "output" || event.kind === "return")) return false
-    if (!pressure && beforeBytes <= this.#contextBytes * 0.75) return false
+    if (!pressure && beforeBytes <= this.#contextBytes * 0.5) return false
     scope.publish(this.#processor.invoke(head, target, appendValue(this.#memory, {})), "step")
     return true
   }

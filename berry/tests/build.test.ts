@@ -16,7 +16,7 @@ import { contextDescriptorData, readContextDescriptor } from "../processor/conte
 import { encodeJson, isJsonObject } from "../utils/json.ts"
 import { materialize } from "../processor/invocation.ts"
 import { parseReference, reference } from "../processor/references.ts"
-import type { Context, Model } from "../processor/model.ts"
+import type { Context, Model } from "../model.ts"
 import { decodeText } from "../processor/text.ts"
 import { FileTools, type Files, type FileValue } from "../world/files.ts"
 

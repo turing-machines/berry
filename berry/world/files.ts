@@ -4,7 +4,7 @@ import { decodeJson, encodeJson, isJsonObject, type Json } from "../utils/json.t
 import { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
-import type { ToolDefinition } from "../processor/model.ts"
+import type { ToolDefinition } from "../model.ts"
 import { appendValue, argumentEdge, argumentObject, exactArguments, type Tool, type Window } from "../processor/invocation.ts"
 import { REFERENCE_PATTERN, reference } from "../processor/references.ts"
 

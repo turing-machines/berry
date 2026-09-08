@@ -15,7 +15,8 @@ import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
 import { contextBytes } from "../processor/context-size.ts"
 import { appendValue } from "../processor/invocation.ts"
-import { isObservation, type Context, type Generation, type Model } from "../processor/model.ts"
+import { isObservation } from "../processor/compile.ts"
+import type { Context, Generation, Model } from "../model.ts"
 import { Processor } from "../processor/processor.ts"
 import { invocationAt } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
@@ -339,6 +340,73 @@ test("parallel manual compactions keep both results but a late result cannot mov
   assert.match(text(machine.compile()), /SECOND SLOT NOTE/)
   assert.match(text(machine.compile()), /FIRST SLOT NOTE/)
   assert.equal(machine.trace().events.filter(({ event }) => event.kind === "result").length, 2)
+})
+
+test("inherited windows preserve automatic launch descriptions and exclude only sampled observations", async () => {
+  const memory = volatileMemory()
+  const compact = descriptor(memory, "compact")
+  const root = descriptor(memory, "root", [compact])
+  let summaries = 0
+  let accepted = 0
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 36_000, compaction: () => compact,
+    observe: event => { if (event.kind === "machine.compaction") accepted += 1 },
+    model: () => ({ generate: async context => {
+      if (context.system === "compact") {
+        summaries += 1
+        assert.equal(context.messages.filter(isObservation).length, 1, "only this frame's current sample is projected")
+        if (summaries === 2) {
+          const source = context.messages.filter(message => !isObservation(message))
+          assert.ok(source.some(message => message.content.some(part => part.kind === "text" && part.text.startsWith("Machine initiated these invocations:"))))
+          assert.ok(source.some(message => "call" in message), "the associated receipt/result stays with its launch")
+        }
+        return ScriptedModel.say(`Summary ${summaries}`)
+      }
+      return accepted === 1 ? ongoing("new ".repeat(5000)) : ScriptedModel.say("done")
+    } }),
+  })
+  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  machine.input([{ kind: "text", text: "old ".repeat(5000) }])
+  await machine.run(12)
+  assert.equal(summaries, 2)
+  assert.equal(accepted, 2)
+})
+
+test("an inherited frame has a bounded source reserve for its own load and continuation", async () => {
+  for (const continuationBytes of [14_000, 80_000]) {
+    const memory = volatileMemory()
+    const compact = descriptor(memory, "compact")
+    const root = descriptor(memory, "root", [compact])
+    const artifact = appendValue(memory, "payload ".repeat(800))
+    let accepted = 0
+    let read = false
+    const failures: string[] = []
+    const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 36_000, compaction: () => compact,
+      observe: event => {
+        if (event.kind === "machine.compaction") accepted += 1
+        if (event.kind === "machine.invocation.failure") failures.push(event.reason)
+      },
+      model: () => ({ generate: async context => {
+        if (context.system !== "compact") return ScriptedModel.say("done")
+        if (!read) {
+          read = true
+          return { ...ScriptedModel.call("load", { from: reference(artifact) }), continuation: { mediaType: "application/octet-stream", data: new Uint8Array(continuationBytes) } }
+        }
+        assert.ok(contextBytes(context) > 36_000 && contextBytes(context) <= 72_000)
+        const sample = context.messages.find(isObservation)!.content.find(part => part.kind === "data")!
+        assert.ok(sample.kind === "data")
+        assert.equal((decodeJson(sample.data) as { context: { limitBytes: number } }).context.limitBytes, 72_000)
+        return ScriptedModel.say(`Retained evidence ${reference(artifact)}`)
+      } }),
+    })
+    machine.start(exportBundle(memory, root), appendValue(memory, { artifact: reference(artifact) }))
+    const origin = machine.head
+    machine.input([{ kind: "text", text: "old ".repeat(7000) }])
+    await machine.run(12)
+    assert.equal(accepted, continuationBytes === 14_000 ? 1 : 0)
+    assert.equal(machine.registers.base.equals(origin), continuationBytes === 80_000)
+    assert.equal(failures.length, continuationBytes === 80_000 ? 1 : 0)
+    if (failures.length > 0) assert.match(failures[0]!, /exceeding 72000/)
+  }
 })
 
 test("a restored result from a closed frame cannot stand in for a summary of inherited history", async () => {

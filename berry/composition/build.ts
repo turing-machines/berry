@@ -7,7 +7,7 @@ import { parseSourceBlock, type ContextDescriptorSource } from "../compiler/sour
 import { argumentEdge, argumentObject, exactArguments, type Tool, type ToolInvocation } from "../processor/invocation.ts"
 import { REFERENCE_PATTERN } from "../processor/references.ts"
 import type { Json } from "../utils/json.ts"
-import type { ToolDefinition } from "../processor/model.ts"
+import type { ToolDefinition } from "../model.ts"
 import { decodeText } from "../processor/text.ts"
 
 type BuildLimits = Readonly<{ sources: number; bytes: number }>

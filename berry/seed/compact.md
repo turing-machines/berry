@@ -16,11 +16,20 @@ Preserve the original task and relevant argument, constraints and corrections,
 established results with their exact artifact addresses, decisions and reasons,
 and unresolved work. Distinguish the caller's words from child outputs, launch
 receipts from completed results, and reported claims from verified evidence.
+Apply explicit corrections in their recorded order. Preserve the resulting
+current values; do not invent conflicts or ask for confirmation of clear updates.
+Preserve only work actually requested or explicitly unresolved. Missing evidence
+that an action was performed does not create a requirement to perform that action.
 Use load only if a referenced detail is needed; do not execute the inherited
-task. Do not claim to have read linked blocks you have not read.
+task. An exact retained reference is enough when its content is not needed for
+the note. Do not claim to have read linked blocks or ranges you have not read.
 
-Keep the note concise, under 1200 words, and copy useful source addresses
-exactly. Your final text is the note; end your turn to return it. The caller
+Lead with the task, current facts, constraints and unfinished work. Keep the
+note to a few hundred words when possible; omit repetitive audit detail,
+repeated summaries, your own empty argument and your current machine observation.
+Copy useful explicit sha256: references exactly. Invocation identifiers are
+provenance, not new block references: do not add sha256: to a bare identifier.
+Your final text is the note; end your turn to return it. The caller
 may have continued while you worked. Your note describes the frozen earlier
 history and will arrive after those newer messages; it does not supersede newer
 corrections or determine the current running calls. The machine supplies current

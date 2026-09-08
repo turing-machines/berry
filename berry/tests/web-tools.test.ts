@@ -7,7 +7,7 @@ import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { materialize, type Tool, type ToolInvocation } from "../processor/invocation.ts"
 import { decodeJson, encodeJson, type Json } from "../utils/json.ts"
-import type { Context } from "../processor/model.ts"
+import type { Context } from "../model.ts"
 import type { Files, FileValue } from "../world/files.ts"
 
 const bytes = (value: string): Uint8Array => new TextEncoder().encode(value)

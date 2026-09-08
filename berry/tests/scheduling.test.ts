@@ -4,7 +4,7 @@ import { setImmediate } from "node:timers/promises"
 import { createHostYield } from "../adapters/host-yield.ts"
 import { ModelScheduler } from "../adapters/model-scheduler.ts"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
-import type { Context, Model } from "../processor/model.ts"
+import type { Context, Model } from "../model.ts"
 
 const context = (request: string): Context => ({ request, system: "", messages: [], tools: [], addresses: [] })
 

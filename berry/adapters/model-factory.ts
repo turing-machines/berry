@@ -1,6 +1,6 @@
 import type { Logger, WireSink } from "../utils/log.ts"
-import type { ModelCatalog, ReasoningEffort } from "../model/catalog.ts"
-import type { Model } from "../processor/model.ts"
+import type { ModelCatalog } from "./model-catalog.ts"
+import type { Model, ReasoningEffort } from "../model.ts"
 import { ResponsesModel } from "./responses-model.ts"
 import { ModelScheduler } from "./model-scheduler.ts"
 
@@ -38,6 +38,7 @@ export class ModelFactory {
       maxOutput: overrides?.maxOutput ?? entry.maxOutput,
       vision: entry.vision,
       ...((overrides?.reasoningEffort ?? entry.reasoningEffort) === undefined ? {} : { reasoningEffort: overrides?.reasoningEffort ?? entry.reasoningEffort }),
+      ...(entry.reasoningFloor === undefined ? {} : { reasoningFloor: entry.reasoningFloor }),
       ...(overrides?.reasoningWall === undefined ? {} : { reasoningWall: overrides.reasoningWall }),
       ...(entry.upstream === undefined ? {} : { upstream: entry.upstream }),
       maxAttempts: this.#options.maxAttempts,
@@ -50,6 +51,6 @@ export class ModelFactory {
     }
     const model = new ResponsesModel({ ...options, provider: entry.provider.protocol })
     const scheduler = this.#scheduler
-    return scheduler === undefined ? model : { generate: (context, signal) => scheduler.generate(model, context, signal) }
+    return scheduler === undefined ? model : { generate: (context, signal, options) => scheduler.generate(model, context, signal, options) }
   }
 }

@@ -6,7 +6,7 @@ import { Address } from "../memory/address.ts"
 import { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorAt, toolDefinition } from "./context-descriptor.ts"
-import type { Context, ToolDefinition } from "./model.ts"
+import type { Context, ToolDefinition } from "../model.ts"
 import type { Invocation } from "./record.ts"
 import { parseReference, reference, REFERENCE_PREFIX, textReferences } from "./references.ts"
 

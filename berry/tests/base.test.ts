@@ -11,7 +11,7 @@ import { exportBundle, importBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
-import type { Context, Generation } from "../processor/model.ts"
+import type { Context, Generation } from "../model.ts"
 import { Processor } from "../processor/processor.ts"
 import { appendEvent, readEvent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
@@ -72,6 +72,13 @@ test("child frames start at their own head and base does not transfer execution 
   assert.doesNotMatch(text(processor.compile(child.head)), /fresh input|old input/)
   const inherited = processor.setBase(child.head, fresh)
   assert.match(text(processor.compile(inherited)), /fresh input/)
+  const inheritedContext = processor.compile(inherited)
+  const end = inheritedContext.messages.findIndex(message => message.content.some(part => part.kind === "text" && part.text.startsWith("End of inherited conversation")))
+  assert.ok(end > 0)
+  const boundary = inheritedContext.messages[end]!
+  assert.ok("source" in boundary && boundary.source === "machine")
+  assert.ok(boundary.content.some(part => part.kind === "text" && part.text.includes(`current invocation ${inheritedContext.request}`)))
+  assert.ok(inheritedContext.messages[end + 1]!.content.some(part => part.kind === "text" && part.text.includes('Argument: {"n":3}')), "the child's argument is outside the inherited history")
   assert.doesNotMatch(text(processor.compile(inherited)), /old input/)
   assert.equal(processor.state(inherited).children.length, 0)
   assert.throws(() => processor.setBase(child.head, origin), /current computation line/)

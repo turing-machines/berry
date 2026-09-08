@@ -20,5 +20,5 @@
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true
   },
-  "include": ["utils/**/*.ts", "memory/**/*.ts", "processor/**/*.ts", "model/**/*.ts", "machine/**/*.ts", "world/**/*.ts", "adapters/**/*.ts", "server/**/*.ts", "indexer/**/*.ts", "infra/**/*.ts", "composition/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts", "*.ts"]
+  "include": ["utils/**/*.ts", "memory/**/*.ts", "processor/**/*.ts", "machine/**/*.ts", "world/**/*.ts", "adapters/**/*.ts", "server/**/*.ts", "indexer/**/*.ts", "infra/**/*.ts", "composition/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts", "*.ts"]
 }

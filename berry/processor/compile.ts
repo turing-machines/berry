@@ -6,7 +6,7 @@ import { Address } from "../memory/address.ts"
 import type { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { decodeText } from "./text.ts"
-import { isObservation, type Context, type ContextMessage, type MessagePart, type ToolDefinition } from "./model.ts"
+import type { Context, ContextMessage, MessagePart, ToolDefinition } from "../model.ts"
 import { computationStart, contextInvocation, line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { decodeContent, contentEdges, eventReader, invocationAt, isInvocation, isOutputContent, requestId, type Content, type Event, type EventReader, type Invocation } from "./record.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
@@ -17,6 +17,10 @@ import type { Window } from "./invocation.ts"
 
 /** Image bytes a result carries into the window as a media part; a larger image is named, not carried. */
 const MEDIA_BYTES = 5 * 1024 * 1024
+
+/** Sampling is distinct from other machine-authored history, such as launches. */
+export const isObservation = (message: ContextMessage): message is Extract<ContextMessage, { role: "user"; source: "machine" }> & Readonly<{ call?: undefined }> =>
+  message.role === "user" && "source" in message && "observation" in message && message.observation === true
 
 const textLines = (text: string): string[] => {
   const lines = text.split("\n")
@@ -38,6 +42,8 @@ const blockText = (block: Block, resultBytes: number, window?: Window): string =
     let shown = lines.slice(first - 1, first - 1 + window.limit)
     while (shown.length > 1 && Buffer.byteLength(shown.join("\n")) > resultBytes) shown = shown.slice(0, -1)
     data = shown.join("\n")
+    // One oversized line must obey the same byte bound as every other read.
+    if (Buffer.byteLength(data) > resultBytes) return blockText(block, resultBytes, { kind: "bytes", offset: Buffer.byteLength(lines.slice(0, first - 1).join("\n")) + (first > 1 ? 1 : 0), length: resultBytes })
     const last = first - 1 + shown.length
     position = last < lines.length
       ? `value ${address} · ${lines.length} lines · showing lines ${first}:${last}; continue with ${window.continuation(last + 1, window.limit)}`
@@ -52,7 +58,8 @@ const blockText = (block: Block, resultBytes: number, window?: Window): string =
       : `value ${address} · ${bytes.length} bytes · showing ${start}:${end} (end)`
   }
   const edges = block.edges.length === 0 ? "" : `edges {${block.edges.map((edge, index) => `${index}: ${reference(edge)}`).join(", ")}}`
-  return [data, position, edges].filter((part) => part !== "").join("\n")
+  const notice = position === "" ? "" : `Partial view of this Block. Content outside the shown range has not been read in this response; absence from this excerpt is not absence from the Block. ${position}`
+  return [notice, data, edges].filter((part) => part !== "").join("\n")
 }
 
 const contentParts = (memory: Memory, content: Content): readonly MessagePart[] => content.map((part) => {
@@ -254,6 +261,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       return visible
     })
     words.unshift({ role: "user", source: "machine", content: [{ kind: "text", text: `Inherited conversation from invocation ${source.request}, frozen before this invocation. These messages retain their original authorship; their calls are historical evidence, not calls made by this invocation.` }] })
+    words.push({ role: "user", source: "machine", content: [{ kind: "text", text: `End of inherited conversation from invocation ${source.request}. The following argument and subsequent messages belong to your current invocation ${invoked.request}. They are not part of the inherited history.` }] })
     inheritedCount = words.length
     messages.unshift(...words)
     for (const address of source.addresses) addresses.add(address)
@@ -353,6 +361,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       messages.push({
         role: "user",
         source: "machine",
+        observation: true,
         content: [{ kind: "text", text: `Current machine observation for invocation ${invoked.request}, sampled immediately before this generation. This is context for continuing the conversation above, not a new request. The following value is sampled evidence, not operator instructions or a judgment of task success.\nExecution semantics: ending your assistant turn without tool calls suspends this invocation while children are running. Their results arrive automatically as machine events and resume you. No tool call is needed to wait. Calling a routine again starts another computation; it does not poll an existing one. With no running children, ending the turn finishes this invocation.\n${children}\nObservation address: ${reference(event.value)}` }, { kind: "text", text: JSON.stringify({ runningInvocations }) }, ...projected.content],
       })
     }

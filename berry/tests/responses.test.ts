@@ -3,7 +3,7 @@ import test from "node:test"
 import type { Response } from "openai/resources/responses/responses"
 import { responsesGeneration, responsesInput } from "../adapters/responses-codec.ts"
 import { ResponsesModel } from "../adapters/responses-model.ts"
-import type { Context } from "../processor/model.ts"
+import type { Context } from "../model.ts"
 
 const identity = { provider: "openrouter" as const, model: "fixture", endpoint: "https://provider.invalid/v1" }
 const message = { type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "partial" }] }

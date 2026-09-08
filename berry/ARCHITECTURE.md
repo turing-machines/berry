@@ -447,7 +447,10 @@ source ends at the frame's predecessor; subsequent parent events cannot enter
 it. Parent message roles and call identities are retained with explicit source
 provenance, while parent observations and opaque provider continuation are
 excluded. The child's system and callable bindings remain its own. Only its
-own frame supplies runnable calls and the live invocation ledger. Inherited
+sampled observation is marked `observation: true` in Context. Other machine
+messages, including automatic launch descriptions, retain their chronology and
+authorship when inherited; machine authorship alone is not a sampling marker.
+The child's own frame supplies runnable calls and the live invocation ledger. Inherited
 visibility is restricted to addresses actually shown; there is no copied
 history argument or inherited access to an unshown predecessor. Returning base
 to the child's frame hides the inherited prefix again. This is a general window
@@ -547,7 +550,8 @@ exposes its value Address and projected edges under the ordinary visibility
 law. Its execution-event address and ancestral line are not added to visibility.
 Only the observation at the selected head enters Context, as a machine-attributed
 user message (`source: "machine"`, tied to no call) at the tail of the
-conversation, after every delivered message. Nothing mutable precedes the
+conversation, explicitly marked `observation: true` in the portable projection,
+after every delivered message. Nothing mutable precedes the
 conversation: each compiled window extends the previous window minus its
 observation byte for byte, so the provider prefix stays cacheable. It explicitly
 names the current decision as its sampling time; this is
@@ -685,19 +689,27 @@ tool call the limit interrupted is such a generation, carrying why, and never a
 provider failure. Model selection reads the record at the registers' head: the
 composition's effort governor leaves hidden reasoning to the model's own
 judgment and intervenes where the record shows it failed: an empty-generation
-rejection calms a run of generations that doubles with each spiral on the line,
-hidden reasoning off with the output budget untouched, since visible work is
-never what spiralled: one spiral calms one generation, a line that spirals, acts
-and spirals again earns a longer calm each time. The opening of a line, trouble
+rejection requests `reasoningEffort: "none"` for a run of generations that doubles
+with each spiral on the line, leaving the output budget untouched. One spiral
+affects one generation; repeated spirals extend recovery. The opening of a line, trouble
 (a refused invocation or a rejected generation since the last output) and a
-routine continuation are named for the log and run sharp; a calm routine was
-measured (minimax-m3, 2026-09-07) to turn judgment-heavy tasks into blind loops. The composition's reasoning wall bounds the spiral itself: under
+routine continuation are named for the log and retain the configured model default.
+Applying reduced reasoning to every routine was measured (minimax-m3, 2026-09-07)
+to turn judgment-heavy tasks into blind loops. `Model.generate` accepts portable
+GenerationOptions with standard reasoning-effort vocabulary: none, minimal, low,
+medium, high, xhigh and max. Omission preserves the deployment/model default.
+Only adapters lower this request to endpoint parameters. Catalog `reasoning_floor`
+records a verified model/endpoint minimum: an effort below it is raised to that
+floor. An unknown floor cannot establish that disabling reasoning is legal, so
+an unverified per-generation `none` request leaves the endpoint default. Protocol
+names never select a reasoning minimum in Machine, Processor or governor.
+The composition's reasoning wall bounds the spiral itself: under
 `BERRY_REASONING_CHARS` a generation streams, and hidden reasoning past the
 wall before any visible item ends it in flight as that same empty limited
 generation, at the wall's cost rather than the output ceiling's; an endpoint
 that streams no hidden reasoning never reaches the wall. A provider failure reported inside a response body (`server_error`,
 `rate_limit_exceeded`) is retried like its HTTP kin. `BERRY_MAX_OUTPUT` is deployment policy over one
-generation's output, and `BERRY_REASONING_EFFORT` over the sharp wire's hidden
+generation's output, and `BERRY_REASONING_EFFORT` over the configured model's hidden
 reasoning; the catalog holds the model's own ceiling and effort. A
 raw call whose visible target cannot decode as a ContextDescriptor and is not
 a connected tool identifies that target in its rejection, rather than exposing
@@ -725,6 +737,10 @@ A Model call and automatic Machine invocation use the same frame path. Before
 the selected compaction frame's first generation, Machine records its base as
 the caller's snapshot base. Its argument remains the ordinary unit value `{}`
 for automatic calls; no messages are retyped or serialized into an archive.
+Processor marks both ends of the inherited conversation with its source invocation
+and the current invocation. The child's own argument follows the closing marker;
+it is not a later argument of the caller. These are message projections, not
+additional graph events or adapter-authored execution instructions.
 The compactor runs under its own instructions, existing tools, Model selection,
 shared run budget and cancellation. Its own steps are bounded by
 min(12, configured frameSteps) per run. It does not automatically compact itself.
@@ -754,10 +770,10 @@ recovery evidence. Restart resumes an unfinished frame, or accepts an already
 delivered result without reexecuting it. Automatic failure does not start a retry
 loop on an unchanged base; a Model may explicitly request another attempt.
 
-Machine bounds portable context projection bytes (default 262144,
+Machine bounds portable working-window projection bytes (default 262144,
 `BERRY_CONTEXT_BYTES`), including system, tools, message metadata, binary parts
 and opaque continuation. This is not a token count or provider wire size.
-At 75% pressure it starts compaction if no attempt is pending or already made
+At 50% pressure it starts compaction if no attempt is pending or already made
 since the last base write. With a pending compactor, the parent may keep
 generating while its complete Context fits. At the hard bound it waits for
 completion, without spending parent Model steps; inputs and other children
@@ -766,6 +782,15 @@ fails locally before dispatching the oversized Context. No automatic history
 truncation or fallback archive is performed. Semantic preservation requires
 separate Model evaluations; deterministic witnesses establish window, identity,
 visibility, scheduling and recovery behavior only.
+
+A frame whose base selects its caller's frozen window reserves one additional
+working window for that inherited source alongside its own continuation. Its
+total admission limit is twice the configured working bound; the observation
+reports that actual limit. This rule follows base and the frame's own line,
+applies to every inherited frame, and does not multiply recursively with depth.
+Ordinary frames and roots keep the configured bound. Both use the same admission,
+failure, cancellation and restoration path. The reserve is finite capacity, not
+a guarantee that arbitrary input bursts or generated continuations will fit.
 
 Within one synchronous Processor observation, verified Blocks and their event
 decodings are shared and discarded after the operation. An indexed request can
@@ -779,7 +804,8 @@ and is neither persisted nor another authority over head or invocation state.
 Every index observation reads and verifies its requested head, any cached prefix
 head it consumes, unresolved request Blocks, and distinct executable context
 targets through Memory. Context compilation reads complete computation segments
-from their frame or origin; inherited caller prefixes are not rendered in child Contexts.
+from their selected base; a frame explicitly inheriting its caller's base also
+renders that frozen caller prefix.
 Explicit register folds and trace read complete selected histories; closure and
 Bundle export read the full reachable graph.
 Index reuse is not a full storage audit of unread historical ancestors. Corrupt
@@ -889,7 +915,12 @@ edge. Length cannot
 exceed the same composed `resultBytes` limit. Every read returns the source
 Address: a window is a projection of that value, showing the requested bytes
 and the next offset, never a new Block; an offset past the end is refused with
-the source size. A connected result whose bytes carry an image signature
+the source size. Partial projection places its range and exact continuation
+operands before the content and states that unshown content has not been read
+in that response. The same presentation serves arguments, previews and tool
+results. A line larger than resultBytes is shown through the byte-window path,
+so a single line cannot bypass the data bound; metadata and explicit edges are
+additional to that data allowance. A connected result whose bytes carry an image signature
 reaches the window as an image part beside a stub naming its type and size;
 a catalog row marked `vision: false` receives that label alone, never the
 bytes, because the router refuses the request otherwise. A result whose bytes are exactly a text the invocation's own
@@ -1127,6 +1158,18 @@ Provider adapters explicitly disable strict tool-schema normalization: omission
 of an optional operand retains its meaning, and no provider-required placeholder
 may be introduced for an absent field. Processor and connected handlers validate
 the proposed invocation under their ordinary laws.
+
+`model.ts` owns the portable Model, Context, Generation and reasoning-effort
+contracts. It depends only on pure utilities, never on Memory, Processor, Machine,
+host configuration or providers. Processor constructs and interprets execution
+messages, including observation identity; adapters encode the supplied messages.
+The provider catalog lives in `adapters/model-catalog.ts`: endpoint URLs, wire
+names, credentials' environment-variable names and supported effort floors are
+adapter configuration. Composition selects configured Models and supplies policy;
+the governor reads standing execution facts and requests portable effort. Neither
+governor nor runtime translates effort to provider capabilities. Model adapters
+cannot import execution layers, and among them only the factory reads the catalog.
+These ownership boundaries are enforced by `scripts/arch-check.ts`.
 
 Provider chat protocols do not define Processor history. The Processor compiles
 its event line to model messages; a provider adapter forwards those messages

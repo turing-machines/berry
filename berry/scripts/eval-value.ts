@@ -1,7 +1,7 @@
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { decodeJson, isJsonObject, jsonObject, type Json } from "../utils/json.ts"
-import type { Context, ContextMessage } from "../processor/model.ts"
+import type { Context, ContextMessage } from "../model.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 
 /** Scripted evaluators consume the result selected by the message's actual call. */
@@ -47,12 +47,19 @@ export const speechValue = (value: Json): Json => {
       // Explanations and fenced JSON may precede the final answer paragraph.
       // This is an oracle reading convention, never a runtime value coercion.
       const last = value.trim().split(/\n\s*\n/).at(-1)!
-      if (last !== value.trim()) {
+      if (last !== value.trim() && (/^(?:[\[{"\d]|-\d|true\b|false\b|null\b)/.test(last) || /^sha256:[0-9a-f]{64}$/.test(last))) {
         const answer = parseJson(last) as Json
         if (typeof answer !== "string" || last.startsWith('"') || /^sha256:[0-9a-f]{64}$/.test(answer)) {
           value = answer
           continue
         }
+      }
+      // One explicit JSON fence is stronger evidence of structure than repair
+      // of its surrounding prose, which can otherwise become an array of words.
+      const fences = [...value.matchAll(/```(?:json)?\s*\n([\s\S]*?)\n```/g)]
+      if (fences.length === 1) {
+        value = parseJson(fences[0]![1]!) as Json
+        continue
       }
       const parsed = parseJson(value) as Json
       if (parsed === value) break

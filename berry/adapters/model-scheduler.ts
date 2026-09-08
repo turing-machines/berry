@@ -1,4 +1,4 @@
-import type { Context, Generation, Model } from "../processor/model.ts"
+import type { Context, Generation, Model, GenerationOptions } from "../model.ts"
 import type { Logger } from "../utils/log.ts"
 
 /** One factory owns admission to its provider pool, including queued cancellation. */
@@ -14,7 +14,7 @@ export class ModelScheduler {
     this.#log = log
   }
 
-  async generate(model: Model, context: Context, signal?: AbortSignal): Promise<Generation> {
+  async generate(model: Model, context: Context, signal?: AbortSignal, options?: GenerationOptions): Promise<Generation> {
     signal?.throwIfAborted()
     const started = performance.now()
     const log = this.#log?.with({ request: context.request, turn: context.messages.length })
@@ -39,7 +39,7 @@ export class ModelScheduler {
     })
     try {
       signal?.throwIfAborted()
-      return await model.generate(context, signal)
+      return await model.generate(context, signal, options)
     } finally {
       this.#active -= 1
       const next = this.#waiting.values().next().value

@@ -10,7 +10,7 @@ import { importBundle } from "../memory/bundle.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import { appendValue } from "../processor/invocation.ts"
 import { reference } from "../processor/references.ts"
-import type { Model } from "../processor/model.ts"
+import type { Model } from "../model.ts"
 import { checkRecursion } from "../scripts/recursion-check.ts"
 import { presentedResult, resultMessages } from "../scripts/eval-value.ts"
 

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs"
 import { parse } from "yaml"
+import { REASONING_EFFORTS, type ReasoningEffort } from "../model.ts"
 
 /**
  * The model catalog: the machine's parts list for its compute organ. A
@@ -9,8 +10,6 @@ import { parse } from "yaml"
  */
 
 type Protocol = "openai" | "openrouter"
-export const REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const
-export type ReasoningEffort = (typeof REASONING_EFFORTS)[number]
 
 type Provider = Readonly<{
   protocol: Protocol
@@ -25,6 +24,9 @@ type ModelEntry = Readonly<{
   wire: string
   maxOutput: number
   reasoningEffort?: ReasoningEffort
+  /** Lowest supported wire effort, verified for this model/endpoint. Unknown
+   * capabilities leave provider defaults intact rather than guessing. */
+  reasoningFloor?: ReasoningEffort
   /** THE UPSTREAM IS NAMED: a router (the openrouter protocol) serves one wire id from several hosts whose serving
    * stacks differ — measured on minimax/minimax-m3: one host's tool-call parser dropped a third of the model's calls
    * and finished `stop` with the words alone (the machine read an honest halt and the run ended mid-task), the
@@ -102,6 +104,10 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
     if (reasoningEffort !== undefined && !(REASONING_EFFORTS as readonly unknown[]).includes(reasoningEffort)) {
       refuse(`models.${name}.reasoning_effort`, `expected ${REASONING_EFFORTS.join(", ")}`)
     }
+    const reasoningFloor = held["reasoning_floor"]
+    if (reasoningFloor !== undefined && !(REASONING_EFFORTS as readonly unknown[]).includes(reasoningFloor)) {
+      refuse(`models.${name}.reasoning_floor`, `expected ${REASONING_EFFORTS.join(", ")}`)
+    }
     const upstream = wordsOr(`models.${name}.upstream`, held["upstream"], "a non-empty list of upstream host names, in order of preference")
     if (upstream !== undefined && (provider as Provider).protocol !== "openrouter") {
       refuse(`models.${name}.upstream`, "only a router (the openrouter protocol) picks an upstream host — an openai endpoint is its own host")
@@ -114,6 +120,7 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
       maxOutput,
       vision: vision as boolean,
       ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort as ReasoningEffort }),
+      ...(reasoningFloor === undefined ? {} : { reasoningFloor: reasoningFloor as ReasoningEffort }),
       ...(upstream === undefined ? {} : { upstream }),
     })
   }

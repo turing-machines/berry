@@ -11,7 +11,7 @@ import { importBundle } from "../memory/bundle.ts"
 import { Memory } from "../memory/memory.ts"
 import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import { encodeJson } from "../utils/json.ts"
-import type { Model } from "../processor/model.ts"
+import type { Model } from "../model.ts"
 import { Processor, type ProcessorState } from "../processor/processor.ts"
 import { appendEvent } from "../processor/record.ts"
 

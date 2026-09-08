@@ -11,7 +11,7 @@ const files = (directory: string): readonly string[] => readdirSync(resolve(root
   .sort()
 
 const source = (file: string): string => readFileSync(resolve(root, file), "utf8")
-const imports = (file: string): readonly string[] => [...source(file).matchAll(/(?:from\s+|require\s*\()["']([^"']+)["']/g)].map((match) => match[1] as string)
+const imports = (file: string): readonly string[] => [...source(file).matchAll(/(?:from\s+|(?:require|import)\s*\(\s*|import\s*)["']([^"']+)["']/g)].map((match) => match[1] as string)
 
 const permit = (file: string, allowed: (specifier: string) => boolean): void => {
   for (const specifier of imports(file)) if (!allowed(specifier)) violations.push(`${file} imports forbidden ${specifier}`)
@@ -31,10 +31,15 @@ for (const file of files("memory")) {
 }
 
 for (const file of files("processor")) {
-  permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../memory/") || pureUtility(specifier))
+  permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../memory/") || specifier === "../model.ts" || pureUtility(specifier))
 }
 
-for (const file of ["machine.ts", "clients/desktop/main.cjs", ...["adapters", "compiler", "processor", "world", "server", "indexer", "composition", "infra", "scripts", "clients/app/src", "utils"].flatMap(files)].filter((file) => file !== "utils/parse-json.cjs")) {
+permit("model.ts", pureUtility)
+
+permit("composition/governor.ts", specifier => ["../memory/address.ts", "../memory/memory.ts", "../model.ts", "../processor/record.ts", "../processor/registers.ts", "../processor/processor.ts"].includes(specifier) || pureUtility(specifier))
+if (/reasoningFloor|reasoning_floor|\.provider\.protocol/.test(source("composition/runtime.ts"))) violations.push("composition/runtime.ts lowers model effort to endpoint capabilities; this belongs to adapters")
+
+for (const file of ["machine.ts", "model.ts", "clients/desktop/main.cjs", ...["adapters", "compiler", "processor", "world", "server", "indexer", "composition", "infra", "scripts", "clients/app/src", "utils"].flatMap(files)].filter((file) => file !== "utils/parse-json.cjs")) {
   if (/\bJSON\s*\.\s*parse\s*\(/.test(source(file)) || /\bresponse\s*\.\s*json\s*\(/.test(source(file))) violations.push(`${file} bypasses the shared JSON parser`)
   if (imports(file).some((specifier) => specifier === "jsonrepair" || specifier.startsWith("jsonrepair/"))) violations.push(`${file} bypasses the shared JSON repair owner`)
 }
@@ -42,21 +47,22 @@ for (const file of ["machine.ts", "clients/desktop/main.cjs", ...["adapters", "c
 for (const file of files("compiler")) {
   if (file === "compiler/link.ts") permit(file, (specifier) => specifier.startsWith("../memory/"))
   else if (file === "compiler/compile.ts") permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../processor/") || pureUtility(specifier))
-  else if (file === "compiler/source-format.ts") permit(file, (specifier) => specifier.startsWith("../processor/") || pureUtility(specifier) || specifier === "yaml")
+  else if (file === "compiler/source-format.ts") permit(file, (specifier) => specifier.startsWith("../processor/") || specifier === "../model.ts" || pureUtility(specifier) || specifier === "yaml")
   else violations.push(`${file} has no compiler-layer import law`)
 }
-permit("machine.ts", (specifier) => specifier.startsWith("./memory/") || specifier.startsWith("./processor/") || pureUtility(specifier))
+permit("machine.ts", (specifier) => specifier.startsWith("./memory/") || specifier.startsWith("./processor/") || specifier === "./model.ts" || pureUtility(specifier))
 
 const modelAdapters = new Set(["scripted-model.ts", "responses-codec.ts", "responses-model.ts", "model-diagnostics.ts", "model-scheduler.ts", "model-factory.ts"])
+permit("adapters/model-catalog.ts", specifier => specifier === "../model.ts" || specifier === "node:fs" || specifier === "yaml")
 for (const name of modelAdapters) {
   permit(`adapters/${name}`, (specifier) => specifier.startsWith("./") && modelAdapters.has(specifier.slice(2))
-    || specifier === "../processor/model.ts" || specifier === "../model/catalog.ts"
+    || specifier === "../model.ts" || (name === "model-factory.ts" && specifier === "./model-catalog.ts")
     || specifier.startsWith("../utils/") || specifier === "openai" || specifier.startsWith("openai/")
     || (name === "responses-model.ts" && specifier === "node:timers/promises"))
 }
 
 for (const file of files("world")) {
-  permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../memory/") || specifier.startsWith("../processor/") || pureUtility(specifier) || specifier === "../machine.ts")
+  permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../memory/") || specifier.startsWith("../processor/") || specifier === "../model.ts" || pureUtility(specifier) || specifier === "../machine.ts")
 }
 
 for (const file of files("server")) {
@@ -75,7 +81,8 @@ const absent = [
   "processor/port.ts",
   "processor/projector.ts",
   "processor/executor.ts",
-  "model/model.ts",
+  "processor/model.ts",
+  "model/catalog.ts",
   "adapters/assemble.ts",
   "adapters/chat-wire.ts",
   "adapters/dialect.ts",
@@ -96,6 +103,7 @@ const absent = [
   "seed/command.md",
 ]
 for (const file of absent) if (existsSync(resolve(root, file))) violations.push(`${file} is a retired legacy mechanism`)
+if (existsSync(resolve(root, "model"))) violations.push("model/ is retired; the shared contract is model.ts")
 if (existsSync(resolve(root, "spec"))) violations.push("spec is retired")
 
 const processor = source("processor/processor.ts")
@@ -111,7 +119,7 @@ if (!world.includes("this.#machine.input(content)")) violations.push("World does
 if (world.includes("new Memory(") || world.includes("new Processor(")) violations.push("World constructs a lower-layer owner")
 
 const legacyWords = /\b(Tree|Payload|ToolPort|HeadPort|CompilerLimits|BlockDraft|MemoryDomain)\b/
-for (const file of [...files("memory"), ...files("compiler"), ...files("processor"), "machine.ts", ...files("world")]) {
+for (const file of [...files("memory"), ...files("compiler"), ...files("processor"), "model.ts", "machine.ts", ...files("world")]) {
   if (legacyWords.test(source(file))) violations.push(`${file} names a retired legacy abstraction`)
 }
 
@@ -119,5 +127,5 @@ if (violations.length > 0) {
   for (const violation of violations) console.error(violation)
   process.exitCode = 1
 } else {
-  console.log(`architecture ok: ${[...files("memory"), ...files("compiler"), ...files("processor"), "machine.ts", ...files("world")].length} core files`)
+  console.log(`architecture ok: ${[...files("memory"), ...files("compiler"), ...files("processor"), "model.ts", "machine.ts", ...files("world")].length} core files`)
 }

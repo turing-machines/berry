@@ -1,4 +1,4 @@
-import type { Context } from "./model.ts"
+import type { Context } from "../model.ts"
 
 /** Portable projection bytes, not provider tokens or encoded request bytes.
  * Binary content and opaque continuation count in full. */

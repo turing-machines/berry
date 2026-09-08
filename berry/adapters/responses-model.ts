@@ -3,8 +3,7 @@ import type { Response, ResponseCreateParamsNonStreaming } from "openai/resource
 import { setTimeout as delay } from "node:timers/promises"
 import { isJsonObject, type Json } from "../utils/json.ts"
 import type { Logger, WireSink } from "../utils/log.ts"
-import type { ReasoningEffort } from "../model/catalog.ts"
-import type { Context, Generation, Model } from "../processor/model.ts"
+import { REASONING_EFFORTS, type ReasoningEffort, type Context, type Generation, type Model, type GenerationOptions } from "../model.ts"
 import { assertRequestBytes, responsesGeneration, responsesInput, responsesTool, ResponsesError, type ResponsesIdentity } from "./responses-codec.ts"
 import { observeGeneration } from "./model-diagnostics.ts"
 
@@ -18,6 +17,7 @@ export type ResponsesModelOptions = Readonly<{
   /** Whether the model takes image input; default true. */
   vision?: boolean
   reasoningEffort?: ReasoningEffort
+  reasoningFloor?: ReasoningEffort
   /** THE REASONING WALL: characters of hidden reasoning one generation may spend before its first visible item.
    * Under a wall the generation streams; reasoning past the wall with nothing visible yet ends the generation as an
    * empty limited one, the spiral the processor rejects and the effort governor calms, at the wall's cost instead of
@@ -97,14 +97,21 @@ export class ResponsesModel implements Model {
     this.#client = new OpenAI({ apiKey: options.key, baseURL: this.#identity.endpoint, maxRetries: 0, timeout: options.timeoutMs, fetch: options.fetch, logLevel: "off" })
   }
 
-  generate(context: Context, signal?: AbortSignal): Promise<Generation> {
+  generate(context: Context, signal?: AbortSignal, generation?: GenerationOptions): Promise<Generation> {
     const options = this.#options
+    const requested = generation?.reasoningEffort ?? options.reasoningEffort
+    // A protocol is not a capability. Unknown floors cannot establish that
+    // disabling reasoning is legal; mandatory endpoints clamp to their floor.
+    const reasoningEffort = requested === undefined ? undefined
+      : options.reasoningFloor !== undefined && REASONING_EFFORTS.indexOf(requested) < REASONING_EFFORTS.indexOf(options.reasoningFloor) ? options.reasoningFloor
+      : generation?.reasoningEffort === "none" && options.reasoningFloor === undefined ? undefined : requested
     return observeGeneration({ ...options, context, ...(signal === undefined ? {} : { signal }) }, async (fetch, log) => {
+      log.debug("model.reasoning.effort", { requested: requested ?? "default", applied: reasoningEffort ?? "default", floor: options.reasoningFloor ?? "unknown" })
       const request: ResponseCreateParamsNonStreaming & Readonly<{ provider?: Readonly<{ order: readonly string[]; allow_fallbacks: false }> }> = {
         model: options.model, instructions: context.system, input: responsesInput(context, this.#identity),
         tools: context.tools.map(tool => responsesTool(tool, options.provider === "openrouter" ? explicitSchema(tool.parameters) as Readonly<Record<string, Json>> : tool.parameters)),
         store: false, truncation: "disabled", include: ["reasoning.encrypted_content"], max_output_tokens: options.maxOutput,
-        ...(options.reasoningEffort === undefined ? {} : { reasoning: { effort: options.reasoningEffort } }),
+        ...(reasoningEffort === undefined ? {} : { reasoning: { effort: reasoningEffort } }),
         ...(options.provider !== "openrouter" || options.upstream === undefined ? {} : { provider: { order: options.upstream, allow_fallbacks: false } }),
       }
       assertRequestBytes(request, options.maxRequestBytes)

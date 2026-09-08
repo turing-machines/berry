@@ -55,8 +55,16 @@ export const checkWorkflow = (memory: Memory, machine: Machine, tag: Address, tr
     assert.equal(value.label, "WORKFLOW_ARTIFACT")
     assert.equal(block.edges.length, 3)
     for (const edge of block.edges) assert.ok(memory.get(edge) !== undefined)
-    const terminals = new Map(results.filter((event) => ["alpha_worker", "beta_worker", "reducer"].includes(event.name)).map((event) => [event.name, event.value]))
-    assert.deepEqual(block.edges.map(String).sort(), [...new Set(terminals.values())].sort(), "artifact must reference the three root invocation results")
+    // A later failed retry cannot invalidate an earlier successful result the
+    // artifact actually selected. Require one delivered success for each stage.
+    const selected = new Set<string>()
+    for (const [name, expectedText] of [["alpha_worker", "ALPHA_COMPLETE"], ["beta_worker", "BETA_COMPLETE"], ["reducer", "REDUCER_COMPLETE"]] as const) {
+      const returned = results.filter(event => event.name === name && block.edges.some(edge => edge.toString() === event.value))
+      const successful = returned.filter(event => decodeContent(memory.get(Address.parse(event.value))!).flatMap(item => item.kind === "text" ? [item.text] : []).join("\n") === expectedText)
+      assert.ok(successful.length > 0, `artifact must reference a successful ${name} result delivered to the root`)
+      for (const event of successful) selected.add(event.value)
+    }
+    assert.deepEqual(block.edges.map(String).sort(), [...selected].sort(), "artifact must reference exactly the three selected stage results")
   })
 
   // Alternate batching, retries and wording are measurements, never acceptance gates.

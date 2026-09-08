@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
-import type { Context, Generation } from "../processor/model.ts"
+import type { Context, Generation } from "../model.ts"
 import { isJsonObject, jsonObject, type Json } from "../utils/json.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import { presentedResult, resultMessages, speechValue } from "./eval-value.ts"

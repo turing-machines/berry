@@ -127,8 +127,10 @@ shared run budget and the current computation's own step usage. The runtime's
 explicit clock also supplies elapsed milliseconds, and under `BERRY_DEADLINE_S`
 the remaining wall clock beside them. The composition's effort governor reads
 the record at the head: after a generation that reached its output limit carrying
-nothing, the next one runs calm (hidden reasoning off, or at the endpoint's
-floor, output bounded to 8192) until a generation produces something. Counts include the admitted
+nothing, recovery requests `reasoningEffort: none` through Model. The adapter uses
+the verified endpoint floor where reasoning cannot be disabled, leaving the
+output budget unchanged. Repeated empty generations extend the recovery period.
+Counts include the admitted
 generation; resuming begins a new run budget. Processor projects the current
 sample as a machine-attributed message, while older samples remain in the graph.
 Provider adapters encode the resulting Context without adding machine policy.
@@ -139,7 +141,7 @@ claim task success.
 ## Host boundaries
 
 The seed's `compact({})` routine summarizes an inherited snapshot in an ordinary
-child frame. Machine also invokes it automatically at 75% of
+child frame. Machine also invokes it automatically at 50% of
 `BERRY_CONTEXT_BYTES` (262144 portable projection bytes). Both paths use the
 descriptor already loaded from the Bundle, the same scheduler and normal child
 results. The parent may continue meanwhile. After a useful result arrives,
@@ -150,6 +152,10 @@ At the hard context bound the parent waits for pending compaction, or fails
 admission if it cannot fit. Each compactor has at most 12 own Model steps per
 run within the shared budget and cancellation. Projection bytes are not tokens;
 summary quality requires separate Model evaluation.
+Any frame inheriting a caller window receives one additional window of bounded
+capacity for that frozen source, for a total limit of twice `BERRY_CONTEXT_BYTES`.
+The model observation reports its actual limit. Ordinary frames retain the
+configured bound; inheritance grants neither an unbounded context nor new tools.
 
 `BERRY_DIR` selects durable machine state and `BERRY_WORKSPACE` selects the
 filesystem root exposed to Computer and file tools. File admission is bounded
@@ -178,7 +184,7 @@ schema lists those references. Named tools retain their direct bindings.
 `BERRY_MAX_OUTPUT` caps one generation's output below the catalog ceiling.
 `BERRY_REASONING_CHARS` (32768) is the reasoning wall: under it a generation
 streams, and hidden reasoning past the wall before any visible item ends the
-generation as an empty limited one, the spiral the effort governor calms; 0
+generation as an empty limited one, prompting the effort governor to reduce reasoning; 0
 removes the wall and the stream.
 One retry mechanism covers route, rate, server and connection failures with
 capped backoff: `BERRY_MODEL_ATTEMPTS` (12) bounds the count and
@@ -201,11 +207,30 @@ npm run check
 npm run eval:core
 npm run eval:processor -- minimax-m3
 npm run eval:deep -- --runs 3 minimax-m3 gpt-5-mini glm-5.3
+npm run eval:compaction -- --runs 2 minimax-m3 gpt-5-mini glm-5.3
 npm run eval:workflow -- minimax-m3 gpt-5-mini glm-5.3
 LOG=trace npm run eval:recursion -- minimax-m3 gpt-5-mini glm-5.3
 LOG=trace npm run eval:fanout -- minimax-m3 gpt-5-mini glm-5.3
 LOG=trace EVAL_WORKERS=100 npm run eval:stress -- minimax-m3 gpt-5-mini glm-5.3
 ```
+
+`eval:compaction` checks a no-compaction control, fact retention, artifact
+retrieval, a correction arriving during summarization, three consecutive
+compactions, restoration of a pending frame, a parallel worker, and recovery
+after a controlled empty generation in the compactor. Each case
+retains model-facing contexts and generations, an execution Bundle, a trace,
+and a summary under `EVAL_DIR`. Scheduling and historical input are controlled;
+live models produce summaries, worker results and final answers. Thus the suite
+tests continuation semantics, not autonomous decisions about when to compact.
+The oracle accepts JSON wrappers and numeric strings but checks each expected
+fact. Mechanical checks cover base advancement, invocation correspondence,
+frozen source history, visibility and replay. `--scenario NAME` selects a case;
+`scripted` validates the harness without measuring model accuracy.
+`--context-bytes N` changes admission capacity, `--window-bytes N` fixes the
+initial window target independently, and `--launch manual` invokes `compact`
+through a controlled native call. These allow headroom controls with the same
+historical workload; the default exercises automatic pressure-based launch
+except for the explicit fanout batch.
 
 `eval:deep` exercises four addressed artifact programs: asymmetric branches of
 depth seven, dynamic recursion of depth six, dependent pipeline stages of depth

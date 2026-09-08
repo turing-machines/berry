@@ -8,7 +8,7 @@ import { compileSeed } from "../composition/seed.ts"
 import { Machine, type MachineObserver } from "../machine.ts"
 import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import { encodeJson } from "../utils/json.ts"
-import type { Context, Model } from "../processor/model.ts"
+import type { Context, Model } from "../model.ts"
 import { checkProcessor } from "../scripts/processor-check.ts"
 
 const descriptor = (name: string, tools: readonly string[] = []): ContextDescriptorSource => ({
