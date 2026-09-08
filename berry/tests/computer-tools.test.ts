@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, realpathSync, mkdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -26,6 +26,7 @@ const decoder = new TextDecoder()
 const schema = Object.freeze({ type: "object" as const, additionalProperties: true })
 
 class Process implements ComputerProcess {
+  readonly cwd = "/"
   readonly writes: Uint8Array[] = []
   readonly #events: ComputerEvent[] = [{ kind: "stdout", bytes: encoder.encode("ready") }]
   readonly #waiters = new Set<() => void>()
@@ -357,6 +358,7 @@ test("an exit that arrives while the output files are still opening is not lost"
 })
 
 class ChunkedProcess implements ComputerProcess {
+  readonly cwd = "/"
   readonly #events: ComputerEvent[] = []
   readonly #waiters = new Set<() => void>()
   #done = false
@@ -389,11 +391,12 @@ class ChunkedProcess implements ComputerProcess {
   }
 }
 
-const observe = async (tools: ComputerTools, memory: Memory, name: string, args: Json): Promise<Readonly<Record<string, unknown>>> => {
+const observe = async (tools: ComputerTools, memory: Memory, name: string, args: Json, extra: Readonly<{ batch?: number }> = {}): Promise<Readonly<Record<string, unknown>>> => {
   const tool = tools.tools.find((held) => held.definition.name === name)!
   const value = await tool.execute(memory, {
     request: memory.append(encoder.encode(`${name}-${Math.random()}`), []), slot: 0,
     tool: memory.append(encodeJson(tool.definition), []), argument: memory.append(encodeJson(args), []),
+    ...extra,
   })
   return JSON.parse(decoder.decode(memory.get(value)!.data())) as Readonly<Record<string, unknown>>
 }
@@ -663,6 +666,38 @@ test("a wait never outlives the run: the foreground wall stands at the run's rem
     assert.ok(performance.now() - started < 3000, "the wait ended with the run's remainder, not the asked wall")
   } finally {
     await tools.shutdown()
+    rmSync(workspace, { recursive: true, force: true })
+  }
+})
+
+test("THE RECEIPT NAMES THE SHELL'S FACTS: the directory the line started in, the survivors it left, and the batch it ran in", { timeout: 15000 }, async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-shell-facts-"))
+  mkdirSync(join(workspace, "sub"))
+  const tools = hostTools(workspace)
+  const memory = volatileMemory()
+  try {
+    const plain = await observe(tools, memory, "bash", { command: "pwd" })
+    assert.equal(plain["cwd"], realpathSync(workspace))
+    assert.equal(plain["left"], undefined)
+    assert.equal(plain["concurrent"], undefined)
+    const below = await observe(tools, memory, "bash", { command: "pwd", cwd: "sub" })
+    assert.equal(below["cwd"], realpathSync(join(workspace, "sub")))
+    const orphaned = await observe(tools, memory, "bash", { command: "sleep 2 & echo started" })
+    assert.equal(orphaned["exitCode"], 0)
+    assert.equal(orphaned["stdout"], "started\n")
+    const left = orphaned["left"]
+    assert.ok(Array.isArray(left) && left.length === 1 && /^\d+ sleep$/.test(String(left[0])), `the survivor is named: ${JSON.stringify(left)}`)
+    assert.match(String(orphaned["note"]), /left running on the computer, untracked: \d+ sleep; their output goes where the line sent it\. Any process expected to outlive one foreground wall.*runs under spawn/)
+    const walled = await observe(tools, memory, "bash", { command: "echo early; sleep 30", timeoutMs: 300 })
+    assert.equal(walled["outcome"], "timeout")
+    assert.match(String(walled["note"]), /the foreground wall stood at 300 ms and the line's process group was ended; stdout carried 6 bytes and stderr 0, shown above\. Any process expected to outlive one foreground wall/)
+    const silent = await observe(tools, memory, "bash", { command: "sleep 30", timeoutMs: 300 })
+    assert.match(String(silent["note"]), /stdout carried 0 bytes and stderr 0, nothing was said/)
+    const batched = await observe(tools, memory, "bash", { command: "true" }, { batch: 3 })
+    assert.equal(batched["concurrent"], 3, "a call launched alongside siblings names the batch")
+  } finally {
+    await tools.shutdown()
+    await pause(2500)
     rmSync(workspace, { recursive: true, force: true })
   }
 })

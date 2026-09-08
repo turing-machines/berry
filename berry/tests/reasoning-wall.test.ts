@@ -68,3 +68,28 @@ test("a stream that ends before its final event is a broken connection the retry
   assert.deepEqual(generation.items, [{ kind: "text", text: "whole" }])
   await assert.rejects(new ResponsesModel({ ...modelOptions(async () => new Response(created, { headers: { "content-type": "text/event-stream" } }), 1000), maxAttempts: 1 }).generate(context), /stream ended before its final event/)
 })
+
+test("THE WALL IN THE BUDGET'S UNIT: a hidden stream past reasoningWallMs with nothing visible ends as the same empty limited generation", async () => {
+  let cancelled = false
+  let sent = 0
+  const encoder = new TextEncoder()
+  const fetch: typeof globalThis.fetch = async (_url, init) => {
+    assert.equal((JSON.parse(init!.body as string) as { stream?: boolean }).stream, true, "a time wall streams like a character wall")
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        sent += 1
+        await new Promise((resolve) => setTimeout(resolve, 25))
+        controller.enqueue(encoder.encode(sent === 1 ? created + reasoningAdded : delta(sent)))
+      },
+      cancel() { cancelled = true },
+    })
+    return new Response(body, { headers: { "content-type": "text/event-stream" } })
+  }
+  const { reasoningWall: _wall, ...plain } = modelOptions(fetch, 1)
+  const began = performance.now()
+  const generation = await new ResponsesModel(plain).generate(context, undefined, { reasoningWallMs: 120 })
+  assert.deepEqual(generation, { items: [], finishReason: "limit" })
+  assert.ok(performance.now() - began < 2000 && sent < 40, `the stream stopped at the time wall: ${sent} frames`)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(cancelled, true, "the body is released")
+})

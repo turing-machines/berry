@@ -10,7 +10,7 @@ import type { Context, Model } from "./model.ts"
 import { Processor, type ExecutionTrace, type InputContent, type ProcessorStatus, type ProcessorTrace } from "./processor/processor.ts"
 import { line, type Registers } from "./processor/registers.ts"
 import { compaction, windowFill, type WindowPolicy } from "./processor/compaction.ts"
-import type { Tool } from "./processor/invocation.ts"
+import { encodeValue, type Tool } from "./processor/invocation.ts"
 import { invocationAt, readEvent, requestId } from "./processor/record.ts"
 import { readContextDescriptor } from "./processor/context-descriptor.ts"
 import { contextBytes } from "./processor/context-size.ts"
@@ -57,8 +57,9 @@ export type MachineOptions = Readonly<{
   yield?: (signal?: AbortSignal) => Promise<void>
   frameSteps?: number
   clock?: () => number
-  /** The wall the run lives under, in clock milliseconds: the observation counts it down beside the steps. */
-  deadlineMs?: number
+  /** ONE CLOCK: the deadline is an instant on the machine's clock, not a span from each run's start, so every run
+   * opened under it observes the same remaining wall clock the operator quotes; the observation counts it down. */
+  deadlineAt?: number
   /** Portable working-window bound. An inherited frame also reserves one frozen
    * source window; automatic compaction starts at half the working bound. */
   contextBytes?: number
@@ -121,7 +122,7 @@ export class Machine {
   #head: Address | undefined
   #driving = false
   #inputWake: (() => void) | undefined
-  readonly #deadlineMs: number | undefined
+  readonly #deadlineAt: number | undefined
   readonly #contextBytes: number
   readonly #compaction: MachineOptions["compaction"]
   readonly #contextTokens: MachineOptions["contextTokens"]
@@ -136,8 +137,8 @@ export class Machine {
     this.#contextPressure = options.contextPressure ?? 0.75
     if (!(this.#contextPressure > 0 && this.#contextPressure <= 1)) throw new Error("contextPressure must lie in (0, 1]")
     if (options.frameSteps !== undefined && (!Number.isSafeInteger(options.frameSteps) || options.frameSteps < 1)) throw new Error("frameSteps must be a positive integer")
-    if (options.deadlineMs !== undefined && (!Number.isFinite(options.deadlineMs) || options.deadlineMs <= 0)) throw new Error("deadlineMs must be positive")
-    this.#deadlineMs = options.deadlineMs
+    if (options.deadlineAt !== undefined && !Number.isFinite(options.deadlineAt)) throw new Error("deadlineAt must be a finite instant")
+    this.#deadlineAt = options.deadlineAt
     this.#memory = options.memory
     this.#heads = options.heads
     this.#model = options.model
@@ -261,7 +262,9 @@ export class Machine {
         if (cancellation.aborted) return
         if (!(settled.error instanceof InvocationFailure)) throw settled.error
         this.#observe?.({ kind: "machine.invocation.failure", request: settled.request.toString(), slot: settled.slot, reason: errorMessage(settled.error) })
-        const value = this.#memory.append(encodeJson({ error: errorMessage(settled.error) }), [])
+        // A refusal that names a repair carries the literal repair: the standing references its words spell are its edges.
+        const spelled = encodeValue({ error: errorMessage(settled.error) }, "failure")
+        const value = spelled instanceof Address ? spelled : this.#memory.append(spelled.data(), spelled.edges.filter((edge) => this.#memory.get(edge) !== undefined))
         scope.publish(this.#processor.result(scope.head(), settled.request, settled.slot, value), "result")
       } else if (settled.kind === "child") {
         scope.publish(this.#processor.join(scope.head(), settled.head), "result")
@@ -311,9 +314,8 @@ export class Machine {
             this.#observe({ kind: "machine.tool.begin", request: invocation.request.toString(), slot: invocation.slot, tool: invocation.tool.toString(), argument: invocation.argument.toString(), argumentBytes: argument.bytes, facts: argument.facts })
           }
           // A WAIT NEVER OUTLIVES THE RUN: a tool that waits sees the run's remaining wall clock and bounds its wait by it.
-          const now = this.#time()
-          const remainingMs = now === undefined || budget.started === undefined || this.#deadlineMs === undefined ? undefined : Math.max(0, Math.round(this.#deadlineMs - (now - budget.started)))
-          const timed = remainingMs === undefined ? invocation : Object.freeze({ ...invocation, remainingMs })
+          const remainingMs = this.#remainingMs()
+          const timed = Object.freeze({ ...invocation, ...(remainingMs === undefined ? {} : { remainingMs }), batch: state.tools.length })
           const running = Promise.resolve().then(() => timed.execute(this.#memory, timed, cancellation)).then(
             (value): Settlement => {
               if (this.#observe !== undefined) {
@@ -344,12 +346,13 @@ export class Machine {
           const now = this.#time()
           const elapsedMilliseconds = now === undefined || budget.started === undefined ? undefined : now - budget.started
           if (elapsedMilliseconds !== undefined && elapsedMilliseconds < 0) throw new Error("machine clock precedes run start")
+          const remainingMilliseconds = this.#remainingMs(now)
           const value = this.#memory.append(encodeJson({
             run: {
               start: budget.start.toString(),
               modelSteps: { admitted: step, limit: budget.maxSteps, remaining: budget.maxSteps - step, shared: true },
               ...(elapsedMilliseconds === undefined ? {} : { elapsedMilliseconds }),
-              ...(elapsedMilliseconds === undefined || this.#deadlineMs === undefined ? {} : { wallClock: { limitMilliseconds: this.#deadlineMs, remainingMilliseconds: Math.max(0, Math.round(this.#deadlineMs - elapsedMilliseconds)) } }),
+              ...(remainingMilliseconds === undefined ? {} : { wallClock: { remainingMilliseconds } }),
             },
             computation: {
               request: state.compiled.context.request,
@@ -375,7 +378,7 @@ export class Machine {
           scope.publish(observed, "observation")
           const { registers, compiled } = state
           const decision = state.registers.head
-          this.#observe?.({ kind: "machine.model", head: decision.toString(), target: compiled.target.toString(), tag: registers.tag.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }), request: compiled.context.request, turn: compiled.context.messages.length, step, frameSteps, ...(elapsedMilliseconds === undefined ? {} : { elapsedMs: Math.round(elapsedMilliseconds) }), ...(elapsedMilliseconds === undefined || this.#deadlineMs === undefined ? {} : { remainingMs: Math.max(0, Math.round(this.#deadlineMs - elapsedMilliseconds)) }) })
+          this.#observe?.({ kind: "machine.model", head: decision.toString(), target: compiled.target.toString(), tag: registers.tag.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }), request: compiled.context.request, turn: compiled.context.messages.length, step, frameSteps, ...(elapsedMilliseconds === undefined ? {} : { elapsedMs: Math.round(elapsedMilliseconds) }), ...(remainingMilliseconds === undefined ? {} : { remainingMs: remainingMilliseconds }) })
           const generation = await Promise.resolve().then(() => {
             cancellation.throwIfAborted()
             return this.#model(compiled.target, registers).generate(compiled.context, cancellation)
@@ -452,5 +455,10 @@ export class Machine {
     const time = this.#clock()
     if (!Number.isFinite(time)) throw new Error("machine clock must return finite milliseconds")
     return time
+  }
+
+  /** The run's remaining wall clock at this instant, when the machine runs under a deadline. */
+  #remainingMs(now = this.#time()): number | undefined {
+    return now === undefined || this.#deadlineAt === undefined ? undefined : Math.max(0, Math.round(this.#deadlineAt - now))
   }
 }

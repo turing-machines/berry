@@ -57,7 +57,9 @@ export const REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "x
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number]
 /** An omitted effort leaves the configured model default. An adapter resolves
  * a requested effort against the endpoint's capabilities. */
-export type GenerationOptions = Readonly<{ reasoningEffort?: ReasoningEffort }>
+/** reasoningWallMs bounds one generation's hidden reasoning in the budget's own unit: milliseconds from its first
+ * hidden token with nothing visible yet, beside the adapter's character wall; whichever is crossed first ends it. */
+export type GenerationOptions = Readonly<{ reasoningEffort?: ReasoningEffort; reasoningWallMs?: number }>
 
 export interface Model {
   generate(context: Context, signal?: AbortSignal, options?: GenerationOptions): Promise<Generation>

@@ -23,13 +23,19 @@ const descriptor = (memory: Memory, name: string, tools: readonly Address[] = []
   return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" } }, edges.findIndex(edge => edge.equals(system))), edges)
 }
 const text = (context: Context) => context.messages.flatMap(message => message.content.map(part => part.kind === "text" ? part.text : "")).join("\n")
-const ongoing = (words: string): Generation => ({ items: [{ kind: "text", text: words }], finishReason: "limit" })
+/** Words that keep the turn open ride with a call: THE CUT WORDS makes a limited generation without a call a rejection. */
+const ongoing = (words: string): Generation => ({ items: [{ kind: "text", text: words }, { kind: "call", tool: "store", arguments: { value: words.slice(0, 64) } }], finishReason: "tool" })
+/** The call's receipt lands, so the line stands ready again as it did after words alone. */
+const landed = (processor: Processor, memory: Memory, head: Address): Address => {
+  const state = processor.state(head)
+  return state.status === "waiting" ? processor.result(head, state.tools[0]!.request, state.tools[0]!.slot, appendValue(memory, { ok: true })) : head
+}
 const fixture = () => {
   const memory = volatileMemory()
   const processor = new Processor(memory, options)
   const origin = processor.origin(descriptor(memory, "root"), appendValue(memory, { objective: "original task" }))
   const old = processor.input(origin, [{ kind: "text", text: "old input" }])
-  const answer = processor.step(processor.state(old), ongoing("old response"))
+  const answer = landed(processor, memory, processor.step(processor.state(old), ongoing("old response")))
   const fresh = processor.input(answer, [{ kind: "text", text: "fresh input" }])
   return { memory, processor, origin, old, answer, fresh }
 }
@@ -123,7 +129,7 @@ test("base cannot separate a deferred input from the generation preceding its de
   const observed = processor.observation(fresh, appendValue(memory, {}))
   const snapshot = processor.state(observed)
   const incoming = processor.input(observed, [{ kind: "text", text: "arrived during generation" }])
-  const output = processor.step(snapshot, ongoing("response to earlier snapshot"), incoming)
+  const output = landed(processor, memory, processor.step(snapshot, ongoing("response to earlier snapshot"), incoming))
   assert.throws(() => processor.setBase(output, incoming), /complete message exchange/)
   const safe = processor.input(output, [{ kind: "text", text: "next exchange" }])
   assert.equal(text(processor.compile(processor.setBase(safe, safe))), "next exchange")
@@ -134,8 +140,8 @@ test("displaced addresses lose direct authority, while standing blocks and expli
   const hidden = appendValue(memory, { hidden: true })
   const kept = appendValue(memory, { kept: true })
   const evidence = processor.input(origin, [{ kind: "data", address: hidden, mediaType: "application/json" }, { kind: "data", address: kept, mediaType: "application/json" }])
-  const recent = processor.step(processor.state(evidence), ongoing(`keep ${reference(kept)}`))
-  const moved = processor.setBase(recent, recent)
+  const spoken = processor.step(processor.state(evidence), ongoing(`keep ${reference(kept)}`))
+  const moved = processor.setBase(landed(processor, memory, spoken), spoken)
   const context = processor.compile(moved)
   assert.ok(!context.addresses.includes(hidden.toString()))
   assert.ok(context.addresses.includes(kept.toString()))
@@ -145,13 +151,13 @@ test("displaced addresses lose direct authority, while standing blocks and expli
 })
 
 test("a base write invalidates in-flight admission and old opaque continuation only", () => {
-  const { processor, fresh } = fixture()
-  const continued = processor.step(processor.state(fresh), { ...ongoing("recent answer"), continuation: { data: new Uint8Array([1, 2]), mediaType: "application/octet-stream" } })
+  const { memory, processor, fresh } = fixture()
+  const continued = landed(processor, memory, processor.step(processor.state(fresh), { ...ongoing("recent answer"), continuation: { data: new Uint8Array([1, 2]), mediaType: "application/octet-stream" } }))
   const snapshot = processor.state(continued)
   const moved = processor.setBase(continued, fresh)
   assert.ok(processor.compile(moved).messages.every(message => message.role !== "assistant" || message.continuation === undefined))
-  assert.throws(() => processor.step(snapshot, ongoing("stale decision"), moved), /cannot overtake another decision/)
-  const newer = processor.step(processor.state(moved), { ...ongoing("new answer"), continuation: { data: new Uint8Array([3, 4]), mediaType: "application/octet-stream" } })
+  assert.throws(() => landed(processor, memory, processor.step(snapshot, ongoing("stale decision"), moved)), /cannot overtake another decision/)
+  const newer = landed(processor, memory, processor.step(processor.state(moved), { ...ongoing("new answer"), continuation: { data: new Uint8Array([3, 4]), mediaType: "application/octet-stream" } }))
   assert.equal(processor.compile(newer).messages.filter(message => message.role === "assistant" && message.continuation !== undefined).length, 1)
 })
 

@@ -24,8 +24,10 @@ const text = readFileSync(resolve(file), "utf8")
 
 /** Below this much remaining wall clock a second look could not finish; the first return stands. */
 const SECOND_LOOK_FLOOR_MS = 90_000
+/** THE STANDING PROOF: the look asks for the acceptance observation that already stands in the record, and for a new
+ * one only when none stands; a proof is never a reset of the deliverable. */
 const secondLook = (seconds: number): string =>
-  `The run has not ended: ${seconds} seconds of the wall-clock budget remain, and no one has judged the result yet. Prove the acceptance relation the task states with its own observation on the destination, and continue the work if it does not hold. When it holds, end the turn: that ends the run.`
+  `The run has not ended: ${seconds} seconds of the wall-clock budget remain, and no one has judged the result yet. Point at the receipt in this record that already shows the acceptance relation the task states holding on the destination, by its sha256 reference; only when no such receipt stands, make that one observation now. Never delete, reset or rebuild the deliverable to observe it again. If the relation does not hold, continue the work. When it holds, end the turn: that ends the run.`
 
 const composition = new Composition(process.env)
 const started = Date.now()

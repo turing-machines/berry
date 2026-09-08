@@ -1,23 +1,47 @@
 import { errorMessage } from "../utils/errors.cjs"
 import { observeSafely } from "../utils/observation.ts"
-
-/** THE EMPTY GENERATION: a generation that carried nothing, no text, no data, no call, is not a decision, whether
- * the output limit cut it or hidden reasoning ended it. It is the reasoning spiral the effort governor reads. */
-export const EMPTY_GENERATION_REASON = "the generation ended before any text or tool call; reply with the next tool call or the answer directly and keep hidden reasoning short"
 import { jsonObject } from "../utils/json.ts"
 import { mediaType } from "../utils/media.ts"
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Context, Generation, Usage, GenerationItem } from "../model.ts"
 import { compile as compileContext, type Compiled } from "./compile.ts"
-import { appendContent, appendEvent, eventReader, isInvocation, isOutputContent, requestId, type Content, type Data, type Invocation, type OutputItem } from "./record.ts"
+import { appendContent, appendEvent, eventReader, isInvocation, isOutputContent, requestId, type Content, type Data, type Invocation, type OutputItem, invocationAt } from "./record.ts"
 import { line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { ExecutionIndex, type Child, type PendingTool, type ProcessorStatus } from "./execution.ts"
 export type { Child, PendingTool, ProcessorStatus } from "./execution.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
 import { decodeInvocation, CALL_NAME, materialize, visibleAddress, ToolSet, type Tool, type ToolInvocation } from "./invocation.ts"
-import { textReferences } from "./references.ts"
+import { reference, textReferences } from "./references.ts"
 import { processorTools } from "./tools.ts"
+
+/** THE EMPTY GENERATION: a generation that carried nothing, no text, no data, no call, is not a decision, whether
+ * the output limit cut it or hidden reasoning ended it. It is the reasoning spiral the effort governor reads. */
+export const EMPTY_GENERATION_REASON = "the generation ended before any text or tool call; reply with the next tool call or the answer directly and keep hidden reasoning short"
+/** THE CUT WORDS: a generation the output limit ended before any call is incomplete by construction whatever words it
+ * carried; the words are not a decision either, and they never enter the window. The same spiral at a higher price. */
+export const CUT_WORDS_REASON = "the output limit cut the words before any tool call, so nothing was delivered; an answer is short, an artifact is a file written with write_file in parts; reply with the next tool call or the answer directly"
+export const spiralReason = (reason: string): boolean => reason === EMPTY_GENERATION_REASON || reason === CUT_WORDS_REASON
+/** THE LOOP GUARD'S TEETH: a call the line already made this many times in a row with the same value each time is
+ * not made again: the computer answered, nothing changed since, and the receipt already stands. */
+export const REPEAT_LIMIT = 3
+
+/** How many times in a row the line's latest results answer this very call with one value: results of other calls
+ * end the count, since they may have changed the computer; words, samples and rejections between do not. */
+const repeats = (memory: Memory, head: Address, invocation: Invocation): Readonly<{ times: number; value?: Address }> => {
+  const history = line(memory, head, undefined, "computation")
+  let times = 0
+  let value: Address | undefined
+  for (let at = history.length - 1; at >= 0; at -= 1) {
+    const event = history[at]!.event
+    if (event.kind !== "result") continue
+    const made = invocationAt(memory, event.request, event.slot)
+    if (!made.tool.equals(invocation.tool) || !made.argument.equals(invocation.argument) || (value !== undefined && !value.equals(event.value))) break
+    value = event.value
+    times += 1
+  }
+  return value === undefined ? { times } : { times, value }
+}
 
 export type ProcessorTrace =
   | Readonly<{ kind: "processor.origin"; head: string; target: string; argument: string }>
@@ -213,8 +237,12 @@ export class Processor {
       // Ending the turn empty is the wait gesture only while an invocation is pending or something arrived since
       // the snapshot. On an idle line it is a lapse, whatever ended it: a return carries words.
       const idle = !unread && state.children.length === 0 && state.tools.length === 0
-      if (items.length === 0 && (generation.finishReason === "limit" || (generation.finishReason === "stop" && idle))) {
-        throw new Error(generation.limit ?? EMPTY_GENERATION_REASON)
+      if (invocations.length === 0 && (generation.finishReason === "limit" || (generation.finishReason === "stop" && idle && items.length === 0))) {
+        throw new Error(generation.limit ?? (items.length === 0 ? EMPTY_GENERATION_REASON : CUT_WORDS_REASON))
+      }
+      for (const item of invocations) {
+        const seen = repeats(this.#memory, head, item)
+        if (seen.times >= REPEAT_LIMIT) throw new Error(`the same call stands ${seen.times} times in a row on this line with the same value each time, the latest as the line's last result (${reference(seen.value!)}); the computer did not change between them, so it is not made again: make a different call, wait inside the line before asking again, or answer`)
       }
       if (generation.finishReason === "tool" && invocations.length === 0) {
         throw new Error("model finish reason tool has no invocation")

@@ -175,7 +175,9 @@ test("child progress does not wake a stopped parent, but operator input does", (
   const launched = processor.step(processor.state(origin), ScriptedModel.call("worker", {}))
   const child = processor.state(launched).children[0]!.head
   const stopped = processor.step(processor.state(launched), stop)
-  const progress = processor.step(processor.state(child), { items: [{ kind: "text", text: "working" }], finishReason: "limit" })
+  const working = processor.step(processor.state(child), { items: [{ kind: "text", text: "working" }, { kind: "call", tool: "store", arguments: { value: "working" } }], finishReason: "tool" })
+  const held = processor.state(working)
+  const progress = held.status === "waiting" ? processor.result(working, held.tools[0]!.request, held.tools[0]!.slot, appendValue(memory, { ok: true })) : working
   const selected = processor.select(stopped, progress)
   assert.equal(processor.status(selected), "waiting")
   assert.equal(new Processor(memory, options).status(selected), "waiting")

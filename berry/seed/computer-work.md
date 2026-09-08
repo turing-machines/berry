@@ -1,6 +1,6 @@
 ---
 name: computer-work
-description: The discipline of the attached computer and its files; load it when the work runs commands, edits files or builds anything on the host.
+description: The discipline of the attached computer and its files, standing in every frame that runs commands, edits files or builds anything on the host.
 parameters:
   type: object
   additionalProperties: true

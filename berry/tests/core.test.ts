@@ -164,6 +164,18 @@ test("link preserves operand roles across edge permutations and shared targets",
   assert.deepEqual(values(shared), ["left", "left"])
 })
 
+test("THE TRANSCLUSION: {{name}} writes another definition's body whole, outside fences, never itself", () => {
+  const memory = volatileMemory()
+  const doc = (name: string, body: string): readonly [string, ContextDescriptorSource] => [name, Object.freeze({ name, description: name, parameters: { type: "object" }, tools: Object.freeze([]), body })]
+  const source = new Map([doc("main", "head\n{{part}}\n```\n{{part}}\n```\ntail"), doc("part", "one\n{{leaf}}"), doc("leaf", "two")])
+  const root = importBundle(memory, exportBundle(memory, linkGraph(memory, compileSource(source, "main"))))
+  const text = new TextDecoder().decode(memory.get(readContextDescriptor(memory, root).system)!.data())
+  assert.equal(text, "head\none\ntwo\n```\n{{part}}\n```\ntail")
+  assert.throws(() => compileSource(new Map([doc("main", "{{main}}")]), "main"), /includes itself/)
+  assert.throws(() => compileSource(new Map([doc("main", "{{part}}"), doc("part", "{{main}}")]), "main"), /includes itself/)
+  assert.throws(() => compileSource(new Map([doc("main", "{{absent}}")]), "main"), /names no definition/)
+})
+
 test("source compilation emits ContextDescriptor closure and erases source syntax", async () => {
   const bundle = compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell")
   const memory = volatileMemory()
@@ -183,21 +195,15 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   assert.ok(system !== undefined)
   const text = new TextDecoder().decode(system.data())
   const spelled = [...text.matchAll(/sha256:[0-9a-f]{64}/g)].map((match) => match[0])
-  assert.equal(spelled.length, 2, "two skills are named by reference")
-  assert.deepEqual(new Set(spelled), new Set(system.edges.map(reference)), "every skill the text spells is an edge of the system Block")
+  assert.deepEqual(spelled, [], "the shell names no skill by reference")
+  assert.deepEqual(system.edges, [], "a transcluded teaching is words, not an edge")
   assert.doesNotMatch(text, /\[\[|\{\{|frontmatter|SKILL\.md|Programs:/)
-  assert.match(text, /computer-work sha256:[0-9a-f]{64}/)
-  assert.match(text, /terminal-work sha256:[0-9a-f]{64}/)
-  const skills = system.edges.map((edge) => new TextDecoder().decode(memory.get(edge)!.data()))
-  assert.ok(skills.some((held) => held.startsWith("# terminal work")))
-  assert.ok(skills.some((held) => held.startsWith("# computer work")))
-  assert.doesNotMatch(text, /# terminal work|# computer work/, "a skill's words are not in the shell until loaded")
-  assert.equal(closure(memory, root).length, 10, "four routines with their systems and two skill systems; no skill descriptor is linked")
+  assert.match(text, /# computer work[\s\S]*# terminal work/, "THE TRANSCLUSION: the teachings whose triggers always stand are the shell's own words from birth")
+  assert.equal(closure(memory, root).length, 8, "four routines with their systems; the transcluded teachings are no separate Blocks")
   const processor = new Processor(memory, processorOptions)
   const origin = processor.origin(root, argument(memory))
   const context = processor.compile(origin)
   assert.deepEqual(context.tools.map((tool) => tool.name), ["compact", "language", "workflow", "load", "store"])
-  for (const held of spelled) assert.ok(context.addresses.includes(held.slice(7)), "a skill the system text spells is visible")
   assert.match(messageText(context.messages[0]), /^Execute this invocation using your instructions\.\n\nArgument: \{\}\nArgument address: sha256:[0-9a-f]{64}$/)
   const caller = processor.step(processor.state(origin), ScriptedModel.call("language", { task: "create a program" }))
   const waiting = processor.state(caller)
@@ -207,11 +213,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   assert.match(guide, /source Block may contain one\s+definition or several/)
   assert.match(guide, /There is no\s+execution-selector field/)
   assert.match(guide, /Classical computer execution remains a world-tool action/)
-  let head = processor.step(processor.state(origin), ScriptedModel.call("load", { from: spelled[0]! }))
-  head = await executeResult(processor, memory, head)
-  const loaded = processor.compile(head).messages.at(-1)
-  assert.equal(loaded?.role === "tool" ? loaded.address : undefined, spelled[0])
-  assert.match(messageText(loaded), /^# (terminal|computer) work/)
+  assert.match(context.system, /# computer work[\s\S]*# terminal work/, "the teachings stand in the compiled system from birth")
 })
 
 test("[[name]] in a body links the named system Block by its spelled reference; unknown, self and fenced references are handled", () => {
@@ -570,7 +572,8 @@ test("a generation that carried nothing is a rejection that teaches, not an empt
   const reasoned = processor.step(processor.state(origin), { items: [], finishReason: "stop" })
   assert.equal(readEvent(memory, reasoned).kind, "rejection", "hidden reasoning that ended the generation on an idle line is the same lapse")
   const partial = processor.step(processor.state(origin), { items: [{ kind: "text", text: "half" }], finishReason: "limit" })
-  assert.equal(readEvent(memory, partial).kind, "output", "words that did arrive are kept")
+  const cut = readEvent(memory, partial)
+  assert.ok(cut.kind === "rejection" && cut.reason.startsWith("the output limit cut the words before any tool call"), "THE CUT WORDS: words the limit cut before any call are not a decision and never enter the window")
 })
 
 test("stop hands off visible artifact references and never grants a hidden address", async () => {
@@ -1185,4 +1188,30 @@ test("Machine feeds rejected generations and connected-tool failures back to the
   assert.match(messageText(model.contexts[1]?.messages.findLast(message => message.role === "user" && !isObservation(message))), /generation rejected: call\.tool is not a sha256: reference/)
   assert.match(messageText(model.contexts[2]?.messages.findLast(message => message.role === "tool")), /expected domain failure/)
   assert.deepEqual(machine.trace().events.map(({ event }) => event.kind), ["origin", "observation", "rejection", "observation", "output", "result", "observation", "return"])
+})
+
+test("THE LOOP GUARD'S TEETH: a call the line's latest results answered three times in a row with one value is rejected, not run", () => {
+  const memory = volatileMemory()
+  const root = descriptor(memory, "root", "ROOT")
+  const processor = new Processor(memory, processorOptions)
+  const origin = processor.origin(root, argument(memory))
+  const same = appendValue(memory, { answer: "unchanged" })
+  const ask = (head: Address, question: string, value: Address): Address => {
+    const called = processor.step(processor.state(head), ScriptedModel.call("store", { value: question }))
+    const pending = processor.state(called)
+    assert.equal(pending.status, "waiting", `${question} runs`)
+    return pending.status === "waiting" ? processor.result(called, pending.tools[0]!.request, pending.tools[0]!.slot, value) : called
+  }
+  let head = origin
+  for (let times = 1; times <= 3; times += 1) head = ask(head, "the same question", same)
+  const refused = processor.step(processor.state(head), ScriptedModel.call("store", { value: "the same question" }))
+  const rejection = readEvent(memory, refused)
+  assert.ok(rejection.kind === "rejection" && rejection.reason.startsWith("the same call stands 3 times in a row on this line with the same value each time"), "the fourth identical call is rejected with the standing receipt named")
+  assert.ok(rejection.kind === "rejection" && rejection.reason.includes(reference(same)))
+  assert.equal(readEvent(memory, processor.step(processor.state(refused), ScriptedModel.call("store", { value: "the same question" }))).kind, "rejection", "asking again after the rejection is the same repeat")
+  const changed = ask(refused, "another question", appendValue(memory, { ok: true }))
+  assert.equal(readEvent(memory, ask(changed, "the same question", same)).kind, "result", "another call between may have changed the computer: the count starts over")
+  let varying = origin
+  for (let times = 1; times <= 3; times += 1) varying = ask(varying, "a poll", appendValue(memory, { tick: times }))
+  assert.equal(readEvent(memory, ask(varying, "a poll", appendValue(memory, { tick: 4 }))).kind, "result", "a call whose value changes is progress, never a repeat")
 })

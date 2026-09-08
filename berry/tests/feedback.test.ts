@@ -160,11 +160,14 @@ test("observations are addressed evidence for one decision and survive Bundle re
   assert.deepEqual(processor.compile(observed), context)
   assert.deepEqual(exportBundle(memory, observed), bundle)
 
-  const advanced = processor.step(processor.state(observed), { items: [{ kind: "text", text: "continue" }], finishReason: "limit" })
+  const called = processor.step(processor.state(observed), { items: [{ kind: "text", text: "continue" }, { kind: "call", tool: "store", arguments: { value: "continue" } }], finishReason: "tool" })
+  const pending = processor.state(called)
+  assert.equal(pending.status, "waiting")
+  const advanced = processor.result(called, pending.status === "waiting" ? pending.tools[0]!.request : origin, pending.status === "waiting" ? pending.tools[0]!.slot : 0, appendValue(memory, { ok: true }))
   assert.equal(observation(processor.compile(advanced)), undefined)
   const next = processor.observation(advanced, appendValue(memory, { elapsedMilliseconds: 50 }))
   assert.deepEqual(reading(processor.compile(next)), { elapsedMilliseconds: 50 })
-  assert.equal(processor.compile(next).messages.length, 3)
+  assert.equal(processor.compile(next).messages.length, 4, "input, the words with their call, the receipt, the observation")
   assert.equal(processor.trace(next).events.filter(({ event }) => event.kind === "observation").length, 2)
 
   const clipped = new Processor(memory, { resultBytes: 16 }).compile(observed)
@@ -232,7 +235,7 @@ test("Machine records shared admissions and local frame measurements before ever
     assert.deepEqual(computation["modelSteps"], context.system === "root" ? { admitted } : { admitted, limit: 3, remaining: 3 - admitted })
     assert.equal(context.messages.filter(message => message.role === "user" && !("source" in message)).length, 1)
     const native = responsesInput(context)
-    assert.equal(native.filter(message => JSON.stringify(message).includes("Current machine observation")).length, 1)
+    assert.equal(native.filter(message => JSON.stringify(message).includes("Machine observation for invocation")).length, 1)
     const tail = native.at(-1)
     assert.ok(tail?.type === "message" && tail.role === "user", "the observation is the tail: nothing mutable precedes the conversation")
     assert.equal(native.at(-2)?.type, context.messages.at(-2)?.role === "tool" ? "function_call_output" : "message")
@@ -252,7 +255,7 @@ test("each compiled window extends the previous one minus its observation: nothi
   for (const [index, context] of model.contexts.entries()) {
     const native = responsesInput(context)
     assert.ok(isObservation(context.messages.at(-1)!), "the observation is the last message")
-    assert.equal(native.filter(item => JSON.stringify(item).includes("Current machine observation")).length, 1)
+    assert.equal(native.filter(item => JSON.stringify(item).includes("Machine observation for invocation")).length, 1)
     if (index === 0) continue
     const previous = responsesInput(model.contexts[index - 1]!)
     const prefix = previous.slice(0, -1)
@@ -260,18 +263,23 @@ test("each compiled window extends the previous one minus its observation: nothi
   }
 })
 
-test("under a deadline the observation counts the run's wall clock down beside the steps", async () => {
+test("ONE CLOCK: under a deadline instant every run's observation counts the same wall clock down beside the steps", async () => {
   const memory = volatileMemory()
   const root = descriptor(memory, "root")
-  const model = new ScriptedModel([ScriptedModel.call("store", { value: 1 }), ScriptedModel.say("done")])
+  const model = new ScriptedModel([ScriptedModel.call("store", { value: 1 }), ScriptedModel.say("done"), ScriptedModel.say("again")])
   let now = 0
-  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model, clock: () => now += 250, deadlineMs: 10_000 })
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model, clock: () => now += 250, deadlineAt: 10_000 })
   machine.start(exportBundle(memory, root), appendValue(memory, {}))
   await machine.run(4)
   const run = jsonObject(reading(model.contexts[1]!)["run"], "run")
   const wall = jsonObject(run["wallClock"], "wallClock")
-  assert.equal(wall["limitMilliseconds"], 10_000)
-  assert.equal(wall["remainingMilliseconds"], 10_000 - (run["elapsedMilliseconds"] as number))
+  assert.ok((run["elapsedMilliseconds"] as number) > 0)
+  assert.equal(wall["remainingMilliseconds"], 10_000 - now, "remaining is measured from the instant, not from the run's start")
+  machine.input([{ kind: "text", text: "more" }])
+  await machine.run(2)
+  const second = jsonObject(reading(model.contexts[2]!)["run"], "run")
+  assert.ok((second["elapsedMilliseconds"] as number) < 1000, "a second run's elapsed is its own")
+  assert.equal(jsonObject(second["wallClock"], "wallClock")["remainingMilliseconds"], 10_000 - now, "a second run under the same deadline sees the same clock, not a fresh budget")
   const undated = new ScriptedModel([ScriptedModel.say("done")])
   const free = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => undated, clock: () => now += 250 })
   free.start(exportBundle(memory, root), appendValue(memory, {}))

@@ -128,6 +128,7 @@ test("an external effect receives the stable request and can deduplicate replay"
         completed.set(launch.request, events)
       }
       return {
+        cwd: "/",
         write: (bytes) => Promise.resolve(bytes.length),
         close: () => Promise.resolve(),
         events: () => (async function* () { yield* events })(),

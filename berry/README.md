@@ -125,9 +125,13 @@ in a Block, Bundle, register, or invocation.
 Before each Model generation, Machine records an addressed observation of the
 shared run budget and the current computation's own step usage. The runtime's
 explicit clock also supplies elapsed milliseconds, and under `BERRY_DEADLINE_S`
-the remaining wall clock beside them. The composition's effort governor reads
-the record at the head: after a generation that reached its output limit carrying
-nothing, recovery requests `reasoningEffort: none` through Model. The adapter uses
+the remaining wall clock beside them: one clock, an instant fixed at the
+composition's birth, so every input under it counts the same clock down. The
+composition's effort governor reads the record at the head: after a generation
+that reached its output limit carrying nothing, or words but no call, recovery
+requests `reasoningEffort: none` through Model until a receipt has landed, and
+under a deadline every generation's hidden reasoning is also walled at
+`BERRY_REASONING_SHARE` (default 0.1) of the remaining clock. The adapter uses
 the verified endpoint floor where reasoning cannot be disabled, leaving the
 output budget unchanged. Repeated empty generations extend the recovery period.
 Counts include the admitted
@@ -143,7 +147,8 @@ claim task success.
 The seed's `compact({})` routine summarizes an inherited snapshot in an ordinary
 child frame. Machine also invokes it automatically when the model's own window
 fills to `BERRY_CONTEXT_PRESSURE` (default 0.75): the provider's token count of
-the last generation over the model's context length from the catalog; without
+the last generation over the model's context length from the catalog, or over
+`BERRY_CONTEXT_TOKENS` when the operator names a smaller working window; without
 a length or a count, at 50% of `BERRY_CONTEXT_BYTES` (four bytes per context
 token when the length is known, else 262144 projection bytes). Both paths use the
 descriptor already loaded from the Bundle, the same scheduler and normal child

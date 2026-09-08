@@ -19,6 +19,8 @@ const STDIN_WAIT_MS = 2_000
 const BASH_WALL_MS = 120_000
 /** A stream within this bound rests in the receipt; a longer one rests once as its own Block the receipt names. */
 const INLINE_BYTES = 8_192
+/** One archetype behind one door: any process expected to outlive one foreground wall runs under spawn. */
+const SPAWN_ROAD = "Any process expected to outlive one foreground wall, a server, a REPL, a watcher, a job whose end is awaited, runs under spawn: its exit and its output wake this machine through stdin {process, waitMs}, and it stays after this machine stops."
 const HEAD_CHARS = 1_024
 const ENDED_REMEMBERED = 256
 const STILL_RUNNING = "still running: stdin {process, waitMs} returns further output; stop ends the process"
@@ -103,6 +105,10 @@ class Session {
     this.#process = process
     this.#limit = limit
     this.#driving = this.#drive()
+  }
+
+  get cwd(): string {
+    return this.#process.cwd
   }
 
   /** Resolves when the process has ended, with its exit event when one arrived and the output bytes it produced. */
@@ -342,7 +348,7 @@ export class ComputerTools {
   #bash(): Tool {
     const definition: ToolDefinition = {
       name: "bash",
-      description: `Run one shell line to termination under bash -lc with pipefail, starting in the workspace root, or in cwd when given. Pipes, redirects, heredocs and cd work as typed within the line, and the line's directory and variables end with it: the next line starts fresh. Do not wrap the line in bash -c or quote it again. stdout, stderr, exitCode, signal and ms return as data whatever the status; a stream longer than ${INLINE_BYTES} bytes rests as its own Block the receipt names with its head. input is complete stdin, written whole before EOF; absent, stdin starts closed. Past timeoutMs (default ${BASH_WALL_MS}) the process is stopped and the receipt says so with everything it said; a wall never outlives the run's remaining wall clock. The line returns when the shell exits: a child it leaves in the background, cmd &, stays on the computer, its output discarded unless redirected. A server, a REPL or a watcher this machine will talk to runs under spawn.`,
+      description: `Run one shell line to termination under bash -lc with pipefail, starting in the workspace root, or in cwd when given; the receipt names the directory it started in. Pipes, redirects, heredocs and cd work as typed within the line, and the line's directory and variables end with it: the next line starts fresh. Do not wrap the line in bash -c or quote it again. stdout, stderr, exitCode, signal and ms return as data whatever the status; a stream longer than ${INLINE_BYTES} bytes rests as its own Block the receipt names with its head. input is complete stdin, written whole before EOF; absent, stdin starts closed. Past timeoutMs (default ${BASH_WALL_MS}) the line's process group is ended and the receipt says so with everything it said; a wall never outlives the run's remaining wall clock. The line returns when the shell exits: a child it leaves in the background, cmd &, stays on the computer untracked, its output discarded unless redirected, and the receipt names it. ${SPAWN_ROAD}`,
       parameters: {
         type: "object",
         required: ["command"],
@@ -378,16 +384,27 @@ export class ComputerTools {
             for (const event of run.events) if (event.kind === kind) held = concat(held, event.bytes)
             return held
           }
+          const left = exit?.kind === "exit" ? exit.left : undefined
+          const out = stream("stdout")
+          const err = stream("stderr")
+          const notes = [
+            words,
+            ...(run.timedOut ? [`the foreground wall stood at ${wall} ms${wall < asked ? ` (the run's remaining wall clock, less than the ${asked} ms asked)` : ""} and the line's process group was ended; stdout carried ${out.length} bytes and stderr ${err.length}${out.length + err.length === 0 ? ", nothing was said" : ", shown above"}. ${SPAWN_ROAD}`] : []),
+            ...(left === undefined ? [] : [`left running on the computer, untracked: ${left.join(", ")}; their output goes where the line sent it. ${SPAWN_ROAD}`]),
+          ].filter((note): note is string => note !== undefined)
           return appendValue(memory, {
             ok: true,
             exitCode: exit?.kind === "exit" ? exit.code : null,
             signal: exit?.kind === "exit" ? exit.signal : null,
             ms: run.ms,
-            stdout: streamJson(memory, stream("stdout")),
-            stderr: streamJson(memory, stream("stderr")),
+            cwd: session.cwd,
+            ...(invocation.batch !== undefined && invocation.batch > 1 ? { concurrent: invocation.batch } : {}),
+            stdout: streamJson(memory, out),
+            stderr: streamJson(memory, err),
             ...(run.truncated ? { truncated: true } : {}),
-            ...(words === undefined ? {} : { note: words }),
-            ...(run.timedOut ? { outcome: "timeout", note: `the foreground wall stood at ${wall} ms${wall < asked ? ` (the run's remaining wall clock, less than the ${asked} ms asked)` : ""} and the process was stopped; everything it said is above. A server or a REPL this machine will talk to runs under spawn: its process stays after this machine stops, its output is held for stdin {process, waitMs}` } : {}),
+            ...(left === undefined ? {} : { left }),
+            ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
+            ...(run.timedOut ? { outcome: "timeout" } : {}),
           }, "bash receipt")
         } finally {
           this.#foreground.delete(session)
@@ -399,7 +416,7 @@ export class ComputerTools {
   #spawn(): Tool {
     const definition: ToolDefinition = {
       name: "spawn",
-      description: `Start one persistent process from one shell line under bash -lc, in the workspace root or in cwd: a server, a REPL, a watcher this machine will talk to. The process belongs to the computer, like a file this machine writes: it stays after this machine stops, as long as the computer stands, until it exits or stop ends it. For a command that should simply run and finish, use bash. The response carries the output so far and returns when the process exits, when its output pauses, or after waitMs (default ${SPAWN_WAIT_MS}); the returned process identity works with stdin and stop until the process exits.`,
+      description: `Start one persistent process from one shell line under bash -lc, in the workspace root or in cwd: any process expected to outlive one foreground wall, a server, a REPL, a watcher, a job whose end is awaited. The process belongs to the computer, like a file this machine writes: it stays after this machine stops, as long as the computer stands, until it exits or stop ends it. For a command that runs and finishes within one wall, use bash. The response carries the output so far and returns when the process exits, when its output pauses, or after waitMs (default ${SPAWN_WAIT_MS}); the returned process identity works with stdin and stop until the process exits.`,
       parameters: {
         type: "object",
         required: ["command"],
@@ -424,7 +441,7 @@ export class ComputerTools {
         this.#sessions.set(id, session)
         const observation = await session.observe(waitMs, signal)
         this.#settle(id, observation)
-        return observed(memory, id, observation)
+        return observed(memory, id, observation, { cwd: session.cwd })
       }),
     }
   }

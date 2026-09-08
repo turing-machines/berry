@@ -1,6 +1,6 @@
 ---
 name: terminal-work
-description: The economy of a run under an external budget, a wall clock, a step limit or a waiting operator; load it before the first act of such a run.
+description: The economy of a run under an external budget, a wall clock, a step limit or a waiting operator, standing in every frame such a run opens.
 parameters:
   type: object
   additionalProperties: true

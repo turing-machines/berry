@@ -120,8 +120,9 @@ export const encodeInvocation = (invocation: Invocation): Readonly<{ tool: strin
   args: { tool: reference(invocation.tool), argument: reference(invocation.argument) },
 })
 
-/** remainingMs is the run's remaining wall clock as the invocation starts, when the machine runs under a deadline. */
-export type ToolInvocation = Pick<Invocation, "tool" | "argument"> & Readonly<{ request: Address; slot: number; remainingMs?: number }>
+/** remainingMs is the run's remaining wall clock as the invocation starts, when the machine runs under a deadline;
+ * batch is the number of invocations the same generation launched alongside, one when it launched this alone. */
+export type ToolInvocation = Pick<Invocation, "tool" | "argument"> & Readonly<{ request: Address; slot: number; remainingMs?: number; batch?: number }>
 
 /** A window over the value an invocation returns: the projection shows it and states the next position.
  * A byte window continues with load; a line window continues with the spelling its tool supplies. */

@@ -381,6 +381,26 @@ const applyEdits = (text: string, edits: readonly Edit[]): Readonly<{ text: stri
 
 const fileTool = (definition: ToolDefinition, execute: Tool["execute"], window?: Tool["window"]): Tool => Object.freeze({ definition, execute, ...(window === undefined ? {} : { window }) })
 
+const NEAREST_NAMED = 12
+/** A refusal for an absent path names what stands nearest to it, as edit_file quotes the closest lines: the entries
+ * of its directory, those sharing its name's beginning first, so the retry is a copy of a name that stands. */
+const absent = (files: Files, path: string): string => {
+  const cut = path.lastIndexOf("/")
+  const directory = cut > 0 ? path.slice(0, cut) : cut === 0 ? "/" : "."
+  const held = files.read(directory)
+  if (held === undefined) return `filesystem value does not stand: ${path}; its directory ${directory} does not stand either`
+  if (held.kind !== "directory") return `filesystem value does not stand: ${path}; ${directory} is a file`
+  const wanted = path.slice(cut + 1)
+  const shared = (name: string): number => { let n = 0; while (n < name.length && n < wanted.length && name[n] === wanted[n]) n += 1; return n }
+  const names = held.entries.map((entry) => entry.name).sort((left, right) => shared(right) - shared(left) || compareText(left, right))
+  if (names.length === 0) return `filesystem value does not stand: ${path}; ${directory} is empty`
+  return `filesystem value does not stand: ${path}; ${directory} holds ${names.slice(0, NEAREST_NAMED).join(", ")}${names.length > NEAREST_NAMED ? ` and ${names.length - NEAREST_NAMED} more` : ""}`
+}
+
+/** An optional reference field the model sent empty or null is absent: a placeholder is not a value. */
+const withoutPlaceholders = (args: Readonly<Record<string, Json>>, fields: readonly string[]): Readonly<Record<string, Json>> =>
+  Object.fromEntries(Object.entries(args).filter(([key, value]) => !(fields.includes(key) && (value === null || value === ""))))
+
 export class FileTools {
   readonly tools: readonly Tool[]
   readonly #files: Files
@@ -414,7 +434,7 @@ export class FileTools {
         const path = pathArgument(args, name)
         for (const field of ["offset", "limit"] as const) if (args[field] !== undefined && (!Number.isSafeInteger(args[field]) || (args[field] as number) < 1)) throw new Error(`${name}.${field} must be a positive integer`)
         const value = this.#files.read(path)
-        if (value === undefined) throw new Error(`filesystem value does not stand: ${path}`)
+        if (value === undefined) throw new Error(absent(this.#files, path))
         if (value.kind !== "file") throw new Error(`${name} reads one file and ${path} is a directory. ${LISTING_ROAD}`)
         if (value.size > this.#limits.bytes) throw new Error(`${name} exceeds byte limit ${this.#limits.bytes}`)
         const bytes = fileBytes(value)
@@ -438,15 +458,15 @@ export class FileTools {
     const name = "write_file"
     const definition: ToolDefinition = {
       name,
-      description: "Create one workspace file with exact bytes. Supply complete UTF-8 text, or a visible sha256: Block reference in from: from writes that entire Block however much of it was shown, so a loaded or returned value needs no copying through text. A file that already stands is changed with edit_file at the cost of the changed lines; to replace it whole, pass replace: the visible sha256: reference of its standing content, as returned by read_file or write_file or named as file by edit_file. replace is the compare value: a different current value is refused. The returned value is the written byte Block, the compare value for a later edit_file; replay writes the same value.",
+      description: "Create one workspace file with exact bytes. The body rides in the JSON argument: complete UTF-8 text as the text string, or a visible sha256: Block reference as from, never as a bare argument; from writes that entire Block however much of it was shown, so a loaded or returned value needs no copying through text. A file that already stands is changed with edit_file at the cost of the changed lines; to replace it whole, pass replace: the visible sha256: reference of its standing content, as returned by read_file or write_file or named as file by edit_file. replace is the compare value: a different current value is refused. The returned value is the written byte Block, the compare value for a later edit_file; replay writes the same value.",
       parameters: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" }, text: { type: "string" }, from: { type: "string", pattern: REFERENCE_PATTERN }, replace: { type: "string", pattern: REFERENCE_PATTERN, description: "The standing content this write replaces whole: the sha256: reference read_file or write_file returned for this path. Omit when the file does not exist yet." } } },
     }
     return fileTool(definition,
       async (memory, invocation) => {
-        const args = argumentObject(memory, invocation.argument, name)
+        const args = withoutPlaceholders(argumentObject(memory, invocation.argument, name), ["from", "replace"])
         exactArguments(args, ["path"], ["text", "from", "replace"])
         const path = pathArgument(args, name)
-        if ((args["text"] === undefined) === (args["from"] === undefined)) throw new Error(`${name} requires exactly one of text and from. To write new text, retry with only {path, text}: remove the from field entirely, including empty, null, or placeholder values. To copy a Block, use only {path, from}.`)
+        if ((args["text"] === undefined) === (args["from"] === undefined)) throw new Error(`${name} requires exactly one of text and from. To write new text, retry with only {path, text}. To copy a Block, use only {path, from}.`)
         let source: Address
         if (typeof args["text"] === "string") source = memory.append(encodeUtf8(args["text"]), [])
         else if (args["text"] !== undefined) throw new Error(`${name}.text must be a string`)
@@ -468,7 +488,8 @@ export class FileTools {
           if (current.size > this.#limits.bytes) throw new Error(`${name} exceeds byte limit ${this.#limits.bytes}`)
           const standing = memory.append(fileBytes(current), [])
           if (standing.equals(source)) return source
-          if (args["replace"] === undefined) throw new Error(`${name} refused: ${path} already stands (${current.size} bytes); change it with edit_file at the cost of the changed lines, or replace it whole with replace: the visible sha256: reference of its standing content, as returned by read_file or write_file or named as file by edit_file`)
+          // A refusal that names a repair carries the literal repair: the standing content's reference, to copy.
+          if (args["replace"] === undefined) throw new Error(`${name} refused: ${path} already stands (${current.size} bytes); change it with edit_file at the cost of the changed lines, or replace it whole by repeating this call with replace: "${reference(standing)}", the reference of its standing content`)
           const expected = argumentEdge(memory, invocation.argument, args["replace"], `${name}.replace`)
           if (!standing.equals(expected)) throw new Error(`${name} refused because the file changed after it was read: replace does not name the standing content of ${path}`)
         } else if (args["replace"] !== undefined) throw new Error(`${name}.replace names standing content, but nothing stands at ${path}; write without replace`)
@@ -510,7 +531,7 @@ export class FileTools {
         let source: string
         try { source = decodeUtf8(expectedBlock.data()) } catch { throw new Error(`${name} source is not UTF-8`) }
         const current = this.#files.read(path)
-        if (current === undefined) throw new Error(`filesystem value does not stand: ${path}`)
+        if (current === undefined) throw new Error(absent(this.#files, path))
         if (current.kind !== "file") throw new Error(`filesystem value is not a file: ${path}`)
         if (current.size > this.#limits.bytes) throw new Error(`${name} exceeds byte limit ${this.#limits.bytes}`)
         const currentAddress = memory.append(fileBytes(current), [])

@@ -14,23 +14,51 @@ const REFERENCE = new RegExp(`\\[\\[(${NAME})\\]\\]`, "g")
 
 type BodyPart = Uint8Array | Readonly<{ symbol: string; value: "reference" }>
 
-const bodyParts = (descriptor: ContextDescriptorSource, source: SourceSet): Readonly<{ parts: readonly BodyPart[]; references: readonly string[] }> => {
+/** THE TRANSCLUSION: a line that is exactly `{{name}}` is another definition's body written here, whole. A teaching
+ * whose trigger stands whenever this frame stands (an attached computer, a wall clock) is the frame's own words
+ * from birth, not a load the model must think of; `[[name]]` stays for teachings only the model can see the need
+ * of. Fenced code is left as written; an inclusion may include, never itself or an ancestor. */
+const INCLUSION = new RegExp(`^\\{\\{(${NAME})\\}\\}$`)
+
+const fenced = (line: string, fence: Readonly<{ marker: string; length: number }> | undefined): Readonly<{ marker: string; length: number }> | undefined => {
+  if (fence !== undefined) {
+    const closing = line.trim()
+    return closing.length >= fence.length && [...closing].every((character) => character === fence.marker) ? undefined : fence
+  }
+  const opening = /^(`{3,}|~{3,})/.exec(line)?.[1]
+  return opening === undefined ? undefined : { marker: opening[0] as string, length: opening.length }
+}
+
+const expanded = (descriptor: ContextDescriptorSource, source: SourceSet, stack: readonly string[] = []): Readonly<{ body: string; inclusions: readonly string[] }> => {
+  const inclusions: string[] = []
+  let fence: Readonly<{ marker: string; length: number }> | undefined
+  const lines = descriptor.body.split("\n").map((line) => {
+    const before = fence
+    fence = fenced(line, fence)
+    const name = before === undefined && fence === undefined ? INCLUSION.exec(line)?.[1] : undefined
+    if (name === undefined) return line
+    const included = source.get(name)
+    if (included === undefined) throw new Error(`${descriptor.name}: {{${name}}} names no definition`)
+    if (name === descriptor.name || stack.includes(name)) throw new Error(`${descriptor.name}: {{${name}}} includes itself`)
+    const inner = expanded(included, source, [...stack, descriptor.name])
+    for (const held of [name, ...inner.inclusions]) if (!inclusions.includes(held)) inclusions.push(held)
+    return inner.body
+  })
+  return Object.freeze({ body: lines.join("\n"), inclusions: Object.freeze(inclusions) })
+}
+
+const bodyParts = (descriptor: ContextDescriptorSource, source: SourceSet): Readonly<{ parts: readonly BodyPart[]; references: readonly string[]; inclusions: readonly string[] }> => {
   const parts: BodyPart[] = []
   const references: string[] = []
+  const { body, inclusions } = expanded(descriptor, source)
   let text = ""
   let fence: Readonly<{ marker: string; length: number }> | undefined
   const flush = (): void => { if (text !== "") { parts.push(encodeUtf8(text)); text = "" } }
-  for (const [index, line] of descriptor.body.split("\n").entries()) {
+  for (const [index, line] of body.split("\n").entries()) {
     const separator = index === 0 ? "" : "\n"
-    if (fence !== undefined) {
-      const closing = line.trim()
-      if (closing.length >= fence.length && [...closing].every((character) => character === fence!.marker)) fence = undefined
-      text += separator + line
-      continue
-    }
-    const opening = /^(`{3,}|~{3,})/.exec(line)?.[1]
-    if (opening !== undefined) {
-      fence = { marker: opening[0] as string, length: opening.length }
+    const before = fence
+    fence = fenced(line, fence)
+    if (before !== undefined || fence !== undefined) {
       text += separator + line
       continue
     }
@@ -49,7 +77,7 @@ const bodyParts = (descriptor: ContextDescriptorSource, source: SourceSet): Read
     text += line.slice(at)
   }
   flush()
-  return Object.freeze({ parts: Object.freeze(parts), references: Object.freeze(references) })
+  return Object.freeze({ parts: Object.freeze(parts), references: Object.freeze(references), inclusions })
 }
 
 const target = (descriptor: ContextDescriptorSource): RelocatableBlock => {
@@ -68,7 +96,9 @@ const reachable = (source: SourceSet, root: string): ReadonlySet<string> => {
     if (descriptor === undefined) throw new Error(`source dependency is unresolved: ${name}`)
     found.add(name)
     for (const tool of descriptor.tools) visit(tool)
-    for (const skill of bodyParts(descriptor, source).references) visit(skill)
+    const body = bodyParts(descriptor, source)
+    for (const skill of body.references) visit(skill)
+    for (const included of body.inclusions) visit(included)
   }
   visit(root)
   return found

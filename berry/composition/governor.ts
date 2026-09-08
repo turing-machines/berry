@@ -3,7 +3,7 @@ import type { Memory } from "../memory/memory.ts"
 import type { GenerationOptions } from "../model.ts"
 import { readEvent } from "../processor/record.ts"
 import { predecessor } from "../processor/registers.ts"
-import { EMPTY_GENERATION_REASON } from "../processor/processor.ts"
+import { spiralReason } from "../processor/processor.ts"
 import { decodeJson, isJsonObject } from "../utils/json.ts"
 
 export type Effort = GenerationOptions & Readonly<{ reason: "opening" | "trouble" | "routine" | "spiral"; spirals: number }>
@@ -26,9 +26,11 @@ const refused = (memory: Memory, value: Address): boolean => {
  * made qemu seven times faster and turned every judgment-heavy task into a blind loop, hbox 28 → 183 steps, ocaml
  * 64 → 256, cython's package-wide search skipped; the model's own judgment of when to think beat the heuristic.
  * The governor intervenes only where the record shows that judgment failed: a spiral, a rejected generation that
- * carried nothing, whether the output limit cut it or hidden reasoning ended it, reduces effort for the next 2^(k-1) generations
- * after the k-th spiral on the line: hidden reasoning off (or at the endpoint's floor) so the model is pushed to
- * act, the output budget whole, since visible work is never what spiralled. */
+ * delivered nothing, whether the output limit cut it or hidden reasoning ended it, reduces effort until the next
+ * 2^(k-1) receipts have landed on the line after the k-th spiral: hidden reasoning off (or at the endpoint's floor)
+ * so the model is pushed to act, the output budget whole, since visible work is never what spiralled. CALM UNTIL A
+ * RECEIPT: a call made is not yet an act observed; the calm holds until the computer has answered, so a spiral
+ * cannot recur at full price on the generation after the one that acted. */
 export const effort = (memory: Memory, head: Address): Effort => {
   let spirals = 0
   let produced = 0
@@ -37,12 +39,14 @@ export const effort = (memory: Memory, head: Address): Effort => {
   let cursor: Address | undefined = head
   let event = readEvent(memory, cursor)
   for (;;) {
-    if (event.kind === "rejection" && event.reason === EMPTY_GENERATION_REASON) spirals += 1
+    if (event.kind === "rejection" && spiralReason(event.reason)) spirals += 1
     else if (event.kind === "output" || event.kind === "return" || event.kind === "rejection") {
-      if (spirals === 0) produced += 1
       if (event.kind === "rejection" && !opened) trouble = true
       else opened = true
-    } else if (event.kind === "result" && !opened && refused(memory, event.value)) trouble = true
+    } else if (event.kind === "result") {
+      if (spirals === 0) produced += 1
+      if (!opened && refused(memory, event.value)) trouble = true
+    }
     cursor = predecessor(memory, event)
     if (cursor === undefined) break
     event = readEvent(memory, cursor)

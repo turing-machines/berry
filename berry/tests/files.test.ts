@@ -384,11 +384,31 @@ test("write_file creates: a standing file is changed by edit_file or replaced wh
   const first = await call({ path: "note.txt", text: "one\n" })
   assert.equal(standing, "one\n")
   assert.equal((await call({ path: "note.txt", text: "one\n" })).toString(), first.toString(), "writing the standing content again is the replay, not a change")
-  await assert.rejects(call({ path: "note.txt", text: "two\n" }), /already stands \(4 bytes\); change it with edit_file at the cost of the changed lines, or replace it whole with replace/)
+  await assert.rejects(call({ path: "note.txt", text: "two\n" }), /already stands \(4 bytes\); change it with edit_file at the cost of the changed lines, or replace it whole by repeating this call with replace: "sha256:[0-9a-f]{64}"/)
   assert.equal(standing, "one\n", "a refused write leaves the file")
   const second = await call({ path: "note.txt", text: "two\n", replace: reference(first) }, [first])
   assert.equal(standing, "two\n")
   await assert.rejects(call({ path: "note.txt", text: "three\n", replace: reference(first) }, [first]), /changed after it was read: replace does not name the standing content/)
   assert.equal(standing, "two\n")
   await assert.rejects(call({ path: "other.txt", text: "x", replace: reference(second) }, [second]), /nothing stands at other.txt; write without replace/)
+})
+
+test("a refusal for an absent path names what stands nearest, and a placeholder from is absent", async () => {
+  const memory = volatileMemory()
+  const held: Files = {
+    read: (path) => path === "src" ? { kind: "directory", entries: [{ name: "knot.py", value: file("k") }, { name: "kn_util.py", value: file("u") }, { name: "README", value: file("r") }] }
+      : path === "src/knot.py" ? file("k") : undefined,
+    write: () => undefined,
+  }
+  const tools = new FileTools(held, limits)
+  const read = selected(tools, "read_file")
+  const call = (tool: Tool, args: Json) => tool.execute(memory, invocation(memory, tool, materialize(memory, context(), args, `${tool.definition.name} arguments`)))
+  await assert.rejects(call(read, { path: "src/kno.py" }), /filesystem value does not stand: src\/kno\.py; src holds knot\.py, kn_util\.py, README/, "the directory's entries, those sharing the name's beginning first")
+  await assert.rejects(call(read, { path: "elsewhere/x.py" }), /does not stand: elsewhere\/x\.py; its directory elsewhere does not stand either/)
+  let standing = ""
+  const files: Files = { read: (path) => path === "note.txt" && standing !== "" ? file(standing) : undefined, write: (_path, value) => { if (value.kind === "file") standing = text(value.read()) } }
+  const write = selected(new FileTools(files, limits), "write_file")
+  await call(write, { path: "note.txt", text: "one\n", from: "" })
+  assert.equal(standing, "one\n", "an empty from is no from")
+  await assert.rejects(call(write, { path: "note.txt", text: "two\n", replace: null }), /already stands/, "a null replace is no replace")
 })

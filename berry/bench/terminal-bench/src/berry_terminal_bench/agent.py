@@ -47,6 +47,11 @@ STEPS = os.environ.get("BERRY_STEPS", "256")
 MAX_OUTPUT = os.environ.get("BERRY_MAX_OUTPUT", "32768")
 # The working-window bound (compaction starts at half of it); unset, the machine's default stands and the summary says so.
 CONTEXT_BYTES = os.environ.get("BERRY_CONTEXT_BYTES")
+# THE WINDOW HAS A PRICE: the working window in the model's tokens, below the catalog's context length. Measured on
+# TB 2.1 first-20 round 2 (2026-09-08): a generation at 200k+ input tokens took 8.6 s against 3.8 s below 50k with the
+# cache at 98%, and a task that grew to 336k tokens under 0.75 of a 1M window timed out; compaction at 0.75 of 200k
+# keeps every generation near the cheap end.
+CONTEXT_TOKENS = os.environ.get("BERRY_CONTEXT_TOKENS", "200000")
 NODE_MAJOR = 24  # package.json engines: node >= 24
 PASSTHROUGH_KEYS = ("OPENROUTER_API_KEY", "OPENAI_API_KEY", "SERPER_API_KEY")
 
@@ -154,6 +159,7 @@ class BerryAgent(BaseInstalledAgent):
                 f"BERRY_COMPUTER_UNSAFE=1 BERRY_DIR={LOGS}/.berry BERRY_WORKSPACE=/app "
                 f"BERRY_MODEL={model} BERRY_STEPS={shlex.quote(STEPS)} BERRY_MAX_OUTPUT={shlex.quote(MAX_OUTPUT)} "
                 + (f"BERRY_CONTEXT_BYTES={shlex.quote(CONTEXT_BYTES)} " if CONTEXT_BYTES else "")
+                + (f"BERRY_CONTEXT_TOKENS={shlex.quote(CONTEXT_TOKENS)} " if CONTEXT_TOKENS else "")
                 + (f"BERRY_DEADLINE_S={deadline} " if deadline is not None else "")
                 + "LOG=trace "
                 f"node scripts/task.ts --file {LOGS}/instruction.md "

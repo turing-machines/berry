@@ -87,7 +87,6 @@ returned. Do not announce an action without issuing it in the same response.
    else of this window reaches the whole except what stands on the computer and
    in memory by reference.
 
-Skills are teachings you load into this frame with `load`; select them before
-the first outside act:
-- mutable external files or processes require [[computer-work]]
-- an explicit external budget, a wall clock or a step limit requires [[terminal-work]]
+{{computer-work}}
+
+{{terminal-work}}

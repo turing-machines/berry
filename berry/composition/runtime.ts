@@ -42,6 +42,10 @@ export class Composition {
   readonly #computerTools: ComputerTools
   #modelName: string
   readonly #overrides: Readonly<{ maxOutput?: number; reasoningWall?: number; reasoningEffort?: ReasoningEffort }>
+  /** ONE CLOCK: the instant BERRY_DEADLINE_S names on the machine's clock, from the composition's birth. */
+  readonly #deadlineAt: number | undefined
+  /** THE WALL IN THE BUDGET'S UNIT: the share of the remaining wall clock one generation may spend on hidden reasoning. */
+  readonly #reasoningShare: number
   #model: Model
 
   constructor(values: Readonly<Record<string, string | undefined>>, argument?: Json) {
@@ -82,6 +86,10 @@ export class Composition {
     const reasoningEffort = this.environment.get("BERRY_REASONING_EFFORT")
     if (reasoningEffort !== undefined && !(REASONING_EFFORTS as readonly string[]).includes(reasoningEffort)) throw new Error(`BERRY_REASONING_EFFORT must be one of ${REASONING_EFFORTS.join(", ")}`)
     this.#overrides = { ...(maxOutput > 0 ? { maxOutput } : {}), ...(reasoningWall > 0 ? { reasoningWall } : {}), ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort as ReasoningEffort }) }
+    const deadlineS = this.environment.integer("BERRY_DEADLINE_S", 0)
+    this.#deadlineAt = deadlineS > 0 ? performance.now() + deadlineS * 1000 : undefined
+    this.#reasoningShare = Number(this.environment.get("BERRY_REASONING_SHARE") ?? "0.1")
+    if (!(this.#reasoningShare > 0 && this.#reasoningShare <= 1)) throw new Error("BERRY_REASONING_SHARE must lie in (0, 1]")
     this.#model = this.#factory.create(this.#modelName, this.#overrides)
 
     const heads = new FileHead(directory)
@@ -141,13 +149,17 @@ export class Composition {
         const held = effort(memory, registers.head)
         this.logger.channel("governor")[held.reason === "routine" ? "trace" : "info"]("effort", held)
         const model = this.#model
-        return { generate: (context, signal) => model.generate(context, signal, held) }
+        // THE WALL IN THE BUDGET'S UNIT: under a deadline, hidden reasoning is bounded by a share of what remains.
+        const wall = (): Readonly<{ reasoningWallMs?: number }> => this.#deadlineAt === undefined ? {} : { reasoningWallMs: Math.max(1, Math.round(this.#reasoningShare * Math.max(0, this.#deadlineAt - performance.now()))) }
+        return { generate: (context, signal) => model.generate(context, signal, { ...held, ...wall() }) }
       },
       resultBytes: this.environment.integer("BERRY_RESULT_BYTES", 16 * 1024),
       // THE WINDOW IS THE MODEL'S: pressure is the provider's own token count over the catalog's context length, and
       // compaction starts at BERRY_CONTEXT_PRESSURE of it; BERRY_CONTEXT_BYTES is the machine's admission wall over
       // the bytes it can see before sending, four bytes per context token when the length is known, else 256 KB.
-      contextTokens: () => catalog.entry(this.#modelName).context,
+      // THE WINDOW HAS A PRICE: BERRY_CONTEXT_TOKENS names a working window below the model's own, where each
+      // generation's cost is the operator's to pay; the smaller of the two is the window pressure is measured against.
+      contextTokens: () => ((declared, own) => own === undefined ? (declared > 0 ? declared : undefined) : declared > 0 ? Math.min(declared, own) : own)(this.environment.integer("BERRY_CONTEXT_TOKENS", 0), catalog.entry(this.#modelName).context),
       contextPressure: Number(this.environment.get("BERRY_CONTEXT_PRESSURE") ?? "0.75"),
       contextBytes: this.environment.integer("BERRY_CONTEXT_BYTES", 0) > 0 ? this.environment.integer("BERRY_CONTEXT_BYTES", 0) : ((tokens) => tokens === undefined ? 256 * 1024 : 4 * tokens)(catalog.entry(this.#modelName).context),
       compaction: root => readContextDescriptor(memory, root).tools.find(address => readContextDescriptor(memory, address).name === "compact"),
@@ -156,7 +168,8 @@ export class Composition {
       yield: createHostYield(),
       frameSteps: this.environment.integer("BERRY_FRAME_STEPS", 256),
       clock: () => performance.now(),
-      ...(this.environment.integer("BERRY_DEADLINE_S", 0) > 0 ? { deadlineMs: this.environment.integer("BERRY_DEADLINE_S", 0) * 1000 } : {}),
+      // ONE CLOCK: BERRY_DEADLINE_S counts from the composition's birth; every run under it sees the same instant.
+      ...(this.#deadlineAt === undefined ? {} : { deadlineAt: this.#deadlineAt }),
     })
     if (bundle === undefined) machine.start()
     else machine.start(bundle, appendValue(memory, argument === undefined ? {} : argument, "origin argument"))

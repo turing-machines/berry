@@ -1,8 +1,8 @@
 import { encodeUtf8 } from "../utils/utf8.ts"
 import { spawn, spawnSync, type ChildProcessByStdio } from "node:child_process"
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs"
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs"
 import { open, type FileHandle } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { setPriority, tmpdir } from "node:os"
 import { join, relative, resolve } from "node:path"
 import type { Writable } from "node:stream"
 import type { Computer, ComputerEvent, ComputerLaunch, ComputerProcess } from "../world/computer.ts"
@@ -14,6 +14,28 @@ const SPECIAL_ROOTS = new Set(["/dev", "/proc", "/tmp", SANDBOX_WORKSPACE])
 const EPILOGUE = '"$@"; rc=$?; set -- /proc/[0-9]*; left=$(($# - 2)); if [ "$left" -gt 0 ]; then printf "\\n[%s process(es) this command started were still running and end with it]\\n" "$left" >&2; fi; exit $rc\n'
 /** The output files are read this often while the process lives, and once more after it exits. */
 const POLL_MS = 50
+/** THE COMPUTER'S PROCESSES YIELD TO THE MACHINE: a launched process and everything it forks run at this niceness, so
+ * the record and the window are served at the machine's own speed whatever the workload it started. */
+const WORKLOAD_NICENESS = 10
+const LEFT_NAMED = 10
+
+/** The processes still alive in a process group, "pid command" each, as /proc shows them; empty where /proc is not readable. */
+const survivors = (group: number, except: number): readonly string[] => {
+  const left: string[] = []
+  let names: string[]
+  try { names = readdirSync("/proc") } catch { return left }
+  for (const name of names) {
+    const pid = Number(name)
+    if (!Number.isInteger(pid) || pid === except) continue
+    try {
+      const stat = readFileSync(`/proc/${name}/stat`, "utf8")
+      const close = stat.lastIndexOf(")")
+      const fields = stat.slice(close + 2).split(" ")
+      if (Number(fields[2]) === group) left.push(`${pid} ${stat.slice(stat.indexOf("(") + 1, close)}`)
+    } catch { /* gone between the listing and the read */ }
+  }
+  return left
+}
 const READ_CHUNK = 256 * 1024
 
 export type HostComputerOptions = Readonly<{
@@ -87,9 +109,10 @@ export class HostComputer implements Computer {
     } finally {
       for (const sink of sinks) closeSync(sink)
     }
+    if (child.pid !== undefined) try { setPriority(child.pid, WORKLOAD_NICENESS) } catch { /* the computer keeps its own scheduling */ }
     // THE LISTENER STANDS BEFORE THE FIRST YIELD: the process owns its child from the instant of the spawn, so an
     // exit that arrives while anything else is awaited, the output files opening among it, is never lost.
-    const process = new HostProcess(child, output, this.#grace, lifetime)
+    const process = new HostProcess(child, output, this.#grace, lifetime, isolated === undefined ? cwd : join(SANDBOX_WORKSPACE, relative(this.#root, cwd)), isolated === undefined)
     if (isolated !== undefined) {
       const options = child.stdio[ISOLATOR_ARGS_FD] as Writable
       options.on("error", () => undefined)
@@ -153,8 +176,11 @@ export class HostComputer implements Computer {
 type Stream = { readonly kind: "stdout" | "stderr"; readonly handle: FileHandle; offset: number }
 
 class HostProcess implements ComputerProcess {
+  readonly cwd: string
   readonly #child: ChildProcessByStdio<Writable, null, null>
   readonly #output: string
+  /** Whether the process group outlives the line: in a sandbox the namespace ends with it and the epilogue counts. */
+  readonly #groupOutlives: boolean
   readonly #streams: Stream[] = []
   readonly #queue: ComputerEvent[] = []
   readonly #closed: Promise<void>
@@ -171,7 +197,9 @@ class HostProcess implements ComputerProcess {
   #terminating = false
   #stdinClosed = false
 
-  constructor(child: ChildProcessByStdio<Writable, null, null>, output: string, grace: number, lifetime: AbortSignal) {
+  constructor(child: ChildProcessByStdio<Writable, null, null>, output: string, grace: number, lifetime: AbortSignal, cwd: string, groupOutlives: boolean) {
+    this.cwd = cwd
+    this.#groupOutlives = groupOutlives
     this.#child = child
     this.#output = output
     this.#grace = grace
@@ -189,7 +217,8 @@ class HostProcess implements ComputerProcess {
       }
     })
     child.once("exit", (code, signal) => {
-      this.#exit = { kind: "exit", code, signal }
+      const left = this.#groupOutlives && child.pid !== undefined ? survivors(child.pid, child.pid) : []
+      this.#exit = { kind: "exit", code, signal, ...(left.length === 0 ? {} : { left: left.slice(0, LEFT_NAMED) }) }
       this.#wake?.()
     })
     if (lifetime.aborted) this.terminate()

@@ -152,8 +152,13 @@ Markdown frontend `[[name]]` inside a definition body is a reference to that
 definition's system Block, rendered as the name followed by the spelled
 reference: the linker spells it and the body's system Block carries it as an
 edge, so the skill it names is visible to the Model and `load`
-brings it into the frame. Fenced code is left as written; a reference to an
-unknown definition or to the definition's own system is refused. The linker writes dependencies before referrers and
+brings it into the frame. THE TRANSCLUSION: a line that is exactly `{{name}}`
+is that definition's body written here whole; a teaching whose trigger stands
+whenever the frame stands (an attached computer, a wall clock) is the frame's
+own words from birth, not a load the model must think of, and the seed
+transcludes computer-work and terminal-work into shell and workflow. Fenced
+code is left as written; a reference to an unknown definition, to the
+definition's own system, or an inclusion of itself or an ancestor is refused. The linker writes dependencies before referrers and
 erases every symbol. A symbolic dependency
 cycle is rejected because a direct content-addressed cycle has no finite
 construction under the standing-parent law.
@@ -331,7 +336,9 @@ boundary; its value is an ordinary standing Block. It advances only `head`,
 never opens or revives a frame, completes an invocation, or changes the argument.
 It is invalid on a waiting or terminal computation. This is distinct from
 operator input, model output, and a result belonging to an actual invocation.
-The Model has no operation to mint an observation event.
+The Model has no operation to mint an observation event. THE OBSERVATION IS
+DATA: its preamble carries no conversational framing to echo, only the sample's
+attribution and the execution meaning of ending a turn.
 
 An output without `source` records a Model generation. `source="machine"`
 records invocations initiated by the Machine; it admits only invocation items,
@@ -576,7 +583,12 @@ Shown arguments expose their own edges, never recursively expand linked artifact
 and remain recorded task data rather than new instructions. Target and argument
 Addresses are visible; child execution history is not. Completed calls disappear
 from the list on the next admission, and identical calls retain distinct invocation
-IDs. This is a pure projection of the selected graph, not a persisted task registry
+IDs. THE LOOP GUARD names a call whose tool, argument and value all stand at the
+same addresses as an earlier result on the line, with the count and the
+distance; its teeth: a call the line's latest results already answered
+`REPEAT_LIMIT` (3) times in a row with one value, no other call between, is
+rejected rather than run, naming the standing receipt, since the computer did
+not change between them. This is a pure projection of the selected graph, not a persisted task registry
 or another Machine measurement. Recompilation and Bundle replay reconstruct it.
 Processor supplies the message content and its explicit attribution to Machine
 and the current invocation. The preamble identifies sampled evidence and explains
@@ -688,10 +700,13 @@ invocation is pending on the line or something arrived since the snapshot. A
 tool call the limit interrupted is such a generation, carrying why, and never a
 provider failure. Model selection reads the record at the registers' head: the
 composition's effort governor leaves hidden reasoning to the model's own
-judgment and intervenes where the record shows it failed: an empty-generation
-rejection requests `reasoningEffort: "none"` for a run of generations that doubles
-with each spiral on the line, leaving the output budget untouched. One spiral
-affects one generation; repeated spirals extend recovery. The opening of a line, trouble
+judgment and intervenes where the record shows it failed: a spiral, the
+rejection of a generation that delivered nothing, empty or cut by the output
+limit before any call whatever words it carried (THE CUT WORDS: such words never
+enter the window), requests `reasoningEffort: "none"` until a run of receipts
+has landed on the line that doubles with each spiral, leaving the output budget
+untouched. CALM UNTIL A RECEIPT: one spiral holds until one receipt lands, a
+call made not yet being an act observed; repeated spirals extend recovery. The opening of a line, trouble
 (a refused invocation or a rejected generation since the last output) and a
 routine continuation are named for the log and retain the configured model default.
 Applying reduced reasoning to every routine was measured (minimax-m3, 2026-09-07)
@@ -707,7 +722,11 @@ The composition's reasoning wall bounds the spiral itself: under
 `BERRY_REASONING_CHARS` a generation streams, and hidden reasoning past the
 wall before any visible item ends it in flight as that same empty limited
 generation, at the wall's cost rather than the output ceiling's; an endpoint
-that streams no hidden reasoning never reaches the wall. A provider failure reported inside a response body (`server_error`,
+that streams no hidden reasoning never reaches the wall. THE WALL IN THE
+BUDGET'S UNIT: under a deadline the composition also passes each generation
+`reasoningWallMs`, `BERRY_REASONING_SHARE` (default 0.1) of the remaining wall
+clock, counted from the first hidden token; whichever wall is crossed first ends
+the generation, so one thought cannot cost a fixed share of a shrinking run. A provider failure reported inside a response body (`server_error`,
 `rate_limit_exceeded`) is retried like its HTTP kin. `BERRY_MAX_OUTPUT` is deployment policy over one
 generation's output, and `BERRY_REASONING_EFFORT` over the configured model's hidden
 reasoning; the catalog holds the model's own ceiling and effort. A
@@ -1079,7 +1098,11 @@ THE NUMERIC FACE: a tool observation carries the argument's and the receipt's
 addresses and sizes and their top-level numbers, booleans and nulls; words are
 payload and stay in the record. Machine observations delimit the idle wait for
 children and connected tools, and the model observation carries the gauge the
-generation sees: frame steps, elapsed and remaining wall clock. Computer
+generation sees: frame steps, elapsed and remaining wall clock. ONE CLOCK: the
+deadline is an instant on the machine's clock (`deadlineAt`, set by the
+composition at its birth from `BERRY_DEADLINE_S`), not a span from each run's
+start, so a second input under the same deadline observes the same remaining
+clock the operator quotes, never a fresh budget. Computer
 observations delimit process launch, exit with its code and output size, the
 release of a process the machine lets go, and the shutdown that counts what
 still runs. A Terminal-Bench attempt runs at `trace`.
@@ -1232,9 +1255,18 @@ projections. It does not interpret Block data, mutate registers, choose Models,
 link source symbols, or maintain a second head. Host capabilities such as a
 Computer remain explicit graph-blind ports. Computer has one launch operation
 over stable `request`, command, optional working directory, and optional
-environment. The returned process exposes byte writes, stdin close, ordered
-output events, termination, and release. `ComputerTools` alone owns the live
-process table and projects that port as four atomic tools.
+environment. The returned process exposes its starting directory as the
+computer spells it, byte writes, stdin close, ordered output events, an exit
+that names the processes the line left alive in its group where the computer
+can see them, termination, and release. `ComputerTools` alone owns the live
+process table and projects that port as four atomic tools. THE RECEIPT NAMES
+THE SHELL'S FACTS: a bash receipt carries the directory the line started in,
+the calls launched alongside it by the same generation (`concurrent`), the
+survivors it left (`left`, with the words that they are the computer's and
+untracked), and on the wall that the line's process group was ended with the
+bytes each stream carried; "shown above" is spelled only when something was
+said. The computer's processes run below the machine's priority, so the record
+and the window are served at the machine's own speed whatever the workload.
 
 THE PROCESS IS THE COMPUTER'S. A process the machine starts belongs to the
 computer it runs on, as a file the machine writes does; a session is the

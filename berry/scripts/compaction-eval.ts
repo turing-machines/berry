@@ -95,7 +95,7 @@ const suites = await Promise.allSettled(models.map(async name => {
     const compacted = scenario !== "baseline"
     const makeMachine = (heads: VolatileHead) => new Machine({ memory, heads, resultBytes: limits.resultBytes, contextBytes: limits.contextBytes,
       ...(compacted ? { compaction: () => prepared.compact } : {}),
-      frameSteps: limits.frameSteps, clock: () => performance.now(), deadlineMs: limits.timeoutMs, yield: createHostYield(),
+      frameSteps: limits.frameSteps, clock: () => performance.now(), deadlineAt: performance.now() + limits.timeoutMs, yield: createHostYield(),
       observe: event => {
         trace.push(event)
         diagnostics.observe(event)

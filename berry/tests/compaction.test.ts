@@ -34,7 +34,9 @@ const defer = <T>() => {
   return { promise, resolve }
 }
 const text = (context: Context) => context.messages.filter(message => !isObservation(message)).flatMap(message => message.content.map(part => part.kind === "text" ? part.text : "")).join("\n")
-const ongoing = (words: string): Generation => ({ items: [{ kind: "text", text: words }], finishReason: "limit" })
+/** Words that keep the turn open ride with a call, as a model's ongoing turn does: THE CUT WORDS makes a limited
+ * generation without a call a rejection, never an output. */
+const ongoing = (words: string): Generation => ({ items: [{ kind: "text", text: words }, { kind: "call", tool: "store", arguments: { value: words.slice(0, 64) } }], finishReason: "tool" })
 
 test("manual compaction inherits a frozen window, runs in parallel and returns through the ordinary result path", { timeout: 10_000 }, async () => {
   const memory = volatileMemory()

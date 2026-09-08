@@ -61,9 +61,6 @@ paths one test touches. The candidate stands without its scaffolding: a symlink,
 a PATH shim, a copied binary or a stub added on the way is removed before
 finishing, and a build is proved from clean when the request names a build.
 
-Skills are teachings you load into this frame with `load`; their words then
-govern the work here. Select them before the first outside act and when
-evidence changes the work's structure; observe the load, then act:
-- mutable external files or processes require [[computer-work]]
-- an explicit external budget, a wall clock, a step limit or a waiting operator,
-  requires [[terminal-work]]
+{{computer-work}}
+
+{{terminal-work}}
