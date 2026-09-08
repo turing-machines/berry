@@ -1,8 +1,9 @@
 """
 Harbor agent adapter for Berry — the language machine as a Terminal-Bench agent.
 
-The agent is INSTALLED in the task container (node via nvm, the repo at a
-pinned ref) and RUN once per task: the
+The agent is INSTALLED in the task container from what the host carries in
+(the node runtime, the repo at a pinned ref, its node_modules: the container
+fetches nothing, so a broken download never costs a trial) and RUN once per task: the
 instruction is the machine's startup argument, the machine runs to idle with the shell
 Computer attached (BERRY_COMPUTER_UNSAFE=1 — the container is the sandbox).
 The task directory /app IS the machine workspace (BERRY_WORKSPACE=/app): one
@@ -27,6 +28,7 @@ The container gets the repo as a tarball of the local commit (git archive
 HEAD) — no clone, no credential; commit before you run.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -37,7 +39,6 @@ from pathlib import Path
 from typing import override
 
 from harbor.agents.installed.base import BaseInstalledAgent
-from harbor.agents.installed.node_install import nvm_node_install_snippet
 from harbor.agents.model_connection import ModelConnectionSpec
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
@@ -52,10 +53,12 @@ CONTEXT_BYTES = os.environ.get("BERRY_CONTEXT_BYTES")
 # cache at 98%, and a task that grew to 336k tokens under 0.75 of a 1M window timed out; compaction at 0.75 of 200k
 # keeps every generation near the cheap end.
 CONTEXT_TOKENS = os.environ.get("BERRY_CONTEXT_TOKENS", "200000")
-NODE_MAJOR = 24  # package.json engines: node >= 24
+NODE_VERSION = "24.20.0"  # package.json engines: node >= 24; the official linux-x64 build, fetched once on the host
+NODE_DIST = f"https://nodejs.org/dist/v{NODE_VERSION}/node-v{NODE_VERSION}-linux-x64.tar.gz"
 PASSTHROUGH_KEYS = ("OPENROUTER_API_KEY", "OPENAI_API_KEY", "SERPER_API_KEY")
 
 AGENT_HOME = "$HOME/berry"
+NODE_HOME = "$HOME/node"
 RUNNER = Path(__file__).with_name("task.ts")
 LOGS = "/logs/agent/berry"
 
@@ -88,21 +91,45 @@ class BerryAgent(BaseInstalledAgent):
             subprocess.run(["git", "archive", "--format=tar.gz", "-o", str(archive), "HEAD"], cwd=REPO_ROOT, check=True)
         return archive, commit
 
+    @staticmethod
+    def _node_archive() -> Path:
+        """The node runtime, fetched once on the host with retries and kept; the container never talks to nodejs.org."""
+        archive = Path(tempfile.gettempdir()) / f"node-v{NODE_VERSION}-linux-x64.tar.gz"
+        if not archive.exists():
+            part = archive.with_suffix(".part")
+            subprocess.run(["curl", "-fsSL", "--http1.1", "--retry", "5", "--retry-all-errors", "-o", str(part), NODE_DIST], check=True)
+            part.replace(archive)
+        return archive
+
+    @staticmethod
+    def _modules_archive() -> Path:
+        """The host's node_modules as one tarball, keyed by the lockfile; the container never talks to the registry."""
+        lock = hashlib.sha256((REPO_ROOT / "package-lock.json").read_bytes()).hexdigest()[:16]
+        archive = Path(tempfile.gettempdir()) / f"berry-modules-{lock}.tar.gz"
+        if not archive.exists():
+            part = archive.with_suffix(".part")
+            subprocess.run(["tar", "-czf", str(part), "-C", str(REPO_ROOT), "node_modules"], check=True)
+            part.replace(archive)
+        return archive
+
     @override
     async def install(self, environment: BaseEnvironment) -> None:
-        await self.ensure_system_dependencies(environment, ("curl", "bash", "tar"))
+        await self.ensure_system_dependencies(environment, ("bash", "tar"))
         archive, commit = self._archive()
+        await environment.upload_file(self._node_archive(), "/tmp/node.tar.gz")
         await environment.upload_file(archive, "/tmp/berry.tar.gz")
+        await environment.upload_file(self._modules_archive(), "/tmp/berry-modules.tar.gz")
         await environment.upload_file(RUNNER, "/tmp/berry-task.ts")
         await self.exec_as_agent(
             environment,
             command=(
                 "set -euo pipefail; "
-                f"{nvm_node_install_snippet(NODE_MAJOR)} && "
-                f"rm -rf {AGENT_HOME} && mkdir -p {AGENT_HOME} && tar -xzf /tmp/berry.tar.gz -C {AGENT_HOME} && "
+                f"rm -rf {AGENT_HOME} {NODE_HOME} && mkdir -p {AGENT_HOME} {NODE_HOME} && "
+                f"tar -xzf /tmp/node.tar.gz -C {NODE_HOME} --strip-components=1 && "
+                f"tar -xzf /tmp/berry.tar.gz -C {AGENT_HOME} && tar -xzf /tmp/berry-modules.tar.gz -C {AGENT_HOME} && "
                 f"mkdir -p {AGENT_HOME}/scripts && cp /tmp/berry-task.ts {AGENT_HOME}/scripts/task.ts && "
                 f"echo {shlex.quote(commit)} > {AGENT_HOME}/.berry-commit && "
-                f"cd {AGENT_HOME} && npm ci --ignore-scripts --no-audit --no-fund"
+                f"{NODE_HOME}/bin/node --version"
             ),
         )
 
@@ -154,7 +181,7 @@ class BerryAgent(BaseInstalledAgent):
         await self.exec_as_agent(
             environment,
             command=(
-                f". ~/.nvm/nvm.sh; cd {AGENT_HOME} && set -o pipefail; "
+                f"export PATH={NODE_HOME}/bin:$PATH; cd {AGENT_HOME} && set -o pipefail; "
                 f"mkdir -p {LOGS}/.berry; "
                 f"BERRY_COMPUTER_UNSAFE=1 BERRY_DIR={LOGS}/.berry BERRY_WORKSPACE=/app "
                 f"BERRY_MODEL={model} BERRY_STEPS={shlex.quote(STEPS)} BERRY_MAX_OUTPUT={shlex.quote(MAX_OUTPUT)} "
