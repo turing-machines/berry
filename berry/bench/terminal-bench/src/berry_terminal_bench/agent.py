@@ -45,6 +45,8 @@ from harbor.models.agent.context import AgentContext
 REPO_ROOT = Path(__file__).resolve().parents[4]
 STEPS = os.environ.get("BERRY_STEPS", "256")
 MAX_OUTPUT = os.environ.get("BERRY_MAX_OUTPUT", "32768")
+# The working-window bound (compaction starts at half of it); unset, the machine's default stands and the summary says so.
+CONTEXT_BYTES = os.environ.get("BERRY_CONTEXT_BYTES")
 NODE_MAJOR = 24  # package.json engines: node >= 24
 PASSTHROUGH_KEYS = ("OPENROUTER_API_KEY", "OPENAI_API_KEY", "SERPER_API_KEY")
 
@@ -151,6 +153,7 @@ class BerryAgent(BaseInstalledAgent):
                 f"mkdir -p {LOGS}/.berry; "
                 f"BERRY_COMPUTER_UNSAFE=1 BERRY_DIR={LOGS}/.berry BERRY_WORKSPACE=/app "
                 f"BERRY_MODEL={model} BERRY_STEPS={shlex.quote(STEPS)} BERRY_MAX_OUTPUT={shlex.quote(MAX_OUTPUT)} "
+                + (f"BERRY_CONTEXT_BYTES={shlex.quote(CONTEXT_BYTES)} " if CONTEXT_BYTES else "")
                 + (f"BERRY_DEADLINE_S={deadline} " if deadline is not None else "")
                 + "LOG=trace "
                 f"node scripts/task.ts --file {LOGS}/instruction.md "

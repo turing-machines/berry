@@ -30,7 +30,7 @@ const secondLook = (seconds: number): string =>
 const composition = new Composition(process.env)
 const started = Date.now()
 const deadlineMs = Number(process.env["BERRY_DEADLINE_S"] ?? 0) * 1000
-const summary: Record<string, unknown> = { model: composition.modelName, origin: composition.world.head.toString() }
+const summary: Record<string, unknown> = { model: composition.modelName, origin: composition.world.head.toString(), contextBytes: Number(process.env["BERRY_CONTEXT_BYTES"] ?? 256 * 1024) }
 try {
   const result = await composition.world.input([{ kind: "text", text }])
   summary.steps = result.steps
