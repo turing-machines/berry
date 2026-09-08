@@ -68,7 +68,7 @@ test("manual compaction inherits a frozen window, runs in parallel and returns t
   assert.ok(summaryContext, "parent has a generation while the compactor is pending")
   assert.match(text(summaryContext), /OLD SOURCE/)
   assert.match(text(summaryContext), /preserve evidence/)
-  assert.deepEqual(summaryContext.tools.map(tool => tool.name), ["load", "store"])
+  assert.deepEqual(summaryContext.tools.map(tool => tool.name), ["load", "store", "call"])
   const sourceText = text(summaryContext)
   machine.input([{ kind: "text", text: "NEW OPERATOR CORRECTION" }])
   workerResult.resolve(ScriptedModel.say("NEW WORKER RESULT"))
@@ -226,7 +226,7 @@ test("context admission counts binary and continuation bytes and refuses an irre
   let calls = 0
   const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 30_000, contextBytes: 10_000, model: () => ({ generate: async () => { calls += 1; return ScriptedModel.say("never") } }) })
   machine.start(exportBundle(memory, descriptor(memory, "root")), appendValue(memory, { large: "x".repeat(20_000) }))
-  await assert.rejects(machine.run(2), /context projection requires/)
+  await assert.rejects(machine.run(2), /needs a window of/)
   assert.equal(calls, 0)
 })
 
@@ -408,7 +408,7 @@ test("an inherited frame has a bounded source reserve for its own load and conti
     assert.equal(accepted, continuationBytes === 14_000 ? 1 : 0)
     assert.equal(machine.registers.base.equals(origin), continuationBytes === 80_000)
     assert.equal(failures.length, continuationBytes === 80_000 ? 1 : 0)
-    if (failures.length > 0) assert.match(failures[0]!, /exceeding 72000/)
+    if (failures.length > 0) assert.match(failures[0]!, /over its limit of 72000/)
   }
 })
 
@@ -506,6 +506,38 @@ test("THE RETURN CYCLE: the last admitted generation of a frame carries no tools
   assert.ok(workerContexts[0]!.tools.length > 0 && workerContexts[1]!.tools.length === 0, "the second admission, the frame's last, offered no tools")
   assert.deepEqual(failures, [], "the frame returned instead of exceeding its steps")
   assert.match(text(machine.compile()), /the note/, "the worker's words reached the root")
+  assert.equal(machine.status, "terminal")
+})
+
+test("THE RETURN STANDS: a frame that returned at its last admitted generation with a child still open is joined with that return when the child lands, never killed at its limit", { timeout: 10_000 }, async () => {
+  const memory = volatileMemory()
+  const leaf = descriptor(memory, "leaf")
+  const worker = descriptor(memory, "worker", [leaf])
+  const root = descriptor(memory, "root", [worker])
+  const failures: string[] = []
+  const workerReturned = defer<void>()
+  let workerGenerations = 0
+  let rootGenerations = 0
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, frameSteps: 2, observe: event => {
+    if (event.kind === "machine.invocation.failure") failures.push(event.reason)
+  }, model: () => ({ generate: async context => {
+    if (context.system === "leaf") { await workerReturned.promise; return ScriptedModel.say("leaf done") }
+    if (context.system === "worker") {
+      workerGenerations += 1
+      if (context.tools.length > 0) return ScriptedModel.call("leaf", {})
+      // The leaf lands only after the worker's return is appended: the return cycle's words with a child still open.
+      void setImmediate().then(() => workerReturned.resolve())
+      return ScriptedModel.say("the note")
+    }
+    rootGenerations += 1
+    return rootGenerations === 1 ? ScriptedModel.call("worker", {}) : ScriptedModel.say("done")
+  } }) })
+  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  machine.input([{ kind: "text", text: "go" }])
+  await machine.run(12)
+  assert.equal(workerGenerations, 2, "the worker generated twice: the call, then the return cycle while the leaf was still open")
+  assert.deepEqual(failures, [], "the frame was joined with its standing return, not killed at its limit")
+  assert.match(text(machine.compile()), /"status":"completed"[^\n]*the note/, "the root received the worker's words as a completed result")
   assert.equal(machine.status, "terminal")
 })
 

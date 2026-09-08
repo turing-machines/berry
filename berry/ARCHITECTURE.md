@@ -715,7 +715,10 @@ limit before any call whatever words it carried (THE CUT WORDS: such words never
 enter the window), requests `reasoningEffort: "none"` until a run of receipts
 has landed on the line that doubles with each spiral, leaving the output budget
 untouched. CALM UNTIL A RECEIPT: one spiral holds until one receipt lands, a
-call made not yet being an act observed; repeated spirals extend recovery. The opening of a line, trouble
+call made not yet being an act observed, and it ends there: every spiral is
+judged fresh, since a wall in the budget's unit cuts the model's judgment for
+the budget's sake, and a run of spirals must not hold a task's ending at no
+reasoning. The opening of a line, trouble
 (a refused invocation or a rejected generation since the last output) and a
 routine continuation are named for the log and retain the configured model default.
 Applying reduced reasoning to every routine was measured (minimax-m3, 2026-09-07)
@@ -904,26 +907,22 @@ not recursively expand a closure. An edge of the system Block becomes
 addressable only when its exact spelling occurs in the rendered system text;
 an unprinted edge conveys no authority. ContextDescriptor and direct-tool Addresses are
 not made addressable merely because their ToolDefinitions became model tools.
-The raw `call` tool is advertised only when at least one visible Block satisfies
-its target operand contract. Its target schema enumerates exactly the
-already-visible connected tools and valid ContextDescriptors, using the same
-predicate as invocation validation. This is the domain of an operation, not a
-type of Address or a stored classification of Blocks. Every Block remains
-available under the other interpretations their operations permit. All visible
-addresses remain available to load, store and mention in final speech. Named tools remain available through their existing direct bindings.
-Newly loaded or built references satisfying this operand contract enter the next projection without
-registration or aliases. The schema is guidance at the Model boundary;
-invocation still validates visibility and callability deterministically.
-The visible set crosses the Model boundary as a canonically sorted frozen array,
-so the Context used to validate a Generation cannot be widened by the Model.
-An invisible-reference rejection names the operand path and instructs the Model
-to copy an exact reference. If exactly one already-visible Address is within
-two character insertions, deletions, or substitutions, the diagnostic names it
-as a possible transcription repair. This also applies to a malformed reserved
-reference, including one with a missing or extra hexadecimal character. Model
-reference validation observes the original spelling before strict Address parsing,
-at every nested operand path. This is a hint only: no Address is silently
-substituted, no invocation is recorded, and visibility remains unchanged.
+THE TOOL LIST IS FIXED AT BIRTH: the raw `call` tool is declared in every
+window of a frame's life, its target a plain `sha256:` reference validated at
+execution by visibility (a target that is not visible is a rejection naming
+it), never an enum of what happens to be visible, so the callable surface and
+the provider's cached prefix stay constant across generations. This is the
+domain of an operation, not a type of Address or a stored classification of
+Blocks. Every Block remains available under the other interpretations their
+operations permit. All visible addresses remain available to load, store and
+mention in final speech. Named tools remain available through their existing
+direct bindings. THE RETURN STANDS WHEN CHILDREN JOIN: a frame that returned
+at its last admitted generation while children were open is not ended by its
+limit when they land; their results are recorded after the return as evidence
+and the frame is terminal, joined with that return. THE ANSWER IS NOT ITS
+TIMING: the loop guard reads a receipt without its volatile `ms`, so a line
+that asks the computer the same question and gets the same answer is seen
+whatever the act took.
 
 ## 11. Invocation and tools
 
@@ -1111,7 +1110,16 @@ generation sees: frame steps, elapsed and remaining wall clock. ONE CLOCK: the
 deadline is an instant on the machine's clock (`deadlineAt`, set by the
 composition at its birth from `BERRY_DEADLINE_S`), not a span from each run's
 start, so a second input under the same deadline observes the same remaining
-clock the operator quotes, never a fresh budget. Computer
+clock the operator quotes, never a fresh budget. THE CLOCK'S ZERO RESERVES THE
+RETURN: within `returnReserveMs` (`BERRY_RETURN_RESERVE_MS`, default 15000) of
+the deadline the next generation is the last admitted, compiled without tools
+so its words are the return; at zero no generation is admitted and the machine
+names the exhaustion (`machine.exhausted`), so a run ends with words before the
+deadline and never generates past it. THE OBSERVATION NAMES WHAT LIVES: what
+the composition holds alive outside the record, the processes attached to the
+machine (identity, state, age, bytes said), rides the observation as
+`processes`, so a model never has to infer a process's death from an
+observation that lists only child invocations. Computer
 observations delimit process launch, exit with its code and output size, the
 release of a process the machine lets go, and the shutdown that counts what
 still runs. A Terminal-Bench attempt runs at `trace`.
@@ -1274,8 +1282,19 @@ the calls launched alongside it by the same generation (`concurrent`), the
 survivors it left (`left`, with the words that they are the computer's and
 untracked), and on the wall that the line's process group was ended with the
 bytes each stream carried; "shown above" is spelled only when something was
-said. The computer's processes run below the machine's priority, so the record
-and the window are served at the machine's own speed whatever the workload.
+said. THE WALL ENDS THE GROUP: past the grace, whatever the line's process
+group still holds is killed whether or not the shell has exited, so a child
+that ignores SIGTERM (apt-get, a daemon) does not outlive the wall holding its
+locks against the next line; `left` names what escaped the group, sampled after
+the kill. THE RECEIPT FITS ITS WINDOW: both streams share one inline bound, so
+a receipt is read whole and never as a partial view of itself. What a process
+the machine lets go outlives is declared by the composition to ComputerTools
+(`persistent`: the shared computer keeps it, the sandbox ends with the
+machine) and every description and note is worded from that one fact; nothing
+but a child frame's result or operator input wakes the machine, and a process
+is read by `stdin {process, waitMs}`. The computer's processes run below the
+machine's priority, so the record and the window are served at the machine's
+own speed whatever the workload.
 
 THE PROCESS IS THE COMPUTER'S. A process the machine starts belongs to the
 computer it runs on, as a file the machine writes does; a session is the

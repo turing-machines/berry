@@ -19,7 +19,7 @@ import type { Memory } from "../memory/memory.ts"
 import { Processor } from "../processor/processor.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
 import { appendValue, type Tool } from "../processor/invocation.ts"
-import { reference, parseReference } from "../processor/references.ts"
+import { reference, parseReference, REFERENCE_PATTERN } from "../processor/references.ts"
 import { decodeJson, encodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import type { Context, Model } from "../model.ts"
 import { appendEvent, decodeContent, invocationAt, readEvent, requestId } from "../processor/record.ts"
@@ -203,7 +203,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   const processor = new Processor(memory, processorOptions)
   const origin = processor.origin(root, argument(memory))
   const context = processor.compile(origin)
-  assert.deepEqual(context.tools.map((tool) => tool.name), ["compact", "language", "workflow", "load", "store"])
+  assert.deepEqual(context.tools.map((tool) => tool.name), ["compact", "language", "workflow", "load", "store", "call"])
   assert.match(messageText(context.messages[0]), /^Execute this invocation using your instructions\.\n\nArgument: \{\}\nArgument address: sha256:[0-9a-f]{64}$/)
   const caller = processor.step(processor.state(origin), ScriptedModel.call("language", { task: "create a program" }))
   const waiting = processor.state(caller)
@@ -278,7 +278,7 @@ test("Processor lowers a ContextDescriptor tool to canonical invocation and pres
   const childContext = processor.compile(frame)
   assert.equal(childContext.system, "CHILD")
   assert.match(messageText(childContext.messages[0]), /^Execute this invocation using your instructions\.\n\nArgument: \{"job":"x"\}\nArgument address: sha256:[0-9a-f]{64}$/)
-  assert.deepEqual(childContext.tools.map((tool) => tool.name), ["load", "store"])
+  assert.deepEqual(childContext.tools.map((tool) => tool.name), ["load", "store", "call"])
 
   const returned = processor.step(processor.state(frame), ScriptedModel.say("done"))
   caller = processor.select(caller, returned)
@@ -360,7 +360,7 @@ test("large historical operands stay addressable without expanding the call hist
   assert.deepEqual(decodeJson(memory.get(argumentAddress)!.data()), value)
   assert.ok(JSON.stringify(call.args).length < 200)
   const requested = context.tools.find((tool) => tool.name === "call")
-  assert.deepEqual(requested?.parameters["properties"], { tool: { type: "string", enum: [reference(child)] }, argument: {} })
+  assert.deepEqual(requested?.parameters["properties"], { tool: { type: "string", pattern: REFERENCE_PATTERN }, argument: {} })
 })
 
 test("a noncallable target rejection hints only a unique already-visible callable", () => {
@@ -373,7 +373,7 @@ test("a noncallable target rejection hints only a unique already-visible callabl
   const origin = processor.origin(root, appendValue(memory, { self: reference(child), data: reference(data) }))
   const visible = processor.compile(origin).addresses
   const selector = processor.compile(origin).tools.find((tool) => tool.name === "call")
-  assert.deepEqual(selector?.parameters["properties"], { tool: { type: "string", enum: [reference(child)] }, argument: {} })
+  assert.deepEqual(selector?.parameters["properties"], { tool: { type: "string", pattern: REFERENCE_PATTERN }, argument: {} })
   const rejected = processor.step(processor.state(origin), ScriptedModel.call("call", { tool: reference(data), argument: {} }))
   const event = readEvent(memory, rejected)
   assert.ok(event.kind === "rejection")
@@ -388,8 +388,7 @@ test("a noncallable target rejection hints only a unique already-visible callabl
   for (const targets of [[], [child, other]]) {
     const start = processor.origin(root, appendValue(memory, { targets: targets.map(reference), data: reference(data) }))
     const call = processor.compile(start).tools.find((tool) => tool.name === "call")
-    if (targets.length === 0) assert.equal(call, undefined)
-    else assert.deepEqual(call?.parameters["properties"], { tool: { type: "string", enum: targets.map(reference).sort() }, argument: {} })
+    assert.deepEqual(call?.parameters["properties"], { tool: { type: "string", pattern: REFERENCE_PATTERN }, argument: {} }, "THE TOOL LIST IS FIXED AT BIRTH: call is declared whatever is visible, its target validated by visibility")
     const head = processor.step(processor.state(start), ScriptedModel.call("call", { tool: reference(data), argument: {} }))
     const rejection = readEvent(memory, head)
     assert.ok(rejection.kind === "rejection")
@@ -407,13 +406,13 @@ test("loading a graph exposes callable references without promoting data or hidd
   const root = descriptor(memory, "root", "ROOT")
   const processor = new Processor(memory, processorOptions)
   const origin = processor.origin(root, appendValue(memory, { directory: reference(directory) }))
-  assert.equal(processor.compile(origin).tools.some((tool) => tool.name === "call"), false)
+  assert.equal(processor.compile(origin).tools.some((tool) => tool.name === "call"), true, "THE TOOL LIST IS FIXED AT BIRTH: the surface does not grow when a callable reference is loaded")
   let head = processor.step(processor.state(origin), ScriptedModel.call("load", { from: reference(directory) }))
   head = await executeResult(processor, memory, head)
   const before = exportBundle(memory, head)
   const context = processor.compile(head)
   const selector = context.tools.find((tool) => tool.name === "call")
-  assert.deepEqual(selector?.parameters["properties"], { tool: { type: "string", enum: [reference(child)] }, argument: {} })
+  assert.deepEqual(selector?.parameters["properties"], { tool: { type: "string", pattern: REFERENCE_PATTERN }, argument: {} })
   assert.ok(context.addresses.includes(data.toString()))
   assert.ok(!context.addresses.includes(hidden.toString()))
   assert.deepEqual(processor.compile(head), context)
@@ -558,7 +557,7 @@ test("a load past the end names the source size and no window ever mints a Block
   assert.equal(windowed?.role === "tool" ? windowed.address : undefined, reference(stored))
   assert.equal(memory.get(new Block(new TextEncoder().encode("defg"), []).address), undefined, "the window is a projection, not a stored slice")
   head = processor.step(processor.state(head), ScriptedModel.call("load", { from: reference(stored), offset: 40 }))
-  await assert.rejects(executeResult(processor, memory, head), /load\.offset 40 exceeds the source size of 10 bytes \(sha256:[0-9a-f]{64}\); the window is shown from the result, never as a new Block/)
+  await assert.rejects(executeResult(processor, memory, head), /load\.offset 40 exceeds the source size of 10 bytes \(sha256:[0-9a-f]{64}\); offset at most 10: the whole value is load \{"from":"sha256:[0-9a-f]{64}"\}, and a window is an offset and length inside it/)
 })
 
 test("a generation that carried nothing is a rejection that teaches, not an empty turn", () => {
@@ -760,7 +759,7 @@ test("load and store select one value without unfolding its neighbors", async ()
     assert.ok(part?.kind === "text")
     const evidence = JSON.parse(part.text)
     assert.deepEqual(evidence.result, { address: reference(artifact), value })
-    assert.deepEqual(evidence.references, [{ address: reference(descendant), contentShown: false, load: { from: reference(descendant) } }])
+    assert.deepEqual(evidence.references, [{ address: reference(descendant), bytes: memory.get(descendant)!.data().length, contentShown: false, load: { from: reference(descendant) } }], "an unshown neighbor carries its size beside the load road")
     assert.ok(context.addresses.includes(descendant.toString()))
     assert.ok(!context.addresses.includes(hidden.toString()))
     assert.ok(!part.text.includes('"total":22'))
@@ -936,7 +935,7 @@ test("malformed links reject before a value is appended and store cannot acquire
   const store = waiting.tools[0]!
   assert.equal((await store.execute(memory, store)).toString(), target.toString())
   const uncarried = memory.append(encodeJson({ value: reference(target) }), [])
-  assert.throws(() => store.execute(memory, { ...store, argument: uncarried }), /not carried/)
+  assert.throws(() => store.execute(memory, { ...store, argument: uncarried }), /store\.value names sha256:[0-9a-f]{64}, which the argument Block does not carry as an edge/)
   const legacy = memory.append(encodeJson({ data: "00", edges: [] }), [])
   assert.throws(() => store.execute(memory, { ...store, argument: legacy }), /missing argument: value/)
 })
@@ -1135,7 +1134,7 @@ test("nested ContextDescriptor visibility and scheduling derive only from direct
       if (current === "A") return ScriptedModel.say("A_DONE")
       if (current === "B") return ScriptedModel.say("B_DONE")
       if (current === "MIDDLE" && results === 0) {
-        assert.deepEqual(context.tools.map((tool) => tool.name), ["a", "b", "load", "store"])
+        assert.deepEqual(context.tools.map((tool) => tool.name), ["a", "b", "load", "store", "call"])
         return ScriptedModel.bundle({ tool: "a", args: {} }, { tool: "b", args: {} })
       }
       if (current === "MIDDLE") return ScriptedModel.say("MIDDLE_DONE")
@@ -1206,7 +1205,7 @@ test("THE LOOP GUARD'S TEETH: a call the line's latest results answered three ti
   for (let times = 1; times <= 3; times += 1) head = ask(head, "the same question", same)
   const refused = processor.step(processor.state(head), ScriptedModel.call("store", { value: "the same question" }))
   const rejection = readEvent(memory, refused)
-  assert.ok(rejection.kind === "rejection" && rejection.reason.startsWith("the same call stands 3 times in a row on this line with the same value each time"), "the fourth identical call is rejected with the standing receipt named")
+  assert.ok(rejection.kind === "rejection" && rejection.reason.startsWith("the same call with the same argument answered with this same value 3 times in a row on this line"), "the fourth identical call is rejected with the standing receipt named")
   assert.ok(rejection.kind === "rejection" && rejection.reason.includes(reference(same)))
   assert.equal(readEvent(memory, processor.step(processor.state(refused), ScriptedModel.call("store", { value: "the same question" }))).kind, "rejection", "asking again after the rejection is the same repeat")
   const changed = ask(refused, "another question", appendValue(memory, { ok: true }))

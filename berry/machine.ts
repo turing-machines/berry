@@ -1,6 +1,6 @@
 import { errorMessage } from "./utils/errors.cjs"
 import { observeSafely } from "./utils/observation.ts"
-import { decodeJson, encodeJson, isJsonObject } from "./utils/json.ts"
+import { decodeJson, encodeJson, isJsonObject, type Json } from "./utils/json.ts"
 import { Address } from "./memory/address.ts"
 import type { Block } from "./memory/block.ts"
 import { exportBundle, importBundle, type Bundle } from "./memory/bundle.ts"
@@ -44,6 +44,7 @@ export type MachineTrace =
   | Readonly<{ kind: "machine.run.end"; head: string; steps: number }>
   | Readonly<{ kind: "machine.run.cancelled"; head: string; steps: number }>
   | Readonly<{ kind: "machine.fault"; head?: string; reason: string }>
+  | Readonly<{ kind: "machine.exhausted"; head: string }>
 
 export type MachineObserver = (event: MachineTrace | ProcessorTrace) => void
 
@@ -62,6 +63,12 @@ export type MachineOptions = Readonly<{
   /** ONE CLOCK: the deadline is an instant on the machine's clock, not a span from each run's start, so every run
    * opened under it observes the same remaining wall clock the operator quotes; the observation counts it down. */
   deadlineAt?: number
+  /** THE CLOCK'S ZERO RESERVES THE RETURN: within this many milliseconds of the deadline the next generation is the
+   * last admitted, compiled without tools so its words are the return; at zero no generation is admitted. */
+  returnReserveMs?: number
+  /** THE OBSERVATION NAMES WHAT LIVES: what the composition holds alive outside the record (attached processes),
+   * sampled into the observation before each generation. */
+  live?: () => readonly Json[]
   /** Portable working-window bound. An inherited frame also reserves one frozen
    * source window; automatic compaction starts at half the working bound. */
   contextBytes?: number
@@ -125,6 +132,8 @@ export class Machine {
   #driving = false
   #inputWake: (() => void) | undefined
   readonly #deadlineAt: number | undefined
+  readonly #returnReserveMs: number
+  readonly #live: MachineOptions["live"]
   readonly #contextBytes: number
   readonly #compaction: MachineOptions["compaction"]
   readonly #contextTokens: MachineOptions["contextTokens"]
@@ -141,6 +150,9 @@ export class Machine {
     if (options.frameSteps !== undefined && (!Number.isSafeInteger(options.frameSteps) || options.frameSteps < 1)) throw new Error("frameSteps must be a positive integer")
     if (options.deadlineAt !== undefined && !Number.isFinite(options.deadlineAt)) throw new Error("deadlineAt must be a finite instant")
     this.#deadlineAt = options.deadlineAt
+    this.#returnReserveMs = options.returnReserveMs ?? 15_000
+    if (!Number.isSafeInteger(this.#returnReserveMs) || this.#returnReserveMs < 0) throw new Error("returnReserveMs must be a non-negative integer")
+    this.#live = options.live
     this.#memory = options.memory
     this.#heads = options.heads
     this.#model = options.model
@@ -342,13 +354,21 @@ export class Machine {
           const limitBytes = this.#contextBytes * (inherited ? 2 : 1)
           const compacting = this.#compactionTarget?.equals(state.compiled.target) === true
           const frameLimit = state.registers.frame === undefined ? undefined : compacting ? Math.min(this.#frameSteps ?? 12, 12) : this.#frameSteps
-          if (frameLimit !== undefined && frameSteps >= frameLimit) throw new InvocationFailure(new Error(`frame exceeded ${frameLimit} processor steps`))
+          if (frameLimit !== undefined && frameSteps >= frameLimit) {
+            const last = readEvent(this.#memory, state.registers.head)
+            throw new InvocationFailure(new Error(`frame ${state.compiled.context.request} (${readContextDescriptor(this.#memory, state.compiled.target).name}) ended at its limit of ${frameLimit} generations in this run without a return: its last generation ${last.kind === "rejection" ? `was rejected (${last.reason})` : "made a call instead of ending with words"}; calling the routine again starts a fresh child`))
+          }
           if (budget.steps >= budget.maxSteps) throw new Error(`machine exceeded ${budget.maxSteps} processor steps`)
           const step = budget.steps + 1
           const now = this.#time()
           const elapsedMilliseconds = now === undefined || budget.started === undefined ? undefined : now - budget.started
           if (elapsedMilliseconds !== undefined && elapsedMilliseconds < 0) throw new Error("machine clock precedes run start")
           const remainingMilliseconds = this.#remainingMs(now)
+          // THE CLOCK'S ZERO RESERVES THE RETURN: at zero nothing more is admitted; within the reserve, one last
+          // generation without tools, so the frame ends with words before the deadline and not after it.
+          if (remainingMilliseconds === 0) { this.#observe?.({ kind: "machine.exhausted", head: state.registers.head.toString() }); return scope.head() }
+          const atReserve = remainingMilliseconds !== undefined && remainingMilliseconds <= this.#returnReserveMs
+          const processes = this.#live?.() ?? []
           const value = this.#memory.append(encodeJson({
             run: {
               start: budget.start.toString(),
@@ -361,8 +381,9 @@ export class Machine {
               modelSteps: { admitted: frameSteps + 1, ...(frameLimit === undefined ? {} : { limit: frameLimit, remaining: frameLimit - frameSteps - 1 }) },
               // THE RETURN CYCLE: the observation states that this is the frame's last admitted generation; the
               // processor then compiles it without tools, so a frame at its step limit ends with words.
-              ...(frameLimit !== undefined && frameSteps + 1 === frameLimit ? { lastGeneration: true } : {}),
+              ...((frameLimit !== undefined && frameSteps + 1 === frameLimit) || atReserve ? { lastGeneration: true } : {}),
             },
+            ...(processes.length === 0 ? {} : { processes }),
             currentGenerationIncluded: true,
             context: { projectionBytes: contextBytes(state.compiled.context), limitBytes, observationIncluded: false, ...windowFill(this.#memory, state.registers.head, this.#contextTokens?.()) },
           }), [])
@@ -373,7 +394,7 @@ export class Machine {
           if (size > limitBytes) {
             if (state.children.some(child => this.#compactionTarget?.equals(child.tool))) { await wait(); continue }
             if (this.#compact(scope, true)) continue
-            throw new InvocationFailure(new Error(`context projection requires ${size} bytes, exceeding ${limitBytes}`))
+            throw new InvocationFailure(new Error(`frame ${state.compiled.context.request} (${readContextDescriptor(this.#memory, state.compiled.target).name}) needs a window of ${size} bytes, over its limit of ${limitBytes}, and no compaction could shrink it, so it ended without a return; give it a smaller argument or split its work, calling the routine again starts a fresh child`))
           }
           budget.steps += 1
           frameSteps += 1
@@ -387,7 +408,8 @@ export class Machine {
           }).catch((error: unknown) => {
             this.#observe?.({ kind: "machine.model.failed", head: decision.toString(), step, cancelled: cancellation.aborted })
             cancellation.throwIfAborted()
-            throw new InvocationFailure(error)
+            // A child's failure is a result its parent reads, so it names the road; the root's failure is the run's own.
+            throw new InvocationFailure(registers.frame === undefined ? error : new Error(`the child's model call failed: ${errorMessage(error)}; calling the routine again starts a fresh child`, { cause: error }))
           })
           this.#observe?.({ kind: "machine.model.end", head: decision.toString(), step, finishReason: generation.finishReason, items: generation.items.length })
           if (this.#yield !== undefined) await this.#yield(cancellation)

@@ -8,7 +8,7 @@ import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
-import { Processor } from "../processor/processor.ts"
+import { Processor, REASONING_WALL_REASON } from "../processor/processor.ts"
 
 const descriptor = (memory: Memory): Address => {
   const system = memory.append(new TextEncoder().encode("root"), [])
@@ -53,11 +53,8 @@ test("the effort governor reduces reasoning only after a spiral, calm until a re
   assert.equal(at(second).spirals, 2, "with or without the observation at the head")
   const third = processor.step(processor.state(second), { items: [], finishReason: "stop" })
   assert.equal(at(third).spirals, 3, "hidden reasoning that ended the generation empty is the same spiral")
-  assert.deepEqual(at(landed(act(third), appendValue(memory, { error: "refused" }))), { reasoningEffort: "none", reason: "spiral", spirals: 3 }, "reduced effort after three spirals holds past the first act, trouble or not")
-  let head = third
-  for (let produced = 1; produced <= 4; produced += 1) {
-    head = landed(act(head), appendValue(memory, { ok: true }))
-    assert.equal(at(head).spirals, produced < 4 ? 3 : 0, `after three spirals reduced effort holds for four generations (${produced})`)
-  }
-  assert.equal(at(head).reason, "routine")
+  assert.equal(at(processor.step(processor.state(third), { items: [], finishReason: "limit", limit: REASONING_WALL_REASON })).spirals, 4, "THE WALL'S WORD: a generation the reasoning wall cut is the same spiral")
+  assert.deepEqual(at(act(third)), { reasoningEffort: "none", reason: "spiral", spirals: 3 }, "reduced effort after three spirals holds until a receipt lands")
+  const head = landed(act(third), appendValue(memory, { error: "refused" }))
+  assert.deepEqual(at(head), { reason: "trouble", spirals: 0 }, "one receipt, refused or not, ends the calm: every spiral is judged fresh, none doubles")
 })

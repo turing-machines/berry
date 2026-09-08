@@ -117,7 +117,7 @@ export class Composition {
       },
     })
     const computerOutputBytes = this.environment.integer("BERRY_COMPUTER_OUTPUT_BYTES", 1_048_576)
-    this.#computerTools = new ComputerTools(computer, computerOutputBytes, diagnostics.observe)
+    this.#computerTools = new ComputerTools(computer, computerOutputBytes, diagnostics.observe, !isolated)
     const fileTools = new FileTools(files, {
       bytes: this.environment.integer("BERRY_FILE_BYTES", 16 * 1024 * 1024),
       entries: this.environment.integer("BERRY_FILE_ENTRIES", 10_000),
@@ -174,6 +174,8 @@ export class Composition {
       clock: () => performance.now(),
       // ONE CLOCK: BERRY_DEADLINE_S counts from the composition's birth; every run under it sees the same instant.
       ...(this.#deadlineAt === undefined ? {} : { deadlineAt: this.#deadlineAt }),
+      returnReserveMs: this.environment.integer("BERRY_RETURN_RESERVE_MS", 15_000),
+      live: () => this.#computerTools.ledger(),
     })
     if (bundle === undefined) machine.start()
     else machine.start(bundle, appendValue(memory, argument === undefined ? {} : argument, "origin argument"))

@@ -119,9 +119,10 @@ not definitions in the source set. Do not list `write_file`, `build`, `load`,
 
 Use this development loop:
 
-1. Write one or more complete source Blocks under `/workspace` with
-   `write_file`. Independent writes may be issued in one response. Each returned
-   `value` is the exact immutable Source reference for that file's bytes.
+1. Write one or more complete source Blocks under the workspace root
+   (`/workspace` in the sandbox; the bash receipt's `cwd` names it) with
+   `write_file`. Independent writes may be issued in one response. Each
+   receipt's `file` is the exact immutable Source reference for that file's bytes.
 2. Invoke `build` with `sources` containing every `sha256:<Source Address>`
    reference exactly once.
    Do not pass a root field: the definition named `main` is the root.
@@ -161,7 +162,7 @@ Use file tools for exact source or binary bytes and `build` to resolve program
 dependencies and their indices; do not construct ContextDescriptor bytes manually.
 `build` only compiles and links; `call` executes.
 
-Keep source files under `/workspace`. Before returning, leave the latest sources
+Keep source files under the workspace root. Before returning, leave the latest sources
 there and run the latest root. In the final response, report the source paths,
 the path containing `main`, built root Address, observed result, and any remaining
 limitation. Include the exact visible `sha256:<ROOT>` reference in that final

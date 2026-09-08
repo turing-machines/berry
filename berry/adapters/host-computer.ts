@@ -125,21 +125,26 @@ export class HostComputer implements Computer {
   /** Without isolation the host is the sandbox: any existing directory may be the working directory, as in the shell. */
   #cwd(value?: string): string {
     const spoken = value ?? "."
+    // THE REFUSAL NAMES THE PATH: the spoken cwd and the workspace root as the shell spells it, so the retry is a
+    // path named from that root.
+    const root = this.#isolated ? SANDBOX_WORKSPACE : this.#root
+    const absent = (): Error => new Error(`cwd does not exist: ${spoken}; paths are named from the workspace root ${root}`)
+    const escapes = (): Error => new Error(`cwd escapes the workspace: ${spoken}; paths are named from the workspace root ${root}`)
     if (!this.#isolated) {
-      try { return realpathSync(resolve(this.#root, spoken)) } catch { throw new Error("computer cwd does not exist") }
+      try { return realpathSync(resolve(this.#root, spoken)) } catch { throw absent() }
     }
     const taught = Object.entries(this.#spellings()).sort(([left], [right]) => right.length - left.length)
       .find(([name]) => spoken === name || spoken.startsWith(`${name}/`))
     const named = taught === undefined ? spoken : `${taught[1]}${spoken.slice(taught[0].length)}`
     const requested = resolve(this.#root, named)
-    if (!this.#inside(requested)) throw new Error("computer cwd escapes the workspace")
+    if (!this.#inside(requested)) throw escapes()
     let cwd: string
     try {
       cwd = realpathSync(requested)
     } catch {
-      throw new Error("computer cwd does not exist")
+      throw absent()
     }
-    if (!this.#inside(cwd)) throw new Error("computer cwd escapes the workspace")
+    if (!this.#inside(cwd)) throw escapes()
     return cwd
   }
 
@@ -195,6 +200,8 @@ class HostProcess implements ComputerProcess {
   #done = false
   #released = false
   #terminating = false
+  /** Resolves once termination's grace has run and the group was killed; absent while the process lives untouched. */
+  #ended: Promise<void> | undefined
   #stdinClosed = false
 
   constructor(child: ChildProcessByStdio<Writable, null, null>, output: string, grace: number, lifetime: AbortSignal, cwd: string, groupOutlives: boolean) {
@@ -217,9 +224,15 @@ class HostProcess implements ComputerProcess {
       }
     })
     child.once("exit", (code, signal) => {
-      const left = this.#groupOutlives && child.pid !== undefined ? survivors(child.pid, child.pid) : []
-      this.#exit = { kind: "exit", code, signal, ...(left.length === 0 ? {} : { left: left.slice(0, LEFT_NAMED) }) }
-      this.#wake?.()
+      // THE WALL ENDS THE GROUP: under termination the exit is delivered once the grace has run and the group was
+      // killed, so the survivors named are the ones that escaped the group, not the ones about to die.
+      const settle = (): void => {
+        const left = this.#groupOutlives && child.pid !== undefined ? survivors(child.pid, child.pid) : []
+        this.#exit = { kind: "exit", code, signal, ...(left.length === 0 ? {} : { left: left.slice(0, LEFT_NAMED) }) }
+        this.#wake?.()
+      }
+      if (this.#ended === undefined) settle()
+      else void this.#ended.then(settle)
     })
     if (lifetime.aborted) this.terminate()
     else lifetime.addEventListener("abort", this.#abort, { once: true })
@@ -240,7 +253,8 @@ class HostProcess implements ComputerProcess {
   }
 
   write(bytes: Uint8Array, signal?: AbortSignal): Promise<number> {
-    if (this.#stdinClosed || this.#done) return Promise.reject(new Error("process stdin is closed"))
+    if (this.#done) return Promise.reject(new Error("the process has exited; nothing can be written to it"))
+    if (this.#stdinClosed) return Promise.reject(new Error("stdin of this process was closed by an earlier end; stop ends the process, or spawn it again"))
     signal?.throwIfAborted()
     return new Promise((resolve, reject) => {
       const abort = (): void => reject(signal?.reason)
@@ -281,11 +295,17 @@ class HostProcess implements ComputerProcess {
     if (this.#done || this.#released || this.#terminating) return
     this.#terminating = true
     this.#signal("SIGTERM")
-    const timer = setTimeout(() => {
-      if (!this.#done) this.#signal("SIGKILL")
-    }, this.#grace)
-    timer.unref()
-    this.#child.once("exit", () => clearTimeout(timer))
+    // THE WALL ENDS THE GROUP: past the grace, whatever the line's group still holds is killed, whether or not the
+    // shell itself has already exited; a child that ignores SIGTERM (apt-get, a daemon) does not outlive the wall
+    // holding its locks against the next line.
+    this.#ended = new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        const pid = this.#child.pid
+        if (!this.#done || (this.#groupOutlives && pid !== undefined && survivors(pid, pid).length > 0)) this.#signal("SIGKILL")
+        resolve()
+      }, this.#grace)
+      timer.unref()
+    })
   }
 
   /** Reads the output files while the process lives and once more after it exits; a release ends the reading. */

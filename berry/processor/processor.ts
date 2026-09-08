@@ -6,9 +6,9 @@ import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Context, Generation, Usage, GenerationItem } from "../model.ts"
 import { compile as compileContext, MEDIA_WINDOW_BYTES, type Compiled } from "./compile.ts"
-import { appendContent, appendEvent, eventReader, isInvocation, isOutputContent, requestId, type Content, type Data, type Invocation, type OutputItem, invocationAt } from "./record.ts"
+import { appendContent, appendEvent, eventReader, isInvocation, isOutputContent, requestId, type Content, type Data, type Invocation, type OutputItem, invocationAt, answerOf } from "./record.ts"
 import { line, predecessor, registers, type Line, type Registers } from "./registers.ts"
-import { ExecutionIndex, type Child, type PendingTool, type ProcessorStatus } from "./execution.ts"
+import { ExecutionIndex, standingReturn, type Child, type PendingTool, type ProcessorStatus } from "./execution.ts"
 export type { Child, PendingTool, ProcessorStatus } from "./execution.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
 import { decodeInvocation, CALL_NAME, materialize, visibleAddress, ToolSet, type Tool, type ToolInvocation } from "./invocation.ts"
@@ -21,24 +21,34 @@ export const EMPTY_GENERATION_REASON = "the generation ended before any text or 
 /** THE CUT WORDS: a generation the output limit ended before any call is incomplete by construction whatever words it
  * carried; the words are not a decision either, and they never enter the window. The same spiral at a higher price. */
 export const CUT_WORDS_REASON = "the output limit cut the words before any tool call, so nothing was delivered; an answer is short, an artifact is a file written with write_file in parts; reply with the next tool call or the answer directly"
-export const spiralReason = (reason: string): boolean => reason === EMPTY_GENERATION_REASON || reason === CUT_WORDS_REASON
+/** THE WALL'S WORD: the limit text a model adapter gives a generation the reasoning wall cut, spelled letter for letter
+ * as adapters/responses-model.ts spells it (an adapter cannot import the processor); the same spiral. */
+export const REASONING_WALL_REASON = "hidden reasoning ran past the wall with nothing visible yet; reply with the next tool call or the answer directly and keep hidden reasoning short"
+export const spiralReason = (reason: string): boolean => reason === EMPTY_GENERATION_REASON || reason === CUT_WORDS_REASON || reason === REASONING_WALL_REASON
 /** THE LOOP GUARD'S TEETH: a call the line already made this many times in a row with the same value each time is
  * not made again: the computer answered, nothing changed since, and the receipt already stands. */
 export const REPEAT_LIMIT = 3
 
 /** How many times in a row the line's latest results answer this very call with one value: results of other calls
- * end the count, since they may have changed the computer; words, samples and rejections between do not. */
-const repeats = (memory: Memory, head: Address, invocation: Invocation): Readonly<{ times: number; value?: Address }> => {
+ * end the count, since they may have changed the computer; words, samples and rejections between do not. The count
+ * begins at the window's base, so every receipt it names stands in the window; the receipt marker counts the same. */
+const repeats = (memory: Memory, head: Address, base: Address, invocation: Invocation): Readonly<{ times: number; value?: Address }> => {
   const history = line(memory, head, undefined, "computation")
   let times = 0
   let value: Address | undefined
+  let answer: string | undefined
   for (let at = history.length - 1; at >= 0; at -= 1) {
-    const event = history[at]!.event
-    if (event.kind !== "result") continue
-    const made = invocationAt(memory, event.request, event.slot)
-    if (!made.tool.equals(invocation.tool) || !made.argument.equals(invocation.argument) || (value !== undefined && !value.equals(event.value))) break
-    value = event.value
-    times += 1
+    const { address, event } = history[at]!
+    if (event.kind === "result") {
+      const made = invocationAt(memory, event.request, event.slot)
+      if (!made.tool.equals(invocation.tool) || !made.argument.equals(invocation.argument)) break
+      const said = answerOf(memory, event.value)
+      if (answer !== undefined && answer !== said) break
+      value = event.value
+      answer = said
+      times += 1
+    }
+    if (address.equals(base)) break
   }
   return value === undefined ? { times } : { times, value }
 }
@@ -85,13 +95,18 @@ export type ExecutionTrace = Readonly<{ registers: Registers; events: Line }>
 
 
 
+/** THE TOOL LIST IS THE SURFACE: a call names a tool the window offers, by the list the model was given. */
 const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem, { kind: "call" }>, compiled: Compiled): Invocation => {
   const context = compiled.context
+  if (!context.tools.some((tool) => tool.name === item.tool)) {
+    throw new Error(context.tools.length === 0
+      ? `unknown tool: ${item.tool}; no tool is offered to this generation, the frame's last: end with the words that are its return`
+      : `unknown tool: ${item.tool}; the tools offered to this invocation are ${context.tools.map((tool) => tool.name).join(", ")}`)
+  }
   const args = jsonObject(item.arguments, `${item.tool} arguments`)
   if (item.tool === CALL_NAME) return decodeInvocation(memory, context, tools, args)
-  const target = compiled.contexts.find((binding) => binding.definition.name === item.tool)?.address ?? tools.named(item.tool)?.address
-  if (target !== undefined) return { kind: "invoke", tool: target, argument: materialize(memory, context, args, `${item.tool} arguments`) }
-  throw new Error(`unknown tool: ${item.tool}`)
+  const target = compiled.contexts.find((binding) => binding.definition.name === item.tool)?.address ?? tools.named(item.tool)!.address
+  return { kind: "invoke", tool: target, argument: materialize(memory, context, args, `${item.tool} arguments`) }
 }
 
 const invocationName = (memory: Memory, tools: ToolSet, held: Pick<Invocation, "tool">): string => tools.addressed(held.tool)?.definition.name ?? readContextDescriptor(memory, held.tool).name
@@ -240,14 +255,15 @@ export class Processor {
       })
       const invocations = items.filter(isInvocation)
       // Ending the turn empty is the wait gesture only while an invocation is pending or something arrived since
-      // the snapshot. On an idle line it is a lapse, whatever ended it: a return carries words.
+      // the snapshot. On an idle line, or at the frame's last admitted generation, it is a lapse, whatever ended
+      // it: a return carries words.
       const idle = !unread && state.children.length === 0 && state.tools.length === 0
-      if (invocations.length === 0 && (generation.finishReason === "limit" || (generation.finishReason === "stop" && idle && items.length === 0))) {
+      if (invocations.length === 0 && (generation.finishReason === "limit" || (generation.finishReason === "stop" && items.length === 0 && (idle || compiled.lastGeneration)))) {
         throw new Error(generation.limit ?? (items.length === 0 ? EMPTY_GENERATION_REASON : CUT_WORDS_REASON))
       }
       for (const item of invocations) {
-        const seen = repeats(this.#memory, head, item)
-        if (seen.times >= REPEAT_LIMIT) throw new Error(`the same call stands ${seen.times} times in a row on this line with the same value each time, the latest as the line's last result (${reference(seen.value!)}); the computer did not change between them, so it is not made again: make a different call, wait inside the line before asking again, or answer`)
+        const seen = repeats(this.#memory, head, before.base, item)
+        if (seen.times >= REPEAT_LIMIT) throw new Error(`the same call with the same argument answered with this same value ${seen.times} times in a row on this line, the latest as the line's last result (${reference(seen.value!)}); it is not made again: make a different call, ask again only after an act that can change the answer (a wait belongs inside the same shell line, before the command), or answer with what the receipts already say`)
       }
       if (generation.finishReason === "tool" && invocations.length === 0) {
         throw new Error("model finish reason tool has no invocation")
@@ -267,7 +283,9 @@ export class Processor {
     }
 
     const content = items.filter(isOutputContent)
-    if (generation.finishReason === "stop" && !unread) {
+    // THE RETURN CYCLE: at the frame's last admitted generation the words are the return whatever arrived meanwhile;
+    // the frame is not asked again, so the arrival is recorded before the return as evidence.
+    if (generation.finishReason === "stop" && (!unread || compiled.lastGeneration)) {
       const value = appendContent(this.#memory, content)
       const completed = appendEvent(this.#memory, { kind: "return", predecessor: head, value, ...continuation, ...(generation.usage === undefined ? {} : { usage: generation.usage }) })
       this.#observe?.({ kind: "processor.return", address: completed.toString(), value: value.toString() })
@@ -349,11 +367,11 @@ export class Processor {
     const selected = this.#execution.observe(caller, read).children.get(requestId(frame.request, frame.slot))
     if (selected === undefined) throw new Error("caller does not have the frame open")
     if (!selected.head.equals(child)) throw new Error("caller has not selected the returned head")
-    const terminal = read(child)
-    if (terminal?.kind !== "return") throw new Error("terminal child has no return")
+    const returned = standingReturn(this.#memory, child, read)
+    if (returned === undefined) throw new Error("terminal child has no standing return")
     // This synchronous join already proved the invocation pending at caller;
     // reuse that proof instead of folding the same growing parent line twice.
-    const result = this.#result(caller, selected, terminal.value)
+    const result = this.#result(caller, selected, returned.value)
     this.#observe?.({ kind: "processor.join", caller: caller.toString(), child: child.toString(), frame: state.frame.toString(), result: result.toString() })
     return result
   }

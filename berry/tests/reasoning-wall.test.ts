@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { ResponsesModel } from "../adapters/responses-model.ts"
 import type { Context } from "../model.ts"
+import { REASONING_WALL_REASON, spiralReason } from "../processor/processor.ts"
 
 const context: Context = { request: "r", system: "S", messages: [{ role: "user", content: [{ kind: "text", text: "hi" }] }], tools: [], addresses: [] }
 const frame = (event: Record<string, unknown>): string => `event: ${String(event["type"])}\ndata: ${JSON.stringify(event)}\n\n`
@@ -29,7 +30,8 @@ test("the reasoning wall ends a streamed spiral in flight: an empty limited gene
     return new Response(body, { headers: { "content-type": "text/event-stream" } })
   }
   const generation = await new ResponsesModel(modelOptions(fetch, 1000)).generate(context)
-  assert.deepEqual(generation, { items: [], finishReason: "limit" })
+  assert.deepEqual(generation, { items: [], finishReason: "limit", limit: REASONING_WALL_REASON })
+  assert.ok(spiralReason(generation.limit!), "THE WALL'S WORD: the processor counts the wall's rejection as the same spiral")
   assert.ok(sent >= 11 && sent < 40, `the stream stopped at the wall, not at the ceiling: ${sent} frames`)
   assert.equal(signal?.aborted, true)
   await new Promise((resolve) => setTimeout(resolve, 20))
@@ -88,7 +90,7 @@ test("THE WALL IN THE BUDGET'S UNIT: a hidden stream past reasoningWallMs with n
   const { reasoningWall: _wall, ...plain } = modelOptions(fetch, 1)
   const began = performance.now()
   const generation = await new ResponsesModel(plain).generate(context, undefined, { reasoningWallMs: 120 })
-  assert.deepEqual(generation, { items: [], finishReason: "limit" })
+  assert.deepEqual(generation, { items: [], finishReason: "limit", limit: REASONING_WALL_REASON })
   assert.ok(performance.now() - began < 2000 && sent < 40, `the stream stopped at the time wall: ${sent} frames`)
   await new Promise((resolve) => setTimeout(resolve, 20))
   assert.equal(cancelled, true, "the body is released")

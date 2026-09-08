@@ -40,7 +40,7 @@ class Load implements Tool {
     const source = memory.get(sourceAddress)
     if (source === undefined) throw new Error("load source does not stand")
     const data = source.data()
-    if (offset > data.length) throw new Error(`load.offset ${offset} exceeds the source size of ${data.length} bytes (${reference(sourceAddress)}); the window is shown from the result, never as a new Block`)
+    if (offset > data.length) throw new Error(`load.offset ${offset} exceeds the source size of ${data.length} bytes (${reference(sourceAddress)}); offset at most ${data.length}: the whole value is load {"from":"${reference(sourceAddress)}"}, and a window is an offset and length inside it`)
     return Promise.resolve(sourceAddress)
   }
 }

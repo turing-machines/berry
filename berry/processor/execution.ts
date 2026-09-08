@@ -1,9 +1,35 @@
 import type { Address } from "../memory/address.ts"
+import type { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
+import { decodeJson, isJsonObject } from "../utils/json.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
 import type { Tool, ToolInvocation, ToolSet } from "./invocation.ts"
-import { isInvocation, requestId, type Event, type EventReader } from "./record.ts"
+import { eventReader, isInvocation, requestId, type Event, type EventReader } from "./record.ts"
 import { advanceRegisters, computationStart, predecessor, type Line, type Registers } from "./registers.ts"
+
+/** THE RETURN CYCLE: an observation stating that the generation it admits is the frame's last makes the return
+ * that generation gives the frame's result: its window carries no tools, and the results its open children deliver
+ * afterwards are recorded after the return without asking it again. */
+export const statesLastGeneration = (block: Block | undefined): boolean => {
+  if (block === undefined) return false
+  try {
+    const stated = decodeJson(block.data())
+    return isJsonObject(stated) && isJsonObject(stated["computation"]) && stated["computation"]["lastGeneration"] === true
+  } catch { return false }
+}
+
+/** THE RETURN STANDS: the return that the line's newest events follow through results and selections alone; it is
+ * the frame's result once its children have joined. Absent when a decision came after it or none was made. */
+export const standingReturn = (memory: Memory, head: Address, read: EventReader = eventReader(memory)): Extract<Event, { kind: "return" }> | undefined => {
+  let cursor: Address | undefined = head
+  while (cursor !== undefined) {
+    const event = read(cursor)
+    if (event.kind === "return") return event
+    if (event.kind !== "result" && event.kind !== "selection") return undefined
+    cursor = predecessor(memory, event, read)
+  }
+  return undefined
+}
 
 export type Child = ToolInvocation & Readonly<{ frame: Address; head: Address }>
 export type PendingTool = ToolInvocation & Readonly<{ execute: Tool["execute"] }>
@@ -23,7 +49,10 @@ type Target = { address: Address; count: number }
 class Projection {
   current: Registers
   length: number
-  last: Event["kind"]
+  /** A return stands as the line's decision: nothing but results and selections followed it. */
+  standing = false
+  /** The admitted generation is the frame's last: its return stands through the results that follow. */
+  final = false
   readonly unresolved = new Map<string, ToolInvocation>()
   readonly children = new Map<string, Child>()
   readonly tools = new Map<string, PendingTool>()
@@ -31,15 +60,14 @@ class Projection {
   readonly requests = new Map<string, Request>()
   readonly targets = new Map<string, Target>()
 
-  constructor(current: Registers, length: number, last: Event["kind"]) {
+  constructor(current: Registers, length: number) {
     this.current = current
     this.length = length
-    this.last = last
   }
 
   get status(): ProcessorStatus {
     if (this.tools.size > 0) return "waiting"
-    return this.last === "return" ? this.children.size > 0 ? "waiting" : "terminal" : "ready"
+    return this.standing ? this.children.size > 0 ? "waiting" : "terminal" : "ready"
   }
 }
 
@@ -117,7 +145,7 @@ export class ExecutionIndex {
   #advance(prior: Projection | undefined, entry: Line[number], read: EventReader): Projection {
     const { address, event } = entry
     const current = advanceRegisters(this.#memory, prior?.current, entry, read)
-    if (event.kind === "origin" || event.kind === "frame") return new Projection(current, event.kind === "origin" ? 1 : prior!.length + 1, event.kind)
+    if (event.kind === "origin" || event.kind === "frame") return new Projection(current, event.kind === "origin" ? 1 : prior!.length + 1)
     if (prior === undefined) throw new Error("execution line has no origin")
     if (event.kind === "observation" && prior.status !== "ready") throw new Error(`observation requires a ready computation, received ${prior.status}`)
     if (event.kind === "base" && prior.status !== "ready") throw new Error(`base change requires a ready computation, received ${prior.status}`)
@@ -159,7 +187,9 @@ export class ExecutionIndex {
     }
     prior.current = current
     prior.length += 1
-    if (event.kind !== "selection" && event.kind !== "base") prior.last = event.kind
+    if (event.kind === "observation") prior.final = statesLastGeneration(this.#memory.get(event.value))
+    if (event.kind === "return") prior.standing = true
+    else if (event.kind === "output" || event.kind === "rejection" || event.kind === "input" || (event.kind === "result" && !prior.final)) prior.standing = false
     return prior
   }
 
@@ -190,7 +220,7 @@ export class ExecutionIndex {
       if (!head.equals(frameAddress)) throw new Error("first selection does not name its frame")
       if (projection.children.has(id)) throw new Error("selection does not advance its child line")
       const request = projection.requests.get(frame.request.toString())!
-      if (!this.#bases.has(frameAddress.toString())) this.#remember(new Projection(advanceRegisters(this.#memory, request.prefix, { address: frameAddress, event: frame }, read), request.length + 1, "frame"))
+      if (!this.#bases.has(frameAddress.toString())) this.#remember(new Projection(advanceRegisters(this.#memory, request.prefix, { address: frameAddress, event: frame }, read), request.length + 1))
     } else {
       if (head.equals(previous.head)) throw new Error("selection does not advance its child line")
       projection.selected.delete(previous.head.toString())

@@ -412,7 +412,7 @@ test("process output is text: chunks of one stream coalesce, a split UTF-8 seque
     const started = await observe(tools, memory, "spawn", { command: "worker", waitMs: 50 })
     assert.equal(started["state"], "running")
     assert.deepEqual(started["events"], [{ stdout: "one " }], "the incomplete sequence is held back, not shown as hex")
-    assert.equal(started["note"], "still running: stdin {process, waitMs} returns further output; stop ends the process")
+    assert.equal(started["note"], "still running: stdin {process, waitMs} returns further output or the exit; stop ends the process")
     const id = started["process"] as string
     process.emit({ kind: "stdout", bytes: snowman.slice(1) })
     process.emit({ kind: "stdout", bytes: encoder.encode(" two") })
@@ -600,10 +600,10 @@ test("a process identity without its slot resolves when unique; a wrong one is r
     assert.match(id, /^[0-9a-f]{64}:0$/)
     const echoed = await observe(tools, memory, "stdin", { process: id.slice(0, 64), text: "ping", waitMs: 2_000 })
     assert.deepEqual(echoed["events"], [{ stdout: "ping\n" }])
-    await assert.rejects(observe(tools, memory, "stdin", { process: "0".repeat(64), text: "x" }), new RegExp(`process does not stand: 0{64}\\. Running: ${id}\\. A process identity is the process field of a spawn receipt`))
+    await assert.rejects(observe(tools, memory, "stdin", { process: "0".repeat(64), text: "x" }), new RegExp(`process does not stand: 0{64}\\. Attached: ${id}\\. A process identity is the process field of a spawn receipt`))
     const ended = await observe(tools, memory, "stdin", { process: id, text: "", end: true, waitMs: 2_000 })
     assert.equal(ended["state"], "exited")
-    await assert.rejects(observe(tools, memory, "stop", { process: id }), /it exited and its output was already delivered.*No process is running.*a finished command needs no stop/)
+    await assert.rejects(observe(tools, memory, "stop", { process: id }), /it exited and its exit was delivered.*No process is attached to this machine.*a finished command needs no stop/)
   } finally {
     await tools.shutdown()
     rmSync(workspace, { recursive: true, force: true })
@@ -687,17 +687,58 @@ test("THE RECEIPT NAMES THE SHELL'S FACTS: the directory the line started in, th
     assert.equal(orphaned["stdout"], "started\n")
     const left = orphaned["left"]
     assert.ok(Array.isArray(left) && left.length === 1 && /^\d+ sleep$/.test(String(left[0])), `the survivor is named: ${JSON.stringify(left)}`)
-    assert.match(String(orphaned["note"]), /left running on the computer, untracked: \d+ sleep; their output goes where the line sent it\. Any process expected to outlive one foreground wall.*runs under spawn/)
+    assert.match(String(orphaned["note"]), /left alive after the shell exited: \d+ sleep; they stay on the computer untracked, their output going where the line sent it\. Any process expected to outlive one foreground wall.*runs under spawn/)
     const walled = await observe(tools, memory, "bash", { command: "echo early; sleep 30", timeoutMs: 300 })
     assert.equal(walled["outcome"], "timeout")
-    assert.match(String(walled["note"]), /the foreground wall stood at 300 ms and the line's process group was ended; stdout carried 6 bytes and stderr 0, shown above\. Any process expected to outlive one foreground wall/)
+    assert.match(String(walled["note"]), /the foreground wall stood at 300 ms and the line's process group was ended; stdout holds 6 bytes and stderr 0\. Any process expected to outlive one foreground wall/)
     const silent = await observe(tools, memory, "bash", { command: "sleep 30", timeoutMs: 300 })
-    assert.match(String(silent["note"]), /stdout carried 0 bytes and stderr 0, nothing was said/)
+    assert.match(String(silent["note"]), /stdout holds 0 bytes and stderr 0; nothing was said/)
     const batched = await observe(tools, memory, "bash", { command: "true" }, { batch: 3 })
     assert.equal(batched["concurrent"], 3, "a call launched alongside siblings names the batch")
   } finally {
     await tools.shutdown()
     await pause(2500)
+    rmSync(workspace, { recursive: true, force: true })
+  }
+})
+
+test("THE WALL ENDS THE GROUP: a child that ignores SIGTERM does not outlive the wall, and the receipt names only true escapees", { timeout: 20000 }, async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-wall-group-"))
+  const tools = hostTools(workspace)
+  const memory = volatileMemory()
+  try {
+    const stubborn = await observe(tools, memory, "bash", { command: "sh -c 'trap \"\" TERM; echo $$ > pid; sleep 30' & sleep 30", timeoutMs: 300 })
+    assert.equal(stubborn["outcome"], "timeout")
+    const pid = Number(readFileSync(join(workspace, "pid"), "utf8").trim())
+    await pause(300)
+    assert.equal(alive(pid), false, "past the grace the group is killed whatever the shell did")
+    assert.equal(stubborn["left"], undefined, "a killed process is not a survivor")
+    assert.match(String(stubborn["note"]), /the line's process group was ended/)
+  } finally {
+    await tools.shutdown()
+    rmSync(workspace, { recursive: true, force: true })
+  }
+})
+
+test("stdin to a process that has exited writes nothing and delivers the exit; THE RECEIPT FITS ITS WINDOW: two streams share one inline bound", { timeout: 15000 }, async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-stdin-exited-"))
+  const tools = hostTools(workspace)
+  const memory = volatileMemory()
+  try {
+    const started = await observe(tools, memory, "spawn", { command: "sleep 0.2; echo hello", waitMs: 50 })
+    const process = String(started["process"])
+    assert.equal(started["state"], "running")
+    await pause(600)
+    const late = await observe(tools, memory, "stdin", { process, text: "anything", waitMs: 200 })
+    assert.equal(late["written"], 0)
+    assert.equal(late["state"], "exited")
+    assert.match(String(late["note"]), /the process had exited before this input; nothing was written, and its exit is delivered here/)
+    const wide = await observe(tools, memory, "bash", { command: "head -c 6000 /dev/zero | tr '\\0' a; head -c 6000 /dev/zero | tr '\\0' b >&2" })
+    const out = wide["stdout"]; const err = wide["stderr"]
+    assert.ok(typeof out === "object" || typeof err === "object", "past the shared bound the larger stream rests as a Block")
+    assert.ok(JSON.stringify(wide).length < 16384, "the receipt fits the result window")
+  } finally {
+    await tools.shutdown()
     rmSync(workspace, { recursive: true, force: true })
   }
 })

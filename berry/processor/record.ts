@@ -1,5 +1,6 @@
+import { decodeUtf8 } from "../utils/utf8.ts"
 import { equalBytes } from "../utils/bytes.ts"
-import { decodeJson, encodeJson, jsonObject, type Json } from "../utils/json.ts"
+import { decodeJson, encodeJson, jsonObject, type Json, isJsonObject } from "../utils/json.ts"
 import { mediaType } from "../utils/media.ts"
 import { Address } from "../memory/address.ts"
 import { parseReference, reference, textReferences } from "./references.ts"
@@ -219,6 +220,20 @@ export const eventReader = (memory: Memory): EventReader => {
     return event
   }
   return Object.assign(read, { verify: (address: Address): void => { get(address) } })
+}
+
+/** THE ANSWER IS NOT ITS TIMING: what a receipt says, for the loop guard's eye, is its content without the volatile
+ * measure of how long the act took (`ms`), which differs on every run of the same command and would hide a line that
+ * asks the computer the same question and gets the same answer; a value that is not a JSON object is its address. */
+const VOLATILE = new Set(["ms"])
+export const answerOf = (memory: Memory, value: Address): string => {
+  const block = memory.get(value)
+  if (block === undefined) return value.toString()
+  try {
+    const held = decodeJson(block.data())
+    if (!isJsonObject(held)) return value.toString()
+    return decodeUtf8(encodeJson(Object.fromEntries(Object.entries(held).filter(([key]) => !VOLATILE.has(key)))))
+  } catch { return value.toString() }
 }
 
 export const invocationAt = (memory: Memory, request: Address, slot: number, read?: EventReader): Invocation => {

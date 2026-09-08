@@ -7,6 +7,10 @@ import { REASONING_EFFORTS, type ReasoningEffort, type Context, type Generation,
 import { assertRequestBytes, responsesGeneration, responsesInput, responsesTool, ResponsesError, type ResponsesIdentity } from "./responses-codec.ts"
 import { observeGeneration } from "./model-diagnostics.ts"
 
+/** THE WALL'S WORD: the rejection a wall-cut generation carries, spelled letter for letter as processor/processor.ts
+ * spells REASONING_WALL_REASON (an adapter cannot import the processor); the processor counts it as a spiral. */
+const REASONING_WALL_LIMIT = "hidden reasoning ran past the wall with nothing visible yet; reply with the next tool call or the answer directly and keep hidden reasoning short"
+
 export type ResponsesModelOptions = Readonly<{
   provider: ResponsesIdentity["provider"]
   key: string
@@ -173,7 +177,7 @@ export class ResponsesModel implements Model {
           log.warn("model.reasoning.wall", { ...(wall.chars === undefined ? {} : { wall: wall.chars }), ...(wall.ms === undefined ? {} : { wallMs: wall.ms }), hidden, thoughtMs: Math.round(thought) })
           streamEnd("reasoning_wall")
           const completion = { id, status: "incomplete", incomplete_details: { reason: "reasoning_wall" }, output: [] } as unknown as Response
-          return { completion, generation: { items: [], finishReason: "limit" } }
+          return { completion, generation: { items: [], finishReason: "limit", limit: REASONING_WALL_LIMIT } }
         }
       }
     } catch (error) {

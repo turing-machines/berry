@@ -35,7 +35,7 @@ test("a repeating invalid worker exhausts its own budget without aborting its ca
     if (results.length === 0) return ScriptedModel.bundle(...jobs.map((job) => ({ tool: "worker", args: job })))
     assert.equal(results.length, 2)
     const values = results.map((result) => JSON.parse(new TextDecoder().decode(memory.get(Address.parse(result.address.slice(7)))!.data())) as Record<string, unknown>)
-    assert.equal(values.filter((value) => value["error"] === "frame exceeded 3 processor steps").length, 1)
+    assert.equal(values.filter((value) => typeof value["error"] === "string" && /^frame .* \(worker\) ended at its limit of 3 generations in this run without a return: its last generation was rejected \(/.test(value["error"])).length, 1)
     return ScriptedModel.say(JSON.stringify({ results: results.map((result) => result.address), total: 0 }))
   } }
   const machine = new Machine({ memory, heads: new VolatileHead(), frameSteps: 3, resultBytes: 10_000, model: (target) => readContextDescriptor(memory, target).name === "worker" ? worker : main, observe: (event) => trace.push(event) })

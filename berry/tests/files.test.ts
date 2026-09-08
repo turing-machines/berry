@@ -89,20 +89,25 @@ test("file tools admit exact bytes, compare edits, and round-trip directory grap
 
     const writeArgument = materialize(memory, context(), { path: "note.txt", text: "alpha\nbeta\n" }, "write_file arguments")
     assert.deepEqual(decodeJson(memory.get(writeArgument)!.data()), { path: "note.txt", text: "alpha\nbeta\n" })
-    const written = await write.execute(memory, invocation(memory, write, writeArgument))
-    assert.equal(text(memory.get(written)!.data()), "alpha\nbeta\n")
+    const writeReceipt = (address: Address): { file: Address; receipt: Record<string, Json> } => {
+      const receipt = decodeJson(memory.get(address)!.data()) as Record<string, Json>
+      return { file: parseReference(receipt["file"], "write_file receipt file"), receipt }
+    }
+    const written = writeReceipt(await write.execute(memory, invocation(memory, write, writeArgument)))
+    assert.equal(text(memory.get(written.file)!.data()), "alpha\nbeta\n")
+    assert.deepEqual(written.receipt, { bytes: 11, file: reference(written.file), outcome: "created", path: "note.txt" }, "the receipt names the file Block, the path, the size and the outcome")
 
     const dependency = memory.append(bytes("dependency"), [])
     const composite = memory.append(bytes("byte face"), [dependency])
     const fromArgument = materialize(memory, context([composite]), { path: "face.txt", from: reference(composite) }, "write_file arguments")
-    const normalized = await write.execute(memory, invocation(memory, write, fromArgument))
+    const normalized = writeReceipt(await write.execute(memory, invocation(memory, write, fromArgument))).file
     assert.equal(normalized.equals(composite), false)
     assert.deepEqual(memory.get(normalized)?.edges, [])
     assert.equal(text(memory.get(normalized)!.data()), "byte face")
 
     const readArgument = materialize(memory, context(), { path: "note.txt" }, "read_file arguments")
     const observed = await read.execute(memory, invocation(memory, read, readArgument))
-    assert.equal(observed.toString(), written.toString())
+    assert.equal(observed.toString(), written.file.toString())
     const editArgument = materialize(memory, context([observed]), {
       path: "note.txt",
       from: reference(observed),
@@ -112,12 +117,14 @@ test("file tools admit exact bytes, compare edits, and round-trip directory grap
     const receipt = JSON.parse(text(memory.get(edited)!.data())) as { file: string; bytes: number; changed: string[] }
     assert.equal(text(memory.get(parseReference(receipt.file, "file"))!.data()), "ALPHA\nbeta\ngamma\n")
     assert.deepEqual(receipt, { bytes: 17, changed: ["1\tALPHA", "3\tgamma"], file: receipt.file }, "the receipt quotes each changed place as it now stands")
-    assert.equal((await edit.execute(memory, invocation(memory, edit, editArgument))).toString(), edited.toString(), "replay returns the same receipt")
+    const replayed = JSON.parse(text(memory.get(await edit.execute(memory, invocation(memory, edit, editArgument)))!.data())) as Record<string, Json>
+    assert.deepEqual(replayed, { ...receipt, note: "every edit already stood; note.txt was not written" }, "a replay names the same file and says nothing changed")
 
     files.write("note.txt", file("concurrent"))
-    await assert.rejects(edit.execute(memory, invocation(memory, edit, editArgument)), /file changed/)
+    const standing = reference(memory.append(bytes("concurrent"), []))
+    await assert.rejects(edit.execute(memory, invocation(memory, edit, editArgument)), new RegExp(`edit_file refused: from does not name the standing content of note\\.txt; the standing content is "${standing}" \\(10 bytes\\): read_file it again, copy old from what it shows, and pass that reference as from`), "a stale from is refused with the standing reference, the literal repair")
     const receiptAsFrom = materialize(memory, context([edited]), { path: "note.txt", from: reference(edited), edits: [{ old: "beta", new: "BETA" }] }, "edit_file arguments")
-    await assert.rejects(edit.execute(memory, invocation(memory, edit, receiptAsFrom)), /refused: from does not name the standing content of note\.txt \(10 bytes\); read_file it again/, "a from that is not the file names the stale compare value, not a copying error")
+    await assert.rejects(edit.execute(memory, invocation(memory, edit, receiptAsFrom)), new RegExp(`refused: from does not name the standing content of note\\.txt; the standing content is "${standing}" \\(10 bytes\\)`), "a from that is not the file names the stale compare value, not a copying error")
 
     files.write("source", directory(
       ["a.txt", file("A")],
@@ -142,6 +149,12 @@ test("file tools admit exact bytes, compare edits, and round-trip directory grap
     const nested = copied?.kind === "directory" ? copied.entries.find((entry) => entry.name === "nested")?.value : undefined
     const nestedFile = nested?.kind === "directory" ? nested.entries[0]?.value : undefined
     assert.equal(nestedFile?.kind === "file" ? text(nestedFile.read()) : undefined, "B")
+    files.write("copy/extra.txt", file("extra"))
+    await assert.rejects(exportDirectory.execute(memory, invocation(memory, exportDirectory, copyArgument)), /export_directory refused: copy already stands with different content; remove it with bash \(rm -r\) or export to another path/)
+    const fileAsGraph = materialize(memory, context([observed]), { path: "elsewhere", from: reference(observed) }, "export_directory arguments")
+    await assert.rejects(exportDirectory.execute(memory, invocation(memory, exportDirectory, fileAsGraph)), new RegExp(`export_directory\\.from must name a directory graph as import_directory returned it; ${reference(observed)} is not one \\(11 bytes, 0 edges\\)`))
+    const fileAsDestination = materialize(memory, context([graph]), { path: "note.txt", from: reference(graph) }, "export_directory arguments")
+    await assert.rejects(exportDirectory.execute(memory, invocation(memory, exportDirectory, fileAsDestination)), /export_directory destination note\.txt is a file; name an absent path or a directory/)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -154,24 +167,30 @@ test("import_directory admits the whole tree before its first Block and names th
   const files: Files = { read: (path) => path === "tree" ? tree : path === "tree/small.txt" ? file("ok") : undefined, write: () => undefined }
   const argument = materialize(memory, context(), { path: "tree" }, "import_directory arguments")
 
-  const overBytes = selected(new FileTools(files, { bytes: 32, entries: 1_000, depth: 32 }), "import_directory")
+  const small = new FileTools(files, { bytes: 32, entries: 1_000, depth: 32 })
+  const overBytes = selected(small, "import_directory")
   const bytesInvocation = invocation(memory, overBytes, argument)
   const beforeBytes = appends
-  await assert.rejects(overBytes.execute(memory, bytesInvocation), /copies every file under tree into memory and its files exceed the 32-byte limit\. To see what a directory holds, list it with bash/)
+  await assert.rejects(overBytes.execute(memory, bytesInvocation), /^Error: import_directory copies every file under tree into memory and its files exceed the 32-byte limit at tree\/nested\/big\.bin\. To see what a directory holds, list it with bash/, "the refusal opens with the tool's name and names the entry that crossed the limit")
   assert.equal(appends, beforeBytes)
 
   const overEntries = selected(new FileTools(files, { bytes: 1_000_000, entries: 2, depth: 32 }), "import_directory")
   const entriesInvocation = invocation(memory, overEntries, argument)
   const beforeEntries = appends
-  await assert.rejects(overEntries.execute(memory, entriesInvocation), /entries exceed the limit of 2\. To see what a directory holds/)
+  await assert.rejects(overEntries.execute(memory, entriesInvocation), /^Error: import_directory copies every file under tree into memory and its entries exceed the limit of 2 at tree\/nested\/big\.bin\. To see what a directory holds/)
   assert.equal(appends, beforeEntries)
 
   const admitted = selected(new FileTools(files, limits), "import_directory")
   const graph = await admitted.execute(memory, invocation(memory, admitted, argument))
   assert.equal(memory.get(graph)?.edges.length, 2)
+  await assert.rejects(admitted.execute(memory, invocation(memory, admitted, materialize(memory, context(), { path: "tree/small.txt" }, "import_directory arguments"))), /import_directory takes a directory and tree\/small\.txt is a file; read one file with read_file/)
+  await assert.rejects(admitted.execute(memory, invocation(memory, admitted, materialize(memory, context(), { path: "tree/smal.txt" }, "import_directory arguments"))), /filesystem value does not stand: tree\/smal\.txt; tree holds small\.txt, nested/, "an absent import path names what stands nearest, as read_file does")
 
   const read = selected(new FileTools(files, limits), "read_file")
   await assert.rejects(read.execute(memory, invocation(memory, read, argument)), /read_file reads one file and tree is a directory\. To see what a directory holds, list it with bash/)
+  const bigFiles: Files = { read: (path) => path === "tree/nested/big.bin" ? file("x".repeat(64)) : undefined, write: () => undefined }
+  const smallRead = selected(new FileTools(bigFiles, { bytes: 32, entries: 1_000, depth: 32 }), "read_file")
+  await assert.rejects(smallRead.execute(memory, invocation(memory, smallRead, materialize(memory, context(), { path: "tree/nested/big.bin" }, "read_file arguments"))), /tree\/nested\/big\.bin is 64 bytes, past read_file's 32-byte limit; read a part of it with bash \(head -c, sed -n\)/)
 })
 
 const descriptor = (memory: Memory): Address => {
@@ -205,7 +224,9 @@ test("a named file call projects its explicit argument edge as visible authority
     assert.equal(compiled.addresses.includes(parseReference(from, "write_file.from").toString()), true)
     const projected = compiled.messages.at(-1)
     assert.equal(projected?.role, "tool")
-    assert.equal(projected?.content[0]?.kind === "text" ? JSON.parse(projected.content[0].text).result.content : undefined, "value")
+    const evidence = projected?.content[0]?.kind === "text" ? JSON.parse(projected.content[0].text) as { result: { value: Record<string, Json> }; references: { address: string }[] } : undefined
+    assert.deepEqual(evidence?.result.value, { bytes: 5, file: reference(source), outcome: "created", path: "value.txt" })
+    assert.deepEqual(evidence?.references.map((held) => held.address), [reference(source)], "the receipt's file reference is an edge, so the next edit can name it")
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -258,6 +279,23 @@ test("edit_file refusals teach: the closest lines for an absent anchor, the site
   standing = source
   assert.equal(await applied(files, memory, "b.txt", [{ after: "", all: false, old: "alpha one\n", new: "" }]), "beta two\ngamma three\nbeta two\n", "an empty after is no after: the edit is the deletion it names")
   await assert.rejects(applied(files, memory, "b.txt", [{ all: false, expect: 2 }]), /edit_file edit 1\.new must be a string; an edit is \{old, new, all\?, expect\?\} to replace text, or \{after, new\} to insert after a line/)
+  standing = source
+  await assert.rejects(applied(files, memory, "b.txt", [{ old: "zzzz qqqq wwww", new: "x" }]), /edit_file edit 1: old text does not occur in b\.txt as it stands \(4 lines\); read_file the region and copy old from what it shows/, "where nothing is close the refusal names the file, its length and the road")
+  await assert.rejects(applied(files, memory, "b.txt", [{ old: "beta two", new: "x", expect: 3 }]), /edit_file edit 1 expected 3 matches, found 2 at lines 2, 4/)
+  await assert.rejects(applied(files, memory, "b.txt", [{ after: 99, new: "x\n" }]), /edit_file edit 1\.after 99 is past the last line 4/)
+})
+
+test("an edit that changes nothing says so and leaves the file unwritten", async () => {
+  const memory = volatileMemory()
+  let writes = 0
+  const files: Files = { read: () => file("alpha\nbeta\n"), write: () => { writes += 1 } }
+  const tools = new FileTools(files, limits)
+  const read = selected(tools, "read_file")
+  const edit = selected(tools, "edit_file")
+  const observed = await read.execute(memory, invocation(memory, read, materialize(memory, context(), { path: "c.txt" }, "read_file arguments")))
+  const same = await edit.execute(memory, invocation(memory, edit, materialize(memory, context([observed]), { path: "c.txt", from: reference(observed), edits: [{ old: "beta", new: "beta" }] }, "edit_file arguments")))
+  assert.deepEqual(decodeJson(memory.get(same)!.data()), { bytes: 11, changed: ["2\tbeta"], file: reference(observed), note: "every edit already stood; c.txt was not written" })
+  assert.equal(writes, 0, "nothing changed, nothing written")
 })
 
 test("read_file shows a line window and states the next offset; the value stays the whole file", async () => {
@@ -337,7 +375,7 @@ test("an image a connected result returns reaches the window as an image part wi
   assert.equal(imageType(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])), "image/jpeg")
 })
 
-test("a write_file result is not echoed: the receipt names the Block and its size, and edit_file takes that Block as its compare value", async () => {
+test("a write_file receipt names the file Block, its path, size and outcome, and edit_file takes that Block as its compare value", async () => {
   const memory = volatileMemory()
   let standing = ""
   const files: Files = { read: (path) => path === "note.txt" && standing !== "" ? file(standing) : undefined, write: (_path, value) => { if (value.kind === "file") standing = text(value.read()) } }
@@ -362,35 +400,65 @@ test("a write_file result is not echoed: the receipt names the Block and its siz
   assert.equal(once.evidence.result["content"], body)
   assert.equal("repeated" in (once.evidence as Record<string, unknown>), false, "a first result carries no repetition")
   const twice = await run(once.head, "read_file", { path: "note.txt" })
-  assert.equal((twice.evidence as Record<string, unknown>)["repeated"], "identical call and identical value for the 2nd time on this line, last 1 generation ago", "THE LOOP GUARD names an identical call with an identical value")
+  assert.equal((twice.evidence as Record<string, unknown>)["repeated"], "the same call with the same argument answered with this same value 2 times in a row on this line", "THE LOOP GUARD names an identical call with an identical value")
   const raw = memory.append(bytes("#!/usr/bin/env node\nconsole.log(1)\n"), [])
   const tool = tools.tools.find((held) => held.definition.name === "write_file")!
-  await assert.rejects(tool.execute(memory, { request: origin, slot: 0, tool: memory.append(encodeJson(tool.definition), []), argument: raw }), (error: unknown) => error instanceof Error && error.message.startsWith("write_file argument must be a JSON object of its parameters, and this argument Block is not JSON (") && error.message.includes('beginning "#!/usr/bin/env node') && error.message.endsWith("name its sha256: reference in the field that takes one"), "a text Block handed as the argument is refused by name, with the road")
-  assert.deepEqual(written.evidence.result, { address: reference(written.value), bytes: body.length, content: "the exact text supplied in this call" })
-  assert.equal(text(memory.get(written.value)!.data()), body, "the value is still the written bytes")
-  const edited = await run(written.head, "edit_file", { path: "note.txt", from: reference(written.value), edits: [{ old: "line two", new: "line 2" }] })
+  await assert.rejects(tool.execute(memory, { request: origin, slot: 0, tool: memory.append(encodeJson(tool.definition), []), argument: raw }), (error: unknown) => error instanceof Error && error.message.startsWith("write_file argument must be a JSON object of its parameters, and this argument Block is not canonical JSON (") && error.message.includes('beginning "#!/usr/bin/env node') && error.message.endsWith("name its sha256: reference in the field that takes one"), "a text Block handed as the argument is refused by name, with the road")
+  const fileBlock = memory.append(bytes(body), [])
+  assert.deepEqual(written.evidence.result, { address: reference(written.value), value: { bytes: body.length, file: reference(fileBlock), outcome: "created", path: "note.txt" } }, "the receipt stands alone: the file's reference, path, size and outcome, never the text")
+  assert.equal(text(memory.get(fileBlock)!.data()), body, "the file Block holds the written bytes")
+  const edited = await run(written.head, "edit_file", { path: "note.txt", from: reference(fileBlock), edits: [{ old: "line two", new: "line 2" }] })
   assert.equal(standing, "line one\nline 2\n", "the write_file result is the compare value of the next edit")
   const receipt = edited.evidence.result["value"] as Record<string, unknown>
   assert.deepEqual(receipt["changed"], ["2\tline 2"], "an edit receipt quotes the changed lines with their numbers, not the file")
   assert.equal(text(memory.get(parseReference(receipt["file"] as string, "file"))!.data()), "line one\nline 2\n", "the receipt names the new content, the next compare value")
 })
 
-test("write_file creates: a standing file is changed by edit_file or replaced whole by naming its standing content", async () => {
+const receiptOf = (memory: Memory, address: Address): Record<string, Json> => decodeJson(memory.get(address)!.data()) as Record<string, Json>
+
+test("write_file creates: a standing file is changed by edit_file or replaced whole by naming its standing content, and every refusal carries the literal reference", async () => {
   const memory = volatileMemory()
-  let standing = ""
+  let standing = "one\n"
   const files: Files = { read: (path) => path === "note.txt" && standing !== "" ? file(standing) : undefined, write: (_path, value) => { if (value.kind === "file") standing = text(value.read()) } }
   const write = selected(new FileTools(files, limits), "write_file")
   const call = (args: Json, visible: readonly Address[] = []) => write.execute(memory, invocation(memory, write, materialize(memory, context(visible), args, "write_file arguments")))
-  const first = await call({ path: "note.txt", text: "one\n" })
-  assert.equal(standing, "one\n")
-  assert.equal((await call({ path: "note.txt", text: "one\n" })).toString(), first.toString(), "writing the standing content again is the replay, not a change")
-  await assert.rejects(call({ path: "note.txt", text: "two\n" }), /already stands \(4 bytes\); change it with edit_file at the cost of the changed lines, or replace it whole by repeating this call with replace: "sha256:[0-9a-f]{64}"/)
+  const one = memory.append(bytes("one\n"), [])
+  await assert.rejects(call({ path: "note.txt" }), new RegExp(`write_file takes exactly one of text and from: \\{path, text, replace: "${reference(one)}"\\} writes text, \\{path, from, replace: "${reference(one)}"\\} copies a Block; note\\.txt already stands \\(4 bytes\\) and replace names its standing content`), "one refusal names the whole repair")
+  await assert.rejects(call({ path: "note.txt", text: "two\n" }), new RegExp(`write_file refused: note\\.txt already stands \\(4 bytes\\); change it with edit_file \\{path, from: "${reference(one)}", edits\\} at the cost of the changed lines, or replace it whole by repeating this call with replace: "${reference(one)}", the reference of its standing content`))
   assert.equal(standing, "one\n", "a refused write leaves the file")
-  const second = await call({ path: "note.txt", text: "two\n", replace: reference(first) }, [first])
+  assert.deepEqual(receiptOf(memory, await call({ path: "note.txt", text: "one\n" })), { bytes: 4, file: reference(one), outcome: "stood", path: "note.txt" }, "writing the standing content is the replay: outcome stood, nothing written")
+  const two = memory.append(bytes("two\n"), [])
+  assert.deepEqual(receiptOf(memory, await call({ path: "note.txt", text: "two\n", replace: reference(one) }, [one])), { bytes: 4, file: reference(two), outcome: "replaced", path: "note.txt" })
   assert.equal(standing, "two\n")
-  await assert.rejects(call({ path: "note.txt", text: "three\n", replace: reference(first) }, [first]), /changed after it was read: replace does not name the standing content/)
+  standing = "outside\n"
+  const outside = memory.append(bytes("outside\n"), [])
+  await assert.rejects(call({ path: "note.txt", text: "three\n", replace: reference(one) }, [one]), new RegExp(`write_file refused: replace does not name the standing content of note\\.txt; the standing content is "${reference(outside)}" \\(8 bytes\\): repeat this call with replace: that reference, or read_file it first`))
+  assert.equal(standing, "outside\n")
+  await assert.rejects(call({ path: "other.txt", text: "x", replace: reference(two) }, [two]), /write_file\.replace names standing content, but nothing stands at other\.txt; write without replace/)
+  await assert.rejects(call({ path: "other.txt" }), /write_file takes exactly one of text and from: \{path, text\} writes text, \{path, from\} copies a Block$/)
+})
+
+test("THE AUTHOR'S OWN CONTENT NEEDS NO STANDING PROOF: a path standing with what this tool last wrote there is replaced without replace", async () => {
+  const memory = volatileMemory()
+  let standing = ""
+  const files: Files = { read: (path) => path === "note.txt" && standing !== "" ? file(standing) : undefined, write: (_path, value) => { if (value.kind === "file") standing = text(value.read()) } }
+  const tools = new FileTools(files, limits)
+  const write = selected(tools, "write_file")
+  const edit = selected(tools, "edit_file")
+  const call = (tool: Tool, args: Json, visible: readonly Address[] = []) => tool.execute(memory, invocation(memory, tool, materialize(memory, context(visible), args, `${tool.definition.name} arguments`)))
+  assert.equal(receiptOf(memory, await call(write, { path: "note.txt", text: "one\n" }))["outcome"], "created")
+  assert.equal(receiptOf(memory, await call(write, { path: "note.txt", text: "two\n" }))["outcome"], "replaced", "the standing content is what this tool wrote: seen, so no replace is needed")
   assert.equal(standing, "two\n")
-  await assert.rejects(call({ path: "other.txt", text: "x", replace: reference(second) }, [second]), /nothing stands at other.txt; write without replace/)
+  await assert.rejects(call(write, { path: "note.txt" }), /\{path, text\} writes text, \{path, from\} copies a Block$/, "the arity hint asks no replace for the author's own content")
+  const two = memory.append(bytes("two\n"), [])
+  const edited = receiptOf(memory, await call(edit, { path: "note.txt", from: reference(two), edits: [{ old: "two", new: "three" }] }, [two]))
+  assert.equal(standing, "three\n")
+  assert.equal(receiptOf(memory, await call(write, { path: "note.txt", text: "four\n" }))["outcome"], "replaced", "what edit_file last wrote is the author's own content too")
+  standing = "outside\n"
+  const outside = memory.append(bytes("outside\n"), [])
+  await assert.rejects(call(write, { path: "note.txt", text: "five\n" }), new RegExp(`already stands \\(8 bytes\\); change it with edit_file \\{path, from: "${reference(outside)}", edits\\}`), "content the tool did not write still needs replace")
+  assert.equal(standing, "outside\n")
+  assert.equal(typeof edited["file"], "string")
 })
 
 test("a refusal for an absent path names what stands nearest, and a placeholder from is absent", async () => {
@@ -405,10 +473,13 @@ test("a refusal for an absent path names what stands nearest, and a placeholder 
   const call = (tool: Tool, args: Json) => tool.execute(memory, invocation(memory, tool, materialize(memory, context(), args, `${tool.definition.name} arguments`)))
   await assert.rejects(call(read, { path: "src/kno.py" }), /filesystem value does not stand: src\/kno\.py; src holds knot\.py, kn_util\.py, README/, "the directory's entries, those sharing the name's beginning first")
   await assert.rejects(call(read, { path: "elsewhere/x.py" }), /does not stand: elsewhere\/x\.py; its directory elsewhere does not stand either/)
-  let standing = ""
+  let standing = "one\n"
   const files: Files = { read: (path) => path === "note.txt" && standing !== "" ? file(standing) : undefined, write: (_path, value) => { if (value.kind === "file") standing = text(value.read()) } }
   const write = selected(new FileTools(files, limits), "write_file")
-  await call(write, { path: "note.txt", text: "one\n", from: "" })
-  assert.equal(standing, "one\n", "an empty from is no from")
   await assert.rejects(call(write, { path: "note.txt", text: "two\n", replace: null }), /already stands/, "a null replace is no replace")
+  assert.equal(receiptOf(memory, await call(write, { path: "note.txt", text: "one\n", from: "" }))["outcome"], "stood", "an empty from is no from")
+  await assert.rejects(call(selected(tools, "write_file"), { path: "src", text: "x" }), /write_file writes one file and src is a directory; name a file under it/)
+  const k = memory.append(bytes("k"), [])
+  const edit = selected(tools, "edit_file")
+  await assert.rejects(edit.execute(memory, invocation(memory, edit, materialize(memory, context([k]), { path: "src", from: reference(k), edits: [{ old: "k", new: "j" }] }, "edit_file arguments"))), /edit_file changes one file and src is a directory; name a file under it/)
 })

@@ -189,6 +189,39 @@ test("child progress does not wake a stopped parent, but operator input does", (
   assert.equal(processor.status(joined), "ready")
 })
 
+test("THE RETURN STANDS: a return at the frame's last admitted generation stays its result while its open children land, and the join takes it", () => {
+  const memory = volatileMemory()
+  const processor = new Processor(memory, options)
+  const leaf = descriptor(memory, "leaf")
+  const worker = descriptor(memory, "worker", [leaf])
+  const root = descriptor(memory, "root", [worker])
+  const origin = processor.origin(root, appendValue(memory, {}))
+  const launched = processor.step(processor.state(origin), ScriptedModel.call("worker", {}))
+  const frame = processor.state(launched).children[0]!.head
+  const called = processor.step(processor.state(frame), ScriptedModel.call("leaf", {}))
+  const grandchild = processor.state(called).children[0]!.head
+  const last = processor.observation(called, appendValue(memory, { computation: { lastGeneration: true } }))
+  const admitted = processor.state(last)
+  assert.ok(admitted.status === "ready" && admitted.compiled.lastGeneration && admitted.compiled.context.tools.length === 0, "the last admitted generation offers no tools")
+  assert.match(admitted.status === "ready" ? admitted.compiled.context.messages.at(-1)!.content[0]!.kind === "text" ? (admitted.compiled.context.messages.at(-1)!.content[0] as { text: string }).text : "" : "", /This is the last generation admitted to this invocation: no tool is offered, the words that end this turn are its return/)
+  const returned = processor.step(processor.state(last), ScriptedModel.say("the note"))
+  assert.equal(readEvent(memory, returned).kind, "return")
+  assert.equal(processor.status(returned), "waiting", "the return stands while the child is open")
+  const leafDone = processor.step(processor.state(grandchild), ScriptedModel.say("leaf done"))
+  const joined = processor.join(processor.select(returned, leafDone), leafDone)
+  assert.equal(readEvent(memory, joined).kind, "result")
+  assert.equal(processor.status(joined), "terminal", "the child's result lands after the return without waking the frame")
+  assert.equal(new Processor(memory, options).status(joined), "terminal", "a fresh fold reads the same law from the record")
+  const caller = processor.join(processor.select(launched, joined), joined)
+  const projected = processor.compile(caller).messages.at(-1)
+  assert.ok(projected?.role === "user" && projected.content[0]?.kind === "text")
+  const evidence = JSON.parse(projected.content[0].text) as { status: string; result: { content: string } }
+  assert.equal(evidence.status, "completed")
+  assert.equal(evidence.result.content, "the note", "the parent receives the standing return, not a failure")
+  const empty = processor.step(processor.state(processor.observation(processor.step(processor.state(processor.state(origin).registers.head), ScriptedModel.call("worker", {})), appendValue(memory, {}))), stop)
+  assert.equal(readEvent(memory, empty).kind, "return", "without the last-generation word an empty turn with an open child is the wait gesture")
+})
+
 test("mixed native batches defer completion messages until connected tools resolve", { timeout: 5000 }, async () => {
   const memory = volatileMemory()
   const worker = descriptor(memory, "worker")

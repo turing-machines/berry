@@ -5,7 +5,7 @@ import { compileSource } from "../compiler/compile.ts"
 import { link } from "../compiler/link.ts"
 import { parseSourceBlock, type ContextDescriptorSource } from "../compiler/source-format.ts"
 import { argumentEdge, argumentObject, exactArguments, type Tool, type ToolInvocation } from "../processor/invocation.ts"
-import { REFERENCE_PATTERN } from "../processor/references.ts"
+import { REFERENCE_PATTERN, reference } from "../processor/references.ts"
 import type { Json } from "../utils/json.ts"
 import type { ToolDefinition } from "../model.ts"
 import { decodeText } from "../processor/text.ts"
@@ -55,7 +55,7 @@ export class Build implements Tool {
       if (source.edges.length !== 0) throw new Error(`build source must be a leaf Block: ${address}`)
       size += source.data().length
       if (size > this.#limits.bytes) throw new Error(`build sources exceed ${this.#limits.bytes} bytes`)
-      for (const descriptor of parseSourceBlock(decodeText(source), address.toString())) {
+      for (const descriptor of parseSourceBlock(decodeText(source), reference(address))) {
         if (descriptors.has(descriptor.name)) throw new Error(`build contains duplicate context descriptor name: ${descriptor.name}`)
         descriptors.set(descriptor.name, descriptor)
       }

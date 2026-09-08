@@ -1,4 +1,4 @@
-import { resultMessages, pendingCalls } from "../scripts/eval-value.ts"
+import { resultMessages, pendingCalls, presentedResult } from "../scripts/eval-value.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
@@ -15,7 +15,7 @@ import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
 import { encodeJson, isJsonObject } from "../utils/json.ts"
 import { materialize } from "../processor/invocation.ts"
-import { parseReference, reference } from "../processor/references.ts"
+import { parseReference, reference, REFERENCE_PATTERN } from "../processor/references.ts"
 import type { Context, Model } from "../model.ts"
 import { decodeText } from "../processor/text.ts"
 import { FileTools, type Files, type FileValue } from "../world/files.ts"
@@ -73,6 +73,9 @@ test("build links visible source Blocks reproducibly and preserves prior version
   const noMain = memory.append(encoder.encode(source("worker", "WORKER")), [])
   const noMainArgument = materialize(memory, context([noMain]), { sources: [reference(noMain)] }, "build arguments")
   await assert.rejects(build.execute(memory, { ...invocation, argument: noMainArgument }), /source root is missing: main/)
+  const malformed = memory.append(encoder.encode("# not a definition\n"), [])
+  const malformedArgument = materialize(memory, context([malformed]), { sources: [reference(malformed)] }, "build arguments")
+  await assert.rejects(build.execute(memory, { ...invocation, argument: malformedArgument }), new RegExp(`^Error: ${reference(malformed)}(:\\d+)?: definition must begin with frontmatter`), "a source fault names its Block as the sha256: reference the model copies")
 
   const rootV2 = memory.append(encoder.encode(`${source("main", "PROGRAM_V2", ["left", "right"])}\n${source("left", "LEFT")}`), [])
   const argumentV2 = materialize(memory, context([rootV2, right]), { sources: [reference(rootV2), reference(right)] }, "build arguments")
@@ -139,7 +142,13 @@ test("a running shell builds and immediately calls a nested fanout program", asy
       const addressAt = (path: string): string => {
         const call = writes.find((candidate) => isJsonObject(candidate.args) && candidate.args["path"] === path)
         assert.ok(call !== undefined)
-        return result(call.id)
+        const message = results.find((held) => held.call === call.id)
+        assert.ok(message !== undefined)
+        // THE RECEIPT NAMES THE FILE: a write_file result is a receipt whose file field is the source Block's reference.
+        const receipt = presentedResult(message)["value"]
+        assert.ok(isJsonObject(receipt) && typeof receipt["file"] === "string" && receipt["outcome"] === "created")
+        assert.ok(compiled.addresses.includes(parseReference(receipt["file"], "write_file receipt file").toString()), "the receipt's file reference is visible")
+        return receipt["file"]
       }
       const builds = calls.filter((call) => call.tool === "build")
       if (builds.length === 0) return ScriptedModel.call("build", { sources: [addressAt("/program.md")] })
@@ -149,8 +158,7 @@ test("a running shell builds and immediately calls a nested fanout program", asy
         built = parseReference(value, "build result")
         assert.ok(compiled.addresses.includes(built.toString()))
         const selector = compiled.tools.find((tool) => tool.name === "call")
-        const callable = [built, ...readContextDescriptor(memory, built).tools].map(reference).sort()
-        assert.deepEqual(selector?.parameters["properties"], { tool: { type: "string", enum: callable }, argument: {} })
+        assert.deepEqual(selector?.parameters["properties"], { tool: { type: "string", pattern: REFERENCE_PATTERN }, argument: {} }, "THE TOOL LIST IS FIXED AT BIRTH: a built program widens visibility, never the tool list")
         return ScriptedModel.call("call", { tool: value, argument: { job: "smoke" } })
       }
       return ScriptedModel.say("SHELL_OK")

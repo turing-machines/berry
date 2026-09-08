@@ -19,11 +19,15 @@ const STDIN_WAIT_MS = 2_000
 const BASH_WALL_MS = 120_000
 /** A stream within this bound rests in the receipt; a longer one rests once as its own Block the receipt names. */
 const INLINE_BYTES = 8_192
-/** One archetype behind one door: any process expected to outlive one foreground wall runs under spawn. */
-const SPAWN_ROAD = "Any process expected to outlive one foreground wall, a server, a REPL, a watcher, a job whose end is awaited, runs under spawn: its exit and its output wake this machine through stdin {process, waitMs}, and it stays after this machine stops."
+/** One archetype behind one door: any process expected to outlive one foreground wall runs under spawn. Nothing but a
+ * child frame's result or operator input wakes this machine; a process is read by stdin. What the process outlives
+ * is the computer's own law: the shared computer keeps it, the sandbox ends with the machine. */
+const spawnRoad = (persistent: boolean): string => `Any process expected to outlive one foreground wall, a server, a REPL, a watcher, a job whose end is awaited, runs under spawn: its output and its exit are read by stdin {process, waitMs}, which returns when the process exits, its output pauses, or waitMs elapses; nothing but a child frame's result or operator input wakes this machine. ${persistent ? "It stays after this machine stops, as long as the computer stands." : "It ends with this machine's sandbox."}`
+const RECEIPT_FIELDS = `The receipt: ok (the line ran, whatever it returned), exitCode and signal, ms, cwd (the directory the line started in), stdout and stderr (inline within ${INLINE_BYTES} bytes together, else the larger rests as its own Block the receipt names with its size and head), truncated (output past the bound was dropped), concurrent (how many calls the same generation launched alongside), left (processes alive in the line's group after the shell exited, "pid command" each), note (words on the exit code, the wall or the survivors).`
 const HEAD_CHARS = 1_024
 const ENDED_REMEMBERED = 256
-const STILL_RUNNING = "still running: stdin {process, waitMs} returns further output; stop ends the process"
+const STILL_RUNNING = "still running: stdin {process, waitMs} returns further output or the exit; stop ends the process"
+const PROCESS_FIELDS = "The receipt: process (the identity stdin and stop take), state (running or exited), events (ordered stdout, stderr and exit, each with its bytes or code), cwd, truncated (output past the bound was dropped), note."
 /** The shell's reserved exit statuses, spelled as the receipt spells a signal: a silenced stderr hides their words. */
 const EXIT_WORDS: Readonly<Record<number, string>> = { 126: "exit 126: a command on the line was found but is not executable", 127: "exit 127: a command on the line was not found", 141: "exit 141: a writer in the pipeline was stopped by SIGPIPE when its reader, such as head, closed early; the output shown is what the reader took" }
 const IDENTITY = /^[0-9a-f]{64}$/
@@ -36,7 +40,7 @@ export type ComputerTrace =
   | Readonly<{ kind: "computer.exit"; process: string; code: number | null; signal: string | null; outputBytes: number; truncated: boolean }>
   | Readonly<{ kind: "computer.release"; process: string; outputBytes: number }>
   | Readonly<{ kind: "computer.shutdown"; sessions: number; foreground: number }>
-type Run = Readonly<{ events: readonly ComputerEvent[]; timedOut: boolean; ms: number; truncated: boolean }>
+type Run = Readonly<{ events: readonly ComputerEvent[]; timedOut: boolean; ms: number; truncated: boolean; produced: number }>
 
 /** Output is text when its bytes are UTF-8 and {hex} otherwise: the law every projected Block obeys. */
 const textOrHex = (bytes: Uint8Array): Json => {
@@ -79,9 +83,9 @@ const incompleteTail = (bytes: Uint8Array): number => {
 /** THE OBSERVATION ROAD: a stream within the inline bound rests in the receipt; a longer one rests once as an
  * addressed Block the receipt names with its size and head, so the model pages it with load or places it with
  * write_file {from} without retyping a character. */
-const streamJson = (memory: Memory, bytes: Uint8Array): Json => {
+const streamJson = (memory: Memory, bytes: Uint8Array, inline = INLINE_BYTES): Json => {
   if (bytes.length === 0) return ""
-  if (bytes.length <= INLINE_BYTES) return textOrHex(bytes)
+  if (bytes.length <= inline) return textOrHex(bytes)
   const address = reference(memory.append(bytes, []))
   try {
     const text = decodeUtf8(bytes)
@@ -101,10 +105,17 @@ class Session {
   #done = false
   #exit: Extract<ComputerEvent, { kind: "exit" }> | undefined
 
+  readonly #launched = performance.now()
+
   constructor(process: ComputerProcess, limit: number) {
     this.#process = process
     this.#limit = limit
     this.#driving = this.#drive()
+  }
+
+  /** What the ledger says of a live session: its age and how much it has said. */
+  get standing(): Readonly<{ ms: number; outputBytes: number }> {
+    return { ms: Math.round(performance.now() - this.#launched), outputBytes: this.#bytes }
   }
 
   get cwd(): string {
@@ -116,10 +127,16 @@ class Session {
     return this.#driving.then(() => ({ exit: this.#exit, bytes: this.#bytes, truncated: this.#bytes > this.#limit }))
   }
 
+  /** A process that has exited takes nothing: the write is 0 and the exit is delivered by the observation that follows. */
   async write(bytes: Uint8Array, end: boolean, signal?: AbortSignal): Promise<number> {
+    if (this.#done) return 0
     const written = bytes.length === 0 ? 0 : await this.#process.write(bytes, signal)
     if (end) await this.#process.close()
     return written
+  }
+
+  get exited(): boolean {
+    return this.#done
   }
 
   /** While the process lives, an incomplete trailing UTF-8 sequence waits for its continuation. */
@@ -160,7 +177,7 @@ class Session {
       await this.#process.stop()
       await this.#driving
     }
-    return { events: coalesce(this.#events.splice(0)), timedOut, ms: Math.round(performance.now() - started), truncated: this.#bytes > this.#limit }
+    return { events: coalesce(this.#events.splice(0)), timedOut, ms: Math.round(performance.now() - started), truncated: this.#bytes > this.#limit, produced: this.#bytes }
   }
 
   async stop(): Promise<Observation> {
@@ -269,8 +286,8 @@ const observed = (memory: Memory, process: string, observation: Observation, ext
   state: observation.state,
   events: observation.events.map(eventJson),
   ...(observation.truncated ? { truncated: true } : {}),
-  ...extra,
   ...(observation.state === "running" ? { note: STILL_RUNNING } : {}),
+  ...extra,
 }), [])
 
 export class ComputerTools {
@@ -282,8 +299,11 @@ export class ComputerTools {
   readonly #ended = new Set<string>()
   readonly #effects = new Map<string, Promise<Address>>()
   readonly #observe: ((event: ComputerTrace) => void) | undefined
+  readonly #persistent: boolean
 
-  constructor(computer: Computer, outputBytes: number, observe?: (event: ComputerTrace) => void) {
+  /** persistent: whether a process this machine lets go outlives it (the shared computer) or ends with it (a sandbox). */
+  constructor(computer: Computer, outputBytes: number, observe?: (event: ComputerTrace) => void, persistent = true) {
+    this.#persistent = persistent
     if (!Number.isSafeInteger(outputBytes) || outputBytes <= 0) throw new Error("outputBytes must be a positive integer")
     this.#computer = computer
     this.#outputBytes = outputBytes
@@ -323,6 +343,11 @@ export class ComputerTools {
     return session
   }
 
+  /** THE OBSERVATION NAMES WHAT LIVES: the processes attached to this machine, for the observation before a generation. */
+  ledger(): readonly Json[] {
+    return [...this.#sessions.entries()].filter(([, session]) => !session.exited).map(([process, session]) => ({ process, state: "running", ...session.standing }))
+  }
+
   /** A process identity is the process field of a spawn receipt, <request>:<slot>; an identity spelled without its
    * slot resolves when exactly one live process carries that request. Anything else is refused with the live list. */
   #session(name: string): Session {
@@ -334,7 +359,7 @@ export class ComputerTools {
     }
     const ended = this.#ended.has(name) || (IDENTITY.test(name) && [...this.#ended].some((key) => key.startsWith(`${name}:`)))
     const live = [...this.#sessions.keys()]
-    throw new Error(`process does not stand: ${name}${ended ? " (it exited and its output was already delivered)" : ""}. ${live.length === 0 ? "No process is running" : `Running: ${live.slice(0, 5).join(", ")}${live.length > 5 ? ` and ${live.length - 5} more` : ""}`}. A process identity is the process field of a spawn receipt, <request>:<slot>; a finished command needs no stop.`)
+    throw new Error(`process does not stand: ${name}${ended ? " (it exited and its exit was delivered; a delivered exit needs no stop, and to talk to such a program again, spawn it again)" : ""}. ${live.length === 0 ? "No process is attached to this machine" : `Attached: ${live.slice(0, 5).join(", ")}${live.length > 5 ? ` and ${live.length - 5} more` : ""}`}. A process identity is the process field of a spawn receipt, <request>:<slot>; a finished command needs no stop.`)
   }
 
   /** A delivered exit ends the session: its output was handed over, its identity is remembered as ended. */
@@ -348,7 +373,7 @@ export class ComputerTools {
   #bash(): Tool {
     const definition: ToolDefinition = {
       name: "bash",
-      description: `Run one shell line to termination under bash -lc with pipefail, starting in the workspace root, or in cwd when given; the receipt names the directory it started in. Pipes, redirects, heredocs and cd work as typed within the line, and the line's directory and variables end with it: the next line starts fresh. Do not wrap the line in bash -c or quote it again. stdout, stderr, exitCode, signal and ms return as data whatever the status; a stream longer than ${INLINE_BYTES} bytes rests as its own Block the receipt names with its head. input is complete stdin, written whole before EOF; absent, stdin starts closed. Past timeoutMs (default ${BASH_WALL_MS}) the line's process group is ended and the receipt says so with everything it said; a wall never outlives the run's remaining wall clock. The line returns when the shell exits: a child it leaves in the background, cmd &, stays on the computer untracked, its output discarded unless redirected, and the receipt names it. ${SPAWN_ROAD}`,
+      description: `Run one shell line to termination under bash -o pipefail -lc (a pipeline fails when any stage fails), starting in the workspace root, or in cwd when given. Pipes, redirects, heredocs and cd work as typed within the line, and the line's directory and variables end with it: the next line starts fresh. Do not wrap the line in bash -c or quote it again. input is complete stdin, written whole before EOF; absent, stdin starts closed. Past timeoutMs (default ${BASH_WALL_MS}) the line's process group is ended and the receipt says so with everything it said; a wall never outlives the run's remaining wall clock. The line returns when the shell exits: a child it leaves in the background, cmd &, is named in the receipt's left field${this.#persistent ? " and stays on the computer untracked, its output going where the line sent it" : " and ends with the line's sandbox"}. ${RECEIPT_FIELDS} ${spawnRoad(this.#persistent)}`,
       parameters: {
         type: "object",
         required: ["command"],
@@ -387,10 +412,13 @@ export class ComputerTools {
           const left = exit?.kind === "exit" ? exit.left : undefined
           const out = stream("stdout")
           const err = stream("stderr")
+          // THE RECEIPT FITS ITS WINDOW: both streams share one inline bound, so the receipt is read whole.
+          const inline = out.length + err.length <= INLINE_BYTES ? INLINE_BYTES : Math.floor(INLINE_BYTES / 2)
+          const road = spawnRoad(this.#persistent)
           const notes = [
             words,
-            ...(run.timedOut ? [`the foreground wall stood at ${wall} ms${wall < asked ? ` (the run's remaining wall clock, less than the ${asked} ms asked)` : ""} and the line's process group was ended; stdout carried ${out.length} bytes and stderr ${err.length}${out.length + err.length === 0 ? ", nothing was said" : ", shown above"}. ${SPAWN_ROAD}`] : []),
-            ...(left === undefined ? [] : [`left running on the computer, untracked: ${left.join(", ")}; their output goes where the line sent it. ${SPAWN_ROAD}`]),
+            ...(run.timedOut ? [`the foreground wall stood at ${wall} ms${wall < asked ? ` (the run's remaining wall clock, less than the ${asked} ms asked)` : ""} and the line's process group was ended; stdout holds ${out.length} bytes and stderr ${err.length}${run.truncated ? ` of ${run.produced} produced before the ${this.#outputBytes}-byte bound` : ""}${out.length + err.length === 0 ? "; nothing was said" : ""}. ${road}`] : []),
+            ...(left === undefined ? [] : [`left alive after the shell exited: ${left.join(", ")}; ${this.#persistent ? "they stay on the computer untracked, their output going where the line sent it" : "they end with the line's sandbox"}. ${road}`]),
           ].filter((note): note is string => note !== undefined)
           return appendValue(memory, {
             ok: true,
@@ -399,8 +427,8 @@ export class ComputerTools {
             ms: run.ms,
             cwd: session.cwd,
             ...(invocation.batch !== undefined && invocation.batch > 1 ? { concurrent: invocation.batch } : {}),
-            stdout: streamJson(memory, out),
-            stderr: streamJson(memory, err),
+            stdout: streamJson(memory, out, inline),
+            stderr: streamJson(memory, err, inline),
             ...(run.truncated ? { truncated: true } : {}),
             ...(left === undefined ? {} : { left }),
             ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
@@ -416,7 +444,7 @@ export class ComputerTools {
   #spawn(): Tool {
     const definition: ToolDefinition = {
       name: "spawn",
-      description: `Start one persistent process from one shell line under bash -lc, in the workspace root or in cwd: any process expected to outlive one foreground wall, a server, a REPL, a watcher, a job whose end is awaited. The process belongs to the computer, like a file this machine writes: it stays after this machine stops, as long as the computer stands, until it exits or stop ends it. For a command that runs and finishes within one wall, use bash. The response carries the output so far and returns when the process exits, when its output pauses, or after waitMs (default ${SPAWN_WAIT_MS}); the returned process identity works with stdin and stop until the process exits.`,
+      description: `Start one persistent process from one shell line under bash -lc, in the workspace root or in cwd: any process expected to outlive one foreground wall, a server, a REPL, a watcher, a job whose end is awaited. The process belongs to the computer, like a file this machine writes: ${this.#persistent ? "it stays after this machine stops, as long as the computer stands, until it exits or stop ends it" : "it runs until it exits, stop ends it, or this machine's sandbox ends"}. For a command that runs and finishes within one wall, use bash. ${PROCESS_FIELDS} The response carries the output so far and returns when the process exits, when its output pauses, or after waitMs (default ${SPAWN_WAIT_MS}); the returned process identity works with stdin and stop until the process exits.`,
       parameters: {
         type: "object",
         required: ["command"],
@@ -480,10 +508,11 @@ export class ComputerTools {
           if (block === undefined) throw new Error(`stdin source does not stand: ${args.from}`)
           bytes = block.data()
         }
+        const exited = session.exited
         const written = await session.write(bytes, args.end, signal)
         const observation = await session.observe(withinRun(args.waitMs, invocation), signal)
         this.#settle(id, observation)
-        return observed(memory, id, observation, { written, ...(newlineAppended ? { newlineAppended: true } : {}) })
+        return observed(memory, id, observation, { written, ...(newlineAppended && written > 0 ? { newlineAppended: true } : {}), ...(exited && bytes.length > 0 ? { note: "the process had exited before this input; nothing was written, and its exit is delivered here" } : {}) })
       }),
     }
   }

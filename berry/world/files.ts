@@ -54,22 +54,26 @@ const LISTING_ROAD = "To see what a directory holds, list it with bash (ls, find
 /** Lines a read_file window shows when limit is not spelled. */
 const READ_FILE_LINES = 200
 
-/** Admission of a whole tree is decided before its first Block: a refused tree leaves no trace. */
-const admit = (value: FileValue, limits: FileLimits, name: string, path: string, state = { bytes: 0, entries: 0 }, depth = 0): void => {
-  if (depth > limits.depth) throw new Error(`${name} copies every file under ${path} into memory and the tree is deeper than ${limits.depth} levels. ${LISTING_ROAD}`)
+/** A file past a tool's byte limit: what it is, how big, the limit, and the road. */
+const past = (what: string, size: number, name: string, limit: number, road: string): string => `${what} is ${size} bytes, past ${name}'s ${limit}-byte limit; ${road}`
+
+/** Admission of a whole tree is decided before its first Block: a refused tree leaves no trace. act names the tool's
+ * act on the tree ("import_directory copies every file under x into memory"); at is the entry being admitted. */
+const admit = (value: FileValue, limits: FileLimits, act: string, at: string, state = { bytes: 0, entries: 0 }, depth = 0): void => {
+  if (depth > limits.depth) throw new Error(`${act} and the tree is deeper than ${limits.depth} levels at ${at}. ${LISTING_ROAD}`)
   if (value.kind === "file") {
     state.bytes += value.size
-    if (state.bytes > limits.bytes) throw new Error(`${name} copies every file under ${path} into memory and its files exceed the ${limits.bytes}-byte limit. ${LISTING_ROAD}`)
+    if (state.bytes > limits.bytes) throw new Error(`${act} and its files exceed the ${limits.bytes}-byte limit at ${at}. ${LISTING_ROAD}`)
     return
   }
   const names = new Set<string>()
-  for (const { name, value: child } of value.entries) {
-    if (name === "" || name === "." || name === ".." || name.includes("/") || name.includes("\\") || name.includes("\0")) throw new Error(`directory name is not one segment: ${name}`)
-    if (names.has(name)) throw new Error(`directory contains duplicate name: ${name}`)
-    names.add(name)
+  for (const entry of value.entries) {
+    if (entry.name === "" || entry.name === "." || entry.name === ".." || entry.name.includes("/") || entry.name.includes("\\") || entry.name.includes("\0")) throw new Error(`directory name is not one segment: ${entry.name}`)
+    if (names.has(entry.name)) throw new Error(`directory contains duplicate name: ${entry.name}`)
+    names.add(entry.name)
     state.entries += 1
-    if (state.entries > limits.entries) throw new Error(`${name} copies every file under ${path} into memory and its entries exceed the limit of ${limits.entries}. ${LISTING_ROAD}`)
-    admit(child, limits, name, path, state, depth + 1)
+    if (state.entries > limits.entries) throw new Error(`${act} and its entries exceed the limit of ${limits.entries} at ${at}/${entry.name}. ${LISTING_ROAD}`)
+    admit(entry.value, limits, act, `${at}/${entry.name}`, state, depth + 1)
   }
 }
 
@@ -87,8 +91,11 @@ const directoryEntries = (memory: Memory, address: Address, limits: FileLimits, 
   if (depth > limits.depth) throw new Error(`directory exceeds depth limit ${limits.depth}`)
   const block = memory.get(address)
   if (block === undefined) throw new Error(`directory value does not stand: ${address}`)
-  const held = decodeJson(block.data())
-  if (!isJsonObject(held) || Object.keys(held).length !== 1 || !Array.isArray(held["entries"])) throw new Error(`directory value is not a manifest: ${address}`)
+  let held: Json = null
+  try { held = decodeJson(block.data()) } catch { /* a Block that is not JSON is not a manifest */ }
+  if (!isJsonObject(held) || Object.keys(held).length !== 1 || !Array.isArray(held["entries"])) throw new Error(depth === 0
+    ? `export_directory.from must name a directory graph as import_directory returned it; ${reference(address)} is not one (${block.data().length} bytes, ${block.edges.length} edges)`
+    : `directory value is not a manifest: ${address}`)
   const used = new Set<number>()
   let prior: string | undefined
   const entries = held["entries"].map((value): Readonly<{ name: string; value: FileValue }> => {
@@ -152,15 +159,18 @@ const editArguments = (value: Json | undefined): readonly Edit[] => {
   }))
 }
 
-const insertionOffset = (text: string, after: number): number => {
+/** The lines a text holds: a trailing newline ends the last line rather than opening an empty one. */
+const lineCount = (text: string): number => text === "" ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0)
+
+const insertionOffset = (text: string, after: number, label: string): number => {
   if (after === 0) return 0
   let line = 0
   for (let at = 0; at < text.length; at += 1) {
     if (text[at] === "\n" && ++line === after) return at + 1
   }
-  const lines = text === "" ? 0 : line + (text.endsWith("\n") ? 0 : 1)
+  const lines = lineCount(text)
   if (after === lines) return text.length
-  throw new Error(`edit_file.after ${after} is past the last line ${lines}`)
+  throw new Error(`${label}.after ${after} is past the last line ${lines}`)
 }
 
 /** THE ANCHOR LADDER: an edit's old text is found exactly, then with line endings normalized, then line by line
@@ -307,25 +317,27 @@ const closestFragment = (text: string, lines: readonly string[], old: string): s
 const quoteLines = (lines: readonly string[], from: number, to: number): string =>
   lines.slice(from - 1, to).map((line, k) => `${from + k}\t${line.length > 240 ? clip(line, 0, 240) : line}`).join("\n")
 
-/** Why an old text is absent, with the mending act: the closest fragment or the closest lines the file does hold. */
-const absence = (lines: readonly string[], old: string, text: string): string => {
+/** Why an old text is absent, with the mending act: the closest fragment or the closest lines the file does hold,
+ * and where nothing is close, the file's name and length and the road back to its text. */
+const absence = (lines: readonly string[], old: string, text: string, path: string): string => {
   const fragment = closestFragment(text, lines, old)
   if (fragment !== undefined) return fragment
+  const nowhere = `old text does not occur in ${path} as it stands (${lineCount(text)} lines); read_file the region and copy old from what it shows`
   const wanted = old.split("\n").map((line) => line.trim()).filter((line, at, held) => !(line === "" && (at === 0 || at === held.length - 1)))
-  if (wanted.length === 0 || wanted.length > 40) return "old text does not occur"
+  if (wanted.length === 0 || wanted.length > 40) return nowhere
   const target = wanted.join("\n")
   let best = { score: 0, at: 0 }
   for (let at = 0; at + wanted.length <= lines.length; at += 1) {
     const score = similarity(target, lines.slice(at, at + wanted.length).map((line) => line.trim()).join("\n"))
     if (score > best.score) best = { score, at }
   }
-  if (best.score < 0.5) return "old text does not occur"
+  if (best.score < 0.5) return nowhere
   const from = best.at + 1
   const to = best.at + wanted.length
   return `old text does not occur; the closest lines are ${from === to ? `line ${from}` : `lines ${from}-${to}`} (they hold ${Math.min(99, Math.round(best.score * 100))}% of old's text), copy them exactly:\n${quoteLines(lines, from, to)}`
 }
 
-const locate = (text: string, lines: readonly string[], edit: Extract<Edit, { kind: "replace" }>, at: number): Site[] => {
+const locate = (text: string, lines: readonly string[], edit: Extract<Edit, { kind: "replace" }>, at: number, path: string): Site[] => {
   const label = `edit_file edit ${at + 1}`
   let sites: Site[] = offsetsOf(text, edit.old).map((start) => ({ start, end: start + edit.old.length, replacement: edit.replacement }))
   if (sites.length === 0 && edit.old.includes("\r")) {
@@ -339,9 +351,9 @@ const locate = (text: string, lines: readonly string[], edit: Extract<Edit, { ki
   if (sites.length === 0) {
     // THE STANDING EDIT: the new text already stands once where the old is absent; the edit was made
     if (edit.replacement.trim() !== "" && offsetsOf(text, edit.replacement).length === 1) return []
-    throw new Error(`${label}: ${absence(lines, edit.old, text)}`)
+    throw new Error(`${label}: ${absence(lines, edit.old, text, path)}`)
   }
-  if (edit.expect !== undefined && sites.length !== edit.expect) throw new Error(`${label} expected ${edit.expect} matches, found ${sites.length}`)
+  if (edit.expect !== undefined && sites.length !== edit.expect) throw new Error(`${label} expected ${edit.expect} matches, found ${sites.length} at lines ${sites.slice(0, 10).map((site) => lineAt(text, site.start)).join(", ")}`)
   if (!edit.all && sites.length !== 1) {
     const shown = sites.slice(0, 6).map((site) => { const line = lineAt(text, site.start); return `${line}\t${lines[line - 1] ?? ""}` }).join("\n")
     throw new Error(`${label}: old text occurs ${sites.length} times at lines ${sites.slice(0, 10).map((site) => lineAt(text, site.start)).join(", ")}:\n${shown}\nextend old with a neighbouring line to name one site, or set all true to change every site`)
@@ -350,16 +362,16 @@ const locate = (text: string, lines: readonly string[], edit: Extract<Edit, { ki
 }
 
 /** The edited text and, for the receipt, each change as it now stands: its lines quoted with their numbers. */
-const applyEdits = (text: string, edits: readonly Edit[]): Readonly<{ text: string; changed: readonly string[] }> => {
+const applyEdits = (text: string, edits: readonly Edit[], path: string): Readonly<{ text: string; changed: readonly string[] }> => {
   const lines = text.split("\n")
   const changes: Change[] = []
   edits.forEach((edit, at) => {
     if (edit.kind === "insert") {
-      const start = insertionOffset(text, edit.after)
+      const start = insertionOffset(text, edit.after, `edit_file edit ${at + 1}`)
       changes.push({ start, end: start, replacement: edit.replacement, edit: at })
       return
     }
-    for (const site of locate(text, lines, edit, at)) changes.push({ start: site.start, end: site.end, replacement: site.replacement, edit: at })
+    for (const site of locate(text, lines, edit, at, path)) changes.push({ start: site.start, end: site.end, replacement: site.replacement, edit: at })
   })
   changes.sort((left, right) => left.start - right.start || left.end - right.end)
   for (let at = 1; at < changes.length; at += 1) {
@@ -405,6 +417,10 @@ export class FileTools {
   readonly tools: readonly Tool[]
   readonly #files: Files
   readonly #limits: FileLimits
+  /** THE AUTHOR'S OWN CONTENT NEEDS NO STANDING PROOF: per path, the content this tool last put there, by write_file
+   * or edit_file, in this process's life; a path standing with exactly that content was seen, and write_file
+   * replaces it without replace. */
+  readonly #written = new Map<string, Address>()
 
   constructor(files: Files, limits: FileLimits) {
     for (const [name, value] of Object.entries(limits)) if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${name} limit must be a positive integer`)
@@ -417,7 +433,7 @@ export class FileTools {
     const name = "read_file"
     const definition: ToolDefinition = {
       name,
-      description: "Read one workspace file into immutable graph memory. The returned value is always the exact whole file and its Address; offset (first line, 1-based) and limit (lines) show a window of a text file and the shown window states the next offset. An image file (PNG, JPEG, GIF, WebP) reaches you as the picture itself when your model sees images, so look at it here rather than through pixel code; a text-only model receives its type and size.",
+      description: "Read one workspace file into immutable graph memory. The returned value is always the exact whole file and its Address; offset (first line, 1-based) and limit (lines) show a window of a text file and the shown window states the next offset. An image file (PNG, JPEG, GIF, WebP, BMP) reaches you as the picture itself when your model sees images, so look at it here rather than through pixel code; a text-only model receives its type and size.",
       parameters: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" }, offset: { type: "integer", minimum: 1 }, limit: { type: "integer", minimum: 1 } } },
     }
     const lineWindow = (args: Json | undefined): Readonly<{ path: string; offset: number; limit: number }> | undefined => {
@@ -436,7 +452,7 @@ export class FileTools {
         const value = this.#files.read(path)
         if (value === undefined) throw new Error(absent(this.#files, path))
         if (value.kind !== "file") throw new Error(`${name} reads one file and ${path} is a directory. ${LISTING_ROAD}`)
-        if (value.size > this.#limits.bytes) throw new Error(`${name} exceeds byte limit ${this.#limits.bytes}`)
+        if (value.size > this.#limits.bytes) throw new Error(past(path, value.size, name, this.#limits.bytes, "read a part of it with bash (head -c, sed -n)"))
         const bytes = fileBytes(value)
         const window = lineWindow(args)
         if (window !== undefined && window.offset > 1) {
@@ -458,15 +474,26 @@ export class FileTools {
     const name = "write_file"
     const definition: ToolDefinition = {
       name,
-      description: "Create one workspace file with exact bytes. The body rides in the JSON argument: complete UTF-8 text as the text string, or a visible sha256: Block reference as from, never as a bare argument; from writes that entire Block however much of it was shown, so a loaded or returned value needs no copying through text. A file that already stands is changed with edit_file at the cost of the changed lines; to replace it whole, pass replace: the visible sha256: reference of its standing content, as returned by read_file or write_file or named as file by edit_file. replace is the compare value: a different current value is refused. The returned value is the written byte Block, the compare value for a later edit_file; replay writes the same value.",
-      parameters: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" }, text: { type: "string" }, from: { type: "string", pattern: REFERENCE_PATTERN }, replace: { type: "string", pattern: REFERENCE_PATTERN, description: "The standing content this write replaces whole: the sha256: reference read_file or write_file returned for this path. Omit when the file does not exist yet." } } },
+      description: "Create one workspace file with exact bytes. The body rides in the JSON argument: complete UTF-8 text as the text string, or a visible sha256: Block reference as from, never as a bare argument; from writes that entire Block however much of it was shown, so a loaded or returned value needs no copying through text. A file that already stands is changed with edit_file at the cost of the changed lines; to replace it whole, pass replace: the visible sha256: reference of its standing content, as returned by read_file or named as file by a write_file or edit_file receipt. replace is the compare value: a different current value is refused. A file standing with the content the last write_file or edit_file of this run put there needs no replace: what stands was seen. The receipt is {file: the written Block's reference, the compare value for a later edit_file or replace; path; bytes; outcome: created, replaced, or stood when the same content already stood and nothing was written}.",
+      parameters: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" }, text: { type: "string" }, from: { type: "string", pattern: REFERENCE_PATTERN }, replace: { type: "string", pattern: REFERENCE_PATTERN, description: "The standing content this write replaces whole: the sha256: reference read_file returned for this path, or the file field of the write_file or edit_file receipt that last wrote it. Omit when the file does not exist yet." } } },
     }
     return fileTool(definition,
       async (memory, invocation) => {
         const args = withoutPlaceholders(argumentObject(memory, invocation.argument, name), ["from", "replace"])
         exactArguments(args, ["path"], ["text", "from", "replace"])
         const path = pathArgument(args, name)
-        if ((args["text"] === undefined) === (args["from"] === undefined)) throw new Error(`${name} requires exactly one of text and from. To write new text, retry with only {path, text}. To copy a Block, use only {path, from}.`)
+        // THE STANDING FILE: write_file creates. A file that stands is replaced only by naming its standing content,
+        // the compare value edit_file takes, so nothing is overwritten unseen and a whole rewrite is an explicit act
+        // rather than the habit of the cheapest call; the author's own content, the last this tool put there, is
+        // already seen. Writing the standing content again is the replay, not a change.
+        const current = this.#files.read(path)
+        if (current !== undefined && current.kind !== "file") throw new Error(`${name} writes one file and ${path} is a directory; name a file under it`)
+        if (current !== undefined && current.size > this.#limits.bytes) throw new Error(past(path, current.size, name, this.#limits.bytes, "change it with bash (sed -i)"))
+        const standing = current === undefined ? undefined : memory.append(fileBytes(current), [])
+        const own = standing !== undefined && this.#written.get(path)?.equals(standing) === true
+        // A refusal that names a repair carries the literal repair: the standing content's reference, to copy.
+        const proof = standing === undefined || own ? "" : `, replace: "${reference(standing)}"`
+        if ((args["text"] === undefined) === (args["from"] === undefined)) throw new Error(`${name} takes exactly one of text and from: {path, text${proof}} writes text, {path, from${proof}} copies a Block${proof === "" ? "" : `; ${path} already stands (${current!.size} bytes) and replace names its standing content`}`)
         let source: Address
         if (typeof args["text"] === "string") source = memory.append(encodeUtf8(args["text"]), [])
         else if (args["text"] !== undefined) throw new Error(`${name}.text must be a string`)
@@ -478,23 +505,16 @@ export class FileTools {
         }
         const block = memory.get(source)
         if (block === undefined) throw new Error(`${name} source does not stand: ${source}`)
-        if (block.data().length > this.#limits.bytes) throw new Error(`${name} exceeds byte limit ${this.#limits.bytes}`)
-        // THE STANDING FILE: write_file creates. A file that stands is replaced only by naming its standing content,
-        // the compare value edit_file takes, so nothing is overwritten unseen and a whole rewrite is an explicit act
-        // rather than the habit of the cheapest call. Writing the standing content again is the replay, not a change.
-        const current = this.#files.read(path)
-        if (current !== undefined) {
-          if (current.kind !== "file") throw new Error(`filesystem value is not a file: ${path}`)
-          if (current.size > this.#limits.bytes) throw new Error(`${name} exceeds byte limit ${this.#limits.bytes}`)
-          const standing = memory.append(fileBytes(current), [])
-          if (standing.equals(source)) return source
-          // A refusal that names a repair carries the literal repair: the standing content's reference, to copy.
-          if (args["replace"] === undefined) throw new Error(`${name} refused: ${path} already stands (${current.size} bytes); change it with edit_file at the cost of the changed lines, or replace it whole by repeating this call with replace: "${reference(standing)}", the reference of its standing content`)
-          const expected = argumentEdge(memory, invocation.argument, args["replace"], `${name}.replace`)
-          if (!standing.equals(expected)) throw new Error(`${name} refused because the file changed after it was read: replace does not name the standing content of ${path}`)
+        if (block.data().length > this.#limits.bytes) throw new Error(past("the content to write", block.data().length, name, this.#limits.bytes, "assemble it on the computer with bash"))
+        let outcome: "created" | "replaced" | "stood" = "created"
+        if (standing !== undefined) {
+          outcome = standing.equals(source) ? "stood" : "replaced"
+          if (outcome === "replaced" && args["replace"] === undefined && !own) throw new Error(`${name} refused: ${path} already stands (${current!.size} bytes); change it with edit_file {path, from: "${reference(standing)}", edits} at the cost of the changed lines, or replace it whole by repeating this call with replace: "${reference(standing)}", the reference of its standing content`)
+          if (args["replace"] !== undefined && !standing.equals(argumentEdge(memory, invocation.argument, args["replace"], `${name}.replace`))) throw new Error(`${name} refused: replace does not name the standing content of ${path}; the standing content is "${reference(standing)}" (${current!.size} bytes): repeat this call with replace: that reference, or read_file it first`)
         } else if (args["replace"] !== undefined) throw new Error(`${name}.replace names standing content, but nothing stands at ${path}; write without replace`)
-        this.#files.write(path, fileValue(block.data()))
-        return source
+        if (outcome !== "stood") this.#files.write(path, fileValue(block.data()))
+        this.#written.set(path, source)
+        return appendValue(memory, { file: reference(source), path, bytes: block.data().length, outcome }, `${name} receipt`)
       })
   }
 
@@ -502,7 +522,7 @@ export class FileTools {
     const name = "edit_file"
     const definition: ToolDefinition = {
       name,
-      description: "Change one UTF-8 workspace file by exact text replacements and line insertions, all at once or not at all: the road for every change to a standing file, at the cost of the changed lines only. from is the visible sha256: reference of the standing content, returned by read_file or write_file or named as file by the last edit_file receipt, and is the compare value: a different current value is refused, and a successful whole-file replacement is atomic. All edits are located in that immutable source before any replacement. The receipt names the new content as file, the compare value for the next edit, and quotes each changed place with its line numbers; the file is not echoed.",
+      description: "Change one UTF-8 workspace file by exact text replacements and line insertions, all at once or not at all: the road for every change to a standing file, at the cost of the changed lines only. from is the source Block the edits are applied to: the standing content as read_file returned it or as the file field of the last write_file or edit_file receipt names it; a different standing content is refused, and the replacement is atomic. All edits are located in that immutable source before any replacement. The receipt names the new content as file, the compare value for the next edit, and quotes each changed place with its line numbers; the file is not echoed. An edit whose new text already stands once where old is absent counts as already made; when no edit changes anything the receipt says so and the file is not written.",
       parameters: {
         type: "object",
         required: ["path", "from", "edits"],
@@ -532,26 +552,28 @@ export class FileTools {
         try { source = decodeUtf8(expectedBlock.data()) } catch { throw new Error(`${name} source is not UTF-8`) }
         const current = this.#files.read(path)
         if (current === undefined) throw new Error(absent(this.#files, path))
-        if (current.kind !== "file") throw new Error(`filesystem value is not a file: ${path}`)
-        if (current.size > this.#limits.bytes) throw new Error(`${name} exceeds byte limit ${this.#limits.bytes}`)
+        if (current.kind !== "file") throw new Error(`${name} changes one file and ${path} is a directory; name a file under it`)
+        if (current.size > this.#limits.bytes) throw new Error(past(path, current.size, name, this.#limits.bytes, "change it with bash (sed -i)"))
         const currentAddress = memory.append(fileBytes(current), [])
         // THE REFUSAL NAMES THE CAUSE: an old text absent from a from that is not the standing content is a stale
-        // compare value, not a copying error, and only a replay of an edit already made passes such a from.
+        // compare value, not a copying error, and only a replay of an edit already made passes such a from. The
+        // refusal carries the standing reference, the literal repair.
         const stale = !currentAddress.equals(expected)
+        const staleRefusal = (): Error => new Error(`${name} refused: from does not name the standing content of ${path}; the standing content is "${reference(currentAddress)}" (${current.size} bytes): read_file it again, copy old from what it shows, and pass that reference as from`)
         let applied: ReturnType<typeof applyEdits>
-        try { applied = applyEdits(source, editArguments(args["edits"])) } catch (error) {
-          throw stale ? new Error(`${name} refused: from does not name the standing content of ${path} (${current.size} bytes); read_file it again and copy old from what it shows`) : error
+        try { applied = applyEdits(source, editArguments(args["edits"]), path) } catch (error) {
+          throw stale ? staleRefusal() : error
         }
         const resultBytes = encodeUtf8(applied.text)
-        if (resultBytes.length > this.#limits.bytes) throw new Error(`${name} result exceeds byte limit ${this.#limits.bytes}`)
+        if (resultBytes.length > this.#limits.bytes) throw new Error(past(`the edited ${path}`, resultBytes.length, name, this.#limits.bytes, "change it with bash (sed -i)"))
         const result = memory.append(resultBytes, [])
         // THE CHANGED LINES ARE THE RECEIPT: the new content stands as its own Block the receipt names, and only the
         // places that changed are quoted, so a one-line edit of a long file costs the window one line, not the file.
-        const receipt = (): Address => appendValue(memory, { file: reference(result), bytes: resultBytes.length, changed: applied.changed }, `${name} receipt`)
-        if (currentAddress.equals(result)) return receipt()
-        if (stale) throw new Error(`${name} refused because the file changed after read_file`)
-        this.#files.write(path, fileValue(resultBytes))
-        return receipt()
+        const unchanged = currentAddress.equals(result)
+        if (!unchanged && stale) throw staleRefusal()
+        if (!unchanged) this.#files.write(path, fileValue(resultBytes))
+        this.#written.set(path, result)
+        return appendValue(memory, { file: reference(result), bytes: resultBytes.length, changed: applied.changed, ...(unchanged ? { note: `every edit already stood; ${path} was not written` } : {}) }, `${name} receipt`)
       })
   }
 
@@ -568,9 +590,9 @@ export class FileTools {
         exactArguments(args, ["path"])
         const path = pathArgument(args, name)
         const value = this.#files.read(path)
-        if (value === undefined) throw new Error(`filesystem value does not stand: ${path}`)
-        if (value.kind !== "directory") throw new Error(`filesystem value is not a directory: ${path}`)
-        admit(value, this.#limits, name, path)
+        if (value === undefined) throw new Error(absent(this.#files, path))
+        if (value.kind !== "directory") throw new Error(`${name} takes a directory and ${path} is a file; read one file with read_file`)
+        admit(value, this.#limits, `${name} copies every file under ${path} into memory`, path)
         return manifest(value, memory)
       })
   }
@@ -579,7 +601,7 @@ export class FileTools {
     const name = "export_directory"
     const definition: ToolDefinition = {
       name,
-      description: "Export one visible immutable directory graph to an absent workspace path. Repeating the same export is idempotent; a different standing destination is refused.",
+      description: "Export one visible immutable directory graph, as import_directory returned it, to an absent workspace path. Repeating the same export is idempotent; a different standing destination is refused. The returned value is the exported graph.",
       parameters: { type: "object", required: ["path", "from"], additionalProperties: false, properties: { path: { type: "string" }, from: { type: "string", pattern: REFERENCE_PATTERN } } },
     }
     return fileTool(definition,
@@ -591,10 +613,10 @@ export class FileTools {
         const value = directoryEntries(memory, source, this.#limits)
         const standing = this.#files.read(path)
         if (standing !== undefined) {
-          if (standing.kind !== "directory") throw new Error(`${name} destination is not a directory: ${path}`)
-          admit(standing, this.#limits, name, path)
+          if (standing.kind !== "directory") throw new Error(`${name} destination ${path} is a file; name an absent path or a directory`)
+          admit(standing, this.#limits, `${name} compares the standing tree at ${path}`, path)
           if (manifest(standing, memory).equals(source)) return source
-          throw new Error(`${name} destination already stands with different content: ${path}`)
+          throw new Error(`${name} refused: ${path} already stands with different content; remove it with bash (rm -r) or export to another path`)
         }
         this.#files.write(path, value)
         return source

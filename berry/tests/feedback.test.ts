@@ -369,3 +369,42 @@ test("cancellation at observation publication prevents provider dispatch", async
   await machine.run(4)
   assert.equal(model.contexts.length, 1)
 })
+
+test("THE CLOCK'S ZERO RESERVES THE RETURN: within the reserve the next generation is the last and tool-less; at zero nothing is admitted", async () => {
+  const memory = volatileMemory()
+  const root = descriptor(memory, "root")
+  const model = new ScriptedModel([ScriptedModel.call("store", { value: 1 }), ScriptedModel.say("words at the reserve"), ScriptedModel.say("never admitted")])
+  let now = 0
+  const events: string[] = []
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model, clock: () => now += 400, deadlineAt: 2_000, returnReserveMs: 1_000, observe: (event) => { events.push(event.kind) } })
+  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.run(6)
+  const first = reading(model.contexts[0]!)
+  assert.equal(jsonObject(first["computation"], "computation")["lastGeneration"], undefined, "above the reserve the generation is ordinary")
+  const second = reading(model.contexts[1]!)
+  assert.equal(jsonObject(second["computation"], "computation")["lastGeneration"], true, "within the reserve the observation names the last generation")
+  assert.deepEqual(model.contexts[1]!.tools, [], "the last generation compiles without tools: its words are the return")
+  assert.equal(machine.status, "terminal")
+  const again = new ScriptedModel([ScriptedModel.say("never admitted")])
+  now = 0
+  const late = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => again, clock: () => now += 5_000, deadlineAt: 2_000, observe: (event) => { events.push(event.kind) } })
+  late.start(exportBundle(memory, root), appendValue(memory, {}))
+  await late.run(3)
+  assert.equal(again.contexts.length, 0, "at zero no generation is admitted")
+  assert.ok(events.includes("machine.exhausted"), "the machine names the clock's zero")
+})
+
+test("THE OBSERVATION NAMES WHAT LIVES: what the composition holds alive rides the observation as processes", async () => {
+  const memory = volatileMemory()
+  const root = descriptor(memory, "root")
+  const model = new ScriptedModel([ScriptedModel.say("done")])
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model, live: () => [{ process: "abc:0", state: "running", ms: 1200, outputBytes: 40 }] })
+  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.run(2)
+  assert.deepEqual(reading(model.contexts[0]!)["processes"], [{ process: "abc:0", state: "running", ms: 1200, outputBytes: 40 }])
+  const quiet = new ScriptedModel([ScriptedModel.say("done")])
+  const none = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => quiet, live: () => [] })
+  none.start(exportBundle(memory, root), appendValue(memory, {}))
+  await none.run(2)
+  assert.equal(reading(quiet.contexts[0]!)["processes"], undefined, "nothing alive, no field")
+})

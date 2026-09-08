@@ -9,17 +9,23 @@ tools: []
 # terminal work
 
 Apply this discipline when the work runs against an external budget. The
-machine observation before each of your generations states the steps admitted
-and remaining and, under a wall clock, the milliseconds remaining; those numbers
-are the budget, never reconstruct or second-guess them.
+machine observation before each of your generations states this frame's steps
+(`computation.modelSteps`) and the run's shared steps (`run.modelSteps`) and,
+under a wall clock, `run.wallClock.remainingMilliseconds`, counting down to the
+deadline set at this machine's birth (`elapsedMilliseconds` restarts with each
+operator input). Those numbers are the budget, never reconstruct or
+second-guess them: whichever count reaches zero first ends the frame, a frame's
+last admitted generation comes without tools, and past the wall clock every
+command is cut at once.
 
 1. Tempo is a resource. Many small observed operations beat one long
    deliberation. When a cheap observation can settle a question, run it with
    `bash` and read the answer instead of deriving it at length; the next
    question comes from the previous answer. A cycle the work repeats, build,
    run, check, is one program in the workspace run as one line, never one call
-   per step: the whole cycle then costs one trip, and a receipt identical to an
-   earlier one says so in words.
+   per step: the whole cycle then costs one trip, and a call answered
+   identically N times in a row is marked so in its receipt; the fourth
+   identical call in a row is refused.
 2. Materialize the deliverable early, at its requested location. Produce the
    smallest complete version first and place it exactly where the request
    names it; refine it in place with `edit_file`. At every moment the standing
@@ -40,7 +46,9 @@ are the budget, never reconstruct or second-guess them.
    test touches.
 4. Record a finding the moment it is confirmed. A decoded format, a working
    configuration, the cause of a failure: `store` it as a short note with the
-   reference to its evidence. Notes survive any window; unrecorded words do not.
+   reference to its evidence. Notes survive in memory, unrecorded words do not;
+   after compaction a note is reachable only by a reference that still stands
+   in the window, so name it in your words or in a later note.
 5. Keep one generation to one act. A long silent deliberation that reaches the
    output limit delivers nothing and costs the budget; when the next step is
    unclear, observe something cheap and decide from what it says.

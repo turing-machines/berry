@@ -62,7 +62,7 @@ test("address rejection suggests a unique visible transcription repair without r
     assert.ok(error instanceof Error)
     assert.match(error.message, /load arguments\.from is not visible/)
     assert.ok(error.message.includes(`A nearby visible reference is sha256:${correct}`))
-    assert.match(error.message, /No invocation was recorded/)
+    assert.match(error.message, /Nothing was recorded/)
     return true
   })
   assert.equal(visibleAddress(visible, `sha256:${correct}`, "load.from").toString(), correct)
@@ -78,7 +78,7 @@ test("address rejection suggests a unique visible transcription repair without r
       assert.ok(error instanceof Error)
       assert.match(error.message, /is not a valid sha256: reference/)
       assert.ok(error.message.includes(`A nearby visible reference is sha256:${correct}`))
-      assert.match(error.message, /No invocation was recorded/)
+      assert.match(error.message, /Nothing was recorded/)
       return true
     })
   }
@@ -213,7 +213,7 @@ test("provider tool schemas preserve optional operand omission", async () => {
 
 test("request admission counts the complete native body and refuses excess before any provider attempt", async () => {
   const variants: readonly Context[] = [
-    { ...context("history"), messages: Array.from({ length: 8 }, () => ({ role: "user" as const, content: [{ kind: "text" as const, text: 'Текст "\\\n'.repeat(30) }] })) },
+    { ...context("history"), messages: Array.from({ length: 8 }, () => ({ role: "user" as const, content: [{ kind: "text" as const, text: 'Κείμενο "\\\n'.repeat(30) }] })) },
     { ...context("schema"), tools: [{ name: "choice", description: "Choose an operand.", parameters: { type: "object", properties: { target: { type: "string", enum: Array.from({ length: 30 }, (_, n) => `sha256:${n.toString(16).padStart(64, "0")}`) } } } }] },
     { ...context("arguments"), messages: [
       { role: "assistant", content: [], calls: [{ id: "request:0", tool: "work", args: { value: "argument".repeat(200) } }] },

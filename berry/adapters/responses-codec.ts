@@ -168,11 +168,14 @@ export const responsesGeneration = (identity: ResponsesIdentity, response: Respo
   if (new Set(ids).size !== ids.length) throw new Error("Responses output has duplicate call IDs")
   const continuation = { mediaType: continuationMediaType, data: encodeJson({ ...identity, output }) }
   // THE CUT CALL: a call the limit interrupted, or whose argument text did not arrive whole whatever status the
-  // provider spells, delivers no argument: a cut argument repairs into a whole one that says something else.
+  // provider spells, delivers no argument: a cut argument repairs into a whole one that says something else. The
+  // rejection says what the codec saw: the limit only when the provider says the limit ended the response.
   if (ids.length > 0 && (response.status === "incomplete" || !calls.every(delivered))) return Object.freeze({
     items: Object.freeze([]),
     finishReason: "limit",
-    limit: "the output limit of one generation interrupted a tool call, so its arguments were not delivered; make the call shorter, or write the content in parts",
+    limit: response.status === "incomplete"
+      ? "the output limit of one generation interrupted a tool call, so its arguments were not delivered; make the call shorter, or write the content in parts"
+      : "a tool call's argument text did not arrive whole (status completed), so the call was not made; make the call shorter, or write the content in parts",
     continuation,
   })
   return Object.freeze({

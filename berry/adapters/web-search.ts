@@ -29,7 +29,7 @@ const searchArguments = (args: Readonly<Record<string, Json>>): Readonly<{ query
 export class WebSearch implements Tool {
   readonly definition: ToolDefinition = {
     name: "web_search",
-    description: "Search the public web. The returned immutable JSON value contains ranked results with title, url, and optional snippet and date.",
+    description: "Search the public web. The returned immutable JSON value is {results, answer?}: results holds ranked results (limit of them, default 10, at most 20) with title, url, and optional snippet and date, and is empty when nothing matched; answer is {text, title?, url?} when the engine offers one.",
     parameters: { type: "object", required: ["query"], additionalProperties: false, properties: { query: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 20 } } },
   }
   readonly #key: string

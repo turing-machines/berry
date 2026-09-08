@@ -6,6 +6,7 @@ import { volatileMemory } from "../adapters/volatile-storage.ts"
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { materialize, type Tool, type ToolInvocation } from "../processor/invocation.ts"
+import { reference } from "../processor/references.ts"
 import { decodeJson, encodeJson, type Json } from "../utils/json.ts"
 import type { Context } from "../model.ts"
 import type { Files, FileValue } from "../world/files.ts"
@@ -58,15 +59,29 @@ test("web_fetch projects readable and binary responses without losing exact byte
   const argument = argumentsFor(memory, { url: "https://example.test/value" })
   const result = await tool.execute(memory, invocation(memory, tool, argument))
   const binary = memory.get(result)!
-  assert.deepEqual(decodeJson(binary.data()), { mediaType: "application/octet-stream", size: 10, status: 200 })
-  assert.equal(binary.edges.length, 1)
+  const exact = memory.append(bytes("body\0bytes"), [])
+  assert.deepEqual(decodeJson(binary.data()), { exactBytes: reference(exact), mediaType: "application/octet-stream", size: 10, status: 200 }, "a binary receipt names its exact bytes")
+  assert.deepEqual(binary.edges.map(String), [exact.toString()])
   assert.equal(text(memory.get(binary.edges[0]!)!.data()), "body\0bytes")
 
-  const downloadArgument = argumentsFor(memory, { url: "https://example.test/value", to: "download.bin" })
-  const downloadedResult = await tool.execute(memory, invocation(memory, tool, downloadArgument))
+  const download = (args: Json) => tool.execute(memory, invocation(memory, tool, argumentsFor(memory, args)))
+  const receipt = (address: Address): Json => decodeJson(memory.get(address)!.data())
+  const downloadedResult = await download({ url: "https://example.test/value", to: "download.bin" })
   const downloaded = files.read("download.bin")
   assert.equal(downloaded?.kind === "file" ? text(downloaded.read()) : undefined, "body\0bytes")
-  assert.deepEqual(decodeJson(memory.get(downloadedResult)!.data()), { mediaType: "application/octet-stream", path: "download.bin", size: 10, status: 200 })
+  assert.deepEqual(receipt(downloadedResult), { file: reference(exact), mediaType: "application/octet-stream", outcome: "created", path: "download.bin", size: 10, status: 200 })
+  assert.equal((receipt(await download({ url: "https://example.test/value", to: "download.bin" })) as Record<string, Json>)["outcome"], "stood", "a replay finds its own bytes standing")
+  files.write("download.bin", { kind: "file", size: 5, read: () => bytes("other") })
+  const other = memory.append(bytes("other"), [])
+  await assert.rejects(download({ url: "https://example.test/value", to: "download.bin" }), new RegExp(`web_fetch refused: download\\.bin already stands \\(5 bytes\\) and the fetched bytes differ; repeat this call with replace: "${reference(other)}", the reference of its standing content, or write to another path`), "to obeys write_file's law")
+  assert.equal(text((files.read("download.bin") as Extract<FileValue, { kind: "file" }>).read()), "other", "a refused fetch leaves the file")
+  const replaceArgument = materialize(memory, { ...context, addresses: [exact.toString()] }, { url: "https://example.test/value", to: "download.bin", replace: reference(exact) }, "tool arguments")
+  await assert.rejects(tool.execute(memory, invocation(memory, tool, replaceArgument)), new RegExp(`web_fetch refused: replace does not name the standing content of download\\.bin; the standing content is "${reference(other)}" \\(5 bytes\\): repeat this call with replace: that reference, or read_file it first`))
+  const replaced = materialize(memory, { ...context, addresses: [other.toString()] }, { url: "https://example.test/value", to: "download.bin", replace: reference(other) }, "tool arguments")
+  assert.equal((receipt(await tool.execute(memory, invocation(memory, tool, replaced))) as Record<string, Json>)["outcome"], "replaced")
+  assert.equal(text((files.read("download.bin") as Extract<FileValue, { kind: "file" }>).read()), "body\0bytes")
+  const absent = materialize(memory, { ...context, addresses: [other.toString()] }, { url: "https://example.test/value", to: "absent.bin", replace: reference(other) }, "tool arguments")
+  await assert.rejects(tool.execute(memory, invocation(memory, tool, absent)), /web_fetch\.replace names standing content, but nothing stands at absent\.bin; fetch without replace/)
 
   const html = new WebFetch({ files, fetch: async () => new Response(bytes("<html><nav>menu</nav><main><h1>Title</h1><p>Body</p></main><script>noise()</script></html>"), { status: 200, headers: { "content-type": "text/html" } }), timeoutMs: 1_000, maxBytes: 1_000 })
   const htmlArgument = argumentsFor(memory, { url: "https://example.test/page" })
@@ -83,7 +98,9 @@ test("web_fetch bounds bodies and records unreachable doors as data", async () =
   const memory = volatileMemory()
   const large = new WebFetch({ files, fetch: async () => new Response(bytes("large")), timeoutMs: 1_000, maxBytes: 2 })
   const largeArgument = argumentsFor(memory, { url: "https://example.test/large" })
-  await assert.rejects(large.execute(memory, invocation(memory, large, largeArgument)), /exceeds 2 bytes/)
+  await assert.rejects(large.execute(memory, invocation(memory, large, largeArgument)), /^Error: web_fetch: https:\/\/example\.test\/large answers with more than 2 bytes; fetch it with bash \(curl -o file\) and read the part you need$/, "the bound refusal names the tool, the door and the road")
+  const declared = new WebFetch({ files, fetch: async () => new Response(bytes("large"), { headers: { "content-length": "5" } }), timeoutMs: 1_000, maxBytes: 2 })
+  await assert.rejects(declared.execute(memory, invocation(memory, declared, largeArgument)), /answers with more than 2 bytes \(5 declared\); fetch it with bash/)
 
   const unreachable = new WebFetch({ files, fetch: async () => { throw new Error("offline") }, timeoutMs: 1_000, maxBytes: 100 })
   const unreachableArgument = argumentsFor(memory, { url: "https://example.test/offline" })
@@ -91,4 +108,14 @@ test("web_fetch bounds bodies and records unreachable doors as data", async () =
   const value = decodeJson(memory.get(result)!.data()) as Readonly<Record<string, Json>>
   assert.equal(value["outcome"], "unreachable")
   assert.equal(value["cause"], "offline")
+
+  const silent = new WebFetch({ files, fetch: (_input, init) => new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason))), timeoutMs: 20, maxBytes: 100 })
+  const timedOut = await silent.execute(memory, invocation(memory, silent, argumentsFor(memory, { url: "https://example.test/silent" })))
+  assert.deepEqual(decodeJson(memory.get(timedOut)!.data()), { outcome: "timeout", timeoutMs: 20 }, "a door that does not answer names the bound it was given")
+
+  const denied = new WebFetch({ files, fetch: async () => new Response(bytes('{"error":"missing"}'), { status: 404, headers: { "content-type": "application/json", "content-length": "19" } }), timeoutMs: 1_000, maxBytes: 100 })
+  const refusal = decodeJson(memory.get(await denied.execute(memory, invocation(memory, denied, argumentsFor(memory, { url: "https://example.test/missing" }))))!.data())
+  assert.deepEqual(refusal, { bodyHead: '{"error":"missing"}', declaredSize: 19, mediaType: "application/json", status: 404 }, "a non-success response carries the head of its body, the evidence")
+  const head = decodeJson(memory.get(await denied.execute(memory, invocation(memory, denied, argumentsFor(memory, { url: "https://example.test/missing", method: "HEAD" }))))!.data())
+  assert.deepEqual(head, { declaredSize: 19, mediaType: "application/json", status: 404 }, "HEAD reads no body")
 })

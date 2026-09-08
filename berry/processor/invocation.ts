@@ -1,4 +1,4 @@
-import { decodeJson, encodeJson, isJsonObject, jsonObject, jsonText, type Json } from "../utils/json.ts"
+import { decodeJson, encodeJson, isJsonObject, jsonText, type Json } from "../utils/json.ts"
 import { decodeUtf8 } from "../utils/utf8.ts"
 import { boundedEditDistance } from "../utils/text.ts"
 import { errorMessage } from "../utils/errors.cjs"
@@ -8,20 +8,23 @@ import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorAt, toolDefinition } from "./context-descriptor.ts"
 import type { Context, ToolDefinition } from "../model.ts"
 import type { Invocation } from "./record.ts"
-import { parseReference, reference, REFERENCE_PREFIX, textReferences } from "./references.ts"
+import { parseReference, reference, REFERENCE_PATTERN, REFERENCE_PREFIX, textReferences } from "./references.ts"
 
 const CALL_OPERANDS = ["tool", "argument"] as const
 export const CALL_NAME = "call"
 
-const invocationDefinition = (candidates: readonly Address[]): ToolDefinition => toolDefinition({
+/** THE TOOL LIST IS FIXED AT BIRTH: the callable surface a frame offers is the same for its whole life, so the
+ * provider's request prefix never moves and stays cacheable; `call` is always declared, its target a plain reference
+ * string that execution validates by visibility, and the refusal names what is visible. */
+export const callDefinition: ToolDefinition = toolDefinition({
   name: CALL_NAME,
-  description: `Invoke a ContextDescriptor or connected tool by its visible ${REFERENCE_PREFIX}<Address>. A ContextDescriptor starts asynchronously with its own argument: the tool response acknowledges a running invocation, and a later machine event delivers its final result with the same invocation ID. Completion reports execution, not answer correctness. Do not repeat a running call to wait for it. Stop when no independent work remains; child completion resumes you with your original argument. A connected tool returns its result directly. Use an available named tool when known. argument accepts any JSON value. An exact sha256:<Address> selects an existing Block; complete visible references inside text, objects and arrays derive edges. Standalone malformed references are errors.`,
+  description: `Invoke a ContextDescriptor or connected tool by its visible ${REFERENCE_PREFIX}<Address>. A ContextDescriptor starts asynchronously with its own argument: the tool response acknowledges a running invocation, and a later machine event delivers its final result with the same invocation ID. Completion reports execution, not answer correctness. Do not repeat a running call to wait for it. Stop when no independent work remains; child completion resumes you, and your argument stays the first message. A connected tool returns its result directly. Use an available named tool when known. argument accepts any JSON value. An exact sha256:<Address> selects an existing Block; complete visible references inside text, objects and arrays derive edges. Standalone malformed references are errors.`,
   parameters: {
     type: "object",
     required: CALL_OPERANDS,
     additionalProperties: false,
     properties: {
-      tool: { type: "string", enum: candidates.map(reference) },
+      tool: { type: "string", pattern: REFERENCE_PATTERN },
       argument: {},
     },
   },
@@ -32,21 +35,21 @@ export const visibleAddress = (context: Context, value: Json | undefined, name: 
   try {
     const address = parseReference(value, name)
     if (context.addresses.includes(address.toString())) return address
-    reason = `${name} is not visible: ${address}`
+    reason = `${name} is not visible: ${reference(address)}`
   } catch (error) {
     reason = errorMessage(error)
   }
   const spelling = typeof value === "string" && value.startsWith(REFERENCE_PREFIX) ? value.slice(REFERENCE_PREFIX.length) : undefined
   const nearby = spelling === undefined ? [] : context.addresses.filter((candidate) => boundedEditDistance(spelling, candidate, 2) <= 2)
   const hint = nearby.length === 1 ? ` A nearby visible reference is ${REFERENCE_PREFIX}${nearby[0]}.` : ""
-  throw new Error(`${reason}.${hint} Copy the exact sha256: reference from your invocation argument or tool results. Addresses are opaque: do not guess, increment, or repair their digits. No invocation was recorded; retry with the intended visible reference.`)
+  throw new Error(`${reason}.${hint} Copy the exact sha256: reference as it stands in this window: your argument, a tool result, the observation or the system text. Addresses are opaque: do not guess, increment, or repair their digits. Nothing was recorded; produce the response again with the intended visible reference.`)
 }
 
 export const argumentEdge = (memory: Memory, argument: Address, value: Json | undefined, name: string): Address => {
   const address = parseReference(value, name)
   const block = memory.get(argument)
   if (block === undefined) throw new Error(`${name} argument does not stand: ${argument}`)
-  if (!block.edges.some((edge) => edge.equals(address))) throw new Error(`${name} is not carried by the argument: ${address}`)
+  if (!block.edges.some((edge) => edge.equals(address))) throw new Error(`${name} names ${reference(address)}, which the argument Block does not carry as an edge; write the reference inside the argument object itself, since a materialized argument carries every complete reference it contains`)
   return address
 }
 
@@ -89,14 +92,10 @@ export const materialize = (memory: Memory, context: Context, value: Json, name:
 const isInvocationTarget = (memory: Memory, tools: ToolSet, address: Address): boolean =>
   tools.addressed(address) !== undefined || contextDescriptorAt(memory, address) !== undefined
 
-const invocationTargets = (memory: Memory, tools: ToolSet, addresses: readonly string[]): readonly Address[] =>
+/** The callable Blocks among the given addresses. Reading them reads every one of those Blocks and the system of
+ * every descriptor, so a corrupted Block among them faults here rather than passing as a format mismatch. */
+export const invocationTargets = (memory: Memory, tools: ToolSet, addresses: readonly string[]): readonly Address[] =>
   addresses.map(Address.parse).filter((address) => isInvocationTarget(memory, tools, address))
-
-/** An operation's operand domain, derived from visible Blocks without tagging them. */
-export const visibleInvocation = (memory: Memory, tools: ToolSet, addresses: readonly string[]): readonly ToolDefinition[] => {
-  const candidates = invocationTargets(memory, tools, addresses)
-  return candidates.length === 0 ? [] : [invocationDefinition(candidates)]
-}
 
 export const decodeInvocation = (memory: Memory, context: Context, tools: ToolSet, args: Readonly<Record<string, Json>>): Invocation => {
   exactArguments(args, CALL_OPERANDS)
@@ -106,13 +105,7 @@ export const decodeInvocation = (memory: Memory, context: Context, tools: ToolSe
     const hint = candidates.length === 1 ? ` The only visible callable reference is ${reference(candidates[0]!)}; use it only if it is your intended target.` : ""
     throw new Error(`call.tool is not callable: ${reference(tool)}. Expected a connected tool or valid ContextDescriptor.${hint} Invoke an available named tool directly when its name is known. No invocation was recorded.`)
   }
-  const supplied = args.argument
-  if (supplied === undefined) throw new Error(`${CALL_NAME}.argument is missing`)
-  return {
-    kind: "invoke",
-    tool,
-    argument: materialize(memory, context, supplied, `${CALL_NAME}.argument`),
-  }
+  return { kind: "invoke", tool, argument: materialize(memory, context, args.argument!, `${CALL_NAME}.argument`) }
 }
 
 export const encodeInvocation = (invocation: Invocation): Readonly<{ tool: string; args: Json }> => ({
@@ -185,9 +178,10 @@ export const argumentObject = (memory: Memory, address: Address, name: string): 
   try { value = decodeJson(block.data()) } catch {
     // THE REFUSAL NAMES THE CAUSE: a Block of text handed as the argument itself is not the object of parameters
     const head = decodeUtf8(block.data().slice(0, 40), false)
-    throw new Error(`${name} argument must be a JSON object of its parameters, and this argument Block is not JSON (${block.data().length} bytes beginning ${JSON.stringify(head)}); to hand a Block's content to a tool, name its sha256: reference in the field that takes one`)
+    throw new Error(`${name} argument must be a JSON object of its parameters, and this argument Block is not canonical JSON (${block.data().length} bytes beginning ${JSON.stringify(head)}); to hand a Block's content to a tool, name its sha256: reference in the field that takes one`)
   }
-  return jsonObject(value, `${name} argument`)
+  if (!isJsonObject(value)) throw new Error(`${name} argument must be a JSON object of its parameters, and this argument is ${Array.isArray(value) ? "an array" : `a ${typeof value === "object" ? "null" : typeof value}`}; pass the parameters as an object`)
+  return value
 }
 
 export const exactArguments = (value: Readonly<Record<string, Json>>, required: readonly string[], optional: readonly string[] = []): void => {
