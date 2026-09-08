@@ -17,6 +17,27 @@ import type { Window } from "./invocation.ts"
 
 /** Image bytes a result carries into the window as a media part; a larger image is named, not carried. */
 const MEDIA_BYTES = 5 * 1024 * 1024
+/** THE PICTURES SCROLL: pictures stand in the window newest first within this many bytes; an older one is named by
+ * its reference and size, and read_file shows it again. The record keeps every picture; the window is a viewport. */
+export const MEDIA_WINDOW_BYTES = 2 * 1024 * 1024
+
+const scrolled = (messages: readonly ContextMessage[], mediaBytes: number): readonly ContextMessage[] => {
+  let held = 0
+  const out: ContextMessage[] = []
+  for (let at = messages.length - 1; at >= 0; at -= 1) {
+    const message = messages[at]!
+    let changed = false
+    const content = message.content.map((part): MessagePart => {
+      if (part.kind !== "data" || !part.mediaType.startsWith("image/")) return part
+      held += part.data.length
+      if (held <= mediaBytes) return part
+      changed = true
+      return { kind: "text", text: `picture ${part.mediaType}, ${part.data.length} bytes, at sha256:${part.address}: scrolled out of the window; read_file it again to look` }
+    })
+    out.unshift(changed ? Object.freeze({ ...message, content: Object.freeze(content) }) : message)
+  }
+  return out
+}
 
 /** Sampling is distinct from other machine-authored history, such as launches. */
 export const isObservation = (message: ContextMessage): message is Extract<ContextMessage, { role: "user"; source: "machine" }> & Readonly<{ call?: undefined }> =>
@@ -212,7 +233,7 @@ const valueProjection = (block: Block, resultBytes: number): Readonly<{ content:
   return { content: [{ kind: "text", text: blockText(block, resultBytes) }], addresses: block.edges }
 }
 
-export const compile = (memory: Memory, history: Line, state: Registers, tools: ToolSet, resultBytes: number, read: EventReader = eventReader(memory)): Compiled => {
+export const compile = (memory: Memory, history: Line, state: Registers, tools: ToolSet, resultBytes: number, read: EventReader = eventReader(memory), mediaBytes = MEDIA_WINDOW_BYTES): Compiled => {
   const invoked = contextInvocation(memory, state, read)
   const descriptor = readContextDescriptor(memory, invoked.target)
   const systemAddress = descriptor.system
@@ -253,7 +274,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     const snapshot = predecessor(memory, frame, read)!
     const parentHistory = line(memory, snapshot, read)
     const parent = registers(memory, parentHistory, read)
-    const source = compile(memory, parentHistory, parent, tools, resultBytes, read).context
+    const source = compile(memory, parentHistory, parent, tools, resultBytes, read, mediaBytes).context
     inheritedBase = parent.base
     const words: ContextMessage[] = source.messages.filter(message => !isObservation(message)).map(message => {
       if (message.role !== "assistant") return message
@@ -463,7 +484,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   const context = Object.freeze({
     request: invoked.request,
     system,
-    messages: Object.freeze(messages),
+    messages: Object.freeze(scrolled(messages, mediaBytes)),
     tools: Object.freeze(lastGeneration ? [] : [...contexts.map((binding) => binding.definition), ...tools.bindings.map((binding) => binding.definition), ...visibleInvocation(memory, tools, visible)]),
     addresses: visible,
   })

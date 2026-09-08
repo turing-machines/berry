@@ -7,6 +7,7 @@ import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { compileSeed } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
+import { pressed } from "../processor/compaction.ts"
 import { Machine } from "../machine.ts"
 import type { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
@@ -506,4 +507,13 @@ test("THE RETURN CYCLE: the last admitted generation of a frame carries no tools
   assert.deepEqual(failures, [], "the frame returned instead of exceeding its steps")
   assert.match(text(machine.compile()), /the note/, "the worker's words reached the root")
   assert.equal(machine.status, "terminal")
+})
+
+test("TWO WALLS, ONE PRESSURE: the model's fill and the projection's bytes each press on their own", () => {
+  const policy = { contextBytes: 4_000_000, contextTokens: 1000, contextPressure: 0.75 }
+  assert.equal(pressed({ contextTokens: 1000, inputTokens: 100, outputTokens: 10, fill: 0.11 }, 2_500_000, policy), true, "a window empty in tokens and full of pictures presses by bytes")
+  assert.equal(pressed({ contextTokens: 1000, inputTokens: 800, outputTokens: 20, fill: 0.82 }, 1_000, policy), true, "a full window presses by tokens whatever its bytes")
+  assert.equal(pressed({ contextTokens: 1000, inputTokens: 100, outputTokens: 10, fill: 0.11 }, 1_000, policy), false)
+  assert.equal(pressed({}, 2_500_000, policy), true, "without a count the bytes decide")
+  assert.equal(pressed({}, 1_000, policy), false)
 })

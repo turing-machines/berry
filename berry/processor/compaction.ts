@@ -24,8 +24,12 @@ export const windowFill = (memory: Memory, head: Address, contextTokens: number 
   return { contextTokens, inputTokens: usage.input, outputTokens: usage.output, fill: Math.round(((usage.input + usage.output) / contextTokens) * 1000) / 1000 }
 }
 
+/** TWO WALLS, ONE PRESSURE: the model's own count of its window and the machine's count of the projection's bytes
+ * each press on their own, whichever first. Pictures are the case that separates them: a frame of video is a few
+ * hundred tokens to the provider and half a megabyte to the machine, so a window that reads frames stays empty in
+ * tokens while it fills in bytes, and only the byte wall sees it coming. */
 export const pressed = (fill: Fill, projectionBytes: number, policy: WindowPolicy): boolean =>
-  fill.fill === undefined ? projectionBytes > policy.contextBytes * 0.5 : fill.fill >= policy.contextPressure
+  (fill.fill !== undefined && fill.fill >= policy.contextPressure) || projectionBytes > policy.contextBytes * 0.5
 
 export type Compaction =
   | Readonly<{ kind: "adopt"; next: Address; base: Address; result: Address; beforeBytes: number; afterBytes: number }>

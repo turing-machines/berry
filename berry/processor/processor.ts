@@ -5,7 +5,7 @@ import { mediaType } from "../utils/media.ts"
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Context, Generation, Usage, GenerationItem } from "../model.ts"
-import { compile as compileContext, type Compiled } from "./compile.ts"
+import { compile as compileContext, MEDIA_WINDOW_BYTES, type Compiled } from "./compile.ts"
 import { appendContent, appendEvent, eventReader, isInvocation, isOutputContent, requestId, type Content, type Data, type Invocation, type OutputItem, invocationAt } from "./record.ts"
 import { line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { ExecutionIndex, type Child, type PendingTool, type ProcessorStatus } from "./execution.ts"
@@ -62,6 +62,8 @@ export type ProcessorObserver = (event: ProcessorTrace) => void
 
 export type ProcessorOptions = Readonly<{
   resultBytes: number
+  /** THE PICTURES SCROLL: the bytes of pictures a window shows, newest first; default MEDIA_WINDOW_BYTES. */
+  mediaBytes?: number
   tools?: readonly Tool[]
   observe?: ProcessorObserver
 }>
@@ -99,6 +101,7 @@ export class Processor {
   readonly #memory: Memory
   readonly #tools: ToolSet
   readonly #resultBytes: number
+  readonly #mediaBytes: number
   readonly #observe: ProcessorObserver | undefined
   readonly #execution: ExecutionIndex
 
@@ -106,6 +109,8 @@ export class Processor {
     if (!Number.isSafeInteger(options.resultBytes) || options.resultBytes <= 0) throw new Error("resultBytes must be a positive integer")
     this.#memory = memory
     this.#resultBytes = options.resultBytes
+    this.#mediaBytes = options.mediaBytes ?? MEDIA_WINDOW_BYTES
+    if (!Number.isSafeInteger(this.#mediaBytes) || this.#mediaBytes < 0) throw new Error("mediaBytes must be a non-negative integer")
     this.#tools = new ToolSet(memory, [...processorTools(options.resultBytes), ...(options.tools ?? [])])
     this.#execution = new ExecutionIndex(memory, this.#tools)
     this.#observe = observeSafely(options.observe)
@@ -180,7 +185,7 @@ export class Processor {
     const standing = { historyLength, registers: current, children: Object.freeze([...projection.children.values()]), tools: Object.freeze([...projection.tools.values()]) }
     if (status !== "ready") return Object.freeze({ ...standing, status })
     const history = line(this.#memory, head, read, "computation")
-    const compiled = compileContext(this.#memory, history, current, this.#tools, this.#resultBytes, read)
+    const compiled = compileContext(this.#memory, history, current, this.#tools, this.#resultBytes, read, this.#mediaBytes)
     this.#observe?.({ kind: "processor.context", head: current.head.toString(), messages: compiled.context.messages.length, visibleAddresses: compiled.context.addresses.length })
     return Object.freeze({ ...standing, status: "ready", compiled })
   }
@@ -189,7 +194,7 @@ export class Processor {
     const read = eventReader(this.#memory)
     const history = line(this.#memory, head, read)
     const state = registers(this.#memory, history, read)
-    const context = compileContext(this.#memory, history, state, this.#tools, this.#resultBytes, read).context
+    const context = compileContext(this.#memory, history, state, this.#tools, this.#resultBytes, read, this.#mediaBytes).context
     this.#observe?.({ kind: "processor.context", head: state.head.toString(), messages: context.messages.length, visibleAddresses: context.addresses.length })
     return context
   }

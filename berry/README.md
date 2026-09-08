@@ -148,9 +148,11 @@ The seed's `compact({})` routine summarizes an inherited snapshot in an ordinary
 child frame. Machine also invokes it automatically when the model's own window
 fills to `BERRY_CONTEXT_PRESSURE` (default 0.75): the provider's token count of
 the last generation over the model's context length from the catalog, or over
-`BERRY_CONTEXT_TOKENS` when the operator names a smaller working window; without
-a length or a count, at 50% of `BERRY_CONTEXT_BYTES` (four bytes per context
-token when the length is known, else 262144 projection bytes). Both paths use the
+`BERRY_CONTEXT_TOKENS` when the operator names a smaller working window; and,
+whichever comes first, at 50% of `BERRY_CONTEXT_BYTES` in projection bytes (four
+bytes per context token when the length is known, else 262144), the wall a
+window of pictures reaches while its token count stays small; pictures scroll
+out of the window beyond half that bound, staying one `read_file` away. Both paths use the
 descriptor already loaded from the Bundle, the same scheduler and normal child
 results. The parent may continue meanwhile. After a useful result arrives,
 Machine moves `base` to the launching call batch: newer messages and the summary

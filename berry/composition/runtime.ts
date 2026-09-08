@@ -142,6 +142,7 @@ export class Composition {
       timeoutMs: this.environment.integer("BERRY_WEB_TIMEOUT_MS", 30_000),
       maxBytes: this.environment.integer("BERRY_WEB_BYTES", 16 * 1024 * 1024),
     }))
+    const contextBytes = this.environment.integer("BERRY_CONTEXT_BYTES", 0) > 0 ? this.environment.integer("BERRY_CONTEXT_BYTES", 0) : ((tokens) => tokens === undefined ? 256 * 1024 : 4 * tokens)(catalog.entry(this.#modelName).context)
     const machine = new Machine({
       memory,
       heads,
@@ -161,7 +162,10 @@ export class Composition {
       // generation's cost is the operator's to pay; the smaller of the two is the window pressure is measured against.
       contextTokens: () => ((declared, own) => own === undefined ? (declared > 0 ? declared : undefined) : declared > 0 ? Math.min(declared, own) : own)(this.environment.integer("BERRY_CONTEXT_TOKENS", 0), catalog.entry(this.#modelName).context),
       contextPressure: Number(this.environment.get("BERRY_CONTEXT_PRESSURE") ?? "0.75"),
-      contextBytes: this.environment.integer("BERRY_CONTEXT_BYTES", 0) > 0 ? this.environment.integer("BERRY_CONTEXT_BYTES", 0) : ((tokens) => tokens === undefined ? 256 * 1024 : 4 * tokens)(catalog.entry(this.#modelName).context),
+      contextBytes,
+      // THE PICTURES SCROLL: pictures stand in the window within half the byte bound, so a frame-by-frame look at a
+      // video presses the byte wall before it breaks the request, and older frames stay one read_file away.
+      mediaBytes: Math.floor(contextBytes / 2),
       compaction: root => readContextDescriptor(memory, root).tools.find(address => readContextDescriptor(memory, address).name === "compact"),
       tools: connected,
       observe: diagnostics.observe,

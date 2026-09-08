@@ -52,6 +52,8 @@ export type MachineOptions = Readonly<{
   heads: HeadStorage
   model: ModelSelection
   resultBytes: number
+  /** THE PICTURES SCROLL: bytes of pictures a window shows, newest first; the composition ties it to the byte bound. */
+  mediaBytes?: number
   tools?: readonly Tool[]
   observe?: MachineObserver
   yield?: (signal?: AbortSignal) => Promise<void>
@@ -146,7 +148,7 @@ export class Machine {
     this.#yield = options.yield
     this.#frameSteps = options.frameSteps
     this.#clock = options.clock
-    this.#processor = new Processor(options.memory, { resultBytes: options.resultBytes, ...(options.tools === undefined ? {} : { tools: options.tools }), ...(options.observe === undefined ? {} : { observe: options.observe }) })
+    this.#processor = new Processor(options.memory, { resultBytes: options.resultBytes, ...(options.mediaBytes === undefined ? {} : { mediaBytes: options.mediaBytes }), ...(options.tools === undefined ? {} : { tools: options.tools }), ...(options.observe === undefined ? {} : { observe: options.observe }) })
   }
 
   start(): Registers
