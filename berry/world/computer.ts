@@ -1,17 +1,22 @@
 export type ComputerLaunch = Readonly<{ request: string; command: string; cwd?: string; environment?: Readonly<Record<string, string>> }>
 
 /** An exit names the processes the line left alive on the computer, "pid command" each, when the computer can see
- * them: a child the shell put in the background belongs to the computer, untracked, and the receipt says so. */
+ * them: a child the shell put in the background belongs to the computer, untracked, and the receipt says so. An exit
+ * the journal's bound forced (the process said more than the journal holds) says so with `overflow`. */
 export type ComputerEvent =
   | Readonly<{ kind: "stdout" | "stderr"; bytes: Uint8Array }>
-  | Readonly<{ kind: "exit"; code: number | null; signal: string | null; left?: readonly string[] }>
+  | Readonly<{ kind: "exit"; code: number | null; signal: string | null; left?: readonly string[]; overflow?: number }>
 
 /** THE PROCESS IS THE COMPUTER'S: a launched process belongs to the computer it runs on. The machine holds an
  * attachment: byte writes, stdin close and ordered output events. stop ends the process; release ends the
- * attachment only, and the process stays as the computer keeps it. */
+ * attachment only, and the process stays as the computer keeps it. THE PROCESS JOURNAL: a computer that keeps one
+ * writes the process's output to a journal at a known place, named by `journal`, so any reader, this machine after
+ * a restart or a shell line, can read what the process said and is saying. */
 export interface ComputerProcess {
   /** The directory the process started in, as the computer spells it. */
   readonly cwd: string
+  /** The journal directory, as the computer spells it, when the computer keeps one. */
+  readonly journal?: string | undefined
   write(bytes: Uint8Array, signal?: AbortSignal): Promise<number>
   close(): Promise<void>
   events(): AsyncIterable<ComputerEvent>
@@ -19,7 +24,11 @@ export interface ComputerProcess {
   release(): void
 }
 
-/** The external computer boundary. Equal request values identify one effect. */
+/** The external computer boundary. Equal request values identify one effect. A computer that keeps journals can
+ * name the identities whose processes still live and hand a reader back to them: the attachment survives the
+ * machine that made it, through the journal. */
 export interface Computer {
   spawn(launch: ComputerLaunch, lifetime: AbortSignal): Promise<ComputerProcess>
+  attached?(): readonly string[]
+  attach?(identity: string, lifetime: AbortSignal): Promise<ComputerProcess | undefined>
 }

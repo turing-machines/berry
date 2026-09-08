@@ -1,38 +1,31 @@
-import { encodeUtf8, decodeUtf8 } from "../utils/utf8.ts"
+import { encodeUtf8 } from "../utils/utf8.ts"
 import { observeSafely } from "../utils/observation.ts"
-import { encodeHex } from "../utils/hex.ts"
-import { encodeJson, isJsonObject, type Json } from "../utils/json.ts"
+import { isJsonObject, type Json } from "../utils/json.ts"
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { ToolDefinition } from "../model.ts"
 import { requestId } from "../processor/record.ts"
 import { appendValue, argumentEdge, argumentObject, exactArguments, type Tool, type ToolInvocation } from "../processor/invocation.ts"
-import { REFERENCE_PATTERN, reference } from "../processor/references.ts"
-import type { Computer, ComputerEvent, ComputerLaunch, ComputerProcess } from "./computer.ts"
+import { REFERENCE_PATTERN } from "../processor/references.ts"
+import type { Computer, ComputerLaunch } from "./computer.ts"
+import { Session, type Until } from "./session.ts"
+import { INLINE_BYTES, concat, observed, streamJson, type Observation } from "./receipt.ts"
 
-/** An observation of a live process ends when it exits, when its output has been quiet this long, or at the caller's bound. */
-const SETTLE_MS = 500
 /** Bounds for a wait the caller did not spell: typed input is expected to echo, a session to show its first words. */
 const SPAWN_WAIT_MS = 10_000
 const STDIN_WAIT_MS = 2_000
 /** The foreground wall: past it a bash command is stopped and the receipt says so with everything it said. */
 const BASH_WALL_MS = 120_000
-/** A stream within this bound rests in the receipt; a longer one rests once as its own Block the receipt names. */
-const INLINE_BYTES = 8_192
 /** One archetype behind one door: any process expected to outlive one foreground wall runs under spawn. Nothing but a
  * child frame's result or operator input wakes this machine; a process is read by stdin. What the process outlives
  * is the computer's own law: the shared computer keeps it, the sandbox ends with the machine. */
 const spawnRoad = (persistent: boolean): string => `Any process expected to outlive one foreground wall, a server, a REPL, a watcher, a job whose end is awaited, runs under spawn: its output and its exit are read by stdin {process, waitMs}, which returns when the process exits, its output pauses, or waitMs elapses; nothing but a child frame's result or operator input wakes this machine. ${persistent ? "It stays after this machine stops, as long as the computer stands." : "It ends with this machine's sandbox."}`
 const RECEIPT_FIELDS = `The receipt: ok (the line ran, whatever it returned), exitCode and signal, ms, cwd (the directory the line started in), stdout and stderr (inline within ${INLINE_BYTES} bytes together, else the larger rests as its own Block the receipt names with its size and head), truncated (output past the bound was dropped), concurrent (how many calls the same generation launched alongside), left (processes alive in the line's group after the shell exited, "pid command" each), note (words on the exit code, the wall or the survivors).`
-const HEAD_CHARS = 1_024
 const ENDED_REMEMBERED = 256
-const STILL_RUNNING = "still running: stdin {process, waitMs} returns further output or the exit; stop ends the process"
-const PROCESS_FIELDS = "The receipt: process (the identity stdin and stop take), state (running or exited), events (ordered stdout, stderr and exit, each with its bytes or code), cwd, truncated (output past the bound was dropped), note."
+const PROCESS_FIELDS = "The receipt: process (the identity stdin and stop take), state (running or exited), events (ordered stdout, stderr and exit, each with its bytes or code; an exit names in left the processes it left alive and in overflow the bytes at which the journal's bound stopped it), delivered (the journal cursor: bytes of each stream delivered so far), journal (the directory on the computer holding the process's out and err files, readable with bash at any time), cwd, truncated (output past the bound was dropped), note. until names what the wait is for: output (the default, the next pause in output) or exit."
 /** The shell's reserved exit statuses, spelled as the receipt spells a signal: a silenced stderr hides their words. */
 const EXIT_WORDS: Readonly<Record<number, string>> = { 126: "exit 126: a command on the line was found but is not executable", 127: "exit 127: a command on the line was not found", 141: "exit 141: a writer in the pipeline was stopped by SIGPIPE when its reader, such as head, closed early; the output shown is what the reader took" }
 const IDENTITY = /^[0-9a-f]{64}$/
-
-type Observation = Readonly<{ state: "running" | "exited"; events: readonly ComputerEvent[]; truncated: boolean }>
 
 /** Process lifecycle observations: launch, exit, the machine letting a process go, and its shutdown. No command text. */
 export type ComputerTrace =
@@ -40,201 +33,6 @@ export type ComputerTrace =
   | Readonly<{ kind: "computer.exit"; process: string; code: number | null; signal: string | null; outputBytes: number; truncated: boolean }>
   | Readonly<{ kind: "computer.release"; process: string; outputBytes: number }>
   | Readonly<{ kind: "computer.shutdown"; sessions: number; foreground: number }>
-type Run = Readonly<{ events: readonly ComputerEvent[]; timedOut: boolean; ms: number; truncated: boolean; produced: number }>
-
-/** Output is text when its bytes are UTF-8 and {hex} otherwise: the law every projected Block obeys. */
-const textOrHex = (bytes: Uint8Array): Json => {
-  try { return decodeUtf8(bytes) } catch { return { hex: encodeHex(bytes) } }
-}
-
-const eventJson = (event: ComputerEvent): Json => event.kind === "exit"
-  ? { exit: { code: event.code, signal: event.signal } }
-  : { [event.kind]: textOrHex(event.bytes) }
-
-const concat = (left: Uint8Array, right: Uint8Array): Uint8Array => {
-  const out = new Uint8Array(left.length + right.length)
-  out.set(left)
-  out.set(right, left.length)
-  return out
-}
-
-/** Adjacent chunks of one stream are one chunk: a split point carries no information. */
-const coalesce = (events: readonly ComputerEvent[]): ComputerEvent[] => {
-  const out: ComputerEvent[] = []
-  for (const event of events) {
-    const last = out.at(-1)
-    if (event.kind !== "exit" && last !== undefined && last.kind === event.kind) out[out.length - 1] = { kind: event.kind, bytes: concat(last.bytes, event.bytes) }
-    else out.push(event)
-  }
-  return out
-}
-
-/** The length of a trailing incomplete UTF-8 sequence: 0 through 3 bytes still waiting for their continuation. */
-const incompleteTail = (bytes: Uint8Array): number => {
-  for (let back = 1; back <= 3 && back <= bytes.length; back += 1) {
-    const byte = bytes[bytes.length - back]!
-    if ((byte & 0b1100_0000) === 0b1000_0000) continue
-    const need = byte >= 0xf0 && byte <= 0xf4 ? 4 : byte >= 0xe0 && byte <= 0xef ? 3 : byte >= 0xc2 && byte <= 0xdf ? 2 : 1
-    return need > back ? back : 0
-  }
-  return 0
-}
-
-/** THE OBSERVATION ROAD: a stream within the inline bound rests in the receipt; a longer one rests once as an
- * addressed Block the receipt names with its size and head, so the model pages it with load or places it with
- * write_file {from} without retyping a character. */
-const streamJson = (memory: Memory, bytes: Uint8Array, inline = INLINE_BYTES): Json => {
-  if (bytes.length === 0) return ""
-  if (bytes.length <= inline) return textOrHex(bytes)
-  const address = reference(memory.append(bytes, []))
-  try {
-    const text = decodeUtf8(bytes)
-    return { address, bytes: bytes.length, head: text.slice(0, HEAD_CHARS) }
-  } catch {
-    return { address, bytes: bytes.length }
-  }
-}
-
-class Session {
-  readonly #process: ComputerProcess
-  readonly #limit: number
-  readonly #events: ComputerEvent[] = []
-  readonly #waiters = new Set<() => void>()
-  readonly #driving: Promise<void>
-  #bytes = 0
-  #done = false
-  #exit: Extract<ComputerEvent, { kind: "exit" }> | undefined
-
-  readonly #launched = performance.now()
-
-  constructor(process: ComputerProcess, limit: number) {
-    this.#process = process
-    this.#limit = limit
-    this.#driving = this.#drive()
-  }
-
-  /** What the ledger says of a live session: its age and how much it has said. */
-  get standing(): Readonly<{ ms: number; outputBytes: number }> {
-    return { ms: Math.round(performance.now() - this.#launched), outputBytes: this.#bytes }
-  }
-
-  get cwd(): string {
-    return this.#process.cwd
-  }
-
-  /** Resolves when the process has ended, with its exit event when one arrived and the output bytes it produced. */
-  get ended(): Promise<Readonly<{ exit: Extract<ComputerEvent, { kind: "exit" }> | undefined; bytes: number; truncated: boolean }>> {
-    return this.#driving.then(() => ({ exit: this.#exit, bytes: this.#bytes, truncated: this.#bytes > this.#limit }))
-  }
-
-  /** A process that has exited takes nothing: the write is 0 and the exit is delivered by the observation that follows. */
-  async write(bytes: Uint8Array, end: boolean, signal?: AbortSignal): Promise<number> {
-    if (this.#done) return 0
-    const written = bytes.length === 0 ? 0 : await this.#process.write(bytes, signal)
-    if (end) await this.#process.close()
-    return written
-  }
-
-  get exited(): boolean {
-    return this.#done
-  }
-
-  /** While the process lives, an incomplete trailing UTF-8 sequence waits for its continuation. */
-  async observe(timeoutMs: number, signal?: AbortSignal): Promise<Observation> {
-    const deadline = performance.now() + timeoutMs
-    while (!this.#done) {
-      const remaining = deadline - performance.now()
-      if (remaining <= 0) break
-      const settling = this.#events.length > 0
-      const woke = await this.#wait(settling ? Math.min(SETTLE_MS, remaining) : remaining, signal)
-      if (settling && !woke) break
-    }
-    const events = coalesce(this.#events.splice(0))
-    const last = events.at(-1)
-    if (!this.#done && last !== undefined && last.kind !== "exit") {
-      const held = incompleteTail(last.bytes)
-      if (held > 0) {
-        this.#events.unshift({ kind: last.kind, bytes: last.bytes.slice(last.bytes.length - held) })
-        const kept = last.bytes.slice(0, last.bytes.length - held)
-        if (kept.length === 0) events.pop()
-        else events[events.length - 1] = { kind: last.kind, bytes: kept }
-      }
-    }
-    return { state: this.#done ? "exited" : "running", events, truncated: this.#bytes > this.#limit }
-  }
-
-  /** A foreground run: to termination, or to the wall, where the process is stopped. Everything it said is kept. */
-  async run(wallMs: number, signal?: AbortSignal): Promise<Run> {
-    const started = performance.now()
-    const deadline = started + wallMs
-    while (!this.#done) {
-      const remaining = deadline - performance.now()
-      if (remaining <= 0) break
-      await this.#wait(remaining, signal)
-    }
-    const timedOut = !this.#done
-    if (timedOut) {
-      await this.#process.stop()
-      await this.#driving
-    }
-    return { events: coalesce(this.#events.splice(0)), timedOut, ms: Math.round(performance.now() - started), truncated: this.#bytes > this.#limit, produced: this.#bytes }
-  }
-
-  async stop(): Promise<Observation> {
-    await this.#process.stop()
-    await this.#driving
-    return this.observe(0)
-  }
-
-  /** The machine lets go: no further output is read, and the process stays as the computer keeps it. */
-  release(): void {
-    this.#process.release()
-  }
-
-  async #drive(): Promise<void> {
-    try {
-      for await (const event of this.#process.events()) {
-        if (event.kind === "exit") { this.#exit = event; this.#events.push(event) }
-        else {
-          const remaining = this.#limit - this.#bytes
-          if (remaining > 0) this.#events.push({ kind: event.kind, bytes: event.bytes.slice(0, remaining) })
-          this.#bytes += event.bytes.length
-        }
-        if (event.kind === "exit") this.#done = true
-        this.#notify()
-      }
-    } finally {
-      this.#done = true
-      this.#notify()
-    }
-  }
-
-  /** Resolves true when the process produced an event or ended, false when the bound elapsed first. */
-  #wait(timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
-    signal?.throwIfAborted()
-    return new Promise((resolve, reject) => {
-      const settle = (woke: boolean) => (): void => {
-        clearTimeout(timer)
-        this.#waiters.delete(notified)
-        signal?.removeEventListener("abort", abort)
-        resolve(woke)
-      }
-      const notified = settle(true)
-      const abort = (): void => {
-        clearTimeout(timer)
-        this.#waiters.delete(notified)
-        reject(signal?.reason)
-      }
-      const timer = setTimeout(settle(false), timeoutMs)
-      this.#waiters.add(notified)
-      signal?.addEventListener("abort", abort, { once: true })
-    })
-  }
-
-  #notify(): void {
-    for (const waiter of [...this.#waiters]) waiter()
-  }
-}
 
 /** A WAIT NEVER OUTLIVES THE RUN: a wait stands at the lesser of what was asked and the run's remaining wall clock. */
 const withinRun = (ms: number, invocation: ToolInvocation): number => invocation.remainingMs === undefined ? ms : Math.max(1, Math.min(ms, invocation.remainingMs))
@@ -261,14 +59,21 @@ const launchArguments = (name: string, args: Readonly<Record<string, Json>>, ext
   return Object.freeze({ command, ...(cwd === undefined ? {} : { cwd }), ...(environment === undefined ? {} : { environment: environment as Readonly<Record<string, string>> }) })
 }
 
+const untilArgument = (name: string, value: Json | undefined): Until => {
+  if (value === undefined) return "output"
+  if (value !== "output" && value !== "exit") throw new Error(`${name}.until must be "output" or "exit"`)
+  return value
+}
+
 const stdinArguments = (memory: Memory, argument: Address, args: Readonly<Record<string, Json>>): Readonly<{
   process: string
   text?: string
   from?: Address
   end: boolean
   waitMs: number
+  until: Until
 }> => {
-  exactArguments(args, ["process"], ["text", "from", "end", "waitMs"])
+  exactArguments(args, ["process"], ["text", "from", "end", "waitMs", "until"])
   const process = processName(args["process"])
   const text = args["text"]
   const from = args["from"]
@@ -277,18 +82,8 @@ const stdinArguments = (memory: Memory, argument: Address, args: Readonly<Record
   if (text !== undefined && from !== undefined) throw new Error("stdin takes text or from, not both")
   const end = args["end"] ?? false
   if (typeof end !== "boolean") throw new Error("stdin.end must be boolean")
-  return Object.freeze({ process, ...(text === undefined ? {} : { text }), ...(from === undefined ? {} : { from: argumentEdge(memory, argument, from, "stdin.from") }), end, waitMs: bound("waitMs", args["waitMs"], STDIN_WAIT_MS) })
+  return Object.freeze({ process, ...(text === undefined ? {} : { text }), ...(from === undefined ? {} : { from: argumentEdge(memory, argument, from, "stdin.from") }), end, waitMs: bound("stdin.waitMs", args["waitMs"], STDIN_WAIT_MS), until: untilArgument("stdin", args["until"]) })
 }
-
-/** The receipt of a live process states what stands: the output so far, and the road to the rest. */
-const observed = (memory: Memory, process: string, observation: Observation, extra: Readonly<Record<string, Json>> = {}): Address => memory.append(encodeJson({
-  process,
-  state: observation.state,
-  events: observation.events.map(eventJson),
-  ...(observation.truncated ? { truncated: true } : {}),
-  ...(observation.state === "running" ? { note: STILL_RUNNING } : {}),
-  ...extra,
-}), [])
 
 export class ComputerTools {
   readonly tools: readonly Tool[]
@@ -301,6 +96,8 @@ export class ComputerTools {
   readonly #observe: ((event: ComputerTrace) => void) | undefined
   readonly #persistent: boolean
 
+  readonly #revived: Promise<void>
+
   /** persistent: whether a process this machine lets go outlives it (the shared computer) or ends with it (a sandbox). */
   constructor(computer: Computer, outputBytes: number, observe?: (event: ComputerTrace) => void, persistent = true) {
     this.#persistent = persistent
@@ -309,6 +106,28 @@ export class ComputerTools {
     this.#outputBytes = outputBytes
     this.#observe = observeSafely(observe)
     this.tools = Object.freeze([this.#bash(), this.#spawn(), this.#stdin(), this.#stop()])
+    this.#revived = this.#revive()
+  }
+
+  /** THE ATTACHMENT SURVIVES THROUGH THE JOURNAL: at birth every process the computer still keeps under a journal
+   * is attached again under its own identity, so a machine that restarts reads on from what it left running. */
+  async #revive(): Promise<void> {
+    const identities = this.#computer.attached?.() ?? []
+    for (const identity of identities) {
+      if (this.#sessions.has(identity)) continue
+      try {
+        const process = await this.#computer.attach?.(identity, new AbortController().signal)
+        if (process === undefined) continue
+        const session = new Session(process, this.#outputBytes)
+        this.#sessions.set(identity, session)
+        this.#observe?.({ kind: "computer.launch", process: identity, tool: "spawn" })
+      } catch { /* a journal whose process is gone is not an attachment */ }
+    }
+  }
+
+  /** Resolves once the computer's standing processes are attached; the tools wait for it before naming one. */
+  get revived(): Promise<void> {
+    return this.#revived
   }
 
   /** THE PROCESS IS THE COMPUTER'S: shutdown stops the foreground lines it interrupts and lets every session go; a
@@ -444,7 +263,7 @@ export class ComputerTools {
   #spawn(): Tool {
     const definition: ToolDefinition = {
       name: "spawn",
-      description: `Start one persistent process from one shell line under bash -lc, in the workspace root or in cwd: any process expected to outlive one foreground wall, a server, a REPL, a watcher, a job whose end is awaited. The process belongs to the computer, like a file this machine writes: ${this.#persistent ? "it stays after this machine stops, as long as the computer stands, until it exits or stop ends it" : "it runs until it exits, stop ends it, or this machine's sandbox ends"}. For a command that runs and finishes within one wall, use bash. ${PROCESS_FIELDS} The response carries the output so far and returns when the process exits, when its output pauses, or after waitMs (default ${SPAWN_WAIT_MS}); the returned process identity works with stdin and stop until the process exits.`,
+      description: `Start one persistent process from one shell line under bash -lc, in the workspace root or in cwd: any process expected to outlive one foreground wall, a server, a REPL, a watcher, a job whose end is awaited. Its output rests in a journal on the computer the receipt names. The process belongs to the computer, like a file this machine writes: ${this.#persistent ? "it stays after this machine stops, as long as the computer stands, until it exits or stop ends it" : "it runs until it exits, stop ends it, or this machine's sandbox ends"}. For a command that runs and finishes within one wall, use bash. ${PROCESS_FIELDS} The response carries the output so far and returns when the process exits, when its output pauses, or after waitMs (default ${SPAWN_WAIT_MS}); the returned process identity works with stdin and stop until the process exits.`,
       parameters: {
         type: "object",
         required: ["command"],
@@ -454,6 +273,7 @@ export class ComputerTools {
           cwd: { type: "string" },
           environment: { type: "object", additionalProperties: { type: "string" } },
           waitMs: { type: "integer", minimum: 1 },
+          until: { type: "string", enum: ["output", "exit"] },
         },
       },
     }
@@ -461,15 +281,17 @@ export class ComputerTools {
       definition,
       execute: (memory, invocation, signal) => this.#once(invocation, async () => {
         const args = argumentObject(memory, invocation.argument, "spawn")
-        const launch = launchArguments("spawn", args, ["waitMs"])
+        const launch = launchArguments("spawn", args, ["waitMs", "until"])
         const waitMs = withinRun(bound("spawn.waitMs", args["waitMs"], SPAWN_WAIT_MS), invocation)
+        const until = untilArgument("spawn", args["until"])
         const id = requestId(invocation.request, invocation.slot)
+        await this.#revived
         // The process is the computer's: a cancelled run cancels this observation, never the process.
         const session = await this.#launch(id, "spawn", launch)
         this.#sessions.set(id, session)
-        const observation = await session.observe(waitMs, signal)
+        const observation = await session.observe(waitMs, signal, until)
         this.#settle(id, observation)
-        return observed(memory, id, observation, { cwd: session.cwd })
+        return observed(memory, id, observation, { cwd: session.cwd, ...(session.journal === undefined ? {} : { journal: session.journal }) })
       }),
     }
   }
@@ -488,6 +310,7 @@ export class ComputerTools {
           from: { type: "string", pattern: REFERENCE_PATTERN },
           end: { type: "boolean" },
           waitMs: { type: "integer", minimum: 1 },
+          until: { type: "string", enum: ["output", "exit"] },
         },
       },
     }
@@ -495,6 +318,7 @@ export class ComputerTools {
       definition,
       execute: (memory, invocation, signal) => this.#once(invocation, async () => {
         const args = stdinArguments(memory, invocation.argument, argumentObject(memory, invocation.argument, "stdin"))
+        await this.#revived
         const session = this.#session(args.process)
         const id = [...this.#sessions.entries()].find(([, held]) => held === session)![0]
         let bytes: Uint8Array = new Uint8Array()
@@ -510,7 +334,7 @@ export class ComputerTools {
         }
         const exited = session.exited
         const written = await session.write(bytes, args.end, signal)
-        const observation = await session.observe(withinRun(args.waitMs, invocation), signal)
+        const observation = await session.observe(withinRun(args.waitMs, invocation), signal, args.until)
         this.#settle(id, observation)
         return observed(memory, id, observation, { written, ...(newlineAppended && written > 0 ? { newlineAppended: true } : {}), ...(exited && bytes.length > 0 ? { note: "the process had exited before this input; nothing was written, and its exit is delivered here" } : {}) })
       }),
@@ -528,6 +352,7 @@ export class ComputerTools {
       execute: (memory, invocation) => this.#once(invocation, async () => {
         const args = argumentObject(memory, invocation.argument, "stop")
         exactArguments(args, ["process"])
+        await this.#revived
         const session = this.#session(processName(args["process"]))
         const id = [...this.#sessions.entries()].find(([, held]) => held === session)![0]
         const observation = await session.stop()

@@ -1,0 +1,76 @@
+import { decodeUtf8 } from "../utils/utf8.ts"
+import { encodeHex } from "../utils/hex.ts"
+import { encodeJson, type Json } from "../utils/json.ts"
+import type { Address } from "../memory/address.ts"
+import type { Memory } from "../memory/memory.ts"
+import { reference } from "../processor/references.ts"
+import type { ComputerEvent } from "./computer.ts"
+
+/** A stream within this bound rests in the receipt; a longer one rests once as its own Block the receipt names. */
+export const INLINE_BYTES = 8_192
+const HEAD_CHARS = 1_024
+export const STILL_RUNNING = "still running: stdin {process, waitMs} returns further output or the exit; stop ends the process"
+
+/** What one observation of a process delivered: its state, the events since the last observation, whether output
+ * past the bound was dropped, and the journal cursor, the bytes of each stream delivered so far. */
+export type Observation = Readonly<{ state: "running" | "exited"; events: readonly ComputerEvent[]; truncated: boolean; delivered: Readonly<{ stdout: number; stderr: number }> }>
+
+export const concat = (left: Uint8Array, right: Uint8Array): Uint8Array => {
+  const out = new Uint8Array(left.length + right.length)
+  out.set(left)
+  out.set(right, left.length)
+  return out
+}
+
+/** Output is text when its bytes are UTF-8 and {hex} otherwise: the law every projected Block obeys. */
+export const textOrHex = (bytes: Uint8Array): Json => {
+  try { return meterRepeats(decodeUtf8(bytes)) } catch { return { hex: encodeHex(bytes) } }
+}
+
+/** THE METER: a line repeated three times or more in a row is written once and counted, so a progress loop, a
+ * poll's refrain or a retry's chorus costs the window one line. Whole-line equality only; a blank run stays. The
+ * byte counts on the receipt remain the bytes that came. */
+export const meterRepeats = (text: string): string => {
+  const lines = text.split("\n")
+  const out: string[] = []
+  let at = 0
+  while (at < lines.length) {
+    const line = lines[at]!
+    let run = 1
+    while (line !== "" && lines[at + run] === line) run += 1
+    if (run >= 3) out.push(line, `[the same line ${run - 1} more times]`)
+    else for (let each = 0; each < run; each += 1) out.push(line)
+    at += run
+  }
+  return out.join("\n")
+}
+
+export const eventJson = (event: ComputerEvent): Json => event.kind === "exit"
+  ? { exit: { code: event.code, signal: event.signal, ...(event.left === undefined ? {} : { left: [...event.left] }), ...(event.overflow === undefined ? {} : { overflow: event.overflow }) } }
+  : { [event.kind]: textOrHex(event.bytes) }
+
+/** THE OBSERVATION ROAD: a stream within the inline bound rests in the receipt; a longer one rests once as an
+ * addressed Block the receipt names with its size and head, so the model pages it with load or places it with
+ * write_file {from} without retyping a character. */
+export const streamJson = (memory: Memory, bytes: Uint8Array, inline = INLINE_BYTES): Json => {
+  if (bytes.length === 0) return ""
+  if (bytes.length <= inline) return textOrHex(bytes)
+  const address = reference(memory.append(bytes, []))
+  try {
+    const text = decodeUtf8(bytes)
+    return { address, bytes: bytes.length, head: text.slice(0, HEAD_CHARS) }
+  } catch {
+    return { address, bytes: bytes.length }
+  }
+}
+
+/** The receipt of a live process states what stands: the output so far, the cursor, and the road to the rest. */
+export const observed = (memory: Memory, process: string, observation: Observation, extra: Readonly<Record<string, Json>> = {}): Address => memory.append(encodeJson({
+  process,
+  state: observation.state,
+  events: observation.events.map(eventJson),
+  delivered: { stdout: observation.delivered.stdout, stderr: observation.delivered.stderr },
+  ...(observation.truncated ? { truncated: true } : {}),
+  ...(observation.state === "running" ? { note: STILL_RUNNING } : {}),
+  ...extra,
+}), [])

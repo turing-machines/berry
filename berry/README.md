@@ -133,7 +133,11 @@ requests `reasoningEffort: none` through Model until a receipt has landed, and
 under a deadline every generation's hidden reasoning is also walled at
 `BERRY_REASONING_SHARE` (default 0.1) of the remaining clock, and within
 `BERRY_RETURN_RESERVE_MS` (default 15000) of the deadline the next generation
-is the last, tool-less, so the run ends with words before the clock's zero. The adapter uses
+is the last, tool-less, so the run ends with words before the clock's zero.
+Every process the machine starts writes its output to a journal under
+`BERRY_JOURNAL_DIR` (default the record directory's `journal`), kept after it
+ends and bounded by `BERRY_JOURNAL_BYTES` (64 MiB); a machine born later
+attaches again to what still runs, and `stdin {until: "exit"}` waits for the end. The adapter uses
 the verified endpoint floor where reasoning cannot be disabled, leaving the
 output budget unchanged. Repeated empty generations extend the recovery period.
 Counts include the admitted

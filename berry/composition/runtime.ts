@@ -103,11 +103,15 @@ export class Composition {
       create: true,
       ...(isolated ? { spellings: { "/workspace": workspace, "/tmp": temporary } } : { confinement: "/" }),
     })
+    // THE PROCESS JOURNAL: every process's output rests under the record's own directory, kept after it ends, so a
+    // machine born later attaches to what still runs and a shell line reads what any process said.
     const computer = new HostComputer({
       root: workspace,
       ...(isolated ? { temporary } : {}),
       hidden: [directory, join(ROOT, "..", ".env")],
       isolated,
+      journal: this.environment.get("BERRY_JOURNAL_DIR") ?? join(directory, "journal"),
+      journalBytes: this.environment.integer("BERRY_JOURNAL_BYTES", 64 * 1024 * 1024),
       environment: {
         HOME: workspace,
         ...(isolated ? { TMPDIR: temporary } : {}),

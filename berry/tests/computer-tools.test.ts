@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync, realpathSync, mkdirSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, realpathSync, mkdirSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -740,5 +740,42 @@ test("stdin to a process that has exited writes nothing and delivers the exit; T
   } finally {
     await tools.shutdown()
     rmSync(workspace, { recursive: true, force: true })
+  }
+})
+
+test("THE PROCESS JOURNAL: output rests under a known directory with pid and exit, is kept after the end, is attached again by a later computer, and stops a process past its bound", { timeout: 20000 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "berry-journal-"))
+  const journal = join(root, "journal")
+  const first = new HostComputer({ root, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 200, journal, journalBytes: 4_000 })
+  try {
+    const memory = volatileMemory()
+    const tools = new ComputerTools(first, 1_000_000)
+    const started = await observe(tools, memory, "spawn", { command: "echo hello; sleep 3; echo bye", waitMs: 300 })
+    const id = String(started["process"])
+    assert.equal(started["journal"], join(journal, id), "the receipt names the journal directory")
+    assert.deepEqual(started["delivered"], { stdout: 6, stderr: 0 }, "the receipt carries the cursor")
+    assert.equal(readFileSync(join(journal, id, "out"), "utf8"), "hello\n", "the journal holds what the process said")
+    const pid = Number(readFileSync(join(journal, id, "pid"), "utf8").trim())
+    assert.ok(alive(pid), "the pid file names the live process")
+    tools.shutdown()
+    await pause(100)
+    assert.ok(alive(pid), "release lets the process be")
+    const later = new HostComputer({ root, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 200, journal, journalBytes: 4_000 })
+    assert.deepEqual(later.attached(), [id], "a later computer sees the standing process by its journal")
+    const again = new ComputerTools(later, 1_000_000)
+    await again.revived
+    const rest = await observe(again, memory, "stdin", { process: id, waitMs: 8_000, until: "exit" })
+    assert.equal(rest["state"], "exited", "the attached session reads on to the exit")
+    const out = JSON.stringify(rest["events"])
+    assert.ok(out.includes("hello") && out.includes("bye"), `the journal is read from its first byte: ${out}`)
+    assert.equal(existsSync(join(journal, id, "out")), true, "the journal stays after the end")
+    assert.equal(later.attached().length, 0, "an ended process is no attachment")
+    const loud = await observe(again, memory, "spawn", { command: "yes | head -c 20000; sleep 5", waitMs: 3_000, until: "exit" })
+    const exit = (loud["events"] as { exit?: { overflow?: number } }[]).find((event) => event.exit !== undefined)?.exit
+    assert.ok(exit !== undefined && typeof exit.overflow === "number" && exit.overflow > 4_000, `a process past the journal's bound is stopped and the exit says at which byte: ${JSON.stringify(loud["events"])}`)
+    await again.shutdown()
+  } finally {
+    await first.attached().length
+    rmSync(root, { recursive: true, force: true })
   }
 })

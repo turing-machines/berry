@@ -1,6 +1,6 @@
 import { encodeUtf8 } from "../utils/utf8.ts"
 import { spawn, spawnSync, type ChildProcessByStdio } from "node:child_process"
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs"
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { open, type FileHandle } from "node:fs/promises"
 import { setPriority, tmpdir } from "node:os"
 import { join, relative, resolve } from "node:path"
@@ -45,7 +45,19 @@ export type HostComputerOptions = Readonly<{
   hidden?: readonly string[]
   isolated?: boolean
   terminationGraceMs?: number
+  /** THE PROCESS JOURNAL: the directory under which every process's output rests, `<journal>/<request>/{out, err,
+   * pid, exit}`, kept after the process ends; absent, a temporary directory that ends with the attachment. */
+  journal?: string
+  /** The bytes a process may write to its journal (out and err together) before it is stopped; default 64 MiB. */
+  journalBytes?: number
 }>
+
+/** What a journal directory holds. */
+const JOURNAL = { out: "out", err: "err", pid: "pid", exit: "exit" } as const
+const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
+const readPid = (directory: string): number | undefined => {
+  try { const pid = Number(readFileSync(join(directory, JOURNAL.pid), "utf8").trim()); return Number.isInteger(pid) && pid > 0 ? pid : undefined } catch { return undefined }
+}
 
 /** A host adapter for the graph-blind Computer port.
  *
@@ -60,8 +72,16 @@ export class HostComputer implements Computer {
   readonly #hidden: readonly string[]
   readonly #isolated: boolean
   readonly #grace: number
+  readonly #journal: string | undefined
+  readonly #journalBytes: number
 
   constructor(options: HostComputerOptions) {
+    this.#journalBytes = options.journalBytes ?? 64 * 1024 * 1024
+    if (!Number.isSafeInteger(this.#journalBytes) || this.#journalBytes <= 0) throw new Error("journalBytes must be a positive integer")
+    if (options.journal !== undefined) {
+      mkdirSync(resolve(options.journal), { recursive: true })
+      this.#journal = realpathSync(resolve(options.journal))
+    }
     const root = resolve(options.root)
     mkdirSync(root, { recursive: true })
     this.#root = realpathSync(root)
@@ -91,8 +111,9 @@ export class HostComputer implements Computer {
     const cwd = this.#cwd(launch.cwd)
     const argv = ["/bin/bash", "-o", "pipefail", "-lc", launch.command]
     const isolated = this.#isolated ? this.#isolate(cwd, argv) : undefined
-    const output = mkdtempSync(join(tmpdir(), "berry-process-"))
-    const sinks = [openSync(join(output, "out"), "w"), openSync(join(output, "err"), "w")]
+    const output = this.#journal === undefined ? mkdtempSync(join(tmpdir(), "berry-process-")) : join(this.#journal, launch.request)
+    if (this.#journal !== undefined) { rmSync(output, { recursive: true, force: true }); mkdirSync(output, { recursive: true }) }
+    const sinks = [openSync(join(output, JOURNAL.out), "w"), openSync(join(output, JOURNAL.err), "w")]
     let child: ChildProcessByStdio<Writable, null, null>
     try {
       child = spawn(isolated === undefined ? argv[0] as string : ISOLATOR, isolated === undefined ? argv.slice(1) : ["--args", String(ISOLATOR_ARGS_FD), "--", ...isolated.command], {
@@ -110,9 +131,10 @@ export class HostComputer implements Computer {
       for (const sink of sinks) closeSync(sink)
     }
     if (child.pid !== undefined) try { setPriority(child.pid, WORKLOAD_NICENESS) } catch { /* the computer keeps its own scheduling */ }
+    if (this.#journal !== undefined && child.pid !== undefined) writeFileSync(join(output, JOURNAL.pid), `${child.pid}\n`)
     // THE LISTENER STANDS BEFORE THE FIRST YIELD: the process owns its child from the instant of the spawn, so an
     // exit that arrives while anything else is awaited, the output files opening among it, is never lost.
-    const process = new HostProcess(child, output, this.#grace, lifetime, isolated === undefined ? cwd : join(SANDBOX_WORKSPACE, relative(this.#root, cwd)), isolated === undefined)
+    const process = new HostProcess(child, output, this.#grace, lifetime, isolated === undefined ? cwd : join(SANDBOX_WORKSPACE, relative(this.#root, cwd)), isolated === undefined, this.#journal !== undefined, this.#journalBytes)
     if (isolated !== undefined) {
       const options = child.stdio[ISOLATOR_ARGS_FD] as Writable
       options.on("error", () => undefined)
@@ -120,6 +142,25 @@ export class HostComputer implements Computer {
     }
     await process.spawned
     return process
+  }
+
+  /** The identities whose journals hold a process still alive: what a machine born now can attach to. */
+  attached(): readonly string[] {
+    if (this.#journal === undefined) return []
+    let names: string[]
+    try { names = readdirSync(this.#journal) } catch { return [] }
+    return names.filter((name) => { const pid = readPid(join(this.#journal!, name)); return pid !== undefined && !existsSync(join(this.#journal!, name, JOURNAL.exit)) && alive(pid) })
+  }
+
+  /** THE ATTACHMENT SURVIVES THROUGH THE JOURNAL: a reader over a standing journal, from its first byte, that ends
+   * when the process does; its stdin is not held (the pipe belonged to the machine that launched it), stop signals
+   * the process's group, release lets it be. */
+  async attach(identity: string, lifetime: AbortSignal): Promise<ComputerProcess | undefined> {
+    if (this.#journal === undefined) return undefined
+    const directory = join(this.#journal, identity)
+    const pid = readPid(directory)
+    if (pid === undefined || !alive(pid)) return undefined
+    return new AttachedProcess(directory, pid, this.#grace, lifetime, this.#journalBytes)
   }
 
   /** Without isolation the host is the sandbox: any existing directory may be the working directory, as in the shell. */
@@ -182,8 +223,11 @@ type Stream = { readonly kind: "stdout" | "stderr"; readonly handle: FileHandle;
 
 class HostProcess implements ComputerProcess {
   readonly cwd: string
+  readonly journal: string | undefined
   readonly #child: ChildProcessByStdio<Writable, null, null>
   readonly #output: string
+  readonly #bound: number
+  #overflow: number | undefined
   /** Whether the process group outlives the line: in a sandbox the namespace ends with it and the epilogue counts. */
   readonly #groupOutlives: boolean
   readonly #streams: Stream[] = []
@@ -204,8 +248,10 @@ class HostProcess implements ComputerProcess {
   #ended: Promise<void> | undefined
   #stdinClosed = false
 
-  constructor(child: ChildProcessByStdio<Writable, null, null>, output: string, grace: number, lifetime: AbortSignal, cwd: string, groupOutlives: boolean) {
+  constructor(child: ChildProcessByStdio<Writable, null, null>, output: string, grace: number, lifetime: AbortSignal, cwd: string, groupOutlives: boolean, journaled: boolean, bound: number) {
     this.cwd = cwd
+    this.journal = journaled ? output : undefined
+    this.#bound = bound
     this.#groupOutlives = groupOutlives
     this.#child = child
     this.#output = output
@@ -228,7 +274,8 @@ class HostProcess implements ComputerProcess {
       // killed, so the survivors named are the ones that escaped the group, not the ones about to die.
       const settle = (): void => {
         const left = this.#groupOutlives && child.pid !== undefined ? survivors(child.pid, child.pid) : []
-        this.#exit = { kind: "exit", code, signal, ...(left.length === 0 ? {} : { left: left.slice(0, LEFT_NAMED) }) }
+        this.#exit = { kind: "exit", code, signal, ...(left.length === 0 ? {} : { left: left.slice(0, LEFT_NAMED) }), ...(this.#overflow === undefined ? {} : { overflow: this.#overflow }) }
+        if (this.journal !== undefined) try { writeFileSync(join(this.journal, JOURNAL.exit), `${code ?? ""} ${signal ?? ""}\n`) } catch { /* the journal's directory is gone */ }
         this.#wake?.()
       }
       if (this.#ended === undefined) settle()
@@ -325,12 +372,20 @@ class HostProcess implements ComputerProcess {
       this.#done = true
       this.#lifetime.removeEventListener("abort", this.#abort)
       await Promise.all(this.#streams.map((stream) => stream.handle.close().catch(() => undefined)))
-      if (!this.#released) rmSync(this.#output, { recursive: true, force: true })
+      // THE JOURNAL IS KEPT: a temporary output ends with the attachment; a journal stays on the computer.
+      if (!this.#released && this.journal === undefined) rmSync(this.#output, { recursive: true, force: true })
       this.#notify?.()
     }
   }
 
   async #drain(): Promise<void> {
+    // THE BOUND OF A JOURNAL: a process that says more than the journal holds is stopped, since nothing can read
+    // what nobody keeps; the exit says at which byte.
+    if (this.#overflow === undefined && !this.#terminating) {
+      let total = 0
+      for (const stream of this.#streams) total += (await stream.handle.stat()).size
+      if (total > this.#bound) { this.#overflow = total; this.terminate() }
+    }
     for (const stream of this.#streams) {
       for (;;) {
         const size = (await stream.handle.stat()).size
@@ -365,5 +420,115 @@ class HostProcess implements ComputerProcess {
     } catch {
       this.#child.kill(signal)
     }
+  }
+}
+
+/** A reader over a journal whose process another machine launched: output from the journal's first byte, the exit
+ * when the process ends (its pid gone, or the exit file written), stop by signalling the group, no stdin. */
+class AttachedProcess implements ComputerProcess {
+  readonly cwd = "."
+  readonly journal: string
+  readonly #pid: number
+  readonly #grace: number
+  readonly #bound: number
+  readonly #queue: ComputerEvent[] = []
+  readonly #streams: Stream[] = []
+  #notify: (() => void) | undefined
+  #wake: (() => void) | undefined
+  #done = false
+  #released = false
+  #terminating = false
+  readonly #closed: Promise<void>
+
+  constructor(journal: string, pid: number, grace: number, lifetime: AbortSignal, bound: number) {
+    this.journal = journal
+    this.#pid = pid
+    this.#grace = grace
+    this.#bound = bound
+    if (lifetime.aborted) this.terminate()
+    else lifetime.addEventListener("abort", () => this.terminate(), { once: true })
+    this.#closed = this.#drive()
+  }
+
+  async *events(): AsyncIterable<ComputerEvent> {
+    for (;;) {
+      while (this.#queue.length > 0) {
+        const event = this.#queue.shift() as ComputerEvent
+        yield event
+        if (event.kind === "exit") return
+      }
+      if (this.#done) return
+      await new Promise<void>((resolve) => { this.#notify = resolve })
+      this.#notify = undefined
+    }
+  }
+
+  write(): Promise<number> {
+    return Promise.reject(new Error("this process was attached through its journal after the machine that launched it let go; its stdin is not held: read it, stop it, or spawn it again"))
+  }
+
+  close(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  async stop(): Promise<void> {
+    this.terminate()
+    await this.#closed
+  }
+
+  release(): void {
+    if (this.#done || this.#released) return
+    this.#released = true
+    this.#wake?.()
+  }
+
+  terminate(): void {
+    if (this.#done || this.#released || this.#terminating) return
+    this.#terminating = true
+    try { process.kill(-this.#pid, "SIGTERM") } catch { try { process.kill(this.#pid, "SIGTERM") } catch { /* gone */ } }
+    const timer = setTimeout(() => { if (alive(this.#pid)) try { process.kill(-this.#pid, "SIGKILL") } catch { try { process.kill(this.#pid, "SIGKILL") } catch { /* gone */ } } }, this.#grace)
+    timer.unref()
+  }
+
+  async #drive(): Promise<void> {
+    try {
+      for (const [kind, name] of [["stdout", JOURNAL.out], ["stderr", JOURNAL.err]] as const) this.#streams.push({ kind, handle: await open(join(this.journal, name), "r"), offset: 0 })
+      while (!this.#released) {
+        await this.#drain()
+        const ended = existsSync(join(this.journal, JOURNAL.exit)) || !alive(this.#pid)
+        if (ended) {
+          await this.#drain()
+          const words = (() => { try { return readFileSync(join(this.journal, JOURNAL.exit), "utf8").trim().split(" ") } catch { return [] } })()
+          const code = words[0] !== undefined && words[0] !== "" ? Number(words[0]) : null
+          this.#queue.push({ kind: "exit", code: Number.isInteger(code) ? code : null, signal: words[1] !== undefined && words[1] !== "" ? words[1] : null })
+          this.#notify?.()
+          return
+        }
+        await new Promise<void>((resolve) => { const timer = setTimeout(() => { this.#wake = undefined; resolve() }, POLL_MS); this.#wake = (): void => { clearTimeout(timer); this.#wake = undefined; resolve() } })
+      }
+    } finally {
+      this.#done = true
+      await Promise.all(this.#streams.map((stream) => stream.handle.close().catch(() => undefined)))
+      this.#notify?.()
+    }
+  }
+
+  async #drain(): Promise<void> {
+    let total = 0
+    for (const stream of this.#streams) {
+      for (;;) {
+        const size = (await stream.handle.stat()).size
+        if (size <= stream.offset || this.#released) break
+        const length = Math.min(size - stream.offset, READ_CHUNK)
+        const buffer = new Uint8Array(length)
+        const { bytesRead } = await stream.handle.read(buffer, 0, length, stream.offset)
+        if (bytesRead === 0) break
+        stream.offset += bytesRead
+        this.#queue.push({ kind: stream.kind, bytes: bytesRead === length ? buffer : buffer.subarray(0, bytesRead) })
+        this.#notify?.()
+      }
+      total += stream.offset
+    }
+    if (total > this.#bound && !this.#terminating) this.terminate()
   }
 }

@@ -1,0 +1,188 @@
+import type { ComputerEvent, ComputerProcess } from "./computer.ts"
+import { concat, type Observation } from "./receipt.ts"
+
+/** An observation of a live process ends when it exits, when its output has been quiet this long, or at the caller's bound. */
+const SETTLE_MS = 500
+
+/** What one foreground run delivered: everything the line said, whether the wall stood first, and the bytes produced. */
+export type Run = Readonly<{ events: readonly ComputerEvent[]; timedOut: boolean; ms: number; truncated: boolean; produced: number }>
+
+/** What an observation waits for: the next pause in output (the default), or the exit itself. */
+export type Until = "output" | "exit"
+
+/** Adjacent chunks of one stream are one chunk: a split point carries no information. */
+const coalesce = (events: readonly ComputerEvent[]): ComputerEvent[] => {
+  const out: ComputerEvent[] = []
+  for (const event of events) {
+    const last = out.at(-1)
+    if (event.kind !== "exit" && last !== undefined && last.kind === event.kind) out[out.length - 1] = { kind: event.kind, bytes: concat(last.bytes, event.bytes) }
+    else out.push(event)
+  }
+  return out
+}
+
+/** The length of a trailing incomplete UTF-8 sequence: 0 through 3 bytes still waiting for their continuation. */
+const incompleteTail = (bytes: Uint8Array): number => {
+  for (let back = 1; back <= 3 && back <= bytes.length; back += 1) {
+    const byte = bytes[bytes.length - back]!
+    if ((byte & 0b1100_0000) === 0b1000_0000) continue
+    const need = byte >= 0xf0 && byte <= 0xf4 ? 4 : byte >= 0xe0 && byte <= 0xef ? 3 : byte >= 0xc2 && byte <= 0xdf ? 2 : 1
+    return need > back ? back : 0
+  }
+  return 0
+}
+
+/** ONE ATTACHMENT, ONE READER: a session reads one process's journal onto the machine's road, holding a cursor per
+ * stream (the bytes delivered so far), a bound on what it will hold, and the process's end when it comes. It knows
+ * nothing of tools or receipts: the tools ask it to run, observe, write, stop or let go. */
+export class Session {
+  readonly #process: ComputerProcess
+  readonly #limit: number
+  readonly #events: ComputerEvent[] = []
+  readonly #waiters = new Set<() => void>()
+  readonly #driving: Promise<void>
+  readonly #launched = performance.now()
+  readonly #delivered = { stdout: 0, stderr: 0 }
+  #bytes = 0
+  #done = false
+  #exit: Extract<ComputerEvent, { kind: "exit" }> | undefined
+
+  constructor(process: ComputerProcess, limit: number) {
+    this.#process = process
+    this.#limit = limit
+    this.#driving = this.#drive()
+  }
+
+  get cwd(): string {
+    return this.#process.cwd
+  }
+
+  get journal(): string | undefined {
+    return this.#process.journal
+  }
+
+  get exited(): boolean {
+    return this.#done
+  }
+
+  /** What the ledger says of a live session: its age and how much it has said. */
+  get standing(): Readonly<{ ms: number; outputBytes: number }> {
+    return { ms: Math.round(performance.now() - this.#launched), outputBytes: this.#bytes }
+  }
+
+  /** Resolves when the process has ended, with its exit event when one arrived and the output bytes it produced. */
+  get ended(): Promise<Readonly<{ exit: Extract<ComputerEvent, { kind: "exit" }> | undefined; bytes: number; truncated: boolean }>> {
+    return this.#driving.then(() => ({ exit: this.#exit, bytes: this.#bytes, truncated: this.#bytes > this.#limit }))
+  }
+
+  /** A process that has exited takes nothing: the write is 0 and the exit is delivered by the observation that follows. */
+  async write(bytes: Uint8Array, end: boolean, signal?: AbortSignal): Promise<number> {
+    if (this.#done) return 0
+    const written = bytes.length === 0 ? 0 : await this.#process.write(bytes, signal)
+    if (end) await this.#process.close()
+    return written
+  }
+
+  /** One bounded observation: until the output pauses (the default) or until the exit, never past the bound. While
+   * the process lives, an incomplete trailing UTF-8 sequence waits for its continuation. */
+  async observe(timeoutMs: number, signal?: AbortSignal, until: Until = "output"): Promise<Observation> {
+    const deadline = performance.now() + timeoutMs
+    while (!this.#done) {
+      const remaining = deadline - performance.now()
+      if (remaining <= 0) break
+      const settling = until === "output" && this.#events.length > 0
+      const woke = await this.#wait(settling ? Math.min(SETTLE_MS, remaining) : remaining, signal)
+      if (settling && !woke) break
+    }
+    return this.#deliver()
+  }
+
+  /** A foreground run: to termination, or to the wall, where the process is stopped. Everything it said is kept. */
+  async run(wallMs: number, signal?: AbortSignal): Promise<Run> {
+    const started = performance.now()
+    const deadline = started + wallMs
+    while (!this.#done) {
+      const remaining = deadline - performance.now()
+      if (remaining <= 0) break
+      await this.#wait(remaining, signal)
+    }
+    const timedOut = !this.#done
+    if (timedOut) {
+      await this.#process.stop()
+      await this.#driving
+    }
+    const { events } = this.#deliver()
+    return { events, timedOut, ms: Math.round(performance.now() - started), truncated: this.#bytes > this.#limit, produced: this.#bytes }
+  }
+
+  async stop(): Promise<Observation> {
+    await this.#process.stop()
+    await this.#driving
+    return this.observe(0)
+  }
+
+  /** The machine lets go: no further output is read, and the process stays as the computer keeps it. */
+  release(): void {
+    this.#process.release()
+  }
+
+  #deliver(): Observation {
+    const events = coalesce(this.#events.splice(0))
+    const last = events.at(-1)
+    if (!this.#done && last !== undefined && last.kind !== "exit") {
+      const held = incompleteTail(last.bytes)
+      if (held > 0) {
+        this.#events.unshift({ kind: last.kind, bytes: last.bytes.slice(last.bytes.length - held) })
+        const kept = last.bytes.slice(0, last.bytes.length - held)
+        if (kept.length === 0) events.pop()
+        else events[events.length - 1] = { kind: last.kind, bytes: kept }
+      }
+    }
+    for (const event of events) if (event.kind !== "exit") this.#delivered[event.kind] += event.bytes.length
+    return { state: this.#done ? "exited" : "running", events, truncated: this.#bytes > this.#limit, delivered: { ...this.#delivered } }
+  }
+
+  async #drive(): Promise<void> {
+    try {
+      for await (const event of this.#process.events()) {
+        if (event.kind === "exit") { this.#exit = event; this.#events.push(event) }
+        else {
+          const remaining = this.#limit - this.#bytes
+          if (remaining > 0) this.#events.push({ kind: event.kind, bytes: event.bytes.slice(0, remaining) })
+          this.#bytes += event.bytes.length
+        }
+        if (event.kind === "exit") this.#done = true
+        this.#notify()
+      }
+    } finally {
+      this.#done = true
+      this.#notify()
+    }
+  }
+
+  /** Resolves true when the process produced an event or ended, false when the bound elapsed first. */
+  #wait(timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
+    signal?.throwIfAborted()
+    return new Promise((resolve, reject) => {
+      const settle = (woke: boolean) => (): void => {
+        clearTimeout(timer)
+        this.#waiters.delete(notified)
+        signal?.removeEventListener("abort", abort)
+        resolve(woke)
+      }
+      const notified = settle(true)
+      const abort = (): void => {
+        clearTimeout(timer)
+        this.#waiters.delete(notified)
+        reject(signal?.reason)
+      }
+      const timer = setTimeout(settle(false), timeoutMs)
+      this.#waiters.add(notified)
+      signal?.addEventListener("abort", abort, { once: true })
+    })
+  }
+
+  #notify(): void {
+    for (const waiter of [...this.#waiters]) waiter()
+  }
+}

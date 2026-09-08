@@ -36,7 +36,9 @@ not become a value merely because it exists.
    a watcher this machine will talk to runs under `spawn`, whose identity is the
    `process` field of its receipt and whose exit and output are read by
    `stdin {"process", "waitMs"}`, returning when the process exits, its output
-   pauses or `waitMs` elapses; nothing but child frames and operator input wakes
+   pauses or `waitMs` elapses; `until: "exit"` waits through pauses to the end; the receipt's
+   `journal` names the directory on the computer whose `out` and `err` files
+   hold everything it said, readable with `bash` at any time; nothing but child frames and operator input wakes
    this machine. A spawned process belongs to the computer, like a file this
    machine writes: it stays after the machine stops as long as the computer
    stands (the shared computer does; the sandboxed computer ends with the

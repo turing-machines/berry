@@ -1296,6 +1296,29 @@ is read by `stdin {process, waitMs}`. The computer's processes run below the
 machine's priority, so the record and the window are served at the machine's
 own speed whatever the workload.
 
+THE PROCESS JOURNAL. A computer that keeps one writes every process's output
+to `<journal>/<identity>/{out, err, pid, exit}` at a known place (the
+composition names `BERRY_JOURNAL_DIR`, default the record directory's
+`journal`), kept after the process ends, so any reader can read what a
+process said and is saying: this machine, this machine after a restart, or a
+shell line. ONE ATTACHMENT, ONE READER: a `Session` (world/session.ts) reads
+one journal onto the machine's road with a cursor per stream, the bytes
+delivered so far, which every receipt carries as `delivered`, a bound on what
+it holds, and the process's end; it knows nothing of tools or receipts. A
+wait names what it is for, `until: "output"` (the next pause) or `"exit"`.
+THE ATTACHMENT SURVIVES THROUGH THE JOURNAL: at birth ComputerTools asks the
+computer which journals hold a live process (`attached()`) and attaches each
+again under its own identity (`attach()`), reading from the journal's first
+byte; its stdin is not held (the pipe belonged to the machine that launched
+it), stop signals its group. THE BOUND OF A JOURNAL: a process that writes
+more than `BERRY_JOURNAL_BYTES` (64 MiB) is stopped, since nothing can read
+what nobody keeps, and its exit names the byte (`overflow`). THE METER: a line
+repeated three times or more in a row is projected once and counted, so a
+poll's refrain costs the window one line. Receipt projection lives in
+world/receipt.ts; the tools, their grammar and the process table in
+world/computer-tools.ts; the host's journal, group and priority in
+adapters/host-computer.ts.
+
 THE PROCESS IS THE COMPUTER'S. A process the machine starts belongs to the
 computer it runs on, as a file the machine writes does; a session is the
 machine's attachment to it, its input and its held output. `stop` ends the
