@@ -339,10 +339,12 @@ operator input, model output, and a result belonging to an actual invocation.
 The Model has no operation to mint an observation event. THE OBSERVATION IS
 DATA: its preamble carries no conversational framing to echo, only the sample's
 attribution and the execution meaning of ending a turn. THE PICTURES SCROLL:
-pictures stand in the compiled window newest first within `mediaBytes` (the
-composition ties it to half the byte bound); an older one is named by its
-reference and size and `read_file` shows it again, so a frame-by-frame look at
-a video fills the window in bytes without breaking the request. TWO WALLS, ONE
+media (image, video, audio) stands in the compiled window newest first within
+`mediaBytes` (the composition ties it to half the byte bound); the newest
+always rides whole, and an older one past the budget is named in its own
+message by a stub stating that it did not reach the model's eyes in this
+window, with its reference and size, so `load` puts it back; a frame-by-frame
+look at a video thus fills the window in bytes without breaking the request. TWO WALLS, ONE
 PRESSURE: the model's own token fill and the machine's byte count of the
 projection each start compaction on their own, whichever first; a window of
 pictures is empty in tokens and full in bytes.

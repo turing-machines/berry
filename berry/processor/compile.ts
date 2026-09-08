@@ -17,22 +17,26 @@ import type { Window } from "./invocation.ts"
 
 /** Image bytes a result carries into the window as a media part; a larger image is named, not carried. */
 const MEDIA_BYTES = 5 * 1024 * 1024
-/** THE PICTURES SCROLL: pictures stand in the window newest first within this many bytes; an older one is named by
- * its reference and size, and read_file shows it again. The record keeps every picture; the window is a viewport. */
+/** THE PICTURES SCROLL: media (image, video, audio) stands in the window newest first within this many bytes; the
+ * newest always rides whole, and an older one past the budget is named in its own message by a stub that states
+ * the plain truth, it did not reach the model's eyes in this window, with its reference and size, so load puts it
+ * back. The record keeps every picture; the window is a viewport. */
 export const MEDIA_WINDOW_BYTES = 2 * 1024 * 1024
+const MEDIA = /^(image|video|audio)\//
 
 const scrolled = (messages: readonly ContextMessage[], mediaBytes: number): readonly ContextMessage[] => {
   let held = 0
+  let newest = true
   const out: ContextMessage[] = []
   for (let at = messages.length - 1; at >= 0; at -= 1) {
     const message = messages[at]!
     let changed = false
     const content = message.content.map((part): MessagePart => {
-      if (part.kind !== "data" || !part.mediaType.startsWith("image/")) return part
+      if (part.kind !== "data" || !MEDIA.test(part.mediaType)) return part
       held += part.data.length
-      if (held <= mediaBytes) return part
+      if (newest || held <= mediaBytes) { newest = false; return part }
       changed = true
-      return { kind: "text", text: `picture ${part.mediaType}, ${part.data.length} bytes, at sha256:${part.address}: scrolled out of the window; read_file it again to look` }
+      return { kind: "text", text: `[${part.mediaType.split("/")[0]} did not ride this window: ${part.mediaType}, ${part.data.length} bytes, at sha256:${part.address}; load it to put it before your eyes]` }
     })
     out.unshift(changed ? Object.freeze({ ...message, content: Object.freeze(content) }) : message)
   }
