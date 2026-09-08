@@ -771,10 +771,25 @@ test("THE PROCESS JOURNAL: output rests under a known directory with pid and exi
     assert.ok(out.includes("hello") && out.includes("bye"), `the journal is read from its first byte: ${out}`)
     assert.equal(existsSync(join(journal, id, "out")), true, "the journal stays after the end")
     assert.equal(later.attached().length, 0, "an ended process is no attachment")
-    const loud = await observe(again, memory, "spawn", { command: "yes | head -c 20000; sleep 5", waitMs: 3_000, until: "exit" })
+    const orphan = await observe(again, memory, "spawn", { command: "echo alone; sleep 0.5", waitMs: 100 })
+    const orphanId = String(orphan["process"])
+    await again.shutdown()
+    await pause(1500)
+    // The machine that launched it is gone before the exit: nothing wrote the exit file (here, it is removed).
+    rmSync(join(journal, orphanId, "exit"), { force: true })
+    const third = new ComputerTools(new HostComputer({ root, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 200, journal, journalBytes: 4_000 }), 1_000_000)
+    await third.revived
+    const gone = await observe(third, memory, "stdin", { process: orphanId, waitMs: 2_000, until: "exit" })
+    assert.equal(gone["state"], "exited", "a process that ended while no machine held it is read through its journal on demand")
+    const exitOfGone = (gone["events"] as { exit?: { code: number | null; unknown?: boolean; note?: string } }[]).find((event) => event.exit !== undefined)?.exit
+    assert.ok(exitOfGone !== undefined && exitOfGone.unknown === true && exitOfGone.code === null && /no machine held it/.test(String(exitOfGone.note)), `the exit no machine saw says so: ${JSON.stringify(gone["events"])}`)
+    assert.ok(JSON.stringify(gone["events"]).includes("alone"), "its output is the journal's")
+    await third.shutdown()
+    const again2 = new ComputerTools(later, 1_000_000)
+    const loud = await observe(again2, memory, "spawn", { command: "yes | head -c 20000; sleep 5", waitMs: 3_000, until: "exit" })
     const exit = (loud["events"] as { exit?: { overflow?: number } }[]).find((event) => event.exit !== undefined)?.exit
     assert.ok(exit !== undefined && typeof exit.overflow === "number" && exit.overflow > 4_000, `a process past the journal's bound is stopped and the exit says at which byte: ${JSON.stringify(loud["events"])}`)
-    await again.shutdown()
+    await again2.shutdown()
   } finally {
     await first.attached().length
     rmSync(root, { recursive: true, force: true })

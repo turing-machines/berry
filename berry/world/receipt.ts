@@ -46,7 +46,7 @@ export const meterRepeats = (text: string): string => {
 }
 
 export const eventJson = (event: ComputerEvent): Json => event.kind === "exit"
-  ? { exit: { code: event.code, signal: event.signal, ...(event.left === undefined ? {} : { left: [...event.left] }), ...(event.overflow === undefined ? {} : { overflow: event.overflow }) } }
+  ? { exit: { code: event.code, signal: event.signal, ...(event.left === undefined ? {} : { left: [...event.left] }), ...(event.overflow === undefined ? {} : { overflow: event.overflow }), ...(event.unknown === undefined ? {} : { unknown: true, note: "the process ended while no machine held it; its exit code was not seen, its output is the journal's" }) } }
   : { [event.kind]: textOrHex(event.bytes) }
 
 /** THE OBSERVATION ROAD: a stream within the inline bound rests in the receipt; a longer one rests once as an

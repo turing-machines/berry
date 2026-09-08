@@ -2,10 +2,11 @@ export type ComputerLaunch = Readonly<{ request: string; command: string; cwd?: 
 
 /** An exit names the processes the line left alive on the computer, "pid command" each, when the computer can see
  * them: a child the shell put in the background belongs to the computer, untracked, and the receipt says so. An exit
- * the journal's bound forced (the process said more than the journal holds) says so with `overflow`. */
+ * the journal's bound forced (the process said more than the journal holds) says so with `overflow`; an exit no
+ * machine saw (the process ended while the one that launched it was gone) says so with `unknown`. */
 export type ComputerEvent =
   | Readonly<{ kind: "stdout" | "stderr"; bytes: Uint8Array }>
-  | Readonly<{ kind: "exit"; code: number | null; signal: string | null; left?: readonly string[]; overflow?: number }>
+  | Readonly<{ kind: "exit"; code: number | null; signal: string | null; left?: readonly string[]; overflow?: number; unknown?: true }>
 
 /** THE PROCESS IS THE COMPUTER'S: a launched process belongs to the computer it runs on. The machine holds an
  * attachment: byte writes, stdin close and ordered output events. stop ends the process; release ends the

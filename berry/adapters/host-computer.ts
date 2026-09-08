@@ -164,7 +164,8 @@ export class HostComputer implements Computer {
     if (this.#journal === undefined) return undefined
     const directory = join(this.#journal, identity)
     const pid = readPid(directory)
-    if (pid === undefined || !alive(pid)) return undefined
+    if (pid === undefined || !existsSync(join(directory, JOURNAL.out))) return undefined
+    // A journal whose process is gone is still read: its output, and an exit the machine that held it never saw.
     return new AttachedProcess(directory, pid, this.#grace, lifetime, this.#journalBytes)
   }
 
@@ -503,9 +504,9 @@ class AttachedProcess implements ComputerProcess {
         const ended = existsSync(join(this.journal, JOURNAL.exit)) || !alive(this.#pid)
         if (ended) {
           await this.#drain()
-          const words = (() => { try { return readFileSync(join(this.journal, JOURNAL.exit), "utf8").trim().split(" ") } catch { return [] } })()
-          const code = words[0] !== undefined && words[0] !== "" ? Number(words[0]) : null
-          this.#queue.push({ kind: "exit", code: Number.isInteger(code) ? code : null, signal: words[1] !== undefined && words[1] !== "" ? words[1] : null })
+          const recorded = (() => { try { return readFileSync(join(this.journal, JOURNAL.exit), "utf8").trim().split(" ") } catch { return undefined } })()
+          const code = recorded?.[0] !== undefined && recorded[0] !== "" ? Number(recorded[0]) : null
+          this.#queue.push({ kind: "exit", code: Number.isInteger(code) ? code : null, signal: recorded?.[1] !== undefined && recorded[1] !== "" ? recorded[1] : null, ...(recorded === undefined ? { unknown: true } : {}) })
           this.#notify?.()
           return
         }

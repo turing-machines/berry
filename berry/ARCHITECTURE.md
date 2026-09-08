@@ -1313,7 +1313,10 @@ THE ATTACHMENT SURVIVES THROUGH THE JOURNAL: at birth ComputerTools asks the
 computer which journals hold a live process (`attached()`) and attaches each
 again under its own identity (`attach()`), reading from the journal's first
 byte; its stdin is not held (the pipe belonged to the machine that launched
-it), stop signals its group. THE BOUND OF A JOURNAL: a process that writes
+it), stop signals its group. An identity the machine never held is attached
+on demand through its journal, live or ended, so a process that ended while
+no machine held it is still read: its output is the journal's, and its exit,
+which no machine saw, says so (`unknown`). THE BOUND OF A JOURNAL: a process that writes
 more than `BERRY_JOURNAL_BYTES` (64 MiB) is stopped, since nothing can read
 what nobody keeps, and its exit names the byte (`overflow`). THE METER: a line
 repeated three times or more in a row is projected once and counted, so a

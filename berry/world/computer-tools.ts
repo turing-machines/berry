@@ -169,9 +169,19 @@ export class ComputerTools {
 
   /** A process identity is the process field of a spawn receipt, <request>:<slot>; an identity spelled without its
    * slot resolves when exactly one live process carries that request. Anything else is refused with the live list. */
-  #session(name: string): Session {
+  async #session(name: string): Promise<Session> {
     const exact = this.#sessions.get(name)
     if (exact !== undefined) return exact
+    // THE ATTACHMENT SURVIVES THROUGH THE JOURNAL: an identity this machine never held may stand on the computer
+    // from an earlier life; its journal is attached on demand, live or ended.
+    if (IDENTITY.test(name.split(":")[0] ?? "") && !this.#ended.has(name)) {
+      const process = await this.#computer.attach?.(name, new AbortController().signal).catch(() => undefined)
+      if (process !== undefined) {
+        const session = new Session(process, this.#outputBytes)
+        this.#sessions.set(name, session)
+        return session
+      }
+    }
     if (IDENTITY.test(name)) {
       const matches = [...this.#sessions.keys()].filter((key) => key.startsWith(`${name}:`))
       if (matches.length === 1) return this.#sessions.get(matches[0]!)!
@@ -319,7 +329,7 @@ export class ComputerTools {
       execute: (memory, invocation, signal) => this.#once(invocation, async () => {
         const args = stdinArguments(memory, invocation.argument, argumentObject(memory, invocation.argument, "stdin"))
         await this.#revived
-        const session = this.#session(args.process)
+        const session = await this.#session(args.process)
         const id = [...this.#sessions.entries()].find(([, held]) => held === session)![0]
         let bytes: Uint8Array = new Uint8Array()
         let newlineAppended = false
@@ -353,7 +363,7 @@ export class ComputerTools {
         const args = argumentObject(memory, invocation.argument, "stop")
         exactArguments(args, ["process"])
         await this.#revived
-        const session = this.#session(processName(args["process"]))
+        const session = await this.#session(processName(args["process"]))
         const id = [...this.#sessions.entries()].find(([, held]) => held === session)![0]
         const observation = await session.stop()
         this.#settle(id, { ...observation, state: "exited" })
