@@ -6,12 +6,12 @@ import { Address } from "../memory/address.ts"
 import type { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { decodeText } from "./text.ts"
-import type { Context, ContextMessage, MessagePart, ToolDefinition } from "./model.ts"
-import { computationStart, contextInvocation, line, type Line, type Registers } from "./registers.ts"
+import { isObservation, type Context, type ContextMessage, type MessagePart, type ToolDefinition } from "./model.ts"
+import { computationStart, contextInvocation, line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { decodeContent, contentEdges, eventReader, invocationAt, isInvocation, isOutputContent, requestId, type Content, type Event, type EventReader, type Invocation } from "./record.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
 import { encodeInvocation, encodeValue, CALL_NAME, visibleInvocation, type ToolSet } from "./invocation.ts"
-import { reference } from "./references.ts"
+import { reference, textReferences } from "./references.ts"
 import { imageType } from "../utils/media.ts"
 import type { Window } from "./invocation.ts"
 
@@ -236,6 +236,28 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     role: "user",
     content: [{ kind: "text", text: `Execute this invocation using your instructions.\n\nArgument: ${renderedArgument}\nArgument address: ${argumentAddress}` }],
   }]
+  const ownAddresses = new Set(history.slice(base).map(entry => entry.address.toString()))
+  const inherited = history.slice(base + 1).some(({ event }) => event.kind === "base" && !ownAddresses.has(event.value.toString()))
+  let inheritedBase: Address | undefined
+  let inheritedCount = 0
+  if (inherited) {
+    const frame = read(computationStart(state))
+    if (frame.kind !== "frame") throw new Error("inherited window requires a frame")
+    const snapshot = predecessor(memory, frame, read)!
+    const parentHistory = line(memory, snapshot, read)
+    const parent = registers(memory, parentHistory, read)
+    const source = compile(memory, parentHistory, parent, tools, resultBytes, read).context
+    inheritedBase = parent.base
+    const words: ContextMessage[] = source.messages.filter(message => !isObservation(message)).map(message => {
+      if (message.role !== "assistant") return message
+      const { continuation: _, ...visible } = message
+      return visible
+    })
+    words.unshift({ role: "user", source: "machine", content: [{ kind: "text", text: `Inherited conversation from invocation ${source.request}, frozen before this invocation. These messages retain their original authorship; their calls are historical evidence, not calls made by this invocation.` }] })
+    inheritedCount = words.length
+    messages.unshift(...words)
+    for (const address of source.addresses) addresses.add(address)
+  }
   const selected = new Map<string, Address>()
   // Calls and the current observation share verified operands only within this
   // synchronous compilation. The next compilation revalidates storage.
@@ -256,6 +278,10 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   const pending = new Set<string>()
   const deferred: ContextMessage[] = []
   let generating = false
+  // Message offsets come from delivery order. A base cannot start inside a
+  // native exchange or before an arrival deferred behind an in-flight response.
+  const boundaries = new Map<string, number>([[computationStart(state).toString(), inheritedCount]])
+  if (inheritedBase !== undefined) boundaries.set(inheritedBase.toString(), 0)
   // THE LOOP GUARD: a call whose tool, argument and value all stand at the same addresses as an earlier result on
   // this line is named as such in its receipt, with the count and the distance, so a model asking the computer the
   // same question and getting the same answer reads the fact instead of inferring progress from the asking.
@@ -275,6 +301,19 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   }
   for (let at = base + 1; at < history.length; at += 1) {
     const { address, event } = history[at] as Line[number]
+    if (pending.size === 0 && ((!generating && deferred.length === 0) || event.kind === "output" || event.kind === "return" || event.kind === "rejection")) boundaries.set(address.toString(), messages.length)
+    if (event.kind === "base") {
+      if (!boundaries.has(event.value.toString())) throw new Error("base must begin at a complete message exchange")
+      // Opaque state belongs to the old window; visible native calls keep their
+      // identities. Later generations may establish new provider continuation.
+      for (let i = 0; i < messages.length; i += 1) {
+        const message = messages[i]!
+        if (message.role === "assistant" && message.continuation !== undefined) {
+          const { continuation: _, ...visible } = message
+          messages[i] = visible
+        }
+      }
+    }
     if (event.kind === "observation") {
       // A new admission consumes arrivals left by a cancelled generation too.
       generating = false
@@ -331,10 +370,11 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       const projected = invocations.map((item) => toolCall(argumentBlock(item.argument), item, contexts, tools, resultBytes))
       for (const visible of projected.flatMap((held) => held.addresses)) addresses.add(visible.toString())
       const calls = projected.map(({ call }, slot) => ({ id: requestId(address, slot), ...call }))
-      generation += 1
-      for (const call of calls) pending.add(call.id)
+      if (event.source === undefined) generation += 1
+      if (event.source === undefined) for (const call of calls) pending.add(call.id)
       if (calls.length > 0) addresses.add(address.toString())
-      messages.push({ role: "assistant", content: contentParts(memory, words), ...(calls.length === 0 ? {} : { calls }), ...continuationProjection(memory, event) })
+      if (event.source === "machine") deliver({ role: "user", source: "machine", content: [{ kind: "text", text: `Machine initiated these invocations: ${JSON.stringify(calls.map(({ id, ...call }) => ({ invocation: id, ...call })))}` }] })
+      else messages.push({ role: "assistant", content: contentParts(memory, words), ...(calls.length === 0 ? {} : { calls }), ...continuationProjection(memory, event) })
     }
     if (event.kind === "return") {
       const block = memory.get(event.value)!
@@ -345,11 +385,16 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     if (event.kind === "selection") {
       const frame = contextFrame(memory, event.head, read)
       const id = requestId(frame.request, frame.slot)
-      if (!selected.has(id)) receipt({ role: "tool", call: id, address: reference(event.head), content: [{ kind: "text", text: JSON.stringify({
+      if (!selected.has(id)) {
+        const request = read(frame.request)
+        const message: Extract<ContextMessage, { role: "tool" }> = { role: "tool", call: id, address: reference(event.head), content: [{ kind: "text", text: JSON.stringify({
         invocation: id,
         status: "running",
         message: `This call successfully started child invocation ${id}. The child is running; this receipt is not its final answer. Its result or execution error will be delivered automatically in a later machine message with invocation "${id}". You do not need to poll or call the routine again to receive it. Calling the routine again starts a separate child, even with identical arguments. Continue any independent work you have. Otherwise, end your assistant turn without tool calls to wait; the machine will resume you when a child result or new input arrives.`,
-      }) }] })
+        }) }] }
+        if (request.kind === "output" && request.source === "machine") deliver({ ...message, role: "user", source: "machine" })
+        else receipt(message)
+      }
       selected.set(id, event.head)
     }
     if (event.kind === "result") {
@@ -369,7 +414,8 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       const repeated = seen === undefined ? undefined : `identical call and identical value for the ${ordinal(seen.times + 1)} time on this line, last ${generation - seen.generation} generation${generation - seen.generation === 1 ? "" : "s"} ago`
       const projection = resultProjection(memory, event, terminal, invoked.request, resultBytes, read, window, args, repeated)
       for (const address of projection.addresses) addresses.add(address.toString())
-      if (terminal === undefined) receipt({ role: "tool", call: id, address: reference(event.value), content: projection.content })
+      const request = read(event.request)
+      if (terminal === undefined && !(request.kind === "output" && request.source === "machine")) receipt({ role: "tool", call: id, address: reference(event.value), content: projection.content })
       else deliver({ role: "user", source: "machine", call: id, address: reference(event.value), content: projection.content })
       selected.delete(id)
     }
@@ -379,6 +425,25 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     }
   }
   messages.push(...deferred)
+  const start = boundaries.get(state.base.toString())
+  if (start === undefined) throw new Error("base must begin at a complete message exchange")
+  messages.splice(0, start)
+  if (start > 0 || inherited) {
+    const printed = new Set(textReferences(system).map(token => token.slice(7)))
+    for (const message of messages) {
+      if ("address" in message) printed.add(message.address.slice(7))
+      for (const part of message.content) {
+        if (part.kind === "data") printed.add(part.address)
+        let text: string
+        try { text = part.kind === "text" ? part.text : decodeUtf8(part.data) } catch { continue }
+        for (const token of textReferences(text)) printed.add(token.slice(7))
+      }
+      if (message.role === "assistant") for (const call of message.calls ?? []) {
+        for (const token of textReferences(JSON.stringify(call.args))) printed.add(token.slice(7))
+      }
+    }
+    for (const address of addresses) if (!printed.has(address)) addresses.delete(address)
+  }
   const visible = Object.freeze([...addresses].sort())
   const context = Object.freeze({
     request: invoked.request,

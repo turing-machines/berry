@@ -318,8 +318,9 @@ frame(request, slot)
 selection(predecessor, head)
 input(predecessor, content)
 observation(predecessor, value)
+base(predecessor, value)
 rejection(predecessor, reason)
-output(predecessor, items, continuation?)
+output(predecessor, items, continuation?, source?)
 return(predecessor, value, continuation?)
 result(predecessor, request, slot, value)
 ```
@@ -331,6 +332,14 @@ never opens or revives a frame, completes an invocation, or changes the argument
 It is invalid on a waiting or terminal computation. This is distinct from
 operator input, model output, and a result belonging to an actual invocation.
 The Model has no operation to mint an observation event.
+
+An output without `source` records a Model generation. `source="machine"`
+records invocations initiated by the Machine; it admits only invocation items,
+with no model words or opaque continuation. `Processor.invoke` shares the same
+output lowering, frame creation, handler scheduling and result correspondence
+as Model calls. Its launch and running receipt are machine-attributed user
+messages, never fabricated assistant calls. Its final child result uses the
+ordinary result projection. A Generation cannot mint machine authorship.
 
 An invocation is exactly two standing graph values:
 
@@ -387,10 +396,13 @@ Only the selected `head` is mutable outside Memory. All registers are a pure
 fold of its predecessor line:
 
 ```text
-Registers = { head, tag, frame? }
+Registers = { head, base, tag, frame? }
 ```
 
 - `head` is the selected newest event.
+- `base` is the inclusive beginning of the message window on this computation's
+  predecessor line. It is independent of invocation ownership. Context walks
+  from `head` back to `base` and presents the selected messages oldest first.
 - `tag` identifies the computation space, analogous to a processor ASID. At
   initial origin it names that space's origin event; context frames inherit it.
 - `frame`, when present, is its most recent context frame. The current
@@ -402,11 +414,44 @@ Registers = { head, tag, frame? }
 
 Machine start appends `origin(target=root, argument)`. Both operands must stand,
 and the target must decode as a ContextDescriptor. Origin has no predecessor and is the zero of its line.
-Its address becomes `head` and `tag`, so the initial event window is
+Its address becomes `head`, `base` and `tag`, so the initial event window is
 empty. Any Model that produces a Generation can be replaced without changing
 the imported Bundle.
 
 ## 10. Context compilation and addressability
+
+`Processor.setBase(head, value)` records `base(predecessor=head, value)` on a
+ready computation. `value` must already stand on that computation's own line,
+or name its caller's base at the frame's fixed predecessor snapshot, and begin
+a complete message exchange. The addressed event is included; earlier
+messages, including the initial argument when displaced, leave the window.
+Moving backward may expose earlier messages again. A base write produces no
+model message, summary, copied history or separate persistence channel.
+System text and tool bindings still come from the current invocation.
+
+The move changes `head` and `base` only. Readiness, pending calls, result
+correspondence, `tag` and `frame` derive from the full execution line. A base
+cannot split a native call from its receipts or a deferred delivery from the
+response ahead of it. An in-flight generation cannot commit across a base write;
+its original snapshot no longer describes the selected window. Opaque provider
+continuation preceding the write is dropped, while later continuation remains.
+Direct address visibility comes only from the selected messages and system;
+displaced blocks remain immutable in the execution closure. Replaying that
+closure restores the same base and window. Window validation may inspect the
+earlier execution prefix to reconstruct pairing and delivery order; that prefix
+is not sent to the model.
+
+Setting a child's base to its caller's snapshot base inherits the caller's
+already projected window before the child's own argument and history. The
+source ends at the frame's predecessor; subsequent parent events cannot enter
+it. Parent message roles and call identities are retained with explicit source
+provenance, while parent observations and opaque provider continuation are
+excluded. The child's system and callable bindings remain its own. Only its
+own frame supplies runnable calls and the live invocation ledger. Inherited
+visibility is restricted to addresses actually shown; there is no copied
+history argument or inherited access to an unshown predecessor. Returning base
+to the child's frame hides the inherited prefix again. This is a general window
+operation, not a special compaction event or Memory type.
 
 Before a model step, the Processor deterministically compiles the selected line
 into a context:
@@ -414,12 +459,13 @@ into a context:
 ```text
 request  = origin Address, or the exact frame request:slot
 system   = rendered text at the current ContextDescriptor's system edge
-messages = argument | input | rejection | output | result after (frame ?? tag) through head, plus observation at head, compiled to model roles
+messages = messages from base through head in delivery order, plus observation at head
 tools    = direct ContextDescriptors + connected tools + visible raw call
 ```
 
 The execution line is an event stream; the Model boundary is a message stream.
-Compilation first projects the invocation argument exactly once as the first
+At origin and at a new frame, `base = head`. That boundary projects the invocation
+argument exactly once as the first
 user message; this derived message is not an `input` event. It begins with
 `Execute this invocation using your instructions.`, then a blank line and
 `Argument: <rendered value>` followed by `Argument address: <reference>`.
@@ -667,6 +713,60 @@ boundary still abort the run.
 Context compilation is not Memory and creates no Blocks. Recompiling the same head
 yields the same context.
 
+### Compaction through ordinary frames and base
+
+Composition may select a compaction descriptor Address from the imported root
+closure. The Node seed includes `compact` as an ordinary zero-argument routine.
+Its source is compiled into the initial Bundle; execution and restoration use
+the loaded descriptor, with no runtime source read, second Machine or summary
+service. A root without that descriptor has no automatic summarizer.
+
+A Model call and automatic Machine invocation use the same frame path. Before
+the selected compaction frame's first generation, Machine records its base as
+the caller's snapshot base. Its argument remains the ordinary unit value `{}`
+for automatic calls; no messages are retyped or serialized into an archive.
+The compactor runs under its own instructions, existing tools, Model selection,
+shared run budget and cancellation. Its own steps are bounded by
+min(12, configured frameSteps) per run. It does not automatically compact itself.
+
+The parent continues while compaction runs. Stop, selection, join, failure and
+delivery use the same rules as other children. The summary is the exact ordinary
+result Content Block and stays in its chronological delivery position. It is
+not prepended, wrapped, or substituted for execution history. Parent messages
+and other results arriving meanwhile remain before or after it according to
+the existing generation delivery law.
+
+At a ready boundary between generations, Machine can advance the parent's base
+to the compaction request event. This keeps the entire launching call batch,
+its receipts, and every later message, including the delivered summary. Only the
+earlier prefix supplied to the compactor leaves the window. A pending connected
+tool batch settles before this move. If a result arrives during a generation,
+the generation commits before the base changes. No old Block or invocation ID
+is rewritten, and there is no prefix-replacement event or archive/index layer.
+
+Acceptance requires nonempty returned Content, a returned message projection
+smaller than the displaced prefix,
+and an unchanged parent base since the compactor's snapshot. A stale result
+cannot rewind a newer base. Executor failure, empty output or a nonreducing
+note leaves the old base intact; execution completion does not establish summary
+correctness. The request, selected frame, result and base write are the sole
+recovery evidence. Restart resumes an unfinished frame, or accepts an already
+delivered result without reexecuting it. Automatic failure does not start a retry
+loop on an unchanged base; a Model may explicitly request another attempt.
+
+Machine bounds portable context projection bytes (default 262144,
+`BERRY_CONTEXT_BYTES`), including system, tools, message metadata, binary parts
+and opaque continuation. This is not a token count or provider wire size.
+At 75% pressure it starts compaction if no attempt is pending or already made
+since the last base write. With a pending compactor, the parent may keep
+generating while its complete Context fits. At the hard bound it waits for
+completion, without spending parent Model steps; inputs and other children
+continue. If no available compaction makes admission possible, the invocation
+fails locally before dispatching the oversized Context. No automatic history
+truncation or fallback archive is performed. Semantic preservation requires
+separate Model evaluations; deterministic witnesses establish window, identity,
+visibility, scheduling and recovery behavior only.
+
 Within one synchronous Processor observation, verified Blocks and their event
 decodings are shared and discarded after the operation. An indexed request can
 be reverified without decoding its already projected calls again. Processor also owns
@@ -852,7 +952,7 @@ mechanism:
    predecessor, target, and argument are derived from that invocation.
 3. A selection advances the caller line and names its selected child head. Its
    first value is the frame itself and projects the immediate running receipt.
-4. The frame Address is the initial child head. Folding it selects the child
+4. The frame Address is the initial child head and base. Folding it selects the child
    target and its ContextDescriptor system edge while inheriting the caller's
    `tag`.
 5. Every child advance appends another selection to the caller. A nested advance

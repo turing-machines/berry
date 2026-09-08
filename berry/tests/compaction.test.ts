@@ -1,0 +1,365 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { setImmediate } from "node:timers/promises"
+import { ScriptedModel } from "../adapters/scripted-model.ts"
+import { responsesInput } from "../adapters/responses-codec.ts"
+import { VolatileHead } from "../adapters/volatile-head.ts"
+import { volatileMemory } from "../adapters/volatile-storage.ts"
+import { compileSeed } from "../composition/seed.ts"
+import { readSource } from "../composition/source.ts"
+import { Machine } from "../machine.ts"
+import type { Address } from "../memory/address.ts"
+import { edgeSet } from "../memory/block.ts"
+import { exportBundle, importBundle } from "../memory/bundle.ts"
+import type { Memory } from "../memory/memory.ts"
+import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
+import { contextBytes } from "../processor/context-size.ts"
+import { appendValue } from "../processor/invocation.ts"
+import { isObservation, type Context, type Generation, type Model } from "../processor/model.ts"
+import { Processor } from "../processor/processor.ts"
+import { invocationAt } from "../processor/record.ts"
+import { reference } from "../processor/references.ts"
+import { decodeJson } from "../utils/json.ts"
+
+const options = { resultBytes: 4096 }
+const descriptor = (memory: Memory, name: string, tools: readonly Address[] = []) => {
+  const system = memory.append(new TextEncoder().encode(name), [])
+  const edges = edgeSet([system, ...tools])
+  return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object", additionalProperties: false, properties: {} } }, edges.findIndex(edge => edge.equals(system))), edges)
+}
+const defer = <T>() => {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(accept => { resolve = accept })
+  return { promise, resolve }
+}
+const text = (context: Context) => context.messages.filter(message => !isObservation(message)).flatMap(message => message.content.map(part => part.kind === "text" ? part.text : "")).join("\n")
+const ongoing = (words: string): Generation => ({ items: [{ kind: "text", text: words }], finishReason: "limit" })
+
+test("manual compaction inherits a frozen window, runs in parallel and returns through the ordinary result path", { timeout: 10_000 }, async () => {
+  const memory = volatileMemory()
+  const compact = descriptor(memory, "compact")
+  const worker = descriptor(memory, "worker")
+  const root = descriptor(memory, "root", [compact, worker])
+  const summary = defer<Generation>()
+  const workerResult = defer<Generation>()
+  const parentResult = defer<Generation>()
+  const parentEntered = defer<void>()
+  let summaryContext: Context | undefined
+  const parents: Context[] = []
+  const model: Model = { generate: async context => {
+    assert.doesNotThrow(() => responsesInput(context))
+    if (context.system === "compact") { summaryContext = context; return summary.promise }
+    if (context.system === "worker") return workerResult.promise
+    parents.push(context)
+    if (parents.length === 1) return ScriptedModel.bundle({ tool: "compact", args: {} }, { tool: "worker", args: {} })
+    if (parents.length === 2) { parentEntered.resolve(); return parentResult.promise }
+    return ScriptedModel.say("done")
+  } }
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 100_000, compaction: () => compact, model: () => model })
+  machine.start(exportBundle(memory, root), appendValue(memory, { task: "preserve evidence" }))
+  const origin = machine.head
+  machine.input([{ kind: "text", text: "OLD SOURCE " + "prior ".repeat(2000) }])
+  const run = machine.run(12)
+  await parentEntered.promise
+  assert.ok(summaryContext, "parent has a generation while the compactor is pending")
+  assert.match(text(summaryContext), /OLD SOURCE/)
+  assert.match(text(summaryContext), /preserve evidence/)
+  assert.deepEqual(summaryContext.tools.map(tool => tool.name), ["load", "store"])
+  const sourceText = text(summaryContext)
+  machine.input([{ kind: "text", text: "NEW OPERATOR CORRECTION" }])
+  workerResult.resolve(ScriptedModel.say("NEW WORKER RESULT"))
+  summary.resolve(ScriptedModel.say("SUMMARY OF OLD SOURCE"))
+  await setImmediate()
+  await setImmediate()
+  assert.ok(machine.registers.base.equals(origin), "delivery during generation must not move base")
+  assert.equal(text(summaryContext), sourceText, "the compactor's source never follows the parent head")
+  parentResult.resolve(ongoing("NEW PARENT WORK"))
+  await run
+  const resumed = text(parents[2]!)
+  assert.doesNotMatch(resumed, /prior prior/)
+  assert.ok(resumed.indexOf("NEW PARENT WORK") < resumed.indexOf("NEW OPERATOR CORRECTION"))
+  assert.ok(resumed.indexOf("NEW OPERATOR CORRECTION") < resumed.indexOf("SUMMARY OF OLD SOURCE"))
+  assert.match(resumed, /NEW WORKER RESULT/)
+  const events = machine.trace().events
+  assert.equal(events.filter(({ event }) => event.kind === "origin").length, 1)
+  const frame = events.find(({ event }) => event.kind === "frame" && invocationAt(memory, event.request, event.slot).tool.equals(compact))!.event
+  assert.ok(frame.kind === "frame")
+  const argument = invocationAt(memory, frame.request, frame.slot).argument
+  assert.deepEqual(decodeJson(memory.get(argument)!.data()), {}, "no copied messages or source archive in the argument")
+  assert.equal(memory.get(argument)!.edges.length, 0)
+  assert.ok(machine.registers.base.equals(frame.request), "the full launch batch and all later events stay in the window")
+  const results = events.filter(({ event }) => event.kind === "result" && event.request.equals(frame.request) && event.slot === frame.slot)
+  assert.equal(results.length, 1)
+  const result = results[0]!.event
+  assert.ok(result.kind === "result")
+  assert.ok(parents[2]!.messages.some(message => "address" in message && message.address === reference(result.value)))
+  const restored = volatileMemory()
+  const head = importBundle(restored, machine.export())
+  assert.deepEqual(new Processor(restored, options).compile(head), machine.compile())
+})
+
+test("automatic compaction uses the loaded seed descriptor and records machine authorship", { timeout: 10_000 }, async () => {
+  const memory = volatileMemory()
+  const seed = importBundle(memory, compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell"))
+  const compact = readContextDescriptor(memory, seed).tools.find(address => readContextDescriptor(memory, address).name === "compact")!
+  assert.deepEqual(readContextDescriptor(memory, compact).parameters, { type: "object", additionalProperties: false, properties: {} })
+  const root = descriptor(memory, "root", [compact])
+  let summaries = 0
+  const parents: Context[] = []
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 100_000, compaction: () => compact, model: () => ({ generate: async context => {
+    assert.doesNotThrow(() => responsesInput(context))
+    if (context.system !== "root") {
+      summaries += 1
+      assert.match(context.system, /Summarize the inherited conversation/)
+      assert.match(text(context), /KEEP THIS CONSTRAINT/)
+      assert.match(text(context), /old old old/)
+      return ScriptedModel.say("Keep this constraint and continue.")
+    }
+    parents.push(context)
+    return ScriptedModel.say("done")
+  } }) })
+  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  machine.input([{ kind: "text", text: "KEEP THIS CONSTRAINT " + "old ".repeat(20_000) }])
+  await machine.run(12)
+  assert.equal(summaries, 1)
+  assert.match(text(machine.compile()), /Keep this constraint and continue/)
+  assert.doesNotMatch(text(machine.compile()), /old old old/)
+  assert.ok(parents.every(context => context.messages.every(message => message.role !== "assistant" || (message.calls ?? []).every(call => call.tool !== "compact"))), "a machine call is never fabricated as model speech")
+  const launches = machine.trace().events.filter(({ event }) => event.kind === "output" && event.source === "machine")
+  assert.equal(launches.length, 1)
+  assert.equal(machine.status, "terminal")
+})
+
+test("a failed compactor keeps base and does not trigger automatic retries", { timeout: 10_000 }, async () => {
+  const memory = volatileMemory()
+  const compact = descriptor(memory, "compact")
+  const root = descriptor(memory, "root", [compact])
+  let summaries = 0
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 100_000, compaction: () => compact, model: () => ({ generate: async context => {
+    if (context.system === "compact") { summaries += 1; throw new Error("summary unavailable") }
+    return ScriptedModel.say("done")
+  } }) })
+  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  const origin = machine.head
+  machine.input([{ kind: "text", text: "old ".repeat(20_000) }])
+  await machine.run(12)
+  assert.equal(summaries, 1)
+  assert.ok(machine.registers.base.equals(origin))
+  assert.match(text(machine.compile()), /summary unavailable/)
+  assert.match(text(machine.compile()), /old old old/)
+})
+
+test("restart resumes the existing inherited frame and never repeats a completed load", { timeout: 10_000 }, async () => {
+  const memory = volatileMemory()
+  const compact = descriptor(memory, "compact")
+  const root = descriptor(memory, "root", [compact])
+  const artifact = appendValue(memory, { evidence: "exact" })
+  const cancellation = new AbortController()
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 100_000, compaction: () => compact, model: () => ({ generate: async context => {
+    if (context.system === "compact") {
+      if (!context.messages.some(message => message.role === "tool")) return ScriptedModel.call("load", { from: reference(artifact) })
+      cancellation.abort(new Error("restart"))
+      throw cancellation.signal.reason
+    }
+    if (!context.messages.some(message => message.role === "assistant")) return ScriptedModel.call("compact", {})
+    return ScriptedModel.say("waiting")
+  } }) })
+  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  machine.input([{ kind: "text", text: "source ".repeat(2000) }, { kind: "data", address: artifact, mediaType: "application/json" }])
+  await assert.rejects(machine.run(12, cancellation.signal), /restart/)
+  const replay = volatileMemory()
+  const head = importBundle(replay, machine.export())
+  const heads = new VolatileHead()
+  heads.compareExchange(undefined, head)
+  let summaries = 0
+  const restored = new Machine({ memory: replay, heads, ...options, contextBytes: 100_000, compaction: () => compact, model: () => ({ generate: async context => {
+    if (context.system === "compact") {
+      summaries += 1
+      assert.equal(context.messages.filter(message => message.role === "tool").length, 1)
+      return ScriptedModel.say(`Evidence is ${reference(artifact)}`)
+    }
+    return ScriptedModel.say("done")
+  } }) })
+  restored.start()
+  await restored.run(12)
+  assert.equal(summaries, 1)
+  assert.equal(restored.trace().events.filter(({ event }) => event.kind === "frame").length, 1)
+  assert.match(text(restored.compile()), /Evidence is/)
+  assert.ok(restored.compile().addresses.includes(artifact.toString()))
+})
+
+test("delivered summary is adopted after restart without reexecuting its frame", async () => {
+  const memory = volatileMemory()
+  const processor = new Processor(memory, options)
+  const compact = descriptor(memory, "compact")
+  const root = descriptor(memory, "root", [compact])
+  const origin = processor.origin(root, appendValue(memory, {}))
+  const input = processor.input(origin, [{ kind: "text", text: "source ".repeat(2000) }])
+  let head = processor.invoke(input, compact, appendValue(memory, {}))
+  const child = processor.state(head).children[0]!
+  const inherited = processor.setBase(child.head, origin)
+  head = processor.select(head, inherited)
+  const returned = processor.step(processor.state(inherited), ScriptedModel.say("Prepared note"))
+  head = processor.join(processor.select(head, returned), returned)
+  const heads = new VolatileHead()
+  heads.compareExchange(undefined, head)
+  const machine = new Machine({ memory, heads, ...options, compaction: () => compact, model: () => ({ generate: async context => {
+    assert.equal(context.system, "root")
+    assert.match(text(context), /Prepared note/)
+    assert.doesNotMatch(text(context), /source source/)
+    return ScriptedModel.say("done")
+  } }) })
+  machine.start()
+  assert.equal((await machine.run(3)).steps, 1)
+  assert.ok(machine.registers.base.equals(child.request))
+})
+
+test("context admission counts binary and continuation bytes and refuses an irreducible request", async () => {
+  const bare = { system: "system", tools: [], messages: [{ role: "assistant" as const, content: [], continuation: { address: "a", mediaType: "application/octet-stream", data: new Uint8Array(1) } }] }
+  const large = { ...bare, messages: [{ ...bare.messages[0]!, continuation: { ...bare.messages[0]!.continuation, data: new Uint8Array(10_001) } }] }
+  assert.equal(contextBytes(large) - contextBytes(bare), 10_000)
+  const memory = volatileMemory()
+  let calls = 0
+  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 30_000, contextBytes: 10_000, model: () => ({ generate: async () => { calls += 1; return ScriptedModel.say("never") } }) })
+  machine.start(exportBundle(memory, descriptor(memory, "root")), appendValue(memory, { large: "x".repeat(20_000) }))
+  await assert.rejects(machine.run(2), /context projection requires/)
+  assert.equal(calls, 0)
+})
+
+test("the hard bound parks only the parent, retaining arrivals without consuming extra model steps", { timeout: 10_000 }, async () => {
+  const memory = volatileMemory()
+  const compact = descriptor(memory, "compact")
+  const root = descriptor(memory, "root", [compact])
+  const summary = defer<Generation>()
+  const parked = defer<void>()
+  const parents: Context[] = []
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 100_000, compaction: () => compact, observe: event => {
+    if (event.kind === "machine.wait") parked.resolve()
+  }, model: () => ({ generate: async context => {
+    assert.ok(contextBytes(context) <= 100_000)
+    if (context.system === "compact") return summary.promise
+    parents.push(context)
+    return parents.length === 1 ? ongoing("NEW TAIL " + "tail ".repeat(5000)) : ScriptedModel.say("done")
+  } }) })
+  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  machine.input([{ kind: "text", text: "old ".repeat(20_000) }])
+  const run = machine.run(12)
+  await parked.promise
+  assert.equal(parents.length, 1)
+  machine.input([{ kind: "text", text: "ARRIVAL WHILE PARKED" }])
+  summary.resolve(ScriptedModel.say("Earlier history summarized."))
+  const result = await run
+  assert.equal(result.steps, 3, "one compactor and two parent generations, with no waiting-step charge")
+  assert.match(text(parents[1]!), /NEW TAIL/)
+  assert.match(text(parents[1]!), /ARRIVAL WHILE PARKED/)
+  assert.match(text(parents[1]!), /Earlier history summarized/)
+})
+
+test("a nonreducing manual summary stays an ordinary result without moving base", async () => {
+  const memory = volatileMemory()
+  const compact = descriptor(memory, "compact")
+  const root = descriptor(memory, "root", [compact])
+  let calls = 0
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 100_000, compaction: () => compact, model: () => ({ generate: async context => {
+    if (context.system === "compact") return ScriptedModel.say("large note ".repeat(3000))
+    if (++calls === 1) return ScriptedModel.call("compact", {})
+    return ScriptedModel.say("done")
+  } }) })
+  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  const origin = machine.head
+  machine.input([{ kind: "text", text: "Short original history." }])
+  await machine.run(12)
+  assert.ok(machine.registers.base.equals(origin))
+  assert.match(text(machine.compile()), /Short original history/)
+  assert.match(text(machine.compile()), /large note large note/)
+  assert.equal(machine.trace().events.filter(({ event }) => event.kind === "frame").length, 1)
+})
+
+test("successive compactions move base forward and retain original blocks in the exported graph", { timeout: 10_000 }, async () => {
+  const memory = volatileMemory()
+  const compact = descriptor(memory, "compact")
+  const root = descriptor(memory, "root", [compact])
+  let summaries = 0
+  let rounds = 0
+  const accepted: string[] = []
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 100_000, compaction: () => compact, observe: event => {
+    if (event.kind === "machine.compaction") accepted.push(event.base)
+  }, model: () => ({ generate: async context => {
+    if (context.system === "compact") { summaries += 1; return ScriptedModel.say(`NOTE ${summaries}`) }
+    if (accepted.length > rounds && rounds < 2) { rounds += 1; return ongoing(`ROUND ${rounds} ` + "new ".repeat(20_000)) }
+    return ScriptedModel.say("done")
+  } }) })
+  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  const original = machine.input([{ kind: "text", text: "ORIGINAL " + "old ".repeat(20_000) }])
+  await machine.run(24)
+  assert.equal(summaries, 3)
+  assert.equal(new Set(accepted).size, 3)
+  assert.equal(machine.registers.base.toString(), accepted[2])
+  assert.match(text(machine.compile()), /NOTE 3/)
+  assert.doesNotMatch(text(machine.compile()), /old old old|new new new/)
+  const replay = volatileMemory()
+  const head = importBundle(replay, machine.export())
+  assert.deepEqual(replay.get(original)!.data(), memory.get(original)!.data())
+  assert.deepEqual(new Processor(replay, options).compile(head), machine.compile())
+})
+
+test("parallel manual compactions keep both results but a late result cannot move an already advanced base", { timeout: 10_000 }, async () => {
+  const memory = volatileMemory()
+  const compact = descriptor(memory, "compact")
+  const root = descriptor(memory, "root", [compact])
+  const gates = [defer<Generation>(), defer<Generation>()]
+  const opened = defer<void>()
+  const accepted = defer<void>()
+  let children = 0
+  let moves = 0
+  let parents = 0
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 100_000, compaction: () => compact, observe: event => {
+    if (event.kind === "machine.compaction") { moves += 1; accepted.resolve() }
+  }, model: () => ({ generate: async context => {
+    if (context.system === "compact") {
+      const gate = gates[children++]!
+      if (children === 2) opened.resolve()
+      return gate.promise
+    }
+    if (++parents === 1) return ScriptedModel.bundle({ tool: "compact", args: {} }, { tool: "compact", args: {} })
+    return ScriptedModel.say("done")
+  } }) })
+  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  machine.input([{ kind: "text", text: "source ".repeat(2000) }])
+  const run = machine.run(12)
+  await opened.promise
+  gates[1]!.resolve(ScriptedModel.say("SECOND SLOT NOTE"))
+  await accepted.promise
+  const base = machine.registers.base
+  gates[0]!.resolve(ScriptedModel.say("FIRST SLOT NOTE"))
+  await run
+  assert.equal(children, 2)
+  assert.equal(moves, 1)
+  assert.ok(machine.registers.base.equals(base))
+  assert.match(text(machine.compile()), /SECOND SLOT NOTE/)
+  assert.match(text(machine.compile()), /FIRST SLOT NOTE/)
+  assert.equal(machine.trace().events.filter(({ event }) => event.kind === "result").length, 2)
+})
+
+test("a restored result from a closed frame cannot stand in for a summary of inherited history", async () => {
+  const memory = volatileMemory()
+  const processor = new Processor(memory, options)
+  const compact = descriptor(memory, "compact")
+  const root = descriptor(memory, "root", [compact])
+  const origin = processor.origin(root, appendValue(memory, {}))
+  let head = processor.input(origin, [{ kind: "text", text: "SOURCE NOT READ " + "old ".repeat(2000) }])
+  head = processor.invoke(head, compact, appendValue(memory, {}))
+  const child = processor.state(head).children[0]!
+  const returned = processor.step(processor.state(child.head), ScriptedModel.say("Note without inherited history"))
+  head = processor.join(processor.select(head, returned), returned)
+  const heads = new VolatileHead()
+  heads.compareExchange(undefined, head)
+  const machine = new Machine({ memory, heads, ...options, compaction: () => compact, model: () => ({ generate: async context => {
+    assert.equal(context.system, "root")
+    assert.match(text(context), /SOURCE NOT READ/)
+    return ScriptedModel.say("done")
+  } }) })
+  machine.start()
+  await machine.run(3)
+  assert.ok(machine.registers.base.equals(origin))
+})

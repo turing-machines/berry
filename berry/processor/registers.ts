@@ -4,6 +4,7 @@ import { eventReader, invocationAt, requestId, readEvent, type Event, type Event
 
 export type Registers = Readonly<{
   head: Address
+  base: Address
   tag: Address
   frame?: Address
 }>
@@ -34,11 +35,20 @@ export const line = (memory: Memory, head: Address, read: EventReader = eventRea
 
 /** All registers are a fold of the selected head. */
 export const advanceRegisters = (memory: Memory, state: Registers | undefined, { address, event }: Line[number], read: EventReader): Registers => {
-  if (event.kind === "origin") return Object.freeze({ head: address, tag: address })
+  if (event.kind === "origin") return Object.freeze({ head: address, base: address, tag: address })
   if (state === undefined) throw new Error("execution line has no origin")
   if (event.kind === "frame") {
     invocationAt(memory, event.request, event.slot, read)
-    return Object.freeze({ head: address, tag: state.tag, frame: address })
+    return Object.freeze({ head: address, base: address, tag: state.tag, frame: address })
+  }
+  if (event.kind === "base") {
+    if (!line(memory, state.head, read, "computation").some(entry => entry.address.equals(event.value))) {
+      const frame = state.frame === undefined ? undefined : read(state.frame)
+      const snapshot = frame?.kind === "frame" ? predecessor(memory, frame, read) : undefined
+      const caller = snapshot === undefined ? undefined : registers(memory, line(memory, snapshot, read), read)
+      if (caller === undefined || !caller.base.equals(event.value)) throw new Error("base is not on the current computation line or the caller's window boundary")
+    }
+    return Object.freeze({ ...state, head: address, base: event.value })
   }
   return Object.freeze({ ...state, head: address })
 }

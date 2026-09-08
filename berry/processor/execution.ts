@@ -120,6 +120,7 @@ export class ExecutionIndex {
     if (event.kind === "origin" || event.kind === "frame") return new Projection(current, event.kind === "origin" ? 1 : prior!.length + 1, event.kind)
     if (prior === undefined) throw new Error("execution line has no origin")
     if (event.kind === "observation" && prior.status !== "ready") throw new Error(`observation requires a ready computation, received ${prior.status}`)
+    if (event.kind === "base" && prior.status !== "ready") throw new Error(`base change requires a ready computation, received ${prior.status}`)
     this.#heads.delete(prior.current.head.toString())
     if (event.kind === "output") {
       const calls = event.items.filter(isInvocation)
@@ -158,7 +159,7 @@ export class ExecutionIndex {
     }
     prior.current = current
     prior.length += 1
-    if (event.kind !== "selection") prior.last = event.kind
+    if (event.kind !== "selection" && event.kind !== "base") prior.last = event.kind
     return prior
   }
 

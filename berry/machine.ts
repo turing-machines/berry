@@ -5,11 +5,14 @@ import { Address } from "./memory/address.ts"
 import type { Block } from "./memory/block.ts"
 import { exportBundle, importBundle, type Bundle } from "./memory/bundle.ts"
 import type { Memory } from "./memory/memory.ts"
+import { closure } from "./memory/graph.ts"
 import type { Context, Model } from "./processor/model.ts"
 import { Processor, type ExecutionTrace, type InputContent, type ProcessorStatus, type ProcessorTrace } from "./processor/processor.ts"
-import type { Registers } from "./processor/registers.ts"
-import type { Tool } from "./processor/invocation.ts"
-import { requestId } from "./processor/record.ts"
+import { line, type Registers } from "./processor/registers.ts"
+import { appendValue, type Tool } from "./processor/invocation.ts"
+import { decodeContent, invocationAt, isInvocation, readEvent, requestId } from "./processor/record.ts"
+import { readContextDescriptor } from "./processor/context-descriptor.ts"
+import { contextBytes } from "./processor/context-size.ts"
 
 export interface HeadStorage {
   read(): Address | undefined
@@ -24,7 +27,8 @@ export type Facts = Readonly<Record<string, number | boolean | null>>
 
 export type MachineTrace =
   | Readonly<{ kind: "machine.start"; head: string; restored: boolean }>
-  | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "origin" | "input" | "observation" | "step" | "selection" | "result" }>
+  | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "origin" | "input" | "observation" | "step" | "selection" | "result" | "base" }>
+  | Readonly<{ kind: "machine.compaction"; head: string; base: string; result: string; beforeBytes: number; afterBytes: number }>
   | Readonly<{ kind: "machine.model"; head: string; target: string; tag: string; frame?: string; request: string; turn: number; step: number; frameSteps: number; elapsedMs?: number; remainingMs?: number }>
   | Readonly<{ kind: "machine.model.end"; head: string; step: number; finishReason: string; items: number }>
   | Readonly<{ kind: "machine.model.failed"; head: string; step: number; cancelled: boolean }>
@@ -54,6 +58,10 @@ export type MachineOptions = Readonly<{
   clock?: () => number
   /** The wall the run lives under, in clock milliseconds: the observation counts it down beside the steps. */
   deadlineMs?: number
+  /** Portable context admission bound; automatic compaction starts at 75%. */
+  contextBytes?: number
+  /** Select an ordinary routine from the already imported root closure. */
+  compaction?: (root: Address) => Address | undefined
 }>
 
 export type RunResult = Readonly<{ head: Address; steps: number }>
@@ -107,8 +115,14 @@ export class Machine {
   #driving = false
   #inputWake: (() => void) | undefined
   readonly #deadlineMs: number | undefined
+  readonly #contextBytes: number
+  readonly #compaction: MachineOptions["compaction"]
+  #compactionTarget: Address | undefined
 
   constructor(options: MachineOptions) {
+    this.#contextBytes = options.contextBytes ?? 256 * 1024
+    if (!Number.isSafeInteger(this.#contextBytes) || this.#contextBytes < 1) throw new Error("contextBytes must be a positive integer")
+    this.#compaction = options.compaction
     if (options.frameSteps !== undefined && (!Number.isSafeInteger(options.frameSteps) || options.frameSteps < 1)) throw new Error("frameSteps must be a positive integer")
     if (options.deadlineMs !== undefined && (!Number.isFinite(options.deadlineMs) || options.deadlineMs <= 0)) throw new Error("deadlineMs must be positive")
     this.#deadlineMs = options.deadlineMs
@@ -130,12 +144,15 @@ export class Machine {
     let restored = false
     if (standing !== undefined) {
       if (bundle !== undefined || argument !== undefined) throw new Error("restored start takes neither Bundle nor argument")
-      this.#processor.registers(standing)
+      const origin = readEvent(this.#memory, this.#processor.registers(standing).tag)
+      if (origin.kind !== "origin") throw new Error("machine tag is not an origin")
+      this.#selectCompaction(origin.target)
       this.#head = standing
       restored = true
     } else {
       if (bundle === undefined || argument === undefined) throw new Error("fresh start requires a Bundle and argument Address")
       const target = importBundle(this.#memory, bundle)
+      this.#selectCompaction(target)
       const head = this.#processor.origin(target, argument)
       this.#commit(head, "origin")
     }
@@ -218,6 +235,13 @@ export class Machine {
     const active = new Map<string, Promise<void>>()
     let receive: (() => void) | undefined
     const wake = (): void => { const resolve = receive; receive = undefined; resolve?.() }
+    const wait = async (): Promise<void> => {
+      if (active.size === 0) throw new Error("process is waiting without an open frame")
+      const parked = scope.head().toString()
+      this.#observe?.({ kind: "machine.wait", head: parked, active: active.size })
+      await new Promise<void>(resolve => { receive = resolve })
+      this.#observe?.({ kind: "machine.wake", head: parked, active: active.size })
+    }
     if (root) this.#inputWake = wake
     cancellation.addEventListener("abort", wake)
     const settle = (settled: Settlement): void => {
@@ -240,6 +264,12 @@ export class Machine {
       }))
     }
     try {
+      const initial = readEvent(this.#memory, scope.head())
+      if (initial.kind === "frame" && this.#compactionTarget?.equals(invocationAt(this.#memory, initial.request, initial.slot).tool)) {
+        const request = readEvent(this.#memory, initial.request)
+        if (request.kind !== "output") throw new Error("frame request is not an output")
+        scope.publish(this.#processor.setBase(scope.head(), this.#processor.registers(request.predecessor).base), "base")
+      }
       for (;;) {
         cancellation.throwIfAborted()
         if (this.#yield !== undefined) await this.#yield(cancellation)
@@ -288,15 +318,15 @@ export class Machine {
           track(key, running)
         }
         if (state.status === "ready") {
-          if (state.registers.frame !== undefined && this.#frameSteps !== undefined && frameSteps >= this.#frameSteps) throw new InvocationFailure(new Error(`frame exceeded ${this.#frameSteps} processor steps`))
+          if (this.#compact(scope)) continue
+          const compacting = this.#compactionTarget?.equals(state.compiled.target) === true
+          const frameLimit = state.registers.frame === undefined ? undefined : compacting ? Math.min(this.#frameSteps ?? 12, 12) : this.#frameSteps
+          if (frameLimit !== undefined && frameSteps >= frameLimit) throw new InvocationFailure(new Error(`frame exceeded ${frameLimit} processor steps`))
           if (budget.steps >= budget.maxSteps) throw new Error(`machine exceeded ${budget.maxSteps} processor steps`)
-          budget.steps += 1
-          frameSteps += 1
-          const step = budget.steps
+          const step = budget.steps + 1
           const now = this.#time()
           const elapsedMilliseconds = now === undefined || budget.started === undefined ? undefined : now - budget.started
           if (elapsedMilliseconds !== undefined && elapsedMilliseconds < 0) throw new Error("machine clock precedes run start")
-          const frameLimit = state.registers.frame === undefined ? undefined : this.#frameSteps
           const value = this.#memory.append(encodeJson({
             run: {
               start: budget.start.toString(),
@@ -306,13 +336,23 @@ export class Machine {
             },
             computation: {
               request: state.compiled.context.request,
-              modelSteps: { admitted: frameSteps, ...(frameLimit === undefined ? {} : { limit: frameLimit, remaining: frameLimit - frameSteps }) },
+              modelSteps: { admitted: frameSteps + 1, ...(frameLimit === undefined ? {} : { limit: frameLimit, remaining: frameLimit - frameSteps - 1 }) },
             },
             currentGenerationIncluded: true,
+            context: { projectionBytes: contextBytes(state.compiled.context), limitBytes: this.#contextBytes, observationIncluded: false },
           }), [])
-          scope.publish(this.#processor.observation(scope.head(), value), "observation")
-          state = this.#processor.state(scope.head())
+          const observed = this.#processor.observation(scope.head(), value)
+          state = this.#processor.state(observed)
           if (state.status !== "ready") throw new Error("observation changed computation readiness")
+          const size = contextBytes(state.compiled.context)
+          if (size > this.#contextBytes) {
+            if (state.children.some(child => this.#compactionTarget?.equals(child.tool))) { await wait(); continue }
+            if (this.#compact(scope, true)) continue
+            throw new InvocationFailure(new Error(`context projection requires ${size} bytes, exceeding ${this.#contextBytes}`))
+          }
+          budget.steps += 1
+          frameSteps += 1
+          scope.publish(observed, "observation")
           const { registers, compiled } = state
           const decision = state.registers.head
           this.#observe?.({ kind: "machine.model", head: decision.toString(), target: compiled.target.toString(), tag: registers.tag.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }), request: compiled.context.request, turn: compiled.context.messages.length, step, frameSteps, ...(elapsedMilliseconds === undefined ? {} : { elapsedMs: Math.round(elapsedMilliseconds) }), ...(elapsedMilliseconds === undefined || this.#deadlineMs === undefined ? {} : { remainingMs: Math.max(0, Math.round(this.#deadlineMs - elapsedMilliseconds)) }) })
@@ -331,11 +371,7 @@ export class Machine {
           continue
         }
 
-        if (active.size === 0) throw new Error("process is waiting without an open frame")
-        const parked = scope.head().toString()
-        this.#observe?.({ kind: "machine.wait", head: parked, active: active.size })
-        await new Promise<void>((resolve) => { receive = resolve })
-        this.#observe?.({ kind: "machine.wake", head: parked, active: active.size })
+        await wait()
       }
     } finally {
       if (root) this.#inputWake = undefined
@@ -355,6 +391,69 @@ export class Machine {
     for (const listener of this.#listeners) {
       try { listener(head) } catch { /* observation cannot change lifecycle */ }
     }
+  }
+
+  #selectCompaction(root: Address): void {
+    const target = this.#compaction?.(root)
+    if (target !== undefined) {
+      if (!closure(this.#memory, root).some(block => block.address.equals(target))) throw new Error("compaction descriptor is outside the imported root closure")
+      readContextDescriptor(this.#memory, target)
+    }
+    this.#compactionTarget = target
+  }
+
+  /** Policy over ordinary requests, results and base writes. There is no second
+   * pending-summary registry: restart derives the same decision from the line. */
+  #compact(scope: ExecutionLine, pressure = false): boolean {
+    const target = this.#compactionTarget
+    if (target === undefined) return false
+    const head = scope.head()
+    const state = this.#processor.state(head)
+    if (state.status !== "ready" || state.compiled.target.equals(target)) return false
+    const history = line(this.#memory, head, undefined, "computation")
+    const lastBase = history.findLastIndex(({ event }) => event.kind === "base")
+    const recent = history.slice(lastBase + 1)
+    const beforeBytes = contextBytes(state.compiled.context)
+    for (const { event } of recent.toReversed()) {
+      if (event.kind !== "result" || !invocationAt(this.#memory, event.request, event.slot).tool.equals(target)) continue
+      const request = readEvent(this.#memory, event.request)
+      if (request.kind !== "output") throw new Error("result request is not an output")
+      const sourceBase = this.#processor.registers(request.predecessor).base
+      if (!sourceBase.equals(state.registers.base)) continue
+      const selected = history.findLast(({ event: held }) => {
+        if (held.kind !== "selection") return false
+        const returned = readEvent(this.#memory, held.head)
+        if (returned.kind !== "return" || !returned.value.equals(event.value)) return false
+        const frame = line(this.#memory, held.head, undefined, "computation")[0]?.event
+        return frame?.kind === "frame" && frame.request.equals(event.request) && frame.slot === event.slot
+      })?.event
+      if (selected?.kind !== "selection" || !this.#processor.registers(selected.head).base.equals(sourceBase)) continue
+      const block = this.#memory.get(event.value)!
+      try {
+        if (!decodeContent(block).some(part => part.kind === "data" || part.text.trim() !== "")) continue
+      } catch (error) {
+        const failure = decodeJson(block.data())
+        if (isJsonObject(failure) && typeof failure.error === "string") continue
+        throw error
+      }
+      // Keep the entire call batch and all subsequent arrivals. The delivered
+      // summary stays in its chronological result position, without a wrapper.
+      const next = this.#processor.setBase(head, event.request)
+      const afterBytes = contextBytes(this.#processor.compile(next))
+      const returnedBytes = contextBytes({ system: "", tools: [], messages: state.compiled.context.messages.filter(message => message.role === "user" && "call" in message && message.call === requestId(event.request, event.slot)) })
+      if (beforeBytes - afterBytes <= returnedBytes) continue
+      scope.publish(next, "base")
+      this.#observe?.({ kind: "machine.compaction", head: next.toString(), base: event.request.toString(), result: event.value.toString(), beforeBytes, afterBytes })
+      return true
+    }
+    if (state.children.some(child => child.tool.equals(target))) return false
+    // One automatic attempt per unchanged base. A failed or unhelpful result
+    // remains ordinary evidence; the scheduler must not start a retry loop.
+    if (recent.some(({ event }) => event.kind === "output" && event.items.some(item => isInvocation(item) && item.tool.equals(target)))) return false
+    if (lastBase >= 0 && !recent.some(({ event }) => event.kind === "input" || event.kind === "output" || event.kind === "return")) return false
+    if (!pressure && beforeBytes <= this.#contextBytes * 0.75) return false
+    scope.publish(this.#processor.invoke(head, target, appendValue(this.#memory, {})), "step")
+    return true
   }
 
   #time(): number | undefined {

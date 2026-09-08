@@ -109,9 +109,15 @@ open child/handler + completion --Machine--> result + current head
 Processor registers are derived from the selected graph line:
 
 ```text
-{ head, tag, frame? }
+{ head, base, tag, frame? }
 ```
 
+`base` is the inclusive beginning of the message window; `head` is its current
+end. Origin and new frames start with `base = head`. `Processor.setBase` records
+a boundary change on the same computation line, preserving execution ownership
+and complete tool exchanges. Replaying the graph restores the chosen window.
+An explicitly inherited child base exposes the caller's frozen window while
+the child's own frame retains execution ownership.
 `tag` is the computation-space identifier analogous to an ASID. Context frames
 inherit it. Model selection is Machine scheduling state and is never embedded
 in a Block, Bundle, register, or invocation.
@@ -131,6 +137,19 @@ preserve the memory primitives and native invocation semantics; they do not
 claim task success.
 
 ## Host boundaries
+
+The seed's `compact({})` routine summarizes an inherited snapshot in an ordinary
+child frame. Machine also invokes it automatically at 75% of
+`BERRY_CONTEXT_BYTES` (262144 portable projection bytes). Both paths use the
+descriptor already loaded from the Bundle, the same scheduler and normal child
+results. The parent may continue meanwhile. After a useful result arrives,
+Machine moves `base` to the launching call batch: newer messages and the summary
+remain in chronological order. Old blocks remain immutable; there is no archive
+or copied history argument. Failed or nonreducing summaries leave the old base.
+At the hard context bound the parent waits for pending compaction, or fails
+admission if it cannot fit. Each compactor has at most 12 own Model steps per
+run within the shared budget and cancellation. Projection bytes are not tokens;
+summary quality requires separate Model evaluation.
 
 `BERRY_DIR` selects durable machine state and `BERRY_WORKSPACE` selects the
 filesystem root exposed to Computer and file tools. File admission is bounded

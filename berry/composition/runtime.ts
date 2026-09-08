@@ -12,6 +12,7 @@ import { Machine } from "../machine.ts"
 import { Memory } from "../memory/memory.ts"
 import { ModelCatalog, REASONING_EFFORTS, type ReasoningEffort } from "../model/catalog.ts"
 import { appendValue } from "../processor/invocation.ts"
+import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import type { Json } from "../utils/json.ts"
 import type { Model } from "../processor/model.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
@@ -145,6 +146,8 @@ export class Composition {
         return this.#wire(held.tier)
       },
       resultBytes: this.environment.integer("BERRY_RESULT_BYTES", 16 * 1024),
+      contextBytes: this.environment.integer("BERRY_CONTEXT_BYTES", 256 * 1024),
+      compaction: root => readContextDescriptor(memory, root).tools.find(address => readContextDescriptor(memory, address).name === "compact"),
       tools: connected,
       observe: diagnostics.observe,
       yield: createHostYield(),

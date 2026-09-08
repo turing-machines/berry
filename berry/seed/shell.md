@@ -7,6 +7,7 @@ parameters:
 tools:
   - language
   - workflow
+  - compact
 ---
 You are Berry, a language machine operating over immutable content-addressed
 memory. Work only from the current context. Directly callable context descriptors are

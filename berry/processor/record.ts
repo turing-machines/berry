@@ -28,8 +28,9 @@ export type Event =
   | Readonly<{ kind: "selection"; predecessor: Address; head: Address }>
   | Readonly<{ kind: "input"; predecessor: Address; content: Content }>
   | Readonly<{ kind: "observation"; predecessor: Address; value: Address }>
+  | Readonly<{ kind: "base"; predecessor: Address; value: Address }>
   | Readonly<{ kind: "rejection"; predecessor: Address; reason: string }>
-  | Readonly<{ kind: "output"; predecessor: Address; items: readonly OutputItem[]; continuation?: Data }>
+  | Readonly<{ kind: "output"; predecessor: Address; items: readonly OutputItem[]; continuation?: Data; source?: "machine" }>
   | Readonly<{ kind: "return"; predecessor: Address; value: Address; continuation?: Data }>
   | Readonly<{ kind: "result"; predecessor: Address; request: Address; slot: number; value: Address }>
 
@@ -43,6 +44,7 @@ const eventEdges = (event: Event): readonly Address[] => {
     case "selection": values = [event.predecessor, event.head]; break
     case "input": values = [event.predecessor, ...contentEdges(event.content)]; break
     case "observation": values = [event.predecessor, event.value]; break
+    case "base": values = [event.predecessor, event.value]; break
     case "rejection": values = [event.predecessor]; break
     case "output": values = [event.predecessor, ...event.items.flatMap((item) => isInvocation(item) ? [item.tool, item.argument] : contentEdges([item]))]; break
     case "return": values = [event.predecessor, event.value]; break
@@ -78,8 +80,9 @@ const eventJson = (event: Event, edges: readonly Address[]): Json => {
     case "selection": return { event: "selection", predecessor: edge(event.predecessor), head: edge(event.head) }
     case "input": return { event: "input", predecessor: edge(event.predecessor), content: event.content.map((part) => contentJson(part, edge)) }
     case "observation": return { event: "observation", predecessor: edge(event.predecessor), value: edge(event.value) }
+    case "base": return { event: "base", predecessor: edge(event.predecessor), value: edge(event.value) }
     case "rejection": return { event: "rejection", predecessor: edge(event.predecessor), reason: event.reason }
-    case "output": return { event: "output", predecessor: edge(event.predecessor), items: event.items.map((item) => isInvocation(item) ? invocationJson(item, edge) : contentJson(item, edge)), ...continuation }
+    case "output": return { event: "output", predecessor: edge(event.predecessor), items: event.items.map((item) => isInvocation(item) ? invocationJson(item, edge) : contentJson(item, edge)), ...continuation, ...(event.source === undefined ? {} : { source: event.source }) }
     case "return": return { event: "return", predecessor: edge(event.predecessor), value: edge(event.value), ...continuation }
     case "result": return { event: "result", predecessor: edge(event.predecessor), request: edge(event.request), slot: event.slot, value: edge(event.value) }
   }
@@ -126,6 +129,7 @@ const parseEvent = (value: Json, edges: readonly Address[]): Event => {
   if (kind === "selection") return { kind, predecessor: edgeAt(edges, event["predecessor"], "selection predecessor"), head: edgeAt(edges, event["head"], "selection head") }
   if (kind === "input") return { kind, predecessor: edgeAt(edges, event["predecessor"], "input predecessor"), content: parseContent(event["content"], edges) }
   if (kind === "observation") return { kind, predecessor: edgeAt(edges, event["predecessor"], "observation predecessor"), value: edgeAt(edges, event["value"], "observation value") }
+  if (kind === "base") return { kind, predecessor: edgeAt(edges, event["predecessor"], "base predecessor"), value: edgeAt(edges, event["value"], "base value") }
   if (kind === "rejection" && typeof event["reason"] === "string" && Object.keys(event).length === 3) {
     return { kind, predecessor: edgeAt(edges, event["predecessor"], "rejection predecessor"), reason: event["reason"] }
   }
@@ -138,7 +142,8 @@ const parseEvent = (value: Json, edges: readonly Address[]): Event => {
       if (content !== undefined) return content
       throw new Error("output item is invalid")
     })
-    return { kind, predecessor: edgeAt(edges, event["predecessor"], "output predecessor"), items, ...parseContinuation(event["continuation"], edges) }
+    if (event["source"] !== undefined && (event["source"] !== "machine" || items.length === 0 || !items.every(isInvocation) || event["continuation"] !== undefined)) throw new Error("machine output must contain invocations only")
+    return { kind, predecessor: edgeAt(edges, event["predecessor"], "output predecessor"), items, ...parseContinuation(event["continuation"], edges), ...(event["source"] === "machine" ? { source: "machine" as const } : {}) }
   }
   if (kind === "return") {
     return {

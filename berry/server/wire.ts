@@ -63,13 +63,15 @@ export type WireTraceEvent =
   | Readonly<{ kind: "selection"; predecessor: string; head: string }>
   | Readonly<{ kind: "input"; predecessor: string; content: readonly WireTraceContentItem[] }>
   | Readonly<{ kind: "observation"; predecessor: string; value: string }>
+  | Readonly<{ kind: "base"; predecessor: string; value: string }>
   | Readonly<{ kind: "rejection"; predecessor: string; reason: string }>
-  | Readonly<{ kind: "output"; predecessor: string; items: readonly WireTraceItem[]; continuation?: WireTraceContentItem }>
+  | Readonly<{ kind: "output"; predecessor: string; items: readonly WireTraceItem[]; continuation?: WireTraceContentItem; source?: "machine" }>
   | Readonly<{ kind: "return"; predecessor: string; value: string; continuation?: WireTraceContentItem }>
   | Readonly<{ kind: "result"; predecessor: string; request: string; slot: number; value: string }>
 
 export type TracePage = Readonly<{
   head: string
+  base: string
   tag: string
   frame?: string
   busy: boolean

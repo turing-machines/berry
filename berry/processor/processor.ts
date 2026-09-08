@@ -110,6 +110,23 @@ export class Processor {
     return appendEvent(this.#memory, { kind: "observation", predecessor: head, value })
   }
 
+  /** A window move changes visibility, never invocation ownership or execution.
+   * Admission against a prior snapshot cannot cross this recorded transition. */
+  setBase(head: Address, base: Address): Address {
+    if (this.status(head) !== "ready") throw new Error("base change requires a ready computation")
+    const next = appendEvent(this.#memory, { kind: "base", predecessor: head, value: base })
+    this.compile(next)
+    return next
+  }
+
+  /** Host scheduling uses the same invocation lowering as a Model response,
+   * with its actual authorship retained in the execution record. */
+  invoke(head: Address, tool: Address, argument: Address): Address {
+    if (this.status(head) !== "ready") throw new Error("invocation requires a ready computation")
+    if (this.#tools.addressed(tool) === undefined) readContextDescriptor(this.#memory, tool)
+    return this.#output(head, [{ kind: "invoke", tool, argument }], {}, "machine")
+  }
+
   registers(head: Address) {
     const read = eventReader(this.#memory)
     return registers(this.#memory, line(this.#memory, head, read), read)
@@ -225,7 +242,13 @@ export class Processor {
       return completed
     }
 
-    const output = appendEvent(this.#memory, { kind: "output", predecessor: head, items, ...continuation })
+    const after = this.#output(head, items, continuation)
+    this.#observe?.({ kind: "processor.step.end", before: before.head.toString(), after: after.toString() })
+    return after
+  }
+
+  #output(head: Address, items: readonly OutputItem[], continuation: Readonly<{ continuation?: Data }>, source?: "machine"): Address {
+    const output = appendEvent(this.#memory, { kind: "output", predecessor: head, items, ...continuation, ...(source === undefined ? {} : { source }) })
     this.#observe?.({
       kind: "processor.output",
       address: output.toString(),
@@ -239,7 +262,6 @@ export class Processor {
       head = appendEvent(this.#memory, { kind: "selection", predecessor: head, head: frame })
       this.#observe?.({ kind: "processor.fork", request: output.toString(), slot, target: item.tool.toString(), frame: frame.toString(), selection: head.toString() })
     })
-    this.#observe?.({ kind: "processor.step.end", before: before.head.toString(), after: head.toString() })
     return head
   }
 
