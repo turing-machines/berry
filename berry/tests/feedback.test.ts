@@ -19,7 +19,7 @@ import { appendEvent, readEvent } from "../processor/record.ts"
 import { computationStart } from "../processor/registers.ts"
 import { decodeJson, jsonObject } from "../utils/json.ts"
 import { parseJson } from "../utils/parse-json.cjs"
-import { pendingCalls, resultMessages } from "../scripts/eval-value.ts"
+import { pendingCalls, resultMessages, spelled, spoken } from "../scripts/eval-value.ts"
 
 const options = { resultBytes: 4096 }
 const descriptor = (memory: Memory, name: string, tools: readonly Address[] = []): Address => {
@@ -57,7 +57,7 @@ test("observation identifies each running call and argument, isolates frames, an
   const context = processor.compile(head)
   const calls = context.messages.flatMap(message => message.role === "assistant" ? message.calls ?? [] : [])
   assert.equal(calls.length, 2)
-  assert.deepEqual(runningInvocations(context), calls.map(call => ({
+  assert.deepEqual(runningInvocations(context), calls.map(call => spoken(context, {
     invocation: call.id, tool: "worker", target: reference(worker),
     argumentAddress: reference(appendValue(memory, argument)), args: argument,
   })))
@@ -94,17 +94,17 @@ test("running argument previews share a bound and preserve raw-call identity and
   const context = processor.compile(head)
   const entries = runningInvocations(context)
   assert.equal(entries.length, 2, "exhausting the preview allowance never hides pending work")
-  assert.ok(entries.every(entry => entry["tool"] === "worker" && entry["target"] === reference(worker)))
+  assert.ok(entries.every(entry => entry["tool"] === "worker" && entry["target"] === spelled(context, worker)))
   const first = entries[0]!
-  assert.equal(first["argumentAddress"], reference(large))
+  assert.equal(first["argumentAddress"], spelled(context, large))
   assert.equal(typeof first["argsPreview"], "string")
-  assert.match(first["argsPreview"] as string, /showing 0:64; continue with load/)
+  assert.match(first["argsPreview"] as string, /1 lines · showing lines 1:1 · line 1 is 1012 bytes and is shown to its 64th byte; write_file \{path, from\}/, "THE LINE IS THE UNIT: a one-line argument past the allowance is shown to its Kth byte")
   assert.doesNotMatch(first["argsPreview"] as string, /x{100}/)
   assert.ok(entries.every(entry => !Object.hasOwn(entry, "args")), "a preview or omitted value is never an operand")
-  assert.deepEqual(first["load"], { from: reference(large) })
-  assert.equal(entries[1]!["argumentAddress"], reference(empty))
+  assert.deepEqual(first["load"], { from: spelled(context, large) })
+  assert.equal(entries[1]!["argumentAddress"], spelled(context, empty))
   assert.equal(entries[1]!["argsPreview"], undefined)
-  assert.deepEqual(entries[1]!["load"], { from: reference(empty) })
+  assert.deepEqual(entries[1]!["load"], { from: spelled(context, empty) })
   const reading = processor.step(processor.state(head), ScriptedModel.call("load", { from: reference(empty) }))
   assert.equal(readEvent(memory, reading).kind, "output", "the unshown argument remains readable")
   const restored = volatileMemory()
@@ -126,14 +126,14 @@ test("observation args retain exact values without adding or interpreting metada
   assert.deepEqual(entries.map(entry => entry["args"]), values)
   for (const entry of entries) {
     assert.ok(Object.hasOwn(entry, "args"), "null and false are present operands, not omitted previews")
-    assert.equal(reference(appendValue(memory, entry["args"]!)), entry["argumentAddress"], "args alone reconstructs the original argument Block")
+    assert.equal(spelled(context, appendValue(memory, entry["args"]!)), entry["argumentAddress"], "args alone reconstructs the original argument Block")
     assert.ok(!Object.hasOwn(entry, "argsPreview") && !Object.hasOwn(entry, "load"))
   }
 })
 
 test("operand failures expose the complete field mismatch without interpreting a wrapper", () => {
-  assert.throws(() => exactArguments({ arguments: '{"from":"some-address"}' }, ["from"], ["offset", "length"]), {
-    message: 'missing argument: from; unknown argument: arguments. Required fields: ["from"]. Optional fields: ["offset","length"]. Received fields: ["arguments"].',
+  assert.throws(() => exactArguments({ arguments: '{"from":"some-address"}' }, ["from"], ["start_line", "end_line"]), {
+    message: 'missing argument: from; unknown argument: arguments. Required fields: ["from"]. Optional fields: ["start_line","end_line"]. Received fields: ["arguments"].',
   })
   assert.doesNotThrow(() => exactArguments({ value: null }, ["value"]))
   assert.doesNotThrow(() => exactArguments({ value: false }, ["value"]))
@@ -147,7 +147,8 @@ test("observations are addressed evidence for one decision and survive Bundle re
   const value = appendValue(memory, { elapsedMilliseconds: 25 })
   const observed = processor.observation(origin, value)
   const context = processor.compile(observed)
-  assert.match(JSON.stringify(observation(context)?.content), new RegExp(reference(value)))
+  assert.match(JSON.stringify(observation(context)?.content), new RegExp(spelled(context, value)), "the observation names its address as the window speaks")
+  assert.ok(observation(context)?.content.some(part => part.kind === "data" && part.address === value.toString()), "the data part names the observation whole")
   assert.deepEqual(reading(context), { elapsedMilliseconds: 25 })
   assert.deepEqual(context.messages.slice(0, -1), processor.compile(origin).messages)
   assert.ok(!context.addresses.includes(observed.toString()))
@@ -173,7 +174,7 @@ test("observations are addressed evidence for one decision and survive Bundle re
   const clipped = new Processor(memory, { resultBytes: 16 }).compile(observed)
   const preview = observation(clipped)?.content.at(-1)
   assert.ok(preview?.kind === "text")
-  assert.match(preview.text, /continue with load/)
+  assert.match(preview.text, /1 lines · showing lines 1:1 · line 1 is 26 bytes and is shown to its 16th byte; write_file \{path, from\}/, "THE LINE IS THE UNIT: a clipped observation is one line shown to its Kth byte, with the road")
   assert.ok(clipped.addresses.includes(value.toString()))
 })
 

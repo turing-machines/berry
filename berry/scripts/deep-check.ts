@@ -10,6 +10,7 @@ import { decodeContent, invocationAt, isInvocation, isOutputContent, readEvent, 
 import { decodeJson, isJsonObject, jsonObject, jsonText, type Json } from "../utils/json.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { expectedTotal, planDepth, planSize, type DeepScenario, type Plan } from "./deep-workload.ts"
+import { shortSpellings, shortened } from "../processor/references.ts"
 import { resultMessages, speechValue } from "./eval-value.ts"
 import { responsesInput } from "../adapters/responses-codec.ts"
 
@@ -99,9 +100,11 @@ export const checkDeepIntegrity = (memory: Memory, machine: Machine, trace: read
     const own = line(memory, at, undefined, "computation")
     assert.ok(computationStart(state.registers).equals(own[0]!.address), "context must start at this computation's origin or frame")
     assert.ok(state.registers.tag.equals(machine.registers.tag), "nested calls preserve the root tag")
+    // THE WINDOW SPEAKS SHORT: the record keeps whole addresses; the window spells the visible ones short.
+    const spellings = shortSpellings(compiled.addresses)
     const assistantContent = own.flatMap(({ event }) => event.kind === "output" ? [event.items.filter(isOutputContent)] : event.kind === "return" ? [decodeContent(memory.get(event.value)!)] : [])
     assert.deepEqual(compiled.messages.flatMap(message => message.role === "assistant" ? [message.content.map(part => part.kind === "text" ? part : { kind: "data", address: part.address, mediaType: part.mediaType })] : []),
-      assistantContent.map(content => content.map(part => part.kind === "text" ? part : { kind: "data", address: part.address.toString(), mediaType: part.mediaType })),
+      assistantContent.map(content => content.map(part => part.kind === "text" ? { kind: "text", text: shortened(spellings, part.text) } : { kind: "data", address: part.address.toString(), mediaType: part.mediaType })),
       "assistant speech and media belong only to this computation, never its descendants")
     const expectedCalls = own.flatMap(({ address, event }) => event.kind === "output"
       ? event.items.filter(isInvocation).map((_, slot) => requestId(address, slot)) : [])
@@ -117,7 +120,7 @@ export const checkDeepIntegrity = (memory: Memory, machine: Machine, trace: read
     assert.equal(compiled.request, invoked.request)
     const first = compiled.messages.find(message => message.role === "user")?.content[0]
     assert.ok(first?.kind === "text")
-    assert.equal(first.text, `Execute this invocation using your instructions.\n\nArgument: ${jsonText(decodeJson(memory.get(invoked.argument)!.data()))}\nArgument address: sha256:${invoked.argument}`, "first user message must carry this invocation's exact argument")
+    assert.equal(first.text, shortened(spellings, `Execute this invocation using your instructions.\n\nArgument: ${jsonText(decodeJson(memory.get(invoked.argument)!.data()))}\nArgument address: sha256:${invoked.argument}`), "first user message must carry this invocation's exact argument, spelled as the window speaks")
     const ownContinuations = own.flatMap(({ event }) => (event.kind === "output" || event.kind === "return") && event.continuation !== undefined ? [event.continuation.address.toString()] : [])
     assert.deepEqual(compiled.messages.flatMap(message => message.role === "assistant" && message.continuation !== undefined ? [message.continuation.address] : []), ownContinuations)
     decisions += 1

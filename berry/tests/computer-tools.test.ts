@@ -554,18 +554,22 @@ test("bash runs one line to termination and its receipt is data: exit code, stre
   }
 })
 
-test("the foreground wall is data: past timeoutMs the process is stopped and the receipt keeps everything it said", async () => {
+test("THE WALL RELEASES THE LINE: past timeoutMs the wait ends and the line goes on as a process the receipt names; stdin reads on to its exit", { timeout: 15000 }, async () => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-bash-wall-"))
   const tools = hostTools(workspace)
   const memory = volatileMemory()
   try {
     const before = performance.now()
-    const receipt = await observe(tools, memory, "bash", { command: "echo early; sleep 30; echo late", timeoutMs: 300 })
+    const receipt = await observe(tools, memory, "bash", { command: "echo early; sleep 1; echo late", timeoutMs: 300 })
     assert.ok(performance.now() - before < 10_000)
-    assert.equal(receipt["outcome"], "timeout")
+    assert.equal(receipt["outcome"], "released")
     assert.equal(receipt["stdout"], "early\n")
     assert.equal(receipt["exitCode"], null)
-    assert.match(String(receipt["note"]), /wall stood at 300 ms.*runs under spawn/)
+    assert.deepEqual(receipt["delivered"], { stdout: 6, stderr: 0 })
+    assert.match(String(receipt["note"]), /wall stood at 300 ms.*the wait ended, the line did not; it continues on the computer as process .*stop ends it.*runs under spawn/)
+    const rest = await observe(tools, memory, "stdin", { process: String(receipt["process"]), waitMs: 5_000, until: "exit" })
+    assert.equal(rest["state"], "exited", "the released line is read on to its exit")
+    assert.ok(JSON.stringify(rest["events"]).includes("late"), "nothing the line said after the wall is lost")
   } finally {
     await tools.shutdown()
     rmSync(workspace, { recursive: true, force: true })
@@ -661,7 +665,7 @@ test("a wait never outlives the run: the foreground wall stands at the run's rem
     const started = performance.now()
     const value = await tool.execute(memory, { request: memory.append(encoder.encode("wall"), []), slot: 0, tool: memory.append(encodeJson(tool.definition), []), argument: memory.append(encodeJson({ command: "sleep 5", timeoutMs: 60_000 }), []), remainingMs: 300 })
     const receipt = JSON.parse(decoder.decode(memory.get(value)!.data())) as Record<string, unknown>
-    assert.equal(receipt["outcome"], "timeout")
+    assert.equal(receipt["outcome"], "released")
     assert.match(String(receipt["note"]), /the foreground wall stood at 300 ms \(the run's remaining wall clock, less than the 60000 ms asked\)/)
     assert.ok(performance.now() - started < 3000, "the wait ended with the run's remainder, not the asked wall")
   } finally {
@@ -689,10 +693,12 @@ test("THE RECEIPT NAMES THE SHELL'S FACTS: the directory the line started in, th
     assert.ok(Array.isArray(left) && left.length === 1 && /^\d+ sleep$/.test(String(left[0])), `the survivor is named: ${JSON.stringify(left)}`)
     assert.match(String(orphaned["note"]), /left alive after the shell exited: \d+ sleep; they stay on the computer untracked, their output going where the line sent it\. Any process expected to outlive one foreground wall.*runs under spawn/)
     const walled = await observe(tools, memory, "bash", { command: "echo early; sleep 30", timeoutMs: 300 })
-    assert.equal(walled["outcome"], "timeout")
-    assert.match(String(walled["note"]), /the foreground wall stood at 300 ms and the line's process group was ended; stdout holds 6 bytes and stderr 0\. Any process expected to outlive one foreground wall/)
+    assert.equal(walled["outcome"], "released")
+    assert.match(String(walled["note"]), /the foreground wall stood at 300 ms: the wait ended, the line did not; it continues on the computer as process [0-9a-f]{64}:0.*stdout and stderr so far hold 6 and 0 bytes/)
+    await observe(tools, memory, "stop", { process: String(walled["process"]) })
     const silent = await observe(tools, memory, "bash", { command: "sleep 30", timeoutMs: 300 })
-    assert.match(String(silent["note"]), /stdout holds 0 bytes and stderr 0; nothing was said/)
+    assert.match(String(silent["note"]), /stdout and stderr so far hold 0 and 0 bytes/)
+    await observe(tools, memory, "stop", { process: String(silent["process"]) })
     const batched = await observe(tools, memory, "bash", { command: "true" }, { batch: 3 })
     assert.equal(batched["concurrent"], 3, "a call launched alongside siblings names the batch")
   } finally {
@@ -702,18 +708,20 @@ test("THE RECEIPT NAMES THE SHELL'S FACTS: the directory the line started in, th
   }
 })
 
-test("THE WALL ENDS THE GROUP: a child that ignores SIGTERM does not outlive the wall, and the receipt names only true escapees", { timeout: 20000 }, async () => {
+test("THE STOP ENDS THE GROUP: a released line's child that ignores SIGTERM does not outlive the stop, and the receipt names only true escapees", { timeout: 20000 }, async () => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-wall-group-"))
   const tools = hostTools(workspace)
   const memory = volatileMemory()
   try {
     const stubborn = await observe(tools, memory, "bash", { command: "sh -c 'trap \"\" TERM; echo $$ > pid; sleep 30' & sleep 30", timeoutMs: 300 })
-    assert.equal(stubborn["outcome"], "timeout")
+    assert.equal(stubborn["outcome"], "released")
     const pid = Number(readFileSync(join(workspace, "pid"), "utf8").trim())
+    assert.equal(alive(pid), true, "the wall lets the line live")
+    const stopped = await observe(tools, memory, "stop", { process: String(stubborn["process"]) })
     await pause(300)
-    assert.equal(alive(pid), false, "past the grace the group is killed whatever the shell did")
-    assert.equal(stubborn["left"], undefined, "a killed process is not a survivor")
-    assert.match(String(stubborn["note"]), /the line's process group was ended/)
+    assert.equal(alive(pid), false, "past the grace of a stop the group is killed whatever the shell did")
+    assert.equal(stopped["state"], "exited")
+    assert.equal(JSON.stringify(stopped["events"]).includes("left"), false, "a killed process is not a survivor")
   } finally {
     await tools.shutdown()
     rmSync(workspace, { recursive: true, force: true })

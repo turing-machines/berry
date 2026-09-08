@@ -19,12 +19,12 @@ import type { Memory } from "../memory/memory.ts"
 import { Processor } from "../processor/processor.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
 import { appendValue, type Tool } from "../processor/invocation.ts"
-import { reference, parseReference, REFERENCE_PATTERN } from "../processor/references.ts"
+import { reference, parseReference, REFERENCE_PATTERN, REFERENCE_PREFIX, SHORT_HEX, shortSpellings, shortened } from "../processor/references.ts"
 import { decodeJson, encodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import type { Context, Model } from "../model.ts"
 import { appendEvent, decodeContent, invocationAt, readEvent, requestId } from "../processor/record.ts"
 import { computationStart } from "../processor/registers.ts"
-import { presentedResult, isResultMessage, resultMessages, pendingCalls } from "../scripts/eval-value.ts"
+import { presentedResult, isResultMessage, resultMessages, pendingCalls, whole, spelled, spoken } from "../scripts/eval-value.ts"
 import { isObservation } from "../processor/compile.ts"
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
@@ -194,17 +194,20 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   const system = memory.get(shell.system)
   assert.ok(system !== undefined)
   const text = new TextDecoder().decode(system.data())
-  const spelled = [...text.matchAll(/sha256:[0-9a-f]{64}/g)].map((match) => match[0])
-  assert.deepEqual(spelled, [], "the shell names no skill by reference")
+  const named = [...text.matchAll(/sha256:[0-9a-f]{64}/g)].map((match) => match[0])
+  assert.deepEqual(named, [], "the shell names no skill by reference")
   assert.deepEqual(system.edges, [], "a transcluded teaching is words, not an edge")
   assert.doesNotMatch(text, /\[\[|\{\{|frontmatter|SKILL\.md|Programs:/)
   assert.match(text, /# computer work[\s\S]*# terminal work/, "THE TRANSCLUSION: the teachings whose triggers always stand are the shell's own words from birth")
   assert.equal(closure(memory, root).length, 8, "four routines with their systems; the transcluded teachings are no separate Blocks")
   const processor = new Processor(memory, processorOptions)
-  const origin = processor.origin(root, argument(memory))
+  const supplied = argument(memory)
+  const origin = processor.origin(root, supplied)
   const context = processor.compile(origin)
   assert.deepEqual(context.tools.map((tool) => tool.name), ["compact", "language", "workflow", "load", "store", "call"])
-  assert.match(messageText(context.messages[0]), /^Execute this invocation using your instructions\.\n\nArgument: \{\}\nArgument address: sha256:[0-9a-f]{64}$/)
+  const opening = messageText(context.messages[0]).match(/^Execute this invocation using your instructions\.\n\nArgument: \{\}\nArgument address: (sha256:[0-9a-f]{12,64})$/)
+  assert.ok(opening !== null)
+  assert.equal(whole(context, opening[1]!).toString(), supplied.toString(), "THE WINDOW SPEAKS SHORT: the argument address is spelled short and names the argument Block")
   const caller = processor.step(processor.state(origin), ScriptedModel.call("language", { task: "create a program" }))
   const waiting = processor.state(caller)
   const child = waiting.children[0]?.head
@@ -224,8 +227,8 @@ test("[[name]] in a body links the named system Block by its spelled reference; 
   const system = memory.get(readContextDescriptor(memory, root).system)!
   const text = new TextDecoder().decode(system.data())
   assert.equal(system.edges.length, 1)
-  const spelled = reference(system.edges[0]!)
-  assert.equal(text, `Guides: skill ${spelled} and again skill ${spelled}.\n\`\`\`\n[[skill]] inside a fence stays text\n\`\`\``)
+  const linked = reference(system.edges[0]!)
+  assert.equal(text, `Guides: skill ${linked} and again skill ${linked}.\n\`\`\`\n[[skill]] inside a fence stays text\n\`\`\``)
   assert.equal(new TextDecoder().decode(memory.get(system.edges[0]!)!.data()), "the skill")
   assert.equal(closure(memory, root).length, 3, "the skill's callable descriptor is not linked")
   assert.throws(() => compileSource(new Map([definition("root", "[[missing]]")]), "root"), /root: \[\[missing\]\] names no definition/)
@@ -277,7 +280,9 @@ test("Processor lowers a ContextDescriptor tool to canonical invocation and pres
   assert.equal(computationStart(childRegisters).toString(), frame.toString())
   const childContext = processor.compile(frame)
   assert.equal(childContext.system, "CHILD")
-  assert.match(messageText(childContext.messages[0]), /^Execute this invocation using your instructions\.\n\nArgument: \{"job":"x"\}\nArgument address: sha256:[0-9a-f]{64}$/)
+  const opening = messageText(childContext.messages[0]).match(/^Execute this invocation using your instructions\.\n\nArgument: \{"job":"x"\}\nArgument address: (sha256:[0-9a-f]{12,64})$/)
+  assert.ok(opening !== null)
+  assert.equal(whole(childContext, opening[1]!).toString(), appendValue(memory, { job: "x" }).toString())
   assert.deepEqual(childContext.tools.map((tool) => tool.name), ["load", "store", "call"])
 
   const returned = processor.step(processor.state(frame), ScriptedModel.say("done"))
@@ -317,8 +322,9 @@ test("raw call retains its argument identity and projects its exact JSON operand
   assert.ok(held?.kind === "invoke")
   assert.ok(held?.kind === "invoke" && held.argument.equals(supplied))
   assert.match(messageText(processor.compile(frame).messages[0]), /^Execute this invocation using your instructions\.\n\nArgument: \{"query":"value"\}/)
-  const replay = processor.compile(caller).messages.findLast(message => message.role === "assistant")
-  assert.deepEqual(replay?.role === "assistant" ? replay.calls?.[0]?.args : undefined, { tool: reference(child), argument: { query: "value" } })
+  const replayed = processor.compile(caller)
+  const replay = replayed.messages.findLast(message => message.role === "assistant")
+  assert.deepEqual(replay?.role === "assistant" ? replay.calls?.[0]?.args : undefined, { tool: spelled(replayed, child), argument: { query: "value" } })
 })
 
 test("historical raw arguments retain references when JSON would change bytes or edges", () => {
@@ -336,9 +342,10 @@ test("historical raw arguments retain references when JSON would change bytes or
     const processor = new Processor(memory, processorOptions)
     const origin = processor.origin(root, argument(memory))
     const caller = processor.step(processor.state(origin), ScriptedModel.call("call", { tool: reference(child), argument: reference(supplied) }))
-    const replay = processor.compile(caller).messages.findLast(message => message.role === "assistant")
-    assert.deepEqual(replay?.role === "assistant" ? replay.calls?.[0]?.args : undefined, { tool: reference(child), argument: reference(supplied) })
-    assert.equal(processor.compile(caller).addresses.includes(edge.toString()), false)
+    const replayed = processor.compile(caller)
+    const replay = replayed.messages.findLast(message => message.role === "assistant")
+    assert.deepEqual(replay?.role === "assistant" ? replay.calls?.[0]?.args : undefined, { tool: spelled(replayed, child), argument: spelled(replayed, supplied) })
+    assert.equal(replayed.addresses.includes(edge.toString()), false)
   }
 })
 
@@ -354,7 +361,7 @@ test("large historical operands stay addressable without expanding the call hist
   const call = context.messages.flatMap((message) => message.role === "assistant" ? message.calls ?? [] : [])[0]!
   const argumentAddress = appendValue(memory, value)
   assert.equal(call.tool, "call")
-  assert.deepEqual(call.args, { tool: reference(child), argument: reference(argumentAddress) })
+  assert.deepEqual(call.args, { tool: spelled(context, child), argument: spelled(context, argumentAddress) })
   assert.ok(context.addresses.includes(argumentAddress.toString()))
   assert.ok(context.addresses.includes(child.toString()))
   assert.deepEqual(decodeJson(memory.get(argumentAddress)!.data()), value)
@@ -419,9 +426,9 @@ test("loading a graph exposes callable references without promoting data or hidd
   assert.deepEqual(exportBundle(memory, head), before)
   const wire = responsesInput(context).at(-1)
   assert.ok(wire?.type === "function_call_output" && typeof wire.output === "string")
-  assert.deepEqual(JSON.parse(wire.output).result, {
+  assert.deepEqual(JSON.parse(wire.output).result, spoken(context, {
     address: reference(directory), value: { data: reference(data), program: reference(child) },
-  })
+  }))
   const waiting = processor.state(processor.step(processor.state(head), ScriptedModel.call("call", { tool: reference(child), argument: { n: 3 } })))
   assert.ok(waiting.status === "ready" && waiting.children.length === 1)
 })
@@ -437,11 +444,18 @@ test("store observations retain structured values and opaque Blocks retain their
     const origin = processor.origin(root, appendValue(memory, { evidence: reference(data) }))
     let head = processor.step(processor.state(origin), ScriptedModel.call("store", { value }))
     head = await executeResult(processor, memory, head)
-    const projected = responsesInput(processor.compile(head)).at(-1)
+    const shown = processor.compile(head)
+    const projected = responsesInput(shown).at(-1)
     assert.ok(projected?.type === "function_call_output" && typeof projected.output === "string")
-    const result = JSON.parse(projected.output).result
-    assert.deepEqual(result, { address: reference(appendValue(memory, value)), value })
+    const result = JSON.parse(projected.output).result as { address: string; value: Json }
+    const stored = appendValue(memory, value)
+    assert.deepEqual(JSON.parse(projected.output).result, spoken(shown, { address: reference(stored), value }))
+    assert.equal(result.address.length, REFERENCE_PREFIX.length + SHORT_HEX, "THE WINDOW SPEAKS SHORT: the window spells the stored address by its unique short prefix")
     head = processor.step(processor.state(head), ScriptedModel.call("load", { from: result.address }))
+    const loading = invocationAt(memory, head, 0)
+    assert.ok(loading.kind === "invoke")
+    assert.deepEqual(decodeJson(memory.get(loading.argument)!.data()), { from: reference(stored) }, "THE RECORD KEEPS THE WHOLE ADDRESS: the short spelling the model wrote is canonical in the argument Block")
+    assert.deepEqual(memory.get(loading.argument)!.edges.map(String), [stored.toString()], "the argument Block carries the whole edge though the window showed it short")
     head = await executeResult(processor, memory, head)
     const loaded = responsesInput(processor.compile(head)).at(-1)
     assert.ok(loaded?.type === "function_call_output" && typeof loaded.output === "string")
@@ -449,13 +463,14 @@ test("store observations retain structured values and opaque Blocks retain their
   }
   const origin = processor.origin(root, appendValue(memory, { source: reference(opaque) }))
   const head = await executeResult(processor, memory, processor.step(processor.state(origin), ScriptedModel.call("load", { from: reference(opaque) })))
-  const projected = responsesInput(processor.compile(head)).at(-1)
+  const opened = processor.compile(head)
+  const projected = responsesInput(opened).at(-1)
   assert.ok(projected?.type === "function_call_output" && typeof projected.output === "string")
   const result = JSON.parse(projected.output).result
-  assert.equal(result.address, reference(opaque))
+  assert.equal(result.address, spelled(opened, opaque))
   assert.equal(result.value, undefined)
   assert.match(result.content, /^\{"edge":0\}\nedges/)
-  assert.ok(result.content.includes(reference(data)))
+  assert.ok(result.content.includes(spelled(opened, data)))
 })
 
 test("Processor rejects raw text targets and ambiguous ContextDescriptor tool names", () => {
@@ -487,9 +502,10 @@ test("load and store invoke the graph values they expose", async () => {
   const storeInvocation = invocationAt(memory, head, 0)
   assert.equal(storeInvocation.argument.toString(), new Block(encodeJson(storeArgs), edges).address.toString())
   assert.equal(memory.get(stored), undefined)
-  const storeCall = processor.compile(head).messages.at(-1)
+  const storing = processor.compile(head)
+  const storeCall = storing.messages.at(-1)
   assert.deepEqual(storeCall?.role === "assistant" ? storeCall.calls?.[0] : undefined, {
-    id: `${head}:0`, tool: "store", args: storeArgs,
+    id: `${head}:0`, tool: "store", args: spoken(storing, storeArgs),
   })
   head = await executeResult(processor, memory, head)
   assert.deepEqual(memory.get(stored)?.data(), data)
@@ -505,12 +521,13 @@ test("load and store invoke the graph values they expose", async () => {
   const loadInvocation = invocationAt(memory, loadRequest, 0)
   const loadArgument = new Block(encodeJson({ from: reference(stored) }), [stored]).address
   assert.equal(loadInvocation.argument.toString(), loadArgument.toString())
-  const loadCall = processor.compile(loadRequest).messages.at(-1)
+  const loading = processor.compile(loadRequest)
+  const loadCall = loading.messages.at(-1)
   assert.deepEqual(loadCall?.role === "assistant" ? loadCall.calls?.[0] : undefined, {
     id: `${loadRequest}:0`,
     tool: "load",
-    args: { from: reference(stored) },
-  })
+    args: { from: spelled(loading, stored) },
+  }, "the whole address the model wrote is canonical in the record above and spelled short in the window")
   head = await executeResult(processor, memory, loadRequest)
   const loaded = processor.compile(head).messages.at(-1)
   assert.equal(loaded?.role === "tool" ? loaded.address : undefined, reference(stored))
@@ -518,7 +535,8 @@ test("load and store invoke the graph values they expose", async () => {
 
 test("result projection folds every large Block and load reads bounded spans", async () => {
   const memory = volatileMemory()
-  const root = descriptor(memory, "root", "ROOT")
+  const lines = memory.append(bytes("ab\ncd\nef\ngh\nij"), [])
+  const root = descriptor(memory, "root", `ROOT ${reference(lines)}`, [], [lines])
   const processor = new Processor(memory, { resultBytes: 4 })
   const origin = processor.origin(root, argument(memory))
   let head = processor.step(processor.state(origin), ScriptedModel.call("store", { value: "abcdefgh" }))
@@ -526,17 +544,21 @@ test("result projection folds every large Block and load reads bounded spans", a
   head = await executeResult(processor, memory, head)
   const folded = messageText(processor.compile(head).messages.at(-1))
   assert.match(folded, /^Partial view of this Block\./)
-  assert.match(folded, /10 bytes · showing 0:4; continue with load[^\n]+\n"abc$/)
+  assert.match(folded, /1 lines · showing lines 1:1 · line 1 is 10 bytes and is shown to its 4th byte; write_file \{path, from\} places the whole value on the computer to read there \(cut -c\) \(end\)\n"abc$/, "THE LINE IS THE UNIT: one line past the bound is shown to its Kth byte with the road, never paged by bytes")
   assert.ok(processor.compile(head).addresses.includes(stored.toString()))
   const wire = responsesInput(processor.compile(head)).at(-1)
   assert.ok(wire?.type === "function_call_output" && typeof wire.output === "string")
-  assert.deepEqual(JSON.parse(wire.output).result, { address: reference(stored), content: folded })
+  assert.deepEqual(JSON.parse(wire.output).result, { address: spelled(processor.compile(head), stored), content: folded })
 
-  head = processor.step(processor.state(head), ScriptedModel.call("load", { from: reference(stored), offset: 4, length: 4 }))
+  head = processor.step(processor.state(head), ScriptedModel.call("load", { from: reference(lines), start_line: 2, end_line: 3 }))
   head = await executeResult(processor, memory, head)
-  assert.match(messageText(processor.compile(head).messages.at(-1)), /10 bytes · showing 4:8; continue with load \{"from":"sha256:[0-9a-f]{64}","offset":8,"length":4\}\ndefg$/)
-  const windowed = processor.compile(head).messages.at(-1)
-  assert.equal(windowed?.role === "tool" ? windowed.address : undefined, reference(stored), "a load window never mints a new Block: the result is the source")
+  const paged = processor.compile(head)
+  const shown = messageText(paged.messages.at(-1)).match(/^Partial view of this Block\. [^\n]*value (sha256:[0-9a-f]{12,64}) · 5 lines · showing lines 2:2; continue with load \{"from":"(sha256:[0-9a-f]{12,64})","start_line":3,"end_line":4\}\n2\tcd$/)
+  assert.ok(shown !== null, "a line window is shown within the byte bound, numbered as cat -n numbers, and states the next range in lines")
+  assert.equal(whole(paged, shown[1]!).toString(), lines.toString())
+  assert.equal(whole(paged, shown[2]!).toString(), lines.toString())
+  const windowed = paged.messages.at(-1)
+  assert.equal(windowed?.role === "tool" ? windowed.address : undefined, reference(lines), "a load window never mints a new Block: the result is the source")
   assert.equal(decodeJson(memory.get(stored)!.data()), "abcdefgh")
   const invoked = processor.origin(root, stored)
   assert.match(messageText(processor.compile(invoked).messages[0]), /^Execute this invocation using your instructions\.\n\nArgument: Partial view of this Block\./)
@@ -547,17 +569,22 @@ test("a load past the end names the source size and no window ever mints a Block
   const memory = volatileMemory()
   const root = descriptor(memory, "root", "ROOT")
   const processor = new Processor(memory, { resultBytes: 4 })
-  const stored = appendValue(memory, "abcdefgh")
-  const origin = processor.origin(root, appendValue(memory, { source: reference(stored) }))
+  const stored = memory.append(bytes("ab\ncd\nef\ngh"), [])
+  const binary = memory.append(new Uint8Array([0xff, 0xfe, 0, 1]), [])
+  const origin = processor.origin(root, appendValue(memory, { source: reference(stored), binary: reference(binary) }))
   const blocksBefore = memory.get(stored) !== undefined
   assert.ok(blocksBefore)
-  let head = processor.step(processor.state(origin), ScriptedModel.call("load", { from: reference(stored), offset: 4, length: 4 }))
+  let head = processor.step(processor.state(origin), ScriptedModel.call("load", { from: reference(stored), start_line: 2, end_line: 3 }))
   head = await executeResult(processor, memory, head)
   const windowed = processor.compile(head).messages.at(-1)
   assert.equal(windowed?.role === "tool" ? windowed.address : undefined, reference(stored))
-  assert.equal(memory.get(new Block(new TextEncoder().encode("defg"), []).address), undefined, "the window is a projection, not a stored slice")
-  head = processor.step(processor.state(head), ScriptedModel.call("load", { from: reference(stored), offset: 40 }))
-  await assert.rejects(executeResult(processor, memory, head), /load\.offset 40 exceeds the source size of 10 bytes \(sha256:[0-9a-f]{64}\); offset at most 10: the whole value is load \{"from":"sha256:[0-9a-f]{64}"\}, and a window is an offset and length inside it/)
+  assert.equal(memory.get(new Block(new TextEncoder().encode("cd\nef"), []).address), undefined, "the window is a projection, not a stored slice")
+  head = processor.step(processor.state(head), ScriptedModel.call("load", { from: reference(stored), start_line: 40 }))
+  await assert.rejects(executeResult(processor, memory, head), /load\.start_line 40 is past the end of sha256:[0-9a-f]{64} \(4 lines\); start_line is a line number, at most 4$/)
+  const hex = await executeResult(processor, memory, processor.step(processor.state(origin), ScriptedModel.call("load", { from: reference(binary) })))
+  assert.match(messageText(processor.compile(hex).messages.at(-1)), /^Partial view of this Block\. [^\n]*value sha256:[0-9a-f]{12,64} · 4 bytes · not UTF-8 text, shown as hexadecimal to byte 2; write_file \{path, from\} places the whole value on the computer to read there \(xxd, dd\)\nfffe$/, "a value that is not text is shown as hexadecimal to half the bound, with the road to the rest")
+  const refused = processor.step(processor.state(origin), ScriptedModel.call("load", { from: reference(binary), start_line: 1 }))
+  await assert.rejects(executeResult(processor, memory, refused), /takes no line window: the value is not text \(4 bytes, shown as hexadecimal\)/)
 })
 
 test("a generation that carried nothing is a rejection that teaches, not an empty turn", () => {
@@ -608,7 +635,7 @@ test("stop hands off visible artifact references and never grants a hidden addre
   const joined = processor.join(caller, child)
   const context = processor.compile(joined)
   const returnedProgram = context.messages.at(-1)
-  assert.equal(messageText(returnedProgram), `PROGRAM_BUILT ${reference(program)}`)
+  assert.equal(messageText(returnedProgram), `PROGRAM_BUILT ${spelled(context, program)}`)
   const terminal = readEvent(memory, child)
   assert.ok(terminal.kind === "return")
   assert.equal(returnedProgram !== undefined && "address" in returnedProgram ? returnedProgram.address : undefined, reference(terminal.value))
@@ -702,15 +729,15 @@ test("a child handoff keeps its own call and message identity beside one-level b
   assert.equal(evidence.invocation, `${frame.request}:0`)
   assert.ok(part.text.indexOf('"result":') < part.text.indexOf('"references":'), "the child's own answer precedes linked evidence")
   assert.equal(evidence.caller, context.request)
-  assert.equal(evidence.result.address, message.address)
-  assert.equal(evidence.result.content, words, "the child's words remain inside its own result")
-  assert.notEqual(evidence.result.address, reference(artifact), "previewing is not implicit return-value selection")
-  const preview = evidence.references.find((held: { address: string }) => held.address === reference(artifact))
+  assert.equal(evidence.result.address, spelled(context, parseReference(message.address, "result address")), "the presentation spells the result short; the message names it whole")
+  assert.equal(evidence.result.content, shortened(shortSpellings(context.addresses), words), "the child's words remain inside its own result")
+  assert.notEqual(evidence.result.address, spelled(context, artifact), "previewing is not implicit return-value selection")
+  const preview = evidence.references.find((held: { address: string }) => held.address === spelled(context, artifact))
   assert.equal(preview.contentShown, true)
-  assert.deepEqual(preview.value, { id: "B", total: 24, children: [reference(descendant)] })
-  const unshown = evidence.references.find((held: { address: string }) => held.address === reference(large))
+  assert.deepEqual(preview.value, spoken(context, { id: "B", total: 24, children: [reference(descendant)] }))
+  const unshown = evidence.references.find((held: { address: string }) => held.address === spelled(context, large))
   assert.equal(unshown.contentShown, false)
-  assert.deepEqual(unshown.load, { from: reference(large) })
+  assert.deepEqual(unshown.load, { from: spelled(context, large) })
   assert.ok(!part.text.includes("DESCENDANT_CONTENT_MUST_NOT_EXPAND"))
   assert.ok(!part.text.includes("LARGE_CONTENT_MUST_NOT_EXPAND"))
   assert.ok(context.addresses.includes(descendant.toString()), "a preview's printed, bound reference can be loaded explicitly")
@@ -732,7 +759,8 @@ test("small child-result previews share one allowance instead of multiplying it 
   assert.ok(waiting.status === "ready")
   const returned = processor.step(processor.state(waiting.children[0]!.head), ScriptedModel.say(values.map(reference).join(" ")))
   const head = processor.join(processor.select(called, returned), returned)
-  const message = resultMessages(processor.compile(head)).at(-1)!
+  const context = processor.compile(head)
+  const message = resultMessages(context).at(-1)!
   assert.ok(message.content[0]?.kind === "text")
   const evidence = JSON.parse(message.content[0].text)
   const previews = evidence.references as { address: string; bytes: number; contentShown: boolean }[]
@@ -740,7 +768,7 @@ test("small child-result previews share one allowance instead of multiplying it 
   assert.ok(previews.some(held => held.contentShown))
   assert.ok(previews.some(held => !held.contentShown))
   assert.ok(previews.filter(held => held.contentShown).reduce((sum, held) => sum + held.bytes, 0) <= 4096)
-  assert.deepEqual(previews.map(held => held.address), values.map(reference).sort())
+  assert.deepEqual(previews.map(held => held.address), [...values].sort(Address.compare).map(value => spelled(context, value)))
 })
 
 test("load and store select one value without unfolding its neighbors", async () => {
@@ -758,8 +786,8 @@ test("load and store select one value without unfolding its neighbors", async ()
     const part = resultMessages(context).at(-1)!.content[0]
     assert.ok(part?.kind === "text")
     const evidence = JSON.parse(part.text)
-    assert.deepEqual(evidence.result, { address: reference(artifact), value })
-    assert.deepEqual(evidence.references, [{ address: reference(descendant), bytes: memory.get(descendant)!.data().length, contentShown: false, load: { from: reference(descendant) } }], "an unshown neighbor carries its size beside the load road")
+    assert.deepEqual(evidence.result, spoken(context, { address: reference(artifact), value }))
+    assert.deepEqual(evidence.references, spoken(context, [{ address: reference(descendant), bytes: memory.get(descendant)!.data().length, contentShown: false, load: { from: reference(descendant) } }]), "an unshown neighbor carries its size beside the load road")
     assert.ok(context.addresses.includes(descendant.toString()))
     assert.ok(!context.addresses.includes(hidden.toString()))
     assert.ok(!part.text.includes('"total":22'))
@@ -999,7 +1027,7 @@ test("an argument Address transfers one visible graph value into a child", async
   assert.ok(call?.kind === "invoke" && call.argument.equals(artifact))
   assert.ok(frame.kind === "frame" && memory.get(frame.request)?.edges.some((edge) => edge.equals(artifact)))
   const context = processor.compile(child)
-  assert.match(messageText(context.messages[0]), new RegExp(`Argument address: ${reference(artifact)}$`))
+  assert.match(messageText(context.messages[0]), new RegExp(`Argument address: ${spelled(context, artifact)}$`))
   assert.ok(context.addresses.includes(artifact.toString()))
 
   child = processor.step(processor.state(child), ScriptedModel.call("load", { from: reference(artifact) }))
@@ -1231,8 +1259,8 @@ test("THE PICTURES SCROLL: pictures stand in the window newest first within medi
   assert.equal(shown.length, 2, "the two newest pictures are shown within 250 bytes")
   assert.equal(named.length, 1, "the oldest is named by reference and size")
   assert.deepEqual(shown.map((part) => part.kind === "data" ? part.data[0] : -1), [2, 3])
-  const oldest = named[0]!.kind === "text" ? named[0]!.text.match(/sha256:([0-9a-f]{64})/)![1]! : ""
-  assert.ok(context.addresses.includes(oldest), "a scrolled picture stays visible by reference")
+  const oldest = named[0]!.kind === "text" ? named[0]!.text.match(/(sha256:[0-9a-f]{12,64})/)![1]! : ""
+  assert.ok(context.addresses.includes(whole(context, oldest).toString()), "a scrolled picture stays visible by reference")
   const wide = new Processor(memory, { ...processorOptions, mediaBytes: 1000 }).compile(head)
   assert.equal(wide.messages.flatMap((message) => message.content).filter((part) => part.kind === "data").length, 3, "within the budget every picture is shown")
   const narrow = new Processor(memory, { ...processorOptions, mediaBytes: 10 }).compile(head)

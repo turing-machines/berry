@@ -1,4 +1,4 @@
-import { resultMessages, pendingCalls, presentedResult } from "../scripts/eval-value.ts"
+import { resultMessages, pendingCalls, presentedResult, whole } from "../scripts/eval-value.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
@@ -147,7 +147,7 @@ test("a running shell builds and immediately calls a nested fanout program", asy
         // THE RECEIPT NAMES THE FILE: a write_file result is a receipt whose file field is the source Block's reference.
         const receipt = presentedResult(message)["value"]
         assert.ok(isJsonObject(receipt) && typeof receipt["file"] === "string" && receipt["outcome"] === "created")
-        assert.ok(compiled.addresses.includes(parseReference(receipt["file"], "write_file receipt file").toString()), "the receipt's file reference is visible")
+        assert.ok(compiled.addresses.includes(whole(compiled, receipt["file"]).toString()), "the receipt's file reference is visible, spelled as the window speaks")
         return receipt["file"]
       }
       const builds = calls.filter((call) => call.tool === "build")

@@ -12,7 +12,7 @@ import { decodeContent, contentEdges, eventReader, invocationAt, isInvocation, i
 import { readContextDescriptor } from "./context-descriptor.ts"
 import { callDefinition, encodeInvocation, encodeValue, invocationTargets, CALL_NAME, type ToolSet } from "./invocation.ts"
 import { standingReturn, statesLastGeneration } from "./execution.ts"
-import { reference, textReferences } from "./references.ts"
+import { reference, shortSpellings, shortened, spokenReferences } from "./references.ts"
 import { imageType } from "../utils/media.ts"
 import type { Window } from "./invocation.ts"
 
@@ -27,6 +27,12 @@ const MEDIA = /^(image|video|audio)\//
 /** The road back to a picture that left the window: load shows an image as the picture, other bytes as hexadecimal. */
 const mediaRoad = (mediaType: string, bytes: number): string => !mediaType.startsWith("image/") ? "it stands in the record at that address; load shows its bytes as hexadecimal, not the picture"
   : bytes <= MEDIA_BYTES ? "load it to put it before your eyes" : `it stands in the record at that address; no window shows a picture over ${MEDIA_BYTES} bytes`
+
+const shortValue = (spellings: ReadonlyMap<string, string>, value: Json): Json =>
+  typeof value === "string" ? shortened(spellings, value)
+  : Array.isArray(value) ? value.map((item) => shortValue(spellings, item))
+  : isJsonObject(value) ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, shortValue(spellings, item)]))
+  : value
 
 const scrolled = (messages: readonly ContextMessage[], mediaBytes: number): readonly ContextMessage[] => {
   let held = 0
@@ -57,7 +63,10 @@ const textLines = (text: string): string[] => {
   return lines
 }
 
-/** The data window is bounded by resultBytes; every edge is spelled, because a listed edge is the model's only authority over it. */
+/** THE LINE IS THE UNIT: text is shown by lines within resultBytes, from the window's start (line 1 by default) to
+ * its end or as far as the bound allows, and the notice states the range shown and the next; a value that is not
+ * text is shown by its first bytes as hexadecimal with the road to the rest. Every edge is spelled, because a
+ * listed edge is the model's only authority over it. */
 const blockText = (block: Block, resultBytes: number, window?: Window): string => {
   const bytes = block.data()
   const address = reference(block.address)
@@ -66,29 +75,33 @@ const blockText = (block: Block, resultBytes: number, window?: Window): string =
   let data: string
   let position = ""
   let whole = false
-  if (window?.kind === "lines" && text !== undefined) {
+  if (text !== undefined) {
     const lines = textLines(text)
-    const first = Math.min(Math.max(window.offset, 1), Math.max(lines.length, 1))
-    let shown = lines.slice(first - 1, first - 1 + window.limit)
+    const first = Math.min(Math.max(window?.start ?? 1, 1), Math.max(lines.length, 1))
+    const wanted = window?.end === undefined ? lines.length : Math.min(window.end, lines.length)
+    let shown = lines.slice(first - 1, Math.max(wanted, first - 1))
     while (shown.length > 1 && Buffer.byteLength(shown.join("\n")) > resultBytes) shown = shown.slice(0, -1)
-    data = shown.join("\n")
-    // One oversized line must obey the same byte bound as every other read.
-    if (Buffer.byteLength(data) > resultBytes) return blockText(block, resultBytes, { kind: "bytes", offset: Buffer.byteLength(lines.slice(0, first - 1).join("\n")) + (first > 1 ? 1 : 0), length: resultBytes })
+    let cut = ""
+    if (shown.length === 1 && Buffer.byteLength(shown[0]!) > resultBytes) {
+      // One line past the bound: its head, and the road to the rest on the computer.
+      const head = Buffer.from(shown[0]!).subarray(0, resultBytes).toString("utf8").replace(/\uFFFD+$/, "")
+      cut = ` · line ${first} is ${Buffer.byteLength(shown[0]!)} bytes and is shown to its ${Buffer.byteLength(head)}th byte; write_file {path, from} places the whole value on the computer to read there (cut -c)`
+      shown = [head]
+    }
+    // Lines are numbered as cat -n numbers them, so a line seen is a line the model can name in an edit or a range.
+    const width = String(lines.length).length
+    data = shown.length > 1 || lines.length > 1 ? shown.map((line, at) => `${String(first + at).padStart(width)}\t${line}`).join("\n") : shown.join("\n")
     const last = first - 1 + shown.length
-    position = last < lines.length
-      ? `value ${address} · ${lines.length} lines · showing lines ${first}:${last}; continue with ${window.continuation(last + 1, window.limit)}`
-      : first === 1 ? "" : `value ${address} · ${lines.length} lines · showing lines ${first}:${last} (end)`
+    const span = window?.end === undefined ? shown.length : Math.max(1, window.end - (window.start ?? 1) + 1)
+    whole = first === 1 && last >= lines.length && cut === ""
+    position = whole ? "" : last < lines.length
+      ? `value ${address} · ${lines.length} lines · showing lines ${first}:${last}${cut}; continue with ${(window?.continuation ?? ((next, count) => `load {"from":"${address}","start_line":${next},"end_line":${next + count - 1}}`))(last + 1, span)}`
+      : `value ${address} · ${lines.length} lines · showing lines ${first}:${last}${cut} (end)`
   } else {
-    const start = Math.min(window?.kind === "bytes" ? window.offset : 0, bytes.length)
-    const end = Math.min(bytes.length, start + Math.min(window?.kind === "bytes" ? window.length : resultBytes, resultBytes))
-    const shown = bytes.slice(start, end)
-    // Bytes that are not text are shown as hexadecimal and say so: a bare hex string names nothing.
-    data = text === undefined ? encodeHex(shown) : decodeUtf8(shown, false)
-    const kind = text === undefined ? " · not UTF-8 text, shown as hexadecimal" : ""
-    whole = start === 0 && end === bytes.length
-    position = whole ? (text === undefined ? `value ${address} · ${bytes.length} bytes${kind}` : "") : end < bytes.length
-      ? `value ${address} · ${bytes.length} bytes${kind} · showing ${start}:${end}; continue with load {"from":"${address}","offset":${end},"length":${resultBytes}}`
-      : `value ${address} · ${bytes.length} bytes${kind} · showing ${start}:${end} (end)`
+    const end = Math.min(bytes.length, Math.floor(resultBytes / 2))
+    data = encodeHex(bytes.slice(0, end))
+    whole = end === bytes.length
+    position = `value ${address} · ${bytes.length} bytes · not UTF-8 text, shown as hexadecimal${whole ? "" : ` to byte ${end}; write_file {path, from} places the whole value on the computer to read there (xxd, dd)`}`
   }
   const edges = block.edges.length === 0 ? "" : `edges {${block.edges.map((edge, index) => `${index}: ${reference(edge)}`).join(", ")}}`
   const notice = position === "" ? "" : whole ? position : `Partial view of this Block. Content outside the shown range has not been read in this response; absence from this excerpt is not absence from the Block. ${position}`
@@ -496,29 +509,44 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   if (start === undefined) throw new Error("base must begin at a complete message exchange")
   messages.splice(0, start)
   if (start > 0 || inherited) {
-    const printed = new Set(textReferences(system).map(token => token.slice(7)))
+    // A spelling in the window, whole or short, prints every candidate address it names.
+    const printed = new Set<string>()
+    const mark = (text: string): void => {
+      for (const token of spokenReferences(text)) {
+        const hex = token.slice(7)
+        if (hex.length === 64) printed.add(hex)
+        else for (const address of addresses) if (address.startsWith(hex)) printed.add(address)
+      }
+    }
+    mark(system)
     for (const message of messages) {
       if ("address" in message) printed.add(message.address.slice(7))
       for (const part of message.content) {
         if (part.kind === "data") printed.add(part.address)
         let text: string
         try { text = part.kind === "text" ? part.text : decodeUtf8(part.data) } catch { continue }
-        for (const token of textReferences(text)) printed.add(token.slice(7))
+        mark(text)
       }
-      if (message.role === "assistant") for (const call of message.calls ?? []) {
-        for (const token of textReferences(JSON.stringify(call.args))) printed.add(token.slice(7))
-      }
+      if (message.role === "assistant") for (const call of message.calls ?? []) mark(JSON.stringify(call.args))
     }
     for (const address of addresses) if (!printed.has(address)) addresses.delete(address)
   }
   const visible = Object.freeze([...addresses].sort())
+  // THE WINDOW SPEAKS SHORT: every whole visible reference in the window's text is spelled by its unique short
+  // prefix; the record under it keeps the whole address, and the model may answer in either spelling.
+  const spellings = shortSpellings(visible)
+  const spoken = (message: ContextMessage): ContextMessage => {
+    const content = message.content.map((part): MessagePart => part.kind === "text" ? { kind: "text", text: shortened(spellings, part.text) } : part)
+    const calls = message.role === "assistant" && message.calls !== undefined ? message.calls.map((call) => ({ ...call, args: shortValue(spellings, call.args) })) : undefined
+    return Object.freeze({ ...message, content: Object.freeze(content), ...(calls === undefined ? {} : { calls: Object.freeze(calls) }) })
+  }
   // THE WINDOW STANDS BEFORE IT IS OFFERED: every visible Block, and the system of every callable one, is read
   // here, so corrupted bytes fault before the model is asked and never become its correction.
   invocationTargets(memory, tools, visible)
   const context = Object.freeze({
     request: invoked.request,
     system,
-    messages: Object.freeze(scrolled(messages, mediaBytes)),
+    messages: Object.freeze(scrolled(messages, mediaBytes).map(spoken)),
     // THE TOOL LIST IS FIXED AT BIRTH: the same surface every generation of the frame, `call` included; only the
     // frame's last generation offers none, so its words are the return.
     tools: Object.freeze(lastGeneration ? [] : [...contexts.map((binding) => binding.definition), ...tools.bindings.map((binding) => binding.definition), callDefinition]),

@@ -97,7 +97,8 @@ export class Session {
     return this.#deliver()
   }
 
-  /** A foreground run: to termination, or to the wall, where the process is stopped. Everything it said is kept. */
+  /** A foreground run: to termination, or to the wall, where the wait ends and the process goes on (THE WALL
+   * RELEASES THE LINE: the caller keeps the session as a process). Everything it said so far is delivered. */
   async run(wallMs: number, signal?: AbortSignal): Promise<Run> {
     const started = performance.now()
     const deadline = started + wallMs
@@ -107,10 +108,6 @@ export class Session {
       await this.#wait(remaining, signal)
     }
     const timedOut = !this.#done
-    if (timedOut) {
-      await this.#process.stop()
-      await this.#driving
-    }
     const { events } = this.#deliver()
     return { events, timedOut, ms: Math.round(performance.now() - started), truncated: this.#bytes > this.#limit, produced: this.#bytes }
   }

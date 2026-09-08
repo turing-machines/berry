@@ -10,7 +10,7 @@ import { Machine, type MachineObserver } from "../machine.ts"
 import { Address } from "../memory/address.ts"
 import { Memory } from "../memory/memory.ts"
 import { readContextDescriptor } from "../processor/context-descriptor.ts"
-import { reference } from "../processor/references.ts"
+import { reference, resolveReference } from "../processor/references.ts"
 import { encodeJson } from "../utils/json.ts"
 import type { Generation, Model } from "../model.ts"
 import { checkFanout, checkStress } from "../scripts/fanout-check.ts"
@@ -43,9 +43,9 @@ test("a repeating invalid worker exhausts its own budget without aborting its ca
   await machine.run(16)
   const report = checkStress(memory, machine, initial.tag, trace)
   assert.equal(report.ok, true)
-  assert.equal(report.signals.rejections, 3)
+  assert.equal(report.signals.rejections, 4, "THE LAST WORD IS ASKED AGAIN, once: the worker's third rejection is forgiven and its fourth ends it")
   assert.equal(report.signals.executorFailures, 1)
-  assert.equal(trace.filter((event) => event.kind === "machine.model").length, 8)
+  assert.equal(trace.filter((event) => event.kind === "machine.model").length, 9)
 })
 
 test("ledger oracle excludes void and nonpositive rows and retains integer cents", () => {
@@ -73,12 +73,12 @@ test("one hundred identical workers read distinct ledgers and join after reverse
     const first = context.messages.find(message => message.role === "user")?.content[0]
     assert.ok(first?.kind === "text")
     const job = JSON.parse(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { id: string; task: string }
-    assert.ok(context.addresses.includes(job.task.slice(7)))
+    assert.ok(resolveReference(context.addresses, job.task) !== undefined, "the task the window spells short is visible")
     if (pendingCalls(context).length > 0) return { items: [], finishReason: "stop" }
     const results = resultMessages(context)
     if (results.length === 0) return ScriptedModel.call("load", { from: job.task })
     assert.equal(results.length, 1)
-    assert.equal(results[0]!.address, job.task)
+    assert.equal(results[0]!.address, reference(resolveReference(context.addresses, job.task)!))
     loaded.add(job.id)
     const block = memory.get(Address.parse(results[0]!.address.slice(7)))!
     const { records } = JSON.parse(new TextDecoder().decode(block.data())) as { records: { state: string; quantity: number; unitCents: number }[] }

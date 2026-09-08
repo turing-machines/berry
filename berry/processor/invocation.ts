@@ -8,7 +8,7 @@ import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorAt, toolDefinition } from "./context-descriptor.ts"
 import type { Context, ToolDefinition } from "../model.ts"
 import type { Invocation } from "./record.ts"
-import { parseReference, reference, REFERENCE_PATTERN, REFERENCE_PREFIX, textReferences } from "./references.ts"
+import { parseReference, reference, REFERENCE_PATTERN, REFERENCE_PREFIX, textReferences, resolveReference, canonicalized } from "./references.ts"
 
 const CALL_OPERANDS = ["tool", "argument"] as const
 export const CALL_NAME = "call"
@@ -32,15 +32,16 @@ export const callDefinition: ToolDefinition = toolDefinition({
 
 export const visibleAddress = (context: Context, value: Json | undefined, name: string): Address => {
   let reason: string
+  const resolved = typeof value === "string" ? resolveReference(context.addresses, value) : undefined
+  if (resolved !== undefined) return resolved
   try {
     const address = parseReference(value, name)
-    if (context.addresses.includes(address.toString())) return address
     reason = `${name} is not visible: ${reference(address)}`
   } catch (error) {
-    reason = errorMessage(error)
+    reason = typeof value === "string" && new RegExp(REFERENCE_PATTERN).test(value) ? `${name} names no visible Block, or more than one, by its prefix: ${value}` : errorMessage(error)
   }
   const spelling = typeof value === "string" && value.startsWith(REFERENCE_PREFIX) ? value.slice(REFERENCE_PREFIX.length) : undefined
-  const nearby = spelling === undefined ? [] : context.addresses.filter((candidate) => boundedEditDistance(spelling, candidate, 2) <= 2)
+  const nearby = spelling === undefined ? [] : context.addresses.filter((candidate) => boundedEditDistance(spelling, candidate.slice(0, spelling.length), 2) <= 2)
   const hint = nearby.length === 1 ? ` A nearby visible reference is ${REFERENCE_PREFIX}${nearby[0]}.` : ""
   throw new Error(`${reason}.${hint} Copy the exact sha256: reference as it stands in this window: your argument, a tool result, the observation or the system text. Addresses are opaque: do not guess, increment, or repair their digits. Nothing was recorded; produce the response again with the intended visible reference.`)
 }
@@ -86,8 +87,16 @@ export const appendValue = (memory: Memory, value: Json, name = "value", check =
   return encoded instanceof Address ? encoded : memory.append(encoded.data(), encoded.edges)
 }
 
+/** THE RECORD KEEPS THE WHOLE ADDRESS: every spoken reference the window resolves is spelled whole before the value
+ * enters the record, so an argument's edges and its text agree whatever the model wrote. */
+const canonicalValue = (context: Context, value: Json): Json =>
+  typeof value === "string" ? canonicalized(context.addresses, value)
+  : Array.isArray(value) ? value.map((item) => canonicalValue(context, item))
+  : isJsonObject(value) ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, canonicalValue(context, item)]))
+  : value
+
 export const materialize = (memory: Memory, context: Context, value: Json, name: string): Address =>
-  appendValue(memory, value, name, (reference, path) => { visibleAddress(context, reference, path) })
+  appendValue(memory, canonicalValue(context, value), name, (reference, path) => { visibleAddress(context, reference, path) })
 
 const isInvocationTarget = (memory: Memory, tools: ToolSet, address: Address): boolean =>
   tools.addressed(address) !== undefined || contextDescriptorAt(memory, address) !== undefined
@@ -117,11 +126,10 @@ export const encodeInvocation = (invocation: Invocation): Readonly<{ tool: strin
  * batch is the number of invocations the same generation launched alongside, one when it launched this alone. */
 export type ToolInvocation = Pick<Invocation, "tool" | "argument"> & Readonly<{ request: Address; slot: number; remainingMs?: number; batch?: number }>
 
-/** A window over the value an invocation returns: the projection shows it and states the next position.
- * A byte window continues with load; a line window continues with the spelling its tool supplies. */
-export type Window =
-  | Readonly<{ kind: "bytes"; offset: number; length: number }>
-  | Readonly<{ kind: "lines"; offset: number; limit: number; continuation: (nextLine: number, limit: number) => string }>
+/** THE LINE IS THE UNIT: a window over a text value an invocation returns is a range of lines, 1-based and
+ * inclusive; the projection shows it and states the next range in the spelling its tool supplies. Words have no
+ * byte windows; a value that is not text is shown by its head and placed on the computer for the rest. */
+export type Window = Readonly<{ kind: "lines"; start: number; end?: number; continuation: (nextLine: number, span: number) => string }>
 
 export interface Tool {
   readonly definition: ToolDefinition

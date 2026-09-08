@@ -69,14 +69,17 @@ test("address rejection suggests a unique visible transcription repair without r
   assert.deepEqual(visible.addresses, [correct])
   const storage = new VolatileStorage()
   const memory = new Memory({ read: (key) => storage.read(key), write: () => { assert.fail("a rejected spelling must not append a value") } })
+  // THE WINDOW SPEAKS SHORT: a hex spelling of at least SHORT_HEX digits is a prefix that names no visible Block;
+  // a longer or non-hex spelling is not a reference at all. Both carry the nearby repair and record nothing.
   for (const typo of [correct.slice(1), `${correct}a`, `g${correct.slice(1)}`]) {
+    const prefix = /^[0-9a-f]{12,64}$/.test(typo)
     for (const attempt of [
       () => visibleAddress(visible, `sha256:${typo}`, "call.tool"),
       () => materialize(memory, visible, { nested: [`sha256:${typo}`] }, "store.value"),
       () => materialize(memory, visible, `sha256:${typo}`, "store.value"),
     ]) assert.throws(attempt, (error) => {
       assert.ok(error instanceof Error)
-      assert.match(error.message, /is not a valid sha256: reference/)
+      assert.match(error.message, prefix ? /names no visible Block, or more than one, by its prefix: sha256:/ : /is not a valid sha256: reference/)
       assert.ok(error.message.includes(`A nearby visible reference is sha256:${correct}`))
       assert.match(error.message, /Nothing was recorded/)
       return true

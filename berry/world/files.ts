@@ -433,32 +433,34 @@ export class FileTools {
     const name = "read_file"
     const definition: ToolDefinition = {
       name,
-      description: "Read one workspace file into immutable graph memory. The returned value is always the exact whole file and its Address; offset (first line, 1-based) and limit (lines) show a window of a text file and the shown window states the next offset. An image file (PNG, JPEG, GIF, WebP, BMP) reaches you as the picture itself when your model sees images, so look at it here rather than through pixel code; a text-only model receives its type and size.",
-      parameters: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" }, offset: { type: "integer", minimum: 1 }, limit: { type: "integer", minimum: 1 } } },
+      description: "Read one workspace file into immutable graph memory. The returned value is always the exact whole file and its Address; start_line and end_line (line numbers, 1-based, inclusive) show a window of a text file, the first 200 lines from start_line when end_line is absent, and the shown window states the next range. An image file (PNG, JPEG, GIF, WebP, BMP) reaches you as the picture itself when your model sees images, so look at it here rather than through pixel code; a text-only model receives its type and size.",
+      parameters: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" }, start_line: { type: "integer", minimum: 1 }, end_line: { type: "integer", minimum: 1 } } },
     }
-    const lineWindow = (args: Json | undefined): Readonly<{ path: string; offset: number; limit: number }> | undefined => {
+    const lineWindow = (args: Json | undefined): Readonly<{ path: string; start: number; end?: number }> | undefined => {
       if (!isJsonObject(args) || typeof args["path"] !== "string") return undefined
-      const offset = args["offset"]
-      const limit = args["limit"]
-      if (offset === undefined && limit === undefined) return undefined
-      return { path: args["path"], offset: typeof offset === "number" ? offset : 1, limit: typeof limit === "number" ? limit : READ_FILE_LINES }
+      const start = args["start_line"]
+      const end = args["end_line"]
+      if (start === undefined && end === undefined) return undefined
+      const first = typeof start === "number" ? start : 1
+      return { path: args["path"], start: first, end: typeof end === "number" ? end : first + READ_FILE_LINES - 1 }
     }
     return fileTool(definition,
       async (memory, invocation) => {
         const args = argumentObject(memory, invocation.argument, name)
-        exactArguments(args, ["path"], ["offset", "limit"])
+        exactArguments(args, ["path"], ["start_line", "end_line"])
         const path = pathArgument(args, name)
-        for (const field of ["offset", "limit"] as const) if (args[field] !== undefined && (!Number.isSafeInteger(args[field]) || (args[field] as number) < 1)) throw new Error(`${name}.${field} must be a positive integer`)
+        for (const field of ["start_line", "end_line"] as const) if (args[field] !== undefined && (!Number.isSafeInteger(args[field]) || (args[field] as number) < 1)) throw new Error(`${name}.${field} must be a positive integer: a line number, 1-based`)
+        if (typeof args["start_line"] === "number" && typeof args["end_line"] === "number" && args["end_line"] < args["start_line"]) throw new Error(`${name}.end_line ${args["end_line"]} is before start_line ${args["start_line"]}`)
         const value = this.#files.read(path)
         if (value === undefined) throw new Error(absent(this.#files, path))
         if (value.kind !== "file") throw new Error(`${name} reads one file and ${path} is a directory. ${LISTING_ROAD}`)
         if (value.size > this.#limits.bytes) throw new Error(past(path, value.size, name, this.#limits.bytes, "read a part of it with bash (head -c, sed -n)"))
         const bytes = fileBytes(value)
         const window = lineWindow(args)
-        if (window !== undefined && window.offset > 1) {
+        if (window !== undefined && window.start > 1) {
           let total: number | undefined
           try { const text = decodeUtf8(bytes); total = text === "" ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0) } catch { total = undefined }
-          if (total !== undefined && window.offset > total) throw new Error(`${name}.offset ${window.offset} is past the end of ${path} (${total} lines)`)
+          if (total !== undefined && window.start > total) throw new Error(`${name}.start_line ${window.start} is past the end of ${path} (${total} lines); start_line is a line number, at most ${total}`)
         }
         return memory.append(bytes, [])
       },
@@ -466,7 +468,7 @@ export class FileTools {
         const window = lineWindow(args)
         if (window === undefined) return undefined
         const path = window.path
-        return { kind: "lines", offset: window.offset, limit: window.limit, continuation: (nextLine, limit) => `read_file {"path":${JSON.stringify(path)},"offset":${nextLine},"limit":${limit}}` }
+        return { kind: "lines", start: window.start, ...(window.end === undefined ? {} : { end: window.end }), continuation: (next, span) => `read_file {"path":${JSON.stringify(path)},"start_line":${next},"end_line":${next + span - 1}}` }
       })
   }
 

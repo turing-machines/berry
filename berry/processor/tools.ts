@@ -1,3 +1,4 @@
+import { decodeUtf8 } from "../utils/utf8.ts"
 import { Address } from "../memory/address.ts"
 import { isJsonObject, type Json } from "../utils/json.ts"
 import type { Memory } from "../memory/memory.ts"
@@ -9,38 +10,44 @@ export const LOAD_NAME = "load"
 
 class Load implements Tool {
   readonly definition: ToolDefinition
-  readonly #maxBytes: number
 
   constructor(maxBytes: number) {
-    this.#maxBytes = maxBytes
     this.definition = {
       name: LOAD_NAME,
-      description: `Read one Block selected by a visible sha256: reference: at most ${maxBytes} bytes from offset (default 0). The result is always the whole source Block: its address names the entire value however much is shown, and a shown window states the next offset.`,
-      parameters: { type: "object", required: ["from"], additionalProperties: false, properties: { from: { type: "string", pattern: REFERENCE_PATTERN }, offset: { type: "integer", minimum: 0 }, length: { type: "integer", minimum: 1, maximum: maxBytes } } },
+      description: `Read one Block selected by a visible sha256: reference. The result is always the whole source Block: its address names the entire value however much is shown. Text is shown by lines: start_line and end_line (1-based, inclusive) select a window, the first lines within ${maxBytes} bytes by default, and the shown window states the next range; a value that is not text is shown by its first bytes as hexadecimal, and write_file {path, from} places the whole of it on the computer to read there.`,
+      parameters: { type: "object", required: ["from"], additionalProperties: false, properties: { from: { type: "string", pattern: REFERENCE_PATTERN }, start_line: { type: "integer", minimum: 1 }, end_line: { type: "integer", minimum: 1 } } },
     }
   }
 
-  /** The byte window a load asked for; absent when the whole value was requested. */
-  window(args: Json | undefined, resultBytes: number): Window | undefined {
+  /** The line window a load asked for; absent when the whole value was requested. */
+  window(args: Json | undefined): Window | undefined {
     if (!isJsonObject(args)) return undefined
-    const offset = args["offset"]
-    const length = args["length"]
-    if (offset === undefined && length === undefined) return undefined
-    return { kind: "bytes", offset: typeof offset === "number" ? offset : 0, length: typeof length === "number" ? length : resultBytes }
+    const start = args["start_line"]
+    const end = args["end_line"]
+    if (start === undefined && end === undefined) return undefined
+    const from = typeof args["from"] === "string" ? args["from"] : ""
+    return { kind: "lines", start: typeof start === "number" ? start : 1, ...(typeof end === "number" ? { end } : {}), continuation: (next, span) => `load {"from":${JSON.stringify(from)},"start_line":${next},"end_line":${next + span - 1}}` }
   }
 
   execute(memory: Memory, invocation: ToolInvocation): Promise<Address> {
     const args = argumentObject(memory, invocation.argument, "load")
-    exactArguments(args, ["from"], ["offset", "length"])
+    exactArguments(args, ["from"], ["start_line", "end_line"])
     const sourceAddress = argumentEdge(memory, invocation.argument, args["from"], "load.from")
-    const offset = (args["offset"] ?? 0) as number
-    const length = (args["length"] ?? this.#maxBytes) as number
-    if (!Number.isSafeInteger(offset) || offset < 0) throw new Error("load.offset must be a non-negative integer")
-    if (!Number.isSafeInteger(length) || length <= 0 || length > this.#maxBytes) throw new Error(`load.length must be an integer from 1 through ${this.#maxBytes}`)
+    const start = args["start_line"]
+    const end = args["end_line"]
+    if (start !== undefined && (!Number.isSafeInteger(start) || (start as number) < 1)) throw new Error("load.start_line must be a positive integer: a line number, 1-based")
+    if (end !== undefined && (!Number.isSafeInteger(end) || (end as number) < 1)) throw new Error("load.end_line must be a positive integer: a line number, 1-based, inclusive")
+    if (start !== undefined && end !== undefined && (end as number) < (start as number)) throw new Error(`load.end_line ${end} is before start_line ${start}`)
     const source = memory.get(sourceAddress)
     if (source === undefined) throw new Error("load source does not stand")
     const data = source.data()
-    if (offset > data.length) throw new Error(`load.offset ${offset} exceeds the source size of ${data.length} bytes (${reference(sourceAddress)}); offset at most ${data.length}: the whole value is load {"from":"${reference(sourceAddress)}"}, and a window is an offset and length inside it`)
+    if (start !== undefined || end !== undefined) {
+      let text: string | undefined
+      try { text = decodeUtf8(data) } catch { text = undefined }
+      if (text === undefined) throw new Error(`load of ${reference(sourceAddress)} takes no line window: the value is not text (${data.length} bytes, shown as hexadecimal); write_file {path, from} places the whole of it on the computer to read there`)
+      const total = text === "" ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0)
+      if (start !== undefined && (start as number) > Math.max(total, 1)) throw new Error(`load.start_line ${start} is past the end of ${reference(sourceAddress)} (${total} lines); start_line is a line number, at most ${Math.max(total, 1)}`)
+    }
     return Promise.resolve(sourceAddress)
   }
 }

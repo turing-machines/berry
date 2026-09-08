@@ -736,7 +736,7 @@ wall before any visible item ends it in flight as that same empty limited
 generation, at the wall's cost rather than the output ceiling's; an endpoint
 that streams no hidden reasoning never reaches the wall. THE WALL IN THE
 BUDGET'S UNIT: under a deadline the composition also passes each generation
-`reasoningWallMs`, `BERRY_REASONING_SHARE` (default 0.1) of the remaining wall
+`reasoningWallMs`, `BERRY_REASONING_SHARE` (default 0.2) of the remaining wall
 clock, counted from the first hidden token; whichever wall is crossed first ends
 the generation, so one thought cannot cost a fixed share of a shrinking run. A provider failure reported inside a response body (`server_error`,
 `rate_limit_exceeded`) is retried like its HTTP kin. `BERRY_MAX_OUTPUT` is deployment policy over one
@@ -869,7 +869,7 @@ data preview obeys this same bound, including when its bytes are canonical JSON.
 A result Block no
 larger than that limit is rendered completely. For a larger Block the compiler
 renders its first `resultBytes`, its exact Address and total byte length, and a
-canonical `load {from, offset, length}` continuation. Its complete bytes remain
+canonical `load {from, start_line, end_line}` continuation (THE LINE IS THE UNIT: a window over text is a range of lines, 1-based and inclusive, the unit every coding agent and every shell line converged on, and its name carries the unit so no byte prior reads it; shown lines are numbered as `cat -n` numbers them, so a line seen is a line the model can name in an edit or the next range; words have no byte windows; a value that is not text is shown by its head as hexadecimal and placed on the computer with write_file {from} for the rest). Its complete bytes remain
 unchanged in Memory. This law depends only on Block size, never on which Tool
 returned it; adapter-specific representations may improve semantics but cannot
 widen the Context boundary.
@@ -907,7 +907,18 @@ not recursively expand a closure. An edge of the system Block becomes
 addressable only when its exact spelling occurs in the rendered system text;
 an unprinted edge conveys no authority. ContextDescriptor and direct-tool Addresses are
 not made addressable merely because their ToolDefinitions became model tools.
-THE TOOL LIST IS FIXED AT BIRTH: the raw `call` tool is declared in every
+THE WINDOW SPEAKS SHORT: a visible Block is spelled to the model by the first
+twelve hex digits of its address wherever that prefix is unique among the
+window's visible addresses (the whole address where two share them), and the
+model may name a visible Block by any prefix of at least twelve digits that is
+unique among them, or whole; `materialize` and the return path spell every
+resolved reference whole before it enters the record, so the record is
+canonical and an argument's edges agree with its text; a spelling that names no
+visible Block, or more than one, is refused with the nearest visible spelling
+when one differs by two digits. A handle is resolved by the window, never
+transcribed digit by digit (a live model copied one digit of sixty-four wrong
+four times in a row against a refusal quoting the right one). THE TOOL LIST IS
+FIXED AT BIRTH: the raw `call` tool is declared in every
 window of a frame's life, its target a plain `sha256:` reference validated at
 execution by visibility (a target that is not visible is a rejection naming
 it), never an enum of what happens to be visible, so the callable surface and
@@ -916,7 +927,12 @@ domain of an operation, not a type of Address or a stored classification of
 Blocks. Every Block remains available under the other interpretations their
 operations permit. All visible addresses remain available to load, store and
 mention in final speech. Named tools remain available through their existing
-direct bindings. THE RETURN STANDS WHEN CHILDREN JOIN: a frame that returned
+direct bindings. THE LAST WORD IS ASKED AGAIN: a rejected generation decided nothing and does
+not count against the frame's limit (the run's budget and the clock still
+bound it), so a frame at its last generation whose words were refused is
+asked for its return once more instead of ending without one (a live
+compactor called a tool at its last generation, was refused, and died on its
+limit with no note). THE RETURN STANDS WHEN CHILDREN JOIN: a frame that returned
 at its last admitted generation while children were open is not ended by its
 limit when they land; their results are recorded after the return as evidence
 and the frame is terminal, joined with that return. THE ANSWER IS NOT ITS
@@ -961,7 +977,7 @@ the ordinary canonical JSON argument Block whose `from` reference is also an
 edge. Length cannot
 exceed the same composed `resultBytes` limit. Every read returns the source
 Address: a window is a projection of that value, showing the requested bytes
-and the next offset, never a new Block; an offset past the end is refused with
+and the next range, never a new Block; a start_line past the end is refused with
 the source size. Partial projection places its range and exact continuation
 operands before the content and states that unshown content has not been read
 in that response. The same presentation serves arguments, previews and tool
@@ -973,7 +989,7 @@ a catalog row marked `vision: false` receives that label alone, never the
 bytes, because the router refuses the request otherwise. A result whose bytes are exactly a text the invocation's own
 argument supplied is not shown twice: the receipt names the Block and its size,
 the text already stands as the model's words. A connected tool may declare how its own arguments window the
-value it returns: `read_file` declares a line window (`offset`, `limit`) whose
+value it returns: `read_file` declares a line window (`start_line`, `end_line`) whose
 projection states the next `read_file` call, and the returned value is still
 the whole file. A `store` argument is exactly `{value}`; its handler applies
 the value materialization law in section 9 and returns that Address. The model
@@ -1282,11 +1298,16 @@ the calls launched alongside it by the same generation (`concurrent`), the
 survivors it left (`left`, with the words that they are the computer's and
 untracked), and on the wall that the line's process group was ended with the
 bytes each stream carried; "shown above" is spelled only when something was
-said. THE WALL ENDS THE GROUP: past the grace, whatever the line's process
-group still holds is killed whether or not the shell has exited, so a child
-that ignores SIGTERM (apt-get, a daemon) does not outlive the wall holding its
-locks against the next line; `left` names what escaped the group, sampled after
-the kill. THE RECEIPT FITS ITS WINDOW: both streams share one inline bound, so
+said. THE WALL RELEASES THE LINE: past its wall a foreground line is not
+killed but let go as a process the machine holds under the invocation's
+identity, with its journal and cursor named in the receipt, so no work is lost
+(a live attack ran 998 s in one line and was killed with nothing written; a
+long build past the default wall lost its progress); the model reads on with
+`stdin {process, until: "exit"}` or ends it with `stop`. THE STOP ENDS THE
+GROUP: past the grace of a stop, whatever the line's process group still holds
+is killed whether or not the shell has exited, so a child that ignores SIGTERM
+(apt-get, a daemon) does not outlive the stop; `left` names what escaped the
+group, sampled after the kill. THE RECEIPT FITS ITS WINDOW: both streams share one inline bound, so
 a receipt is read whole and never as a partial view of itself. What a process
 the machine lets go outlives is declared by the composition to ComputerTools
 (`persistent`: the shared computer keeps it, the sandbox ends with the

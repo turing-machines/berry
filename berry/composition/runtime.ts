@@ -88,7 +88,7 @@ export class Composition {
     this.#overrides = { ...(maxOutput > 0 ? { maxOutput } : {}), ...(reasoningWall > 0 ? { reasoningWall } : {}), ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort as ReasoningEffort }) }
     const deadlineS = this.environment.integer("BERRY_DEADLINE_S", 0)
     this.#deadlineAt = deadlineS > 0 ? performance.now() + deadlineS * 1000 : undefined
-    this.#reasoningShare = Number(this.environment.get("BERRY_REASONING_SHARE") ?? "0.1")
+    this.#reasoningShare = Number(this.environment.get("BERRY_REASONING_SHARE") ?? "0.2")
     if (!(this.#reasoningShare > 0 && this.#reasoningShare <= 1)) throw new Error("BERRY_REASONING_SHARE must lie in (0, 1]")
     this.#model = this.#factory.create(this.#modelName, this.#overrides)
 

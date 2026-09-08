@@ -257,6 +257,7 @@ export class Machine {
 
   async #drive(scope: ExecutionLine, budget: RunBudget, signal?: AbortSignal, root = false): Promise<Address> {
     let frameSteps = 0
+    let lastWordAsked = false
     const controller = new AbortController()
     const cancellation = signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal])
     const active = new Map<string, Promise<void>>()
@@ -414,7 +415,12 @@ export class Machine {
           this.#observe?.({ kind: "machine.model.end", head: decision.toString(), step, finishReason: generation.finishReason, items: generation.items.length })
           if (this.#yield !== undefined) await this.#yield(cancellation)
           cancellation.throwIfAborted()
-          scope.publish(this.#processor.step(state, generation, scope.head()), "step")
+          const stepped = this.#processor.step(state, generation, scope.head())
+          // THE LAST WORD IS ASKED AGAIN, once: a frame at its last admitted generation whose words were refused is
+          // asked for its return one more time instead of ending without one; a frame that fails that ask too ends
+          // at its limit, so a broken child cannot spin on its caller's budget.
+          if (frameLimit !== undefined && frameSteps === frameLimit && !lastWordAsked && readEvent(this.#memory, stepped).kind === "rejection") { lastWordAsked = true; frameSteps -= 1 }
+          scope.publish(stepped, "step")
           continue
         }
 

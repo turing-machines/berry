@@ -6,7 +6,7 @@ import type { Context, Generation, Model } from "../model.ts"
 import { jsonObject } from "../utils/json.ts"
 import { deepArgument, scriptedDeep } from "./deep-scripted.ts"
 import { prepareDeep, type DeepScenario } from "./deep-workload.ts"
-import { presentedResult, resultMessages, pendingCalls, speechValue } from "./eval-value.ts"
+import { presentedResult, resultMessages, pendingCalls, sameReference, speechValue } from "./eval-value.ts"
 
 export const resultScenarios: readonly DeepScenario[] = [
   { name: "handoff-read", dynamic: false, plan: { id: "root", bias: -3, children: [{ id: "B", bias: 14, children: [] }] } },
@@ -61,7 +61,7 @@ export const prepareResult = async (scenario: DeepScenario) => {
           const address = speechValue(presentedResult(child).content!)
           if (typeof address !== "string") throw new Error("loaded-child fixture did not hand off an artifact")
           const reads = context.messages.flatMap(message => message.role === "assistant" ? message.calls ?? [] : [])
-          if (!reads.some(call => call.tool === "load" && jsonObject(call.args, "load").from === address)) return ScriptedModel.call("load", { from: address })
+          if (!reads.some(call => call.tool === "load" && sameReference(context, jsonObject(call.args, "load").from, address))) return ScriptedModel.call("load", { from: address })
         }
         throw pause
       }

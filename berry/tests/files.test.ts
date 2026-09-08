@@ -17,6 +17,7 @@ import type { Context } from "../model.ts"
 import { Processor } from "../processor/processor.ts"
 import { FileTools, type Files, type FileValue } from "../world/files.ts"
 import { imageType } from "../utils/media.ts"
+import { spelled, whole } from "../scripts/eval-value.ts"
 
 const bytes = (value: string): Uint8Array => new TextEncoder().encode(value)
 const text = (value: Uint8Array): string => new TextDecoder().decode(value)
@@ -221,12 +222,12 @@ test("a named file call projects its explicit argument edge as visible authority
     const args = call?.role === "assistant" ? call.calls?.[0]?.args : undefined
     const from = isJsonObject(args) ? args["from"] : undefined
     assert.equal(typeof from, "string")
-    assert.equal(compiled.addresses.includes(parseReference(from, "write_file.from").toString()), true)
+    assert.equal(whole(compiled, String(from)).toString(), source.toString(), "the call's from is spelled as the window speaks it and names the visible source")
     const projected = compiled.messages.at(-1)
     assert.equal(projected?.role, "tool")
     const evidence = projected?.content[0]?.kind === "text" ? JSON.parse(projected.content[0].text) as { result: { value: Record<string, Json> }; references: { address: string }[] } : undefined
-    assert.deepEqual(evidence?.result.value, { bytes: 5, file: reference(source), outcome: "created", path: "value.txt" })
-    assert.deepEqual(evidence?.references.map((held) => held.address), [reference(source)], "the receipt's file reference is an edge, so the next edit can name it")
+    assert.deepEqual(evidence?.result.value, { bytes: 5, file: spelled(compiled, source), outcome: "created", path: "value.txt" })
+    assert.deepEqual(evidence?.references.map((held) => held.address), [spelled(compiled, source)], "the receipt's file reference is an edge, so the next edit can name it")
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -298,7 +299,7 @@ test("an edit that changes nothing says so and leaves the file unwritten", async
   assert.equal(writes, 0, "nothing changed, nothing written")
 })
 
-test("read_file shows a line window and states the next offset; the value stays the whole file", async () => {
+test("read_file shows a line window numbered as cat -n numbers and states the next range; the value stays the whole file", async () => {
   const memory = volatileMemory()
   const body = Array.from({ length: 12 }, (_, at) => `line ${at + 1}`).join("\n") + "\n"
   const files: Files = { read: () => file(body), write: () => undefined }
@@ -317,37 +318,38 @@ test("read_file shows a line window and states the next offset; the value stays 
     assert.ok(message?.role === "tool" && message.content[0]?.kind === "text")
     return { address: message.address, text: (JSON.parse(message.content[0].text) as { result: { content: string } }).result.content }
   }
-  const whole = memory.append(bytes(body), [])
-  const first = await page({ path: "big.txt", offset: 1, limit: 5 })
-  assert.equal(first.address, reference(whole))
+  const wholeFile = memory.append(bytes(body), [])
+  const first = await page({ path: "big.txt", start_line: 1, end_line: 5 })
+  assert.equal(first.address, reference(wholeFile))
   assert.match(first.text, /^Partial view of this Block\./)
-  assert.match(first.text, /12 lines · showing lines 1:5; continue with read_file \{"path":"big\.txt","offset":6,"limit":5\}\nline 1\nline 2\nline 3\nline 4\nline 5$/)
-  const last = await page({ path: "big.txt", offset: 11, limit: 5 })
-  assert.match(last.text, /12 lines · showing lines 11:12 \(end\)\nline 11\nline 12$/)
+  assert.match(first.text, /12 lines · showing lines 1:5; continue with read_file \{"path":"big\.txt","start_line":6,"end_line":10\}\n 1\tline 1\n 2\tline 2\n 3\tline 3\n 4\tline 4\n 5\tline 5$/, "THE LINE IS THE UNIT: the window is a range of lines, each numbered to the width of the count")
+  const last = await page({ path: "big.txt", start_line: 11, end_line: 15 })
+  assert.match(last.text, /12 lines · showing lines 11:12 \(end\)\n11\tline 11\n12\tline 12$/)
   const read = selected(tools, "read_file")
-  await assert.rejects(read.execute(memory, invocation(memory, read, materialize(memory, context(), { path: "big.txt", offset: 40 }, "read_file arguments"))), /read_file\.offset 40 is past the end of big\.txt \(12 lines\)/)
+  await assert.rejects(read.execute(memory, invocation(memory, read, materialize(memory, context(), { path: "big.txt", start_line: 40 }, "read_file arguments"))), /read_file\.start_line 40 is past the end of big\.txt \(12 lines\); start_line is a line number, at most 12$/)
 })
 
-test("one oversized file line uses bounded byte paging with the same source address", async () => {
+test("one oversized file line is shown to its Kth byte with the road to the rest, never paged by bytes, with the same source address", async () => {
   const memory = volatileMemory()
   const body = "header\n" + "x".repeat(5000) + "\nend\n"
   const tools = new FileTools({ read: () => file(body), write: () => undefined }, limits)
   const processor = new Processor(memory, { resultBytes: 128, tools: tools.tools })
   const origin = processor.origin(descriptor(memory), memory.append(bytes("value"), []))
-  const request = processor.step(processor.state(origin), ScriptedModel.call("read_file", { path: "long.txt", offset: 2, limit: 1 }))
+  const request = processor.step(processor.state(origin), ScriptedModel.call("read_file", { path: "long.txt", start_line: 2, end_line: 2 }))
   const state = processor.state(request)
   assert.equal(state.status, "waiting")
   const pending = state.status === "waiting" ? state.tools[0] : undefined
   assert.ok(pending)
   const value = await pending.execute(memory, pending)
   const head = processor.result(request, pending.request, pending.slot, value)
-  const message = processor.compile(head).messages.at(-1)
+  const compiled = processor.compile(head)
+  const message = compiled.messages.at(-1)
   assert.ok(message?.role === "tool" && message.content[0]?.kind === "text")
   const result = (JSON.parse(message.content[0].text) as { result: { address: string; content: string } }).result
-  assert.equal(result.address, reference(memory.append(bytes(body), [])))
-  assert.match(result.content, /showing 7:135; continue with load/)
-  assert.match(result.content, /"offset":135,"length":128/)
-  assert.equal(result.content.split("\n").at(-1), "x".repeat(128))
+  assert.equal(whole(compiled, result.address).toString(), memory.append(bytes(body), []).toString())
+  assert.equal(message.address, reference(memory.append(bytes(body), [])), "the value is the whole file however little of a line is shown")
+  assert.match(result.content, /3 lines · showing lines 2:2 · line 2 is 5000 bytes and is shown to its 128th byte; write_file \{path, from\} places the whole value on the computer to read there \(cut -c\); continue with read_file \{"path":"long\.txt","start_line":3,"end_line":3\}\n2\tx{128}$/, "THE LINE IS THE UNIT: a line past the bound is cut at its Kth byte and said so; the next range is still lines")
+  assert.doesNotMatch(result.content, /offset|"length"|"limit"/, "no byte window is offered")
 })
 
 test("an image a connected result returns reaches the window as an image part with a stub naming type and size", async () => {
@@ -364,10 +366,11 @@ test("an image a connected result returns reaches the window as an image part wi
   assert.ok(pending !== undefined)
   const value = await pending.execute(memory, pending)
   const head = processor.result(request, pending.request, pending.slot, value)
-  const message = processor.compile(head).messages.at(-1)
+  const compiled = processor.compile(head)
+  const message = compiled.messages.at(-1)
   assert.ok(message?.role === "tool" && message.content[0]?.kind === "text")
   const evidence = JSON.parse(message.content[0].text) as { result: Record<string, unknown> }
-  assert.deepEqual(evidence.result, { address: reference(value), mediaType: "image/png", bytes: png.length })
+  assert.deepEqual(evidence.result, { address: spelled(compiled, value), mediaType: "image/png", bytes: png.length })
   const picture = message.content[1]
   assert.ok(picture?.kind === "data" && picture.mediaType === "image/png" && picture.address === value.toString())
   assert.deepEqual([...picture.data], [...png])
@@ -390,14 +393,15 @@ test("a write_file receipt names the file Block, its path, size and outcome, and
     assert.ok(pending !== undefined)
     const value = await pending.execute(memory, pending)
     const next = processor.result(request, pending.request, pending.slot, value)
-    const message = processor.compile(next).messages.at(-1)
+    const context = processor.compile(next)
+    const message = context.messages.at(-1)
     assert.ok(message?.role === "tool" && message.content[0]?.kind === "text")
-    return { head: next, value, evidence: JSON.parse(message.content[0].text) as { result: Record<string, unknown> } }
+    return { head: next, value, context, evidence: JSON.parse(message.content[0].text) as { result: Record<string, unknown> } }
   }
   const body = "line one\nline two\n"
   const written = await run(origin, "write_file", { path: "note.txt", text: body })
   const once = await run(written.head, "read_file", { path: "note.txt" })
-  assert.equal(once.evidence.result["content"], body)
+  assert.equal(once.evidence.result["content"], "1\tline one\n2\tline two", "THE LINE IS THE UNIT: a whole text shown from line 1 to its end is numbered as cat -n numbers and carries no notice")
   assert.equal("repeated" in (once.evidence as Record<string, unknown>), false, "a first result carries no repetition")
   const twice = await run(once.head, "read_file", { path: "note.txt" })
   assert.equal((twice.evidence as Record<string, unknown>)["repeated"], "the same call with the same argument answered with this same value 2 times in a row on this line", "THE LOOP GUARD names an identical call with an identical value")
@@ -405,13 +409,13 @@ test("a write_file receipt names the file Block, its path, size and outcome, and
   const tool = tools.tools.find((held) => held.definition.name === "write_file")!
   await assert.rejects(tool.execute(memory, { request: origin, slot: 0, tool: memory.append(encodeJson(tool.definition), []), argument: raw }), (error: unknown) => error instanceof Error && error.message.startsWith("write_file argument must be a JSON object of its parameters, and this argument Block is not canonical JSON (") && error.message.includes('beginning "#!/usr/bin/env node') && error.message.endsWith("name its sha256: reference in the field that takes one"), "a text Block handed as the argument is refused by name, with the road")
   const fileBlock = memory.append(bytes(body), [])
-  assert.deepEqual(written.evidence.result, { address: reference(written.value), value: { bytes: body.length, file: reference(fileBlock), outcome: "created", path: "note.txt" } }, "the receipt stands alone: the file's reference, path, size and outcome, never the text")
+  assert.deepEqual(written.evidence.result, { address: spelled(written.context, written.value), value: { bytes: body.length, file: spelled(written.context, fileBlock), outcome: "created", path: "note.txt" } }, "the receipt stands alone: the file's reference, path, size and outcome, never the text")
   assert.equal(text(memory.get(fileBlock)!.data()), body, "the file Block holds the written bytes")
   const edited = await run(written.head, "edit_file", { path: "note.txt", from: reference(fileBlock), edits: [{ old: "line two", new: "line 2" }] })
   assert.equal(standing, "line one\nline 2\n", "the write_file result is the compare value of the next edit")
   const receipt = edited.evidence.result["value"] as Record<string, unknown>
   assert.deepEqual(receipt["changed"], ["2\tline 2"], "an edit receipt quotes the changed lines with their numbers, not the file")
-  assert.equal(text(memory.get(parseReference(receipt["file"] as string, "file"))!.data()), "line one\nline 2\n", "the receipt names the new content, the next compare value")
+  assert.equal(text(memory.get(whole(edited.context, receipt["file"] as string))!.data()), "line one\nline 2\n", "the receipt names the new content, the next compare value")
 })
 
 const receiptOf = (memory: Memory, address: Address): Record<string, Json> => decodeJson(memory.get(address)!.data()) as Record<string, Json>

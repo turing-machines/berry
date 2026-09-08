@@ -199,7 +199,7 @@ test("continuations remain in their own computation and never become child resul
   assert.ok(tool.content[0]?.kind === "text")
   const evidence = JSON.parse(tool.content[0].text)
   assert.equal(evidence.result.content, "child-result")
-  assert.equal(evidence.result.address, tool.address)
+  assert.ok(tool.address.startsWith(evidence.result.address), "the presentation spells the receipt's address short; the message names it whole")
   assert.equal(evidence.invocation, tool.call)
   assert.equal(evidence.caller, context.request)
   const replay = volatileMemory()

@@ -3,6 +3,7 @@ import type { Memory } from "../memory/memory.ts"
 import { decodeJson, isJsonObject, jsonObject, type Json } from "../utils/json.ts"
 import type { Context, ContextMessage } from "../model.ts"
 import { parseJson } from "../utils/parse-json.cjs"
+import { canonicalized, reference, resolveReference, shortSpellings, shortened } from "../processor/references.ts"
 
 /** Scripted evaluators consume the result selected by the message's actual call. */
 export type ResultMessage = Extract<ContextMessage, { call: string }>
@@ -27,8 +28,36 @@ export const presentedResult = (message: ResultMessage): Readonly<Record<string,
   const evidence = jsonObject(parseJson(first.text), "result presentation")
   if (evidence.invocation !== message.call) throw new Error("result presentation belongs to another invocation")
   const result = jsonObject(evidence.result, "returned Block")
-  if (result.address !== message.address) throw new Error("result presentation names another Block")
-  return result
+  // THE WINDOW SPEAKS SHORT: the presentation spells the address short where unique; the message names it whole.
+  if (typeof result.address !== "string" || !message.address.startsWith(result.address)) throw new Error("result presentation names another Block")
+  return { ...result, address: message.address }
+}
+
+/** The whole address a spelling in the window names, for tests that read addresses out of window text. */
+export const whole = (context: Context, spelling: string): Address => {
+  const address = resolveReference(context.addresses, spelling)
+  if (address === undefined) throw new Error(`no visible Block is named by ${spelling}`)
+  return address
+}
+
+/** Whether two spellings name the same Block in this window, whichever spelling each uses: the window may spell
+ * one address short in one place and whole in another. */
+export const sameReference = (context: Context, left: Json | undefined, right: Json | undefined): boolean =>
+  typeof left === "string" && typeof right === "string" && canonicalized(context.addresses, left) === canonicalized(context.addresses, right)
+
+/** The spelling the window gives a visible address: short where its prefix is unique, else whole. */
+export const spelled = (context: Context, address: Address): string => shortened(shortSpellings(context.addresses), reference(address))
+
+/** A JSON value as the window spells it: every whole visible reference in its strings shortened, as call
+ * arguments and result presentations are spelled; keys and other scalars stand as they are. */
+export const spoken = (context: Context, value: Json): Json => {
+  const spellings = shortSpellings(context.addresses)
+  const speak = (held: Json): Json =>
+    typeof held === "string" ? shortened(spellings, held)
+    : Array.isArray(held) ? held.map(speak)
+    : isJsonObject(held) ? Object.fromEntries(Object.entries(held).map(([key, item]) => [key, speak(item)]))
+    : held
+  return speak(value)
 }
 
 /** Task oracles interpret final speech; the runtime never parses it as JSON. */
@@ -47,9 +76,9 @@ export const speechValue = (value: Json): Json => {
       // Explanations and fenced JSON may precede the final answer paragraph.
       // This is an oracle reading convention, never a runtime value coercion.
       const last = value.trim().split(/\n\s*\n/).at(-1)!
-      if (last !== value.trim() && (/^(?:[\[{"\d]|-\d|true\b|false\b|null\b)/.test(last) || /^sha256:[0-9a-f]{64}$/.test(last))) {
+      if (last !== value.trim() && (/^(?:[\[{"\d]|-\d|true\b|false\b|null\b)/.test(last) || /^sha256:[0-9a-f]{12,64}$/.test(last))) {
         const answer = parseJson(last) as Json
-        if (typeof answer !== "string" || last.startsWith('"') || /^sha256:[0-9a-f]{64}$/.test(answer)) {
+        if (typeof answer !== "string" || last.startsWith('"') || /^sha256:[0-9a-f]{12,64}$/.test(answer)) {
           value = answer
           continue
         }

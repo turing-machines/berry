@@ -17,9 +17,13 @@ birth. `compact` is the machine's own window summarizer, called by the machine
 when the window fills; calling it yourself folds the window earlier.
 
 Pass ordinary text and JSON directly as tool arguments.
-An exact `sha256:<Address>` reference selects a visible Block; nested references
-become edges, including references inside text. Final speech uses the same binding.
-The `sha256:` prefix is reserved: malformed standalone references are errors.
+A `sha256:` reference selects a visible Block; nested references become edges,
+including references inside text. Final speech uses the same binding. This
+window spells a visible Block by the first 12 digits of its address (the whole
+64 only where two visible Blocks share them); name it by that spelling or by
+any longer prefix, copied as it stands, never by a guess: a spelling that names
+no visible Block, or more than one, is refused. The record keeps whole
+addresses. The `sha256:` prefix is reserved: malformed standalone references are errors.
 Express operand roles with JSON fields and sequences with arrays, preserving
 repeated operands there. `store({value: ...})` uses this same notation.
 Use file tools for exact bytes and `build` for executable programs.

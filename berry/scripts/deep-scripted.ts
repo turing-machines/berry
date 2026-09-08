@@ -3,14 +3,16 @@ import { ScriptedModel } from "../adapters/scripted-model.ts"
 import type { Context, Generation } from "../model.ts"
 import { isJsonObject, jsonObject, type Json } from "../utils/json.ts"
 import { parseJson } from "../utils/parse-json.cjs"
-import { presentedResult, resultMessages, speechValue } from "./eval-value.ts"
+import { canonicalized } from "../processor/references.ts"
+import { presentedResult, resultMessages, sameReference, speechValue } from "./eval-value.ts"
 
 export const deepArgument = (context: Context): Readonly<Record<string, Json>> => {
   const first = context.messages.find(message => message.role === "user")?.content[0]
   assert.ok(first?.kind === "text")
   const value = first.text.split("\nArgument: ")[1]?.split("\nArgument address:")[0]
   assert.ok(value !== undefined)
-  return jsonObject(parseJson(value), "argument")
+  // THE WINDOW SPEAKS SHORT: the argument is read as the record keeps it, every spelling the window resolves whole.
+  return jsonObject(parseJson(canonicalized(context.addresses, value)), "argument")
 }
 
 // A small reference program consumes only the same projected messages as an LLM.
@@ -29,13 +31,14 @@ export const scriptedDeep = (context: Context): Generation => {
       const part = result.content[0]
       assert.ok(part?.kind === "text")
       const evidence = jsonObject(parseJson(part.text), "result presentation")
-      const preview = Array.isArray(evidence.references) ? evidence.references.find(held => isJsonObject(held) && held.address === presented && held.contentShown === true) : undefined
+      const named = presented
+      const preview = Array.isArray(evidence.references) ? evidence.references.find(held => isJsonObject(held) && sameReference(context, held.address, named) && held.contentShown === true) : undefined
       if (isJsonObject(preview)) presented = speechValue(Object.hasOwn(preview, "value") ? preview.value! : preview.content!)
     }
     return jsonObject(presented, "result")
   }
   const loaded = (address: Json | undefined) => {
-    const call = calls.find(call => call.tool === "load" && jsonObject(call.args, "load").from === address)
+    const call = calls.find(call => call.tool === "load" && sameReference(context, jsonObject(call.args, "load").from, address))
     return call === undefined ? undefined : value(call.id)
   }
   const task = loaded(args.task)

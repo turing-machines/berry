@@ -31,8 +31,10 @@ not become a value merely because it exists.
    longer than the inline bound rests as its own Block the receipt names: `load`
    reads it, `write_file {"path","from"}` places it whole (a standing file this
    machine did not write last also needs `replace`).
-3. Bound every command by its own nature. Past `timeoutMs` the process is
-   stopped and the receipt says so with everything it said; a server, a REPL or
+3. Bound every command by its own nature. Past `timeoutMs` the wait ends and
+   the line does not: the receipt names it as a process (`outcome: released`,
+   `process`, `journal`) that `stdin {"process", "until": "exit", "waitMs"}`
+   reads on and `stop` ends, so no work is lost; a server, a REPL or
    a watcher this machine will talk to runs under `spawn`, whose identity is the
    `process` field of its receipt and whose exit and output are read by
    `stdin {"process", "waitMs"}`, returning when the process exits, its output
@@ -45,7 +47,7 @@ not become a value merely because it exists.
    machine), until it exits or `stop` ends it. A process the task wants left
    running is started with `spawn`, and its readiness is observed from outside
    with a probe, never inferred from the receipt.
-4. Read a file with `read_file`, by lines (`offset`, `limit`) when it is long;
+4. Read a file with `read_file`, by lines (`start_line`, `end_line`) when it is long;
    the value is always the whole file, and an image file is shown to you as
    the picture itself: look at it, never reconstruct it from pixel code.
    Pictures scroll out of the window newest first; an older one is named by a

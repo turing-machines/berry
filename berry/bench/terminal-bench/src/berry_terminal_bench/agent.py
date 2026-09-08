@@ -52,7 +52,9 @@ CONTEXT_BYTES = os.environ.get("BERRY_CONTEXT_BYTES")
 # TB 2.1 first-20 round 2 (2026-09-08): a generation at 200k+ input tokens took 8.6 s against 3.8 s below 50k with the
 # cache at 98%, and a task that grew to 336k tokens under 0.75 of a 1M window timed out; compaction at 0.75 of 200k
 # keeps every generation near the cheap end.
-CONTEXT_TOKENS = os.environ.get("BERRY_CONTEXT_TOKENS", "200000")
+# make-mips-interpreter 2026-09-08: 124 generations at ~80k tokens each paid 729 s of 1819 s in time to first byte
+# with no compaction under 200k; a 128k window compacts at 96k and keeps every generation near the cheap end.
+CONTEXT_TOKENS = os.environ.get("BERRY_CONTEXT_TOKENS", "128000")
 NODE_VERSION = "24.20.0"  # package.json engines: node >= 24; the official linux-x64 build, fetched once on the host
 NODE_DIST = f"https://nodejs.org/dist/v{NODE_VERSION}/node-v{NODE_VERSION}-linux-x64.tar.gz"
 PASSTHROUGH_KEYS = ("OPENROUTER_API_KEY", "OPENAI_API_KEY", "SERPER_API_KEY")

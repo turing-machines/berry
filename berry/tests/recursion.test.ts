@@ -1,3 +1,4 @@
+import { resolveReference } from "../processor/references.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
@@ -20,7 +21,7 @@ const recursiveModel = (variant = "normal"): Model => ({ generate: async (contex
   const first = context.messages.find(message => message.role === "user")?.content[0]
   assert.ok(first?.kind === "text")
   const argument = JSON.parse(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { self: string; n: number }
-  assert.ok(context.addresses.includes(argument.self.slice("sha256:".length)), "self must remain visible in every clean frame")
+  assert.ok(resolveReference(context.addresses, argument.self) !== undefined, "self must remain visible in every clean frame")
   const calls = context.messages.flatMap((message) => message.role === "assistant" ? message.calls ?? [] : [])
   if (variant === "read" && calls.length === 0) return ScriptedModel.call("load", { from: argument.self })
   const call = calls.find((call) => call.tool === "call")

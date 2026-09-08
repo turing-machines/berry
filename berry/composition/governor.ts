@@ -30,10 +30,10 @@ const refused = (memory: Memory, value: Address): boolean => {
  * receipt has landed on the line: hidden reasoning off (or at the endpoint's floor) so the model is pushed to act,
  * the output budget whole, since visible work is never what spiralled. CALM UNTIL A RECEIPT: a call made is not yet
  * an act observed; the calm holds until the computer has answered, so a spiral cannot recur at full price on the
- * generation after the one that acted, and it ends there: every spiral is judged fresh, since a wall in the
- * budget's unit cuts the model's judgment for the budget's sake, not for a failure of its own, and a run of spirals
- * must not hold a whole task's ending at no reasoning (dna-assembly 2026-09-08: eight receipts calm after the
- * fourth wall, returned with 352 s unused). */
+ * generation after the one that acted. Repeated spirals hold longer, doubling to a ceiling of four receipts, since
+ * a run of spirals must not hold a whole task's ending at no reasoning. */
+const CALM_CEILING = 4
+
 export const effort = (memory: Memory, head: Address): Effort => {
   let spirals = 0
   let produced = 0
@@ -54,7 +54,10 @@ export const effort = (memory: Memory, head: Address): Effort => {
     if (cursor === undefined) break
     event = readEvent(memory, cursor)
   }
-  if (spirals > 0 && produced < 1) return { reasoningEffort: "none", reason: "spiral", spirals }
+  // Hysteresis with a ceiling: one receipt after the first spiral, two after the second, four from the third on,
+  // never more (dna-assembly 2026-09-08: unbounded doubling held eight receipts calm to the end; a single receipt
+  // let seven walls fire in thirty-seven generations).
+  if (spirals > 0 && produced < Math.min(2 ** (spirals - 1), CALM_CEILING)) return { reasoningEffort: "none", reason: "spiral", spirals }
   if (!opened) return { reason: "opening", spirals: 0 }
   if (trouble) return { reason: "trouble", spirals: 0 }
   return { reason: "routine", spirals: 0 }

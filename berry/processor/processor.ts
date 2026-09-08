@@ -12,7 +12,7 @@ import { ExecutionIndex, standingReturn, type Child, type PendingTool, type Proc
 export type { Child, PendingTool, ProcessorStatus } from "./execution.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
 import { decodeInvocation, CALL_NAME, materialize, visibleAddress, ToolSet, type Tool, type ToolInvocation } from "./invocation.ts"
-import { reference, textReferences } from "./references.ts"
+import { canonicalized, reference, spokenReferences } from "./references.ts"
 import { processorTools } from "./tools.ts"
 
 /** THE EMPTY GENERATION: a generation that carried nothing, no text, no data, no call, is not a decision, whether
@@ -245,8 +245,8 @@ export class Processor {
     try {
       items = generation.items.flatMap((item): OutputItem[] => {
         if (item.kind === "text") {
-          if (generation.finishReason === "stop") for (const token of textReferences(item.text)) visibleAddress(compiled.context, token, "final content")
-          return [item]
+          if (generation.finishReason === "stop") for (const token of spokenReferences(item.text)) visibleAddress(compiled.context, token, "final content")
+          return [{ kind: "text", text: canonicalized(compiled.context.addresses, item.text) }]
         }
         if (item.kind === "data") {
           return [{ kind: "data", address: this.#memory.append(item.data, []), mediaType: mediaType(item.mediaType) }]
