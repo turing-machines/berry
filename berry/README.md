@@ -141,17 +141,23 @@ claim task success.
 ## Host boundaries
 
 The seed's `compact({})` routine summarizes an inherited snapshot in an ordinary
-child frame. Machine also invokes it automatically at 50% of
-`BERRY_CONTEXT_BYTES` (262144 portable projection bytes). Both paths use the
+child frame. Machine also invokes it automatically when the model's own window
+fills to `BERRY_CONTEXT_PRESSURE` (default 0.75): the provider's token count of
+the last generation over the model's context length from the catalog; without
+a length or a count, at 50% of `BERRY_CONTEXT_BYTES` (four bytes per context
+token when the length is known, else 262144 projection bytes). Both paths use the
 descriptor already loaded from the Bundle, the same scheduler and normal child
 results. The parent may continue meanwhile. After a useful result arrives,
 Machine moves `base` to the launching call batch: newer messages and the summary
 remain in chronological order. Old blocks remain immutable; there is no archive
 or copied history argument. Failed or nonreducing summaries leave the old base.
 At the hard context bound the parent waits for pending compaction, or fails
-admission if it cannot fit. Each compactor has at most 12 own Model steps per
-run within the shared budget and cancellation. Projection bytes are not tokens;
-summary quality requires separate Model evaluation.
+admission if it cannot fit; a failed attempt is not repeated on an unchanged
+base, except at the bound after the frame's own work. Each compactor has at
+most 12 own Model steps per run within the shared budget and cancellation, and
+its last admitted generation, like every frame's, carries no tools, so it ends
+with its note. Projection bytes are not tokens; summary quality requires
+separate Model evaluation.
 Any frame inheriting a caller window receives one additional window of bounded
 capacity for that frozen source, for a total limit of twice `BERRY_CONTEXT_BYTES`.
 The model observation reports its actual limit. Ordinary frames retain the

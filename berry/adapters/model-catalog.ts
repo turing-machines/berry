@@ -23,6 +23,8 @@ type ModelEntry = Readonly<{
   provider: Provider
   wire: string
   maxOutput: number
+  /** The model's context length in its own tokens, when the catalog names it: the capacity of its window. */
+  context?: number
   reasoningEffort?: ReasoningEffort
   /** Lowest supported wire effort, verified for this model/endpoint. Unknown
    * capabilities leave provider defaults intact rather than guessing. */
@@ -100,6 +102,7 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
     const wire = held["wire"]
     if (typeof wire !== "string" || wire === "") refuse(`models.${name}.wire`, "the model id the wire understands")
     const maxOutput = positiveInteger(`models.${name}.max_output`, held["max_output"])
+    const context = held["context"] === undefined ? undefined : positiveInteger(`models.${name}.context`, held["context"])
     const reasoningEffort = held["reasoning_effort"]
     if (reasoningEffort !== undefined && !(REASONING_EFFORTS as readonly unknown[]).includes(reasoningEffort)) {
       refuse(`models.${name}.reasoning_effort`, `expected ${REASONING_EFFORTS.join(", ")}`)
@@ -118,6 +121,7 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
       provider: provider as Provider,
       wire: wire as string,
       maxOutput,
+      ...(context === undefined ? {} : { context }),
       vision: vision as boolean,
       ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort as ReasoningEffort }),
       ...(reasoningFloor === undefined ? {} : { reasoningFloor: reasoningFloor as ReasoningEffort }),

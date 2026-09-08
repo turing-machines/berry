@@ -1,6 +1,7 @@
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { eventReader, invocationAt, requestId, readEvent, type Event, type EventReader } from "./record.ts"
+import type { Usage } from "../model.ts"
 
 export type Registers = Readonly<{
   head: Address
@@ -70,4 +71,17 @@ export const contextInvocation = (memory: Memory, state: Registers, read: EventR
   const event = read(state.tag)
   if (event.kind !== "origin") throw new Error("tag register does not name an origin event")
   return { request: state.tag.toString(), target: event.target, argument: event.argument }
+}
+
+/** The model's own last measure of this frame's window: the usage the newest model generation on the line carried,
+ * or nothing when that generation carried none. The walk ends at that generation, never earlier than its frame. */
+export const lastUsage = (memory: Memory, head: Address, read: EventReader = eventReader(memory)): Usage | undefined => {
+  let cursor: Address | undefined = head
+  while (cursor !== undefined) {
+    const event: Event = read(cursor)
+    if (event.kind === "return" || (event.kind === "output" && event.source === undefined)) return event.usage
+    if (event.kind === "frame" || event.kind === "origin") return undefined
+    cursor = predecessor(memory, event, read)
+  }
+  return undefined
 }

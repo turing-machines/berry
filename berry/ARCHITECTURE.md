@@ -744,6 +744,10 @@ additional graph events or adapter-authored execution instructions.
 The compactor runs under its own instructions, existing tools, Model selection,
 shared run budget and cancellation. Its own steps are bounded by
 min(12, configured frameSteps) per run. It does not automatically compact itself.
+THE RETURN CYCLE holds for every frame: the observation before a frame's last
+admitted generation says so, and the Processor compiles that window without
+tools, so a frame at its step limit ends with words, the compactor's note or a
+child's answer, never with an invocation the Machine could not admit.
 
 The parent continues while compaction runs. Stop, selection, join, failure and
 delivery use the same rules as other children. The summary is the exact ordinary
@@ -767,14 +771,30 @@ cannot rewind a newer base. Executor failure, empty output or a nonreducing
 note leaves the old base intact; execution completion does not establish summary
 correctness. The request, selected frame, result and base write are the sole
 recovery evidence. Restart resumes an unfinished frame, or accepts an already
-delivered result without reexecuting it. Automatic failure does not start a retry
-loop on an unchanged base; a Model may explicitly request another attempt.
+delivered result without reexecuting it. ONE ATTEMPT PER BASE, ONE MORE AT THE
+WALL: below the hard bound a failed attempt is not repeated on an unchanged
+base, so no retry loop starts; at the hard bound, where the alternative is
+refusing admission, one more attempt follows each stretch of the frame's own
+work since the last attempt, an input or a generation that invoked something
+other than the compactor, and words alone are not work. A Model may explicitly
+request another attempt at any time. The policy is decided in
+`processor/compaction.ts` over the record and executed by Machine.
 
-Machine bounds portable working-window projection bytes (default 262144,
-`BERRY_CONTEXT_BYTES`), including system, tools, message metadata, binary parts
-and opaque continuation. This is not a token count or provider wire size.
-At 50% pressure it starts compaction if no attempt is pending or already made
-since the last base write. With a pending compactor, the parent may keep
+THE WINDOW IS THE MODEL'S. Its capacity is the model's context length in its
+own tokens, as the catalog names it (`context`); its fill is the provider's own
+count of the last generation's prompt and output tokens, which rides that
+generation's output or return event in the record (`usage`), so the fill is a
+fold of the record and survives restart. Compaction starts when the fill
+reaches `BERRY_CONTEXT_PRESSURE` (default 0.75) of the length, and the
+observation before each generation states the length, the count and the fill.
+A model whose length the catalog does not name, or a generation the provider
+did not count, is measured by the projection's bytes instead: compaction starts
+at half of `BERRY_CONTEXT_BYTES`. That byte bound is the Machine's own
+admission wall over what it can see before sending, system, tools, message
+metadata, binary parts and opaque continuation included; it defaults to four
+bytes per context token when the length is known, else to 262144, and is not a
+token count or provider wire size.
+With a pending compactor, the parent may keep
 generating while its complete Context fits. At the hard bound it waits for
 completion, without spending parent Model steps; inputs and other children
 continue. If no available compaction makes admission possible, the invocation

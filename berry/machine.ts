@@ -9,8 +9,9 @@ import { closure } from "./memory/graph.ts"
 import type { Context, Model } from "./model.ts"
 import { Processor, type ExecutionTrace, type InputContent, type ProcessorStatus, type ProcessorTrace } from "./processor/processor.ts"
 import { line, type Registers } from "./processor/registers.ts"
-import { appendValue, type Tool } from "./processor/invocation.ts"
-import { decodeContent, invocationAt, isInvocation, readEvent, requestId } from "./processor/record.ts"
+import { compaction, windowFill, type WindowPolicy } from "./processor/compaction.ts"
+import type { Tool } from "./processor/invocation.ts"
+import { invocationAt, readEvent, requestId } from "./processor/record.ts"
 import { readContextDescriptor } from "./processor/context-descriptor.ts"
 import { contextBytes } from "./processor/context-size.ts"
 
@@ -61,6 +62,11 @@ export type MachineOptions = Readonly<{
   /** Portable working-window bound. An inherited frame also reserves one frozen
    * source window; automatic compaction starts at half the working bound. */
   contextBytes?: number
+  /** THE WINDOW IS THE MODEL'S: the selected model's context length in its own tokens, when the catalog names it;
+   * with it, the fill is the provider's own count of the last generation, and compaction starts at contextPressure
+   * (default 0.75) of the length. Without it, the projection's bytes stand in, at half of contextBytes. */
+  contextTokens?: () => number | undefined
+  contextPressure?: number
   /** Select an ordinary routine from the already imported root closure. */
   compaction?: (root: Address) => Address | undefined
 }>
@@ -118,12 +124,17 @@ export class Machine {
   readonly #deadlineMs: number | undefined
   readonly #contextBytes: number
   readonly #compaction: MachineOptions["compaction"]
+  readonly #contextTokens: MachineOptions["contextTokens"]
+  readonly #contextPressure: number
   #compactionTarget: Address | undefined
 
   constructor(options: MachineOptions) {
     this.#contextBytes = options.contextBytes ?? 256 * 1024
     if (!Number.isSafeInteger(this.#contextBytes) || this.#contextBytes < 1 || this.#contextBytes > Math.floor(Number.MAX_SAFE_INTEGER / 2)) throw new Error("contextBytes must be a positive integer with room for one inherited reserve")
     this.#compaction = options.compaction
+    this.#contextTokens = options.contextTokens
+    this.#contextPressure = options.contextPressure ?? 0.75
+    if (!(this.#contextPressure > 0 && this.#contextPressure <= 1)) throw new Error("contextPressure must lie in (0, 1]")
     if (options.frameSteps !== undefined && (!Number.isSafeInteger(options.frameSteps) || options.frameSteps < 1)) throw new Error("frameSteps must be a positive integer")
     if (options.deadlineMs !== undefined && (!Number.isFinite(options.deadlineMs) || options.deadlineMs <= 0)) throw new Error("deadlineMs must be positive")
     this.#deadlineMs = options.deadlineMs
@@ -343,9 +354,12 @@ export class Machine {
             computation: {
               request: state.compiled.context.request,
               modelSteps: { admitted: frameSteps + 1, ...(frameLimit === undefined ? {} : { limit: frameLimit, remaining: frameLimit - frameSteps - 1 }) },
+              // THE RETURN CYCLE: the observation states that this is the frame's last admitted generation; the
+              // processor then compiles it without tools, so a frame at its step limit ends with words.
+              ...(frameLimit !== undefined && frameSteps + 1 === frameLimit ? { lastGeneration: true } : {}),
             },
             currentGenerationIncluded: true,
-            context: { projectionBytes: contextBytes(state.compiled.context), limitBytes, observationIncluded: false },
+            context: { projectionBytes: contextBytes(state.compiled.context), limitBytes, observationIncluded: false, ...windowFill(this.#memory, state.registers.head, this.#contextTokens?.()) },
           }), [])
           const observed = this.#processor.observation(scope.head(), value)
           state = this.#processor.state(observed)
@@ -408,58 +422,29 @@ export class Machine {
     this.#compactionTarget = target
   }
 
-  /** Policy over ordinary requests, results and base writes. There is no second
-   * pending-summary registry: restart derives the same decision from the line. */
-  #compact(scope: ExecutionLine, pressure = false): boolean {
+  /** Compaction is decided by processor/compaction.ts over the record and executed here: the base write or the
+   * compactor's launch. There is no second pending-summary registry: restart derives the same decision from the line. */
+  #compact(scope: ExecutionLine, atWall = false): boolean {
     const target = this.#compactionTarget
     if (target === undefined) return false
-    const head = scope.head()
-    const state = this.#processor.state(head)
-    if (state.status !== "ready" || state.compiled.target.equals(target)) return false
-    const history = line(this.#memory, head, undefined, "computation")
-    const lastBase = history.findLastIndex(({ event }) => event.kind === "base")
-    const recent = history.slice(lastBase + 1)
-    const beforeBytes = contextBytes(state.compiled.context)
-    for (const { event } of recent.toReversed()) {
-      if (event.kind !== "result" || !invocationAt(this.#memory, event.request, event.slot).tool.equals(target)) continue
-      const request = readEvent(this.#memory, event.request)
-      if (request.kind !== "output") throw new Error("result request is not an output")
-      const sourceBase = this.#processor.registers(request.predecessor).base
-      if (!sourceBase.equals(state.registers.base)) continue
-      const selected = history.findLast(({ event: held }) => {
-        if (held.kind !== "selection") return false
-        const returned = readEvent(this.#memory, held.head)
-        if (returned.kind !== "return" || !returned.value.equals(event.value)) return false
-        const frame = line(this.#memory, held.head, undefined, "computation")[0]?.event
-        return frame?.kind === "frame" && frame.request.equals(event.request) && frame.slot === event.slot
-      })?.event
-      if (selected?.kind !== "selection" || !this.#processor.registers(selected.head).base.equals(sourceBase)) continue
-      const block = this.#memory.get(event.value)!
-      try {
-        if (!decodeContent(block).some(part => part.kind === "data" || part.text.trim() !== "")) continue
-      } catch (error) {
-        const failure = decodeJson(block.data())
-        if (isJsonObject(failure) && typeof failure.error === "string") continue
-        throw error
-      }
-      // Keep the entire call batch and all subsequent arrivals. The delivered
-      // summary stays in its chronological result position, without a wrapper.
-      const next = this.#processor.setBase(head, event.request)
-      const afterBytes = contextBytes(this.#processor.compile(next))
-      const returnedBytes = contextBytes({ system: "", tools: [], messages: state.compiled.context.messages.filter(message => message.role === "user" && "call" in message && message.call === requestId(event.request, event.slot)) })
-      if (beforeBytes - afterBytes <= returnedBytes) continue
-      scope.publish(next, "base")
-      this.#observe?.({ kind: "machine.compaction", head: next.toString(), base: event.request.toString(), result: event.value.toString(), beforeBytes, afterBytes })
+    const state = this.#processor.state(scope.head())
+    if (state.status !== "ready") return false
+    const decision = compaction(this.#memory, this.#processor, state, target, this.#windowPolicy(), atWall)
+    if (decision.kind === "adopt") {
+      scope.publish(decision.next, "base")
+      this.#observe?.({ kind: "machine.compaction", head: decision.next.toString(), base: decision.base.toString(), result: decision.result.toString(), beforeBytes: decision.beforeBytes, afterBytes: decision.afterBytes })
       return true
     }
-    if (state.children.some(child => child.tool.equals(target))) return false
-    // One automatic attempt per unchanged base. A failed or unhelpful result
-    // remains ordinary evidence; the scheduler must not start a retry loop.
-    if (recent.some(({ event }) => event.kind === "output" && event.items.some(item => isInvocation(item) && item.tool.equals(target)))) return false
-    if (lastBase >= 0 && !recent.some(({ event }) => event.kind === "input" || event.kind === "output" || event.kind === "return")) return false
-    if (!pressure && beforeBytes <= this.#contextBytes * 0.5) return false
-    scope.publish(this.#processor.invoke(head, target, appendValue(this.#memory, {})), "step")
-    return true
+    if (decision.kind === "start") {
+      scope.publish(decision.request, "step")
+      return true
+    }
+    return false
+  }
+
+  #windowPolicy(): WindowPolicy {
+    const contextTokens = this.#contextTokens?.()
+    return { contextBytes: this.#contextBytes, contextPressure: this.#contextPressure, ...(contextTokens === undefined ? {} : { contextTokens }) }
   }
 
   #time(): number | undefined {

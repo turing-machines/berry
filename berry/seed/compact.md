@@ -29,6 +29,11 @@ note to a few hundred words when possible; omit repetitive audit detail,
 repeated summaries, your own empty argument and your current machine observation.
 Copy useful explicit sha256: references exactly. Invocation identifiers are
 provenance, not new block references: do not add sha256: to a bare identifier.
+Your budget is a few generations and the machine observation before each one
+states how many remain; the last admitted one comes without tools, so the note
+must stand by then. Load only a detail the note cannot stand without, never a
+whole file: a loaded block costs a generation and its bytes, and an exact
+retained reference costs nothing.
 Your final text is the note; end your turn to return it. The caller
 may have continued while you worked. Your note describes the frozen earlier
 history and will arrive after those newer messages; it does not supersede newer

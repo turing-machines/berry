@@ -1,0 +1,98 @@
+import type { Address } from "../memory/address.ts"
+import type { Memory } from "../memory/memory.ts"
+import { decodeJson, isJsonObject } from "../utils/json.ts"
+import { contextBytes } from "./context-size.ts"
+import { appendValue } from "./invocation.ts"
+import type { Processor, ProcessorState } from "./processor.ts"
+import { decodeContent, invocationAt, isInvocation, readEvent, requestId } from "./record.ts"
+import { lastUsage, line, type Line } from "./registers.ts"
+
+/** COMPACTION is a policy over the record, decided here and executed by Machine: nothing in this file invokes,
+ * schedules or publishes. THE WINDOW IS THE MODEL'S: its capacity is the model's context length in its own tokens,
+ * as the catalog names it, and its fill is the provider's own count of the last generation, as the record carries
+ * it; compaction starts at contextPressure of the length. A model whose length or count the record does not hold is
+ * measured by the projection's bytes over the machine's bound, at half of it. The bytes bound itself is the
+ * machine's admission wall over what it can see before sending. */
+export type WindowPolicy = Readonly<{ contextBytes: number; contextTokens?: number; contextPressure: number }>
+
+export type Fill = Readonly<{ contextTokens?: number; inputTokens?: number; outputTokens?: number; fill?: number }>
+
+/** The fill of a frame's window as the model measured it: the newest generation's tokens over the context length. */
+export const windowFill = (memory: Memory, head: Address, contextTokens: number | undefined): Fill => {
+  const usage = lastUsage(memory, head)
+  if (contextTokens === undefined || usage === undefined) return {}
+  return { contextTokens, inputTokens: usage.input, outputTokens: usage.output, fill: Math.round(((usage.input + usage.output) / contextTokens) * 1000) / 1000 }
+}
+
+export const pressed = (fill: Fill, projectionBytes: number, policy: WindowPolicy): boolean =>
+  fill.fill === undefined ? projectionBytes > policy.contextBytes * 0.5 : fill.fill >= policy.contextPressure
+
+export type Compaction =
+  | Readonly<{ kind: "adopt"; next: Address; base: Address; result: Address; beforeBytes: number; afterBytes: number }>
+  | Readonly<{ kind: "start"; request: Address }>
+  | Readonly<{ kind: "none" }>
+
+type Ready = Extract<ProcessorState, { status: "ready" }>
+
+/** Whether a delivered compactor result may move the base: the result of a compactor started from this base, with
+ * words, and a window that shrinks by more than the result's own message. */
+const adoption = (memory: Memory, processor: Processor, state: Ready, target: Address, history: Line, recent: Line, beforeBytes: number): Compaction | undefined => {
+  for (const { event } of recent.toReversed()) {
+    if (event.kind !== "result" || !invocationAt(memory, event.request, event.slot).tool.equals(target)) continue
+    const request = readEvent(memory, event.request)
+    if (request.kind !== "output") throw new Error("result request is not an output")
+    const sourceBase = processor.registers(request.predecessor).base
+    if (!sourceBase.equals(state.registers.base)) continue
+    const selected = history.findLast(({ event: held }) => {
+      if (held.kind !== "selection") return false
+      const returned = readEvent(memory, held.head)
+      if (returned.kind !== "return" || !returned.value.equals(event.value)) return false
+      const frame = line(memory, held.head, undefined, "computation")[0]?.event
+      return frame?.kind === "frame" && frame.request.equals(event.request) && frame.slot === event.slot
+    })?.event
+    if (selected?.kind !== "selection" || !processor.registers(selected.head).base.equals(sourceBase)) continue
+    const block = memory.get(event.value)!
+    try {
+      if (!decodeContent(block).some(part => part.kind === "data" || part.text.trim() !== "")) continue
+    } catch (error) {
+      const failure = decodeJson(block.data())
+      if (isJsonObject(failure) && typeof failure.error === "string") continue
+      throw error
+    }
+    // The base moves to the launching call batch: it, its receipts and every later message stay, the summary in its
+    // chronological place; only the earlier prefix the compactor read leaves the window.
+    const next = processor.setBase(state.registers.head, event.request)
+    const afterBytes = contextBytes(processor.compile(next))
+    const returnedBytes = contextBytes({ system: "", tools: [], messages: state.compiled.context.messages.filter(message => message.role === "user" && "call" in message && message.call === requestId(event.request, event.slot)) })
+    if (beforeBytes - afterBytes <= returnedBytes) continue
+    return { kind: "adopt", next, base: event.request, result: event.value, beforeBytes, afterBytes }
+  }
+  return undefined
+}
+
+/** The decision at a ready boundary of a frame that is not itself the compactor: adopt a delivered summary, start
+ * a compactor, or nothing. atWall says the frame cannot be admitted as it stands. */
+export const compaction = (memory: Memory, processor: Processor, state: Ready, target: Address, policy: WindowPolicy, atWall: boolean): Compaction => {
+  if (state.compiled.target.equals(target)) return { kind: "none" }
+  const head = state.registers.head
+  const history = line(memory, head, undefined, "computation")
+  const lastBase = history.findLastIndex(({ event }) => event.kind === "base")
+  const recent = history.slice(lastBase + 1)
+  const beforeBytes = contextBytes(state.compiled.context)
+  const adopted = adoption(memory, processor, state, target, history, recent, beforeBytes)
+  if (adopted !== undefined) return adopted
+  if (state.children.some(child => child.tool.equals(target))) return { kind: "none" }
+  // ONE ATTEMPT PER BASE, ONE MORE AT THE WALL: below the hard bound a failed or unhelpful result stays ordinary
+  // evidence and the same base is not compacted again, so no retry loop starts. At the hard bound, where the
+  // alternative is refusing admission, one more attempt follows each stretch of the frame's own work since the
+  // last attempt: an input, or a generation that invoked something other than the compactor. Words alone are
+  // not work, so a failure is never retried on the window that failed.
+  const lastAttempt = recent.findLastIndex(({ event }) => event.kind === "output" && event.items.some(item => isInvocation(item) && item.tool.equals(target)))
+  const work = ({ event }: Line[number]): boolean => event.kind === "input"
+    || (event.kind === "output" && event.source !== "machine" && event.items.some(item => isInvocation(item) && !item.tool.equals(target)))
+  if (lastAttempt >= 0) {
+    if (!atWall || !recent.slice(lastAttempt + 1).some(work)) return { kind: "none" }
+  } else if (lastBase >= 0 && !recent.some(({ event }) => event.kind === "input" || event.kind === "output" || event.kind === "return")) return { kind: "none" }
+  if (!atWall && !pressed(windowFill(memory, head, policy.contextTokens), beforeBytes, policy)) return { kind: "none" }
+  return { kind: "start", request: processor.invoke(head, target, appendValue(memory, {})) }
+}

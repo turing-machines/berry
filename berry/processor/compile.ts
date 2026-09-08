@@ -286,6 +286,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   const pending = new Set<string>()
   const deferred: ContextMessage[] = []
   let generating = false
+  let lastGeneration = false
   // Message offsets come from delivery order. A base cannot start inside a
   // native exchange or before an arrival deferred behind an in-flight response.
   const boundaries = new Map<string, number>([[computationStart(state).toString(), inheritedCount]])
@@ -331,6 +332,10 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     if (event.kind === "observation" && address.equals(state.head)) {
       const block = memory.get(event.value)
       if (block === undefined) throw new Error(`observation value does not stand: ${event.value}`)
+      // THE RETURN CYCLE: an observation naming this generation the frame's last compiles a window without tools,
+      // so the frame ends with words rather than an invocation nothing could admit.
+      const stated = inlineValue(block)
+      if (isJsonObject(stated) && isJsonObject(stated["computation"]) && stated["computation"]["lastGeneration"] === true) lastGeneration = true
       const projected = valueProjection(block, resultBytes)
       addresses.add(event.value.toString())
       for (const visible of projected.addresses) addresses.add(visible.toString())
@@ -458,7 +463,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     request: invoked.request,
     system,
     messages: Object.freeze(messages),
-    tools: Object.freeze([...contexts.map((binding) => binding.definition), ...tools.bindings.map((binding) => binding.definition), ...visibleInvocation(memory, tools, visible)]),
+    tools: Object.freeze(lastGeneration ? [] : [...contexts.map((binding) => binding.definition), ...tools.bindings.map((binding) => binding.definition), ...visibleInvocation(memory, tools, visible)]),
     addresses: visible,
   })
   return Object.freeze({ target: invoked.target, context, contexts: Object.freeze(contexts) })

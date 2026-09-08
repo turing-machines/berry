@@ -431,3 +431,77 @@ test("a restored result from a closed frame cannot stand in for a summary of inh
   await machine.run(3)
   assert.ok(machine.registers.base.equals(origin))
 })
+
+test("THE WINDOW IS THE MODEL'S: compaction starts at the pressure of the provider's own token count over the catalog's context length, and the record carries the count", { timeout: 10_000 }, async () => {
+  const memory = volatileMemory()
+  const compact = descriptor(memory, "compact")
+  const root = descriptor(memory, "root", [compact])
+  let summaries = 0
+  let parentGenerations = 0
+  const parents: Context[] = []
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 10_000_000, contextTokens: () => 1000, contextPressure: 0.75, compaction: () => compact, model: () => ({ generate: async context => {
+    if (context.system === "compact") { summaries += 1; return ScriptedModel.say("note") }
+    parents.push(context)
+    parentGenerations += 1
+    return parentGenerations === 1 ? { ...ongoing("work"), usage: { input: 800, output: 20 } } : ScriptedModel.say("done")
+  } }) })
+  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  machine.input([{ kind: "text", text: "start" }])
+  await machine.run(8)
+  assert.equal(summaries, 1, "a fill of 0.82 over a pressure of 0.75 starts the compactor although the projection is a few hundred bytes")
+  const sample = parents[1]?.messages.filter(isObservation).at(-1)?.content.find(part => part.kind === "data")
+  assert.ok(sample !== undefined && sample.kind === "data")
+  const observed = decodeJson(sample.data) as { context: { contextTokens: number; inputTokens: number; outputTokens: number; fill: number } }
+  assert.deepEqual([observed.context.contextTokens, observed.context.inputTokens, observed.context.outputTokens, observed.context.fill], [1000, 800, 20, 0.82], "the observation states the window's fill as the model measured it")
+  const carried = machine.trace().events.find(({ event }) => event.kind === "output" && event.usage !== undefined)
+  assert.ok(carried !== undefined && carried.event.kind === "output")
+  assert.deepEqual(carried.event.usage, { input: 800, output: 20 }, "the provider's count rides the output event in the record")
+  assert.equal(machine.status, "terminal")
+})
+
+test("ONE MORE AT THE WALL: a failed compactor is not retried below the bound, and is retried at the bound after the frame's own work", { timeout: 10_000 }, async () => {
+  const memory = volatileMemory()
+  const compact = descriptor(memory, "compact")
+  const root = descriptor(memory, "root", [compact])
+  let summaries = 0
+  let parentGenerations = 0
+  let adopted = 0
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 30_000, compaction: () => compact, observe: event => { if (event.kind === "machine.compaction") adopted += 1 }, model: () => ({ generate: async context => {
+    if (context.system === "compact") { summaries += 1; if (summaries === 1) throw new Error("summary unavailable"); return ScriptedModel.say("note") }
+    parentGenerations += 1
+    if (parentGenerations === 1) return ScriptedModel.call("store", { value: 1 })
+    if (parentGenerations === 2) return ongoing("new ".repeat(6000))
+    return ScriptedModel.say("done")
+  } }) })
+  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  machine.input([{ kind: "text", text: "old ".repeat(5000) }])
+  await machine.run(12)
+  assert.equal(summaries, 2, "one attempt below the bound; at the bound, one more after the frame invoked something other than the compactor")
+  assert.equal(adopted, 1, "the second summary moved the base")
+  assert.equal(machine.status, "terminal")
+})
+
+test("THE RETURN CYCLE: the last admitted generation of a frame carries no tools, so a frame at its step limit ends with words", { timeout: 10_000 }, async () => {
+  const memory = volatileMemory()
+  const worker = descriptor(memory, "worker")
+  const root = descriptor(memory, "root", [worker])
+  const workerContexts: Context[] = []
+  let rootGenerations = 0
+  const failures: string[] = []
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, frameSteps: 2, observe: event => { if (event.kind === "machine.invocation.failure") failures.push(event.reason) }, model: () => ({ generate: async context => {
+    if (context.system === "worker") {
+      workerContexts.push(context)
+      return context.tools.length === 0 ? ScriptedModel.say("the note") : ScriptedModel.call("store", { value: 1 })
+    }
+    rootGenerations += 1
+    return rootGenerations === 1 ? ScriptedModel.call("worker", {}) : ScriptedModel.say("done")
+  } }) })
+  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  machine.input([{ kind: "text", text: "go" }])
+  await machine.run(12)
+  assert.equal(workerContexts.length, 2, "the worker generated twice: an act, then the return cycle")
+  assert.ok(workerContexts[0]!.tools.length > 0 && workerContexts[1]!.tools.length === 0, "the second admission, the frame's last, offered no tools")
+  assert.deepEqual(failures, [], "the frame returned instead of exceeding its steps")
+  assert.match(text(machine.compile()), /the note/, "the worker's words reached the root")
+  assert.equal(machine.status, "terminal")
+})

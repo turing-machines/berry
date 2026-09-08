@@ -74,6 +74,10 @@ const brokenTransport = (error: unknown): boolean => {
   return error instanceof TypeError && /fetch failed|terminated|network|socket/i.test(error.message)
 }
 
+/** The provider's own token count rides the generation: the fill of the model's window, measured by the model. */
+const withUsage = (generation: Generation, completion: Response): Generation =>
+  completion.usage == null ? generation : { ...generation, usage: { input: completion.usage.input_tokens, output: completion.usage.output_tokens } }
+
 const retryReason = (error: unknown, provider: ResponsesIdentity["provider"]): "route" | "rate" | "server" | "connection" | undefined => {
   if (brokenTransport(error)) return "connection"
   if (error instanceof ResponsesError) return error.code === "server_error" ? "server" : error.code === "rate_limit_exceeded" ? "rate" : undefined
@@ -123,7 +127,7 @@ export class ResponsesModel implements Model {
           const requestOptions = signal === undefined ? undefined : { signal }
           if (options.reasoningWall !== undefined) return await this.#walled(client, request, options.reasoningWall, log, requestOptions)
           const completion = await client.responses.create(request, requestOptions)
-          return { completion, generation: responsesGeneration(this.#identity, completion) }
+          return { completion, generation: withUsage(responsesGeneration(this.#identity, completion), completion) }
         } catch (error) {
           const reason = retryReason(error, options.provider)
           const waitMs = Math.min(500 * 2 ** (attempt - 1), BACKOFF_CAP_MS)
@@ -178,6 +182,6 @@ export class ResponsesModel implements Model {
       streamEnd("ended")
       throw new OpenAI.APIConnectionError({ message: `${this.#identity.model} stream ended before its final event` })
     }
-    return { completion: final, generation: responsesGeneration(this.#identity, final) }
+    return { completion: final, generation: withUsage(responsesGeneration(this.#identity, final), final) }
   }
 }

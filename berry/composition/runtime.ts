@@ -144,7 +144,12 @@ export class Composition {
         return { generate: (context, signal) => model.generate(context, signal, held) }
       },
       resultBytes: this.environment.integer("BERRY_RESULT_BYTES", 16 * 1024),
-      contextBytes: this.environment.integer("BERRY_CONTEXT_BYTES", 256 * 1024),
+      // THE WINDOW IS THE MODEL'S: pressure is the provider's own token count over the catalog's context length, and
+      // compaction starts at BERRY_CONTEXT_PRESSURE of it; BERRY_CONTEXT_BYTES is the machine's admission wall over
+      // the bytes it can see before sending, four bytes per context token when the length is known, else 256 KB.
+      contextTokens: () => catalog.entry(this.#modelName).context,
+      contextPressure: Number(this.environment.get("BERRY_CONTEXT_PRESSURE") ?? "0.75"),
+      contextBytes: this.environment.integer("BERRY_CONTEXT_BYTES", 0) > 0 ? this.environment.integer("BERRY_CONTEXT_BYTES", 0) : ((tokens) => tokens === undefined ? 256 * 1024 : 4 * tokens)(catalog.entry(this.#modelName).context),
       compaction: root => readContextDescriptor(memory, root).tools.find(address => readContextDescriptor(memory, address).name === "compact"),
       tools: connected,
       observe: diagnostics.observe,

@@ -8,7 +8,7 @@ import { jsonObject } from "../utils/json.ts"
 import { mediaType } from "../utils/media.ts"
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import type { Context, Generation, GenerationItem } from "../model.ts"
+import type { Context, Generation, Usage, GenerationItem } from "../model.ts"
 import { compile as compileContext, type Compiled } from "./compile.ts"
 import { appendContent, appendEvent, eventReader, isInvocation, isOutputContent, requestId, type Content, type Data, type Invocation, type OutputItem } from "./record.ts"
 import { line, predecessor, registers, type Line, type Registers } from "./registers.ts"
@@ -236,19 +236,19 @@ export class Processor {
     const content = items.filter(isOutputContent)
     if (generation.finishReason === "stop" && !unread) {
       const value = appendContent(this.#memory, content)
-      const completed = appendEvent(this.#memory, { kind: "return", predecessor: head, value, ...continuation })
+      const completed = appendEvent(this.#memory, { kind: "return", predecessor: head, value, ...continuation, ...(generation.usage === undefined ? {} : { usage: generation.usage }) })
       this.#observe?.({ kind: "processor.return", address: completed.toString(), value: value.toString() })
       this.#observe?.({ kind: "processor.step.end", before: before.head.toString(), after: completed.toString() })
       return completed
     }
 
-    const after = this.#output(head, items, continuation)
+    const after = this.#output(head, items, continuation, undefined, generation.usage)
     this.#observe?.({ kind: "processor.step.end", before: before.head.toString(), after: after.toString() })
     return after
   }
 
-  #output(head: Address, items: readonly OutputItem[], continuation: Readonly<{ continuation?: Data }>, source?: "machine"): Address {
-    const output = appendEvent(this.#memory, { kind: "output", predecessor: head, items, ...continuation, ...(source === undefined ? {} : { source }) })
+  #output(head: Address, items: readonly OutputItem[], continuation: Readonly<{ continuation?: Data }>, source?: "machine", usage?: Usage): Address {
+    const output = appendEvent(this.#memory, { kind: "output", predecessor: head, items, ...continuation, ...(source === undefined ? {} : { source }), ...(usage === undefined ? {} : { usage }) })
     this.#observe?.({
       kind: "processor.output",
       address: output.toString(),

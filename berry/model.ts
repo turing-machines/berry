@@ -16,10 +16,15 @@ export type FinishReason = "stop" | "tool" | "limit"
 /** Opaque model protocol state, associated with exactly one assistant generation. */
 export type Continuation = Readonly<{ data: Uint8Array; mediaType: string }>
 
+/** The provider's own count of one generation's prompt and output tokens: the fill of the model's window, as the
+ * model itself measured it. */
+export type Usage = Readonly<{ input: number; output: number }>
+
 export type Generation = Readonly<{
   items: readonly GenerationItem[]
   finishReason: FinishReason
   continuation?: Continuation
+  usage?: Usage
   /** With finishReason limit: what the output limit cut, stated for the rejection that teaches. */
   limit?: string
 }>

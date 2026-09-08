@@ -6,6 +6,7 @@ import { parseReference, reference, textReferences } from "./references.ts"
 import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Block } from "../memory/block.ts"
+import type { Usage } from "../model.ts"
 
 
 type Text = Readonly<{ kind: "text"; text: string }>
@@ -30,8 +31,8 @@ export type Event =
   | Readonly<{ kind: "observation"; predecessor: Address; value: Address }>
   | Readonly<{ kind: "base"; predecessor: Address; value: Address }>
   | Readonly<{ kind: "rejection"; predecessor: Address; reason: string }>
-  | Readonly<{ kind: "output"; predecessor: Address; items: readonly OutputItem[]; continuation?: Data; source?: "machine" }>
-  | Readonly<{ kind: "return"; predecessor: Address; value: Address; continuation?: Data }>
+  | Readonly<{ kind: "output"; predecessor: Address; items: readonly OutputItem[]; continuation?: Data; source?: "machine"; usage?: Usage }>
+  | Readonly<{ kind: "return"; predecessor: Address; value: Address; continuation?: Data; usage?: Usage }>
   | Readonly<{ kind: "result"; predecessor: Address; request: Address; slot: number; value: Address }>
 
 export const contentEdges = (content: Content): readonly Address[] => content.flatMap((part) => part.kind === "text" ? [] : [part.address])
@@ -74,6 +75,7 @@ const eventJson = (event: Event, edges: readonly Address[]): Json => {
   const edge = indexer(edges)
   const continuation = (event.kind === "output" || event.kind === "return") && event.continuation !== undefined
     ? { continuation: contentJson(event.continuation, edge) } : {}
+  const usage = (event.kind === "output" || event.kind === "return") && event.usage !== undefined ? { usage: { input: event.usage.input, output: event.usage.output } } : {}
   switch (event.kind) {
     case "origin": return { event: "origin", target: edge(event.target), argument: edge(event.argument) }
     case "frame": return { event: "frame", request: edge(event.request), slot: event.slot }
@@ -82,8 +84,8 @@ const eventJson = (event: Event, edges: readonly Address[]): Json => {
     case "observation": return { event: "observation", predecessor: edge(event.predecessor), value: edge(event.value) }
     case "base": return { event: "base", predecessor: edge(event.predecessor), value: edge(event.value) }
     case "rejection": return { event: "rejection", predecessor: edge(event.predecessor), reason: event.reason }
-    case "output": return { event: "output", predecessor: edge(event.predecessor), items: event.items.map((item) => isInvocation(item) ? invocationJson(item, edge) : contentJson(item, edge)), ...continuation, ...(event.source === undefined ? {} : { source: event.source }) }
-    case "return": return { event: "return", predecessor: edge(event.predecessor), value: edge(event.value), ...continuation }
+    case "output": return { event: "output", predecessor: edge(event.predecessor), items: event.items.map((item) => isInvocation(item) ? invocationJson(item, edge) : contentJson(item, edge)), ...continuation, ...usage, ...(event.source === undefined ? {} : { source: event.source }) }
+    case "return": return { event: "return", predecessor: edge(event.predecessor), value: edge(event.value), ...continuation, ...usage }
     case "result": return { event: "result", predecessor: edge(event.predecessor), request: edge(event.request), slot: event.slot, value: edge(event.value) }
   }
 }
@@ -114,6 +116,15 @@ const parseInvocation = (value: Readonly<Record<string, Json>>, edges: readonly 
   ? undefined
   : { kind: "invoke", tool: edgeAt(edges, value["invoke"], "invocation tool"), argument: edgeAt(edges, value["argument"], "invocation argument") }
 
+/** The provider's token count rides the event that consumed it; absent for machine-authored outputs and older records. */
+const parseUsage = (value: Json | undefined): Readonly<{ usage?: Usage }> => {
+  if (value === undefined) return {}
+  const held = jsonObject(value, "usage")
+  const input = held["input"], output = held["output"]
+  if (!Number.isSafeInteger(input) || (input as number) < 0 || !Number.isSafeInteger(output) || (output as number) < 0) throw new Error("usage must carry non-negative integer input and output")
+  return { usage: { input: input as number, output: output as number } }
+}
+
 const parseContinuation = (value: Json | undefined, edges: readonly Address[]): Readonly<{ continuation?: Data }> => {
   if (value === undefined) return {}
   const part = parseContent([value], edges)[0]
@@ -143,7 +154,7 @@ const parseEvent = (value: Json, edges: readonly Address[]): Event => {
       throw new Error("output item is invalid")
     })
     if (event["source"] !== undefined && (event["source"] !== "machine" || items.length === 0 || !items.every(isInvocation) || event["continuation"] !== undefined)) throw new Error("machine output must contain invocations only")
-    return { kind, predecessor: edgeAt(edges, event["predecessor"], "output predecessor"), items, ...parseContinuation(event["continuation"], edges), ...(event["source"] === "machine" ? { source: "machine" as const } : {}) }
+    return { kind, predecessor: edgeAt(edges, event["predecessor"], "output predecessor"), items, ...parseContinuation(event["continuation"], edges), ...parseUsage(event["usage"]), ...(event["source"] === "machine" ? { source: "machine" as const } : {}) }
   }
   if (kind === "return") {
     return {
@@ -151,6 +162,7 @@ const parseEvent = (value: Json, edges: readonly Address[]): Event => {
       predecessor: edgeAt(edges, event["predecessor"], "return predecessor"),
       value: edgeAt(edges, event["value"], "return value"),
       ...parseContinuation(event["continuation"], edges),
+      ...parseUsage(event["usage"]),
     }
   }
   if (kind === "result") {
