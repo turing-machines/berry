@@ -45,6 +45,9 @@ def fold(trial: Path) -> dict:
     berry = trial / "agent" / "berry"
     log = berry / "berry.log"
     row = {"trial": trial.name.split("__")[0], "reward": exception or reward}
+    # The commit the trial installed, as the install line spells it (a job pins one; earlier jobs archived HEAD per trial).
+    installed = re.search(r"echo ([0-9a-f]{7,}) > \$HOME/berry/\.berry-commit", (trial / "trial.log").read_text(errors="replace")) if (trial / "trial.log").exists() else None
+    row["commit"] = installed.group(1) if installed else None
     if not log.exists():
         return row
     events = list(trace(log))
@@ -166,7 +169,7 @@ def block_data(path: Path) -> bytes:
     return raw[4 + 32 * edges:]
 
 
-columns = ["trial", "reward", "gens", "closing", "after", "overrun", "cache", "drops", "walls", "released", "stdin", "look", "lookWrites", "probes", "leaks", "batches", "spread", "refusals", "reads", "chain"]
+columns = ["trial", "commit", "reward", "gens", "closing", "after", "overrun", "cache", "drops", "walls", "released", "stdin", "look", "lookWrites", "probes", "leaks", "batches", "spread", "refusals", "reads", "chain"]
 for job in sys.argv[1:]:
     rows = [fold(trial) for trial in sorted(Path(job).iterdir()) if (trial / "result.json").exists()]
     print(f"## {Path(job).name}")

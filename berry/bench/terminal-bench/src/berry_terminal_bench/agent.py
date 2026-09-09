@@ -91,11 +91,13 @@ class BerryAgent(BaseInstalledAgent):
 
     @staticmethod
     def _archive() -> tuple[Path, str]:
-        """The committed tree as one tarball, built once per commit — the container gets the repo without any credential."""
-        commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO_ROOT, check=True, capture_output=True, text=True).stdout.strip()
+        """The committed tree as one tarball, built once per commit; the container gets the repo without any credential.
+        The job pins its commit: BENCH_COMMIT, set by run.sh at launch, names the tree every trial installs, so a
+        commit made while the job runs never reaches it; without it, the trial archives HEAD as it stands."""
+        commit = os.environ.get("BENCH_COMMIT") or subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO_ROOT, check=True, capture_output=True, text=True).stdout.strip()
         archive = Path(tempfile.gettempdir()) / f"berry-{commit}.tar.gz"
         if not archive.exists():
-            subprocess.run(["git", "archive", "--format=tar.gz", "-o", str(archive), "HEAD"], cwd=REPO_ROOT, check=True)
+            subprocess.run(["git", "archive", "--format=tar.gz", "-o", str(archive), commit], cwd=REPO_ROOT, check=True)
         return archive, commit
 
     @staticmethod

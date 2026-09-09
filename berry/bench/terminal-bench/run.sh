@@ -8,6 +8,10 @@ cd "$(dirname "$0")"
 [ -f ../../../.env ] && set -a && . ../../../.env && set +a
 [ -d .venv ] || { uv venv --python 3.12 .venv && . .venv/bin/activate && uv pip install -e .; }
 . .venv/bin/activate
+# The job pins its commit at launch: every trial installs the same tree, whatever HEAD becomes while the job runs
+# (round f of 2026-09-09 mixed three commits because each trial archived HEAD at its own install).
+export BENCH_COMMIT="${BENCH_COMMIT:-$(git rev-parse --short HEAD)}"
+echo "berry commit ${BENCH_COMMIT}"
 if [ -n "${BENCH_DATASET_PATH:-}" ]; then
   dataset=(-p "$BENCH_DATASET_PATH")
 else
