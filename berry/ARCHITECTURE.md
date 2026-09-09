@@ -766,7 +766,11 @@ one. The ceiling is a fold's number: over 3114 productive generations hidden
 reasoning stood at 4 s median and 62 s at the 99th percentile, every
 generation the output limit cut with nothing visible had reasoned 100 to
 250 s, and a wall's cut was followed by a productive generation in 54 of 56
-cases. The cut names its channel: a generation the output limit cut with
+cases. The wall after a wall stands at half the ceiling: the generation that
+follows a walled one recovers in 3.5 s median when it recovers and spirals
+again in two of five cases (49 recoveries against 31 second spirals over rounds
+g, h and the failing set), so the second spiral is cut at half the cost while
+one recovery in ten pays a wall. The cut names its channel: a generation the output limit cut with
 nothing visible was hidden reasoning to the limit and its rejection says so
 with the count and the road (decide, then act); a cut after words names the
 reasoning spent; a cut that lost a call names the call, its argument's size

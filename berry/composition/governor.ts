@@ -1,6 +1,7 @@
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { readEvent } from "../processor/record.ts"
+import { REASONING_WALL_REASON } from "../processor/processor.ts"
 import { decodeJson, isJsonObject } from "../utils/json.ts"
 
 /** The wall governor: composition policy over the record, timeless in the processor. The effort switch after a
@@ -32,10 +33,20 @@ export type WallPolicy = Readonly<{ reasoningShare: number; reasoningCeilingMs: 
  * ordinary generation fells every generation as the clock runs down). The whole generation ends before the
  * reserve, the constant plus one generation at the measured pace, and the last generation, admitted within the
  * reserve, at the clock itself. */
-export const walls = (remainingMs: number, medianMs: number, policy: WallPolicy): Readonly<{ reasoningWallMs: number; generationWallMs: number }> => {
+export const walls = (remainingMs: number, medianMs: number, policy: WallPolicy, afterWall = false): Readonly<{ reasoningWallMs: number; generationWallMs: number }> => {
   const reserve = policy.returnReserveMs + medianMs
+  // The wall after a wall stands at half the ceiling: the generation that follows a walled one recovers in 3.5 s
+  // median and 59 s at the 90th percentile when it recovers, and spirals again in two of five cases (rounds g, h and
+  // the failing set, 2026-09-09: 49 recoveries, 31 second spirals), so the second spiral is cut at half the cost.
+  const ceiling = afterWall ? policy.reasoningCeilingMs / 2 : policy.reasoningCeilingMs
   return {
-    reasoningWallMs: Math.max(1, Math.round(Math.max(Math.min(policy.reasoningShare * remainingMs, policy.reasoningCeilingMs), medianMs))),
+    reasoningWallMs: Math.max(1, Math.round(Math.max(Math.min(policy.reasoningShare * remainingMs, ceiling), medianMs))),
     generationWallMs: Math.max(1, Math.round(remainingMs <= reserve ? remainingMs : remainingMs - reserve)),
   }
+}
+
+/** Whether the frame's last event is the wall's own rejection: the generation to come follows a walled one. */
+export const afterWall = (memory: Memory, head: Address): boolean => {
+  const event = readEvent(memory, head)
+  return event.kind === "rejection" && event.reason === REASONING_WALL_REASON
 }

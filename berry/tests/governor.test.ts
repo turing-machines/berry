@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
-import { pace, walls } from "../composition/governor.ts"
+import { afterWall, pace, walls } from "../composition/governor.ts"
+import { REASONING_WALL_REASON } from "../processor/processor.ts"
 import { edgeSet } from "../memory/block.ts"
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
@@ -32,4 +33,17 @@ test("the walls: hidden reasoning takes the share of what remains under the ceil
   assert.deepEqual(walls(100_000, 54_000, policy), { reasoningWallMs: 54_000, generationWallMs: 31_000 }, "the wall stands above the pace")
   assert.deepEqual(walls(10_000, 4_000, policy), { reasoningWallMs: 4_000, generationWallMs: 10_000 }, "within the reserve the last generation has the clock itself")
   assert.deepEqual(walls(0, 0, policy), { reasoningWallMs: 1, generationWallMs: 1 }, "never zero: a zero wall is no wall to the adapter")
+  assert.deepEqual(walls(3_600_000, 4_000, policy, true), { reasoningWallMs: 60_000, generationWallMs: 3_581_000 }, "the wall after a wall stands at half the ceiling")
+  assert.deepEqual(walls(100_000, 54_000, policy, true), { reasoningWallMs: 54_000, generationWallMs: 31_000 }, "and never below the pace")
+})
+
+test("the wall after a wall: the frame's last event being the wall's own rejection is what the governor reads", () => {
+  const memory = volatileMemory()
+  const processor = new Processor(memory, { resultBytes: 4096 })
+  const origin = processor.origin(descriptor(memory), appendValue(memory, {}))
+  assert.equal(afterWall(memory, origin), false)
+  const walled = processor.step(processor.state(origin), { items: [], finishReason: "limit", limit: REASONING_WALL_REASON })
+  assert.equal(afterWall(memory, walled), true, "a generation the wall cut is the wall's rejection")
+  const empty = processor.step(processor.state(origin), { items: [], finishReason: "limit" })
+  assert.equal(afterWall(memory, empty), false, "another rejection is not the wall's")
 })

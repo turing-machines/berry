@@ -81,7 +81,7 @@ export const eventJson = (memory: Memory, event: ComputerEvent, inline = INLINE_
 /** The observation road: a stream within the inline bound rests in the receipt; a longer one rests once as an
  * addressed Block the receipt names with its size, the part shown and the head, so the model pages it with load or
  * places it with write_file {from} without retyping a character. The part shown is named, never mistaken for the
- * whole (db-wal-recovery 2026-09-08: bytes past the head retyped from memory, 176 wrong). */
+ * whole (db-wal-recovery 2026-09-08: bytes past the head retyped from memory, 176 typed and 624 omitted). */
 export const streamJson = (memory: Memory, bytes: Uint8Array, inline = INLINE_BYTES): Json => {
   if (bytes.length === 0) return ""
   if (bytes.length <= inline) return textOrHex(bytes)

@@ -320,7 +320,7 @@ export class ComputerTools {
             ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
             ...(run.liveness === undefined ? {} : { liveness: livenessWords(run.liveness) }),
             // the receipt names the journal: every line's whole output rests on the computer, so bytes the receipt showed
-            // are copied from there and never retyped (db-wal-recovery 2026-09-08: 11 of 50 xxd lines retyped, 176 wrong).
+            // are copied from there and never retyped (db-wal-recovery 2026-09-08: 11 of 50 xxd lines retyped, 176 bytes typed and 624 omitted).
             ...(session.journal === undefined ? {} : { journal: session.journal }),
             ...(run.timedOut ? { outcome: "released", process: id, delivered: { stdout: out.length, stderr: err.length } } : {}),
             ...(moved ? { files: filesJson(changes!) } : {}),
