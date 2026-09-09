@@ -1,7 +1,7 @@
 import { compareText } from "../utils/text.ts"
 import { closeSync, constants, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeSync } from "node:fs"
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path"
-import type { Files, FileValue } from "../world/files.ts"
+import { dirname, isAbsolute, relative, resolve, sep, join } from "node:path"
+import type { Files, FileStat, FileValue } from "../world/files.ts"
 
 export type FileSystemOptions = Readonly<{
   /** Where relative paths resolve: the workspace. */
@@ -17,6 +17,9 @@ export type FileSystemOptions = Readonly<{
 const inside = (directory: string, path: string): boolean => path === directory || path.startsWith(directory.endsWith(sep) ? directory : `${directory}${sep}`)
 
 /** Confined host filesystem mechanics. Graph encoding belongs to World. */
+/** Directories a survey does not enter: the machine's own, the package cache, the source control store. */
+const UNSURVEYED: ReadonlySet<string> = new Set([".git", "node_modules", ".tmp", ".berry"])
+
 export class FileSystem implements Files {
   readonly #root: string
   readonly #confinement: string
@@ -145,6 +148,41 @@ export class FileSystem implements Files {
       path = resolve(parent, `.berry-write-${process.pid}-${this.#temporary}`)
     } while (existsSync(path))
     return path
+  }
+
+  /** The workspace's regular files, paths relative to the root, within the entries bound; symbolic links and the
+   * directories a machine never treats as its work (.git, node_modules, .tmp, .berry) are not entered. */
+  survey(entries: number): Readonly<{ files: readonly FileStat[]; partial: boolean }> {
+    const files: FileStat[] = []
+    let seen = 0
+    let partial = false
+    const walk = (directory: string, spoken: string): void => {
+      let names: import("node:fs").Dirent[]
+      try { names = readdirSync(directory, { withFileTypes: true }) } catch { return }
+      for (const entry of names.sort((left, right) => compareText(left.name, right.name))) {
+        if (partial) return
+        if ((seen += 1) > entries) { partial = true; return }
+        const path = spoken === "" ? entry.name : `${spoken}/${entry.name}`
+        if (entry.isSymbolicLink()) continue
+        if (entry.isDirectory()) { if (!UNSURVEYED.has(entry.name)) walk(join(directory, entry.name), path); continue }
+        if (!entry.isFile()) continue
+        try { const stat = lstatSync(join(directory, entry.name)); files.push({ path, size: stat.size, mtimeMs: stat.mtimeMs }) } catch { /* gone between the listing and the stat */ }
+      }
+    }
+    walk(this.#root, "")
+    return { files: Object.freeze(files), partial }
+  }
+
+  /** One file as it stands, its path spelled relative to the root when it lies under it, else as given. */
+  stat(path: string): FileStat | undefined {
+    let target: string
+    try { target = this.#target(path) } catch { return undefined }
+    try {
+      const stat = lstatSync(target)
+      if (!stat.isFile()) return undefined
+      const under = relative(this.#root, target)
+      return { path: under.startsWith("..") || isAbsolute(under) ? path : under.split(sep).join("/"), size: stat.size, mtimeMs: stat.mtimeMs }
+    } catch { return undefined }
   }
 
   #target(path: string): string {

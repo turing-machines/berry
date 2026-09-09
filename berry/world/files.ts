@@ -1,3 +1,4 @@
+import type { Workspace } from "./workspace.ts"
 import { encodeUtf8, decodeUtf8 } from "../utils/utf8.ts"
 import { compareText } from "../utils/text.ts"
 import { decodeJson, encodeJson, isJsonObject, type Json } from "../utils/json.ts"
@@ -12,10 +13,16 @@ export type FileValue =
   | Readonly<{ kind: "file"; size: number; read(): Uint8Array }>
   | Readonly<{ kind: "directory"; entries: readonly Readonly<{ name: string; value: FileValue }>[] }>
 
-/** The host filesystem boundary. Paths and mutable directory state stop here. */
+/** One regular file as a survey sees it: its path as the workspace spells it, its size and its modification time. */
+export type FileStat = Readonly<{ path: string; size: number; mtimeMs: number }>
+
+/** The host filesystem boundary. Paths and mutable directory state stop here. A computer that can survey its
+ * workspace lists its regular files within an entries bound, `partial` when the bound cut the walk, and stats one. */
 export interface Files {
   read(path: string): FileValue | undefined
   write(path: string, value: FileValue): void
+  survey?(entries: number): Readonly<{ files: readonly FileStat[]; partial: boolean }>
+  stat?(path: string): FileStat | undefined
 }
 
 export type FileLimits = Readonly<{
@@ -442,12 +449,14 @@ export class FileTools {
   readonly tools: readonly Tool[]
   readonly #files: Files
   readonly #limits: FileLimits
+  readonly #workspace: Workspace | undefined
   /** The author's own content needs no standing proof: per path, the content this tool last put there, by write_file
    * or edit_file, in this process's life; a path standing with exactly that content was seen, and write_file
    * replaces it without replace. */
   readonly #written = new Map<string, Address>()
 
-  constructor(files: Files, limits: FileLimits) {
+  constructor(files: Files, limits: FileLimits, workspace?: Workspace) {
+    this.#workspace = workspace
     for (const [name, value] of Object.entries(limits)) if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${name} limit must be a positive integer`)
     this.#files = files
     this.#limits = Object.freeze({ ...limits })
@@ -480,7 +489,9 @@ export class FileTools {
           try { const text = decodeUtf8(bytes); total = text === "" ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0) } catch { total = undefined }
           if (total !== undefined && window.start > total) throw new Error(`${name}.start_line ${window.start} is past the end of ${path} (${total} lines); start_line is a line number, at most ${total}`)
         }
-        return memory.append(bytes, [])
+        const address = memory.append(bytes, [])
+        this.#workspace?.saw(path, address)
+        return address
       },
       readFileWindow)
   }
@@ -537,6 +548,7 @@ export class FileTools {
         } else if (args["replace"] !== undefined) throw new Error(`${name}.replace names standing content, but nothing stands at ${path}; write without replace`)
         if (outcome !== "stood") this.#files.write(path, fileValue(block.data()))
         this.#written.set(path, source)
+        this.#workspace?.saw(path, source)
         // A replaced receipt names what it replaced, so the earlier version is one write_file {from, replace} away.
         return appendValue(memory, { file: reference(source), path, bytes: block.data().length, outcome, ...(outcome === "replaced" ? { replaced: reference(standing!) } : {}) }, `${name} receipt`)
       })
@@ -597,6 +609,7 @@ export class FileTools {
         if (!unchanged && stale) throw staleRefusal()
         if (!unchanged) this.#files.write(path, fileValue(resultBytes))
         this.#written.set(path, result)
+        this.#workspace?.saw(path, result)
         return appendValue(memory, { file: reference(result), bytes: resultBytes.length, changed: applied.changed, ...(unchanged ? { note: `every edit already stood; ${path} was not written` } : {}) }, `${name} receipt`)
       })
   }

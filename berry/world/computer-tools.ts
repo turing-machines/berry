@@ -1,3 +1,5 @@
+import { reference } from "../processor/references.ts"
+import type { Changes, FileChange, Workspace } from "./workspace.ts"
 import { encodeUtf8 } from "../utils/utf8.ts"
 import { observeSafely } from "../utils/observation.ts"
 import { isJsonObject, type Json } from "../utils/json.ts"
@@ -20,7 +22,7 @@ const BASH_WALL_MS = 120_000
  * child frame's result or operator input wakes this machine; a process is read by stdin. What the process outlives
  * is the computer's own law: the shared computer keeps it, the sandbox ends with the machine. */
 const spawnRoad = (persistent: boolean): string => `Any process expected to outlive one foreground wall, a server, a REPL, a watcher, a job whose end is awaited, runs under spawn: its output and its exit are read by stdin {process, waitMs}, which returns when the process exits, its output pauses, or waitMs elapses; nothing but a child frame's result or operator input wakes this machine. ${persistent ? "It stays after this machine stops, as long as the computer stands." : "It ends with this machine's sandbox."}`
-const RECEIPT_FIELDS = `The receipt: ok (the line ran, whatever it returned), exitCode and signal, ms, cwd (the directory the line started in), stdout and stderr (inline within ${INLINE_BYTES} bytes together, else the larger rests as its own Block the receipt names with its size, the part shown and the head), truncated (output past the bound was dropped), concurrent (how many calls the same generation launched alongside), left (processes alive in the line's group after the shell exited, "pid command" each), note (words on the exit code, the wall or the survivors), liveness (past the wall, the kernel's numbers on the line that goes on: CPU time it used and what its youngest process is doing), journal (the directory on the computer whose out and err files hold the line's whole stdout and stderr, kept after it ends: copy bytes from there, never retype an output); past the wall also outcome released, process and delivered.`
+const RECEIPT_FIELDS = `The receipt: ok (the line ran, whatever it returned), exitCode and signal, ms, cwd (the directory the line started in), files (the workspace files the line created, changed or removed, a changed or removed file with the address its bytes stand at when the machine had seen them: write_file {path, from} puts them back; the survey does not enter .git, node_modules, .tmp or .berry), stdout and stderr (inline within ${INLINE_BYTES} bytes together, else the larger rests as its own Block the receipt names with its size, the part shown and the head), truncated (output past the bound was dropped), concurrent (how many calls the same generation launched alongside), left (processes alive in the line's group after the shell exited, "pid command" each), note (words on the exit code, the wall or the survivors), liveness (past the wall, the kernel's numbers on the line that goes on: CPU time it used and what its youngest process is doing), journal (the directory on the computer whose out and err files hold the line's whole stdout and stderr, kept after it ends: copy bytes from there, never retype an output); past the wall also outcome released, process and delivered.`
 const ENDED_REMEMBERED = 256
 /** The signals a line most often ends by, spelled so a silent stderr does not hide a crash. */
 const SIGNAL_WORDS: Readonly<Record<string, string>> = { SIGSEGV: " (a segmentation fault: a program on the line crashed)", SIGABRT: " (an abort: an assertion or a runtime fault)", SIGKILL: " (killed from outside: the kernel's memory killer or a kill -9)", SIGBUS: " (a bus error: a program on the line crashed)", SIGFPE: " (an arithmetic fault)" }
@@ -69,6 +71,24 @@ const launchArguments = (name: string, args: Readonly<Record<string, Json>>, ext
   return Object.freeze({ command, ...(cwd === undefined ? {} : { cwd }), ...(environment === undefined ? {} : { environment: environment as Readonly<Record<string, string>> }) })
 }
 
+/** The names a receipt gives to what a line did to the files: bounded, each removed or changed file with the road back. */
+const NAMED_FILES = 20
+const filesJson = (changes: Changes): Json => ({
+  ...(changes.created.length === 0 ? {} : { created: [...changes.created.slice(0, NAMED_FILES), ...(changes.created.length > NAMED_FILES ? [`and ${changes.created.length - NAMED_FILES} more`] : [])] }),
+  ...(changes.changed.length === 0 ? {} : { changed: changes.changed.slice(0, NAMED_FILES).map(changeJson) }),
+  ...(changes.removed.length === 0 ? {} : { removed: changes.removed.slice(0, NAMED_FILES).map(changeJson) }),
+  ...(changes.partial ? { partial: "the survey stopped at its entries bound; files past it were not compared" } : {}),
+})
+const changeJson = (change: FileChange): Json => ({ path: change.path, bytes: change.size, ...(change.stood === undefined ? {} : { stood: reference(change.stood) }), ...(change.earlier === undefined ? {} : { earlier: reference(change.earlier) }) })
+const filesWords = (changes: Changes): string => {
+  const words: string[] = []
+  const road = (change: FileChange): string => change.stood !== undefined ? ` (its bytes as last seen stand at ${reference(change.stood)}; write_file {path, from} puts them back)` : change.earlier !== undefined ? ` (an earlier version the machine saw stands at ${reference(change.earlier)})` : " (the machine had not seen its bytes)"
+  if (changes.removed.length > 0) words.push(`the line removed ${changes.removed.slice(0, NAMED_FILES).map((change) => `${change.path}${road(change)}`).join(", ")}${changes.removed.length > NAMED_FILES ? ` and ${changes.removed.length - NAMED_FILES} more` : ""}`)
+  if (changes.changed.length > 0) words.push(`the line changed ${changes.changed.slice(0, NAMED_FILES).map((change) => `${change.path}${road(change)}`).join(", ")}${changes.changed.length > NAMED_FILES ? ` and ${changes.changed.length - NAMED_FILES} more` : ""}`)
+  if (changes.created.length > 0) words.push(`the line created ${changes.created.length} file${changes.created.length === 1 ? "" : "s"}`)
+  return `${words.join("; ")}.`
+}
+
 const untilArgument = (name: string, value: Json | undefined): Until | undefined => {
   if (value === undefined) return undefined
   if (value !== "output" && value !== "exit") throw new Error(`${name}.until must be "output" or "exit"`)
@@ -107,12 +127,14 @@ export class ComputerTools {
   readonly #effects = new Map<string, Promise<Address>>()
   readonly #observe: ((event: ComputerTrace) => void) | undefined
   readonly #persistent: boolean
+  readonly #workspace: Workspace | undefined
 
   readonly #revived: Promise<void>
 
   /** persistent: whether a process this machine lets go outlives it (the shared computer) or ends with it (a sandbox). */
-  constructor(computer: Computer, outputBytes: number, observe?: (event: ComputerTrace) => void, persistent = true) {
+  constructor(computer: Computer, outputBytes: number, observe?: (event: ComputerTrace) => void, persistent = true, workspace?: Workspace) {
     this.#persistent = persistent
+    this.#workspace = workspace
     if (!Number.isSafeInteger(outputBytes) || outputBytes <= 0) throw new Error("outputBytes must be a positive integer")
     this.#computer = computer
     this.#outputBytes = outputBytes
@@ -242,11 +264,17 @@ export class ComputerTools {
         const asked = bound("bash.timeoutMs", args["timeoutMs"], BASH_WALL_MS)
         const wall = withinRun(asked, invocation)
         const id = requestId(invocation.request, invocation.slot)
+        // The world's files are observed at the boundary: a survey before and after the line, so the receipt names
+        // what the line created, changed or removed, with the address of what stood when the machine had seen it.
+        const before = this.#workspace?.survey()
         const session = await this.#launch(id, "bash", launch, signal)
         this.#foreground.add(session)
         try {
           await session.write(input === undefined ? new Uint8Array() : encodeUtf8(input), true, signal)
           const run = await session.run(wall, signal)
+          const after = before === undefined ? undefined : this.#workspace?.survey()
+          const changes = before !== undefined && after !== undefined ? this.#workspace!.changes(before, after) : undefined
+          const moved = changes !== undefined && changes.created.length + changes.changed.length + changes.removed.length > 0
           const exit = run.events.find((event) => event.kind === "exit")
           const words = exit?.kind === "exit" && exit.code !== null ? exitWords(exit.code) : exit?.kind === "exit" && exit.signal !== null ? `signal ${exit.signal} ended the line${SIGNAL_WORDS[exit.signal] ?? ""}` : undefined
           // A last stage that holds its input says nothing until the input ends: the receipt names the stage, so a
@@ -276,6 +304,7 @@ export class ComputerTools {
             ...(silent ? [`nothing reached the journal before the wall: ${holding === undefined ? "a program writing to a file buffers its output, 4 to 8 KiB before its first write, and a last stage may hold its input until the input ends" : `the line ends in ${holding}, which holds its input until the input ends`}; read the journal's out file later, run the filter as its own line, or put stdbuf -oL before the stage that buffers.`] : []),
             ...(run.timedOut ? [`the foreground wall stood at ${wall} ms${wall < asked ? ` (the run's remaining wall clock, less than the ${asked} ms asked)` : ""}: the wait ended, the line did not; it continues on the computer as process ${id}${session.journal === undefined ? "" : ` (journal ${session.journal})`}, and its stdout and stderr so far hold ${out.length} and ${err.length} bytes${run.truncated ? ` of ${run.produced} produced before the ${this.#outputBytes}-byte bound` : ""}. stdin {process, until: "exit", waitMs} returns the rest of its output and its exit; stop ends it. ${road}`] : []),
             ...(left === undefined ? [] : [`left alive after the shell exited: ${left.join(", ")}; ${this.#persistent ? "they stay on the computer untracked, their output going where the line sent it" : "they end with the line's sandbox"}. ${road}`]),
+            ...(moved ? [filesWords(changes!)] : []),
           ].filter((note): note is string => note !== undefined)
           return appendValue(memory, {
             ok: true,
@@ -294,6 +323,7 @@ export class ComputerTools {
             // are copied from there and never retyped (db-wal-recovery 2026-09-08: 11 of 50 xxd lines retyped, 176 wrong).
             ...(session.journal === undefined ? {} : { journal: session.journal }),
             ...(run.timedOut ? { outcome: "released", process: id, delivered: { stdout: out.length, stderr: err.length } } : {}),
+            ...(moved ? { files: filesJson(changes!) } : {}),
           }, "bash receipt")
         } finally {
           this.#foreground.delete(session)

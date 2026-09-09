@@ -1407,7 +1407,18 @@ long build past the default wall lost its progress); the model reads on with
 `stdin {process, until: "exit"}` or ends it with `stop`. The receipt names
 the journal: every line's receipt names the journal directory whose `out` and
 `err` files hold its whole output on the computer, so bytes a receipt showed
-are copied from there and never retyped; a silent wall names a last stage that
+are copied from there and never retyped. No act on the computer's files is
+irreversible from the record: the world at birth appends the workspace's
+regular files within `BERRY_WORLD_BYTES` (64 MiB in all, `BERRY_FILE_BYTES`
+each) at every power-on, content-addressed so an unchanged file costs nothing;
+a file read_file, write_file or edit_file touched is seen at the address of
+its bytes; and every bash line's receipt names, from a survey of the workspace
+before and after it (`world/workspace.ts`, `Files.survey`, never entering
+.git, node_modules, .tmp or .berry), the files it created, changed or removed,
+a changed or removed file with the address its bytes stand at when the machine
+had seen them and the road back, `write_file {path, from}` (db-wal-recovery
+2026-09-09: an open unlinked the file the machine had listed, and eleven runs
+searched the record for a copy it never held); a silent wall names a last stage that
 holds its input (`| tail`, `| head`, `| sort`) as the reason nothing was said
 yet; a signal that ends a line is spelled with its meaning; and an event past
 the inline bound rests as a Block the receipt names, like a bash stream, so a

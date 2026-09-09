@@ -149,6 +149,10 @@ covers the reserve and one more generation, so no summary lands after the run;
 a descriptor holds exactly the tools its `tools` list names beside the
 record's own, so the compactor, naming none, never holds the computer; a picture rides whole for two generations, then by
 reference; every bash receipt names its journal directory on the computer.
+The world at birth: the workspace's files within `BERRY_WORLD_BYTES` (64 MiB)
+are appended to the record at power-on, and every bash line's receipt names
+the files it created, changed or removed with the address of what stood, so
+`write_file {path, from}` puts a removed file back.
 Every process the machine starts writes its output to a journal under
 `BERRY_JOURNAL_DIR` (default the record directory's `journal`), kept after it
 ends and bounded by `BERRY_JOURNAL_BYTES` (64 MiB); a machine born later

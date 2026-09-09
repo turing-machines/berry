@@ -16,6 +16,7 @@ import { readContextDescriptor, routinesOf } from "../processor/context-descript
 import type { Json } from "../utils/json.ts"
 import { REASONING_EFFORTS, type ReasoningEffort, type Model } from "../model.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
+import { Workspace } from "../world/workspace.ts"
 import { FileTools } from "../world/files.ts"
 import { World } from "../world/world.ts"
 import { Build } from "./build.ts"
@@ -135,12 +136,19 @@ export class Composition {
       },
     })
     const computerOutputBytes = this.environment.integer("BERRY_COMPUTER_OUTPUT_BYTES", 1_048_576)
-    this.#computerTools = new ComputerTools(computer, computerOutputBytes, diagnostics.observe, !isolated)
+    const fileBytes = this.environment.integer("BERRY_FILE_BYTES", 16 * 1024 * 1024)
+    const fileEntries = this.environment.integer("BERRY_FILE_ENTRIES", 10_000)
+    // The world at birth: the workspace's files within the bounds are appended to the record at every power-on
+    // (content-addressed, so an unchanged file costs nothing), and every bash line's receipt names what it created,
+    // changed or removed with the address of what stood, so no act on the files is irreversible from the record.
+    const worldFiles = new Workspace(files, { bytes: this.environment.integer("BERRY_WORLD_BYTES", 64 * 1024 * 1024), fileBytes, entries: fileEntries })
+    worldFiles.retain(memory)
+    this.#computerTools = new ComputerTools(computer, computerOutputBytes, diagnostics.observe, !isolated, worldFiles)
     const fileTools = new FileTools(files, {
-      bytes: this.environment.integer("BERRY_FILE_BYTES", 16 * 1024 * 1024),
-      entries: this.environment.integer("BERRY_FILE_ENTRIES", 10_000),
+      bytes: fileBytes,
+      entries: fileEntries,
       depth: this.environment.integer("BERRY_FILE_DEPTH", 64),
-    })
+    }, worldFiles)
     const connected: Tool[] = [
       new Build({
         sources: this.environment.integer("BERRY_BUILD_SOURCES", 1_024),
