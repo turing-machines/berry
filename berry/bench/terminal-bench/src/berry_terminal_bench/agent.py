@@ -204,22 +204,23 @@ class BerryAgent(BaseInstalledAgent):
             instruction = f"{instruction}\n\nWall-clock budget for this whole task: {deadline} seconds."
         await self._upload_config_text(environment, content=instruction, remote_path=f"{LOGS}/instruction.md", filename="instruction.md")
         model = shlex.quote(self._catalog_model())
-        await self.exec_as_agent(
-            environment,
-            command=(
-                f"export PATH={NODE_HOME}/bin:$PATH; cd {AGENT_HOME} && set -o pipefail; "
-                f"mkdir -p {LOGS}/.berry; "
-                f"BERRY_COMPUTER_UNSAFE=1 BERRY_DIR={LOGS}/.berry BERRY_WORKSPACE=/app "
-                f"BERRY_MODEL={model} BERRY_STEPS={shlex.quote(STEPS)} BERRY_MAX_OUTPUT={shlex.quote(MAX_OUTPUT)} "
-                + (f"BERRY_CONTEXT_BYTES={shlex.quote(CONTEXT_BYTES)} " if CONTEXT_BYTES else "")
-                + (f"BERRY_CONTEXT_TOKENS={shlex.quote(CONTEXT_TOKENS)} " if CONTEXT_TOKENS else "")
-                + (f"BERRY_DEADLINE_S={deadline} " if deadline is not None else "")
-                + "LOG=trace "
-                f"node scripts/task.ts --file {LOGS}/instruction.md "
-                f"2>>{LOGS}/berry.log </dev/null | tee -a {LOGS}/berry.out"
-            ),
-            env=env,
+        # The launcher is a script file, not a command line: a model's `pkill -f pip` matched "pipefail" in the
+        # launcher's argv and ended the machine with 1072 s to spare (caffe-cifar-10 2026-09-09). What the shell's
+        # command line shows of this machine is the script's path; the machine names its own process "berry".
+        launcher = (
+            f"export PATH={NODE_HOME}/bin:$PATH\ncd {AGENT_HOME} || exit 1\nset -o pipefail\n"
+            f"mkdir -p {LOGS}/.berry\n"
+            f"BERRY_COMPUTER_UNSAFE=1 BERRY_DIR={LOGS}/.berry BERRY_WORKSPACE=/app "
+            f"BERRY_MODEL={model} BERRY_STEPS={shlex.quote(STEPS)} BERRY_MAX_OUTPUT={shlex.quote(MAX_OUTPUT)} "
+            + (f"BERRY_CONTEXT_BYTES={shlex.quote(CONTEXT_BYTES)} " if CONTEXT_BYTES else "")
+            + (f"BERRY_CONTEXT_TOKENS={shlex.quote(CONTEXT_TOKENS)} " if CONTEXT_TOKENS else "")
+            + (f"BERRY_DEADLINE_S={deadline} " if deadline is not None else "")
+            + "LOG=trace "
+            f"node scripts/task.ts --file {LOGS}/instruction.md "
+            f"2>>{LOGS}/berry.log </dev/null | tee -a {LOGS}/berry.out\n"
         )
+        await self._upload_config_text(environment, content=launcher, remote_path=f"{LOGS}/machine.sh", filename="machine.sh")
+        await self.exec_as_agent(environment, command=f"bash {LOGS}/machine.sh", env=env)
 
     @override
     def populate_context_post_run(self, context: AgentContext) -> None:

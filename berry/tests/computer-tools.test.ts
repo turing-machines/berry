@@ -894,6 +894,12 @@ test("a last stage that holds its input is named in a silent wall's receipt, and
     const crashed = await observe(tools, memory, "bash", { command: "kill -SEGV $$" })
     assert.equal(crashed["signal"], "SIGSEGV")
     assert.match(String(crashed["note"]), /^signal SIGSEGV ended the line \(a segmentation fault: a program on the line crashed\)/)
+    assert.doesNotMatch(String(crashed["note"]), /kills by pattern/)
+    // A line that kills by pattern matches its own shell: the note says so, and names this machine among the reachable.
+    // A compound line keeps bash as the parent (a single command is exec'd and pkill spares itself), as the tape's line did.
+    const self = await observe(tools, memory, "bash", { command: "pkill -9 -f berry-self-pattern-7f3a; echo survived" })
+    assert.equal(self["signal"], "SIGKILL")
+    assert.match(String(self["note"]), /^signal SIGKILL ended the line \(a kill -9, or the kernel's memory killer\); this line kills by pattern: the shell running the line holds the line's own text in its command line, and every process on the computer whose command line holds the pattern ends with it, this machine's processes included/)
   } finally {
     await tools.shutdown()
     rmSync(workspace, { recursive: true, force: true })

@@ -19,6 +19,9 @@ import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { Composition } from "../composition/runtime.ts"
 
+// The machine's process is named for what it is, so a task's kill by pattern (`pkill -f node`, `pkill -f python`)
+// names the task's processes and not this one; the name is the whole command line the computer shows.
+process.title = "berry"
 const at = process.argv.indexOf("--file")
 const file = at === -1 ? undefined : process.argv[at + 1]
 if (file === undefined) throw new Error("usage: node scripts/task.ts --file <instruction.md>")
