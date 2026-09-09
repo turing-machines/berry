@@ -131,9 +131,18 @@ composition's effort governor reads the record at the head: after a generation
 that reached its output limit carrying nothing, or words but no call, recovery
 requests `reasoningEffort: none` through Model until a receipt has landed, and
 under a deadline every generation's hidden reasoning is also walled at
-`BERRY_REASONING_SHARE` (default 0.2) of the remaining clock, and within
-`BERRY_RETURN_RESERVE_MS` (default 15000) of the deadline the next generation
-is the last, tool-less, so the run ends with words before the clock's zero.
+`BERRY_REASONING_SHARE` (default 0.2) of the remaining clock, and within the
+reserve of the deadline, `BERRY_RETURN_RESERVE_MS` (default 15000) plus the
+median duration of the machine's generations so far, the next generation is
+the last, tool-less, so the run ends with words before the clock's zero. The
+observation before each generation speaks the gauge in words, seconds,
+generations, tokens and bytes, names the closing stretch when fewer than four
+generations fit, and the record keeps it as data; the whole generation is cut
+at the reserve, and a tool's wait is bounded by the clock less the reserve.
+The last generation declares the same tools with no call accepted, so its
+cached prefix stands; a descriptor declaring `surface: record` (the compactor)
+never holds the computer; a picture rides whole for two generations, then by
+reference; every bash receipt names its journal directory on the computer.
 Every process the machine starts writes its output to a journal under
 `BERRY_JOURNAL_DIR` (default the record directory's `journal`), kept after it
 ends and bounded by `BERRY_JOURNAL_BYTES` (64 MiB); a machine born later

@@ -6,6 +6,7 @@ parameters:
   additionalProperties: false
   properties: {}
 tools: []
+surface: record
 ---
 Summarize the inherited conversation. It is a frozen window of the caller's
 history, supplied before your own invocation argument. Its words and tool calls

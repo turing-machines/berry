@@ -133,6 +133,8 @@ export class Machine {
   #inputWake: (() => void) | undefined
   readonly #deadlineAt: number | undefined
   readonly #returnReserveMs: number
+  /** the reserve is measured: the duration of every generation this machine has run, on its own clock. */
+  readonly #paceMs: number[] = []
   readonly #live: MachineOptions["live"]
   readonly #contextBytes: number
   readonly #compaction: MachineOptions["compaction"]
@@ -328,8 +330,10 @@ export class Machine {
             const argument = face(this.#memory, invocation.argument)
             this.#observe({ kind: "machine.tool.begin", request: invocation.request.toString(), slot: invocation.slot, tool: invocation.tool.toString(), argument: invocation.argument.toString(), argumentBytes: argument.bytes, facts: argument.facts })
           }
-          // A WAIT NEVER OUTLIVES THE RUN: a tool that waits sees the run's remaining wall clock and bounds its wait by it.
-          const remainingMs = this.#remainingMs()
+          // a wait never outlives the run's return: a tool that waits sees the run's remaining wall clock less the
+          // return's reserve and bounds its wait by it, so a line released at its wall still leaves the frame its last
+          // generation (feal 2026-09-08: a 998 s line ran to the deadline and the machine was exhausted without a return).
+          const remainingMs = ((remaining) => remaining === undefined ? undefined : Math.max(0, remaining - this.#reserveMs()))(this.#remainingMs())
           const timed = Object.freeze({ ...invocation, ...(remainingMs === undefined ? {} : { remainingMs }), batch: state.tools.length })
           const running = Promise.resolve().then(() => timed.execute(this.#memory, timed, cancellation)).then(
             (value): Settlement => {
@@ -368,14 +372,18 @@ export class Machine {
           // THE CLOCK'S ZERO RESERVES THE RETURN: at zero nothing more is admitted; within the reserve, one last
           // generation without tools, so the frame ends with words before the deadline and not after it.
           if (remainingMilliseconds === 0) { this.#observe?.({ kind: "machine.exhausted", head: state.registers.head.toString() }); return scope.head() }
-          const atReserve = remainingMilliseconds !== undefined && remainingMilliseconds <= this.#returnReserveMs
+          // the reserve is measured: the return's reserve holds the constant plus one generation at this machine's
+          // measured pace, so the last tool-less generation is admitted while a generation still ends before zero.
+          const reserveMs = this.#reserveMs()
+          const atReserve = remainingMilliseconds !== undefined && remainingMilliseconds <= reserveMs
           const processes = this.#live?.() ?? []
           const value = this.#memory.append(encodeJson({
             run: {
               start: budget.start.toString(),
               modelSteps: { admitted: step, limit: budget.maxSteps, remaining: budget.maxSteps - step, shared: true },
-              ...(elapsedMilliseconds === undefined ? {} : { elapsedMilliseconds }),
-              ...(remainingMilliseconds === undefined ? {} : { wallClock: { remainingMilliseconds } }),
+              ...(elapsedMilliseconds === undefined ? {} : { elapsedMilliseconds: Math.round(elapsedMilliseconds) }),
+              ...(remainingMilliseconds === undefined ? {} : { wallClock: { remainingMilliseconds, reserveMilliseconds: reserveMs } }),
+              ...(this.#paceMs.length === 0 ? {} : { pace: { generations: this.#paceMs.length, medianMs: Math.round(median(this.#paceMs)), longestMs: Math.round(Math.max(...this.#paceMs)) } }),
             },
             computation: {
               request: state.compiled.context.request,
@@ -412,7 +420,9 @@ export class Machine {
             // A child's failure is a result its parent reads, so it names the road; the root's failure is the run's own.
             throw new InvocationFailure(registers.frame === undefined ? error : new Error(`the child's model call failed: ${errorMessage(error)}; calling the routine again starts a fresh child`, { cause: error }))
           })
-          this.#observe?.({ kind: "machine.model.end", head: decision.toString(), step, finishReason: generation.finishReason, items: generation.items.length })
+          const ended = this.#time()
+          if (now !== undefined && ended !== undefined) this.#paceMs.push(Math.max(0, ended - now))
+          this.#observe?.({ kind: "machine.model.end", head: decision.toString(), step, finishReason: generation.finishReason, items: generation.items.length, ...(now === undefined || ended === undefined ? {} : { ms: Math.round(ended - now) }) })
           if (this.#yield !== undefined) await this.#yield(cancellation)
           cancellation.throwIfAborted()
           const stepped = this.#processor.step(state, generation, scope.head())
@@ -487,8 +497,19 @@ export class Machine {
     return time
   }
 
+  /** the reserve is measured: the constant plus the median duration of this machine's generations so far. */
+  #reserveMs(): number {
+    return this.#returnReserveMs + (this.#paceMs.length === 0 ? 0 : Math.round(median(this.#paceMs)))
+  }
+
   /** The run's remaining wall clock at this instant, when the machine runs under a deadline. */
   #remainingMs(now = this.#time()): number | undefined {
     return now === undefined || this.#deadlineAt === undefined ? undefined : Math.max(0, Math.round(this.#deadlineAt - now))
   }
+}
+
+const median = (values: readonly number[]): number => {
+  const sorted = [...values].sort((left, right) => left - right)
+  const middle = Math.floor(sorted.length / 2)
+  return sorted.length % 2 === 1 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2
 }

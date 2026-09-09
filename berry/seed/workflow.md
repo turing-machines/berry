@@ -79,9 +79,9 @@ returned. Do not announce an action without issuing it in the same response.
    faults delivers only its error, so a note reaches the whole only through a
    reference spelled in the report.
 6. The run's steps and wall clock are shared with the whole, and this part has
-   its own step limit (`computation.modelSteps`): the machine observation
-   before each generation states them, and the last admitted generation comes
-   without tools, so the report must stand by then. Many small observed
+   its own generation limit: the machine observation before each generation
+   states them in words, and the last admitted generation comes without tools,
+   so the report must stand by then. Many small observed
    operations beat one long deliberation; a cycle the work repeats is one
    program run as one line.
 7. Finish with the report as your final message, and it reaches the caller:

@@ -144,7 +144,7 @@ const editArguments = (value: Json | undefined): readonly Edit[] => {
     if (typeof replacement !== "string") throw new Error(`edit_file edit ${at + 1}.new must be a string; ${EDIT_SHAPES}`)
     if (held["after"] !== undefined) {
       const named = Object.keys(held).filter((key) => !["new", "after"].includes(key) && !(key === "all" && held[key] === false))
-      if (named.length > 0) throw new Error(`edit_file edit ${at + 1} insertion accepts only after and new (received ${named.join(", ")})`)
+      if (named.length > 0) throw new Error(`edit_file edit ${at + 1} mixes the two shapes: a replacement is {old, new}, an insertion is {after, new}; give one of them (received after with ${named.join(", ")})`)
       if (!Number.isSafeInteger(held["after"]) || (held["after"] as number) < 0) throw new Error(`edit_file edit ${at + 1}.after must be a non-negative integer`)
       if (replacement === "") throw new Error(`edit_file edit ${at + 1}.new must not be empty for insertion`)
       return Object.freeze({ kind: "insert", after: held["after"] as number, replacement })
@@ -334,7 +334,11 @@ const absence = (lines: readonly string[], old: string, text: string, path: stri
   if (best.score < 0.5) return nowhere
   const from = best.at + 1
   const to = best.at + wanted.length
-  return `old text does not occur; the closest lines are ${from === to ? `line ${from}` : `lines ${from}-${to}`} (they hold ${Math.min(99, Math.round(best.score * 100))}% of old's text), copy them exactly:\n${quoteLines(lines, from, to)}`
+  // the parting line: the first line where old and the file differ, both spellings quoted, so a one-character
+  // slip (won\'t for won't, build-pov-ray 2026-09-08) is read from the refusal and not hunted for.
+  const parting = wanted.findIndex((line, k) => line !== (lines[best.at + k] ?? "").trim())
+  const part = parting < 0 ? "" : `; they part first at line ${from + parting}: the file has "${clip((lines[best.at + parting] ?? "").trim(), 0, 160)}", old has "${clip(wanted[parting]!, 0, 160)}"`
+  return `old text does not occur; the closest lines are ${from === to ? `line ${from}` : `lines ${from}-${to}`} (they hold ${Math.min(99, Math.round(best.score * 100))}% of old's text)${part}, copy them exactly:\n${quoteLines(lines, from, to)}`
 }
 
 const locate = (text: string, lines: readonly string[], edit: Extract<Edit, { kind: "replace" }>, at: number, path: string): Site[] => {
@@ -503,6 +507,14 @@ export class FileTools {
           const held = argumentEdge(memory, invocation.argument, args["from"], `${name}.from`)
           const block = memory.get(held)
           if (block === undefined) throw new Error(`${name}.from does not stand: ${held}`)
+          // from names content: a write receipt names its file, a call argument carries its text; neither is the
+          // bytes to place (adaptive-rejection-sampler round c: a file that began with its own argument's JSON).
+          const named = ((): Json | undefined => { try { return decodeJson(block.data()) } catch { return undefined } })()
+          if (isJsonObject(named)) {
+            if (typeof named["file"] === "string" && named["file"].startsWith("sha256:") && typeof named["path"] === "string") throw new Error(`${name}.from names a write receipt, not content: the file it names stands at ${named["file"]}; pass that reference as from`)
+            const keys = Object.keys(named)
+            if (typeof named["path"] === "string" && keys.every((key) => ["path", "text", "from", "replace", "edits", "cwd"].includes(key)) && keys.some((key) => ["text", "from", "edits"].includes(key))) throw new Error(`${name}.from names a call argument, not content: ${typeof named["text"] === "string" ? "its text is the content, pass it as text" : typeof named["from"] === "string" ? `its from ${named["from"]} is the content, pass that as from` : "read_file the file and pass the reference its receipt names"}`)
+          }
           source = memory.append(block.data(), [])
         }
         const block = memory.get(source)
@@ -511,7 +523,7 @@ export class FileTools {
         let outcome: "created" | "replaced" | "stood" = "created"
         if (standing !== undefined) {
           outcome = standing.equals(source) ? "stood" : "replaced"
-          if (outcome === "replaced" && args["replace"] === undefined && !own) throw new Error(`${name} refused: ${path} already stands (${current!.size} bytes); change it with edit_file {path, from: "${reference(standing)}", edits} at the cost of the changed lines, or replace it whole by repeating this call with replace: "${reference(standing)}", the reference of its standing content`)
+          if (outcome === "replaced" && args["replace"] === undefined && !own) throw new Error(`${name} refused: ${path} already stands (${current!.size} bytes); change it with edit_file {path, from: "${reference(standing)}", edits} at the cost of the changed lines, or replace it whole with write_file {path, from: "${reference(source)}", replace: "${reference(standing)}"}: the text you sent stands at ${reference(source)} and need not be sent again, replace names its standing content`)
           if (args["replace"] !== undefined && !standing.equals(argumentEdge(memory, invocation.argument, args["replace"], `${name}.replace`))) throw new Error(`${name} refused: replace does not name the standing content of ${path}; the standing content is "${reference(standing)}" (${current!.size} bytes): repeat this call with replace: that reference, or read_file it first`)
         } else if (args["replace"] !== undefined) throw new Error(`${name}.replace names standing content, but nothing stands at ${path}; write without replace`)
         if (outcome !== "stood") this.#files.write(path, fileValue(block.data()))

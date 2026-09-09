@@ -20,8 +20,22 @@ import { isObservation } from "../processor/compile.ts"
 import type { Context, Generation, Model } from "../model.ts"
 import { Processor } from "../processor/processor.ts"
 import { invocationAt } from "../processor/record.ts"
-import { reference } from "../processor/references.ts"
-import { decodeJson } from "../utils/json.ts"
+import { reference, resolveReference } from "../processor/references.ts"
+import { decodeJson, type Json } from "../utils/json.ts"
+
+
+/** the gauge speaks: the window carries the sample as words; the sample itself stands at the observation address. */
+const sampleOf = (memory: Memory, context: Context): Json => {
+  const part = context.messages.find(isObservation)?.content[0]
+  assert.ok(part?.kind === "text")
+  const token = /Observation address: (sha256:[0-9a-f]+)/.exec(part.text)?.[1]
+  assert.ok(token !== undefined)
+  const address = resolveReference(context.addresses, token)
+  assert.ok(address !== undefined)
+  const block = memory.get(address)
+  assert.ok(block !== undefined)
+  return decodeJson(block.data())
+}
 
 const options = { resultBytes: 4096 }
 const descriptor = (memory: Memory, name: string, tools: readonly Address[] = []) => {
@@ -395,9 +409,7 @@ test("an inherited frame has a bounded source reserve for its own load and conti
           return { ...ScriptedModel.call("load", { from: reference(artifact) }), continuation: { mediaType: "application/octet-stream", data: new Uint8Array(continuationBytes) } }
         }
         assert.ok(contextBytes(context) > 36_000 && contextBytes(context) <= 72_000)
-        const sample = context.messages.find(isObservation)!.content.find(part => part.kind === "data")!
-        assert.ok(sample.kind === "data")
-        assert.equal((decodeJson(sample.data) as { context: { limitBytes: number } }).context.limitBytes, 72_000)
+        assert.equal((sampleOf(memory, context) as { context: { limitBytes: number } }).context.limitBytes, 72_000)
         return ScriptedModel.say(`Retained evidence ${reference(artifact)}`)
       } }),
     })
@@ -452,9 +464,7 @@ test("THE WINDOW IS THE MODEL'S: compaction starts at the pressure of the provid
   machine.input([{ kind: "text", text: "start" }])
   await machine.run(8)
   assert.equal(summaries, 1, "a fill of 0.82 over a pressure of 0.75 starts the compactor although the projection is a few hundred bytes")
-  const sample = parents[1]?.messages.filter(isObservation).at(-1)?.content.find(part => part.kind === "data")
-  assert.ok(sample !== undefined && sample.kind === "data")
-  const observed = decodeJson(sample.data) as { context: { contextTokens: number; inputTokens: number; outputTokens: number; fill: number } }
+  const observed = sampleOf(memory, parents[1]!) as { context: { contextTokens: number; inputTokens: number; outputTokens: number; fill: number } }
   assert.deepEqual([observed.context.contextTokens, observed.context.inputTokens, observed.context.outputTokens, observed.context.fill], [1000, 800, 20, 0.82], "the observation states the window's fill as the model measured it")
   const carried = machine.trace().events.find(({ event }) => event.kind === "output" && event.usage !== undefined)
   assert.ok(carried !== undefined && carried.event.kind === "output")
@@ -494,7 +504,7 @@ test("THE RETURN CYCLE: the last admitted generation of a frame carries no tools
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, frameSteps: 2, observe: event => { if (event.kind === "machine.invocation.failure") failures.push(event.reason) }, model: () => ({ generate: async context => {
     if (context.system === "worker") {
       workerContexts.push(context)
-      return context.tools.length === 0 ? ScriptedModel.say("the note") : ScriptedModel.call("store", { value: 1 })
+      return context.toolChoice === "none" ? ScriptedModel.say("the note") : ScriptedModel.call("store", { value: 1 })
     }
     rootGenerations += 1
     return rootGenerations === 1 ? ScriptedModel.call("worker", {}) : ScriptedModel.say("done")
@@ -503,7 +513,7 @@ test("THE RETURN CYCLE: the last admitted generation of a frame carries no tools
   machine.input([{ kind: "text", text: "go" }])
   await machine.run(12)
   assert.equal(workerContexts.length, 2, "the worker generated twice: an act, then the return cycle")
-  assert.ok(workerContexts[0]!.tools.length > 0 && workerContexts[1]!.tools.length === 0, "the second admission, the frame's last, offered no tools")
+  assert.ok(workerContexts[0]!.toolChoice === undefined && workerContexts[1]!.toolChoice === "none" && workerContexts[1]!.tools.length === workerContexts[0]!.tools.length, "the second admission, the frame's last, declares the same tools and accepts no call")
   assert.deepEqual(failures, [], "the frame returned instead of exceeding its steps")
   assert.match(text(machine.compile()), /the note/, "the worker's words reached the root")
   assert.equal(machine.status, "terminal")
@@ -524,7 +534,7 @@ test("THE RETURN STANDS: a frame that returned at its last admitted generation w
     if (context.system === "leaf") { await workerReturned.promise; return ScriptedModel.say("leaf done") }
     if (context.system === "worker") {
       workerGenerations += 1
-      if (context.tools.length > 0) return ScriptedModel.call("leaf", {})
+      if (context.toolChoice !== "none") return ScriptedModel.call("leaf", {})
       // The leaf lands only after the worker's return is appended: the return cycle's words with a child still open.
       void setImmediate().then(() => workerReturned.resolve())
       return ScriptedModel.say("the note")

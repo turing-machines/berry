@@ -27,7 +27,7 @@ test("THE LAST WORD IS ASKED AGAIN: a rejected generation does not count against
     workerTurns += 1
     if (workerTurns === 1) return ScriptedModel.call("store", { value: "first" })
     if (workerTurns === 2) return { items: [{ kind: "call", tool: "bash", arguments: { command: "echo" } }], finishReason: "tool" }
-    assert.deepEqual(context.tools, [], "the frame's last generation offers no tool")
+    assert.equal(context.toolChoice, "none", "the frame's last generation accepts no call")
     return ScriptedModel.say("the worker's return")
   } }
   let rootTurns = 0

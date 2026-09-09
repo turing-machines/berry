@@ -205,9 +205,8 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   const origin = processor.origin(root, supplied)
   const context = processor.compile(origin)
   assert.deepEqual(context.tools.map((tool) => tool.name), ["compact", "language", "workflow", "load", "store", "call"])
-  const opening = messageText(context.messages[0]).match(/^Execute this invocation using your instructions\.\n\nArgument: \{\}\nArgument address: (sha256:[0-9a-f]{12,64})$/)
-  assert.ok(opening !== null)
-  assert.equal(whole(context, opening[1]!).toString(), supplied.toString(), "THE WINDOW SPEAKS SHORT: the argument address is spelled short and names the argument Block")
+  assert.equal(messageText(context.messages[0]), "Execute this invocation using your instructions.\n\nArgument: {} (none; the work is stated in the messages that follow)", "an empty argument names no address worth a load")
+  assert.ok(context.addresses.includes(supplied.toString()), "the argument Block stays visible")
   const caller = processor.step(processor.state(origin), ScriptedModel.call("language", { task: "create a program" }))
   const waiting = processor.state(caller)
   const child = waiting.children[0]?.head
@@ -360,12 +359,14 @@ test("large historical operands stay addressable without expanding the call hist
   const context = processor.compile(head)
   const call = context.messages.flatMap((message) => message.role === "assistant" ? message.calls ?? [] : [])[0]!
   const argumentAddress = appendValue(memory, value)
-  assert.equal(call.tool, "call")
-  assert.deepEqual(call.args, { tool: spelled(context, child), argument: spelled(context, argumentAddress) })
+  // the fold keeps the name: the call keeps its tool's name and its argument's shape; the long string folds to its
+  // head with the whole argument's address
+  assert.equal(call.tool, "child")
+  assert.match(String((call.args as { text: string }).text), new RegExp(`^(memory ){36}memo\u2026 \\[6744 more characters folded; the whole argument stands at ${spelled(context, argumentAddress)}\\]$`))
   assert.ok(context.addresses.includes(argumentAddress.toString()))
   assert.ok(context.addresses.includes(child.toString()))
   assert.deepEqual(decodeJson(memory.get(argumentAddress)!.data()), value)
-  assert.ok(JSON.stringify(call.args).length < 200)
+  assert.ok(JSON.stringify(call.args).length < 512, "the folded call stays small: one head per long string")
   const requested = context.tools.find((tool) => tool.name === "call")
   assert.deepEqual(requested?.parameters["properties"], { tool: { type: "string", pattern: REFERENCE_PATTERN }, argument: {} })
 })
@@ -1266,4 +1267,54 @@ test("THE PICTURES SCROLL: pictures stand in the window newest first within medi
   const narrow = new Processor(memory, { ...processorOptions, mediaBytes: 10 }).compile(head)
   const rode = narrow.messages.flatMap((message) => message.content).filter((part) => part.kind === "data")
   assert.deepEqual(rode.map((part) => part.kind === "data" ? part.data[0] : -1), [3], "the newest always rides whole, whatever the budget")
+})
+
+test("a wait is not a loop: a receipt of a process still running is a sample, so observing it again is never the same call answered the same way", () => {
+  const memory = volatileMemory()
+  const root = descriptor(memory, "root", "ROOT")
+  const processor = new Processor(memory, processorOptions)
+  const origin = processor.origin(root, argument(memory))
+  const running = appendValue(memory, { process: "p:0", state: "running", events: [], ms: 1 })
+  let head = origin
+  for (let times = 1; times <= 4; times += 1) {
+    const called = processor.step(processor.state(head), ScriptedModel.call("store", { value: "the same poll" }))
+    const pending = processor.state(called)
+    assert.equal(pending.status, "waiting", `poll ${times} runs: a running process is not an answer`)
+    head = pending.status === "waiting" ? processor.result(called, pending.tools[0]!.request, pending.tools[0]!.slot, running) : called
+  }
+})
+
+test("the surface is declared: a descriptor of surface record offers the record's own tools and no computer", () => {
+  const memory = volatileMemory()
+  const bash: Tool = { definition: { name: "bash", description: "the computer", parameters: { type: "object" } }, execute: async (held) => appendValue(held, {}) }
+  const processor = new Processor(memory, { ...processorOptions, tools: [bash] })
+  const system = memory.append(bytes("SUMMARIZE"), [])
+  const summarizer = memory.append(contextDescriptorData({ name: "compact", description: "summarize", parameters: schema }, 0, "record"), edgeSet([system]))
+  const ordinary = descriptor(memory, "root", "ROOT")
+  assert.equal(readContextDescriptor(memory, summarizer).surface, "record")
+  assert.equal(readContextDescriptor(memory, ordinary).surface, undefined)
+  assert.deepEqual(processor.compile(processor.origin(summarizer, argument(memory))).tools.map((tool) => tool.name), ["load", "store", "call"], "the record's tools alone")
+  assert.deepEqual(processor.compile(processor.origin(ordinary, argument(memory))).tools.map((tool) => tool.name), ["load", "store", "bash", "call"], "an ordinary frame holds the computer")
+})
+
+test("the pictures scroll by recency: a picture rides whole in the two generations after it arrives, then stands by reference within any budget", () => {
+  const memory = volatileMemory()
+  const root = descriptor(memory, "root", "ROOT")
+  const processor = new Processor(memory, { ...processorOptions, mediaBytes: 100_000 })
+  const origin = processor.origin(root, argument(memory))
+  let head = processor.input(origin, [{ kind: "data", data: new Uint8Array(100).fill(7), mediaType: "image/png" }])
+  const rode = (at: Address) => processor.compile(at).messages.flatMap((message) => message.content).filter((part) => part.kind === "data").length
+  assert.equal(rode(head), 1, "the picture rides in the generation that receives it")
+  const act = (at: Address, value: string): Address => {
+    const called = processor.step(processor.state(at), ScriptedModel.call("store", { value }))
+    const pending = processor.state(called)
+    assert.equal(pending.status, "waiting")
+    return pending.status === "waiting" ? processor.result(called, pending.tools[0]!.request, pending.tools[0]!.slot, appendValue(memory, { ok: value })) : called
+  }
+  head = act(head, "first act")
+  assert.equal(rode(head), 1, "one generation later it still rides")
+  head = act(head, "second act")
+  assert.equal(rode(head), 0, "two generations later it stands by reference, whatever the byte budget")
+  const parts = processor.compile(head).messages.flatMap((message) => message.content)
+  assert.ok(parts.some((part) => part.kind === "text" && part.text.startsWith("[image did not ride this window: image/png, 100 bytes, at sha256:")), "the stub names it for load")
 })

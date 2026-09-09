@@ -83,7 +83,7 @@ const bodyParts = (descriptor: ContextDescriptorSource, source: SourceSet): Read
 const target = (descriptor: ContextDescriptorSource): RelocatableBlock => {
   const system = systemSymbol(descriptor.name)
   return Object.freeze({
-    data: Object.freeze([{ symbol: system, value: "index" as const }, toolDefinitionData(descriptor)]),
+    data: Object.freeze([{ symbol: system, value: "index" as const }, toolDefinitionData(descriptor, descriptor.surface)]),
     edges: Object.freeze([system, ...descriptor.tools]),
   })
 }

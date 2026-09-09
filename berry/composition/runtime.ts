@@ -19,7 +19,7 @@ import { ComputerTools } from "../world/computer-tools.ts"
 import { FileTools } from "../world/files.ts"
 import { World } from "../world/world.ts"
 import { Build } from "./build.ts"
-import { effort } from "./governor.ts"
+import { effort, pace } from "./governor.ts"
 import { Diagnostics } from "./diagnostics.ts"
 import { compileSeed } from "./seed.ts"
 import { readSource } from "./source.ts"
@@ -87,7 +87,9 @@ export class Composition {
     if (reasoningEffort !== undefined && !(REASONING_EFFORTS as readonly string[]).includes(reasoningEffort)) throw new Error(`BERRY_REASONING_EFFORT must be one of ${REASONING_EFFORTS.join(", ")}`)
     this.#overrides = { ...(maxOutput > 0 ? { maxOutput } : {}), ...(reasoningWall > 0 ? { reasoningWall } : {}), ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort as ReasoningEffort }) }
     const deadlineS = this.environment.integer("BERRY_DEADLINE_S", 0)
-    this.#deadlineAt = deadlineS > 0 ? performance.now() + deadlineS * 1000 : undefined
+    // the clock is the world's: the deadline and the machine's clock read the wall clock the operator's timer reads,
+    // not a monotonic counter that drifts from it (24 s an hour under WSL2 on 2026-09-08).
+    this.#deadlineAt = deadlineS > 0 ? Date.now() + deadlineS * 1000 : undefined
     this.#reasoningShare = Number(this.environment.get("BERRY_REASONING_SHARE") ?? "0.2")
     if (!(this.#reasoningShare > 0 && this.#reasoningShare <= 1)) throw new Error("BERRY_REASONING_SHARE must lie in (0, 1]")
     this.#model = this.#factory.create(this.#modelName, this.#overrides)
@@ -147,6 +149,7 @@ export class Composition {
       maxBytes: this.environment.integer("BERRY_WEB_BYTES", 16 * 1024 * 1024),
     }))
     const contextBytes = this.environment.integer("BERRY_CONTEXT_BYTES", 0) > 0 ? this.environment.integer("BERRY_CONTEXT_BYTES", 0) : ((tokens) => tokens === undefined ? 256 * 1024 : 4 * tokens)(catalog.entry(this.#modelName).context)
+    const returnReserveMs = this.environment.integer("BERRY_RETURN_RESERVE_MS", 15_000)
     const machine = new Machine({
       memory,
       heads,
@@ -155,7 +158,22 @@ export class Composition {
         this.logger.channel("governor")[held.reason === "routine" ? "trace" : "info"]("effort", held)
         const model = this.#model
         // THE WALL IN THE BUDGET'S UNIT: under a deadline, hidden reasoning is bounded by a share of what remains.
-        const wall = (): Readonly<{ reasoningWallMs?: number }> => this.#deadlineAt === undefined ? {} : { reasoningWallMs: Math.max(1, Math.round(this.#reasoningShare * Math.max(0, this.#deadlineAt - performance.now()))) }
+        // the wall stands above the pace: never below this machine's median generation as the record measures it,
+        // since a wall under the ordinary generation fells every generation as the clock runs down (db-wal-recovery
+        // 2026-09-08: walls of 64, 43, 27, 20 and 12 s against a natural deliberation of 54 s).
+        // the generation ends before the reserve: the whole generation is bounded at the remaining clock less the
+        // return's reserve (the constant plus a generation at the record's measured pace), and the last generation,
+        // admitted within the reserve, at the clock itself.
+        const wall = (): Readonly<{ reasoningWallMs?: number; generationWallMs?: number }> => {
+          if (this.#deadlineAt === undefined) return {}
+          const remaining = Math.max(0, this.#deadlineAt - Date.now())
+          const median = pace(memory, registers.head) ?? 0
+          const reserve = returnReserveMs + median
+          return {
+            reasoningWallMs: Math.max(1, Math.round(Math.max(this.#reasoningShare * remaining, median))),
+            generationWallMs: Math.max(1, Math.round(remaining <= reserve ? remaining : remaining - reserve)),
+          }
+        }
         return { generate: (context, signal) => model.generate(context, signal, { ...held, ...wall() }) }
       },
       resultBytes: this.environment.integer("BERRY_RESULT_BYTES", 16 * 1024),
@@ -175,10 +193,10 @@ export class Composition {
       observe: diagnostics.observe,
       yield: createHostYield(),
       frameSteps: this.environment.integer("BERRY_FRAME_STEPS", 256),
-      clock: () => performance.now(),
+      clock: () => Date.now(),
       // ONE CLOCK: BERRY_DEADLINE_S counts from the composition's birth; every run under it sees the same instant.
       ...(this.#deadlineAt === undefined ? {} : { deadlineAt: this.#deadlineAt }),
-      returnReserveMs: this.environment.integer("BERRY_RETURN_RESERVE_MS", 15_000),
+      returnReserveMs,
       live: () => this.#computerTools.ledger(),
     })
     if (bundle === undefined) machine.start()

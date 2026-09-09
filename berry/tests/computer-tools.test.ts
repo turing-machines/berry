@@ -13,6 +13,7 @@ import { Block, edgeSet } from "../memory/block.ts"
 import { exportBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData, toolDefinitionData } from "../processor/context-descriptor.ts"
+import { STILL_RUNNING, INLINE_BYTES } from "../world/receipt.ts"
 import { encodeJson, type Json } from "../utils/json.ts"
 import type { Context, Model } from "../model.ts"
 import { type Tool } from "../processor/invocation.ts"
@@ -412,7 +413,7 @@ test("process output is text: chunks of one stream coalesce, a split UTF-8 seque
     const started = await observe(tools, memory, "spawn", { command: "worker", waitMs: 50 })
     assert.equal(started["state"], "running")
     assert.deepEqual(started["events"], [{ stdout: "one " }], "the incomplete sequence is held back, not shown as hex")
-    assert.equal(started["note"], "still running: stdin {process, waitMs} returns further output or the exit; stop ends the process")
+    assert.equal(started["note"], STILL_RUNNING)
     const id = started["process"] as string
     process.emit({ kind: "stdout", bytes: snowman.slice(1) })
     process.emit({ kind: "stdout", bytes: encoder.encode(" two") })
@@ -604,7 +605,7 @@ test("a process identity without its slot resolves when unique; a wrong one is r
     assert.match(id, /^[0-9a-f]{64}:0$/)
     const echoed = await observe(tools, memory, "stdin", { process: id.slice(0, 64), text: "ping", waitMs: 2_000 })
     assert.deepEqual(echoed["events"], [{ stdout: "ping\n" }])
-    await assert.rejects(observe(tools, memory, "stdin", { process: "0".repeat(64), text: "x" }), new RegExp(`process does not stand: 0{64}\\. Attached: ${id}\\. A process identity is the process field of a spawn receipt`))
+    await assert.rejects(observe(tools, memory, "stdin", { process: "0".repeat(64), text: "x" }), new RegExp(`process does not stand: 0{64}\\. A child invocation listed in the observation is not a process: it delivers its result on its own and is not stopped\\. Attached: ${id}\\. A process identity is the process field of a spawn receipt`))
     const ended = await observe(tools, memory, "stdin", { process: id, text: "", end: true, waitMs: 2_000 })
     assert.equal(ended["state"], "exited")
     await assert.rejects(observe(tools, memory, "stop", { process: id }), /it exited and its exit was delivered.*No process is attached to this machine.*a finished command needs no stop/)
@@ -801,5 +802,60 @@ test("THE PROCESS JOURNAL: output rests under a known directory with pid and exi
   } finally {
     await first.attached().length
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("the receipt names the journal: every bash line's whole output rests on the computer where cp reads it", async () => {
+  const root = mkdtempSync(join(tmpdir(), "berry-bash-journal-"))
+  const journal = join(root, "journal")
+  const computer = new HostComputer({ root, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 200, journal, journalBytes: 100_000 })
+  const tools = new ComputerTools(computer, 1_000_000)
+  const memory = volatileMemory()
+  try {
+    const receipt = await observe(tools, memory, "bash", { command: "printf 'de ad be ef'; echo oops >&2" })
+    assert.equal(receipt["stdout"], "de ad be ef")
+    const directory = String(receipt["journal"])
+    assert.ok(directory.startsWith(journal), "the receipt names the journal directory")
+    assert.equal(readFileSync(join(directory, "out"), "utf8"), "de ad be ef", "the out file holds the line's stdout")
+    assert.equal(readFileSync(join(directory, "err"), "utf8"), "oops\n", "the err file holds its stderr")
+  } finally {
+    await tools.shutdown()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("a last stage that holds its input is named in a silent wall's receipt, and a signal that ends a line is spelled", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-muted-"))
+  const tools = hostTools(workspace)
+  const memory = volatileMemory()
+  try {
+    const walled = await observe(tools, memory, "bash", { command: "echo early; sleep 3 | tail -1", timeoutMs: 200 })
+    assert.equal(walled["outcome"], "released")
+    assert.match(String(walled["note"]), /the line ends in tail, which holds its input until the input ends, so what came before it is not said yet: read the journal's out file for the stage before it, or run the line without that last stage\./)
+    await observe(tools, memory, "stop", { process: String(walled["process"]) })
+    const crashed = await observe(tools, memory, "bash", { command: "kill -SEGV $$" })
+    assert.equal(crashed["signal"], "SIGSEGV")
+    assert.match(String(crashed["note"]), /^signal SIGSEGV ended the line \(a segmentation fault: a program on the line crashed\)/)
+  } finally {
+    await tools.shutdown()
+    rmSync(workspace, { recursive: true, force: true })
+  }
+})
+
+test("an event past the inline bound rests as a Block the receipt names, so a long burst never hides the exit", async () => {
+  const process = new ChunkedProcess()
+  const tools = new ComputerTools({ spawn: () => Promise.resolve(process) }, 1_000_000)
+  const memory = volatileMemory()
+  try {
+    process.emit({ kind: "stdout", bytes: encoder.encode("x".repeat(INLINE_BYTES + 1000)) })
+    process.emit({ kind: "exit", code: 0, signal: null })
+    const started = await observe(tools, memory, "spawn", { command: "burst", waitMs: 50 })
+    const events = started["events"] as Readonly<Record<string, unknown>>[]
+    const burst = events[0]!["stdout"] as Readonly<Record<string, unknown>>
+    assert.match(String(burst["address"]), /^sha256:[0-9a-f]{64}$/, "the burst rests as a Block")
+    assert.equal(burst["bytes"], INLINE_BYTES + 1000)
+    assert.deepEqual(events[1], { exit: { code: 0, signal: null } }, "the exit stands beside it, whole")
+  } finally {
+    await tools.shutdown()
   }
 })

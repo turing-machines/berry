@@ -95,3 +95,39 @@ test("THE WALL IN THE BUDGET'S UNIT: a hidden stream past reasoningWallMs with n
   await new Promise((resolve) => setTimeout(resolve, 20))
   assert.equal(cancelled, true, "the body is released")
 })
+
+test("one wall: under a clock the character wall does not bind, the clock's share alone walls hidden reasoning", async () => {
+  const message = { id: "msg_1", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "done", annotations: [] }] }
+  const response = { id: "resp_4", object: "response", status: "completed", output: [{ id: "rs_1", type: "reasoning", summary: [] }, message], usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } }
+  let body = created + reasoningAdded
+  for (let n = 2; n < 32; n += 1) body += delta(n)
+  body += frame({ type: "response.output_item.added", output_index: 1, sequence_number: 40, item: message }) + frame({ type: "response.completed", sequence_number: 41, response })
+  const fetch: typeof globalThis.fetch = async () => new Response(body, { headers: { "content-type": "text/event-stream" } })
+  // 3000 hidden characters against a character wall of 1000: under a clock the character wall is not consulted
+  const generation = await new ResponsesModel(modelOptions(fetch, 1000)).generate(context, undefined, { reasoningWallMs: 5000 })
+  assert.equal(generation.finishReason, "stop", "the clock's share is the one wall")
+  assert.deepEqual(generation.items, [{ kind: "text", text: "done" }])
+})
+
+test("the generation ends before the reserve: a stream past generationWallMs is cut whole, visible words and all", async () => {
+  const message = { id: "msg_1", type: "message", role: "assistant", status: "in_progress", content: [] }
+  const encoder = new TextEncoder()
+  let sent = 0
+  let closed = false
+  const fetch: typeof globalThis.fetch = async () => new Response(new ReadableStream<Uint8Array>({
+    pull(controller) {
+      sent += 1
+      const event = sent === 1
+        ? created + frame({ type: "response.output_item.added", output_index: 0, sequence_number: 1, item: message })
+        : frame({ type: "response.output_text.delta", output_index: 0, item_id: "msg_1", content_index: 0, sequence_number: sent, delta: "words ".repeat(20) })
+      return new Promise((resolve) => setTimeout(() => { if (!closed) controller.enqueue(encoder.encode(event)); resolve() }, 5))
+    },
+    cancel() { closed = true },
+  }), { headers: { "content-type": "text/event-stream" } })
+  const { reasoningWall: _wall, ...plain } = modelOptions(fetch, 1)
+  const generation = await new ResponsesModel(plain).generate(context, undefined, { reasoningWallMs: 10_000, generationWallMs: 120 })
+  assert.equal(generation.finishReason, "limit")
+  assert.match(generation.limit!, /ran to the clock's reserve and was cut whole/)
+  assert.ok(spiralReason(generation.limit!), "the cut is the same spiral the governor reads")
+  assert.ok(sent >= 3 && sent < 200, `the visible stream stopped at the wall: ${sent} frames`)
+})

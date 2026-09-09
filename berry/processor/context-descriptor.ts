@@ -11,6 +11,8 @@ const INDEX_BYTES = 4
 export type ContextDescriptor = ToolDefinition & Readonly<{
   system: Address
   tools: readonly Address[]
+  /** the surface is declared: a frame of this descriptor holds the record alone (load and store), never the computer. */
+  surface?: "record"
 }>
 
 export const toolDefinition = (value: unknown, subject: string): ToolDefinition => {
@@ -28,14 +30,14 @@ export const toolDefinition = (value: unknown, subject: string): ToolDefinition 
   return Object.freeze({ name, description, parameters: snapshot })
 }
 
-export const toolDefinitionData = (definition: ToolDefinition): Uint8Array => {
+export const toolDefinitionData = (definition: ToolDefinition, surface?: "record"): Uint8Array => {
   const value = toolDefinition({ description: definition.description, name: definition.name, parameters: definition.parameters }, "tool definition")
-  return encodeJson(value)
+  return encodeJson(surface === undefined ? value : { ...value, surface })
 }
 
-export const contextDescriptorData = (definition: ToolDefinition, system: number): Uint8Array => {
+export const contextDescriptorData = (definition: ToolDefinition, system: number, surface?: "record"): Uint8Array => {
   if (!Number.isSafeInteger(system) || system < 0 || system > 0xffffffff) throw new Error(`${definition.name}: context descriptor system is not a u32`)
-  const encoded = toolDefinitionData(definition)
+  const encoded = toolDefinitionData(definition, surface)
   const data = new Uint8Array(INDEX_BYTES + encoded.length)
   const view = new DataView(data.buffer)
   view.setUint32(0, system)
@@ -54,7 +56,14 @@ export const contextDescriptorAt = (memory: Memory, address: Address): ContextDe
   const system = block.edges[systemIndex]
   if (system === undefined) return undefined
   let definition: ToolDefinition
-  try { definition = toolDefinition(decodeJson(data.slice(INDEX_BYTES)), `context descriptor ${address}`) } catch { return undefined }
+  let surface: "record" | undefined
+  try {
+    const json = decodeJson(data.slice(INDEX_BYTES))
+    const { surface: declared, ...rest } = isJsonObject(json) ? json : {}
+    if (declared !== undefined && declared !== "record") return undefined
+    surface = declared
+    definition = toolDefinition(rest, `context descriptor ${address}`)
+  } catch { return undefined }
   const text = memory.get(system)
   if (text === undefined) throw new Error(`context descriptor system does not stand: ${system}`)
   try { decodeText(text) } catch { return undefined }
@@ -62,6 +71,7 @@ export const contextDescriptorAt = (memory: Memory, address: Address): ContextDe
     ...definition,
     system,
     tools: Object.freeze(block.edges.filter((_, index) => index !== systemIndex)),
+    ...(surface === undefined ? {} : { surface }),
   })
 }
 

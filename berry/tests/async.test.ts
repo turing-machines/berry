@@ -136,9 +136,8 @@ for (const response of ["stop", "tool"] as const) test(`world input and child co
   assert.equal((delivered.at(-3)!.content[0] as { text: string }).text, "new operator input")
   assert.ok("source" in delivered.at(-2)! && delivered.at(-2)!.role === "user")
   assert.equal((delivered.at(-1)!.content[0] as { text: string }).text, "second operator input")
-  const sample = contexts[2]!.messages.find(isObservation)!.content[1]!
-  assert.ok(sample.kind === "text")
-  assert.deepEqual(JSON.parse(sample.text).runningInvocations, [])
+  const sample = contexts[2]!.messages.find(isObservation)!.content[0]!
+  assert.ok(sample.kind === "text" && sample.text.includes("No child invocation of this computation is running"), "no open child, no snapshot of open children")
   assert.equal(machine.status, "terminal")
   assert.equal(machine.compile().messages.at(-1)?.content[0]?.kind, "text")
   assert.equal(machine.trace().events.filter(({ event }) => event.kind === "input").length, 2)
@@ -202,8 +201,8 @@ test("THE RETURN STANDS: a return at the frame's last admitted generation stays 
   const grandchild = processor.state(called).children[0]!.head
   const last = processor.observation(called, appendValue(memory, { computation: { lastGeneration: true } }))
   const admitted = processor.state(last)
-  assert.ok(admitted.status === "ready" && admitted.compiled.lastGeneration && admitted.compiled.context.tools.length === 0, "the last admitted generation offers no tools")
-  assert.match(admitted.status === "ready" ? admitted.compiled.context.messages.at(-1)!.content[0]!.kind === "text" ? (admitted.compiled.context.messages.at(-1)!.content[0] as { text: string }).text : "" : "", /This is the last generation admitted to this invocation: no tool is offered, the words that end this turn are its return/)
+  assert.ok(admitted.status === "ready" && admitted.compiled.lastGeneration && admitted.compiled.context.toolChoice === "none" && admitted.compiled.context.tools.length > 0, "THE RETURN CYCLE KEEPS THE PREFIX: the last admitted generation declares its tools and accepts no call")
+  assert.match(admitted.status === "ready" ? admitted.compiled.context.messages.at(-1)!.content[0]!.kind === "text" ? (admitted.compiled.context.messages.at(-1)!.content[0] as { text: string }).text : "" : "", /This is the last generation admitted to this invocation: no call is accepted, the words that end this turn are its return/)
   const returned = processor.step(processor.state(last), ScriptedModel.say("the note"))
   assert.equal(readEvent(memory, returned).kind, "return")
   assert.equal(processor.status(returned), "waiting", "the return stands while the child is open")

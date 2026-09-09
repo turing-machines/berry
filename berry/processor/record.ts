@@ -226,6 +226,16 @@ export const eventReader = (memory: Memory): EventReader => {
  * measure of how long the act took (`ms`), which differs on every run of the same command and would hide a line that
  * asks the computer the same question and gets the same answer; a value that is not a JSON object is its address. */
 const VOLATILE = new Set(["ms"])
+/** a wait is not a loop: a receipt that reports a process still running is a sample of a moment, not an answer,
+ * so observing a live process again is never the same call answered the same way. */
+export const isSample = (memory: Memory, value: Address): boolean => {
+  const block = memory.get(value)
+  if (block === undefined) return false
+  try {
+    const held = decodeJson(block.data())
+    return isJsonObject(held) && held["state"] === "running"
+  } catch { return false }
+}
 export const answerOf = (memory: Memory, value: Address): string => {
   const block = memory.get(value)
   if (block === undefined) return value.toString()

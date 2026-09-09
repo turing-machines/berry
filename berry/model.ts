@@ -35,7 +35,7 @@ export type MessagePart =
 
 export type ContextMessage =
   | Readonly<{ role: "user"; content: readonly MessagePart[] }>
-  | Readonly<{ role: "user"; source: "machine"; observation?: true; content: readonly MessagePart[] }>
+  | Readonly<{ role: "user"; source: "machine"; observation?: true; rejection?: true; content: readonly MessagePart[] }>
   | Readonly<{ role: "user"; source: "machine"; call: string; address: string; content: readonly MessagePart[] }>
   | Readonly<{
       role: "assistant"
@@ -50,6 +50,8 @@ export type Context = Readonly<{
   system: string
   messages: readonly ContextMessage[]
   tools: readonly ToolDefinition[]
+  /** the return cycle keeps the prefix: the frame's last generation declares the same tools and accepts no call. */
+  toolChoice?: "none"
   addresses: readonly string[]
 }>
 
@@ -59,7 +61,9 @@ export type ReasoningEffort = (typeof REASONING_EFFORTS)[number]
  * a requested effort against the endpoint's capabilities. */
 /** reasoningWallMs bounds one generation's hidden reasoning in the budget's own unit: milliseconds from its first
  * hidden token with nothing visible yet, beside the adapter's character wall; whichever is crossed first ends it. */
-export type GenerationOptions = Readonly<{ reasoningEffort?: ReasoningEffort; reasoningWallMs?: number }>
+/** generationWallMs bounds the whole generation, hidden and visible alike, at the clock's reserve, so a return
+ * still fits before the deadline whatever channel the model spent the clock in. */
+export type GenerationOptions = Readonly<{ reasoningEffort?: ReasoningEffort; reasoningWallMs?: number; generationWallMs?: number }>
 
 export interface Model {
   generate(context: Context, signal?: AbortSignal, options?: GenerationOptions): Promise<Generation>

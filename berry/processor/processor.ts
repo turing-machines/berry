@@ -6,7 +6,7 @@ import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Context, Generation, Usage, GenerationItem } from "../model.ts"
 import { compile as compileContext, MEDIA_WINDOW_BYTES, type Compiled } from "./compile.ts"
-import { appendContent, appendEvent, eventReader, isInvocation, isOutputContent, requestId, type Content, type Data, type Invocation, type OutputItem, invocationAt, answerOf } from "./record.ts"
+import { appendContent, appendEvent, eventReader, isInvocation, isOutputContent, requestId, type Content, type Data, type Invocation, type OutputItem, invocationAt, answerOf, isSample } from "./record.ts"
 import { line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { ExecutionIndex, standingReturn, type Child, type PendingTool, type ProcessorStatus } from "./execution.ts"
 export type { Child, PendingTool, ProcessorStatus } from "./execution.ts"
@@ -24,10 +24,14 @@ export const CUT_WORDS_REASON = "the output limit cut the words before any tool 
 /** THE WALL'S WORD: the limit text a model adapter gives a generation the reasoning wall cut, spelled letter for letter
  * as adapters/responses-model.ts spells it (an adapter cannot import the processor); the same spiral. */
 export const REASONING_WALL_REASON = "hidden reasoning ran past the wall with nothing visible yet; reply with the next tool call or the answer directly and keep hidden reasoning short"
-export const spiralReason = (reason: string): boolean => reason === EMPTY_GENERATION_REASON || reason === CUT_WORDS_REASON || reason === REASONING_WALL_REASON
+/** The generation wall's word, spelled as adapters/responses-model.ts spells it: a generation cut whole at the clock's
+ * reserve delivered nothing either, so the calm regime follows it and the return lands. */
+export const GENERATION_WALL_REASON = "the generation ran to the clock's reserve and was cut whole, hidden reasoning, words and arguments alike, so the return still fits before the deadline; answer within the clock the observation states, with a short act or the return itself"
+export const spiralReason = (reason: string): boolean => reason === EMPTY_GENERATION_REASON || reason === CUT_WORDS_REASON || reason === REASONING_WALL_REASON || reason === GENERATION_WALL_REASON
 /** THE LOOP GUARD'S TEETH: a call the line already made this many times in a row with the same value each time is
  * not made again: the computer answered, nothing changed since, and the receipt already stands. */
 export const REPEAT_LIMIT = 3
+export const LAST_GENERATION_CALL_REASON = "this is the frame's last admitted generation: no call is accepted, the words that end the turn are its return; answer from what the receipts already say"
 
 /** How many times in a row the line's latest results answer this very call with one value: results of other calls
  * end the count, since they may have changed the computer; words, samples and rejections between do not. The count
@@ -42,6 +46,7 @@ const repeats = (memory: Memory, head: Address, base: Address, invocation: Invoc
     if (event.kind === "result") {
       const made = invocationAt(memory, event.request, event.slot)
       if (!made.tool.equals(invocation.tool) || !made.argument.equals(invocation.argument)) break
+      if (isSample(memory, event.value)) break
       const said = answerOf(memory, event.value)
       if (answer !== undefined && answer !== said) break
       value = event.value
@@ -254,6 +259,8 @@ export class Processor {
         return [invocation(this.#memory, this.#tools, item, compiled)]
       })
       const invocations = items.filter(isInvocation)
+      // the return cycle keeps the prefix: the tools stay declared at the last generation; a call made anyway is refused.
+      if (compiled.lastGeneration && invocations.length > 0) throw new Error(LAST_GENERATION_CALL_REASON)
       // Ending the turn empty is the wait gesture only while an invocation is pending or something arrived since
       // the snapshot. On an idle line, or at the frame's last admitted generation, it is a lapse, whatever ended
       // it: a return carries words.

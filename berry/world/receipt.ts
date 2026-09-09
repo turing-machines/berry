@@ -9,7 +9,7 @@ import type { ComputerEvent } from "./computer.ts"
 /** A stream within this bound rests in the receipt; a longer one rests once as its own Block the receipt names. */
 export const INLINE_BYTES = 8_192
 const HEAD_CHARS = 1_024
-export const STILL_RUNNING = "still running: stdin {process, waitMs} returns further output or the exit; stop ends the process"
+export const STILL_RUNNING = "still running: stdin {process, waitMs} returns further output or the exit, stdin {process, until: \"exit\", waitMs} waits through pauses to the end; stop ends the process"
 
 /** What one observation of a process delivered: its state, the events since the last observation, whether output
  * past the bound was dropped, and the journal cursor, the bytes of each stream delivered so far. */
@@ -45,9 +45,11 @@ export const meterRepeats = (text: string): string => {
   return out.join("\n")
 }
 
-export const eventJson = (event: ComputerEvent): Json => event.kind === "exit"
+/** An event's stream obeys the receipt's law: within the inline bound it rests in the receipt, past it as a Block
+ * the receipt names, so a long burst of output never hides the exit behind a clipped view (build-pmars 2026-09-08). */
+export const eventJson = (memory: Memory, event: ComputerEvent, inline = INLINE_BYTES): Json => event.kind === "exit"
   ? { exit: { code: event.code, signal: event.signal, ...(event.left === undefined ? {} : { left: [...event.left] }), ...(event.overflow === undefined ? {} : { overflow: event.overflow }), ...(event.unknown === undefined ? {} : { unknown: true, note: "the process ended while no machine held it; its exit code was not seen, its output is the journal's" }) } }
-  : { [event.kind]: textOrHex(event.bytes) }
+  : { [event.kind]: streamJson(memory, event.bytes, inline) }
 
 /** THE OBSERVATION ROAD: a stream within the inline bound rests in the receipt; a longer one rests once as an
  * addressed Block the receipt names with its size and head, so the model pages it with load or places it with
@@ -68,7 +70,7 @@ export const streamJson = (memory: Memory, bytes: Uint8Array, inline = INLINE_BY
 export const observed = (memory: Memory, process: string, observation: Observation, extra: Readonly<Record<string, Json>> = {}): Address => memory.append(encodeJson({
   process,
   state: observation.state,
-  events: observation.events.map(eventJson),
+  events: observation.events.map((event) => eventJson(memory, event)),
   delivered: { stdout: observation.delivered.stdout, stderr: observation.delivered.stderr },
   ...(observation.truncated ? { truncated: true } : {}),
   ...(observation.state === "running" ? { note: STILL_RUNNING } : {}),

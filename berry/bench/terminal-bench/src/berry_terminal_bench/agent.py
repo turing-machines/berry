@@ -55,6 +55,8 @@ CONTEXT_BYTES = os.environ.get("BERRY_CONTEXT_BYTES")
 # make-mips-interpreter 2026-09-08: 124 generations at ~80k tokens each paid 729 s of 1819 s in time to first byte
 # with no compaction under 200k; a 128k window compacts at 96k and keeps every generation near the cheap end.
 CONTEXT_TOKENS = os.environ.get("BERRY_CONTEXT_TOKENS", "128000")
+# Seconds of harbor's agent timeout spent outside the machine's clock: birth before, shutdown after.
+SETUP_S = 10
 NODE_VERSION = "24.20.0"  # package.json engines: node >= 24; the official linux-x64 build, fetched once on the host
 NODE_DIST = f"https://nodejs.org/dist/v{NODE_VERSION}/node-v{NODE_VERSION}-linux-x64.tar.gz"
 PASSTHROUGH_KEYS = ("OPENROUTER_API_KEY", "OPENAI_API_KEY", "SERPER_API_KEY")
@@ -159,7 +161,9 @@ class BerryAgent(BaseInstalledAgent):
         rejection says remains, whichever is less."""
         agent = self._task_config().get("agent", {})
         value = agent.get("timeout_sec")
-        deadline = int(value) if value else None
+        # The machine's clock ends before harbor's: the setup before its birth and the shutdown after its return
+        # are harbor's seconds too (runs on 2026-09-08 ended 3 to 20 s past harbor's timer and were stamped timeouts).
+        deadline = max(1, int(value) - SETUP_S) if value else None
         if deadline is not None and agent.get("continue_until_timeout"):
             deadline = min(deadline, int(float(os.environ.get("LHTB_CHECKPOINT_INTERVAL_SEC", "1800"))))
             remaining = re.search(r"approximately (\d+) seconds remain", instruction)

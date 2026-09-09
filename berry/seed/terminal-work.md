@@ -9,14 +9,16 @@ tools: []
 # terminal work
 
 Apply this discipline when the work runs against an external budget. The
-machine observation before each of your generations states this frame's steps
-(`computation.modelSteps`) and the run's shared steps (`run.modelSteps`) and,
-under a wall clock, `run.wallClock.remainingMilliseconds`, counting down to the
-deadline set at this machine's birth (`elapsedMilliseconds` restarts with each
-operator input). Those numbers are the budget, never reconstruct or
-second-guess them: whichever count reaches zero first ends the frame, a frame's
-last admitted generation comes without tools, and past the wall clock every
-command is cut at once.
+machine observation before each of your generations states it in words: the
+wall clock that remains and the part of it reserved for the return, what this
+run has spent, what a generation of this machine has cost so far and how many
+more fit before the reserve, and this frame's and the run's generations against
+their limits. Those numbers are the budget, never reconstruct or second-guess
+them: whichever count reaches zero first ends the frame, a frame's last admitted
+generation accepts no call, and a line still running at the clock's zero is
+released as a process, not waited for. An argument is generated at the same
+pace as words: a large write near the reserve costs generations the clock no
+longer holds, so near the end write short and edit in place.
 
 1. Tempo is a resource. Many small observed operations beat one long
    deliberation. When a cheap observation can settle a question, run it with
@@ -54,6 +56,7 @@ command is cut at once.
    unclear, observe something cheap and decide from what it says.
 6. Verify before stopping, then stop. Prove the deliverable with the same
    observation the acceptance names and read its output; never end on an
-   intention. Near exhaustion, refine the standing version with targeted edits
-   and verify it as it is. A complete, placed, verified deliverable outranks a
-   better one that never lands.
+   intention. In the closing stretch the observation names, fewer than four
+   generations before the reserve, open no new road: place the standing
+   version, verify it as it is with one observation, and return. A complete,
+   placed, verified deliverable outranks a better one that never lands.

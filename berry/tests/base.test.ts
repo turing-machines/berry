@@ -168,11 +168,25 @@ test("Machine restoration consumes the recorded base without a second state owne
   heads.compareExchange(undefined, moved)
   const machine = new Machine({ memory, heads, ...options, model: () => ({ generate: async context => {
     assert.match(text(context), /fresh input/)
-    assert.doesNotMatch(text(context), /old input|old response|original task/)
+    assert.doesNotMatch(text(context), /old response|original task/)
+    // the task's road: the observation names the argument's address and quotes the head of the first input that left
+    assert.match(text(context), /Your invocation argument stands at sha256:[0-9a-f]{12,64}; its message left the window with the base, as did the first input, which began: "old input"\./)
     return ScriptedModel.say("done")
   } }) })
   machine.start()
   await machine.run(2)
   assert.ok(machine.registers.base.equals(fresh))
   assert.equal(machine.status, "terminal")
+})
+
+test("a rejection spells what it refused and prints nothing: the refused reference stays invisible on the next ask", () => {
+  const { memory, processor, fresh } = fixture()
+  const moved = processor.setBase(fresh, fresh)
+  const hidden = appendValue(memory, { hidden: true })
+  const refused = processor.step(processor.state(moved), ScriptedModel.say(`see ${reference(hidden)}`))
+  const first = readEvent(memory, refused)
+  assert.ok(first.kind === "rejection" && first.reason.includes(reference(hidden)), "the rejection names the invisible reference")
+  const context = processor.compile(refused)
+  assert.ok(!context.addresses.includes(hidden.toString()), "the rejection's spelling minted no visibility")
+  assert.equal(readEvent(memory, processor.step(processor.state(refused), ScriptedModel.say(`see ${reference(hidden)}`))).kind, "rejection", "the same words are refused again")
 })
