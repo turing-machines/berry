@@ -21,23 +21,23 @@ export const spokenGauge = (sample: Json): string | undefined => {
   const reserve = number(wall?.["reserveMilliseconds"])
   const elapsed = number(run?.["elapsedMilliseconds"] ?? sample["elapsedMilliseconds"])
   if (remaining !== undefined) {
-    lines.push(`Wall clock: ${span(remaining)} remain${reserve === undefined ? "" : `, the last ${span(reserve)} of them reserved for the return`}${elapsed === undefined ? "" : `; this run, begun by the last input, has spent ${span(elapsed)}`}.`)
-  } else if (elapsed !== undefined) lines.push(`This run, begun by the last input, has spent ${span(elapsed)}.`)
+    lines.push(`**Clock.** ${span(remaining)} remain${reserve === undefined ? "" : `, the last ${span(reserve)} reserved for the return`}${elapsed === undefined ? "" : `; this run has spent ${span(elapsed)} since the last input`}.`)
+  } else if (elapsed !== undefined) lines.push(`**Clock.** This run has spent ${span(elapsed)} since the last input.`)
   const pace = object(run?.["pace"])
   const median = number(pace?.["medianMs"])
   const longest = number(pace?.["longestMs"])
   const generations = number(pace?.["generations"])
   if (median !== undefined && longest !== undefined && generations !== undefined) {
     const fit = remaining === undefined || median <= 0 ? undefined : Math.max(0, Math.floor((remaining - (reserve ?? 0)) / median))
-    lines.push(`A generation of this machine has cost ${span(median)} on median and ${span(longest)} at most over ${count(generations)} so far${fit === undefined ? "" : `, so about ${count(fit)} more fit before the reserve${fit < CLOSING_GENERATIONS ? ", the closing stretch" : ""}`}.`)
+    lines.push(`**Pace.** A generation costs ${span(median)} on median, ${span(longest)} at most, over ${count(generations)} so far${fit === undefined ? "" : `; about ${count(fit)} more fit before the reserve${fit < CLOSING_GENERATIONS ? ", the closing stretch" : ""}`}.`)
   }
   const frame = steps(object(computation?.["modelSteps"]))
   const shared = steps(object(run?.["modelSteps"]))
   const counts = [
-    frame === undefined ? undefined : `this one is the frame's ${ordinal(frame.admitted)}${frame.limit === undefined ? "" : ` of ${count(frame.limit)}, ${count(frame.remaining ?? frame.limit - frame.admitted)} more after it`}`,
-    shared === undefined ? undefined : `the run's ${ordinal(shared.admitted)}${shared.limit === undefined ? "" : ` of ${count(shared.limit)}, ${count(shared.remaining ?? shared.limit - shared.admitted)} more after it`}${shared.shared ? ", shared by every frame" : ""}`,
+    frame === undefined ? undefined : `This is the frame's ${ordinal(frame.admitted)}${frame.limit === undefined ? "" : ` of ${count(frame.limit)}, ${count(frame.remaining ?? frame.limit - frame.admitted)} more`}`,
+    shared === undefined ? undefined : `the run's ${ordinal(shared.admitted)}${shared.limit === undefined ? "" : ` of ${count(shared.limit)}, ${count(shared.remaining ?? shared.limit - shared.admitted)} more`}${shared.shared ? ", shared by every frame" : ""}`,
   ].filter((part): part is string => part !== undefined)
-  if (counts.length > 0) lines.push(`Generations: ${counts.join("; ")}.`)
+  if (counts.length > 0) lines.push(`**Generations.** ${counts.join("; ")}.`)
   const inputTokens = number(context?.["inputTokens"])
   const outputTokens = number(context?.["outputTokens"])
   const contextTokens = number(context?.["contextTokens"])
@@ -47,40 +47,50 @@ export const spokenGauge = (sample: Json): string | undefined => {
   const window = [
     // One occupancy estimate, its operands spelled: the last generation's input and output tokens over the context
     // length, as the provider counted them; the percentage is of that sum, never of the input alone.
-    inputTokens === undefined || contextTokens === undefined ? undefined : `the last generation's ${count(inputTokens)} input${outputTokens === undefined ? "" : ` and ${count(outputTokens)} output`} tokens of the model's ${count(contextTokens)}${fill === undefined ? "" : `, ${Math.round(fill * 100)}% full`}`,
-    projectionBytes === undefined || limitBytes === undefined ? undefined : `its text ${sizeWords(projectionBytes)} of the ${sizeWords(limitBytes)} bound`,
+    inputTokens === undefined || contextTokens === undefined ? undefined : `${count(inputTokens)} input${outputTokens === undefined ? "" : ` + ${count(outputTokens)} output`} tokens of the model's ${count(contextTokens)}${fill === undefined ? "" : `, ${Math.round(fill * 100)}% full`}`,
+    projectionBytes === undefined || limitBytes === undefined ? undefined : `text ${sizeWords(projectionBytes)} of the ${sizeWords(limitBytes)} bound`,
   ].filter((part): part is string => part !== undefined)
   // The window's fill against both bounds, and what the bound does: the compaction is the road the seed explains.
-  if (window.length > 0) lines.push(`Window: ${window.join("; ")}; past a bound the window is compacted and what the record holds stays reachable by address.`)
+  if (window.length > 0) lines.push(`**Window.** ${window.join("; ")}. Past a bound the window is compacted; the record stays reachable by address.`)
   // What lives and what ended: a process is spoken short, by the twelve characters and the slot that resolve it,
   // with the head of its line, its age and what it said; a live one with its liveness since the last look, an ended
-  // one with its exit, once, so a death is a fact at the tail and never an absence to infer.
-  const named = (process: Readonly<Record<string, Json>>): string => {
-    const identity = String(process["process"] ?? "?")
-    const [request = "", slot] = identity.split(":")
-    const short = /^[0-9a-f]{64}$/.test(request) ? `${request.slice(0, 12)}${slot === undefined ? "" : `:${slot}`}` : identity
-    const command = typeof process["command"] === "string" ? process["command"].split("\n")[0]!.trim() : undefined
-    return command === undefined || command.length === 0 ? short : `${short} (${command.length > 72 ? `${command.slice(0, 72)}…` : command})`
+  // one with its exit, once, so a death is a fact at the tail and never an absence to infer. Tables, since every
+  // process has the same columns and a number is found by its column and not parsed out of a sentence.
+  const cell = (text: string): string => text.replace(/\|/g, "\\|").replace(/\n/g, " ")
+  const identity = (process: Readonly<Record<string, Json>>): string => {
+    const spelled = String(process["process"] ?? "?")
+    const [request = "", slot] = spelled.split(":")
+    return /^[0-9a-f]{64}$/.test(request) ? `${request.slice(0, 12)}${slot === undefined ? "" : `:${slot}`}` : spelled
+  }
+  const line = (process: Readonly<Record<string, Json>>): string => {
+    const command = typeof process["command"] === "string" ? process["command"].split("\n")[0]!.trim() : ""
+    return command.length > 72 ? `${command.slice(0, 72)}…` : command
   }
   const entries = processes.map(object).filter((process): process is Readonly<Record<string, Json>> => process !== undefined)
-  const alive = entries.filter((process) => process["state"] !== "exited").map((process) => {
-    const ms = number(process["ms"])
-    const said = number(process["outputBytes"])
-    const liveness = livenessOf(process["liveness"])
-    return `${named(process)} running${ms === undefined ? "" : ` for ${span(ms)}`}${said === undefined ? "" : `, ${count(said)} bytes said`}${liveness === undefined ? "" : `, ${livenessWords(liveness)}`}${process["stdin"] === "not held" ? ", stdin not held" : ""}`
-  })
-  if (alive.length > 0) lines.push(`Processes this machine holds, still running (bytes said are their stdout and stderr; stdin {process} reads on, stop ends): ${alive.join("; ")}.`)
-  const ended = entries.filter((process) => process["state"] === "exited").map((process) => {
-    const ms = number(process["ms"])
-    const said = number(process["outputBytes"])
-    const code = number(process["code"])
-    const signal = process["signal"]
-    const end = code !== undefined ? `exited ${count(code)}` : typeof signal === "string" ? `ended by ${signal}` : "ended without an exit code"
-    const journal = typeof process["journal"] === "string" ? `, its journal at ${process["journal"]}` : ""
-    return `${named(process)} ${end}${ms === undefined ? "" : ` after ${span(ms)}`}${said === undefined ? "" : `, ${count(said)} bytes said`}${journal}`
-  })
-  if (ended.length > 0) lines.push(`Processes this machine held that ended since the last observation: ${ended.join("; ")}; an ended process takes no stdin and needs no stop, its journal on the computer keeps what it said.`)
-  return lines.length === 0 ? undefined : lines.join("\n")
+  const alive = entries.filter((process) => process["state"] !== "exited")
+  if (alive.length > 0) {
+    lines.push("", "**Processes this machine holds.** Bytes said are stdout and stderr; `stdin {process}` reads on, `stop` ends.", "", "| process | line | running for | said | since the last look |", "|---|---|---|---|---|")
+    for (const process of alive) {
+      const ms = number(process["ms"])
+      const said = number(process["outputBytes"])
+      const liveness = livenessOf(process["liveness"])
+      lines.push(`| ${identity(process)} | ${cell(line(process))} | ${ms === undefined ? "" : span(ms)} | ${said === undefined ? "" : sizeWords(said)} | ${liveness === undefined ? "" : cell(livenessWords(liveness))}${process["stdin"] === "not held" ? "; stdin not held" : ""} |`)
+    }
+  }
+  const ended = entries.filter((process) => process["state"] === "exited")
+  if (ended.length > 0) {
+    lines.push("", "**Ended since the last observation.** No stdin, no stop; the journal keeps what it said.", "", "| process | line | exit | after | said | journal |", "|---|---|---|---|---|---|")
+    for (const process of ended) {
+      const ms = number(process["ms"])
+      const said = number(process["outputBytes"])
+      const code = number(process["code"])
+      const signal = process["signal"]
+      const end = code !== undefined ? count(code) : typeof signal === "string" ? signal : "no exit code"
+      lines.push(`| ${identity(process)} | ${cell(line(process))} | ${end} | ${ms === undefined ? "" : span(ms)} | ${said === undefined ? "" : sizeWords(said)} | ${typeof process["journal"] === "string" ? cell(process["journal"]) : ""} |`)
+    }
+  }
+  // A table ends at a blank line: what follows the gauge starts on its own paragraph.
+  return lines.length === 0 ? undefined : `${lines.join("\n")}${lines.at(-1)?.startsWith("|") ? "\n" : ""}`
 }
 
 const object = (value: Json | undefined): Readonly<Record<string, Json>> | undefined => isJsonObject(value) ? value : undefined

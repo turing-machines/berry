@@ -26,9 +26,8 @@ import { decodeJson, type Json } from "../utils/json.ts"
 
 /** the gauge speaks: the window carries the sample as words; the sample itself stands at the observation address. */
 const sampleOf = (memory: Memory, context: Context): Json => {
-  const part = context.messages.find(isObservation)?.content[0]
-  assert.ok(part?.kind === "text")
-  const token = /This observation stands as data at (sha256:[0-9a-f]+)\./.exec(part.text)?.[1]
+  const text = (context.messages.find(isObservation)?.content ?? []).map((part) => part.kind === "text" ? part.text : "").join("\n")
+  const token = /\*\*This observation's data\.\*\* (sha256:[0-9a-f]+)/.exec(text)?.[1]
   assert.ok(token !== undefined)
   const address = resolveReference(context.addresses, token)
   assert.ok(address !== undefined)

@@ -22,7 +22,7 @@ const probe: Tool = Object.freeze({ definition: { name: "probe", description: "a
 const sample = (memory: Memory): Address => appendValue(memory, { run: { start: "run", modelSteps: { admitted: 1, limit: 10, remaining: 9, shared: true } }, computation: { request: "r", modelSteps: { admitted: 1 } }, currentGenerationIncluded: true, context: { projectionBytes: 1, limitBytes: 100, observationIncluded: false } })
 const account = (processor: Processor, head: Address): string | undefined => {
   const observation = processor.compile(head).messages.at(-1)!
-  return observation.content.map((part) => part.kind === "text" ? part.text : "").find((text) => text.startsWith("Shown in part"))
+  return observation.content.map((part) => part.kind === "text" ? part.text : "").find((text) => text.startsWith("**Shown in part"))
 }
 const land = (processor: Processor, head: Address, tool: string, args: Record<string, unknown>, value: Address): Address => {
   const called = processor.step(processor.state(head), ScriptedModel.call(tool, args as never))
@@ -39,7 +39,7 @@ test("presentation coverage: a stream shown as its head is named at the tail unt
   const receipt = appendValue(memory, { ok: true, exitCode: 0, stdout: { address: reference(big), bytes: 20000, shown: "the first 1024 characters of 20000 bytes", head: "line\n".repeat(205).slice(0, 1024) }, stderr: "" })
   const shown = processor.observation(land(processor, origin, "probe", {}, receipt), sample(memory))
   // The window speaks short: the account spells the address as the window does.
-  assert.match(account(processor, shown) ?? "", /^Shown in part and not asked for since: sha256:[0-9a-f]{12} \(20000 bytes; the first 1024 characters shown; load \{from\} reads on\)\.$/)
+  assert.match(account(processor, shown) ?? "", /^\*\*Shown in part and not asked for since\.\*\* sha256:[0-9a-f]{12} \(20000 bytes; the first 1024 characters shown; load \{from\} reads on\)\.$/)
   const after = processor.observation(land(processor, shown, "load", { from: reference(big), start_line: 1, end_line: 20 }, appendValue(memory, "the page")), sample(memory))
   assert.equal(account(processor, after), undefined, "a load of the address is the ask; the account no longer names it")
 })
@@ -54,9 +54,9 @@ test("presentation coverage: a file read in windows is named with the union of i
   const origin = processor.origin(descriptor(memory, "root", fileTools), appendValue(memory, {}))
   const file = memory.append(bytes, [])
   const first = processor.observation(land(processor, origin, "read_file", { path: "a.txt", start_line: 1 }, file), sample(memory))
-  assert.equal(account(processor, first), `Shown in part and not asked for since: a.txt (541 lines; lines 1:200 shown; read_file {"path":"a.txt","start_line":201} reads on).`)
+  assert.equal(account(processor, first), `**Shown in part and not asked for since.** a.txt (541 lines; lines 1:200 shown; read_file {"path":"a.txt","start_line":201} reads on).`)
   const second = processor.observation(land(processor, first, "read_file", { path: "a.txt", start_line: 190, end_line: 400 }, file), sample(memory))
-  assert.equal(account(processor, second), `Shown in part and not asked for since: a.txt (541 lines; lines 1:400 shown; read_file {"path":"a.txt","start_line":401} reads on).`, "overlapping windows merge")
+  assert.equal(account(processor, second), `**Shown in part and not asked for since.** a.txt (541 lines; lines 1:400 shown; read_file {"path":"a.txt","start_line":401} reads on).`, "overlapping windows merge")
   const whole = processor.observation(land(processor, second, "read_file", { path: "a.txt", start_line: 401, end_line: 600 }, file), sample(memory))
   assert.equal(account(processor, whole), undefined, "the windows cover the file: nothing is shown in part")
 })

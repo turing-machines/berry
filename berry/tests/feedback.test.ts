@@ -31,9 +31,8 @@ const descriptor = (memory: Memory, name: string, tools: readonly Address[] = []
 const observation = (context: Context) => context.messages.find(isObservation)
 /** the gauge speaks: the window carries the sample as words; the sample itself stands at the observation address. */
 const reading = (memory: Memory, context: Context) => {
-  const part = observation(context)?.content[0]
-  assert.ok(part?.kind === "text")
-  const token = /This observation stands as data at (sha256:[0-9a-f]+)\./.exec(part.text)?.[1]
+  const text = (observation(context)?.content ?? []).map((part) => part.kind === "text" ? part.text : "").join("\n")
+  const token = /\*\*This observation's data\.\*\* (sha256:[0-9a-f]+)/.exec(text)?.[1]
   assert.ok(token !== undefined)
   const address = resolveReference(context.addresses, token)
   assert.ok(address !== undefined)
@@ -182,7 +181,8 @@ test("observations are addressed evidence for one decision and survive Bundle re
   // a sample the gauge cannot speak rides as data, clipped as any value is
   const mute = appendValue(memory, { sample: "1234567890abc" })
   const clipped = new Processor(memory, { resultBytes: 16 }).compile(processor.observation(origin, mute))
-  const preview = observation(clipped)?.content.at(-1)
+  // The data address stands last; the mute sample's projection rides before it.
+  const preview = observation(clipped)?.content.at(-2)
   assert.ok(preview?.kind === "text")
   assert.match(preview.text, /1 lines · showing lines 1:1 · line 1 is 26 bytes and is shown to its 16th byte; write_file \{path, from\}/, "the line is the unit: a clipped observation is one line shown to its Kth byte, with the road")
   assert.ok(clipped.addresses.includes(mute.toString()))
@@ -422,11 +422,11 @@ test("the gauge speaks: the observation rides the window as words in the model's
   assert.ok(parts.every(part => part.kind === "text"), "the gauge is words, not data")
   const words = parts.map(part => part.kind === "text" ? part.text : "").join("\n")
   assert.ok(!words.includes("Milliseconds") && !words.includes("modelSteps") && !words.includes("runningInvocations"), `no field name or millisecond in the window: ${words}`)
-  assert.match(words, /Wall clock: 9 min 5[0-9] s remain, the last 16 s of them reserved for the return; this run, begun by the last input, has spent [0-9.]+ s\./)
-  assert.match(words, /A generation of this machine has cost 1\.0 s on median and 1\.0 s at most over 1 so far, so about [0-9,]+ more fit before the reserve\./)
-  assert.match(words, /Generations: this one is the frame's 2nd; the run's 2nd of 4, 2 more after it, shared by every frame\./)
-  assert.match(words, /Processes this machine holds, still running \(bytes said are their stdout and stderr; stdin \{process\} reads on, stop ends\): abc:0 running for 1\.2 s, 40 bytes said\./)
-  assert.match(words, /Processes this machine held that ended since the last observation: dddddddddddd:0 \(cd \/app && make -j4 all 2>&1 \| tail -50\) exited 2 after 5\.3 s, 0 bytes said, its journal at \/logs\/j\/dddd:0; an ended process takes no stdin and needs no stop, its journal on the computer keeps what it said\./, "a death is a fact at the tail, spoken short with the line it ran")
+  assert.match(words, /\*\*Clock\.\*\* 9 min 5[0-9] s remain, the last 16 s reserved for the return; this run has spent [0-9.]+ s since the last input\./)
+  assert.match(words, /\*\*Pace\.\*\* A generation costs 1\.0 s on median, 1\.0 s at most, over 1 so far; about [0-9,]+ more fit before the reserve\./)
+  assert.match(words, /\*\*Generations\.\*\* This is the frame's 2nd; the run's 2nd of 4, 2 more, shared by every frame\./)
+  assert.match(words, /\*\*Processes this machine holds\.\*\* Bytes said are stdout and stderr; `stdin \{process\}` reads on, `stop` ends\.\n\n\| process \| line \| running for \| said \| since the last look \|\n\|---\|---\|---\|---\|---\|\n\| abc:0 \|  \| 1\.2 s \| 40 B \|  \|/, "a live process is a table row")
+  assert.match(words, /\*\*Ended since the last observation\.\*\* No stdin, no stop; the journal keeps what it said\.\n\n\| process \| line \| exit \| after \| said \| journal \|\n\|---\|---\|---\|---\|---\|---\|\n\| dddddddddddd:0 \| cd \/app && make -j4 all 2>&1 \\\| tail -50 \| 2 \| 5\.3 s \| 0 B \| \/logs\/j\/dddd:0 \|/, "a death is a fact at the tail, a table row spoken short with the line it ran, the pipe escaped")
   const sample = reading(memory, model.contexts[1]!)
   assert.deepEqual(jsonObject(jsonObject(sample["run"], "run")["pace"], "pace"), { generations: 1, medianMs: 1000, longestMs: 1000 }, "the record keeps the numbers")
   assert.equal(span(219_282), "3 min 39 s")
@@ -480,8 +480,8 @@ test("the closing stretch: when fewer than four generations fit before the reser
   assert.doesNotMatch(words(model.contexts[0]!), /closing stretch/, "no pace yet, no stretch")
   // the clock is read at the start, at each admission, at each generation's end and by each tool: the second
   // admission at 5 s has 7 s, a generation costs 1 s and the reserve holds one, so six fit; the third at 8 s has 4 s, three fit
-  assert.match(words(model.contexts[1]!), /so about 6 more fit before the reserve\./)
-  assert.match(words(model.contexts[2]!), /so about 3 more fit before the reserve, the closing stretch\./)
+  assert.match(words(model.contexts[1]!), /; about 6 more fit before the reserve\./)
+  assert.match(words(model.contexts[2]!), /; about 3 more fit before the reserve, the closing stretch\./)
 })
 
 test("a wait never outlives the run's return: a tool that waits sees the remaining clock less the measured reserve", async () => {
