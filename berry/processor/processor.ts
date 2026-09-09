@@ -22,12 +22,18 @@ export const EMPTY_GENERATION_REASON = "the generation ended before any text or 
  * carried; the words are not a decision either, and they never enter the window. The same spiral at a higher price. */
 export const CUT_WORDS_REASON = "the output limit cut the words before any tool call, so nothing was delivered; an answer is short, an artifact is a file written with write_file in parts; reply with the next tool call or the answer directly"
 /** The wall's word: the limit text a model adapter gives a generation the reasoning wall cut, spelled letter for letter
- * as adapters/responses-model.ts spells it (an adapter cannot import the processor); the same spiral. */
+ * as adapters/responses-model.ts spells it (an adapter cannot import the processor). */
 export const REASONING_WALL_REASON = "hidden reasoning ran past the wall with nothing visible yet; reply with the next tool call or the answer directly and keep hidden reasoning short"
-/** The generation wall's word, spelled as adapters/responses-model.ts spells it: a generation cut whole at the clock's
- * reserve delivered nothing either, so the calm regime follows it and the return lands. */
-export const GENERATION_WALL_REASON = "the generation ran to the clock's reserve and was cut whole, hidden reasoning, words and arguments alike, so the return still fits before the deadline; answer within the clock the observation states, with a short act or the return itself"
-export const spiralReason = (reason: string): boolean => reason === EMPTY_GENERATION_REASON || reason === CUT_WORDS_REASON || reason === REASONING_WALL_REASON || reason === GENERATION_WALL_REASON
+
+/** A rejection that carries what the record keeps of the refused generation: the words that streamed before a cut,
+ * as a content Block, and the usage the provider counted, so a cut is a fact in the record and never a loss. */
+class Rejected extends Error {
+  readonly record: Readonly<{ value?: Address; usage?: Usage }>
+  constructor(reason: string, value: Address | undefined, usage: Usage | undefined) {
+    super(reason)
+    this.record = { ...(value === undefined ? {} : { value }), ...(usage === undefined ? {} : { usage }) }
+  }
+}
 /** The loop guard's teeth: a call the line already made this many times in a row with the same value each time is
  * not made again: the computer answered, nothing changed since, and the receipt already stands. */
 export const REPEAT_LIMIT = 3
@@ -266,7 +272,11 @@ export class Processor {
       // it: a return carries words.
       const idle = !unread && state.children.length === 0 && state.tools.length === 0
       if (invocations.length === 0 && (generation.finishReason === "limit" || (generation.finishReason === "stop" && items.length === 0 && (idle || compiled.lastGeneration)))) {
-        throw new Error(generation.limit ?? (items.length === 0 ? EMPTY_GENERATION_REASON : CUT_WORDS_REASON))
+        // the cut rests: the words a limit cut are no decision, and they stand in the record as data the rejection
+        // names, so a return cycle may reuse them instead of generating them again (circuit-fibsqrt 2026-09-08:
+        // 576 s of cut generations regenerated whole).
+        const words = items.filter(isOutputContent)
+        throw new Rejected(generation.limit ?? (items.length === 0 ? EMPTY_GENERATION_REASON : CUT_WORDS_REASON), words.length === 0 ? undefined : appendContent(this.#memory, words), generation.usage)
       }
       for (const item of invocations) {
         const seen = repeats(this.#memory, head, before.base, item)
@@ -283,7 +293,7 @@ export class Processor {
       }
     } catch (error) {
       const why = errorMessage(error)
-      const rejected = appendEvent(this.#memory, { kind: "rejection", predecessor: head, reason: why })
+      const rejected = appendEvent(this.#memory, { kind: "rejection", predecessor: head, reason: why, ...(error instanceof Rejected ? error.record : {}) })
       this.#observe?.({ kind: "processor.rejection", before: before.head.toString(), after: rejected.toString(), reason: why })
       this.#observe?.({ kind: "processor.step.end", before: before.head.toString(), after: rejected.toString() })
       return rejected
@@ -300,13 +310,14 @@ export class Processor {
       return completed
     }
 
-    const after = this.#output(head, items, continuation, undefined, generation.usage)
+    // A limit that ended the generation after complete calls: the calls are made and the loss rides the output.
+    const after = this.#output(head, items, continuation, undefined, generation.usage, generation.finishReason === "tool" ? generation.limit : undefined)
     this.#observe?.({ kind: "processor.step.end", before: before.head.toString(), after: after.toString() })
     return after
   }
 
-  #output(head: Address, items: readonly OutputItem[], continuation: Readonly<{ continuation?: Data }>, source?: "machine", usage?: Usage): Address {
-    const output = appendEvent(this.#memory, { kind: "output", predecessor: head, items, ...continuation, ...(source === undefined ? {} : { source }), ...(usage === undefined ? {} : { usage }) })
+  #output(head: Address, items: readonly OutputItem[], continuation: Readonly<{ continuation?: Data }>, source?: "machine", usage?: Usage, limit?: string): Address {
+    const output = appendEvent(this.#memory, { kind: "output", predecessor: head, items, ...continuation, ...(source === undefined ? {} : { source }), ...(usage === undefined ? {} : { usage }), ...(limit === undefined ? {} : { limit }) })
     this.#observe?.({
       kind: "processor.output",
       address: output.toString(),

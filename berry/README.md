@@ -127,10 +127,11 @@ shared run budget and the current computation's own step usage. The runtime's
 explicit clock also supplies elapsed milliseconds, and under `BERRY_DEADLINE_S`
 the remaining wall clock beside them: one clock, an instant fixed at the
 composition's birth, so every input under it counts the same clock down. The
-composition's effort governor reads the record at the head: after a generation
-that reached its output limit carrying nothing, or words but no call, recovery
-requests `reasoningEffort: none` through Model until a receipt has landed, and
-under a deadline every generation's hidden reasoning is also walled at
+composition never changes the request's reasoning effort mid-frame; a
+generation that reached its output limit carrying nothing, or words but no
+call, is a rejection whose words ask for a short act, the words it streamed
+kept as data the rejection names, and calls that arrived whole before a cut
+are made; under a deadline every generation's hidden reasoning is walled at
 `BERRY_REASONING_SHARE` (default 0.2) of the remaining clock, and within the
 reserve of the deadline, `BERRY_RETURN_RESERVE_MS` (default 15000) plus the
 median duration of the machine's generations so far, the next generation is

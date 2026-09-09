@@ -26,7 +26,15 @@ const ENDED_REMEMBERED = 256
 const SIGNAL_WORDS: Readonly<Record<string, string>> = { SIGSEGV: " (a segmentation fault: a program on the line crashed)", SIGABRT: " (an abort: an assertion or a runtime fault)", SIGKILL: " (killed from outside: the kernel's memory killer or a kill -9)", SIGBUS: " (a bus error: a program on the line crashed)", SIGFPE: " (an arithmetic fault)" }
 const PROCESS_FIELDS = "The receipt: process (the identity stdin and stop take), state (running or exited), events (ordered stdout, stderr and exit, each with its bytes or code; an exit names in left the processes it left alive and in overflow the bytes at which the journal's bound stopped it), delivered (the journal cursor: bytes of each stream delivered so far), journal (the directory on the computer holding the process's out and err files, readable with bash at any time), cwd, truncated (output past the bound was dropped), note. until names what the wait is for: output (the default, the next pause in output) or exit."
 /** The shell's reserved exit statuses, spelled as the receipt spells a signal: a silenced stderr hides their words. */
-const EXIT_WORDS: Readonly<Record<number, string>> = { 126: "exit 126: a command on the line was found but is not executable", 127: "exit 127: a command on the line was not found", 141: "exit 141: a writer in the pipeline was stopped by SIGPIPE when its reader, such as head, closed early; the output shown is what the reader took" }
+const EXIT_WORDS: Readonly<Record<number, string>> = { 124: "exit 124: the timeout utility on the line ended a command at the time limit the line gave it; the command did not fail on its own", 126: "exit 126: a command on the line was found but is not executable", 127: "exit 127: a command on the line was not found", 141: "exit 141: a writer in the pipeline was stopped by SIGPIPE when its reader, such as head, closed early; the output shown is what the reader took" }
+/** The shell reports a stage ended by a signal as 128 plus its number; the receipt spells the signal by name. */
+const SIGNAL_NAMES: Readonly<Record<number, string>> = { 1: "SIGHUP", 2: "SIGINT", 3: "SIGQUIT", 6: "SIGABRT", 9: "SIGKILL", 11: "SIGSEGV", 13: "SIGPIPE", 15: "SIGTERM" }
+const exitWords = (code: number): string | undefined => {
+  if (EXIT_WORDS[code] !== undefined) return EXIT_WORDS[code]
+  if (code <= 128 || code >= 160) return undefined
+  const name = SIGNAL_NAMES[code - 128]
+  return `exit ${code}: a stage on the line was ended by signal ${code - 128}${name === undefined ? "" : ` (${name}${SIGNAL_WORDS[name] ?? ""})`}`
+}
 const IDENTITY = /^[0-9a-f]{64}$/
 
 /** Process lifecycle observations: launch, exit, the machine letting a process go, and its shutdown. No command text. */
@@ -61,8 +69,8 @@ const launchArguments = (name: string, args: Readonly<Record<string, Json>>, ext
   return Object.freeze({ command, ...(cwd === undefined ? {} : { cwd }), ...(environment === undefined ? {} : { environment: environment as Readonly<Record<string, string>> }) })
 }
 
-const untilArgument = (name: string, value: Json | undefined): Until => {
-  if (value === undefined) return "output"
+const untilArgument = (name: string, value: Json | undefined): Until | undefined => {
+  if (value === undefined) return undefined
   if (value !== "output" && value !== "exit") throw new Error(`${name}.until must be "output" or "exit"`)
   return value
 }
@@ -72,8 +80,8 @@ const stdinArguments = (memory: Memory, argument: Address, args: Readonly<Record
   text?: string
   from?: Address
   end: boolean
-  waitMs: number
-  until: Until
+  waitMs?: number
+  until?: Until
 }> => {
   exactArguments(args, ["process"], ["text", "from", "end", "waitMs", "until"])
   const process = processName(args["process"])
@@ -84,7 +92,9 @@ const stdinArguments = (memory: Memory, argument: Address, args: Readonly<Record
   if (text !== undefined && from !== undefined) throw new Error("stdin takes text or from, not both")
   const end = args["end"] ?? false
   if (typeof end !== "boolean") throw new Error("stdin.end must be boolean")
-  return Object.freeze({ process, ...(text === undefined ? {} : { text }), ...(from === undefined ? {} : { from: argumentEdge(memory, argument, from, "stdin.from") }), end, waitMs: bound("stdin.waitMs", args["waitMs"], STDIN_WAIT_MS), until: untilArgument("stdin", args["until"]) })
+  const waitMs = args["waitMs"] === undefined ? undefined : bound("stdin.waitMs", args["waitMs"], STDIN_WAIT_MS)
+  const until = untilArgument("stdin", args["until"])
+  return Object.freeze({ process, ...(text === undefined ? {} : { text }), ...(from === undefined ? {} : { from: argumentEdge(memory, argument, from, "stdin.from") }), end, ...(waitMs === undefined ? {} : { waitMs }), ...(until === undefined ? {} : { until }) })
 }
 
 export class ComputerTools {
@@ -153,7 +163,7 @@ export class ComputerTools {
 
   async #launch(id: string, tool: "bash" | "spawn", launch: Omit<ComputerLaunch, "request">, signal?: AbortSignal): Promise<Session> {
     const process = await this.#computer.spawn({ request: id, ...launch }, signal ?? new AbortController().signal)
-    const session = new Session(process, this.#outputBytes)
+    const session = new Session(process, this.#outputBytes, tool === "bash")
     if (this.#observe !== undefined) {
       const observe = this.#observe
       observe({ kind: "computer.launch", process: id, tool })
@@ -234,11 +244,10 @@ export class ComputerTools {
           await session.write(input === undefined ? new Uint8Array() : encodeUtf8(input), true, signal)
           const run = await session.run(wall, signal)
           const exit = run.events.find((event) => event.kind === "exit")
-          const words = exit?.kind === "exit" && exit.code !== null ? EXIT_WORDS[exit.code] : exit?.kind === "exit" && exit.signal !== null ? `signal ${exit.signal} ended the line${SIGNAL_WORDS[exit.signal] ?? ""}` : undefined
+          const words = exit?.kind === "exit" && exit.code !== null ? exitWords(exit.code) : exit?.kind === "exit" && exit.signal !== null ? `signal ${exit.signal} ended the line${SIGNAL_WORDS[exit.signal] ?? ""}` : undefined
           // A last stage that holds its input says nothing until the input ends: the receipt names the stage, so a
           // silent wall is read as the filter's silence and not as the line's (build-pmars, compile-compcert, caffe
           // 2026-09-08: apt lines behind `| tail` walled with "nothing was said").
-          const muted = run.timedOut ? /\|\s*(tail|head|sort|uniq|wc|tac)\b[^|]*$/.exec(launch.command)?.[1] : undefined
           const stream = (kind: "stdout" | "stderr"): Uint8Array => {
             let held: Uint8Array = new Uint8Array()
             for (const event of run.events) if (event.kind === kind) held = concat(held, event.bytes)
@@ -247,6 +256,11 @@ export class ComputerTools {
           const left = exit?.kind === "exit" ? exit.left : undefined
           const out = stream("stdout")
           const err = stream("stderr")
+          // A silent wall says nothing reached the journal: a last stage that holds its input to the end (tail, sort,
+          // wc, tac) or the stdio buffering of any program writing to a file (4 to 8 KiB before its first write) keeps
+          // the words back; the note states the fact and the roads (build-pmars, compile-compcert, caffe 2026-09-08).
+          const silent = run.timedOut && out.length + err.length === 0
+          const holding = /\|\s*(tail|sort|wc|tac)\b[^|]*$/.exec(launch.command)?.[1]
           // The receipt fits its window: both streams share one inline bound, so the receipt is read whole.
           const inline = out.length + err.length <= INLINE_BYTES ? INLINE_BYTES : Math.floor(INLINE_BYTES / 2)
           const road = spawnRoad(this.#persistent)
@@ -255,7 +269,7 @@ export class ComputerTools {
           if (run.timedOut) this.#sessions.set(id, session)
           const notes = [
             words,
-            ...(muted === undefined ? [] : [`the line ends in ${muted}, which holds its input until the input ends, so what came before it is not said yet: read the journal's out file for the stage before it, or run the line without that last stage.`]),
+            ...(silent ? [`nothing reached the journal before the wall: ${holding === undefined ? "a program writing to a file buffers its output, 4 to 8 KiB before its first write, and a last stage may hold its input until the input ends" : `the line ends in ${holding}, which holds its input until the input ends`}; read the journal's out file later, run the filter as its own line, or put stdbuf -oL before the stage that buffers.`] : []),
             ...(run.timedOut ? [`the foreground wall stood at ${wall} ms${wall < asked ? ` (the run's remaining wall clock, less than the ${asked} ms asked)` : ""}: the wait ended, the line did not; it continues on the computer as process ${id}${session.journal === undefined ? "" : ` (journal ${session.journal})`}, and its stdout and stderr so far hold ${out.length} and ${err.length} bytes${run.truncated ? ` of ${run.produced} produced before the ${this.#outputBytes}-byte bound` : ""}. stdin {process, until: "exit", waitMs} returns the rest of its output and its exit; stop ends it. ${road}`] : []),
             ...(left === undefined ? [] : [`left alive after the shell exited: ${left.join(", ")}; ${this.#persistent ? "they stay on the computer untracked, their output going where the line sent it" : "they end with the line's sandbox"}. ${road}`]),
           ].filter((note): note is string => note !== undefined)
@@ -322,7 +336,7 @@ export class ComputerTools {
   #stdin(): Tool {
     const definition: ToolDefinition = {
       name: "stdin",
-      description: `Write to a running process and observe one bounded response. text is typed input: unless end closes stdin, a missing final newline is appended so a line-reading program receives a complete line. from sends one visible Block's exact bytes. end closes stdin after the write. The response returns when the process exits, its output pauses, or waitMs elapses (default ${STDIN_WAIT_MS}); stdin with neither text nor from only observes.`,
+      description: `Write to a running process and observe one bounded response. text is typed input: unless end closes stdin, a missing final newline is appended so a line-reading program receives a complete line. from sends one visible Block's exact bytes. end closes stdin after the write. The response returns when the process exits, its output pauses, or waitMs elapses (default ${STDIN_WAIT_MS} for a spawned process); for a line the wall released, until defaults to exit and waitMs to ${BASH_WALL_MS}, so one call reads it to its end. stdin with neither text nor from only observes.`,
       parameters: {
         type: "object",
         required: ["process"],
@@ -357,7 +371,8 @@ export class ComputerTools {
         }
         const exited = session.exited
         const written = await session.write(bytes, args.end, signal)
-        const observation = await session.observe(withinRun(args.waitMs, invocation), signal, args.until)
+        // A released line is a job whose end is wanted: read it to its exit by default, within the foreground wall.
+        const observation = await session.observe(withinRun(args.waitMs ?? (session.line ? BASH_WALL_MS : STDIN_WAIT_MS), invocation), signal, args.until ?? (session.line ? "exit" : "output"))
         this.#settle(id, observation)
         return observed(memory, id, observation, { written, ...(newlineAppended && written > 0 ? { newlineAppended: true } : {}), ...(exited && bytes.length > 0 ? { note: "the process had exited before this input; nothing was written, and its exit is delivered here" } : {}) })
       }),

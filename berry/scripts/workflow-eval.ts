@@ -1,3 +1,4 @@
+import { argumentOf } from "./eval-value.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { parseJson } from "../utils/parse-json.cjs"
 import { LogConfig, Logger, StderrSink, WireDirectory } from "../utils/log.ts"
@@ -84,7 +85,7 @@ for (const [index, name] of models.entries()) {
       if (context.messages.filter(message => !isObservation(message)).length !== 1) return providerWorker.generate(context, signal)
       const first = context.messages.find(message => message.role === "user")?.content[0]
       assert.ok(first?.kind === "text")
-      const argument = parseJson(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { task: string }
+      const argument = argumentOf(context) as { task: string }
       const address = argument.task.slice(7)
       const wrong = `${address.slice(0, 48)}${address.slice(49)}${address.endsWith("0") ? "1" : "0"}`
       return ScriptedModel.call("load", { from: `sha256:${wrong}` })

@@ -74,7 +74,7 @@ test("child frames start at their own head and base does not transfer execution 
   assert.ok(childRegisters.base.equals(child.frame))
   assert.ok(childRegisters.head.equals(child.frame))
   assert.ok(childRegisters.tag.equals(origin))
-  assert.match(text(processor.compile(child.head)), /"n":3/)
+  assert.match(processor.compile(child.head).system, /The argument of this invocation:\n\{"n":3\}/, "the child's task is pinned in its system text")
   assert.doesNotMatch(text(processor.compile(child.head)), /fresh input|old input/)
   const inherited = processor.setBase(child.head, fresh)
   assert.match(text(processor.compile(inherited)), /fresh input/)
@@ -84,7 +84,7 @@ test("child frames start at their own head and base does not transfer execution 
   const boundary = inheritedContext.messages[end]!
   assert.ok("source" in boundary && boundary.source === "machine")
   assert.ok(boundary.content.some(part => part.kind === "text" && part.text.includes(`current invocation ${inheritedContext.request}`)))
-  assert.ok(inheritedContext.messages[end + 1]!.content.some(part => part.kind === "text" && part.text.includes('Argument: {"n":3}')), "the child's argument is outside the inherited history")
+  assert.ok(inheritedContext.messages[end + 1]!.content.some(part => part.kind === "text" && part.text.startsWith("Execute this invocation using your instructions.")), "the child's opening is outside the inherited history")
   assert.doesNotMatch(text(processor.compile(inherited)), /old input/)
   assert.equal(processor.state(inherited).children.length, 0)
   assert.throws(() => processor.setBase(child.head, origin), /current computation line/)
@@ -169,8 +169,8 @@ test("Machine restoration consumes the recorded base without a second state owne
   const machine = new Machine({ memory, heads, ...options, model: () => ({ generate: async context => {
     assert.match(text(context), /fresh input/)
     assert.doesNotMatch(text(context), /old response|original task/)
-    // the task's road: the observation names the argument's address and quotes the head of the first input that left
-    assert.match(text(context), /Your invocation argument stands at sha256:[0-9a-f]{12,64}; its message left the window with the base, as did the first input, which began: "old input"\./)
+    // the task stands in the system region: the argument never leaves with the base
+    assert.match(context.system, /The argument of this invocation:\n\{"objective":"original task"\}/)
     return ScriptedModel.say("done")
   } }) })
   machine.start()

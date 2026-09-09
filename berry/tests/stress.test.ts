@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { evalValue, resultMessages, pendingCalls } from "../scripts/eval-value.ts"
+import { evalValue, resultMessages, pendingCalls, argumentOf } from "../scripts/eval-value.ts"
 import test from "node:test"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
@@ -24,7 +24,7 @@ test("a repeating invalid worker exhausts its own budget without aborting its ca
   const worker: Model = { generate: async (context) => {
     const first = context.messages.find(message => message.role === "user")!.content[0]!
     assert.ok(first.kind === "text")
-    const argument = JSON.parse(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { id: string }
+    const argument = argumentOf(context) as { id: string }
     return argument.id === "job-1"
       ? ScriptedModel.call("load", { from: `sha256:${"f".repeat(64)}` })
       : ScriptedModel.say(JSON.stringify({ id: argument.id, value: 0 }))
@@ -72,7 +72,7 @@ test("one hundred identical workers read distinct ledgers and join after reverse
   const worker: Model = { generate: async (context) => {
     const first = context.messages.find(message => message.role === "user")?.content[0]
     assert.ok(first?.kind === "text")
-    const job = JSON.parse(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { id: string; task: string }
+    const job = argumentOf(context) as { id: string; task: string }
     assert.ok(resolveReference(context.addresses, job.task) !== undefined, "the task the window spells short is visible")
     if (pendingCalls(context).length > 0) return { items: [], finishReason: "stop" }
     const results = resultMessages(context)
@@ -136,7 +136,7 @@ test("a hundred-worker batch contains one executor failure and drains cancellati
     const worker: Model = { generate: async (context, signal) => {
       const first = context.messages.find(message => message.role === "user")?.content[0]
       assert.ok(first?.kind === "text")
-      const job = JSON.parse(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { id: string }
+      const job = argumentOf(context) as { id: string }
       if (!resume) {
         started += 1
         if (scenario === "cancellation") {

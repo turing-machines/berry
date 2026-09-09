@@ -433,7 +433,7 @@ test("write_file creates: a standing file is changed by edit_file or replaced wh
   assert.equal(standing, "one\n", "a refused write leaves the file")
   assert.deepEqual(receiptOf(memory, await call({ path: "note.txt", text: "one\n" })), { bytes: 4, file: reference(one), outcome: "stood", path: "note.txt" }, "writing the standing content is the replay: outcome stood, nothing written")
   const two = memory.append(bytes("two\n"), [])
-  assert.deepEqual(receiptOf(memory, await call({ path: "note.txt", text: "two\n", replace: reference(one) }, [one])), { bytes: 4, file: reference(two), outcome: "replaced", path: "note.txt" })
+  assert.deepEqual(receiptOf(memory, await call({ path: "note.txt", text: "two\n", replace: reference(one) }, [one])), { bytes: 4, file: reference(two), outcome: "replaced", path: "note.txt", replaced: reference(one) }, "a replaced receipt names what it replaced, the restore's from")
   assert.equal(standing, "two\n")
   standing = "outside\n"
   const outside = memory.append(bytes("outside\n"), [])

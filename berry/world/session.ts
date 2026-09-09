@@ -47,9 +47,13 @@ export class Session {
   #done = false
   #exit: Extract<ComputerEvent, { kind: "exit" }> | undefined
 
-  constructor(process: ComputerProcess, limit: number) {
+  /** Whether the session began as a foreground line: past its wall such a line is read to its end by default. */
+  readonly line: boolean
+
+  constructor(process: ComputerProcess, limit: number, line = false) {
     this.#process = process
     this.#limit = limit
+    this.line = line
     this.#driving = this.#drive()
   }
 
@@ -65,9 +69,10 @@ export class Session {
     return this.#done
   }
 
-  /** What the ledger says of a live session: its age and how much it has said. */
-  get standing(): Readonly<{ ms: number; outputBytes: number }> {
-    return { ms: Math.round(performance.now() - this.#launched), outputBytes: this.#bytes }
+  /** What the ledger says of a live session: its age, how much it has said, and that its stdin is not held when the
+   * process was attached through its journal, so a write to it is known refused before it is tried. */
+  get standing(): Readonly<{ ms: number; outputBytes: number; stdin?: "not held" }> {
+    return { ms: Math.round(performance.now() - this.#launched), outputBytes: this.#bytes, ...(this.#process.attached ? { stdin: "not held" as const } : {}) }
   }
 
   /** Resolves when the process has ended, with its exit event when one arrived and the output bytes it produced. */

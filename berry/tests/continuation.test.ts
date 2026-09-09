@@ -98,9 +98,9 @@ test("a tool call cut by the output limit is a limited generation whose rejectio
     { id: "fc_1", call_id: "native_1", type: "function_call", name: "write_file", arguments: '{"path":"x","text":"partial' },
   ] }
   const generation = responsesGeneration(identity, cut as never)
-  assert.deepEqual(generation.items, [])
+  assert.deepEqual(generation.items, [{ kind: "text", text: "Writing the file" }], "the words that streamed are kept; the cut call is dropped")
   assert.equal(generation.finishReason, "limit")
-  assert.match(generation.limit ?? "", /output limit of one generation interrupted a tool call/)
+  assert.match(generation.limit ?? "", /^the output limit cut this generation; the call to write_file at 27 characters of its argument was lost, its argument not delivered whole; make a call shorter, or write the content in parts$/)
   const memory = volatileMemory()
   const processor = new Processor(memory, options)
   const origin = processor.origin(descriptor(memory, "root"), appendValue(memory, {}))
@@ -108,7 +108,11 @@ test("a tool call cut by the output limit is a limited generation whose rejectio
   assert.equal(readEvent(memory, head).kind, "rejection")
   const last = processor.compile(head).messages.at(-1)
   assert.ok(last?.role === "user" && last.content[0]?.kind === "text")
-  assert.match(last.content[0].text, /generation rejected: the output limit of one generation interrupted a tool call, so its arguments were not delivered; make the call shorter, or write the content in parts/)
+  assert.match(last.content[0].text, /generation rejected: the output limit cut this generation; the call to write_file at 27 characters of its argument was lost/)
+  // the cut rests: the words that streamed stand as data the rejection names
+  assert.match(last.content[0].text, /The words that streamed before the cut stand at sha256:[0-9a-f]{12,64} as data, not as a decision: load reads them\./)
+  const rejection = readEvent(memory, head)
+  assert.ok(rejection.kind === "rejection" && rejection.value !== undefined && new TextDecoder().decode(memory.get(rejection.value)!.data()).includes("Writing the file"))
 })
 
 test("a route without endpoints is retried with patience measured in time, not attempts", async () => {

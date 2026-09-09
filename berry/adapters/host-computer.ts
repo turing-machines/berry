@@ -91,7 +91,9 @@ export class HostComputer implements Computer {
       this.#temporary = realpathSync(temporary)
       if (!this.#inside(this.#temporary)) throw new Error("Computer temporary directory escapes the workspace")
     }
-    this.#environment = { PYTHONUNBUFFERED: "1", ...options.environment }
+    // Every program on a line writes to a file, never a terminal: Python's stdio is unbuffered so its words reach the
+    // journal as they are said, and Debian's package tools never wait on a prompt a closed stdin cannot answer.
+    this.#environment = { PYTHONUNBUFFERED: "1", DEBIAN_FRONTEND: "noninteractive", ...options.environment }
     this.#hidden = (options.hidden ?? []).map((path) => resolve(path)).filter(existsSync)
     this.#isolated = options.isolated ?? true
     this.#grace = options.terminationGraceMs ?? 2_000
@@ -434,6 +436,7 @@ class HostProcess implements ComputerProcess {
 class AttachedProcess implements ComputerProcess {
   readonly cwd = "."
   readonly journal: string
+  readonly attached = true as const
   readonly #pid: number
   readonly #grace: number
   readonly #bound: number

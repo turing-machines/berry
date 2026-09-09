@@ -21,7 +21,7 @@ import type { Model } from "../model.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"
 import { checkStress } from "./fanout-check.ts"
 import { stressJobs } from "./stress-workload.ts"
-import { evalValue, resultMessages, pendingCalls } from "./eval-value.ts"
+import { evalValue, resultMessages, pendingCalls, argumentOf } from "./eval-value.ts"
 
 const count = Number(process.env["EVAL_WORKERS"] ?? 100)
 const durable = process.argv.includes("--durable")
@@ -54,7 +54,7 @@ const model: Model = { generate: async (context, signal) => {
   await yieldTurn(undefined, signal === undefined ? {} : { signal })
   const first = context.messages.find(message => message.role === "user")?.content[0]
   assert.ok(first?.kind === "text")
-  const argument = parseJson(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { jobs?: { id: string; task: string }[]; id?: string; task?: string }
+  const argument = argumentOf(context) as { jobs?: { id: string; task: string }[]; id?: string; task?: string }
   if (pendingCalls(context).length > 0) return { items: [], finishReason: "stop" }
   const results = resultMessages(context)
   if (argument.jobs !== undefined) {

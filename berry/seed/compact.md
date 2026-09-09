@@ -15,7 +15,8 @@ Your own frame is doing only this summarization.
 
 Preserve the original task and relevant argument, constraints and corrections,
 established results with their exact artifact addresses, decisions and reasons,
-and unresolved work. Distinguish the caller's words from child outputs, launch
+unresolved work, and the runtime facts the work depends on: the working
+directory, ports, paths of credentials and names of environment variables. Distinguish the caller's words from child outputs, launch
 receipts from completed results, and reported claims from verified evidence.
 Apply explicit corrections in their recorded order. Preserve the resulting
 current values; do not invent conflicts or ask for confirmation of clear updates.

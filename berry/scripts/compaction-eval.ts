@@ -9,7 +9,6 @@ import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { Diagnostics } from "../composition/diagnostics.ts"
-import { effort } from "../composition/governor.ts"
 import { compileSeed } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
 import { Machine, type MachineObserver } from "../machine.ts"
@@ -111,8 +110,7 @@ const suites = await Promise.allSettled(models.map(async name => {
       },
       model: (target, registers) => ({ generate: async (context, signal): Promise<Generation> => {
         const role = target.equals(prepared.compact) ? "compactor" : target.equals(prepared.worker) ? "worker" : "reader"
-        const decision = effort(memory, registers.head)
-        const entry = { role, phase, request: context.request, head: registers.head.toString(), base: registers.base.toString(), projectionBytes: contextBytes(context), effort: decision }
+        const entry = { role, phase, request: context.request, head: registers.head.toString(), base: registers.base.toString(), projectionBytes: contextBytes(context) }
         appendFileSync(artifacts.contexts, `${json({ kind: "context", ...entry, context })}\n`)
         let controlled: Generation | undefined
         if (role === "compactor") {
@@ -155,7 +153,7 @@ const suites = await Promise.allSettled(models.map(async name => {
         } else {
           if (role === "reader") readerContexts.push(context)
           realGenerations += 1
-          generation = await providerModel!.generate(context, signal, decision)
+          generation = await providerModel!.generate(context, signal)
         }
         appendFileSync(artifacts.contexts, `${json({ kind: "generation", ...entry, controlled: controlled !== undefined, generation })}\n`)
         return generation

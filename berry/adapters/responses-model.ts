@@ -4,12 +4,11 @@ import { setTimeout as delay } from "node:timers/promises"
 import { isJsonObject, type Json } from "../utils/json.ts"
 import type { Logger, WireSink } from "../utils/log.ts"
 import { REASONING_EFFORTS, type ReasoningEffort, type Context, type Generation, type Model, type GenerationOptions } from "../model.ts"
-import { assertRequestBytes, responsesGeneration, responsesInput, responsesTool, ResponsesError, type ResponsesIdentity } from "./responses-codec.ts"
+import { assertRequestBytes, responsesGeneration, responsesInput, responsesTool, ResponsesError, type ResponsesIdentity, GENERATION_WALL } from "./responses-codec.ts"
 import { observeGeneration } from "./model-diagnostics.ts"
 
 /** The wall's word: the rejection a wall-cut generation carries, spelled letter for letter as processor/processor.ts
  * spells REASONING_WALL_REASON (an adapter cannot import the processor); the processor counts it as a spiral. */
-const GENERATION_WALL_LIMIT = "the generation ran to the clock's reserve and was cut whole, hidden reasoning, words and arguments alike, so the return still fits before the deadline; answer within the clock the observation states, with a short act or the return itself"
 const REASONING_WALL_LIMIT = "hidden reasoning ran past the wall with nothing visible yet; reply with the next tool call or the answer directly and keep hidden reasoning short"
 
 export type ResponsesModelOptions = Readonly<{
@@ -166,6 +165,10 @@ export class ResponsesModel implements Model {
     let items = 0
     let id = ""
     let final: Response | undefined
+    const done: unknown[] = []
+    // The item in flight when the wall falls is handed to the codec incomplete, its argument as far as it came, so
+    // the loss is named by tool and size and never repaired into a whole argument.
+    const inFlight = new Map<number, Record<string, unknown>>()
     const streamEnd = (end: string): void => log.debug("model.stream.end", () => ({ end, events, items, hiddenChars: hidden, ...(visibleMs === undefined ? {} : { visibleMs: Math.round(visibleMs) }), ms: Math.round(performance.now() - began) }))
     try {
       for await (const event of stream) {
@@ -175,18 +178,26 @@ export class ResponsesModel implements Model {
         else if (event.type === "response.output_item.added") {
           items += 1
           if (!visible && event.item.type !== "reasoning") { visible = true; visibleMs = performance.now() - began }
+          if (event.item.type === "function_call") inFlight.set(event.output_index, { ...event.item, arguments: "", status: "incomplete" })
         }
+        else if (event.type === "response.function_call_arguments.delta") {
+          const item = inFlight.get(event.output_index)
+          if (item !== undefined) item["arguments"] = `${String(item["arguments"])}${event.delta}`
+        }
+        else if (event.type === "response.output_item.done") { done.push(event.item); inFlight.delete(event.output_index) }
         else if (event.type === "response.completed" || event.type === "response.incomplete" || event.type === "response.failed") { final = event.response; streamEnd(event.type); break }
         const thought = thinking === undefined ? 0 : performance.now() - thinking
         // the generation ends before the reserve: the whole generation, hidden or visible, is cut at the clock's
         // reserve, so the return still fits; a channel the wall does not see is no refuge (dna-assembly 2026-09-08:
         // 219 s of comment lines in a write_file argument at 143 s remaining, the call refused at zero).
+        // The items that completed before the cut are the generation's, calls made and words kept; only the item
+        // in flight is lost, and the codec names it.
         if (wall.totalMs !== undefined && performance.now() - began > wall.totalMs) {
           stream.controller.abort()
-          log.warn("model.generation.wall", { wallMs: wall.totalMs, hidden, visible, spentMs: Math.round(performance.now() - began) })
-          streamEnd("generation_wall")
-          const completion = { id, status: "incomplete", incomplete_details: { reason: "generation_wall" }, output: [] } as unknown as Response
-          return { completion, generation: { items: [], finishReason: "limit", limit: GENERATION_WALL_LIMIT } }
+          log.warn("model.generation.wall", { wallMs: wall.totalMs, hidden, visible, completed: done.length, spentMs: Math.round(performance.now() - began) })
+          streamEnd(GENERATION_WALL)
+          const completion = { id, status: "incomplete", incomplete_details: { reason: GENERATION_WALL }, output: [...done, ...inFlight.values()] } as unknown as Response
+          return { completion, generation: responsesGeneration(this.#identity, completion) }
         }
         if (!visible && ((wall.chars !== undefined && hidden > wall.chars) || (wall.ms !== undefined && thought > wall.ms))) {
           stream.controller.abort()

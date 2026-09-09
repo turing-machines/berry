@@ -28,9 +28,11 @@ Express operand roles with JSON fields and sequences with arrays, preserving
 repeated operands there. `store({value: ...})` uses this same notation.
 Use file tools for exact bytes and `build` for executable programs.
 
-Independent calls belong in one response and run concurrently. Each result is
-recorded as it arrives; the next model step occurs after every connected-tool
-call in that response has returned. A routine call (`workflow`, `language`,
+Independent reads, `load`, `read_file`, `web_search`, a `bash` line that only
+looks, belong in one response and run concurrently; writes and edits go one at
+a time. Each result is recorded as it arrives; the next model step occurs after
+every call in that response has returned, so a response returns with its
+slowest line: give a long line its own response, or `spawn` it. A routine call (`workflow`, `language`,
 `compact`) answers at once with a running receipt and you generate again; its
 report arrives later as a machine message with the same invocation ID. A
 response carrying a tool call must finish for `tool`. Provider `stop` is
@@ -54,11 +56,9 @@ exact text when required. Completion automatically delivers your final message
 to the caller. Mention an exact visible sha256 reference to hand off a stored
 artifact; that reference remains usable by the caller.
 For extended work, store established results and remaining work with references
-to their evidence, and resume from them after an interruption. A repeated
-identical call is a new attempt only while the computer may have changed: a
-receipt answered identically N times in a row says so, and the fourth identical
-call in a row is refused and names the standing receipt; observe something
-else, wait inside the line, or answer. A part that fails delivers only its
+to their evidence, and resume from them after an interruption. A call answered
+identically three times in a row is refused the fourth: observe something else,
+wait inside the line, or answer from the receipts. A part that fails delivers only its
 error to the caller: what it stored reaches the whole only by a reference
 spelled in returned words.
 

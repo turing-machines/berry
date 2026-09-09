@@ -46,6 +46,20 @@ export const sameReference = (context: Context, left: Json | undefined, right: J
   typeof left === "string" && typeof right === "string" && canonicalized(context.addresses, left) === canonicalized(context.addresses, right)
 
 /** The spelling the window gives a visible address: short where its prefix is unique, else whole. */
+/** The argument the system text pins for the frame, as spelled there; undefined for an empty argument. */
+export const pinnedArgument = (context: Context): string | undefined => {
+  const at = context.system.indexOf("\n\nThe argument of this invocation")
+  if (at < 0) return undefined
+  const section = context.system.slice(at)
+  return section.slice(section.indexOf(":\n") + 2)
+}
+/** The pinned argument as a value: JSON when it parses, else the spelled text, and {} when nothing is pinned. */
+export const argumentOf = (context: Context): Json => {
+  const spelled = pinnedArgument(context)
+  if (spelled === undefined) return {}
+  try { return parseJson(spelled) as Json } catch { return spelled }
+}
+
 export const spelled = (context: Context, address: Address): string => shortened(shortSpellings(context.addresses), reference(address))
 
 /** A JSON value as the window spells it: every whole visible reference in its strings shortened, as call

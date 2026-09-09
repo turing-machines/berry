@@ -528,7 +528,8 @@ export class FileTools {
         } else if (args["replace"] !== undefined) throw new Error(`${name}.replace names standing content, but nothing stands at ${path}; write without replace`)
         if (outcome !== "stood") this.#files.write(path, fileValue(block.data()))
         this.#written.set(path, source)
-        return appendValue(memory, { file: reference(source), path, bytes: block.data().length, outcome }, `${name} receipt`)
+        // A replaced receipt names what it replaced, so the earlier version is one write_file {from, replace} away.
+        return appendValue(memory, { file: reference(source), path, bytes: block.data().length, outcome, ...(outcome === "replaced" ? { replaced: reference(standing!) } : {}) }, `${name} receipt`)
       })
   }
 

@@ -13,14 +13,14 @@ import { appendValue } from "../processor/invocation.ts"
 import { reference } from "../processor/references.ts"
 import type { Model } from "../model.ts"
 import { checkRecursion } from "../scripts/recursion-check.ts"
-import { presentedResult, resultMessages } from "../scripts/eval-value.ts"
+import { presentedResult, resultMessages, argumentOf } from "../scripts/eval-value.ts"
 
 const bundle = compileSeed(readSource(new URL("./fixtures/recursion", import.meta.url).pathname), "main")
 
 const recursiveModel = (variant = "normal"): Model => ({ generate: async (context) => {
   const first = context.messages.find(message => message.role === "user")?.content[0]
   assert.ok(first?.kind === "text")
-  const argument = JSON.parse(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { self: string; n: number }
+  const argument = argumentOf(context) as { self: string; n: number }
   assert.ok(resolveReference(context.addresses, argument.self) !== undefined, "self must remain visible in every clean frame")
   const calls = context.messages.flatMap((message) => message.role === "assistant" ? message.calls ?? [] : [])
   if (variant === "read" && calls.length === 0) return ScriptedModel.call("load", { from: argument.self })

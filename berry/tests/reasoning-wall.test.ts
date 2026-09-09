@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { ResponsesModel } from "../adapters/responses-model.ts"
 import type { Context } from "../model.ts"
-import { REASONING_WALL_REASON, spiralReason } from "../processor/processor.ts"
+import { REASONING_WALL_REASON } from "../processor/processor.ts"
 
 const context: Context = { request: "r", system: "S", messages: [{ role: "user", content: [{ kind: "text", text: "hi" }] }], tools: [], addresses: [] }
 const frame = (event: Record<string, unknown>): string => `event: ${String(event["type"])}\ndata: ${JSON.stringify(event)}\n\n`
@@ -31,7 +31,6 @@ test("the reasoning wall ends a streamed spiral in flight: an empty limited gene
   }
   const generation = await new ResponsesModel(modelOptions(fetch, 1000)).generate(context)
   assert.deepEqual(generation, { items: [], finishReason: "limit", limit: REASONING_WALL_REASON })
-  assert.ok(spiralReason(generation.limit!), "the wall's word: the processor counts the wall's rejection as the same spiral")
   assert.ok(sent >= 11 && sent < 40, `the stream stopped at the wall, not at the ceiling: ${sent} frames`)
   assert.equal(signal?.aborted, true)
   await new Promise((resolve) => setTimeout(resolve, 20))
@@ -127,7 +126,6 @@ test("the generation ends before the reserve: a stream past generationWallMs is 
   const { reasoningWall: _wall, ...plain } = modelOptions(fetch, 1)
   const generation = await new ResponsesModel(plain).generate(context, undefined, { reasoningWallMs: 10_000, generationWallMs: 120 })
   assert.equal(generation.finishReason, "limit")
-  assert.match(generation.limit!, /ran to the clock's reserve and was cut whole/)
-  assert.ok(spiralReason(generation.limit!), "the cut is the same spiral the governor reads")
+  assert.match(generation.limit!, /the clock's reserve cut this generation whole/)
   assert.ok(sent >= 3 && sent < 200, `the visible stream stopped at the wall: ${sent} frames`)
 })

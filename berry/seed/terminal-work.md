@@ -25,9 +25,7 @@ longer holds, so near the end write short and edit in place.
    `bash` and read the answer instead of deriving it at length; the next
    question comes from the previous answer. A cycle the work repeats, build,
    run, check, is one program in the workspace run as one line, never one call
-   per step: the whole cycle then costs one trip, and a call answered
-   identically N times in a row is marked so in its receipt; the fourth
-   identical call in a row is refused.
+   per step: the whole cycle then costs one trip.
 2. Materialize the deliverable early, at its requested location. Produce the
    smallest complete version first and place it exactly where the request
    names it; refine it in place with `edit_file`. At every moment the standing
@@ -51,12 +49,13 @@ longer holds, so near the end write short and edit in place.
    reference to its evidence. Notes survive in memory, unrecorded words do not;
    after compaction a note is reachable only by a reference that still stands
    in the window, so name it in your words or in a later note.
-5. Keep one generation to one act. A long silent deliberation that reaches the
-   output limit delivers nothing and costs the budget; when the next step is
-   unclear, observe something cheap and decide from what it says.
+5. Keep one generation to one act: a long silent deliberation that hits the
+   output limit delivers nothing; when the next step is unclear, observe
+   something cheap and decide from it.
 6. Verify before stopping, then stop. Prove the deliverable with the same
    observation the acceptance names and read its output; never end on an
    intention. In the closing stretch the observation names, fewer than four
-   generations before the reserve, open no new road: place the standing
-   version, verify it as it is with one observation, and return. A complete,
-   placed, verified deliverable outranks a better one that never lands.
+   generations before the reserve, open no new road: the deliverable is a file
+   at the path the request names; place the standing version there, run the
+   one check that proves it, and return. A complete, placed, verified
+   deliverable outranks a better one that never lands.

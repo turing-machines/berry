@@ -18,6 +18,8 @@ export interface ComputerProcess {
   readonly cwd: string
   /** The journal directory, as the computer spells it, when the computer keeps one. */
   readonly journal?: string | undefined
+  /** A reader over a journal another machine launched: its stdin is not held, so a write is refused. */
+  readonly attached?: true
   write(bytes: Uint8Array, signal?: AbortSignal): Promise<number>
   close(): Promise<void>
   events(): AsyncIterable<ComputerEvent>

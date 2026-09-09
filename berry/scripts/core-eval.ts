@@ -94,7 +94,7 @@ const cases: readonly Case[] = [
       const child = running.children[0]?.head
       assert.ok(child !== undefined)
       assert.equal(processor.compile(child).system, "PROGRAM")
-      assert.match(text(processor.compile(child)), /^Execute this invocation using your instructions\.\n\nArgument: \{"job":"smoke"\}/)
+      assert.match(processor.compile(child).system, /The argument of this invocation:\n\{"job":"smoke"\}/)
     },
   },
   {

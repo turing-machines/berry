@@ -205,7 +205,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   const origin = processor.origin(root, supplied)
   const context = processor.compile(origin)
   assert.deepEqual(context.tools.map((tool) => tool.name), ["compact", "language", "workflow", "load", "store", "call"])
-  assert.equal(messageText(context.messages[0]), "Execute this invocation using your instructions.\n\nArgument: {} (none; the work is stated in the messages that follow)", "an empty argument names no address worth a load")
+  assert.equal(messageText(context.messages[0]), "Execute this invocation using your instructions. The argument is empty: the work is stated in the messages that follow.", "an empty argument pins nothing and names no address")
   assert.ok(context.addresses.includes(supplied.toString()), "the argument Block stays visible")
   const caller = processor.step(processor.state(origin), ScriptedModel.call("language", { task: "create a program" }))
   const waiting = processor.state(caller)
@@ -278,8 +278,8 @@ test("Processor lowers a ContextDescriptor tool to canonical invocation and pres
   assert.equal(childRegisters.tag.toString(), origin.toString())
   assert.equal(computationStart(childRegisters).toString(), frame.toString())
   const childContext = processor.compile(frame)
-  assert.equal(childContext.system, "CHILD")
-  const opening = messageText(childContext.messages[0]).match(/^Execute this invocation using your instructions\.\n\nArgument: \{"job":"x"\}\nArgument address: (sha256:[0-9a-f]{12,64})$/)
+  assert.equal(childContext.system, 'CHILD\n\nThe argument of this invocation:\n{"job":"x"}', "the task stands in the system region")
+  const opening = messageText(childContext.messages[0]).match(/^Execute this invocation using your instructions\. The argument stands in your system text; its address is (sha256:[0-9a-f]{12,64})\.$/)
   assert.ok(opening !== null)
   assert.equal(whole(childContext, opening[1]!).toString(), appendValue(memory, { job: "x" }).toString())
   assert.deepEqual(childContext.tools.map((tool) => tool.name), ["load", "store", "call"])
@@ -320,7 +320,7 @@ test("raw call retains its argument identity and projects its exact JSON operand
   const held = opened.kind === "frame" ? invocationAt(memory, opened.request, opened.slot) : undefined
   assert.ok(held?.kind === "invoke")
   assert.ok(held?.kind === "invoke" && held.argument.equals(supplied))
-  assert.match(messageText(processor.compile(frame).messages[0]), /^Execute this invocation using your instructions\.\n\nArgument: \{"query":"value"\}/)
+  assert.match(processor.compile(frame).system, /The argument of this invocation:\n\{"query":"value"\}/)
   const replayed = processor.compile(caller)
   const replay = replayed.messages.findLast(message => message.role === "assistant")
   assert.deepEqual(replay?.role === "assistant" ? replay.calls?.[0]?.args : undefined, { tool: spelled(replayed, child), argument: { query: "value" } })
@@ -562,7 +562,7 @@ test("result projection folds every large Block and load reads bounded spans", a
   assert.equal(windowed?.role === "tool" ? windowed.address : undefined, reference(lines), "a load window never mints a new Block: the result is the source")
   assert.equal(decodeJson(memory.get(stored)!.data()), "abcdefgh")
   const invoked = processor.origin(root, stored)
-  assert.match(messageText(processor.compile(invoked).messages[0]), /^Execute this invocation using your instructions\.\n\nArgument: Partial view of this Block\./)
+  assert.match(processor.compile(invoked).system, /The argument of this invocation:\nPartial view of this Block\./, "a large argument is pinned as its head")
   assert.equal(processor.compile(invoked).messages.length, 1)
 })
 
@@ -646,8 +646,8 @@ test("stop hands off visible artifact references and never grants a hidden addre
   const launched = processor.step(processor.state(joined), ScriptedModel.call("call", { tool: reference(program), argument: reference(payload) }))
   const running = processor.state(launched)
   assert.equal(running.status, "ready")
-  assert.equal(running.status === "ready" ? processor.compile(running.children[0]!.head).system : "", "PROGRAM")
-  assert.match(running.status === "ready" ? messageText(processor.compile(running.children[0]!.head).messages[0]) : "", /^Execute this invocation using your instructions\.\n\nArgument: "payload"/)
+  assert.equal(running.status === "ready" ? processor.compile(running.children[0]!.head).system : "", "PROGRAM\n\nThe argument of this invocation:\npayload", "the child's task, a raw text argument, is pinned as it is")
+  assert.match(running.status === "ready" ? messageText(processor.compile(running.children[0]!.head).messages[0]) : "", /^Execute this invocation using your instructions\. The argument stands in your system text/)
 })
 
 test("final speech binds only complete visible tokens and preserves them through cold restoration", () => {
@@ -1028,7 +1028,7 @@ test("an argument Address transfers one visible graph value into a child", async
   assert.ok(call?.kind === "invoke" && call.argument.equals(artifact))
   assert.ok(frame.kind === "frame" && memory.get(frame.request)?.edges.some((edge) => edge.equals(artifact)))
   const context = processor.compile(child)
-  assert.match(messageText(context.messages[0]), new RegExp(`Argument address: ${spelled(context, artifact)}$`))
+  assert.match(messageText(context.messages[0]), new RegExp(`its address is ${spelled(context, artifact)}\\.$`))
   assert.ok(context.addresses.includes(artifact.toString()))
 
   child = processor.step(processor.state(child), ScriptedModel.call("load", { from: reference(artifact) }))

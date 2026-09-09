@@ -187,7 +187,7 @@ test("a mixed native batch closes with a routine receipt and a world-tool result
   const rootContexts: Context[] = []
   const model: Model = {
     generate: async (context) => {
-      if (context.system === "CHILD") {
+      if (context.system.split("\n")[0] === "CHILD") {
         await new Promise((resolve) => setTimeout(resolve, 5))
         return ScriptedModel.say("child done")
       }
@@ -829,9 +829,13 @@ test("a last stage that holds its input is named in a silent wall's receipt, and
   const tools = hostTools(workspace)
   const memory = volatileMemory()
   try {
-    const walled = await observe(tools, memory, "bash", { command: "echo early; sleep 3 | tail -1", timeoutMs: 200 })
+    const spoken = await observe(tools, memory, "bash", { command: "echo early; sleep 3 | tail -1", timeoutMs: 200 })
+    assert.equal(spoken["outcome"], "released")
+    assert.doesNotMatch(String(spoken["note"]), /nothing reached the journal/, "a wall that heard words is not silent")
+    await observe(tools, memory, "stop", { process: String(spoken["process"]) })
+    const walled = await observe(tools, memory, "bash", { command: "sleep 3 | tail -1", timeoutMs: 200 })
     assert.equal(walled["outcome"], "released")
-    assert.match(String(walled["note"]), /the line ends in tail, which holds its input until the input ends, so what came before it is not said yet: read the journal's out file for the stage before it, or run the line without that last stage\./)
+    assert.match(String(walled["note"]), /nothing reached the journal before the wall: the line ends in tail, which holds its input until the input ends; read the journal's out file later, run the filter as its own line, or put stdbuf -oL before the stage that buffers\./)
     await observe(tools, memory, "stop", { process: String(walled["process"]) })
     const crashed = await observe(tools, memory, "bash", { command: "kill -SEGV $$" })
     assert.equal(crashed["signal"], "SIGSEGV")
@@ -857,5 +861,21 @@ test("an event past the inline bound rests as a Block the receipt names, so a lo
     assert.deepEqual(events[1], { exit: { code: 0, signal: null } }, "the exit stands beside it, whole")
   } finally {
     await tools.shutdown()
+  }
+})
+
+test("a released line is read to its end by default: stdin without until or waitMs returns its exit", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-released-"))
+  const tools = hostTools(workspace)
+  const memory = volatileMemory()
+  try {
+    const released = await observe(tools, memory, "bash", { command: "sleep 0.5; echo done", timeoutMs: 100 })
+    assert.equal(released["outcome"], "released")
+    const read = await observe(tools, memory, "stdin", { process: String(released["process"]) })
+    assert.equal(read["state"], "exited", "one call reads the released line to its exit")
+    assert.ok(JSON.stringify(read["events"]).includes("done"))
+  } finally {
+    await tools.shutdown()
+    rmSync(workspace, { recursive: true, force: true })
   }
 })

@@ -109,7 +109,7 @@ test("OpenAI adapter materializes provider-native multimodal parts", () => {
     request: "request",
     system: "SYSTEM",
     messages: [
-      { role: "user", content: [{ kind: "text", text: `Execute this invocation using your instructions.\n\nArgument: {}\nArgument address: sha256:${"0".repeat(64)}` }] },
+      { role: "user", content: [{ kind: "text", text: `Execute this invocation using your instructions. The argument is empty: the work is stated in the messages that follow.` }] },
       { role: "user", content: [
         { kind: "text", text: "inspect" },
         { kind: "data", address: "1".repeat(64), data: bytes(1, 2), mediaType: "image/png" },
@@ -135,7 +135,7 @@ test("native tool results retain call provenance and do not reinterpret textual 
     request: "frame",
     system: "SYSTEM",
     messages: [
-      { role: "user", content: [{ kind: "text", text: "Execute this invocation using your instructions.\n\nArgument: {}" }] },
+      { role: "user", content: [{ kind: "text", text: "Execute this invocation using your instructions. The argument is empty: the work is stated in the messages that follow." }] },
       { role: "assistant", content: [], calls: [
         { id: "request:0", tool: "first", args: {} },
         { id: "request:1", tool: "second", args: {} },
@@ -175,7 +175,7 @@ test("OpenRouter adapter owns its audio and video extensions", async () => {
     request: "request",
     system: "SYSTEM",
     messages: [
-      { role: "user", content: [{ kind: "text", text: `Execute this invocation using your instructions.\n\nArgument: {}\nArgument address: sha256:${"0".repeat(64)}` }] },
+      { role: "user", content: [{ kind: "text", text: `Execute this invocation using your instructions. The argument is empty: the work is stated in the messages that follow.` }] },
       { role: "user", content: [
         { kind: "data", address: "3".repeat(64), data: bytes(5, 6), mediaType: "video/mp4" },
         { kind: "data", address: "4".repeat(64), data: bytes(7, 8), mediaType: "audio/x-wav" },
@@ -209,7 +209,7 @@ test("OpenRouter retries its transient no-endpoints routing failure", async () =
   const generation = await model.generate({
     request: "request",
     system: "SYSTEM",
-    messages: [{ role: "user", content: [{ kind: "text", text: `Execute this invocation using your instructions.\n\nArgument: {}\nArgument address: sha256:${"0".repeat(64)}` }] }],
+    messages: [{ role: "user", content: [{ kind: "text", text: `Execute this invocation using your instructions. The argument is empty: the work is stated in the messages that follow.` }] }],
     tools: [],
     addresses: [],
   })

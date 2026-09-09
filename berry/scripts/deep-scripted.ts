@@ -1,3 +1,4 @@
+import { pinnedArgument } from "./eval-value.ts"
 import assert from "node:assert/strict"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import type { Context, Generation } from "../model.ts"
@@ -9,7 +10,7 @@ import { presentedResult, resultMessages, sameReference, speechValue } from "./e
 export const deepArgument = (context: Context): Readonly<Record<string, Json>> => {
   const first = context.messages.find(message => message.role === "user")?.content[0]
   assert.ok(first?.kind === "text")
-  const value = first.text.split("\nArgument: ")[1]?.split("\nArgument address:")[0]
+  const value = pinnedArgument(context)
   assert.ok(value !== undefined)
   // The window speaks short: the argument is read as the record keeps it, every spelling the window resolves whole.
   return jsonObject(parseJson(canonicalized(context.addresses, value)), "argument")

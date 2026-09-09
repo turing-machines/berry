@@ -711,18 +711,20 @@ return carries words, and the window must change and teach, never grow by an
 empty assistant turn. Ending the turn empty is the wait gesture only while an
 invocation is pending on the line or something arrived since the snapshot. A
 tool call the limit interrupted is such a generation, carrying why, and never a
-provider failure. Model selection reads the record at the registers' head: the
-composition's effort governor leaves hidden reasoning to the model's own
-judgment and intervenes where the record shows it failed: a spiral, the
-rejection of a generation that delivered nothing, empty or cut by the output
-limit before any call whatever words it carried (the cut words: such words never
-enter the window), requests `reasoningEffort: "none"` until a run of receipts
-has landed on the line that doubles with each spiral, leaving the output budget
-untouched. Calm until a receipt: one spiral holds until one receipt lands, a
-call made not yet being an act observed, and it ends there: every spiral is
-judged fresh, since a wall in the budget's unit cuts the model's judgment for
-the budget's sake, and a run of spirals must not hold a task's ending at no
-reasoning. One wall: under a clock the wall is the clock's share alone, never
+provider failure. Hidden reasoning is the model's own judgment: the composition
+never changes the request's effort field mid-frame (two benchmarked results put
+lower effort at more overthinking, not less, and a field change is a cache miss
+on both edges); a spiral, a generation that delivered nothing, empty or cut by
+the output limit before any call whatever words it carried, is a rejection
+whose words ask for a short act, and the wall stands above the measured pace.
+The cut words: words a limit cut before any call are no decision and never
+enter the window as one. The cut rests: they stand as a content Block the
+rejection names, with the usage the provider counted, so a return cycle may
+reuse them and a cut is a fact of the record, never a loss. Complete calls are
+made under a cut: a call whose argument arrived whole before the limit or the
+wall is an act and is executed; only the call in flight is lost, and the
+output event names the loss after the receipts, since a cut argument repairs
+into a whole one that says something else. One wall: under a clock the wall is the clock's share alone, never
 below this machine's median generation as the record measures it (the wall
 stands above the pace), and the character wall stands only where no clock
 does. The generation ends before the reserve: the whole generation, hidden
@@ -1180,10 +1182,13 @@ fit before the reserve the gauge says so in those words, since a model paces
 on a number it reads but does not infer the wrap-up from it. A wait never
 outlives the run's return: a tool that waits sees the remaining clock less the
 reserve and bounds its wait by it, so a line released at its wall still leaves
-the frame its last generation. The task's road: once the base has moved past
-the argument's message, the observation names the argument's address and
-quotes the head of the frame's first input, so no window of the frame lacks
-the road to what it was asked. The observation names what lives: what
+the frame its last generation. The task stands in the system region: the
+argument is the frame's task, constant for the frame's life, so it rides the
+system text whole, or its head with its address past 8 KiB, spelled short as
+the messages are, and never leaves the window with the base; the opening
+message names only its address, an inherited window's preface carries the
+parent's task, and the bench hands the instruction to the machine as its
+startup argument. The observation names what lives: what
 the composition holds alive outside the record, the processes attached to the
 machine (identity, state, age, bytes said), rides the observation as
 `processes`, so a model never has to infer a process's death from an

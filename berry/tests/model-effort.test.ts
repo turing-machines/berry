@@ -2,7 +2,6 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { ModelFactory } from "../adapters/model-factory.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
-import { effort } from "../composition/governor.ts"
 import { ModelCatalog } from "../adapters/model-catalog.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
@@ -32,10 +31,9 @@ models:
   const root = memory.append(contextDescriptorData({ name: "root", description: "root", parameters: { type: "object" } }, 0), [system])
   const origin = processor.origin(root, appendValue(memory, {}))
   const rejected = processor.step(processor.state(origin), { items: [], finishReason: "limit" })
-  assert.equal(effort(memory, rejected).reasoningEffort, "none")
   const model = factory.create("mandatory", { reasoningEffort: "high" })
-  await model.generate(processor.compile(origin), undefined, effort(memory, origin))
-  await model.generate(processor.compile(rejected), undefined, effort(memory, rejected))
+  await model.generate(processor.compile(origin), undefined, {})
+  await model.generate(processor.compile(rejected), undefined, { reasoningEffort: "none" })
   await factory.create("optional").generate(processor.compile(rejected), undefined, { reasoningEffort: "none" })
   await factory.create("unknown", { reasoningEffort: "high" }).generate(processor.compile(rejected), undefined, { reasoningEffort: "none" })
   assert.deepEqual(bodies.map(body => body.reasoning), [{ effort: "high" }, { effort: "low" }, { effort: "none" }, undefined])

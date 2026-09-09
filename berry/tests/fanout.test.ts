@@ -14,7 +14,7 @@ import { encodeJson } from "../utils/json.ts"
 import type { Generation, Model } from "../model.ts"
 import { isObservation } from "../processor/compile.ts"
 import { checkFanout, checkStress, fanoutJobs } from "../scripts/fanout-check.ts"
-import { evalValue, resultMessages, pendingCalls } from "../scripts/eval-value.ts"
+import { evalValue, resultMessages, pendingCalls, argumentOf } from "../scripts/eval-value.ts"
 
 const bundle = compileSeed(readSource(new URL("./fixtures/fanout", import.meta.url).pathname), "main")
 
@@ -32,7 +32,7 @@ const evaluate = async (variant: string) => {
   const worker: Model = { generate: async (context) => {
     const first = context.messages.find(message => message.role === "user")?.content[0]
     assert.ok(first?.kind === "text")
-    const job = JSON.parse(first.text.slice("Execute this invocation using your instructions.\n\nArgument: ".length).split("\n")[0]!) as { id: string; n: number }
+    const job = argumentOf(context) as { id: string; n: number }
     assert.equal(context.messages.filter(message => !isObservation(message)).length, 1, "each worker starts in its own clean frame")
     started.push(job.id)
     const value = ["worker-string", "wrapped-results"].includes(variant) ? String(job.n * job.n) : variant === "repaired-worker" && job.n === 1 ? 0 : job.n * job.n

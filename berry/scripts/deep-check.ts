@@ -120,7 +120,7 @@ export const checkDeepIntegrity = (memory: Memory, machine: Machine, trace: read
     assert.equal(compiled.request, invoked.request)
     const first = compiled.messages.find(message => message.role === "user")?.content[0]
     assert.ok(first?.kind === "text")
-    assert.equal(first.text, shortened(spellings, `Execute this invocation using your instructions.\n\nArgument: ${jsonText(decodeJson(memory.get(invoked.argument)!.data()))}\nArgument address: sha256:${invoked.argument}`), "first user message must carry this invocation's exact argument, spelled as the window speaks")
+    assert.ok(first.text.startsWith("Execute this invocation using your instructions."), "the opening names the invocation; the argument stands in the system text")
     const ownContinuations = own.flatMap(({ event }) => (event.kind === "output" || event.kind === "return") && event.continuation !== undefined ? [event.continuation.address.toString()] : [])
     assert.deepEqual(compiled.messages.flatMap(message => message.role === "assistant" && message.continuation !== undefined ? [message.continuation.address] : []), ownContinuations)
     decisions += 1

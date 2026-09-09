@@ -81,7 +81,6 @@ const outputItems = (output: readonly Json[]): GenerationItem[] => output.flatMa
   const item = jsonObject(value, "Responses output item")
   if (item["type"] === "reasoning") return []
   if (item["type"] === "function_call") {
-    if (item["status"] !== undefined && item["status"] !== "completed") throw new Error("Responses function call is incomplete")
     const tool = text(item["name"], "function name")
     if (tool === "" || text(item["call_id"], "call ID") === "") throw new Error("Responses function call has an empty name or ID")
     return [{ kind: "call", tool, arguments: parsedArguments(item["arguments"]) }]
@@ -158,29 +157,38 @@ export const responsesTool = (tool: ToolDefinition, parameters: Readonly<Record<
   type: "function", name: tool.name, description: tool.description, parameters, strict: false,
 })
 
+/** The cut the adapter's own wall makes is spelled as the provider spells its own: an incomplete response with a reason. */
+export const GENERATION_WALL = "generation_wall"
+const causes: Readonly<Record<string, string>> = {
+  max_output_tokens: "the output limit cut this generation",
+  [GENERATION_WALL]: "the clock's reserve cut this generation whole, hidden reasoning, words and arguments alike, so the return still fits before the deadline",
+}
+
 export const responsesGeneration = (identity: ResponsesIdentity, response: Response): Generation => {
   if (response.error != null) throw new ResponsesError(identity.model, String(response.error.code))
   if (!Array.isArray(response.output)) throw new Error(`${identity.model} returned no Responses output`)
-  if (response.status !== "completed" && !(response.status === "incomplete" && response.incomplete_details?.reason === "max_output_tokens")) throw new Error(`${identity.model} returned unsupported Responses status: ${response.status}`)
+  const cut = response.status === "incomplete" ? response.incomplete_details?.reason : undefined
+  const cause = cut === undefined ? undefined : causes[cut]
+  if (response.status !== "completed" && cause === undefined) throw new Error(`${identity.model} returned unsupported Responses status: ${response.status}`)
   const output = response.output as unknown as readonly Json[]
-  const calls = output.map(value => jsonObject(value, "Responses output item")).filter(item => item["type"] === "function_call")
+  const items = output.map(value => jsonObject(value, "Responses output item"))
+  const calls = items.filter(item => item["type"] === "function_call")
   const ids = calls.map(item => text(item["call_id"], "call ID"))
   if (new Set(ids).size !== ids.length) throw new Error("Responses output has duplicate call IDs")
   const continuation = { mediaType: continuationMediaType, data: encodeJson({ ...identity, output }) }
-  // The cut call: a call the limit interrupted, or whose argument text did not arrive whole whatever status the
-  // provider spells, delivers no argument: a cut argument repairs into a whole one that says something else. The
-  // rejection says what the codec saw: the limit only when the provider says the limit ended the response.
-  if (ids.length > 0 && (response.status === "incomplete" || !calls.every(delivered))) return Object.freeze({
-    items: Object.freeze([]),
-    finishReason: "limit",
-    limit: response.status === "incomplete"
-      ? "the output limit of one generation interrupted a tool call, so its arguments were not delivered; make the call shorter, or write the content in parts"
-      : "a tool call's argument text did not arrive whole (status completed), so the call was not made; make the call shorter, or write the content in parts",
-    continuation,
-  })
+  // The cut call: a call whose argument text did not arrive whole, whatever status the provider spells, delivers no
+  // argument, since a cut argument repairs into a whole one that says something else; it is dropped and named. The
+  // calls that arrived whole are made: an act the cut did not reach is an act (Codex keeps every completed item).
+  const lost = calls.filter(item => !delivered(item))
+  const made = outputItems(items.filter(item => item["type"] !== "function_call" || delivered(item)))
+  const calling = made.filter(item => item.kind === "call").length
+  const loss = lost.map(item => `${typeof item["name"] === "string" && item["name"] !== "" ? item["name"] : "a tool"} at ${(typeof item["arguments"] === "string" ? item["arguments"] : "").length} characters of its argument`).join(", ")
+  const limit = cause === undefined && lost.length === 0 ? undefined
+    : `${cause ?? "a tool call's argument text did not arrive whole (status completed)"}${calling > 0 ? ` after ${calling} complete call${calling === 1 ? "" : "s"}, which ${calling === 1 ? "is" : "are"} made` : ""}${lost.length === 0 ? "" : `; the call to ${loss} was lost, its argument not delivered whole`}; make a call shorter, or write the content in parts`
   return Object.freeze({
-    items: Object.freeze(outputItems(output)),
-    finishReason: response.status === "incomplete" ? "limit" : ids.length > 0 ? "tool" : "stop",
+    items: Object.freeze(made),
+    finishReason: calling > 0 ? "tool" : limit !== undefined ? "limit" : "stop",
+    ...(limit === undefined ? {} : { limit }),
     continuation,
   })
 }

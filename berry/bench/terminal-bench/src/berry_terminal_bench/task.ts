@@ -1,8 +1,10 @@
 /**
  * One Terminal-Bench attempt on the language machine.
  *
- * The task instruction is the operator's input; the machine runs until its head
- * is terminal or the run faults (step budget, provider failure). The second look:
+ * The task instruction is the machine's startup argument, so the task stands in
+ * the frame's system text for the whole run and never leaves the window with a
+ * compaction; the machine runs until its head is terminal or the run faults
+ * (step budget, provider failure). The second look:
  * a return that arrives with wall clock to spare is answered once, as an operator
  * would answer "let me write the file:" with "go on": the runner delivers one more
  * input naming the remaining time and asking for the acceptance's own proof; the
@@ -29,12 +31,12 @@ const SECOND_LOOK_FLOOR_MS = 90_000
 const secondLook = (seconds: number): string =>
   `The run has not ended: ${seconds} seconds of the wall-clock budget remain, and no one has judged the result yet. For every condition the task states, point at the receipt in this record that already shows it holding on the destination, by its sha256 reference; only for a condition no receipt shows, make that one observation now. Never delete, reset or rebuild the deliverable to observe it again. If the relation does not hold, continue the work. When it holds, end the turn: that ends the run.`
 
-const composition = new Composition(process.env)
+const composition = new Composition(process.env, text)
 const started = Date.now()
 const deadlineMs = Number(process.env["BERRY_DEADLINE_S"] ?? 0) * 1000
 const summary: Record<string, unknown> = { model: composition.modelName, origin: composition.world.head.toString(), contextBytes: Number(process.env["BERRY_CONTEXT_BYTES"] ?? 256 * 1024) }
 try {
-  const result = await composition.world.input([{ kind: "text", text }])
+  const result = await composition.world.resume()
   summary.steps = result.steps
   summary.outcome = "returned"
   const remaining = deadlineMs > 0 ? deadlineMs - (Date.now() - started) : 0

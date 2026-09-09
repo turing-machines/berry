@@ -50,7 +50,7 @@ export const spokenGauge = (sample: Json): string | undefined => {
   const alive = processes.map(object).filter((process): process is Readonly<Record<string, Json>> => process !== undefined).map((process) => {
     const ms = number(process["ms"])
     const said = number(process["outputBytes"])
-    return `${String(process["process"] ?? "?")} ${String(process["state"] ?? "alive")}${ms === undefined ? "" : ` for ${span(ms)}`}${said === undefined ? "" : `, ${count(said)} bytes said`}`
+    return `${String(process["process"] ?? "?")} ${String(process["state"] ?? "alive")}${ms === undefined ? "" : ` for ${span(ms)}`}${said === undefined ? "" : `, ${count(said)} bytes said`}${process["stdin"] === "not held" ? ", stdin not held" : ""}`
   })
   if (alive.length > 0) lines.push(`Alive: ${alive.join("; ")}.`)
   return lines.length === 0 ? undefined : lines.join("\n")

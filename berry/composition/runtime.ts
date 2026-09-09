@@ -19,7 +19,7 @@ import { ComputerTools } from "../world/computer-tools.ts"
 import { FileTools } from "../world/files.ts"
 import { World } from "../world/world.ts"
 import { Build } from "./build.ts"
-import { effort, pace } from "./governor.ts"
+import { pace } from "./governor.ts"
 import { Diagnostics } from "./diagnostics.ts"
 import { compileSeed } from "./seed.ts"
 import { readSource } from "./source.ts"
@@ -156,8 +156,6 @@ export class Composition {
       memory,
       heads,
       model: (_target, registers) => {
-        const held = effort(memory, registers.head)
-        this.logger.channel("governor")[held.reason === "routine" ? "trace" : "info"]("effort", held)
         const model = this.#model
         // The wall in the budget's unit: under a deadline, hidden reasoning is bounded by a share of what remains.
         // the wall stands above the pace: never below this machine's median generation as the record measures it,
@@ -176,7 +174,7 @@ export class Composition {
             generationWallMs: Math.max(1, Math.round(remaining <= reserve ? remaining : remaining - reserve)),
           }
         }
-        return { generate: (context, signal) => model.generate(context, signal, { ...held, ...wall() }) }
+        return { generate: (context, signal) => model.generate(context, signal, wall()) }
       },
       resultBytes: this.environment.integer("BERRY_RESULT_BYTES", 16 * 1024),
       // The window is the model's: pressure is the provider's own token count over the catalog's context length, and
