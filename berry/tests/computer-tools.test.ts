@@ -896,10 +896,17 @@ test("a last stage that holds its input is named in a silent wall's receipt, and
     assert.match(String(crashed["note"]), /^signal SIGSEGV ended the line \(a segmentation fault: a program on the line crashed\)/)
     assert.doesNotMatch(String(crashed["note"]), /kills by pattern/)
     // A line that kills by pattern matches its own shell: the note says so, and names this machine among the reachable.
-    // A compound line keeps bash as the parent (a single command is exec'd and pkill spares itself), as the tape's line did.
+    // The shell holds no word of the line: a pattern that names only the line's own words finds nothing, and a
+    // pattern that names a program the line runs finds that program and never the shell.
     const self = await observe(tools, memory, "bash", { command: "pkill -9 -f berry-self-pattern-7f3a; echo survived" })
-    assert.equal(self["signal"], "SIGKILL")
-    assert.match(String(self["note"]), /^signal SIGKILL ended the line \(a kill -9, or the kernel's memory killer\); this line kills by pattern: the shell running the line holds the line's own text in its command line, and every process on the computer whose command line holds the pattern ends with it, this machine's processes included/)
+    assert.equal(self["exitCode"], 0)
+    assert.equal(self["stdout"], "survived\n", "the line's own words are not in its shell's command line")
+    const child = await observe(tools, memory, "bash", { command: "sleep 30 & pkill -9 -f 'sleep 30'; wait; echo done; pgrep -fc 'sleep 30' || true" })
+    assert.equal(child["exitCode"], 0)
+    assert.match(String(child["stdout"]), /^done\n0\n$/, "the pattern found the program and not the shell, and pgrep counts no shell")
+    const killed = await observe(tools, memory, "bash", { command: "pkill -9 -f berry-nothing-here; kill -9 $$" })
+    assert.equal(killed["signal"], "SIGKILL")
+    assert.match(String(killed["note"]), /^signal SIGKILL ended the line \(a kill -9, or the kernel's memory killer\); this line kills by pattern: every process on the computer whose command line holds the pattern ends with it, this machine's processes among them/)
   } finally {
     await tools.shutdown()
     rmSync(workspace, { recursive: true, force: true })

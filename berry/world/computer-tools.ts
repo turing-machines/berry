@@ -11,7 +11,7 @@ import { appendValue, argumentEdge, argumentObject, exactArguments, type Tool, t
 import { REFERENCE_PATTERN } from "../processor/references.ts"
 import type { Computer, ComputerLaunch } from "./computer.ts"
 import { Session, type Until } from "./session.ts"
-import { livenessWords } from "../processor/liveness.ts"
+import { livenessWords, sizeWords } from "../processor/liveness.ts"
 import { INLINE_BYTES, concat, observed, streamJson, type Observation } from "./receipt.ts"
 
 /** Bounds for a wait the caller did not spell: typed input is expected to echo, a session to show its first words. */
@@ -32,11 +32,11 @@ const PROCESS_FIELDS = "The receipt: process (the identity stdin and stop take),
 const EXIT_WORDS: Readonly<Record<number, string>> = { 124: "exit 124: the timeout utility on the line ended a command at the time limit the line gave it; the command did not fail on its own", 126: "exit 126: a command on the line was found but is not executable", 127: "exit 127: a command on the line was not found", 141: "exit 141: a writer in the pipeline was stopped by SIGPIPE when its reader, such as head, closed early; the output shown is what the reader took, and under pipefail the pipeline's status is 141, so any && stage after it on the line did not run" }
 /** The shell reports a stage ended by a signal as 128 plus its number; the receipt spells the signal by name. */
 const SIGNAL_NAMES: Readonly<Record<number, string>> = { 1: "SIGHUP", 2: "SIGINT", 3: "SIGQUIT", 6: "SIGABRT", 9: "SIGKILL", 11: "SIGSEGV", 13: "SIGPIPE", 15: "SIGTERM" }
-/** A line that kills by pattern is itself a process whose command line holds the pattern: pkill -f and killall
- * match the shell running the line, and every process on the computer whose command line holds it, this machine's
- * included (caffe-cifar-10 2026-09-09: `pkill -9 -f "pip"` ended its own shell five times in 3 ms each, then the
- * machine's launcher, whose command line held "pipefail"). The receipt names the fact; the verdict is the model's. */
-const killsByPattern = (command: string): string => /\b(pkill|killall)\b/.test(command) ? "; this line kills by pattern: the shell running the line holds the line's own text in its command line, and every process on the computer whose command line holds the pattern ends with it, this machine's processes included" : ""
+/** A line that kills by pattern reaches every process on the computer whose command line holds the pattern, this
+ * machine's among them (caffe-cifar-10 2026-09-09: `pkill -9 -f "pip"` ended the machine's launcher, whose command
+ * line held "pipefail"); the shell running the line holds no word of the line, so the line never ends itself by its
+ * own words. The receipt names the fact; the verdict is the model's. */
+const killsByPattern = (command: string): string => /\b(pkill|killall)\b/.test(command) ? "; this line kills by pattern: every process on the computer whose command line holds the pattern ends with it, this machine's processes among them" : ""
 
 const exitWords = (code: number, cwd: string): string | undefined => {
   // A relative path that was there on the last line is not there on this one: the line started fresh in cwd
@@ -84,6 +84,8 @@ const launchArguments = (name: string, args: Readonly<Record<string, Json>>, ext
 
 /** The names a receipt gives to what a line did to the files: bounded, each removed or changed file with the road back. */
 const NAMED_FILES = 20
+/** Changes and creations named in the note one by one, with their new size; past this count the note counts. */
+const NAMED_CHANGES = 5
 const filesJson = (changes: Changes): Json => ({
   ...(changes.created.length === 0 ? {} : { created: [...changes.created.slice(0, NAMED_FILES), ...(changes.created.length > NAMED_FILES ? [`and ${changes.created.length - NAMED_FILES} more`] : [])] }),
   ...(changes.changed.length === 0 ? {} : { changed: changes.changed.slice(0, NAMED_FILES).map(changeJson) }),
@@ -94,17 +96,20 @@ const changeJson = (change: FileChange): Json => ({ path: change.path, bytes: ch
 /** The note names what a removal took, since a removed file is the one act the model cannot see again, and counts
  * the rest: the paths and the addresses stand once, in the receipt's files field, and the road once in the note
  * (build tapes 2026-09-09: a note that re-narrated every path files listed doubled the receipt). */
+/** The repair, literal: the call that puts a file's seen bytes back, filled in, since a model that reads the address
+ * first looks for it as a file (db-wal-recovery 2026-09-09: two searched the journal and find / for the address). */
+const repair = (change: FileChange): string => change.stood !== undefined
+  ? `write_file ${JSON.stringify({ path: change.path, from: reference(change.stood) })} puts its bytes as last seen back`
+  : change.earlier !== undefined ? `write_file ${JSON.stringify({ path: change.path, from: reference(change.earlier) })} puts back the earlier version the machine saw` : "the machine had not seen its bytes"
 const filesWords = (changes: Changes): string => {
   const plural = (n: number): string => n === 1 ? "file" : "files"
   const words: string[] = []
-  if (changes.removed.length > 0) words.push(`removed ${changes.removed.slice(0, NAMED_FILES).map((change) => `${change.path}${change.stood !== undefined ? ` (its bytes as last seen stand at ${reference(change.stood)})` : change.earlier !== undefined ? ` (an earlier version the machine saw stands at ${reference(change.earlier)})` : " (the machine had not seen its bytes)"}`).join(", ")}${changes.removed.length > NAMED_FILES ? ` and ${changes.removed.length - NAMED_FILES} more` : ""}`)
-  if (changes.changed.length > 0) words.push(`changed ${changes.changed.length} ${plural(changes.changed.length)}`)
-  if (changes.created.length > 0) words.push(`created ${changes.created.length} ${plural(changes.created.length)}`)
-  const seen = changes.changed.filter((change) => change.stood !== undefined).length
-  const road = changes.removed.some((change) => change.stood !== undefined) || seen > 0
-    ? `; files names each with the address its bytes stand at where the machine had seen them${seen > 0 ? ` (${seen} of the changed)` : ""}, and write_file {path, from} puts them back`
-    : "; files names each"
-  return `the line ${words.join(", ")}${road}.`
+  if (changes.removed.length > 0) words.push(`removed ${changes.removed.slice(0, NAMED_FILES).map((change) => `${change.path}: ${repair(change)}`).join("; ")}${changes.removed.length > NAMED_FILES ? `; and ${changes.removed.length - NAMED_FILES} more` : ""}`)
+  if (changes.changed.length > 0) words.push(changes.changed.length <= NAMED_CHANGES
+    ? `changed ${changes.changed.map((change) => `${change.path} (now ${sizeWords(change.size)}${change.stood !== undefined ? `; ${repair(change)}` : change.earlier !== undefined ? `; ${repair(change)}` : ""})`).join("; ")}`
+    : `changed ${changes.changed.length} files, named in files with the addresses of what stood where the machine had seen them`)
+  if (changes.created.length > 0) words.push(`created ${changes.created.length} ${plural(changes.created.length)}${changes.created.length <= NAMED_CHANGES ? ` (${changes.created.join(", ")})` : ""}`)
+  return `the line ${words.join("; ")}.`
 }
 
 const untilArgument = (name: string, value: Json | undefined): Until | undefined => {
@@ -271,7 +276,7 @@ export class ComputerTools {
   #bash(): Tool {
     const definition: ToolDefinition = {
       name: "bash",
-      description: `Run one shell line to termination under bash -o pipefail -lc (a pipeline fails when any stage fails), starting in the workspace root, or in cwd when given. Pipes, redirects, heredocs and cd work as typed within the line, and the line's directory and variables end with it: the next line starts fresh. Do not wrap the line in bash -c or quote it again. input is complete stdin, written whole before EOF; absent, stdin starts closed. Past timeoutMs (default ${BASH_WALL_MS}) the wait ends and the line does not: the receipt says so with everything it said so far and names the line as a process (outcome released, process, journal, delivered) that stdin {process, until: "exit", waitMs} reads on and stop ends; a wall never outlives the run's remaining wall clock. The line returns when the shell exits: a child it leaves in the background, cmd &, is named in the receipt's left field${this.#persistent ? " and stays on the computer untracked, its output going where the line sent it" : " and ends with the line's sandbox"}. ${RECEIPT_FIELDS} ${spawnRoad(this.#persistent)}`,
+      description: `Run one shell line to termination under a login bash with pipefail (a pipeline fails when any stage fails), the line evaluated by the shell and not in its command line, starting in the workspace root, or in cwd when given. Pipes, redirects, heredocs and cd work as typed within the line, and the line's directory and variables end with it: the next line starts fresh. Do not wrap the line in bash -c or quote it again. input is complete stdin, written whole before EOF; absent, stdin starts closed. Past timeoutMs (default ${BASH_WALL_MS}) the wait ends and the line does not: the receipt says so with everything it said so far and names the line as a process (outcome released, process, journal, delivered) that stdin {process, until: "exit", waitMs} reads on and stop ends; a wall never outlives the run's remaining wall clock. The line returns when the shell exits: a child it leaves in the background, cmd &, is named in the receipt's left field${this.#persistent ? " and stays on the computer untracked, its output going where the line sent it" : " and ends with the line's sandbox"}. ${RECEIPT_FIELDS} ${spawnRoad(this.#persistent)}`,
       parameters: {
         type: "object",
         required: ["command"],
@@ -304,7 +309,7 @@ export class ComputerTools {
           await session.write(input === undefined ? new Uint8Array() : encodeUtf8(input), true, signal)
           const run = await session.run(wall, signal)
           const after = before === undefined ? undefined : this.#workspace?.survey()
-          const changes = before !== undefined && after !== undefined ? this.#workspace!.changes(before, after) : undefined
+          const changes = before !== undefined && after !== undefined ? this.#workspace!.absorb(memory, this.#workspace!.changes(before, after)) : undefined
           const moved = changes !== undefined && changes.created.length + changes.changed.length + changes.removed.length > 0
           const exit = run.events.find((event) => event.kind === "exit")
           const words = exit?.kind === "exit" && exit.code !== null ? exitWords(exit.code, session.cwd) : exit?.kind === "exit" && exit.signal !== null ? `signal ${exit.signal} ended the line${SIGNAL_WORDS[exit.signal] ?? ""}${killsByPattern(launch.command)}` : undefined
@@ -438,7 +443,9 @@ export class ComputerTools {
         const exited = session.exited
         const written = await session.write(bytes, args.end, signal)
         // A released line is a job whose end is wanted: read it to its exit by default, within the foreground wall.
-        const observation = await session.observe(withinRun(args.waitMs ?? (session.line ? invocation.remainingMs ?? BASH_WALL_MS : STDIN_WAIT_MS), invocation), signal, args.until ?? (session.line ? "exit" : "output"))
+        // A wait to the exit waits the run's clock by default, for a released line and a spawned process alike: one
+        // call reads a job to its end (caffe-cifar-10 2026-09-09: 48 ls and ps probes after one stdin returned running).
+        const observation = await session.observe(withinRun(args.waitMs ?? (session.line || args.until === "exit" ? invocation.remainingMs ?? BASH_WALL_MS : STDIN_WAIT_MS), invocation), signal, args.until ?? (session.line ? "exit" : "output"))
         this.#settle(id, observation.state)
         return observed(memory, id, observation, { written, ...(newlineAppended && written > 0 ? { newlineAppended: true } : {}), ...(exited && bytes.length > 0 ? { note: "the process had exited before this input; nothing was written, and its exit is delivered here" } : {}) })
       }),

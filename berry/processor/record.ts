@@ -233,7 +233,10 @@ export const eventReader = (memory: Memory): EventReader => {
 /** The answer is not its timing: what a receipt says, for the loop guard's eye, is its content without the volatile
  * measure of how long the act took (`ms`), which differs on every run of the same command and would hide a line that
  * asks the computer the same question and gets the same answer; a value that is not a JSON object is its address. */
-const VOLATILE = new Set(["ms"])
+/** What differs between two runs of one line that answered alike: the clock, the identity and the journal of the
+ * process, the look at it, and the pids it left; the guard names a repeat by the rest (caffe-cifar-10 2026-09-09:
+ * four byte-identical make lines were never counted, their journal paths differing). */
+const VOLATILE = new Set(["ms", "journal", "process", "liveness", "left"])
 /** a wait is not a loop: a receipt that reports a process still running is a sample of a moment, not an answer,
  * so observing a live process again is never the same call answered the same way. */
 export const isSample = (memory: Memory, value: Address): boolean => {

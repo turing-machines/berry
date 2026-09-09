@@ -10,7 +10,7 @@ import { livenessWords, type Liveness } from "../processor/liveness.ts"
 /** A stream within this bound rests in the receipt; a longer one rests once as its own Block the receipt names. */
 export const INLINE_BYTES = 8_192
 const HEAD_CHARS = 1_024
-export const STILL_RUNNING = "still running: stdin {process, waitMs} returns further output or the exit, stdin {process, until: \"exit\", waitMs} waits through pauses to the end; stop ends the process"
+export const STILL_RUNNING = "still running: stdin {process, until: \"exit\"} reads it to its end in one call, the wait bounded by the run's remaining clock; stdin {process, waitMs} returns at the next pause in its output or after waitMs; stop ends the process"
 
 /** What one observation of a process delivered: its state, the events since the last observation, whether output
  * past the bound was dropped, the journal cursor, the bytes of each stream delivered so far, and, while the process

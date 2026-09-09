@@ -24,10 +24,13 @@ const LEFT_NAMED = 10
 type ProcStat = Readonly<{ pid: number; command: string; fields: readonly string[] }>
 
 /** The processes alive in a process group as /proc shows them; empty where /proc is not readable. */
+/** The processes of a line: those in its process group and those descended from its shell by parent, since a
+ * program that starts its own group (apt runs dpkg so) is the line's work all the same (caffe-cifar-10 2026-09-09:
+ * "nothing written to files; the youngest process, tail" during a 300 MB install). */
 const groupProcesses = (group: number): ProcStat[] => {
-  const found: ProcStat[] = []
+  const all: (ProcStat & { ppid: number; pgid: number })[] = []
   let names: string[]
-  try { names = readdirSync("/proc") } catch { return found }
+  try { names = readdirSync("/proc") } catch { return [] }
   for (const name of names) {
     const pid = Number(name)
     if (!Number.isInteger(pid)) continue
@@ -35,10 +38,16 @@ const groupProcesses = (group: number): ProcStat[] => {
       const stat = readFileSync(`/proc/${name}/stat`, "utf8")
       const close = stat.lastIndexOf(")")
       const fields = stat.slice(close + 2).split(" ")
-      if (Number(fields[2]) === group) found.push({ pid, command: stat.slice(stat.indexOf("(") + 1, close), fields })
+      all.push({ pid, command: stat.slice(stat.indexOf("(") + 1, close), fields, ppid: Number(fields[1]), pgid: Number(fields[2]) })
     } catch { /* gone between the listing and the read */ }
   }
-  return found
+  const mine = new Set<number>([group])
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const stat of all) if (!mine.has(stat.pid) && (stat.pgid === group || mine.has(stat.ppid))) { mine.add(stat.pid); grew = true }
+  }
+  return all.filter((stat) => mine.has(stat.pid)).map(({ pid, command, fields }) => ({ pid, command, fields }))
 }
 
 /** The processes still alive in a process group, "pid command" each. */
@@ -65,6 +74,8 @@ const statusOf = (group: number): ProcessStatus | undefined => {
   const stdin = ((): string | undefined => { try { return readlinkSync(`/proc/${youngest.pid}/fd/0`) } catch { return undefined } })()
   return { cpuMs, writtenBytes, youngest: { command: youngest.command, state: youngest.fields[0] ?? "?", ...(wchan === undefined || wchan === "" || wchan === "0" ? {} : { wchan }), ...(stdin === undefined ? {} : { stdin }) } }
 }
+/** The shell's own command line: the option and the line come from the environment, by name. */
+const LINE_SHELL = 'set -o "$BERRY_SHELLOPT"; eval "$BERRY_LINE"'
 const READ_CHUNK = 256 * 1024
 
 export type HostComputerOptions = Readonly<{
@@ -140,7 +151,12 @@ export class HostComputer implements Computer {
 
   async spawn(launch: ComputerLaunch, lifetime: AbortSignal): Promise<ComputerProcess> {
     const cwd = this.#cwd(launch.cwd)
-    const argv = ["/bin/bash", "-o", "pipefail", "-lc", launch.command]
+    // The line is not in the shell's command line: it rides the environment and the shell evaluates it, so a pattern
+    // that names the line's own words (pkill -f, pgrep -f) finds the programs the line runs and never the shell that
+    // runs the line (caffe-cifar-10 2026-09-09: pkill -f pip ended its own shell sixteen times and a while pgrep loop
+    // counted itself for 300 s); pipefail rides the same way, so the option's name is not in the command line either.
+    const argv = ["/bin/bash", "-lc", LINE_SHELL]
+    const line = { BERRY_REQUEST: launch.request, BERRY_LINE: launch.command, BERRY_SHELLOPT: "pipefail" }
     const isolated = this.#isolated ? this.#isolate(cwd, argv) : undefined
     const output = this.#journal === undefined ? mkdtempSync(join(tmpdir(), "berry-process-")) : join(this.#journal, launch.request)
     if (this.#journal !== undefined) { rmSync(output, { recursive: true, force: true }); mkdirSync(output, { recursive: true }) }
@@ -150,8 +166,8 @@ export class HostComputer implements Computer {
       child = spawn(isolated === undefined ? argv[0] as string : ISOLATOR, isolated === undefined ? argv.slice(1) : ["--args", String(ISOLATOR_ARGS_FD), "--", ...isolated.command], {
         cwd,
         env: this.#isolated
-          ? { ...this.#environment, HOME: SANDBOX_WORKSPACE, ...(this.#temporary === undefined ? {} : { TMPDIR: "/tmp" }), ...launch.environment, BERRY_REQUEST: launch.request }
-          : { ...this.#environment, ...launch.environment, BERRY_REQUEST: launch.request },
+          ? { ...this.#environment, HOME: SANDBOX_WORKSPACE, ...(this.#temporary === undefined ? {} : { TMPDIR: "/tmp" }), ...launch.environment, ...line }
+          : { ...this.#environment, ...launch.environment, ...line },
         detached: true,
         stdio: isolated === undefined ? ["pipe", sinks[0]!, sinks[1]!] : ["pipe", sinks[0]!, sinks[1]!, "pipe"],
       }) as ChildProcessByStdio<Writable, null, null>

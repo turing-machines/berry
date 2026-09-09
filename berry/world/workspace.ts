@@ -5,6 +5,10 @@ import type { Files, FileStat } from "./files.ts"
 /** The bounds of what the world keeps of its files: bytes retained at birth in all, bytes per file, entries surveyed. */
 export type WorkspaceBounds = Readonly<{ bytes: number; fileBytes: number; entries: number }>
 
+/** What one line's changes are retained within: files and bytes per line, the smallest and the seen first. */
+const LINE_FILES = 20
+const LINE_BYTES = 8 * 1024 * 1024
+
 /** A file the machine has seen: the address of its bytes as last seen, and the size and time they were seen at. */
 type Seen = Readonly<{ address: Address; size: number; mtimeMs: number }>
 
@@ -24,6 +28,8 @@ export class Workspace {
   readonly #files: Files
   readonly #bounds: WorkspaceBounds
   readonly #seen = new Map<string, Seen>()
+  /** The last survey after a line, by path: what absorb reads the changed files' sizes and times from. */
+  #after: Map<string, FileStat> | undefined
 
   constructor(files: Files, bounds: WorkspaceBounds) {
     this.#files = files
@@ -71,7 +77,39 @@ export class Workspace {
     }
     const created = [...is.keys()].filter((path) => !was.has(path)).sort()
     const removed = [...was.values()].filter((stat) => !is.has(stat.path)).map((stat) => ({ path: stat.path, size: stat.size, ...stood(stat) }))
+    this.#after = is
     const changed = [...was.values()].filter((stat) => { const now = is.get(stat.path); return now !== undefined && (now.size !== stat.size || now.mtimeMs !== stat.mtimeMs) }).map((stat) => ({ path: stat.path, size: is.get(stat.path)!.size, ...stood(stat) }))
     return { created, changed, removed, partial: before.partial || after.partial }
+  }
+
+  /** The bytes a line wrote are seen: the files it created or changed are appended within the line's bounds, the
+   * seen and the smallest first, so a later line that removes or changes them names the address of what stood
+   * (db-wal-recovery 2026-09-09: a WAL fixed by cp was consumed by the next open, and the receipt named only the
+   * obfuscated version the machine had seen). A changed file whose bytes are the seen bytes stood: its time moved,
+   * its content did not, and the receipt says so. Returns the changes with stood decided by content. */
+  absorb(memory: Memory, changes: Changes): Changes {
+    const after = this.#after
+    if (after === undefined) return changes
+    const candidates = [...changes.changed.map((change) => ({ path: change.path, seen: change.stood !== undefined || change.earlier !== undefined })), ...changes.created.map((path) => ({ path, seen: false }))]
+      .map((candidate) => ({ ...candidate, stat: after.get(candidate.path) }))
+      .filter((candidate): candidate is { path: string; seen: boolean; stat: FileStat } => candidate.stat !== undefined && candidate.stat.size <= this.#bounds.fileBytes)
+      .sort((left, right) => Number(right.seen) - Number(left.seen) || left.stat.size - right.stat.size)
+    let bytes = 0
+    let files = 0
+    const stood = new Set<string>()
+    for (const candidate of candidates) {
+      if (files >= LINE_FILES || bytes + candidate.stat.size > LINE_BYTES) break
+      const value = this.#files.read(candidate.path)
+      if (value === undefined || value.kind !== "file") continue
+      const data = value.read()
+      const address = memory.append(data, [])
+      const seen = this.#seen.get(candidate.path)
+      if (seen !== undefined && seen.address.equals(address)) stood.add(candidate.path)
+      this.#seen.set(candidate.path, { address, size: candidate.stat.size, mtimeMs: candidate.stat.mtimeMs })
+      bytes += data.length
+      files += 1
+    }
+    if (stood.size === 0) return changes
+    return { ...changes, changed: changes.changed.map((change) => stood.has(change.path) && change.earlier !== undefined ? { path: change.path, size: change.size, stood: change.earlier } : change) }
   }
 }

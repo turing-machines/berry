@@ -518,6 +518,9 @@ test("from names content: a write receipt or a call argument given as from is re
   await assert.rejects(call({ path: "note.txt", from: reference(receipt) }, [receipt]), new RegExp(`write_file\\.from names a write receipt, not content: the file it names stands at ${reference(content)}; pass that reference as from`))
   const argument = memory.append(encodeJson({ path: "note.txt", text: "hello\n" }), [])
   await assert.rejects(call({ path: "note.txt", from: reference(argument) }, [argument]), /write_file\.from names a call argument, not content: its text is the content, pass it as text/)
+  // A receipt of any tool says what an act did; it is never the bytes of a file (a bash receipt was written over a WAL).
+  const bash = memory.append(encodeJson({ ok: true, exitCode: 0, ms: 3, cwd: "/app", stdout: "hello\n", stderr: "", journal: "/logs/j/abc:0" }), [])
+  await assert.rejects(call({ path: "note.txt", from: reference(bash) }, [bash]), /write_file\.from names a tool receipt, not content: a receipt says what an act did; a file's bytes stand at the address the receipt's files field names \(stood or earlier\), a stream that rested as its own Block at the address its stdout or stderr names, and text shown inline is passed as text/)
   assert.equal(standing, "", "nothing was written")
   assert.deepEqual(receiptOf(memory, await call({ path: "note.txt", from: reference(content) }, [content])), { bytes: 6, file: reference(content), outcome: "created", path: "note.txt" }, "content itself is placed")
 })

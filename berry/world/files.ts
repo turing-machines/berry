@@ -532,6 +532,9 @@ export class FileTools {
           const named = ((): Json | undefined => { try { return decodeJson(block.data()) } catch { return undefined } })()
           if (isJsonObject(named)) {
             if (typeof named["file"] === "string" && named["file"].startsWith("sha256:") && typeof named["path"] === "string") throw new Error(`${name}.from names a write receipt, not content: the file it names stands at ${named["file"]}; pass that reference as from`)
+            // A receipt of any tool is words about an act, never the bytes of a file (db-wal-recovery 2026-09-09: a bash
+            // receipt of 1483 bytes was written over the WAL).
+            if (typeof named["ok"] === "boolean" && ["exitCode", "state", "outcome", "journal", "process", "events"].some((key) => key in named)) throw new Error(`${name}.from names a tool receipt, not content: a receipt says what an act did; a file's bytes stand at the address the receipt's files field names (stood or earlier), a stream that rested as its own Block at the address its stdout or stderr names, and text shown inline is passed as text`)
             const keys = Object.keys(named)
             if (typeof named["path"] === "string" && keys.every((key) => ["path", "text", "from", "replace", "edits", "cwd"].includes(key)) && keys.some((key) => ["text", "from", "edits"].includes(key))) throw new Error(`${name}.from names a call argument, not content: ${typeof named["text"] === "string" ? "its text is the content, pass it as text" : typeof named["from"] === "string" ? `its from ${named["from"]} is the content, pass that as from` : "read_file the file and pass the reference its receipt names"}`)
           }

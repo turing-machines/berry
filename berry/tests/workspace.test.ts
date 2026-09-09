@@ -56,7 +56,7 @@ test("the world at birth and the file receipt: a line that removes or changes a 
       assert.equal(changed[1]!["bytes"], 6)
       assert.match(String(changed[1]!["stood"]), /^sha256:/, "a changed file the machine saw names what stood")
       assert.equal(changed[0]!["stood"], undefined, "the big file was surveyed, never retained: no address stands for it")
-      assert.match(String(receipt["note"]), /^the line removed a\.txt \(its bytes as last seen stand at sha256:[0-9a-f]{64}\), changed 2 files, created 1 file; files names each with the address its bytes stand at where the machine had seen them \(1 of the changed\), and write_file \{path, from\} puts them back\.$/, "the note names the removal and counts the rest; the paths stand once, in files")
+      assert.match(String(receipt["note"]), /^the line removed a\.txt: write_file \{"path":"a\.txt","from":"sha256:[0-9a-f]{64}"\} puts its bytes as last seen back; changed big\.bin \(now 2\.0 MB\); sub\/b\.txt \(now 6 B; write_file \{"path":"sub\/b\.txt","from":"sha256:[0-9a-f]{64}"\} puts its bytes as last seen back\); created 1 file \(c\.txt\)\.$/, "the note leads with the literal repair, names a few changes with their new size, and the paths stand once more in files")
       assert.equal(readFileSync(join(root, ".git", "index"), "utf8"), "xz", ".git was touched and not reported: the survey does not enter it")
       // The road back: the removed file returns whole from the record.
       const stood = parseReference(removed[0]!["stood"], "stood")
@@ -72,6 +72,20 @@ test("the world at birth and the file receipt: a line that removes or changes a 
       assert.match(String(moved[0]!["stood"]), /^sha256:/, "read_file made the file seen")
       const quiet = await run(named(tools.tools, "bash"), memory, { command: "true" })
       assert.equal(quiet["files"], undefined, "a line that moves nothing says nothing of files")
+      // The bytes a line wrote are seen: a file cp made is absorbed, so the next line that removes it names what stood.
+      await run(named(tools.tools, "bash"), memory, { command: "printf fixed > d.bin && cp d.bin e.bin" })
+      const gone = await run(named(tools.tools, "bash"), memory, { command: "rm e.bin" })
+      const removedE = ((gone["files"] as Readonly<Record<string, Json>>)["removed"] as readonly Readonly<Record<string, Json>>[])[0]!
+      assert.equal(removedE["path"], "e.bin")
+      assert.match(String(removedE["stood"]), /^sha256:/, "a file a line created stands at the address of its bytes")
+      assert.equal(memory.get(parseReference(removedE["stood"], "stood"))!.data().length, 5)
+      assert.match(String(gone["note"]), /^the line removed e\.bin: write_file \{"path":"e\.bin","from":"sha256:[0-9a-f]{64}"\} puts its bytes as last seen back\.$/)
+      // A time that moved over the same bytes is not a change of content: the file stood.
+      const touched = await run(named(tools.tools, "bash"), memory, { command: "touch -d '2001-01-01' d.bin" })
+      const touchedD = ((touched["files"] as Readonly<Record<string, Json>>)["changed"] as readonly Readonly<Record<string, Json>>[])[0]!
+      assert.equal(touchedD["path"], "d.bin")
+      assert.match(String(touchedD["stood"]), /^sha256:/, "the same bytes stood: stood is decided by content, not by time")
+      assert.equal(touchedD["earlier"], undefined)
     } finally {
       await tools.shutdown()
     }
