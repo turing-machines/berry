@@ -11,9 +11,10 @@ export const INLINE_BYTES = 8_192
 const HEAD_CHARS = 1_024
 export const STILL_RUNNING = "still running: stdin {process, waitMs} returns further output or the exit, stdin {process, until: \"exit\", waitMs} waits through pauses to the end; stop ends the process"
 
-/** The look at a live process an observation carries: the CPU time its group used since the previous look, since
- * the launch at the first, and its youngest process as the computer sees it. */
-export type Liveness = Readonly<{ cpuMs: number; since: "launch" | "look"; youngest?: ProcessStatus["youngest"] }>
+/** The look at a live process an observation carries: the CPU time its group used and the bytes it wrote to files
+ * since the previous look, since the launch at the first, over how many milliseconds, and its youngest process as
+ * the computer sees it. */
+export type Liveness = Readonly<{ cpuMs: number; writtenBytes: number; sinceMs: number; since: "launch" | "look"; youngest?: ProcessStatus["youngest"] }>
 
 /** What one observation of a process delivered: its state, the events since the last observation, whether output
  * past the bound was dropped, the journal cursor, the bytes of each stream delivered so far, and, while the process
@@ -28,11 +29,18 @@ const STATE_WORDS: Readonly<Record<string, string>> = { R: "running", S: "sleepi
 export const livenessWords = (liveness: Liveness): string => {
   const since = liveness.since === "launch" ? "since the launch" : "since the last look"
   const cpu = liveness.cpuMs === 0 ? `no CPU time ${since}` : liveness.cpuMs < 1000 ? `${liveness.cpuMs} ms of CPU time ${since}` : `${(liveness.cpuMs / 1000).toFixed(1)} s of CPU time ${since}`
+  // A download says nothing on its streams while it writes a file: the bytes written and their rate are the fact
+  // that separates a working line from a stuck one (caffe-cifar-10 2026-09-09: "0 bytes said" read as stuck, killed).
+  const rate = liveness.sinceMs > 0 ? liveness.writtenBytes * 1000 / liveness.sinceMs : 0
+  const written = liveness.writtenBytes === 0 ? "nothing written to files" : `${sizeWords(liveness.writtenBytes)} written to files${rate > 0 ? ` (${sizeWords(Math.round(rate))}/s)` : ""}`
   const youngest = liveness.youngest
-  if (youngest === undefined) return cpu
+  if (youngest === undefined) return `${cpu}, ${written}`
   const state = STATE_WORDS[youngest.state] ?? `in state ${youngest.state}`
-  return `${cpu}; the youngest process, ${youngest.command}, is ${state}${youngest.wchan === undefined ? "" : ` in ${youngest.wchan}`}${youngest.stdin === undefined ? "" : `, its stdin ${youngest.stdin}`}`
+  return `${cpu}, ${written}; the youngest process, ${youngest.command}, is ${state}${youngest.wchan === undefined ? "" : ` in ${youngest.wchan}`}${youngest.stdin === undefined ? "" : `, its stdin ${youngest.stdin}`}`
 }
+
+/** Bytes in the model's units. */
+export const sizeWords = (bytes: number): string => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} kB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 
 export const concat = (left: Uint8Array, right: Uint8Array): Uint8Array => {
   const out = new Uint8Array(left.length + right.length)

@@ -1219,6 +1219,19 @@ test("Machine feeds rejected generations and connected-tool failures back to the
   assert.deepEqual(machine.trace().events.map(({ event }) => event.kind), ["origin", "observation", "rejection", "observation", "output", "result", "observation", "return"])
 })
 
+test("the refusal keeps the words: a rejected generation's text stands as data the rejection names, unresolved", () => {
+  const memory = volatileMemory()
+  const processor = new Processor(memory, processorOptions)
+  const origin = processor.origin(descriptor(memory, "root", "ROOT"), argument(memory))
+  const refused = processor.step(processor.state(origin), { items: [{ kind: "text", text: "I decided M -> R; the proof is sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }], finishReason: "stop" })
+  const rejection = readEvent(memory, refused)
+  assert.ok(rejection.kind === "rejection", "a reference no window shows is refused")
+  assert.ok(rejection.value !== undefined, "the words are kept")
+  assert.match(new TextDecoder().decode(memory.get(rejection.value!)!.data()), /^I decided M -> R/)
+  const words = processor.compile(refused).messages.flatMap((message) => message.content).map((part) => part.kind === "text" ? part.text : "").join("\n")
+  assert.match(words, /The words of the rejected generation stand at sha256:[0-9a-f]{12} as data/)
+})
+
 test("the loop guard names, never refuses: a call the line's latest results answered three times in a row with one value is made a fourth time, and its receipt carries the count", () => {
   const memory = volatileMemory()
   const root = descriptor(memory, "root", "ROOT")

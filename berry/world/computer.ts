@@ -9,11 +9,12 @@ export type ComputerEvent =
   | Readonly<{ kind: "exit"; code: number | null; signal: string | null; left?: readonly string[]; overflow?: number; unknown?: true }>
 
 /** What the computer sees of a live process when asked: the CPU time its group has used so far, user and system,
- * summed over the processes still alive in it and the children they reaped, and the youngest process in the group,
+ * summed over the processes still alive in it and the children they reaped; the bytes its live processes have
+ * written to files so far (a download that says nothing on its streams is writing); and the youngest process in the group,
  * the one doing the work now, with its command, its state as the kernel spells it, the kernel function it sleeps in
  * when it sleeps, and what its stdin is. Totals, never rates: the reader that keeps the previous look takes the
  * difference. The kernel's numbers and names, no verdict on them. */
-export type ProcessStatus = Readonly<{ cpuMs: number; youngest?: Readonly<{ command: string; state: string; wchan?: string; stdin?: string }> }>
+export type ProcessStatus = Readonly<{ cpuMs: number; writtenBytes: number; youngest?: Readonly<{ command: string; state: string; wchan?: string; stdin?: string }> }>
 
 /** The process is the computer's: a launched process belongs to the computer it runs on. The machine holds an
  * attachment: byte writes, stdin close and ordered output events. stop ends the process; release ends the

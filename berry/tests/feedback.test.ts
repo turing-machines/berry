@@ -422,7 +422,7 @@ test("the gauge speaks: the observation rides the window as words in the model's
   assert.ok(parts.every(part => part.kind === "text"), "the gauge is words, not data")
   const words = parts.map(part => part.kind === "text" ? part.text : "").join("\n")
   assert.ok(!words.includes("Milliseconds") && !words.includes("modelSteps") && !words.includes("runningInvocations"), `no field name or millisecond in the window: ${words}`)
-  assert.match(words, /Wall clock: 9 min 5[0-9] s remain, the last 16 s of them reserved for the return; this run has spent [0-9.]+ s\./)
+  assert.match(words, /Wall clock: 9 min 5[0-9] s remain, the last 16 s of them reserved for the return; this run, begun by the last input, has spent [0-9.]+ s\./)
   assert.match(words, /A generation of this machine has cost 1\.0 s on median and 1\.0 s at most over 1 so far, so about [0-9,]+ more fit before the reserve\./)
   assert.match(words, /Generations: this one is the frame's 2nd; the run's 2nd of 4, 2 more after it, shared by every frame\./)
   assert.match(words, /Alive: abc:0 running for 1\.2 s, 40 bytes said\./)

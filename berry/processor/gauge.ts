@@ -20,8 +20,8 @@ export const spokenGauge = (sample: Json): string | undefined => {
   const reserve = number(wall?.["reserveMilliseconds"])
   const elapsed = number(run?.["elapsedMilliseconds"] ?? sample["elapsedMilliseconds"])
   if (remaining !== undefined) {
-    lines.push(`Wall clock: ${span(remaining)} remain${reserve === undefined ? "" : `, the last ${span(reserve)} of them reserved for the return`}${elapsed === undefined ? "" : `; this run has spent ${span(elapsed)}`}.`)
-  } else if (elapsed !== undefined) lines.push(`This run has spent ${span(elapsed)}.`)
+    lines.push(`Wall clock: ${span(remaining)} remain${reserve === undefined ? "" : `, the last ${span(reserve)} of them reserved for the return`}${elapsed === undefined ? "" : `; this run, begun by the last input, has spent ${span(elapsed)}`}.`)
+  } else if (elapsed !== undefined) lines.push(`This run, begun by the last input, has spent ${span(elapsed)}.`)
   const pace = object(run?.["pace"])
   const median = number(pace?.["medianMs"])
   const longest = number(pace?.["longestMs"])
@@ -53,7 +53,8 @@ export const spokenGauge = (sample: Json): string | undefined => {
   const alive = processes.map(object).filter((process): process is Readonly<Record<string, Json>> => process !== undefined).map((process) => {
     const ms = number(process["ms"])
     const said = number(process["outputBytes"])
-    return `${String(process["process"] ?? "?")} ${String(process["state"] ?? "alive")}${ms === undefined ? "" : ` for ${span(ms)}`}${said === undefined ? "" : `, ${count(said)} bytes said`}${process["stdin"] === "not held" ? ", stdin not held" : ""}`
+    const written = number(process["writtenBytes"])
+    return `${String(process["process"] ?? "?")} ${String(process["state"] ?? "alive")}${ms === undefined ? "" : ` for ${span(ms)}`}${said === undefined ? "" : `, ${count(said)} bytes said`}${written === undefined ? "" : written === 0 ? ", nothing written to files" : `, ${count(written)} bytes written to files`}${process["stdin"] === "not held" ? ", stdin not held" : ""}`
   })
   if (alive.length > 0) lines.push(`Alive: ${alive.join("; ")}.`)
   return lines.length === 0 ? undefined : lines.join("\n")

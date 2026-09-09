@@ -8,8 +8,14 @@ import { Memory } from "../memory/memory.ts"
 import { closure } from "../memory/graph.ts"
 import type { Address } from "../memory/address.ts"
 import type { Context, MessagePart } from "../model.ts"
+import type { Json } from "../utils/json.ts"
 import { Processor } from "../processor/processor.ts"
 import { decodeContent, readEvent } from "../processor/record.ts"
+import { contextDescriptorAt, toolDefinition } from "../processor/context-descriptor.ts"
+import { ISA_NAMES } from "../processor/tools.ts"
+import { readFileWindow } from "../world/files.ts"
+import type { Tool } from "../processor/invocation.ts"
+import type { ToolDefinition } from "../model.ts"
 import { contextInvocation, line, registers } from "../processor/registers.ts"
 import { decodeJson } from "../utils/json.ts"
 import { decodeUtf8 } from "../utils/utf8.ts"
@@ -30,7 +36,39 @@ const open = (): Readonly<{ memory: Memory; head: Address }> => {
   return { memory: new Memory(new FileStorage(join(file, "blocks"))), head }
 }
 const { memory, head } = open()
-const processor = new Processor(memory, { resultBytes: Number(process.env["BERRY_RESULT_BYTES"] ?? 16 * 1024) })
+// The record holds the definitions of the world's tools the frames named (the descriptor's edges); bound here as
+// stubs that never run, they give the replayed window the same names, receipts and read windows the model saw.
+const definitions = new Map<string, ToolDefinition>()
+const visit = (address: Address, seen = new Set<string>()): void => {
+  if (seen.has(address.toString())) return
+  seen.add(address.toString())
+  const descriptor = contextDescriptorAt(memory, address)
+  if (descriptor === undefined) return
+  for (const edge of descriptor.tools) {
+    if (contextDescriptorAt(memory, edge) !== undefined) { visit(edge, seen); continue }
+    const block = memory.get(edge)
+    if (block === undefined) continue
+    try { const definition = toolDefinition(decodeJson(block.data()), "tool definition"); definitions.set(definition.name, definition) } catch { /* not a definition */ }
+  }
+}
+visit(contextInvocation(memory, registers(memory, line(memory, head))).target)
+// A record from before the tool list was the descriptor's edges holds the definitions too, appended by the ToolSet
+// that bound them: every invocation's tool address names one.
+for (const { event } of line(memory, head)) {
+  if (event.kind !== "output") continue
+  for (const item of event.items) {
+    if (!("tool" in item) || definitions.size > 64) continue
+    const block = memory.get(item.tool)
+    if (block === undefined || block.edges.length > 0) continue
+    try { const definition = toolDefinition(decodeJson(block.data()), "tool definition"); definitions.set(definition.name, definition) } catch { /* a descriptor or data */ }
+  }
+}
+const stubs: Tool[] = [...definitions.values()].filter((definition) => !ISA_NAMES.has(definition.name)).map((definition) => ({
+  definition,
+  execute: () => Promise.reject(new Error(`${definition.name} is replayed, never run`)),
+  ...(definition.name === "read_file" ? { window: (args: Json | undefined) => readFileWindow(args) } : {}),
+}))
+const processor = new Processor(memory, { resultBytes: Number(process.env["BERRY_RESULT_BYTES"] ?? 16 * 1024), tools: stubs })
 
 const value = (address: Address): string => {
   const bytes = memory.get(address)!.data()

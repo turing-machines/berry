@@ -1,3 +1,4 @@
+import { encodeUtf8 } from "../utils/utf8.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { observeSafely } from "../utils/observation.ts"
 import { jsonObject } from "../utils/json.ts"
@@ -261,7 +262,14 @@ export class Processor {
       }
     } catch (error) {
       const why = errorMessage(error)
-      const rejected = appendEvent(this.#memory, { kind: "rejection", predecessor: head, reason: why, ...(error instanceof Rejected ? error.record : {}) })
+      // The cut rests, and so does the refusal: the words of a rejected generation stand as data the rejection
+      // names, for the return cycle and for the audit (bn-fit-modify 2026-09-09: what the model concluded one
+      // generation before a refused reference was not in the record).
+      const words = generation.items.filter((item): item is Readonly<{ kind: "text"; text: string }> => item.kind === "text")
+      // Plain text, not content: a refusal may be about a reference these very words hold, so they are kept as they
+      // were said and read as data, never resolved.
+      const record = error instanceof Rejected ? error.record : words.length === 0 ? {} : { value: this.#memory.append(encodeUtf8(words.map((item) => item.text).join("\n")), []), ...(generation.usage === undefined ? {} : { usage: generation.usage }) }
+      const rejected = appendEvent(this.#memory, { kind: "rejection", predecessor: head, reason: why, ...record })
       this.#observe?.({ kind: "processor.rejection", before: before.head.toString(), after: rejected.toString(), reason: why })
       this.#observe?.({ kind: "processor.step.end", before: before.head.toString(), after: rejected.toString() })
       return rejected

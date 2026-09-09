@@ -204,6 +204,23 @@ const descriptor = (memory: Memory, held: readonly Tool[] = []): Address => {
   ), edges)
 }
 
+test("one edit written as one object is the list of one edit: readers are total, since from pins the standing content", async () => {
+  const root = mkdtempSync(join(tmpdir(), "berry-edit-object-"))
+  try {
+    const files = new FileSystem({ root })
+    const tools = new FileTools(files, limits)
+    const memory = volatileMemory()
+    const write = selected(tools, "write_file")
+    const edit = selected(tools, "edit_file")
+    const written = decodeJson(memory.get(await write.execute(memory, invocation(memory, write, materialize(memory, context(), { path: "one.txt", text: "alpha\nbeta\n" }, "write_file arguments"))))!.data()) as Record<string, Json>
+    const from = written["file"] as string
+    const receipt = decodeJson(memory.get(await edit.execute(memory, invocation(memory, edit, materialize(memory, context([parseReference(from, "file")]), { path: "one.txt", from, edits: { old: "beta", new: "gamma" } }, "edit_file arguments"))))!.data()) as Record<string, Json>
+    assert.deepEqual(receipt["changed"], ["2\tgamma"], "the one edit landed")
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test("a named file call projects its explicit argument edge as visible authority", async () => {
   const root = mkdtempSync(join(tmpdir(), "berry-file-projection-"))
   try {

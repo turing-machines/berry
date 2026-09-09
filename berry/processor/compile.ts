@@ -483,8 +483,8 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     if (event.kind === "rejection") {
       // the cut rests: the words that streamed before a cut stand as data the rejection names, never as a decision.
       if (event.value !== undefined) { addresses.add(event.value.toString()); kept.add(event.value.toString()) }
-      const rests = event.value === undefined ? "" : ` The words that streamed before the cut stand at ${reference(event.value)} as data, not as a decision: load reads them.`
-      messages.push({ role: "user", source: "machine", rejection: true, content: [{ kind: "text", text: `generation rejected: ${event.reason}\nThe whole generation was discarded; nothing of it was recorded but this reason${event.value === undefined ? "" : " and the words that streamed"}, and everything before it stands as recorded: the record, the files and the processes are as the last receipt left them.${rests} Produce the whole response again, corrected.` }] })
+      const rests = event.value === undefined ? "" : ` The words of the rejected generation stand at ${reference(event.value)} as data, not as a decision: load reads them.`
+      messages.push({ role: "user", source: "machine", rejection: true, content: [{ kind: "text", text: `generation rejected: ${event.reason}\nThe whole generation was discarded; nothing of it was recorded but this reason${event.value === undefined ? "" : " and its words"}, and everything before it stands as recorded: the record, the files and the processes are as the last receipt left them.${rests} Produce the whole response again, corrected.` }] })
     }
     if (event.kind === "output") {
       const words = event.items.filter(isOutputContent)

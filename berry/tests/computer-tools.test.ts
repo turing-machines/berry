@@ -570,10 +570,14 @@ test("the wall releases the line: past timeoutMs the wait ends and the line goes
     assert.deepEqual(receipt["delivered"], { stdout: 6, stderr: 0 })
     assert.match(String(receipt["note"]), /wall stood at 300 ms.*the wait ended, the line did not; it continues on the computer as process .*stop ends it.*runs under spawn/)
     // Liveness rides the receipt of a line that goes on: the kernel's numbers on the group, the youngest process named.
-    assert.match(String(receipt["liveness"]), /^(no CPU time|\d+ ms of CPU time) since the launch; the youngest process, sleep, is sleeping/)
+    assert.match(String(receipt["liveness"]), /^(no CPU time|\d+ ms of CPU time) since the launch, (nothing written to files|[\d.]+ (B|kB) written to files[^;]*); the youngest process, sleep, is sleeping/)
+    // The window speaks short for processes: the request's first twelve characters and the slot name the line.
+    const short = `${String(receipt["process"]).slice(0, 12)}:${String(receipt["process"]).split(":")[1]}`
+    const glimpse = await observe(tools, memory, "stdin", { process: short, waitMs: 50, until: "output" })
+    assert.equal(glimpse["process"], receipt["process"], "a short identity resolves to the line it names")
     const glance = await observe(tools, memory, "stdin", { process: String(receipt["process"]), waitMs: 100, until: "output" })
     assert.equal(glance["state"], "running")
-    assert.match(String(glance["liveness"]), /since the last look; the youngest process, sleep, is sleeping/, "a later look counts from the previous one")
+    assert.match(String(glance["liveness"]), /since the last look, [^;]*; the youngest process, sleep, is sleeping/, "a later look counts from the previous one")
     const rest = await observe(tools, memory, "stdin", { process: String(receipt["process"]), waitMs: 5_000, until: "exit" })
     assert.equal(rest["state"], "exited", "the released line is read on to its exit")
     assert.equal(rest["liveness"], undefined, "an exited process has no liveness")
@@ -584,23 +588,15 @@ test("the wall releases the line: past timeoutMs the wait ends and the line goes
   }
 })
 
-test("the expectation: an exit code named before the line runs is confirmed or contradicted by the exit, unknown while the wall holds it, and changes nothing else", async () => {
-  const workspace = mkdtempSync(join(tmpdir(), "berry-bash-expect-"))
+test("exit 141 names the skipped stages: under pipefail a pipeline ended by SIGPIPE stops the line, and the note says the stages after it did not run", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-bash-141-"))
   const tools = hostTools(workspace)
   const memory = volatileMemory()
   try {
-    const contradicted = await observe(tools, memory, "bash", { command: "exit 3", expect: { exitCode: 0 } })
-    assert.equal(contradicted["ok"], true, "the line ran: ok is the execution, never the expectation")
-    assert.equal(contradicted["exitCode"], 3)
-    assert.deepEqual(contradicted["expectation"], { expected: { exitCode: 0 }, observed: { exitCode: 3 }, status: "contradicted" })
-    const confirmed = await observe(tools, memory, "bash", { command: "true", expect: { exitCode: 0 } })
-    assert.deepEqual(confirmed["expectation"], { expected: { exitCode: 0 }, observed: { exitCode: 0 }, status: "confirmed" })
-    const plain = await observe(tools, memory, "bash", { command: "true" })
-    assert.equal(plain["expectation"], undefined, "without expect the receipt says nothing of expectations")
-    const released = await observe(tools, memory, "bash", { command: "sleep 2", timeoutMs: 200, expect: { exitCode: 0 } })
-    assert.equal(released["outcome"], "released")
-    assert.deepEqual(released["expectation"], { expected: { exitCode: 0 }, observed: null, status: "unknown", note: "the wall released the line before its exit; the expectation stands until stdin reads the exit" })
-    await assert.rejects(observe(tools, memory, "bash", { command: "true", expect: { code: 0 } }), /bash\.expect must be \{exitCode: integer\}/, "an invalid predicate is a malformed call, not evidence about the command")
+    const receipt = await observe(tools, memory, "bash", { command: `yes | head -1 && touch ${workspace}/after` })
+    assert.equal(receipt["exitCode"], 141)
+    assert.match(String(receipt["note"]), /any && stage after it on the line did not run/)
+    assert.ok(!existsSync(join(workspace, "after")), "the stage after the pipeline did not run")
   } finally {
     await tools.shutdown()
     rmSync(workspace, { recursive: true, force: true })

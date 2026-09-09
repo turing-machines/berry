@@ -54,6 +54,25 @@ const LISTING_ROAD = "To see what a directory holds, list it with bash (ls, find
 /** Lines a read_file window shows when limit is not spelled. */
 const READ_FILE_LINES = 200
 
+/** The line window a read_file asked for; absent when the whole file was requested. One function: the tool's own
+ * and the window folder's, so a replayed window is the window the model saw. */
+export const readFileLines = (args: Json | undefined): Readonly<{ path: string; start: number; end?: number }> | undefined => {
+  if (!isJsonObject(args) || typeof args["path"] !== "string") return undefined
+  const start = args["start_line"]
+  const end = args["end_line"]
+  if (start === undefined && end === undefined) return undefined
+  const first = typeof start === "number" ? start : 1
+  return { path: args["path"], start: first, end: typeof end === "number" ? end : first + READ_FILE_LINES - 1 }
+}
+
+/** The window read_file projects, from its arguments: the tool's and the window folder's. */
+export const readFileWindow = (args: Json | undefined): Window | undefined => {
+  const window = readFileLines(args)
+  if (window === undefined) return undefined
+  const path = window.path
+  return { kind: "lines", start: window.start, ...(window.end === undefined ? {} : { end: window.end }), continuation: (next, span) => `read_file {"path":${JSON.stringify(path)},"start_line":${next},"end_line":${next + span - 1}}` }
+}
+
 /** A file past a tool's byte limit: what it is, how big, the limit, and the road. */
 const past = (what: string, size: number, name: string, limit: number, road: string): string => `${what} is ${size} bytes, past ${name}'s ${limit}-byte limit; ${road}`
 
@@ -127,8 +146,10 @@ const directoryEntries = (memory: Memory, address: Address, limits: FileLimits, 
 const EDIT_SHAPES = "an edit is {old, new, all?, expect?} to replace text, or {after, new} to insert after a line"
 
 const editArguments = (value: Json | undefined): readonly Edit[] => {
-  if (!Array.isArray(value) || value.length === 0) throw new Error(`edit_file.edits must be a non-empty array; ${EDIT_SHAPES}`)
-  return Object.freeze(value.map((given, at): Edit => {
+  // Readers are total: one edit written as one object is the list of one edit, since from still pins the standing content.
+  const list = isJsonObject(value) ? [value] : value
+  if (!Array.isArray(list) || list.length === 0) throw new Error(`edit_file.edits must be a non-empty array; ${EDIT_SHAPES}`)
+  return Object.freeze(list.map((given, at): Edit => {
     if (!isJsonObject(given)) throw new Error(`edit_file edit ${at + 1} must be an object; ${EDIT_SHAPES}`)
     // The charitable read: a string where the site count is declared is the old text under another name
     const held: Record<string, Json> = { ...given }
@@ -440,14 +461,7 @@ export class FileTools {
       description: "Read one workspace file into immutable graph memory. The returned value is always the exact whole file and its Address; start_line and end_line (line numbers, 1-based, inclusive) show a window of a text file, the first 200 lines from start_line when end_line is absent, and the shown window states the next range. An image file (PNG, JPEG, GIF, WebP, BMP) reaches you as the picture itself when your model sees images, so look at it here rather than through pixel code; a text-only model receives its type and size.",
       parameters: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" }, start_line: { type: "integer", minimum: 1 }, end_line: { type: "integer", minimum: 1 } } },
     }
-    const lineWindow = (args: Json | undefined): Readonly<{ path: string; start: number; end?: number }> | undefined => {
-      if (!isJsonObject(args) || typeof args["path"] !== "string") return undefined
-      const start = args["start_line"]
-      const end = args["end_line"]
-      if (start === undefined && end === undefined) return undefined
-      const first = typeof start === "number" ? start : 1
-      return { path: args["path"], start: first, end: typeof end === "number" ? end : first + READ_FILE_LINES - 1 }
-    }
+    const lineWindow = readFileLines
     return fileTool(definition,
       async (memory, invocation) => {
         const args = argumentObject(memory, invocation.argument, name)
@@ -468,12 +482,7 @@ export class FileTools {
         }
         return memory.append(bytes, [])
       },
-      (args): Window | undefined => {
-        const window = lineWindow(args)
-        if (window === undefined) return undefined
-        const path = window.path
-        return { kind: "lines", start: window.start, ...(window.end === undefined ? {} : { end: window.end }), continuation: (next, span) => `read_file {"path":${JSON.stringify(path)},"start_line":${next},"end_line":${next + span - 1}}` }
-      })
+      readFileWindow)
   }
 
   #writeFile(): Tool {

@@ -44,8 +44,11 @@ export class Session {
   readonly #driving: Promise<void>
   readonly #launched = performance.now()
   readonly #delivered = { stdout: 0, stderr: 0 }
-  /** The CPU cursor: the group's CPU time at the previous look, so a look delivers the time used since. */
+  /** The cursors of the look: the group's CPU time and bytes written at the previous look, and when it was, so a
+   * look delivers what was used since and over how long. */
   #cpuMs: number | undefined
+  #writtenBytes = 0
+  #lookedAt: number | undefined
   #bytes = 0
   #done = false
   #exit: Extract<ComputerEvent, { kind: "exit" }> | undefined
@@ -74,8 +77,9 @@ export class Session {
 
   /** What the ledger says of a live session: its age, how much it has said, and that its stdin is not held when the
    * process was attached through its journal, so a write to it is known refused before it is tried. */
-  get standing(): Readonly<{ ms: number; outputBytes: number; stdin?: "not held" }> {
-    return { ms: Math.round(performance.now() - this.#launched), outputBytes: this.#bytes, ...(this.#process.attached ? { stdin: "not held" as const } : {}) }
+  get standing(): Readonly<{ ms: number; outputBytes: number; writtenBytes?: number; stdin?: "not held" }> {
+    const status = this.#done ? undefined : this.#process.status?.()
+    return { ms: Math.round(performance.now() - this.#launched), outputBytes: this.#bytes, ...(status === undefined ? {} : { writtenBytes: status.writtenBytes }), ...(this.#process.attached ? { stdin: "not held" as const } : {}) }
   }
 
   /** Resolves when the process has ended, with its exit event when one arrived and the output bytes it produced. */
@@ -153,8 +157,17 @@ export class Session {
     if (this.#done) return undefined
     const status = this.#process.status?.()
     if (status === undefined) return undefined
-    const liveness: Liveness = { cpuMs: Math.max(0, status.cpuMs - (this.#cpuMs ?? 0)), since: this.#cpuMs === undefined ? "launch" : "look", ...(status.youngest === undefined ? {} : { youngest: status.youngest }) }
+    const now = performance.now()
+    const liveness: Liveness = {
+      cpuMs: Math.max(0, status.cpuMs - (this.#cpuMs ?? 0)),
+      writtenBytes: Math.max(0, status.writtenBytes - this.#writtenBytes),
+      sinceMs: Math.max(0, Math.round(now - (this.#lookedAt ?? this.#launched))),
+      since: this.#cpuMs === undefined ? "launch" : "look",
+      ...(status.youngest === undefined ? {} : { youngest: status.youngest }),
+    }
     this.#cpuMs = status.cpuMs
+    this.#writtenBytes = status.writtenBytes
+    this.#lookedAt = now
     return liveness
   }
 

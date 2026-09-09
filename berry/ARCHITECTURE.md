@@ -1413,23 +1413,27 @@ yet; a signal that ends a line is spelled with its meaning; and an event past
 the inline bound rests as a Block the receipt names, like a bash stream, so a
 burst never hides the exit. Liveness rides the receipt of a process that goes
 on: the computer states the kernel's numbers on its process group, the CPU
-time used since the previous look (since the launch at the first) and the
-youngest process with its command, its state, the kernel function it waits in
-and its stdin, spoken as words in `liveness`; the session keeps the CPU cursor
-as it keeps the byte cursor; no threshold, no verdict and no kill follow from
-it (a tzdata prompt read as a 13-minute build, 2026-09-09). The stop ends the
+time used and the bytes written to files since the previous look (since the
+launch at the first) with their rate (`/proc/<pid>/io`, so a download that
+says nothing on its streams is never read as stuck: caffe-cifar-10 2026-09-09,
+live downloads killed at "0 bytes said") and the youngest process with its
+command, its state, the kernel function it waits in and its stdin, spoken as
+words in `liveness` and, as totals, in the observation's alive line; the
+session keeps the CPU and the write cursors as it keeps the byte cursor; no
+threshold, no verdict and no kill follow from it (a tzdata prompt read as a
+13-minute build, 2026-09-09). The stop ends the
 group: past the grace of a stop, whatever the line's process group still holds
 is killed whether or not the shell has exited, so a child that ignores SIGTERM
 (apt-get, a daemon) does not outlive the stop; `left` names what escaped the
 group, sampled after the kill. The receipt fits its window: both streams share one inline bound, so
 a receipt is read whole and never as a partial view of itself, and a stream past
-the bound names the part shown beside its address and size. The expectation:
-`expect {exitCode}` names, before the line runs, the exit code the model
-expects of it, fixed with the call in the record; the receipt states the fact
-against the word, confirmed or contradicted by the exit, or unknown while the
-wall holds the line or a signal ended it, and nothing else follows from it;
-execution, expectation and success are three facts, and `ok` is the first
-alone. What a process
+the bound names the part shown beside its address and size. An exit by SIGPIPE
+(141) names the stages after the pipeline that did not run under pipefail, so
+a skipped act is said in the same sentence as the cut stream. A process is
+named by its request and slot, and the window speaks short for processes as
+for blocks: the request's first twelve characters and the slot resolve when one
+attached process carries them. A released line's stdin waits, by default, the
+run's remaining clock less the reserve, so one call reads the line to its end. What a process
 the machine lets go outlives is declared by the composition to ComputerTools
 (`persistent`: the shared computer keeps it, the sandbox ends with the
 machine) and every description and note is worded from that one fact; nothing

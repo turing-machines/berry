@@ -60,7 +60,7 @@ test("the cut rests: the words a limit cut stand as data the rejection names, vi
   assert.ok(rejection.value !== undefined && new TextDecoder().decode(memory.get(rejection.value)!.data()).includes("half of an answer"), "the words stand as a Block")
   assert.deepEqual(rejection.usage, { input: 10, output: 5, reasoning: 4 }, "the usage rides the rejection, hidden reasoning counted")
   const context = processor.compile(head)
-  assert.match(text(context), /The words that streamed before the cut stand at sha256:[0-9a-f]{12,64} as data, not as a decision: load reads them\./)
+  assert.match(text(context), /The words of the rejected generation stand at sha256:[0-9a-f]{12,64} as data, not as a decision: load reads them\./)
   assert.ok(context.addresses.includes(rejection.value.toString()), "the Block is visible: the rejection names it as data")
   const empty = processor.step(processor.state(origin), { items: [], finishReason: "limit" })
   const bare = readEvent(memory, empty)

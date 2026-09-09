@@ -156,9 +156,11 @@ attaches again to what still runs, and `stdin {until: "exit"}` waits for the end
 The receipt of a process that goes on carries its liveness in words: the CPU
 time its group used since the last look and its youngest process with its
 state, the kernel function it waits in and its stdin, no verdict. A stream past
-the inline bound names the part shown; `bash {expect: {exitCode}}` names an
-expected exit before the line runs and the receipt says confirmed, contradicted
-or unknown. The observation at the tail folds presentation coverage: what the
+the inline bound names the part shown; liveness names the bytes a line wrote to
+files since the last look, so a silent download is never read as stuck; a
+process resolves by the first twelve characters of its request and its slot;
+a rejection keeps the generation's words as data it names.
+The observation at the tail folds presentation coverage: what the
 computation was shown in part and never asked for more of, one bounded line,
 never a judgment of what it needs. The adapter uses
 the verified endpoint floor where reasoning cannot be disabled, leaving the

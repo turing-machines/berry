@@ -110,7 +110,7 @@ test("a tool call cut by the output limit is a limited generation whose rejectio
   assert.ok(last?.role === "user" && last.content[0]?.kind === "text")
   assert.match(last.content[0].text, /generation rejected: the output limit cut this generation; the call to write_file at 27 characters of its argument was lost/)
   // the cut rests: the words that streamed stand as data the rejection names
-  assert.match(last.content[0].text, /The words that streamed before the cut stand at sha256:[0-9a-f]{12,64} as data, not as a decision: load reads them\./)
+  assert.match(last.content[0].text, /The words of the rejected generation stand at sha256:[0-9a-f]{12,64} as data, not as a decision: load reads them\./)
   const rejection = readEvent(memory, head)
   assert.ok(rejection.kind === "rejection" && rejection.value !== undefined && new TextDecoder().decode(memory.get(rejection.value)!.data()).includes("Writing the file"))
 })
