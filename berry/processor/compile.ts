@@ -28,6 +28,19 @@ const MEDIA_BYTES = 5 * 1024 * 1024
  * back. The record keeps every picture; the window is a viewport. */
 export const MEDIA_WINDOW_BYTES = 2 * 1024 * 1024
 const MEDIA = /^(image|video|audio)\//
+/** The last lines of the reasoning a wall cut, inline, so the generation that follows continues from where the
+ * last one stood and not from the start (circuit-fibsqrt 2026-09-09: seven walls in a row at low effort, the kept
+ * reasoning never loaded). */
+const REASONING_TAIL_CHARS = 1_500
+const reasoningTail = (memory: Memory, value: Address): string => {
+  const block = memory.get(value)
+  if (block === undefined) return ""
+  let text: string
+  try { text = decodeUtf8(block.data()) } catch { return "" }
+  const tail = text.length > REASONING_TAIL_CHARS ? `\u2026${text.slice(-REASONING_TAIL_CHARS)}` : text
+  return tail.trim() === "" ? "" : ` Its last lines, where it stood when the wall came:\n${tail}`
+}
+
 /** A window quoted as data: every message under its role, an assistant's calls spelled with their arguments, a
  * picture by its type, size and address. What a frame inherits to summarize, never to continue. */
 const quotedConversation = (messages: readonly ContextMessage[]): string => messages.map((message, index) => {
@@ -506,7 +519,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       // the cut rests: the words that streamed before a cut stand as data the rejection names, never as a decision.
       if (event.value !== undefined) { addresses.add(event.value.toString()); kept.add(event.value.toString()) }
       const rests = event.value === undefined ? "" : event.reason === REASONING_WALL_REASON
-        ? ` The hidden reasoning of the rejected generation stands at ${reference(event.value)} as data: load reads it, and the next generation continues from what it holds instead of reasoning it again.`
+        ? ` The hidden reasoning of the rejected generation stands at ${reference(event.value)} as data: load reads it, and the next generation continues from what it holds instead of reasoning it again.${reasoningTail(memory, event.value)}`
         : ` The words of the rejected generation stand at ${reference(event.value)} as data, not as a decision: load reads them.`
       messages.push({ role: "user", source: "machine", rejection: true, content: [{ kind: "text", text: `generation rejected: ${event.reason}\nThe whole generation was discarded; nothing of it was recorded but this reason${event.value === undefined ? "" : " and its words"}, and everything before it stands as recorded: the record, the files and the processes are as the last receipt left them.${rests} Produce the whole response again, corrected.` }] })
     }

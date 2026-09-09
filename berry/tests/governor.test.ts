@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
-import { afterWall, pace, walls } from "../composition/governor.ts"
+import { pace, walls, wallsInARow } from "../composition/governor.ts"
 import { REASONING_WALL_REASON } from "../model.ts"
 import { edgeSet } from "../memory/block.ts"
 import type { Address } from "../memory/address.ts"
@@ -34,28 +34,31 @@ test("the walls: hidden reasoning takes the share of what remains under the ceil
   assert.deepEqual(walls(100_000, 54_000, policy), { reasoningWallMs: 54_000, generationWallMs: 31_000 }, "the wall stands above the pace")
   assert.deepEqual(walls(10_000, 4_000, policy), { reasoningWallMs: 4_000, generationWallMs: 10_000 }, "within the reserve the last generation has the clock itself")
   assert.deepEqual(walls(0, 0, policy), { reasoningWallMs: 1, generationWallMs: 1 }, "never zero: a zero wall is no wall to the adapter")
-  assert.deepEqual(walls(3_600_000, 4_000, policy, true), { reasoningEffort: "low", reasoningWallMs: 60_000, generationWallMs: 3_581_000 }, "the wall after a wall stands at half the ceiling, and the generation is asked at low effort")
-  assert.deepEqual(walls(100_000, 54_000, policy, true), { reasoningEffort: "low", reasoningWallMs: 54_000, generationWallMs: 31_000 }, "and never below the pace")
+  assert.deepEqual(walls(3_600_000, 4_000, policy, 1), { reasoningEffort: "low", reasoningWallMs: 60_000, generationWallMs: 3_581_000 }, "the wall after a wall stands at half the ceiling, and the generation is asked at low effort")
+  assert.deepEqual(walls(3_600_000, 4_000, policy, 2), { reasoningEffort: "none", reasoningWallMs: 60_000, generationWallMs: 3_581_000 }, "after two walls in a row the generation is asked at no reasoning effort")
+  assert.deepEqual(walls(100_000, 54_000, policy, 1), { reasoningEffort: "low", reasoningWallMs: 54_000, generationWallMs: 31_000 }, "and never below the pace")
 })
 
 test("the wall after a wall: the frame's last event being the wall's own rejection is what the governor reads", () => {
   const memory = volatileMemory()
   const processor = new Processor(memory, { resultBytes: 4096 })
   const origin = processor.origin(descriptor(memory), appendValue(memory, {}))
-  assert.equal(afterWall(memory, origin), false)
+  assert.equal(wallsInARow(memory, origin), 0)
   const walled = processor.step(processor.state(origin), { items: [], finishReason: "limit", limit: REASONING_WALL_REASON, hidden: "the first half of a proof" })
-  assert.equal(afterWall(memory, walled), true, "a generation the wall cut is the wall's rejection")
+  assert.equal(wallsInARow(memory, walled), 1, "a generation the wall cut is the wall's rejection")
   // The reasoning that streamed before the wall stands as data the rejection names, and the window says so.
   const rejection = readEvent(memory, walled)
   assert.ok(rejection.kind === "rejection" && rejection.value !== undefined, "the wall's rejection keeps the hidden reasoning")
   assert.equal(new TextDecoder().decode(memory.get(rejection.value!)!.data()), "the first half of a proof")
   const words = processor.compile(walled).messages.at(-1)!.content.map((part) => part.kind === "text" ? part.text : "").join("\n")
-  assert.match(words, /The hidden reasoning of the rejected generation stands at sha256:[0-9a-f]{12} as data: load reads it, and the next generation continues from what it holds instead of reasoning it again\./)
+  assert.match(words, /The hidden reasoning of the rejected generation stands at sha256:[0-9a-f]{12} as data: load reads it, and the next generation continues from what it holds instead of reasoning it again\. Its last lines, where it stood when the wall came:\nthe first half of a proof/)
   // The machine publishes an observation before every generation: the check reads past it to the rejection.
   const observed = processor.observation(walled, appendValue(memory, { sample: 1 }))
-  assert.equal(afterWall(memory, observed), true, "the wall's rejection stands behind the observation the machine publishes before the next generation")
+  assert.equal(wallsInARow(memory, observed), 1, "the wall's rejection stands behind the observation the machine publishes before the next generation")
+  const twice = processor.step(processor.state(observed), { items: [], finishReason: "limit", limit: REASONING_WALL_REASON })
+  assert.equal(wallsInARow(memory, processor.observation(twice, appendValue(memory, { sample: 3 }))), 2, "two walls in a row are counted through the observations between them")
   const spoken = processor.step(processor.state(observed), { items: [{ kind: "text", text: "words" }], finishReason: "stop" })
-  assert.equal(afterWall(memory, spoken), false, "a productive generation ends the spiral")
+  assert.equal(wallsInARow(memory, spoken), 0, "a productive generation ends the spiral")
   const empty = processor.step(processor.state(origin), { items: [], finishReason: "limit" })
-  assert.equal(afterWall(memory, empty), false, "another rejection is not the wall's")
+  assert.equal(wallsInARow(memory, empty), 0, "another rejection is not the wall's")
 })

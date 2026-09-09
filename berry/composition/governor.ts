@@ -33,17 +33,19 @@ export type WallPolicy = Readonly<{ reasoningShare: number; reasoningCeilingMs: 
  * ordinary generation fells every generation as the clock runs down). The whole generation ends before the
  * reserve, the constant plus one generation at the measured pace, and the last generation, admitted within the
  * reserve, at the clock itself. */
-export const walls = (remainingMs: number, medianMs: number, policy: WallPolicy, afterWall = false): Readonly<{ reasoningWallMs: number; generationWallMs: number; reasoningEffort?: "low" }> => {
+export const walls = (remainingMs: number, medianMs: number, policy: WallPolicy, wallsBefore = 0): Readonly<{ reasoningWallMs: number; generationWallMs: number; reasoningEffort?: "low" | "none" }> => {
+  const afterWall = wallsBefore > 0
   const reserve = policy.returnReserveMs + medianMs
   // The wall after a wall stands at half the ceiling: the generation that follows a walled one recovers in 3.5 s
   // median and 59 s at the 90th percentile when it recovers, and spirals again in two of five cases (rounds g, h and
   // the failing set, 2026-09-09: 49 recoveries, 31 second spirals), so the second spiral is cut at half the cost.
   const ceiling = afterWall ? policy.reasoningCeilingMs / 2 : policy.reasoningCeilingMs
-  // After a wall the request changes, not only its words: the next generation is asked at low reasoning effort,
-  // since the road in the rejection is one a spiralling model does not take by being told (2026-09-09: 19 second
-  // spirals in one run, six walls in a row in feal-linear-cryptanalysis).
+  // After a wall the request changes, not only its words: the next generation is asked at low reasoning effort, and
+  // after two walls in a row at none, since the road in the rejection is one a spiralling model does not take by
+  // being told (2026-09-09: 19 second spirals in one run, six walls in a row in feal-linear-cryptanalysis, and seven
+  // in circuit-fibsqrt at low effort once the half wall stood); an endpoint whose floor is above none clamps.
   return {
-    ...(afterWall ? { reasoningEffort: "low" as const } : {}),
+    ...(wallsBefore >= 2 ? { reasoningEffort: "none" as const } : afterWall ? { reasoningEffort: "low" as const } : {}),
     reasoningWallMs: Math.max(1, Math.round(Math.max(Math.min(policy.reasoningShare * remainingMs, ceiling), medianMs))),
     generationWallMs: Math.max(1, Math.round(remainingMs <= reserve ? remainingMs : remainingMs - reserve)),
   }
@@ -53,13 +55,16 @@ export const walls = (remainingMs: number, medianMs: number, policy: WallPolicy,
  * observation the machine publishes before every generation (and past a base moved by a compaction), is the wall's
  * own rejection. Read at the head itself the check saw the observation and never the rejection, and the wall after
  * a wall never stood (the full run of 2026-09-09: 19 consecutive walls, 0 halved). */
-export const afterWall = (memory: Memory, head: Address): boolean => {
+export const wallsInARow = (memory: Memory, head: Address): number => {
   let at = head
-  for (let steps = 0; steps < 8; steps += 1) {
+  let walls = 0
+  for (let steps = 0; steps < 64; steps += 1) {
     const event = readEvent(memory, at)
-    if (event.kind === "rejection") return event.reason === REASONING_WALL_REASON
-    if (event.kind !== "observation" && event.kind !== "base") return false
+    if (event.kind === "rejection") {
+      if (event.reason !== REASONING_WALL_REASON) return walls
+      walls += 1
+    } else if (event.kind !== "observation" && event.kind !== "base") return walls
     at = event.predecessor
   }
-  return false
+  return walls
 }
