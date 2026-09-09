@@ -5,7 +5,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { HostComputer } from "../adapters/host-computer.ts"
 import { Session } from "../world/session.ts"
-import { livenessWords, meterRepeats } from "../world/receipt.ts"
+import { livenessWords } from "../processor/liveness.ts"
+import { meterRepeats } from "../world/receipt.ts"
 
 const text = (bytes: Uint8Array): string => new TextDecoder().decode(bytes)
 const said = (events: readonly { kind: string; bytes?: Uint8Array }[]): string => events.filter((event) => event.kind === "stdout").map((event) => text(event.bytes!)).join("")

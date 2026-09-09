@@ -415,7 +415,7 @@ test("the gauge speaks: the observation rides the window as words in the model's
   const root = descriptor(memory, "root")
   const model = new ScriptedModel([ScriptedModel.call("store", { value: 1 }), ScriptedModel.say("done")])
   let now = 0
-  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model, clock: () => now += 1_000, deadlineAt: 600_000, returnReserveMs: 15_000, live: () => [{ process: "abc:0", state: "running", ms: 1200, outputBytes: 40 }] })
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model, clock: () => now += 1_000, deadlineAt: 600_000, returnReserveMs: 15_000, live: () => [{ process: "abc:0", state: "running", ms: 1200, outputBytes: 40 }, { process: `${"d".repeat(64)}:0`, command: "cd /app && make -j4 all 2>&1 | tail -50", state: "exited", code: 2, signal: null, ms: 5300, outputBytes: 0, journal: "/logs/j/dddd:0" }] })
   machine.start(exportBundle(memory, root), appendValue(memory, {}))
   await machine.run(4)
   const parts = observation(model.contexts[1]!)!.content
@@ -426,6 +426,7 @@ test("the gauge speaks: the observation rides the window as words in the model's
   assert.match(words, /A generation of this machine has cost 1\.0 s on median and 1\.0 s at most over 1 so far, so about [0-9,]+ more fit before the reserve\./)
   assert.match(words, /Generations: this one is the frame's 2nd; the run's 2nd of 4, 2 more after it, shared by every frame\./)
   assert.match(words, /Alive: abc:0 running for 1\.2 s, 40 bytes said\./)
+  assert.match(words, /Ended since the last observation: dddddddddddd:0 \(cd \/app && make -j4 all 2>&1 \| tail -50\) exited 2 after 5\.3 s, 0 bytes said, its journal at \/logs\/j\/dddd:0; an ended process takes no stdin and needs no stop\./, "a death is a fact at the tail, spoken short with the line it ran")
   const sample = reading(memory, model.contexts[1]!)
   assert.deepEqual(jsonObject(jsonObject(sample["run"], "run")["pace"], "pace"), { generations: 1, medianMs: 1000, longestMs: 1000 }, "the record keeps the numbers")
   assert.equal(span(219_282), "3 min 39 s")

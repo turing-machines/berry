@@ -92,6 +92,40 @@ def fold(trial: Path) -> dict:
     tool_ends = {f"{data['request']}:{data['slot']}": time for time, event, data in events if event == "machine.tool.end"}
     released = [process for process, started in launches.items() if process in tool_ends and (process not in exits or exits[process] > tool_ends[process] + 0.5)]
     row["released"] = len(released)
+    # A child's end that reaches the model unasked: for each released or spawned process that exited, the seconds
+    # from its exit to the first block that carries its exit, a receipt or the observation whose ledger names it
+    # (the ledger's law, 2026-09-09: before it, 16 of 27 ends over rounds h and i were never delivered, 660 s blind
+    # on median), and the ends no block delivered before the run ended.
+    blocks = berry / ".berry" / "blocks"
+    carriers = [(time, data["value"]) for time, event, data in events if event == "machine.tool.end" and data.get("value")]
+    carriers += [(time, data["after"]) for time, event, data in events if event == "machine.head" and data.get("transition") == "observation" and data.get("after")]
+    carriers.sort()
+    spawned = {data["process"]: time for time, event, data in events if event == "computer.launch" and data.get("tool") == "spawn"}
+    blind = []
+    undelivered = 0
+    for process, exited_at in exits.items():
+        released_line = process in launches and process in tool_ends and exited_at > tool_ends[process] + 0.5
+        if not released_line and process not in spawned:
+            continue
+        short = process[:12].encode()
+        delivered = None
+        for time, address in carriers:
+            if time < exited_at - 1:
+                continue
+            try:
+                text = (blocks / address).read_bytes()
+            except OSError:
+                continue
+            if short in text and (b'"exited"' in text or b'"kind":"exit"' in text):
+                delivered = time
+                break
+        if delivered is None:
+            undelivered += 1
+            blind.append(round(last - exited_at))
+        else:
+            blind.append(round(delivered - exited_at))
+    row["blind"] = None if not blind else max(blind)
+    row["undelivered"] = undelivered or None
     calls = [(time, invocation.get("name")) for time, event, data in events if event == "processor.output" for invocation in data.get("invocations") or []]
     first_release = min((tool_ends[process] for process in released), default=None)
     row["stdin"] = sum(1 for time, name in calls if name == "stdin" and first_release is not None and time > first_release)
@@ -174,7 +208,7 @@ def block_data(path: Path) -> bytes:
     return raw[4 + 32 * edges:]
 
 
-columns = ["trial", "commit", "reward", "birth", "gens", "closing", "after", "overrun", "cache", "drops", "walls", "released", "stdin", "look", "lookWrites", "probes", "leaks", "batches", "spread", "refusals", "reads", "chain"]
+columns = ["trial", "commit", "reward", "birth", "gens", "closing", "after", "overrun", "cache", "drops", "walls", "released", "blind", "undelivered", "stdin", "look", "lookWrites", "probes", "leaks", "batches", "spread", "refusals", "reads", "chain"]
 for job in sys.argv[1:]:
     rows = [fold(trial) for trial in sorted(Path(job).iterdir()) if (trial / "result.json").exists()]
     print(f"## {Path(job).name}")

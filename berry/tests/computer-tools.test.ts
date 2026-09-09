@@ -556,6 +556,34 @@ test("bash runs one line to termination and its receipt is data: exit code, stre
   }
 })
 
+test("a process that ends unasked is delivered once by the ledger: the observation names it with its exit, its line and its journal, then it stands as ended", { timeout: 15000 }, async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-ledger-"))
+  const tools = hostTools(workspace)
+  const memory = volatileMemory()
+  try {
+    const started = await observe(tools, memory, "spawn", { command: "sleep 0.3; echo bye; exit 2", waitMs: 50 })
+    assert.equal(started["state"], "running")
+    const living = tools.ledger() as readonly Readonly<Record<string, unknown>>[]
+    assert.equal(living.length, 1)
+    assert.equal(living[0]!["state"], "running")
+    assert.equal(living[0]!["command"], "sleep 0.3; echo bye; exit 2", "the ledger names the line the process runs")
+    assert.ok(typeof living[0]!["liveness"] === "object" && living[0]!["liveness"] !== null, "a live entry carries its liveness since the last look")
+    await new Promise((resolve) => setTimeout(resolve, 900))
+    const ended = tools.ledger() as readonly Readonly<Record<string, unknown>>[]
+    assert.equal(ended.length, 1, "the end is delivered by the observation that follows it, unasked")
+    assert.equal(ended[0]!["state"], "exited")
+    assert.equal(ended[0]!["code"], 2)
+    assert.equal(ended[0]!["process"], started["process"])
+    assert.equal(ended[0]!["outputBytes"], 4)
+    assert.equal(ended[0]!["journal"], started["journal"], "the ledger names the journal the receipt named")
+    assert.deepEqual(tools.ledger(), [], "an end is delivered once: a delivered end leaves the ledger")
+    await assert.rejects(observe(tools, memory, "stdin", { process: String(started["process"]), waitMs: 10 }), /it exited and its exit was delivered/, "a delivered end takes no stdin")
+  } finally {
+    await tools.shutdown()
+    rmSync(workspace, { recursive: true, force: true })
+  }
+})
+
 test("the wall releases the line: past timeoutMs the wait ends and the line goes on as a process the receipt names; stdin reads on to its exit", { timeout: 15000 }, async () => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-bash-wall-"))
   const tools = hostTools(workspace)

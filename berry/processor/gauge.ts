@@ -1,4 +1,5 @@
 import { isJsonObject, type Json } from "../utils/json.ts"
+import { livenessOf, livenessWords, sizeWords } from "./liveness.ts"
 
 /** the closing stretch: fewer generations than these fit before the reserve, and the observation says so, since a
  * model paces on a number it reads but does not infer the wrap-up from it. */
@@ -47,16 +48,37 @@ export const spokenGauge = (sample: Json): string | undefined => {
     // One occupancy estimate, its operands spelled: the last generation's input and output tokens over the context
     // length, as the provider counted them; the percentage is of that sum, never of the input alone.
     inputTokens === undefined || contextTokens === undefined ? undefined : `the last generation's ${count(inputTokens)} input${outputTokens === undefined ? "" : ` and ${count(outputTokens)} output`} tokens of ${count(contextTokens)}${fill === undefined ? "" : `, ${Math.round(fill * 100)}% full`}`,
-    projectionBytes === undefined || limitBytes === undefined ? undefined : `${bytes(projectionBytes)} of ${bytes(limitBytes)}`,
+    projectionBytes === undefined || limitBytes === undefined ? undefined : `${sizeWords(projectionBytes)} of ${sizeWords(limitBytes)}`,
   ].filter((part): part is string => part !== undefined)
   if (window.length > 0) lines.push(`Window: ${window.join("; ")}.`)
-  const alive = processes.map(object).filter((process): process is Readonly<Record<string, Json>> => process !== undefined).map((process) => {
+  // What lives and what ended: a process is spoken short, by the twelve characters and the slot that resolve it,
+  // with the head of its line, its age and what it said; a live one with its liveness since the last look, an ended
+  // one with its exit, once, so a death is a fact at the tail and never an absence to infer.
+  const named = (process: Readonly<Record<string, Json>>): string => {
+    const identity = String(process["process"] ?? "?")
+    const [request = "", slot] = identity.split(":")
+    const short = /^[0-9a-f]{64}$/.test(request) ? `${request.slice(0, 12)}${slot === undefined ? "" : `:${slot}`}` : identity
+    const command = typeof process["command"] === "string" ? process["command"].split("\n")[0]!.trim() : undefined
+    return command === undefined || command.length === 0 ? short : `${short} (${command.length > 72 ? `${command.slice(0, 72)}…` : command})`
+  }
+  const entries = processes.map(object).filter((process): process is Readonly<Record<string, Json>> => process !== undefined)
+  const alive = entries.filter((process) => process["state"] !== "exited").map((process) => {
     const ms = number(process["ms"])
     const said = number(process["outputBytes"])
-    const written = number(process["writtenBytes"])
-    return `${String(process["process"] ?? "?")} ${String(process["state"] ?? "alive")}${ms === undefined ? "" : ` for ${span(ms)}`}${said === undefined ? "" : `, ${count(said)} bytes said`}${written === undefined ? "" : written === 0 ? ", nothing written to files" : `, ${count(written)} bytes written to files`}${process["stdin"] === "not held" ? ", stdin not held" : ""}`
+    const liveness = livenessOf(process["liveness"])
+    return `${named(process)} running${ms === undefined ? "" : ` for ${span(ms)}`}${said === undefined ? "" : `, ${count(said)} bytes said`}${liveness === undefined ? "" : `, ${livenessWords(liveness)}`}${process["stdin"] === "not held" ? ", stdin not held" : ""}`
   })
   if (alive.length > 0) lines.push(`Alive: ${alive.join("; ")}.`)
+  const ended = entries.filter((process) => process["state"] === "exited").map((process) => {
+    const ms = number(process["ms"])
+    const said = number(process["outputBytes"])
+    const code = number(process["code"])
+    const signal = process["signal"]
+    const end = code !== undefined ? `exited ${count(code)}` : typeof signal === "string" ? `ended by ${signal}` : "ended without an exit code"
+    const journal = typeof process["journal"] === "string" ? `, its journal at ${process["journal"]}` : ""
+    return `${named(process)} ${end}${ms === undefined ? "" : ` after ${span(ms)}`}${said === undefined ? "" : `, ${count(said)} bytes said`}${journal}`
+  })
+  if (ended.length > 0) lines.push(`Ended since the last observation: ${ended.join("; ")}; an ended process takes no stdin and needs no stop.`)
   return lines.length === 0 ? undefined : lines.join("\n")
 }
 
@@ -88,4 +110,3 @@ const ordinal = (value: number): string => {
   const suffix = n % 100 >= 11 && n % 100 <= 13 ? "th" : n % 10 === 1 ? "st" : n % 10 === 2 ? "nd" : n % 10 === 3 ? "rd" : "th"
   return `${count(n)}${suffix}`
 }
-const bytes = (value: number): string => value < 1024 ? `${count(value)} B` : value < 1024 * 1024 ? `${count(value / 1024)} KB` : `${(value / (1024 * 1024)).toFixed(1)} MB`

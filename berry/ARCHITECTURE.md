@@ -1236,11 +1236,13 @@ system text whole, or its head with its address past 8 KiB, spelled short as
 the messages are, and never leaves the window with the base; the opening
 message names only its address, an inherited window's preface carries the
 parent's task, and the bench hands the instruction to the machine as its
-startup argument. The observation names what lives: what
+startup argument. The observation names what lives and what ended: what
 the composition holds alive outside the record, the processes attached to the
-machine (identity, state, age, bytes said), rides the observation as
-`processes`, so a model never has to infer a process's death from an
-observation that lists only child invocations. Computer
+machine (identity, the line it runs, age, bytes said, liveness since the last
+look), and each process that ended since the last observation, once, with its
+exit and its journal, ride the observation as `processes`, so a model never
+has to infer a process's death from an absence or from an observation that
+lists only child invocations; a delivered end leaves the ledger. Computer
 observations delimit process launch, exit with its code and output size, the
 release of a process the machine lets go, and the shutdown that counts what
 still runs. A Terminal-Bench attempt runs at `trace`.

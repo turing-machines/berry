@@ -1,5 +1,6 @@
 import type { ComputerEvent, ComputerProcess } from "./computer.ts"
-import { concat, type Liveness, type Observation } from "./receipt.ts"
+import type { Liveness } from "../processor/liveness.ts"
+import { concat, type Observation } from "./receipt.ts"
 
 /** An observation of a live process ends when it exits, when its output has been quiet this long, or at the caller's bound. */
 const SETTLE_MS = 500
@@ -55,11 +56,14 @@ export class Session {
 
   /** Whether the session began as a foreground line: past its wall such a line is read to its end by default. */
   readonly line: boolean
+  /** The shell line the process runs, when this machine launched it; a process attached through its journal has none. */
+  readonly command: string | undefined
 
-  constructor(process: ComputerProcess, limit: number, line = false) {
+  constructor(process: ComputerProcess, limit: number, line = false, command?: string) {
     this.#process = process
     this.#limit = limit
     this.line = line
+    this.command = command
     this.#driving = this.#drive()
   }
 
@@ -75,11 +79,18 @@ export class Session {
     return this.#done
   }
 
-  /** What the ledger says of a live session: its age, how much it has said, and that its stdin is not held when the
-   * process was attached through its journal, so a write to it is known refused before it is tried. */
-  get standing(): Readonly<{ ms: number; outputBytes: number; writtenBytes?: number; stdin?: "not held" }> {
-    const status = this.#done ? undefined : this.#process.status?.()
-    return { ms: Math.round(performance.now() - this.#launched), outputBytes: this.#bytes, ...(status === undefined ? {} : { writtenBytes: status.writtenBytes }), ...(this.#process.attached ? { stdin: "not held" as const } : {}) }
+  /** The exit event once the process has ended with one; an ended process without it was lost, not exited. */
+  get exit(): Extract<ComputerEvent, { kind: "exit" }> | undefined {
+    return this.#exit
+  }
+
+  /** What the ledger says of a session: its age, how much it has said, its liveness since the last look while it
+   * lives, and that its stdin is not held when the process was attached through its journal, so a write to it is
+   * known refused before it is tried. A look moves the cursor: the receipt's "since the last look" and the
+   * observation's are one cursor. */
+  standing(): Readonly<{ ms: number; outputBytes: number; liveness?: Liveness; stdin?: "not held" }> {
+    const liveness = this.look()
+    return { ms: Math.round(performance.now() - this.#launched), outputBytes: this.#bytes, ...(liveness === undefined ? {} : { liveness }), ...(this.#process.attached ? { stdin: "not held" as const } : {}) }
   }
 
   /** Resolves when the process has ended, with its exit event when one arrived and the output bytes it produced. */
@@ -148,12 +159,12 @@ export class Session {
       }
     }
     for (const event of events) if (event.kind !== "exit") this.#delivered[event.kind] += event.bytes.length
-    const liveness = this.#look()
+    const liveness = this.look()
     return { state: this.#done ? "exited" : "running", events, truncated: this.#bytes > this.#limit, delivered: { ...this.#delivered }, ...(liveness === undefined ? {} : { liveness }) }
   }
 
   /** One look at the live process: the computer's totals against the cursor, the cursor moved to them. */
-  #look(): Liveness | undefined {
+  look(): Liveness | undefined {
     if (this.#done) return undefined
     const status = this.#process.status?.()
     if (status === undefined) return undefined
