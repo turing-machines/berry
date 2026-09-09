@@ -264,6 +264,7 @@ const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result
   }
   const evidence = {
     invocation: requestId(result.request, result.slot),
+    request: reference(result.request),
     caller,
     ...(terminal === undefined ? {} : { source: "machine", status: returnedContent === undefined ? "failed" : "completed" }),
     result: description,
@@ -625,7 +626,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     // cycle keeps the prefix: the frame's last generation declares the same tools and accepts no call, so its words
     // are the return and the request's cached prefix stands (a tool-less last request read 3% of its window from
     // cache on 2026-09-08). The tool list is the surface: the descriptor's routines, the world's tools it names, and
-    // the record's own load, store and call; nothing unnamed (a summarizer holding bash once did the task instead).
+    // the record's own load, store, history, diff, referrers and call; nothing unnamed (a summarizer holding bash once did the task instead).
     tools: Object.freeze([...contexts.map((binding) => binding.definition), ...tools.bindings.filter((binding) => ISA_NAMES.has(binding.definition.name) || descriptor.tools.some((held) => held.equals(binding.address))).map((binding) => binding.definition), callDefinition]),
     ...(lastGeneration ? { toolChoice: "none" as const } : {}),
     addresses: visible,

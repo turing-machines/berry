@@ -13,6 +13,7 @@
     "eval:processor": "node scripts/core-eval.ts && node scripts/processor-eval.ts",
     "eval:deep": "node scripts/deep-eval.ts",
     "eval:compaction": "node scripts/compaction-eval.ts",
+    "eval:memory": "node scripts/inspection-eval.ts",
     "eval:workflow": "node scripts/workflow-eval.ts",
     "eval:recursion": "node scripts/workflow-eval.ts --recursion",
     "eval:fanout": "node scripts/workflow-eval.ts --fanout",

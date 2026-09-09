@@ -81,7 +81,7 @@ test("manual compaction inherits a frozen window, runs in parallel and returns t
   assert.ok(summaryContext, "parent has a generation while the compactor is pending")
   assert.match(text(summaryContext), /OLD SOURCE/)
   assert.match(text(summaryContext), /preserve evidence/)
-  assert.deepEqual(summaryContext.tools.map(tool => tool.name), ["load", "store", "call"])
+  assert.deepEqual(summaryContext.tools.map(tool => tool.name), ["load", "store", "history", "diff", "referrers", "call"])
   const sourceText = text(summaryContext)
   machine.input([{ kind: "text", text: "NEW OPERATOR CORRECTION" }])
   workerResult.resolve(ScriptedModel.say("NEW WORKER RESULT"))
@@ -416,7 +416,8 @@ test("an inherited frame has a bounded source reserve for its own load and conti
     })
     machine.start(exportBundle(memory, root), appendValue(memory, { artifact: reference(artifact) }))
     const origin = machine.head
-    machine.input([{ kind: "text", text: "old ".repeat(7000) }])
+    // Leave room for the declared tool schemas; the child's load and continuation cross the ordinary bound.
+    machine.input([{ kind: "text", text: "old ".repeat(6000) }])
     await machine.run(12)
     assert.equal(accepted, continuationBytes === 14_000 ? 1 : 0)
     assert.equal(machine.registers.base.equals(origin), continuationBytes === 80_000)

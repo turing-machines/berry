@@ -15,6 +15,7 @@ import { readContextDescriptor } from "./context-descriptor.ts"
 import { decodeInvocation, CALL_NAME, materialize, visibleAddress, ToolSet, type Tool, type ToolInvocation } from "./invocation.ts"
 import { canonicalized, spokenReferences } from "./references.ts"
 import { processorTools } from "./tools.ts"
+import type { InspectionLimits } from "./inspection.ts"
 
 /** The empty generation: a generation that carried nothing, no text, no data, no call, is not a decision, whether
  * the output limit cut it or hidden reasoning ended it. It is the reasoning spiral the effort governor reads. */
@@ -55,6 +56,7 @@ export type ProcessorObserver = (event: ProcessorTrace) => void
 
 export type ProcessorOptions = Readonly<{
   resultBytes: number
+  inspection?: InspectionLimits
   /** The pictures scroll: the bytes of pictures a window shows, newest first; default MEDIA_WINDOW_BYTES. */
   mediaBytes?: number
   tools?: readonly Tool[]
@@ -109,7 +111,7 @@ export class Processor {
     this.#resultBytes = options.resultBytes
     this.#mediaBytes = options.mediaBytes ?? MEDIA_WINDOW_BYTES
     if (!Number.isSafeInteger(this.#mediaBytes) || this.#mediaBytes < 0) throw new Error("mediaBytes must be a non-negative integer")
-    this.#tools = new ToolSet(memory, [...processorTools(options.resultBytes), ...(options.tools ?? [])])
+    this.#tools = new ToolSet(memory, [...processorTools(options.resultBytes, options.inspection), ...(options.tools ?? [])])
     this.#execution = new ExecutionIndex(memory, this.#tools)
     this.#observe = observeSafely(options.observe)
   }

@@ -5,10 +5,11 @@ import type { Memory } from "../memory/memory.ts"
 import type { ToolDefinition } from "../model.ts"
 import { appendValue, argumentEdge, argumentObject, exactArguments, type Tool, type ToolInvocation, type Window } from "./invocation.ts"
 import { REFERENCE_PATTERN, reference } from "./references.ts"
+import { inspectionTools, type InspectionLimits } from "./inspection.ts"
 
 export const LOAD_NAME = "load"
 /** The record's own tools, offered to every frame whatever its descriptor names. */
-export const ISA_NAMES: ReadonlySet<string> = new Set([LOAD_NAME, "store"])
+export const ISA_NAMES: ReadonlySet<string> = new Set([LOAD_NAME, "store", "history", "diff", "referrers"])
 
 class Load implements Tool {
   readonly definition: ToolDefinition
@@ -68,4 +69,4 @@ class Store implements Tool {
   }
 }
 
-export const processorTools = (resultBytes: number): readonly Tool[] => Object.freeze([new Load(resultBytes), new Store()])
+export const processorTools = (resultBytes: number, inspection?: InspectionLimits): readonly Tool[] => Object.freeze([new Load(resultBytes), new Store(), ...inspectionTools(resultBytes, inspection)])

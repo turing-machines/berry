@@ -112,9 +112,14 @@ primitive derived operation is:
 closure(root) = the finite down-set reachable through edges
 ```
 
-The returned target-before-referrer array is a deterministic traversal used for
-exchange. The graph value itself is a set; traversal order adds no graph
-semantics.
+`walk(root)` lazily yields that same target-before-referrer traversal; `closure`
+collects it. `difference(before, after)` computes the addresses in the after
+closure only (`added`) and the before closure only (`removed`). Removed means
+absent from a selected closure, never deleted from Memory. `referrers(root,
+target)` selects Blocks in that closure whose direct edges contain target.
+These are finite compositions of `get`, not additional Memory primitives.
+They never enumerate storage or interpret data. Traversal order is deterministic,
+not chronological, and a reference does not establish truth or endorsement.
 
 ## 5. Bundle
 
@@ -537,7 +542,11 @@ An untruncated Block whose JSON notation reconstructs its complete identity,
 including edges, retains that JSON value in projection. Machine observations
 use an addressed `application/json` data part. This uses the existing content
 algebra and adds no Memory type. Processor presents each invocation result as
-`{invocation, caller, result:{address,value|content}, references?}`. Routine completion
+`{invocation, request, caller, result:{address,value|content}, references?}`. `request`
+spells the existing invocation's output Address as a visible reference: a receipt
+keeps an explicit road into its own recorded history after a window move. It is
+not the current head, a second invocation identity, or the callee's private head.
+Routine completion
 also includes `source:"machine"` and `status:"completed"|"failed"`. Completed means
 execution ended, never that its answer is correct. The result
 object names the returned Block itself; a child's final text stays inside its
@@ -823,7 +832,8 @@ could not admit, and the request's cached prefix stands (the return cycle
 keeps the prefix). The tool list is the surface: a descriptor's edges beside
 its system are the tools a frame of it may call, routines (descriptors, text)
 and the world's tools (definitions, code) alike, each by the address of its
-definition, one mechanism; the record's own `load`, `store` and `call` come to
+definition, one mechanism; the record's own `load`, `store`, `history`, `diff`,
+`referrers` and `call` come to
 every frame, and nothing else is granted unnamed. A tool's address is its
 definition's, the same bytes wherever they are appended, so the ToolSet binds
 by address what the seed compiler linked and a descriptor named; which kind an
@@ -1041,7 +1051,9 @@ two operand Addresses and returns one standing value Address. Equal descriptor
 bytes with different handlers are rejected because one Address cannot denote
 two effects.
 
-`load` and `store` are the two connected Processor tools. A `load` argument is
+The connected Processor tools are `load`, `store`, `history`, `diff`, and
+`referrers`. Each is an ordinary invocation with a standing result, not an
+execution event or a new Memory primitive. A `load` argument is
 the ordinary canonical JSON argument Block whose `from` reference is also an
 edge. Length cannot
 exceed the same composed `resultBytes` limit. Every read returns the source
@@ -1077,6 +1089,43 @@ For completed history no handler is required. A ToolDefinition target is a leaf;
 a ContextDescriptor target necessarily has its system edge. This
 standing distinction determines result projection, so changing current
 authority cannot reinterpret an immutable historical result.
+
+Inspection. `history {head, text?, offset?, limit?}` reads the predecessor line
+newest first, including head and stopping at the first origin or frame; it does
+not follow selection edges into children or cross a frame into its caller.
+Each row names the event, its kind, byte size and a bounded preview of its
+canonical JSON. The optional text is a case-sensitive literal search of those
+event bytes decoded as UTF-8, not of linked payloads or semantic assertions.
+`load` reads the named event and its operand edges for exact evidence.
+
+`diff {before, after, mode?, offset?, limit?}` defaults to `value`: compare the
+two Blocks' bytes and direct edge sets. A data change is one exact replacement
+span after removing the common byte prefix and nonoverlapping suffix, with a
+zero-based byte offset and each side's length and at most 128 preview bytes
+(UTF-8 when valid, otherwise hex). It is not a minimal edit script. Edge changes
+are added and removed addresses. In `graph` mode it returns closure difference
+instead. No comparison infers meaning, version order, or semantic equality.
+
+`referrers {root, target, offset?, limit?}` returns direct referrers within that
+root's closure. Roots and targets must be visible argument edges; handlers read
+only their explicitly selected closures, never the current Machine head or all
+physical storage. Query results carry those roots and selected row addresses
+as edges. Arbitrary reference-looking text in a preview never grants authority.
+All three operations return ordinary `{scope, offset, items, next?}` values;
+next is the next matching offset under the same fixed operands. The default
+page limit is 20, at most 100; the page data also fits `resultBytes`. No next
+means exhaustion of the selected scope only. A query exceeding its composed
+Block-read or byte bound fails, never returns false absence or a partial success.
+Defaults are 100000 reads and 64 MiB, set by `BERRY_INSPECTION_BLOCKS` and
+`BERRY_INSPECTION_BYTES` in Node composition. Cancellation is checked on reads
+and before appending a result. Pagination holds no server cursor or index.
+
+Annotations are ordinary values, for example `store {value: {about: reference,
+note: text, evidence: reference}}`. The field names are application data, not
+a Memory schema. A later root carrying the note makes it discoverable through
+referrers; the original Block and its earlier closure are unchanged. There is
+no notes registry, automatic endorsement, or global reverse lookup. Keeping the
+note reachable is the caller's ordinary responsibility.
 
 `read_file`, `write_file`, `edit_file`, `import_directory`, and
 `export_directory` are independently connected World tools over a confined

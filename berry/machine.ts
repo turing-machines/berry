@@ -8,7 +8,7 @@ import type { Memory } from "./memory/memory.ts"
 import { closure } from "./memory/graph.ts"
 import type { Context, Model } from "./model.ts"
 import { REASONING_WALL_REASON } from "./model.ts"
-import { Processor, type ExecutionTrace, type InputContent, type ProcessorStatus, type ProcessorTrace } from "./processor/processor.ts"
+import { Processor, type ExecutionTrace, type InputContent, type ProcessorOptions, type ProcessorStatus, type ProcessorTrace } from "./processor/processor.ts"
 import { line, type Registers } from "./processor/registers.ts"
 import { compaction, windowFill, type Pressure, type WindowPolicy } from "./processor/compaction.ts"
 import { encodeValue, type Tool } from "./processor/invocation.ts"
@@ -55,6 +55,7 @@ export type MachineOptions = Readonly<{
   heads: HeadStorage
   model: ModelSelection
   resultBytes: number
+  inspection?: ProcessorOptions["inspection"]
   /** The pictures scroll: bytes of pictures a window shows, newest first; the composition ties it to the byte bound. */
   mediaBytes?: number
   tools?: readonly Tool[]
@@ -171,7 +172,7 @@ export class Machine {
     this.#yield = options.yield
     this.#frameSteps = options.frameSteps
     this.#clock = options.clock
-    this.#processor = new Processor(options.memory, { resultBytes: options.resultBytes, ...(options.mediaBytes === undefined ? {} : { mediaBytes: options.mediaBytes }), ...(options.tools === undefined ? {} : { tools: options.tools }), ...(options.observe === undefined ? {} : { observe: options.observe }) })
+    this.#processor = new Processor(options.memory, { resultBytes: options.resultBytes, ...(options.inspection === undefined ? {} : { inspection: options.inspection }), ...(options.mediaBytes === undefined ? {} : { mediaBytes: options.mediaBytes }), ...(options.tools === undefined ? {} : { tools: options.tools }), ...(options.observe === undefined ? {} : { observe: options.observe }) })
   }
 
   start(): Registers

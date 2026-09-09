@@ -194,6 +194,10 @@ export class Composition {
         return { generate: (context, signal) => model.generate(context, signal, wall()) }
       },
       resultBytes: this.environment.integer("BERRY_RESULT_BYTES", 16 * 1024),
+      inspection: {
+        blocks: this.environment.integer("BERRY_INSPECTION_BLOCKS", 100_000),
+        bytes: this.environment.integer("BERRY_INSPECTION_BYTES", 64 * 1024 * 1024),
+      },
       // The window is the model's: pressure is the provider's own token count over the catalog's context length, and
       // compaction starts at BERRY_CONTEXT_PRESSURE of it; BERRY_CONTEXT_BYTES is the machine's admission wall over
       // the bytes it can see before sending, four bytes per context token when the length is known, else 256 KB.

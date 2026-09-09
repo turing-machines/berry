@@ -204,7 +204,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   const supplied = argument(memory)
   const origin = processor.origin(root, supplied)
   const context = processor.compile(origin)
-  assert.deepEqual(context.tools.map((tool) => tool.name), ["compact", "language", "workflow", "load", "store", "call"])
+  assert.deepEqual(context.tools.map((tool) => tool.name), ["compact", "language", "workflow", "load", "store", "history", "diff", "referrers", "call"])
   assert.equal(messageText(context.messages[0]), "Execute this invocation using your instructions. The argument is empty: the work is stated in the messages that follow.", "an empty argument pins nothing and names no address")
   assert.ok(context.addresses.includes(supplied.toString()), "the argument Block stays visible")
   const caller = processor.step(processor.state(origin), ScriptedModel.call("language", { task: "create a program" }))
@@ -282,7 +282,7 @@ test("Processor lowers a ContextDescriptor tool to canonical invocation and pres
   const opening = messageText(childContext.messages[0]).match(/^Execute this invocation using your instructions\. The argument stands in your system text; its address is (sha256:[0-9a-f]{12,64})\.$/)
   assert.ok(opening !== null)
   assert.equal(whole(childContext, opening[1]!).toString(), appendValue(memory, { job: "x" }).toString())
-  assert.deepEqual(childContext.tools.map((tool) => tool.name), ["load", "store", "call"])
+  assert.deepEqual(childContext.tools.map((tool) => tool.name), ["load", "store", "history", "diff", "referrers", "call"])
 
   const returned = processor.step(processor.state(frame), ScriptedModel.say("done"))
   caller = processor.select(caller, returned)
@@ -1164,7 +1164,7 @@ test("nested ContextDescriptor visibility and scheduling derive only from direct
       if (current === "A") return ScriptedModel.say("A_DONE")
       if (current === "B") return ScriptedModel.say("B_DONE")
       if (current === "MIDDLE" && results === 0) {
-        assert.deepEqual(context.tools.map((tool) => tool.name), ["a", "b", "load", "store", "call"])
+        assert.deepEqual(context.tools.map((tool) => tool.name), ["a", "b", "load", "store", "history", "diff", "referrers", "call"])
         return ScriptedModel.bundle({ tool: "a", args: {} }, { tool: "b", args: {} })
       }
       if (current === "MIDDLE") return ScriptedModel.say("MIDDLE_DONE")
@@ -1310,9 +1310,9 @@ test("the tool list is the surface: a frame holds the record's own tools and exa
   assert.deepEqual(readContextDescriptor(memory, summarizer).tools, [])
   assert.deepEqual(readContextDescriptor(memory, holder).tools.map(String), [toolDefinitionAddress(memory, bash.definition).toString()], "the tool is an edge to its definition")
   assert.deepEqual(routinesOf(memory, readContextDescriptor(memory, holder)), [], "a definition edge is a tool, not a routine")
-  assert.deepEqual(processor.compile(processor.origin(summarizer, argument(memory))).tools.map((tool) => tool.name), ["load", "store", "call"], "a descriptor naming no tool holds the record's own alone")
-  assert.deepEqual(processor.compile(processor.origin(holder, argument(memory))).tools.map((tool) => tool.name), ["load", "store", "bash", "call"], "a descriptor naming bash holds bash and not read_file")
-  assert.deepEqual(processor.compile(processor.origin(undeclared, argument(memory))).tools.map((tool) => tool.name), ["load", "store", "call"], "nothing is granted unnamed")
+  assert.deepEqual(processor.compile(processor.origin(summarizer, argument(memory))).tools.map((tool) => tool.name), ["load", "store", "history", "diff", "referrers", "call"], "a descriptor naming no tool holds the record's own alone")
+  assert.deepEqual(processor.compile(processor.origin(holder, argument(memory))).tools.map((tool) => tool.name), ["load", "store", "history", "diff", "referrers", "bash", "call"], "a descriptor naming bash holds bash and not read_file")
+  assert.deepEqual(processor.compile(processor.origin(undeclared, argument(memory))).tools.map((tool) => tool.name), ["load", "store", "history", "diff", "referrers", "call"], "nothing is granted unnamed")
 })
 
 test("the pictures scroll by recency: a picture rides whole in the two generations after it arrives, then stands by reference within any budget", () => {

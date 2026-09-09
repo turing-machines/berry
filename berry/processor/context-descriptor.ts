@@ -10,7 +10,7 @@ const INDEX_BYTES = 4
 
 /** The tool list is the surface: the descriptor's edges beside its system are the tools a frame of it may call,
  * routines (descriptors, text) and the world's tools (definitions, code) alike, each by the address of its
- * definition; the record's own load, store and call come to every frame, and nothing else is granted unnamed. Which
+ * definition; the record's own load, store, history, diff, referrers and call come to every frame, and nothing else is granted unnamed. Which
  * kind an edge is decides who binds it: a descriptor opens a child frame, a definition the ToolSet holds runs code. */
 export type ContextDescriptor = ToolDefinition & Readonly<{
   system: Address

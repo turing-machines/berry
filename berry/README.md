@@ -76,7 +76,30 @@ in its text become graph edges available to the caller. The runtime does not
 parse final speech as JSON or select the last stored value. A stored artifact
 can be handed off by mentioning its address, without copying its contents.
 Store and final speech use the same reference scanner and visibility validation.
-Processor presents results as `{invocation,caller,result:{address,value|content},references?}`.
+Processor presents results as `{invocation,request,caller,result:{address,value|content},references?}`.
+The `request` reference names the recorded call batch and remains a road back
+into its history after compaction.
+
+Every frame has three derived inspection tools alongside `load` and `store`:
+
+- `history {head, text?, offset?, limit?}` reads the chosen computation segment
+  newest first, stopping at frame or origin. `text` searches event JSON literally;
+  linked payloads are read separately with `load`.
+- `diff {before, after, mode?, offset?, limit?}` compares byte content and direct
+  edges (`value`, the default), or reachable address sets (`graph`). A byte change
+  is one replacement span, with bounded UTF-8 or hex previews. A removed address
+  is absent from the selected root, never deleted from Memory.
+- `referrers {root, target, offset?, limit?}` finds direct references inside the
+  selected closure, including ordinary notes made with
+  `store {value: {about: reference, note: text, evidence: reference}}`. Notes must
+  remain reachable from the queried root; the original Block is never rewritten.
+
+Queries require explicit visible roots. Pages default to 20 entries (maximum
+100), fit `BERRY_RESULT_BYTES`, and return `next` as the next matching offset
+under the same operands. Absence of `next` means that scope is exhausted.
+`BERRY_INSPECTION_BLOCKS` (100000 reads) and `BERRY_INSPECTION_BYTES` (64 MiB)
+bound each query; exceeding either refuses it. There is no persistent cursor,
+reverse-link authority, or separate annotation store.
 Completed child results have one level of small text previews within a shared 4096-byte
 allowance, capped by the result limit. Unshown contents carry exact `load` arguments.
 This presentation neither selects an artifact nor declares the task correctly solved.
@@ -257,6 +280,8 @@ npm run eval:core
 npm run eval:processor -- minimax-m3
 npm run eval:deep -- --runs 3 minimax-m3 gpt-5-mini glm-5.3
 npm run eval:compaction -- --runs 2 minimax-m3 gpt-5-mini glm-5.3
+npm run eval:memory -- scripted
+npm run eval:memory -- --sizes 8,32,128 --runs 3 gpt-5-mini
 npm run eval:workflow -- minimax-m3 gpt-5-mini glm-5.3
 LOG=trace npm run eval:recursion -- minimax-m3 gpt-5-mini glm-5.3
 LOG=trace npm run eval:fanout -- minimax-m3 gpt-5-mini glm-5.3
@@ -280,6 +305,48 @@ initial window target independently, and `--launch manual` invokes `compact`
 through a controlled native call. These allow headroom controls with the same
 historical workload; the default exercises automatic pressure-based launch
 except for the explicit fanout batch.
+
+`eval:memory` compares `load/store` alone (`baseline`), each individual inspection
+tool (`history`, `diff`, `referrers`), and the full set (`all`). All arms receive
+the identical initial graph, task and visible references. The evaluator masks
+schemas and rejects forbidden calls before execution, including raw `call`
+bypasses; the production tool algebra is unchanged. The model-facing byte budget
+includes the offered schemas. Run order rotates across scenarios and repetitions.
+
+Five scenarios cover a quota correction outside a controlled base cut, a changed
+setting in a large text, complete closure differences with a shared subtree,
+evidence-backed annotations, and scoped absence. The history control retains the
+same receipt `request` reference as the inspection arms. This tests retrieval
+after a base move, not autonomous summarization. Annotation fixtures include
+misleading higher revisions, contradictory verification evidence, and a later
+valid note standing outside the selected root. Success requires the answer and
+exact source Blocks; original history/annotation evidence must be loaded. Absence
+also requires a contiguous exhausted referrer query or reading the entire scoped
+closure. A first page alone cannot certify absence.
+
+`--scenario NAME`, `--modes baseline,all`, `--sizes 8,32,128`, and `--runs N` select
+the matrix. Sizes mean history events, shared graph leaves, or eight text lines
+per unit. Defaults are all five modes/scenarios, size 8, one run, and `scripted`.
+`--context-bytes`, `--generations`, `--calls`, and `--timeout-ms` set identical
+per-arm bounds. No providers run unless model names are supplied. Scripted runs
+exercise real Machine/tools and replay, but use fixture-aware read plans and
+oracle-fed final speech: their accuracy and timing are not evidence of model
+benefit. Use live models and multiple runs for that comparison.
+
+Artifacts go to a fresh temporary directory or `EVAL_DIR`: `report.md` shows
+success rates and paired costs, `pairs.json` contains treatment-minus-baseline
+deltas, and `summary.json` keeps every outcome including failures. Token counts
+come only from provider usage; missing counts are null, and `usageComplete`
+distinguishes partial accounting after failures. Portable context/schema bytes,
+completed tool receipts (`executedCalls`), attempted calls, elapsed time, Memory
+reads, appended Blocks/bytes and annotation setup bytes are reported separately.
+`callsByTool` and the report's tool-receipt column show whether the model actually
+used an inspection operation or continued using only `load` with a larger schema.
+Cost comparisons are meaningful only for live pairs where both arms succeed;
+a failed baseline is a quality comparison, not proof of token savings. Each run
+also saves model-facing contexts/generations, execution trace, replayable final
+Bundle and a fixture Bundle whose envelope includes the inaccessible outside
+note. Existing per-run artifact filenames are never overwritten.
 
 `eval:deep` exercises four addressed artifact programs: asymmetric branches of
 depth seven, dynamic recursion of depth six, dependent pipeline stages of depth

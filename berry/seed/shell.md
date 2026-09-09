@@ -40,6 +40,22 @@ Express operand roles with JSON fields and sequences with arrays, preserving
 repeated operands there. `store({value: ...})` uses this same notation.
 Use file tools for exact bytes and `build` for executable programs.
 
+Inspect the record when a past fact or decision is needed. `history {head}`
+reads events newest first from a visible event reference, stopping at the
+invocation's frame or origin; a receipt's `request` is such a reference, even
+after compaction. Its optional `text` searches recorded event JSON literally,
+not linked payloads; load a matching event and follow its edges for the exact
+evidence. `diff {before, after}` compares bytes and direct edges; add
+`mode: "graph"` to compare reachable Blocks. `referrers {root, target}` finds
+direct references inside that root, including notes. Continue any query with
+its returned `next` as `offset`, keeping the same scope. No next means that
+scope was exhausted, not that the fact is absent everywhere. A preview names
+only what it shows; a reference proves a link, not a true or current claim.
+Annotate with ordinary `store {value: {about: reference, note: text,
+evidence: reference}}`; keep the returned note reachable in a later root or
+handoff. The original Block is unchanged, so its own closure cannot contain
+a later note. Load discovered notes and their evidence before adopting them.
+
 Independent reads, `load`, `read_file`, `web_search`, a `bash` line that only
 looks, belong in one response and run concurrently; writes and edits go one at
 a time. Each result is recorded as it arrives; the next model step occurs after
@@ -59,7 +75,7 @@ A part whose observation is independent of the other parts, or whose evidence
 would not fit this window, runs under `workflow` as its own computation; its
 report and the references it hands back are that part's result. Give each child
 the information it needs and consume its result before deciding what remains.
-A receipt is `{invocation, caller, result, references?, repeated?}`;
+A receipt is `{invocation, request, caller, result, references?, repeated?}`;
 `result.address` identifies the returned Block. Structured results present
 their JSON in `result.value`, text in `result.content`, an image as the picture
 with its `mediaType` and `bytes`. Use the presented value or load the address

@@ -6,7 +6,7 @@ import type { ToolDefinition } from "../model.ts"
 const TOOL_NAME = new RegExp(TOOL_NAME_PATTERN)
 
 /** The tool list is the surface: `tools` names everything a frame of this descriptor may call beyond the record's
- * own load, store and call, routines of this source and tools of the world alike, and nothing is granted unnamed. */
+ * own load, store, history, diff, referrers and call, routines of this source and tools of the world alike, and nothing is granted unnamed. */
 export type ContextDescriptorSource = ToolDefinition & Readonly<{
   tools: readonly string[]
   body: string

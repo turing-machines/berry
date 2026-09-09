@@ -195,7 +195,7 @@ const decodedEvent = (block: Block, address: Address): Event => {
   return event
 }
 
-export const readEvent = (memory: Memory, address: Address): Event => {
+export const readEvent = (memory: Pick<Memory, "get">, address: Address): Event => {
   const block = memory.get(address)
   if (block === undefined) throw new Error(`event does not stand: ${address}`)
   return decodedEvent(block, address)
