@@ -71,17 +71,19 @@ export const eventJson = (memory: Memory, event: ComputerEvent, inline = INLINE_
   : { [event.kind]: streamJson(memory, event.bytes, inline) }
 
 /** The observation road: a stream within the inline bound rests in the receipt; a longer one rests once as an
- * addressed Block the receipt names with its size and head, so the model pages it with load or places it with
- * write_file {from} without retyping a character. */
+ * addressed Block the receipt names with its size, the part shown and the head, so the model pages it with load or
+ * places it with write_file {from} without retyping a character. The part shown is named, never mistaken for the
+ * whole (db-wal-recovery 2026-09-08: bytes past the head retyped from memory, 176 wrong). */
 export const streamJson = (memory: Memory, bytes: Uint8Array, inline = INLINE_BYTES): Json => {
   if (bytes.length === 0) return ""
   if (bytes.length <= inline) return textOrHex(bytes)
   const address = reference(memory.append(bytes, []))
   try {
     const text = decodeUtf8(bytes)
-    return { address, bytes: bytes.length, head: text.slice(0, HEAD_CHARS) }
+    const head = text.slice(0, HEAD_CHARS)
+    return { address, bytes: bytes.length, shown: `the first ${head.length} characters of ${bytes.length} bytes; the rest stands at the address: load reads it by line, write_file {from} places it whole`, head }
   } catch {
-    return { address, bytes: bytes.length }
+    return { address, bytes: bytes.length, shown: `nothing: the bytes are not UTF-8; the whole stands at the address` }
   }
 }
 

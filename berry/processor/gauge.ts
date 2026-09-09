@@ -38,12 +38,15 @@ export const spokenGauge = (sample: Json): string | undefined => {
   ].filter((part): part is string => part !== undefined)
   if (counts.length > 0) lines.push(`Generations: ${counts.join("; ")}.`)
   const inputTokens = number(context?.["inputTokens"])
+  const outputTokens = number(context?.["outputTokens"])
   const contextTokens = number(context?.["contextTokens"])
   const fill = number(context?.["fill"])
   const projectionBytes = number(context?.["projectionBytes"])
   const limitBytes = number(context?.["limitBytes"])
   const window = [
-    inputTokens === undefined || contextTokens === undefined ? undefined : `${count(inputTokens)} input tokens of ${count(contextTokens)}${fill === undefined ? "" : ` (${Math.round(fill * 100)}% full)`}`,
+    // One occupancy estimate, its operands spelled: the last generation's input and output tokens over the context
+    // length, as the provider counted them; the percentage is of that sum, never of the input alone.
+    inputTokens === undefined || contextTokens === undefined ? undefined : `the last generation's ${count(inputTokens)} input${outputTokens === undefined ? "" : ` and ${count(outputTokens)} output`} tokens of ${count(contextTokens)}${fill === undefined ? "" : `, ${Math.round(fill * 100)}% full`}`,
     projectionBytes === undefined || limitBytes === undefined ? undefined : `${bytes(projectionBytes)} of ${bytes(limitBytes)}`,
   ].filter((part): part is string => part !== undefined)
   if (window.length > 0) lines.push(`Window: ${window.join("; ")}.`)

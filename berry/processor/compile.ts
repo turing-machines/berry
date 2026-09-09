@@ -5,7 +5,7 @@ import { decodeJson, isJsonObject, jsonText, type Json } from "../utils/json.ts"
 import { Address } from "../memory/address.ts"
 import type { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
-import { decodeText } from "./text.ts"
+import { decodeText, shownLines, textLines } from "./text.ts"
 import type { Context, ContextMessage, MessagePart, ToolDefinition } from "../model.ts"
 import { computationStart, contextInvocation, line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { decodeContent, contentEdges, eventReader, invocationAt, isInvocation, isOutputContent, requestId, type Content, type Event, type EventReader, type Invocation, answerOf } from "./record.ts"
@@ -14,6 +14,7 @@ import { callDefinition, encodeInvocation, encodeValue, invocationTargets, CALL_
 import { standingReturn, statesLastGeneration } from "./execution.ts"
 import { reference, shortSpellings, shortened, spokenReferences } from "./references.ts"
 import { spokenGauge } from "./gauge.ts"
+import { PresentationCoverage } from "./coverage.ts"
 import { ISA_NAMES } from "./tools.ts"
 import { imageType } from "../utils/media.ts"
 import type { Window } from "./invocation.ts"
@@ -67,11 +68,6 @@ const scrolled = (messages: readonly ContextMessage[], mediaBytes: number): read
 export const isObservation = (message: ContextMessage): message is Extract<ContextMessage, { role: "user"; source: "machine" }> & Readonly<{ call?: undefined }> =>
   message.role === "user" && "source" in message && "observation" in message && message.observation === true
 
-const textLines = (text: string): string[] => {
-  const lines = text.split("\n")
-  if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop()
-  return lines
-}
 
 /** The line is the unit: text is shown by lines within resultBytes, from the window's start (line 1 by default) to
  * its end or as far as the bound allows, and the notice states the range shown and the next; a value that is not
@@ -87,10 +83,9 @@ const blockText = (block: Block, resultBytes: number, window?: Window): string =
   let whole = false
   if (text !== undefined) {
     const lines = textLines(text)
-    const first = Math.min(Math.max(window?.start ?? 1, 1), Math.max(lines.length, 1))
-    const wanted = window?.end === undefined ? lines.length : Math.min(window.end, lines.length)
-    let shown = lines.slice(first - 1, Math.max(wanted, first - 1))
-    while (shown.length > 1 && Buffer.byteLength(shown.join("\n")) > resultBytes) shown = shown.slice(0, -1)
+    const span = shownLines(lines, resultBytes, window)
+    const first = span.first
+    let shown = lines.slice(first - 1, span.last)
     let cut = ""
     if (shown.length === 1 && Buffer.byteLength(shown[0]!) > resultBytes) {
       // One line past the bound: its head, and the road to the rest on the computer.
@@ -102,10 +97,10 @@ const blockText = (block: Block, resultBytes: number, window?: Window): string =
     const width = String(lines.length).length
     data = shown.length > 1 || lines.length > 1 ? shown.map((line, at) => `${String(first + at).padStart(width)}\t${line}`).join("\n") : shown.join("\n")
     const last = first - 1 + shown.length
-    const span = window?.end === undefined ? shown.length : Math.max(1, window.end - (window.start ?? 1) + 1)
+    const pageSpan = window?.end === undefined ? shown.length : Math.max(1, window.end - (window.start ?? 1) + 1)
     whole = first === 1 && last >= lines.length && cut === ""
     position = whole ? "" : last < lines.length
-      ? `value ${address} · ${lines.length} lines · showing lines ${first}:${last}${cut}; continue with ${(window?.continuation ?? ((next, count) => `load {"from":"${address}","start_line":${next},"end_line":${next + count - 1}}`))(last + 1, span)}`
+      ? `value ${address} · ${lines.length} lines · showing lines ${first}:${last}${cut}; continue with ${(window?.continuation ?? ((next, count) => `load {"from":"${address}","start_line":${next},"end_line":${next + count - 1}}`))(last + 1, pageSpan)}`
       : `value ${address} · ${lines.length} lines · showing lines ${first}:${last}${cut} (end)`
   } else {
     const end = Math.min(bytes.length, Math.floor(resultBytes / 2))
@@ -374,6 +369,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   const deferred: ContextMessage[] = []
   let generating = false
   let lastGeneration = false
+  const coverage = new PresentationCoverage()
   // Addresses a rejection names as data (the words a cut left) stay visible though no printed spelling names them.
   const kept = new Set<string>()
   // Message offsets come from delivery order. A base cannot start inside a
@@ -466,6 +462,10 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
         listing,
         `Observation address: ${reference(event.value)}`,
       ].filter((part): part is string => part !== undefined).join("\n")
+      // Presentation coverage: what this computation was shown in part and never asked for more of, a fold over its
+      // own line, bounded; a fact about what was offered, never about what was read or what matters.
+      const partial = coverage.account()
+      const account = partial.length === 0 ? undefined : `Shown in part and not asked for since: ${partial.slice(0, 3).join("; ")}${partial.length > 3 ? `; and ${partial.length - 3} more` : ""}.`
       messages.push({
         role: "user",
         source: "machine",
@@ -473,7 +473,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
         // The observation is data: a sample of the machine's state with no conversational framing to echo.
         // the gauge speaks: the sample rides as words in the model's units; the snapshot of open children rides as
         // data only while one is open, its exact arguments being what the model must read.
-        content: [{ kind: "text", text: preamble }, ...(running ? [{ kind: "text" as const, text: JSON.stringify({ runningInvocations }) }] : []), ...(gauge === undefined ? projected.content : [{ kind: "text" as const, text: gauge }])],
+        content: [{ kind: "text", text: preamble }, ...(running ? [{ kind: "text" as const, text: JSON.stringify({ runningInvocations }) }] : []), ...(gauge === undefined ? projected.content : [{ kind: "text" as const, text: gauge }]), ...(account === undefined ? [] : [{ kind: "text" as const, text: account }])],
       })
     }
     if (event.kind === "input") {
@@ -491,6 +491,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       const invocations = event.items.filter(isInvocation)
       for (const visible of contentEdges(words)) addresses.add(visible.toString())
       const projected = invocations.map((item) => toolCall(argumentBlock(item.argument), item, contexts, tools, resultBytes))
+      for (const item of invocations) if (tools.addressed(item.tool)?.definition.name === "load") coverage.asked("load", jsonValue(argumentBlock(item.argument)))
       for (const visible of projected.flatMap((held) => held.addresses)) addresses.add(visible.toString())
       const calls = projected.map(({ call }, slot) => ({ id: requestId(address, slot), ...call }))
       if (event.source === undefined) for (const call of calls) pending.add(call.id)
@@ -537,7 +538,10 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       const terminal = target.edges.length === 0 ? undefined : selected.get(id)
       if (target.edges.length !== 0 && terminal === undefined) throw new Error("context result has no selected return")
       const args = inlineValue(argumentBlock(requested.argument))
-      const window = tools.addressed(requested.tool)?.window?.(args, resultBytes)
+      const binding = tools.addressed(requested.tool)
+      const window = binding?.window?.(args, resultBytes)
+      // Presentation coverage rides this pass: a receipt's streams past the bound and a file's window are offered.
+      if (binding !== undefined && terminal === undefined) { const offered = memory.get(event.value); if (offered !== undefined) coverage.offered(binding.definition.name, offered, binding.definition.name === "read_file" ? undefined : jsonValue(offered), args, window, resultBytes) }
       // The answer is read only where a repeat is possible: the same tool and argument as the last result.
       const call = `${requested.tool}:${requested.argument}`
       run = run !== undefined && run.call === call && answerOf(memory, run.value) === answerOf(memory, event.value) ? { call, value: event.value, times: run.times + 1 } : { call, value: event.value, times: 1 }

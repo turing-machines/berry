@@ -54,7 +54,9 @@ const statusOf = (group: number): ProcessStatus | undefined => {
   if (processes.length === 0) return undefined
   const ticks = (stat: ProcStat, ...indices: number[]): number => indices.reduce((sum, index) => sum + Number(stat.fields[index]), 0)
   const cpuMs = Math.round(processes.reduce((sum, stat) => sum + ticks(stat, 11, 12, 13, 14), 0) * (1000 / USER_HZ))
-  const youngest = processes.reduce((oldest, stat) => Number(stat.fields[19]) > Number(oldest.fields[19]) ? stat : oldest)
+  // Start times are USER_HZ ticks: a shell and the child it forks share one tick, so ties go by pid.
+  const younger = (a: ProcStat, b: ProcStat): boolean => Number(a.fields[19]) > Number(b.fields[19]) || (Number(a.fields[19]) === Number(b.fields[19]) && a.pid > b.pid)
+  const youngest = processes.reduce((oldest, stat) => younger(stat, oldest) ? stat : oldest)
   const wchan = ((): string | undefined => { try { return readFileSync(`/proc/${youngest.pid}/wchan`, "utf8").trim() } catch { return undefined } })()
   const stdin = ((): string | undefined => { try { return readlinkSync(`/proc/${youngest.pid}/fd/0`) } catch { return undefined } })()
   return { cpuMs, youngest: { command: youngest.command, state: youngest.fields[0] ?? "?", ...(wchan === undefined || wchan === "" || wchan === "0" ? {} : { wchan }), ...(stdin === undefined ? {} : { stdin }) } }

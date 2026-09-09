@@ -9,7 +9,7 @@ import { closure } from "./memory/graph.ts"
 import type { Context, Model } from "./model.ts"
 import { Processor, type ExecutionTrace, type InputContent, type ProcessorStatus, type ProcessorTrace } from "./processor/processor.ts"
 import { line, type Registers } from "./processor/registers.ts"
-import { compaction, windowFill, type WindowPolicy } from "./processor/compaction.ts"
+import { compaction, windowFill, type Pressure, type WindowPolicy } from "./processor/compaction.ts"
 import { encodeValue, type Tool } from "./processor/invocation.ts"
 import { invocationAt, readEvent, requestId } from "./processor/record.ts"
 import { readContextDescriptor } from "./processor/context-descriptor.ts"
@@ -30,6 +30,7 @@ export type MachineTrace =
   | Readonly<{ kind: "machine.start"; head: string; restored: boolean }>
   | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "origin" | "input" | "observation" | "step" | "selection" | "result" | "base" }>
   | Readonly<{ kind: "machine.compaction"; head: string; base: string; result: string; beforeBytes: number; afterBytes: number }>
+  | Readonly<{ kind: "machine.compaction.start"; head: string; request: string; pressure: Pressure }>
   | Readonly<{ kind: "machine.model"; head: string; target: string; tag: string; frame?: string; request: string; turn: number; step: number; frameSteps: number; elapsedMs?: number; remainingMs?: number }>
   | Readonly<{ kind: "machine.model.end"; head: string; step: number; finishReason: string; items: number }>
   | Readonly<{ kind: "machine.model.failed"; head: string; step: number; cancelled: boolean }>
@@ -394,7 +395,7 @@ export class Machine {
             },
             ...(processes.length === 0 ? {} : { processes }),
             currentGenerationIncluded: true,
-            context: { projectionBytes: contextBytes(state.compiled.context), limitBytes, observationIncluded: false, ...windowFill(this.#memory, state.registers.head, this.#contextTokens?.()) },
+            context: { projectionBytes: contextBytes(state.compiled.context), limitBytes, pressure: this.#contextPressure, observationIncluded: false, ...windowFill(this.#memory, state.registers.head, this.#contextTokens?.()) },
           }), [])
           const observed = this.#processor.observation(scope.head(), value)
           state = this.#processor.state(observed)
@@ -484,6 +485,7 @@ export class Machine {
     }
     if (decision.kind === "start") {
       scope.publish(decision.request, "step")
+      this.#observe?.({ kind: "machine.compaction.start", head: decision.request.toString(), request: decision.request.toString(), pressure: decision.pressure })
       return true
     }
     return false

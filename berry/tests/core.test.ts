@@ -1218,7 +1218,7 @@ test("Machine feeds rejected generations and connected-tool failures back to the
   assert.deepEqual(machine.trace().events.map(({ event }) => event.kind), ["origin", "observation", "rejection", "observation", "output", "result", "observation", "return"])
 })
 
-test("the loop guard's teeth: a call the line's latest results answered three times in a row with one value is rejected, not run", () => {
+test("the loop guard names, never refuses: a call the line's latest results answered three times in a row with one value is made a fourth time, and its receipt carries the count", () => {
   const memory = volatileMemory()
   const root = descriptor(memory, "root", "ROOT")
   const processor = new Processor(memory, processorOptions)
@@ -1231,17 +1231,16 @@ test("the loop guard's teeth: a call the line's latest results answered three ti
     return pending.status === "waiting" ? processor.result(called, pending.tools[0]!.request, pending.tools[0]!.slot, value) : called
   }
   let head = origin
-  for (let times = 1; times <= 3; times += 1) head = ask(head, "the same question", same)
-  const refused = processor.step(processor.state(head), ScriptedModel.call("store", { value: "the same question" }))
-  const rejection = readEvent(memory, refused)
-  assert.ok(rejection.kind === "rejection" && rejection.reason.startsWith("the same call with the same argument answered with this same value 3 times in a row on this line"), "the fourth identical call is rejected with the standing receipt named")
-  assert.ok(rejection.kind === "rejection" && rejection.reason.includes(reference(same)))
-  assert.equal(readEvent(memory, processor.step(processor.state(refused), ScriptedModel.call("store", { value: "the same question" }))).kind, "rejection", "asking again after the rejection is the same repeat")
-  const changed = ask(refused, "another question", appendValue(memory, { ok: true }))
-  assert.equal(readEvent(memory, ask(changed, "the same question", same)).kind, "result", "another call between may have changed the computer: the count starts over")
+  for (let times = 1; times <= 4; times += 1) head = ask(head, "the same question", same)
+  const words = processor.compile(head).messages.flatMap((message) => message.content).map((part) => part.kind === "text" ? part.text : "").join("\n")
+  assert.match(words, /answered with this same value 4 times in a row on this line/, "the fourth identical call is made and its receipt names the count: equal receipts do not prove the world unchanged")
+  assert.equal(readEvent(memory, head).kind, "result")
+  const changed = ask(head, "another question", appendValue(memory, { ok: true }))
+  const again = ask(changed, "the same question", same)
+  assert.doesNotMatch(processor.compile(again).messages.flatMap((message) => message.content).map((part) => part.kind === "text" ? part.text : "").join("\n"), /5 times in a row/, "another call between may have changed the computer: the count starts over")
   let varying = origin
-  for (let times = 1; times <= 3; times += 1) varying = ask(varying, "a poll", appendValue(memory, { tick: times }))
-  assert.equal(readEvent(memory, ask(varying, "a poll", appendValue(memory, { tick: 4 }))).kind, "result", "a call whose value changes is progress, never a repeat")
+  for (let times = 1; times <= 4; times += 1) varying = ask(varying, "a poll", appendValue(memory, { tick: times }))
+  assert.doesNotMatch(processor.compile(varying).messages.flatMap((message) => message.content).map((part) => part.kind === "text" ? part.text : "").join("\n"), /times in a row/, "a call whose value changes is progress, never a repeat")
 })
 
 test("the pictures scroll: pictures stand in the window newest first within mediaBytes; an older one is named by reference and size", () => {

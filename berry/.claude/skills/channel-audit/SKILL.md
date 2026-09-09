@@ -131,14 +131,25 @@ generation after the reflex did (productive, and how long).
    here), seed (only when the harness already tells the truth and the
    vocabulary was missing at the point of use). A seed sentence that
    compensates for a channel defect is a patch.
-6. **Fix by invariant.** One law in one sentence, built once, no duplicate
-   path, no constant moved without its fold; the words of a signal follow
-   the five afferent laws; a reflex follows the two folds. Pin it with a
-   test named after the class it kills.
+6. **Fix by invariant, with a manifest.** One law in one sentence, built
+   once, no duplicate path, no constant moved without its fold; the words of
+   a signal follow the five afferent laws; a reflex follows the two folds.
+   Before the change, write its manifest in the plan: the evidence (the tape
+   and the fold), the hypothesis, the owner and the law it changes, the
+   expected benefit, what is at risk (the behavior the change could break,
+   and the tape that would show it), and the decisive experiment with its
+   criterion declared before the run. Pin the change with a test named after
+   the class it kills. Execution, expectation and success are three facts:
+   a signal states one of them and never infers another.
 7. **Gate and measure again.** Typecheck, arch-check, the full suite,
-   core-eval, no Cyrillic; commit; one round on the first twenty plus the
-   failing set with the job's commit pinned (`BENCH_COMMIT` in `run.sh`);
-   the folds before and after, on the same tapes.
+   core-eval, no Cyrillic; commit; then the paired round: the first twenty
+   plus the failing set, the job's commit pinned (`BENCH_COMMIT` in
+   `run.sh`), the folds before and after on the same tapes. One repetition
+   detects only conspicuous changes: between rounds f and g three tasks of
+   twenty flipped on near-identical code, so a change smaller than four
+   tasks needs k=3 (`-k 3`) and a paired, per-task reading, with the margin
+   declared before the run; hold at least one task family out of the design
+   loop, and report all-repeats success beside any-success.
 
 ## Symptom table
 
@@ -179,3 +190,6 @@ after. The plan's decisions go to `research/harness-fix-plan-<date>.md`.
 - No second path; no continuation of a cut argument; no repair inside a
   string.
 - No mutable word in the system region.
+- No verdict inferred from a mechanical predicate: a satisfied expectation
+  is not success, a cut is not useless reasoning, an equal receipt is not an
+  unchanged world, and "completed with visible output" is not progress.

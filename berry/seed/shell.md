@@ -56,9 +56,11 @@ exact text when required. Completion automatically delivers your final message
 to the caller. Mention an exact visible sha256 reference to hand off a stored
 artifact; that reference remains usable by the caller.
 For extended work, store established results and remaining work with references
-to their evidence, and resume from them after an interruption. A call answered
-identically three times in a row is refused the fourth: observe something else,
-wait inside the line, or answer from the receipts. A part that fails delivers only its
+to their evidence, and resume from them after an interruption. A receipt that
+answers an earlier identical call with the same value is named with its count;
+equal answers do not prove the world unchanged, and asking again without an act
+between changes nothing: observe something else, wait inside the line, or answer
+from the receipts. A part that fails delivers only its
 error to the caller: what it stored reaches the whole only by a reference
 spelled in returned words.
 

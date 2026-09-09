@@ -20,7 +20,7 @@ const BASH_WALL_MS = 120_000
  * child frame's result or operator input wakes this machine; a process is read by stdin. What the process outlives
  * is the computer's own law: the shared computer keeps it, the sandbox ends with the machine. */
 const spawnRoad = (persistent: boolean): string => `Any process expected to outlive one foreground wall, a server, a REPL, a watcher, a job whose end is awaited, runs under spawn: its output and its exit are read by stdin {process, waitMs}, which returns when the process exits, its output pauses, or waitMs elapses; nothing but a child frame's result or operator input wakes this machine. ${persistent ? "It stays after this machine stops, as long as the computer stands." : "It ends with this machine's sandbox."}`
-const RECEIPT_FIELDS = `The receipt: ok (the line ran, whatever it returned), exitCode and signal, ms, cwd (the directory the line started in), stdout and stderr (inline within ${INLINE_BYTES} bytes together, else the larger rests as its own Block the receipt names with its size and head), truncated (output past the bound was dropped), concurrent (how many calls the same generation launched alongside), left (processes alive in the line's group after the shell exited, "pid command" each), note (words on the exit code, the wall or the survivors), liveness (past the wall, the kernel's numbers on the line that goes on: CPU time it used and what its youngest process is doing), journal (the directory on the computer whose out and err files hold the line's whole stdout and stderr, kept after it ends: copy bytes from there, never retype an output); past the wall also outcome released, process and delivered.`
+const RECEIPT_FIELDS = `The receipt: ok (the line ran, whatever it returned), exitCode and signal, ms, cwd (the directory the line started in), stdout and stderr (inline within ${INLINE_BYTES} bytes together, else the larger rests as its own Block the receipt names with its size, the part shown and the head), truncated (output past the bound was dropped), concurrent (how many calls the same generation launched alongside), left (processes alive in the line's group after the shell exited, "pid command" each), note (words on the exit code, the wall or the survivors), expectation (when expect was given: expected, observed, and confirmed, contradicted or unknown), liveness (past the wall, the kernel's numbers on the line that goes on: CPU time it used and what its youngest process is doing), journal (the directory on the computer whose out and err files hold the line's whole stdout and stderr, kept after it ends: copy bytes from there, never retype an output); past the wall also outcome released, process and delivered.`
 const ENDED_REMEMBERED = 256
 /** The signals a line most often ends by, spelled so a silent stderr does not hide a crash. */
 const SIGNAL_WORDS: Readonly<Record<string, string>> = { SIGSEGV: " (a segmentation fault: a program on the line crashed)", SIGABRT: " (an abort: an assertion or a runtime fault)", SIGKILL: " (killed from outside: the kernel's memory killer or a kill -9)", SIGBUS: " (a bus error: a program on the line crashed)", SIGFPE: " (an arithmetic fault)" }
@@ -67,6 +67,14 @@ const launchArguments = (name: string, args: Readonly<Record<string, Json>>, ext
   const environment = args["environment"]
   if (environment !== undefined && (!isJsonObject(environment) || Object.values(environment).some((value) => typeof value !== "string"))) throw new Error(`${name}.environment must be a string map`)
   return Object.freeze({ command, ...(cwd === undefined ? {} : { cwd }), ...(environment === undefined ? {} : { environment: environment as Readonly<Record<string, string>> }) })
+}
+
+/** The expectation: the exit code the model names before the line runs. Fixed with the call in the record, so it
+ * cannot be rewritten after the fact; checked by the handler that saw the exit, never by a second run. */
+const expectArgument = (name: string, value: Json | undefined): Readonly<{ exitCode: number }> | undefined => {
+  if (value === undefined) return undefined
+  if (!isJsonObject(value) || Object.keys(value).length !== 1 || !Number.isSafeInteger(value["exitCode"])) throw new Error(`${name}.expect must be {exitCode: integer}: the exit code you expect, named before the line runs`)
+  return { exitCode: value["exitCode"] as number }
 }
 
 const untilArgument = (name: string, value: Json | undefined): Until | undefined => {
@@ -214,7 +222,7 @@ export class ComputerTools {
   #bash(): Tool {
     const definition: ToolDefinition = {
       name: "bash",
-      description: `Run one shell line to termination under bash -o pipefail -lc (a pipeline fails when any stage fails), starting in the workspace root, or in cwd when given. Pipes, redirects, heredocs and cd work as typed within the line, and the line's directory and variables end with it: the next line starts fresh. Do not wrap the line in bash -c or quote it again. input is complete stdin, written whole before EOF; absent, stdin starts closed. Past timeoutMs (default ${BASH_WALL_MS}) the wait ends and the line does not: the receipt says so with everything it said so far and names the line as a process (outcome released, process, journal, delivered) that stdin {process, until: "exit", waitMs} reads on and stop ends; a wall never outlives the run's remaining wall clock. The line returns when the shell exits: a child it leaves in the background, cmd &, is named in the receipt's left field${this.#persistent ? " and stays on the computer untracked, its output going where the line sent it" : " and ends with the line's sandbox"}. ${RECEIPT_FIELDS} ${spawnRoad(this.#persistent)}`,
+      description: `Run one shell line to termination under bash -o pipefail -lc (a pipeline fails when any stage fails), starting in the workspace root, or in cwd when given. Pipes, redirects, heredocs and cd work as typed within the line, and the line's directory and variables end with it: the next line starts fresh. Do not wrap the line in bash -c or quote it again. input is complete stdin, written whole before EOF; absent, stdin starts closed. expect {exitCode} names, before the line runs, the exit code you expect of it; the receipt then states whether the exit confirmed or contradicted the expectation, or unknown when the wall released the line first; it changes nothing else. Past timeoutMs (default ${BASH_WALL_MS}) the wait ends and the line does not: the receipt says so with everything it said so far and names the line as a process (outcome released, process, journal, delivered) that stdin {process, until: "exit", waitMs} reads on and stop ends; a wall never outlives the run's remaining wall clock. The line returns when the shell exits: a child it leaves in the background, cmd &, is named in the receipt's left field${this.#persistent ? " and stays on the computer untracked, its output going where the line sent it" : " and ends with the line's sandbox"}. ${RECEIPT_FIELDS} ${spawnRoad(this.#persistent)}`,
       parameters: {
         type: "object",
         required: ["command"],
@@ -232,7 +240,8 @@ export class ComputerTools {
       definition,
       execute: (memory, invocation, signal) => this.#once(invocation, async () => {
         const args = argumentObject(memory, invocation.argument, "bash")
-        const launch = launchArguments("bash", args, ["input", "timeoutMs"])
+        const launch = launchArguments("bash", args, ["input", "timeoutMs", "expect"])
+        const expected = expectArgument("bash", args["expect"])
         const input = args["input"]
         if (input !== undefined && typeof input !== "string") throw new Error("bash.input must be a string")
         const asked = bound("bash.timeoutMs", args["timeoutMs"], BASH_WALL_MS)
@@ -254,6 +263,12 @@ export class ComputerTools {
             return held
           }
           const left = exit?.kind === "exit" ? exit.left : undefined
+          // Execution, expectation and success are separate: ok says the line ran, the exit code is the fact, and the
+          // expectation is confirmed or contradicted by that fact, or unknown while the exit is not; nothing follows
+          // from it but the next decision.
+          const expectation = expected === undefined ? undefined
+            : exit?.kind === "exit" && exit.code !== null ? { expected, observed: { exitCode: exit.code }, status: exit.code === expected.exitCode ? "confirmed" : "contradicted" }
+            : { expected, observed: exit?.kind === "exit" ? { signal: exit.signal } : null, status: "unknown", note: exit?.kind === "exit" ? "a signal ended the line, so it has no exit code" : "the wall released the line before its exit; the expectation stands until stdin reads the exit" }
           const out = stream("stdout")
           const err = stream("stderr")
           // A silent wall says nothing reached the journal: a last stage that holds its input to the end (tail, sort,
@@ -290,6 +305,7 @@ export class ComputerTools {
             // are copied from there and never retyped (db-wal-recovery 2026-09-08: 11 of 50 xxd lines retyped, 176 wrong).
             ...(session.journal === undefined ? {} : { journal: session.journal }),
             ...(run.timedOut ? { outcome: "released", process: id, delivered: { stdout: out.length, stderr: err.length } } : {}),
+            ...(expectation === undefined ? {} : { expectation }),
           }, "bash receipt")
         } finally {
           this.#foreground.delete(session)

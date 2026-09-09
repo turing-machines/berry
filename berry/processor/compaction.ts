@@ -7,12 +7,12 @@ import type { Processor, ProcessorState } from "./processor.ts"
 import { decodeContent, invocationAt, isInvocation, readEvent, requestId } from "./record.ts"
 import { lastUsage, line, type Line } from "./registers.ts"
 
-/** COMPACTION is a policy over the record, decided here and executed by Machine: nothing in this file invokes,
- * schedules or publishes. The window is the model's: its capacity is the model's context length in its own tokens,
- * as the catalog names it, and its fill is the provider's own count of the last generation, as the record carries
- * it; compaction starts at contextPressure of the length. A model whose length or count the record does not hold is
- * measured by the projection's bytes over the machine's bound, at half of it. The bytes bound itself is the
- * machine's admission wall over what it can see before sending. */
+/** Compaction is a policy over the record, decided here and executed by Machine: nothing in this file invokes,
+ * schedules or publishes. Two pressures, each its own: the model's, the provider's own count of the last
+ * generation's tokens over the catalog's context length, pressing at contextPressure of it; and the machine's, the
+ * projection's bytes over the admission bound, pressing at half of it. Either starts a compactor, and the decision
+ * names which; a record without a token count is pressed by bytes alone. The bytes bound itself is the machine's
+ * admission wall over what it can see before sending. */
 export type WindowPolicy = Readonly<{ contextBytes: number; contextTokens?: number; contextPressure: number }>
 
 export type Fill = Readonly<{ contextTokens?: number; inputTokens?: number; outputTokens?: number; fill?: number }>
@@ -28,12 +28,16 @@ export const windowFill = (memory: Memory, head: Address, contextTokens: number 
  * each press on their own, whichever first. Pictures are the case that separates them: a frame of video is a few
  * hundred tokens to the provider and half a megabyte to the machine, so a window that reads frames stays empty in
  * tokens while it fills in bytes, and only the byte wall sees it coming. */
-export const pressed = (fill: Fill, projectionBytes: number, policy: WindowPolicy): boolean =>
-  (fill.fill !== undefined && fill.fill >= policy.contextPressure) || projectionBytes > policy.contextBytes * 0.5
+export const pressure = (fill: Fill, projectionBytes: number, policy: WindowPolicy): Pressure | undefined =>
+  fill.fill !== undefined && fill.fill >= policy.contextPressure ? "tokens" : projectionBytes > policy.contextBytes * 0.5 ? "bytes" : undefined
+export const pressed = (fill: Fill, projectionBytes: number, policy: WindowPolicy): boolean => pressure(fill, projectionBytes, policy) !== undefined
+
+/** What pressed: the model's token count, the projection's bytes, or the admission wall itself. */
+export type Pressure = "tokens" | "bytes" | "wall"
 
 export type Compaction =
   | Readonly<{ kind: "adopt"; next: Address; base: Address; result: Address; beforeBytes: number; afterBytes: number }>
-  | Readonly<{ kind: "start"; request: Address }>
+  | Readonly<{ kind: "start"; request: Address; pressure: Pressure }>
   | Readonly<{ kind: "none" }>
 
 /** What the machine says of the moment the decision is made at. atWall: the frame cannot be admitted as it stands.
@@ -104,7 +108,8 @@ export const compaction = (memory: Memory, processor: Processor, state: Ready, t
   if (lastAttempt >= 0) {
     if (!atWall || !recent.slice(lastAttempt + 1).some(work)) return { kind: "none" }
   } else if (lastBase >= 0 && !recent.some(({ event }) => event.kind === "input" || event.kind === "output" || event.kind === "return")) return { kind: "none" }
-  if (!atWall && !pressed(windowFill(memory, head, policy.contextTokens), beforeBytes, policy)) return { kind: "none" }
+  const pressing = atWall ? "wall" : pressure(windowFill(memory, head, policy.contextTokens), beforeBytes, policy)
+  if (pressing === undefined) return { kind: "none" }
   if (!covered) return { kind: "none" }
-  return { kind: "start", request: processor.invoke(head, target, appendValue(memory, {})) }
+  return { kind: "start", request: processor.invoke(head, target, appendValue(memory, {})), pressure: pressing }
 }

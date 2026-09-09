@@ -6,13 +6,13 @@ import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Context, Generation, Usage, GenerationItem } from "../model.ts"
 import { compile as compileContext, MEDIA_WINDOW_BYTES, type Compiled } from "./compile.ts"
-import { appendContent, appendEvent, eventReader, isInvocation, isOutputContent, requestId, type Content, type Data, type Invocation, type OutputItem, invocationAt, answerOf, isSample } from "./record.ts"
+import { appendContent, appendEvent, eventReader, isInvocation, isOutputContent, requestId, type Content, type Data, type Invocation, type OutputItem } from "./record.ts"
 import { line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { ExecutionIndex, standingReturn, type Child, type PendingTool, type ProcessorStatus } from "./execution.ts"
 export type { Child, PendingTool, ProcessorStatus } from "./execution.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
 import { decodeInvocation, CALL_NAME, materialize, visibleAddress, ToolSet, type Tool, type ToolInvocation } from "./invocation.ts"
-import { canonicalized, reference, spokenReferences } from "./references.ts"
+import { canonicalized, spokenReferences } from "./references.ts"
 import { processorTools } from "./tools.ts"
 
 /** The empty generation: a generation that carried nothing, no text, no data, no call, is not a decision, whether
@@ -34,35 +34,7 @@ class Rejected extends Error {
     this.record = { ...(value === undefined ? {} : { value }), ...(usage === undefined ? {} : { usage }) }
   }
 }
-/** The loop guard's teeth: a call the line already made this many times in a row with the same value each time is
- * not made again: the computer answered, nothing changed since, and the receipt already stands. */
-export const REPEAT_LIMIT = 3
 export const LAST_GENERATION_CALL_REASON = "this is the frame's last admitted generation: no call is accepted, the words that end the turn are its return; answer from what the receipts already say"
-
-/** How many times in a row the line's latest results answer this very call with one value: results of other calls
- * end the count, since they may have changed the computer; words, samples and rejections between do not. The count
- * begins at the window's base, so every receipt it names stands in the window; the receipt marker counts the same. */
-const repeats = (memory: Memory, head: Address, base: Address, invocation: Invocation): Readonly<{ times: number; value?: Address }> => {
-  const history = line(memory, head, undefined, "computation")
-  let times = 0
-  let value: Address | undefined
-  let answer: string | undefined
-  for (let at = history.length - 1; at >= 0; at -= 1) {
-    const { address, event } = history[at]!
-    if (event.kind === "result") {
-      const made = invocationAt(memory, event.request, event.slot)
-      if (!made.tool.equals(invocation.tool) || !made.argument.equals(invocation.argument)) break
-      if (isSample(memory, event.value)) break
-      const said = answerOf(memory, event.value)
-      if (answer !== undefined && answer !== said) break
-      value = event.value
-      answer = said
-      times += 1
-    }
-    if (address.equals(base)) break
-  }
-  return value === undefined ? { times } : { times, value }
-}
 
 export type ProcessorTrace =
   | Readonly<{ kind: "processor.origin"; head: string; target: string; argument: string }>
@@ -277,10 +249,6 @@ export class Processor {
         // 576 s of cut generations regenerated whole).
         const words = items.filter(isOutputContent)
         throw new Rejected(generation.limit ?? (items.length === 0 ? EMPTY_GENERATION_REASON : CUT_WORDS_REASON), words.length === 0 ? undefined : appendContent(this.#memory, words), generation.usage)
-      }
-      for (const item of invocations) {
-        const seen = repeats(this.#memory, head, before.base, item)
-        if (seen.times >= REPEAT_LIMIT) throw new Error(`the same call with the same argument answered with this same value ${seen.times} times in a row on this line, the latest as the line's last result (${reference(seen.value!)}); it is not made again: make a different call, ask again only after an act that can change the answer (a wait belongs inside the same shell line, before the command), or answer with what the receipts already say`)
       }
       if (generation.finishReason === "tool" && invocations.length === 0) {
         throw new Error("model finish reason tool has no invocation")

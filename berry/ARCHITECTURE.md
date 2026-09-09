@@ -594,14 +594,14 @@ Shown arguments expose their own edges, never recursively expand linked artifact
 and remain recorded task data rather than new instructions. Target and argument
 Addresses are visible; child execution history is not. Completed calls disappear
 from the list on the next admission, and identical calls retain distinct invocation
-IDs. The loop guard names a call whose tool, argument and value all stand at the
-same addresses as an earlier result on the line, with the count and the
-distance; its teeth: a call the line's latest results already answered
-`REPEAT_LIMIT` (3) times in a row with one value, no other call between, is
-rejected rather than run, naming the standing receipt, since the computer did
-(a receipt that reports a process still running is a sample of a moment, not
-an answer, so observing a live process again is never such a repeat)
-not change between them. This is a pure projection of the selected graph, not a persisted task registry
+IDs. The loop guard names, never refuses: a receipt that answers the same call
+with the same argument with the same value as the line's latest result is
+projected with its count, so the model reads that its question was answered
+the same way N times in a row; equal receipts are not evidence that the world
+did not change (an external counter can advance behind identical bytes), so
+the call is made, and the reading is the model's (a receipt that reports a
+process still running is a sample of a moment, not an answer, so observing a
+live process again is never such a repeat). This is a pure projection of the selected graph, not a persisted task registry
 or another Machine measurement. Recompilation and Bundle replay reconstruct it.
 Processor supplies the message content and its explicit attribution to Machine
 and the current invocation. The preamble identifies sampled evidence and explains
@@ -989,8 +989,8 @@ limit with no note). The return stands when children join: a frame that returned
 at its last admitted generation while children were open is not ended by its
 limit when they land; their results are recorded after the return as evidence
 and the frame is terminal, joined with that return. The answer is not its
-timing: the loop guard reads a receipt without its volatile `ms`, so a line
-that asks the computer the same question and gets the same answer is seen
+timing: the repeat count reads a receipt without its volatile `ms`, so a line
+that asks the computer the same question and gets the same answer is counted
 whatever the act took.
 
 ## 11. Invocation and tools
@@ -1205,7 +1205,16 @@ fit before the reserve the gauge says so in those words, since a model paces
 on a number it reads but does not infer the wrap-up from it. A wait never
 outlives the run's return: a tool that waits sees the remaining clock less the
 reserve and bounds its wait by it, so a line released at its wall still leaves
-the frame its last generation. The task stands in the system region: the
+the frame its last generation. Presentation coverage rides the same tail: in
+the one pass that projects the window, from its base, the compiler notes what
+the computation was shown in part and never asked for more of, a stream past
+the inline bound shown as its head (a later load of the address is the ask)
+and a file read in windows shorter than itself (the union of the windows shown
+stands, a later read_file extends it), and states it in one bounded line,
+"shown in part and not asked for since", with the road on; a fact about what
+was offered, never about what was read, understood or needed, at no read of
+its own, and a child's coverage never transfers to its caller
+(`processor/coverage.ts`). The task stands in the system region: the
 argument is the frame's task, constant for the frame's life, so it rides the
 system text whole, or its head with its address past 8 KiB, spelled short as
 the messages are, and never leaves the window with the base; the opening
@@ -1401,7 +1410,14 @@ group: past the grace of a stop, whatever the line's process group still holds
 is killed whether or not the shell has exited, so a child that ignores SIGTERM
 (apt-get, a daemon) does not outlive the stop; `left` names what escaped the
 group, sampled after the kill. The receipt fits its window: both streams share one inline bound, so
-a receipt is read whole and never as a partial view of itself. What a process
+a receipt is read whole and never as a partial view of itself, and a stream past
+the bound names the part shown beside its address and size. The expectation:
+`expect {exitCode}` names, before the line runs, the exit code the model
+expects of it, fixed with the call in the record; the receipt states the fact
+against the word, confirmed or contradicted by the exit, or unknown while the
+wall holds the line or a signal ended it, and nothing else follows from it;
+execution, expectation and success are three facts, and `ok` is the first
+alone. What a process
 the machine lets go outlives is declared by the composition to ComputerTools
 (`persistent`: the shared computer keeps it, the sandbox ends with the
 machine) and every description and note is worded from that one fact; nothing

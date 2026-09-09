@@ -583,6 +583,29 @@ test("the wall releases the line: past timeoutMs the wait ends and the line goes
   }
 })
 
+test("the expectation: an exit code named before the line runs is confirmed or contradicted by the exit, unknown while the wall holds it, and changes nothing else", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-bash-expect-"))
+  const tools = hostTools(workspace)
+  const memory = volatileMemory()
+  try {
+    const contradicted = await observe(tools, memory, "bash", { command: "exit 3", expect: { exitCode: 0 } })
+    assert.equal(contradicted["ok"], true, "the line ran: ok is the execution, never the expectation")
+    assert.equal(contradicted["exitCode"], 3)
+    assert.deepEqual(contradicted["expectation"], { expected: { exitCode: 0 }, observed: { exitCode: 3 }, status: "contradicted" })
+    const confirmed = await observe(tools, memory, "bash", { command: "true", expect: { exitCode: 0 } })
+    assert.deepEqual(confirmed["expectation"], { expected: { exitCode: 0 }, observed: { exitCode: 0 }, status: "confirmed" })
+    const plain = await observe(tools, memory, "bash", { command: "true" })
+    assert.equal(plain["expectation"], undefined, "without expect the receipt says nothing of expectations")
+    const released = await observe(tools, memory, "bash", { command: "sleep 2", timeoutMs: 200, expect: { exitCode: 0 } })
+    assert.equal(released["outcome"], "released")
+    assert.deepEqual(released["expectation"], { expected: { exitCode: 0 }, observed: null, status: "unknown", note: "the wall released the line before its exit; the expectation stands until stdin reads the exit" })
+    await assert.rejects(observe(tools, memory, "bash", { command: "true", expect: { code: 0 } }), /bash\.expect must be \{exitCode: integer\}/, "an invalid predicate is a malformed call, not evidence about the command")
+  } finally {
+    await tools.shutdown()
+    rmSync(workspace, { recursive: true, force: true })
+  }
+})
+
 test("a long stream rests as its own Block the receipt names with size and head", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-bash-stream-"))
   const tools = hostTools(workspace)

@@ -106,6 +106,19 @@ for (const file of absent) if (existsSync(resolve(root, file))) violations.push(
 if (existsSync(resolve(root, "model"))) violations.push("model/ is retired; the shared contract is model.ts")
 if (existsSync(resolve(root, "spec"))) violations.push("spec is retired")
 
+// The runtime never reads the bench, the research or the results: the eval oracle cannot reach a live decision.
+for (const file of ["machine.ts", "model.ts", ...["memory", "processor", "world", "composition", "adapters", "compiler", "server"].flatMap(files)]) {
+  if (imports(file).some((specifier) => /(^|\/)(bench|research|results)(\/|$)/.test(specifier))) violations.push(`${file} imports the bench, the research or the results`)
+}
+// A provider adapter carries the wire, never a machine observation or a frame's decision.
+for (const name of modelAdapters) {
+  if (/source:\s*"machine"|Machine observation|lastGeneration\s*:/.test(source(`adapters/${name}`))) violations.push(`adapters/${name} constructs a machine observation or a frame's decision`)
+}
+// Compilation is pure: it reads the record, never the clock, the processes or the files of the host.
+if (/performance\.now|Date\.now|process\.(env|cwd|pid|hrtime)|readFileSync|readdirSync/.test(source("processor/compile.ts"))) violations.push("processor/compile.ts samples host state")
+// The governor is policy over the record, never a caller of a model.
+if (/\.generate\(/.test(source("composition/governor.ts"))) violations.push("composition/governor.ts calls a model")
+
 const processor = source("processor/processor.ts")
 if (processor.includes(".generate(") || processor.includes(".execute(")) violations.push("Processor invokes an execution unit; Machine alone schedules execution")
 if (!processor.includes("step(state: ProcessorState, generation: Generation, head: Address = state.registers.head)")) violations.push("Processor step does not consume a prepared snapshot, Generation and append head")
