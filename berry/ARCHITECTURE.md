@@ -771,7 +771,10 @@ nothing visible was hidden reasoning to the limit and its rejection says so
 with the count and the road (decide, then act); a cut after words names the
 reasoning spent; a cut that lost a call names the call, its argument's size
 and the road of parts. A provider failure reported inside a response body (`server_error`,
-`rate_limit_exceeded`) is retried like its HTTP kin. `BERRY_MAX_OUTPUT` is deployment policy over one
+`rate_limit_exceeded`) is retried like its HTTP kin, and so is a 403 whose
+words name the provider's policy rather than the request (ten streams refused
+in one minute with "Access denied by security policy", 2026-09-09, every run
+ended at its first ask); a denial of the key is not. `BERRY_MAX_OUTPUT` is deployment policy over one
 generation's output, and `BERRY_REASONING_EFFORT` over the configured model's hidden
 reasoning; the catalog holds the model's own ceiling and effort. A
 raw call whose visible target cannot decode as a ContextDescriptor and is not

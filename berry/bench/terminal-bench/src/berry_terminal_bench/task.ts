@@ -29,7 +29,7 @@ const SECOND_LOOK_FLOOR_MS = 90_000
 /** The standing proof: the look asks for the acceptance observation that already stands in the record, and for a new
  * one only when none stands; a proof is never a reset of the deliverable. */
 const secondLook = (seconds: number): string =>
-  `The run has not ended: ${seconds} seconds of the wall-clock budget remain, and no one has judged the result yet. First list the conditions the task states, one line each, so the derivation stands in the record; then for every condition, point at the receipt in this record that already shows it holding on the destination, by its sha256 reference; only for a condition no receipt shows, make that one observation now. Never delete, reset or rebuild the deliverable to observe it again. If a condition does not hold, continue the work. When every condition holds, end the turn: that ends the run.`
+  `The run has not ended: ${seconds} seconds of the wall-clock budget remain, and no one has judged the result yet. First list the conditions the task states, one line each, so the derivation stands in the record; then for every condition, point at the receipt visible in this window that already shows it holding on the destination, by its sha256 reference as it stands here; a receipt that left the window with a compaction is not visible, so for such a condition, and for a condition no receipt shows, make that one observation now. Never delete, reset or rebuild the deliverable to observe it again. If a condition does not hold, continue the work. When every condition holds, end the turn: that ends the run.`
 
 const composition = new Composition(process.env, text)
 const started = Date.now()

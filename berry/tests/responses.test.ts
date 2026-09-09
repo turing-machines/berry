@@ -111,3 +111,23 @@ test("Responses replay drops incompatible content and preserves native phase for
   await assert.rejects(model.generate(context), /Responses error: server_error/)
   assert.equal(requests, 1)
 })
+
+test("a provider's denial that names its policy, not the request, is retried within the attempt bound; a denial of the key is not", async () => {
+  const attempts = new Map<string, number>()
+  const fetch: typeof globalThis.fetch = async (_input, init) => {
+    const body = JSON.parse(String(init?.body))
+    const id = body.input[0].content
+    const attempt = (attempts.get(id) ?? 0) + 1
+    attempts.set(id, attempt)
+    if (id === "policy" && attempt === 1) return new Response(JSON.stringify({ error: { message: "Access denied by security policy." } }), { status: 403, headers: { "content-type": "application/json" } })
+    if (id === "key") return new Response(JSON.stringify({ error: { message: "invalid api key" } }), { status: 403, headers: { "content-type": "application/json" } })
+    return new Response(JSON.stringify({ id, status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "went on" }] }] }), { headers: { "content-type": "application/json" } })
+  }
+  const model = new ResponsesModel({ provider: "openrouter", maxRequestBytes: 8 * 1024 * 1024, key: "fixture", model: "fixture", maxOutput: 8, maxAttempts: 3, timeoutMs: 1_000, fetch })
+  const ask = (id: string): Context => ({ request: id, system: "S", messages: [{ role: "user", content: [{ kind: "text", text: id }] }], tools: [], addresses: [] })
+  const generation = await model.generate(ask("policy"))
+  assert.deepEqual(generation.items, [{ kind: "text", text: "went on" }], "the road's transient is retried and the generation goes on")
+  assert.equal(attempts.get("policy"), 2)
+  await assert.rejects(model.generate(ask("key")), /invalid api key|403/, "a denial of the request itself is not a transient")
+  assert.equal(attempts.get("key"), 1, "no retry on a denial that names the key")
+})

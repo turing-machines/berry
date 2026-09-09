@@ -44,7 +44,10 @@ def fold(trial: Path) -> dict:
     exception = (result.get("exception_info") or {}).get("exception_type")
     berry = trial / "agent" / "berry"
     log = berry / "berry.log"
-    row = {"trial": trial.name.split("__")[0], "reward": exception or reward}
+    summary = ((result.get("agent_result") or {}).get("metadata") or {}).get("berry") or {}
+    fault = summary.get("fault") if summary.get("outcome") == "fault" else None
+    # A run that faulted before returning (a provider denial, a broken wire) is infrastructure, kept apart from a verdict.
+    row = {"trial": trial.name.split("__")[0], "reward": f"infra: {str(fault)[:40]}" if fault else (exception or reward)}
     # The commit the trial installed, as the install line spells it (a job pins one; earlier jobs archived HEAD per trial).
     installed = re.search(r"echo ([0-9a-f]{7,}) > \$HOME/berry/\.berry-commit", (trial / "trial.log").read_text(errors="replace")) if (trial / "trial.log").exists() else None
     row["commit"] = installed.group(1) if installed else None

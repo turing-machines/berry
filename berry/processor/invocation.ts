@@ -36,7 +36,7 @@ export const visibleAddress = (context: Context, value: Json | undefined, name: 
   if (resolved !== undefined) return resolved
   try {
     const address = parseReference(value, name)
-    reason = `${name} is not visible: ${reference(address)}`
+    reason = `${name} is not visible: ${reference(address)}; it stands in the record but not in this window (a compaction moves the base and earlier receipts leave the window): name what stands in the window, load it by that address, or observe it again`
   } catch (error) {
     reason = typeof value === "string" && new RegExp(REFERENCE_PATTERN).test(value) ? `${name} names no visible Block, or more than one, by its prefix: ${value}` : errorMessage(error)
   }

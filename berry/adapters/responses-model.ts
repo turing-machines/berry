@@ -92,6 +92,9 @@ const retryReason = (error: unknown, provider: ResponsesIdentity["provider"]): "
   if (error instanceof ResponsesError) return error.code === "server_error" ? "server" : error.code === "rate_limit_exceeded" ? "rate" : undefined
   if (!(error instanceof OpenAI.APIError) || typeof error.status !== "number") return undefined
   if (provider === "openrouter" && error.status === 404 && /no endpoints found/i.test(error.message)) return "route"
+  // A denial that names a policy of the provider, not a fault of the request, is a transient of the road (2026-09-09:
+  // ten streams refused in one minute with "Access denied by security policy", every run ended at its first ask).
+  if (error.status === 403 && /security policy|access denied/i.test(error.message)) return "rate"
   if (error.status === 408 || error.status === 409 || error.status === 429) return "rate"
   if (error.status >= 500) return "server"
   return undefined
