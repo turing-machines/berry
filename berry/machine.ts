@@ -14,7 +14,7 @@ import { compaction, windowFill, type Pressure, type WindowPolicy } from "./proc
 import { encodeValue, type Tool } from "./processor/invocation.ts"
 import { invocationAt, readEvent, requestId } from "./processor/record.ts"
 import { readContextDescriptor } from "./processor/context-descriptor.ts"
-import { contextBytes } from "./processor/context-size.ts"
+import { contextBytes, mediaBytes } from "./processor/context-size.ts"
 
 export interface HeadStorage {
   read(): Address | undefined
@@ -85,6 +85,13 @@ export type MachineOptions = Readonly<{
 }>
 
 export type RunResult = Readonly<{ head: Address; steps: number }>
+
+/** The run's budget is spent, the clock's zero or the step cap: it unwinds every frame without joining any, and the
+ * run returns what stands at its head, never a fault (schemelike-metacircular-eval 2026-09-09: the cap threw with
+ * 3 min 57 s left and the run was scored as infrastructure). */
+class Exhausted extends Error {
+  constructor() { super("the run's budget is spent") }
+}
 
 type RunBudget = { start: Address; steps: number; maxSteps: number; started?: number }
 
@@ -259,6 +266,10 @@ export class Machine {
       this.#observe?.({ kind: "machine.run.end", head: head.toString(), steps: budget.steps })
       return Object.freeze({ head, steps: budget.steps })
     } catch (error) {
+      if (error instanceof Exhausted) {
+        this.#observe?.({ kind: "machine.run.end", head: this.head.toString(), steps: budget.steps })
+        return Object.freeze({ head: this.head, steps: budget.steps })
+      }
       if (signal?.aborted === true) this.#observe?.({ kind: "machine.run.cancelled", head: this.head.toString(), steps: budget.steps })
       else this.#observe?.({ kind: "machine.fault", ...(this.#head === undefined ? {} : { head: this.#head.toString() }), reason: errorMessage(error) })
       throw error
@@ -377,7 +388,10 @@ export class Machine {
             const last = readEvent(this.#memory, state.registers.head)
             throw new InvocationFailure(new Error(`frame ${state.compiled.context.request} (${readContextDescriptor(this.#memory, state.compiled.target).name}) ended at its limit of ${frameLimit} generations in this run without a return: its last generation ${last.kind === "rejection" ? `was rejected (${last.reason})` : "made a call instead of ending with words"}; calling the routine again starts a fresh child`))
           }
-          if (budget.steps >= budget.maxSteps) throw new Error(`machine exceeded ${budget.maxSteps} processor steps`)
+          // The step cap ends the run as the clock's zero does: nothing more is admitted and what stands is the head,
+          // never a fault with clock to spare (schemelike-metacircular-eval 2026-09-09: the cap threw with 3 min 57 s
+          // left and the run was scored as infrastructure); the generation before it is the last, tool-less one.
+          if (budget.steps >= budget.maxSteps) { this.#observe?.({ kind: "machine.exhausted", head: state.registers.head.toString() }); throw new Exhausted() }
           const step = budget.steps + 1
           const now = this.#time()
           this.#lastAdmissionMs = now
@@ -386,7 +400,7 @@ export class Machine {
           const remainingMilliseconds = this.#remainingMs(now)
           // The clock's zero reserves the return: at zero nothing more is admitted; within the reserve, one last
           // generation without tools, so the frame ends with words before the deadline and not after it.
-          if (remainingMilliseconds === 0) { this.#observe?.({ kind: "machine.exhausted", head: state.registers.head.toString() }); return scope.head() }
+          if (remainingMilliseconds === 0) { this.#observe?.({ kind: "machine.exhausted", head: state.registers.head.toString() }); throw new Exhausted() }
           // the reserve is measured: the return's reserve holds the constant plus one generation at this machine's
           // measured pace, so the last tool-less generation is admitted while a generation still ends before zero.
           const reserveMs = this.#reserveMs()
@@ -405,11 +419,13 @@ export class Machine {
               modelSteps: { admitted: frameSteps + 1, ...(frameLimit === undefined ? {} : { limit: frameLimit, remaining: frameLimit - frameSteps - 1 }) },
               // The return cycle: the observation states that this is the frame's last admitted generation; the
               // processor then compiles it without tools, so a frame at its step limit ends with words.
-              ...((frameLimit !== undefined && frameSteps + 1 === frameLimit) || atReserve ? { lastGeneration: true } : {}),
+              // Under a deadline the run's step cap is a budget beside the clock and its last step is the tool-less
+              // return; without one, the cap is the operator's pause point and the machine resumes from it.
+              ...((frameLimit !== undefined && frameSteps + 1 === frameLimit) || atReserve || (step === budget.maxSteps && this.#deadlineAt !== undefined) ? { lastGeneration: true } : {}),
             },
             ...(processes.length === 0 ? {} : { processes }),
             currentGenerationIncluded: true,
-            context: { projectionBytes: contextBytes(state.compiled.context), limitBytes, pressure: this.#contextPressure, observationIncluded: false, ...windowFill(this.#memory, state.registers.head, this.#contextTokens?.()) },
+            context: { projectionBytes: contextBytes(state.compiled.context), mediaBytes: mediaBytes(state.compiled.context), limitBytes, pressure: this.#contextPressure, observationIncluded: false, ...windowFill(this.#memory, state.registers.head, this.#contextTokens?.()) },
           }), [])
           const observed = this.#processor.observation(scope.head(), value)
           state = this.#processor.state(observed)

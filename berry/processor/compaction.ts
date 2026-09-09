@@ -1,7 +1,7 @@
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { decodeJson, isJsonObject } from "../utils/json.ts"
-import { contextBytes } from "./context-size.ts"
+import { contextBytes, mediaBytes } from "./context-size.ts"
 import { appendValue } from "./invocation.ts"
 import type { Processor, ProcessorState } from "./processor.ts"
 import { decodeContent, invocationAt, isInvocation, readEvent, requestId } from "./record.ts"
@@ -25,9 +25,10 @@ export const windowFill = (memory: Memory, head: Address, contextTokens: number 
 }
 
 /** Two walls, one pressure: the model's own count of its window and the machine's count of the projection's bytes
- * each press on their own, whichever first. Pictures are the case that separates them: a frame of video is a few
- * hundred tokens to the provider and half a megabyte to the machine, so a window that reads frames stays empty in
- * tokens while it fills in bytes, and only the byte wall sees it coming. */
+ * each press on their own, whichever first. The bytes that press are the ones no scroll can shed, the text and the
+ * data that is not a picture: pictures scroll on their own bound (compile.ts), and counting them here made a window
+ * at its picture budget compact its text (video-processing 2026-09-09: two compactions in nine generations with the
+ * picture budget equal to the byte wall). */
 export const pressure = (fill: Fill, projectionBytes: number, policy: WindowPolicy): Pressure | undefined =>
   fill.fill !== undefined && fill.fill >= policy.contextPressure ? "tokens" : projectionBytes > policy.contextBytes * 0.5 ? "bytes" : undefined
 export const pressed = (fill: Fill, projectionBytes: number, policy: WindowPolicy): boolean => pressure(fill, projectionBytes, policy) !== undefined
@@ -108,7 +109,7 @@ export const compaction = (memory: Memory, processor: Processor, state: Ready, t
   if (lastAttempt >= 0) {
     if (!atWall || !recent.slice(lastAttempt + 1).some(work)) return { kind: "none" }
   } else if (lastBase >= 0 && !recent.some(({ event }) => event.kind === "input" || event.kind === "output" || event.kind === "return")) return { kind: "none" }
-  const pressing = atWall ? "wall" : pressure(windowFill(memory, head, policy.contextTokens), beforeBytes, policy)
+  const pressing = atWall ? "wall" : pressure(windowFill(memory, head, policy.contextTokens), beforeBytes - mediaBytes(state.compiled.context), policy)
   if (pressing === undefined) return { kind: "none" }
   if (!covered) return { kind: "none" }
   return { kind: "start", request: processor.invoke(head, target, appendValue(memory, {})), pressure: pressing }

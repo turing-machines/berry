@@ -45,8 +45,17 @@ export const walls = (remainingMs: number, medianMs: number, policy: WallPolicy,
   }
 }
 
-/** Whether the frame's last event is the wall's own rejection: the generation to come follows a walled one. */
+/** Whether the generation to come follows a walled one: the frame's last generation event, read past the
+ * observation the machine publishes before every generation (and past a base moved by a compaction), is the wall's
+ * own rejection. Read at the head itself the check saw the observation and never the rejection, and the wall after
+ * a wall never stood (the full run of 2026-09-09: 19 consecutive walls, 0 halved). */
 export const afterWall = (memory: Memory, head: Address): boolean => {
-  const event = readEvent(memory, head)
-  return event.kind === "rejection" && event.reason === REASONING_WALL_REASON
+  let at = head
+  for (let steps = 0; steps < 8; steps += 1) {
+    const event = readEvent(memory, at)
+    if (event.kind === "rejection") return event.reason === REASONING_WALL_REASON
+    if (event.kind !== "observation" && event.kind !== "base") return false
+    at = event.predecessor
+  }
+  return false
 }

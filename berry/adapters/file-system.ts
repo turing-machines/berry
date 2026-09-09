@@ -18,7 +18,8 @@ const inside = (directory: string, path: string): boolean => path === directory 
 
 /** Confined host filesystem mechanics. Graph encoding belongs to World. */
 /** Directories a survey does not enter: the machine's own, the package cache, the source control store. */
-const UNSURVEYED: ReadonlySet<string> = new Set([".git", "node_modules", ".tmp", ".berry"])
+/** Directories the survey does not enter: the record's own, a version store, dependency trees and caches, whose churn is no act of the model's (2026-09-09: 279 pip-cache files named in one receipt with restore roads). */
+const UNSURVEYED: ReadonlySet<string> = new Set([".git", "node_modules", ".tmp", ".berry", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".cache", ".venv", "venv", ".tox", ".ipynb_checkpoints"])
 
 export class FileSystem implements Files {
   readonly #root: string

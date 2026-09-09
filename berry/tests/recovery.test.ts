@@ -62,7 +62,8 @@ test("every selected child head survives restart through the root head", async (
     const choose = (): Model => model
     const failed = new Machine({ memory, heads, model: choose, resultBytes: processorOptions.resultBytes })
     failed.start(exportBundle(source, root), memory.append(encodeJson({}), []))
-    await assert.rejects(failed.run(cut), new RegExp(`exceeded ${cut} processor steps`))
+    // The step cap ends the run as the clock's zero does: the head stands, nothing is thrown, the machine resumes later.
+    await failed.run(cut)
 
     const restoredHead = heads.read()
     assert.ok(restoredHead !== undefined)

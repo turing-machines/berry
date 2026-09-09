@@ -38,10 +38,11 @@ const SIGNAL_NAMES: Readonly<Record<number, string>> = { 1: "SIGHUP", 2: "SIGINT
  * own words. The receipt names the fact; the verdict is the model's. */
 const killsByPattern = (command: string): string => /\b(pkill|killall)\b/.test(command) ? "; this line kills by pattern: every process on the computer whose command line holds the pattern ends with it, this machine's processes among them" : ""
 
-const exitWords = (code: number, cwd: string): string | undefined => {
+const exitWords = (code: number, cwd: string, command = ""): string | undefined => {
   // A relative path that was there on the last line is not there on this one: the line started fresh in cwd
-  // (caffe 2026-09-09: one build tool run four times as ./build/tools/... from /app, each time exit 127).
-  if (code === 127) return `${EXIT_WORDS[127]}; the line started in ${cwd}, a relative path resolves from there, and every line starts in the workspace root`
+  // (caffe 2026-09-09: one build tool run four times as ./build/tools/... from /app, each time exit 127); a program
+  // missing by name is no matter of cwd, and the clause stays off those lines (28 of 28 such notes said it).
+  if (code === 127) return /(^|[\s;&|(])\.{1,2}\//.test(command) ? `${EXIT_WORDS[127]}; the line started in ${cwd}, a relative path resolves from there, and every line starts in the workspace root` : EXIT_WORDS[127]
   if (EXIT_WORDS[code] !== undefined) return EXIT_WORDS[code]
   if (code <= 128 || code >= 160) return undefined
   const name = SIGNAL_NAMES[code - 128]
@@ -312,7 +313,7 @@ export class ComputerTools {
           const changes = before !== undefined && after !== undefined ? this.#workspace!.absorb(memory, this.#workspace!.changes(before, after)) : undefined
           const moved = changes !== undefined && changes.created.length + changes.changed.length + changes.removed.length > 0
           const exit = run.events.find((event) => event.kind === "exit")
-          const words = exit?.kind === "exit" && exit.code !== null ? exitWords(exit.code, session.cwd) : exit?.kind === "exit" && exit.signal !== null ? `signal ${exit.signal} ended the line${SIGNAL_WORDS[exit.signal] ?? ""}${killsByPattern(launch.command)}` : undefined
+          const words = exit?.kind === "exit" && exit.code !== null ? exitWords(exit.code, session.cwd, launch.command) : exit?.kind === "exit" && exit.signal !== null ? `signal ${exit.signal} ended the line${SIGNAL_WORDS[exit.signal] ?? ""}${killsByPattern(launch.command)}` : undefined
           // A last stage that holds its input says nothing until the input ends: the receipt names the stage, so a
           // silent wall is read as the filter's silence and not as the line's (build-pmars, compile-compcert, caffe
           // 2026-09-08: apt lines behind `| tail` walled with "nothing was said").

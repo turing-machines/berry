@@ -545,7 +545,12 @@ test("bash runs one line to termination and its receipt is data: exit code, stre
     assert.equal(receipt["note"], undefined)
     const missing = await observe(tools, memory, "bash", { command: "no_such_program_xyz -ef 2>/dev/null | head -3" })
     assert.equal(missing["exitCode"], 127)
-    assert.match(String(missing["note"]), /exit 127: a command on the line was not found/, "a silenced stderr cannot hide a missing program: the receipt names it")
+    assert.equal(String(missing["note"]), "exit 127: a command on the line was not found", "a silenced stderr cannot hide a missing program: the receipt names it, and a program missing by name is no matter of cwd")
+    const relative = await observe(tools, memory, "bash", { command: "./no_such_dir/tool 2>/dev/null" })
+    assert.match(String(relative["note"]), /^exit 127: a command on the line was not found; the line started in .*, a relative path resolves from there, and every line starts in the workspace root$/, "a relative invocation names the directory it resolved from")
+    // A stream that is mostly text with a few bytes no UTF-8 decodes is text, its words in view and the bytes replaced.
+    const mixed = await observe(tools, memory, "bash", { command: "printf 'bad CRC \\xff\\xfe (should be b0725dc4)\\n'" })
+    assert.match(String(mixed["stdout"]), /^bad CRC \uFFFD\uFFFD \(should be b0725dc4\)\n$/, "a mostly-text stream shows its words, never a hex dump")
     const piped = await observe(tools, memory, "bash", { command: "cat | tr a-z A-Z", input: "typed input" })
     assert.equal(piped["stdout"], "TYPED INPUT", "input is written whole before EOF")
     const closed = await observe(tools, memory, "bash", { command: "cat; echo done" })

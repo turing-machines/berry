@@ -47,12 +47,13 @@ export const spokenGauge = (sample: Json): string | undefined => {
   const contextTokens = number(context?.["contextTokens"])
   const fill = number(context?.["fill"])
   const projectionBytes = number(context?.["projectionBytes"])
+  const pictureBytes = number(context?.["mediaBytes"]) ?? 0
   const limitBytes = number(context?.["limitBytes"])
   const window = [
     // One occupancy estimate, its operands spelled: the last generation's input and output tokens over the context
     // length, as the provider counted them; the percentage is of that sum, never of the input alone.
     inputTokens === undefined || contextTokens === undefined ? undefined : `${count(inputTokens)} input${outputTokens === undefined ? "" : ` + ${count(outputTokens)} output`} tokens of the model's ${count(contextTokens)}${fill === undefined ? "" : `, ${Math.round(fill * 100)}% full`}`,
-    projectionBytes === undefined || limitBytes === undefined ? undefined : `text ${sizeWords(projectionBytes)} of the ${sizeWords(limitBytes)} bound`,
+    projectionBytes === undefined || limitBytes === undefined ? undefined : `text ${sizeWords(projectionBytes - pictureBytes)} of the ${sizeWords(limitBytes)} bound${pictureBytes > 0 ? `, pictures ${sizeWords(pictureBytes)} scrolling on their own bound` : ""}`,
   ].filter((part): part is string => part !== undefined)
   // The window's fill against both bounds, and what the bound does: the compaction is the road the seed explains.
   if (window.length > 0) lines.push(`**Window.** ${window.join("; ")}. Past a bound the window is compacted; the record stays reachable by address.`)

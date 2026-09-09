@@ -48,8 +48,8 @@ test("runtime self recursion preserves visibility, returns values and survives B
   const target = importBundle(memory, bundle)
   const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, model: () => recursiveModel() })
   const initial = machine.start(bundle, appendValue(memory, { self: reference(target), n: 8 }))
-  await assert.rejects(machine.run(3), /exceeded 3 processor steps/)
-  assert.equal(machine.status, "waiting")
+  await machine.run(3)
+  assert.equal(machine.status, "waiting", "the step cap pauses the run with its work standing")
 
   const restoredMemory = volatileMemory()
   const head = importBundle(restoredMemory, machine.export())

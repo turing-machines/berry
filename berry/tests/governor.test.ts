@@ -44,6 +44,11 @@ test("the wall after a wall: the frame's last event being the wall's own rejecti
   assert.equal(afterWall(memory, origin), false)
   const walled = processor.step(processor.state(origin), { items: [], finishReason: "limit", limit: REASONING_WALL_REASON })
   assert.equal(afterWall(memory, walled), true, "a generation the wall cut is the wall's rejection")
+  // The machine publishes an observation before every generation: the check reads past it to the rejection.
+  const observed = processor.observation(walled, appendValue(memory, { sample: 1 }))
+  assert.equal(afterWall(memory, observed), true, "the wall's rejection stands behind the observation the machine publishes before the next generation")
+  const spoken = processor.step(processor.state(observed), { items: [{ kind: "text", text: "words" }], finishReason: "stop" })
+  assert.equal(afterWall(memory, spoken), false, "a productive generation ends the spiral")
   const empty = processor.step(processor.state(origin), { items: [], finishReason: "limit" })
   assert.equal(afterWall(memory, empty), false, "another rejection is not the wall's")
 })

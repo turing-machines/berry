@@ -25,9 +25,23 @@ export const concat = (left: Uint8Array, right: Uint8Array): Uint8Array => {
   return out
 }
 
-/** Output is text when its bytes are UTF-8 and {hex} otherwise: the law every projected Block obeys. */
+/** The text of a stream: its bytes decoded as UTF-8, and, when a few of them decode as nothing (a tool's raw CRC,
+ * a stray byte in a log), the text with those bytes replaced, since a hex dump of a mostly-text stream hides its
+ * words (password-recovery 2026-09-09: "bad CRC 4e5bfc80 (should be b0725dc4)" behind hex); a stream that is not
+ * mostly text, more than a tenth of its bytes replaced, is no text. One decision for the inline stream and the head
+ * of a stored one. */
+const mostlyText = (bytes: Uint8Array): string | undefined => {
+  try { return decodeUtf8(bytes) } catch {
+    const lossy = new TextDecoder("utf-8", { fatal: false }).decode(bytes)
+    const replaced = (lossy.match(/\uFFFD/g) ?? []).length
+    return replaced * 10 <= bytes.length ? lossy : undefined
+  }
+}
+
+/** Output is text when its bytes are text and {hex} otherwise: the law every projected Block obeys. */
 export const textOrHex = (bytes: Uint8Array): Json => {
-  try { return meterRepeats(decodeUtf8(bytes)) } catch { return { hex: encodeHex(bytes) } }
+  const text = mostlyText(bytes)
+  return text === undefined ? { hex: encodeHex(bytes) } : meterRepeats(text)
 }
 
 /** The meter: a line repeated three times or more in a row is written once and counted, so a progress loop, a
@@ -62,13 +76,10 @@ export const streamJson = (memory: Memory, bytes: Uint8Array, inline = INLINE_BY
   if (bytes.length === 0) return ""
   if (bytes.length <= inline) return textOrHex(bytes)
   const address = reference(memory.append(bytes, []))
-  try {
-    const text = decodeUtf8(bytes)
-    const head = text.slice(0, HEAD_CHARS)
-    return { address, bytes: bytes.length, shown: `the first ${head.length} characters of ${bytes.length} bytes; the rest stands at the address: load reads it by line, write_file {from} places it whole`, head }
-  } catch {
-    return { address, bytes: bytes.length, shown: `nothing: the bytes are not UTF-8; the whole stands at the address` }
-  }
+  const text = mostlyText(bytes)
+  if (text === undefined) return { address, bytes: bytes.length, shown: `nothing: the bytes are not text; the whole stands at the address` }
+  const head = text.slice(0, HEAD_CHARS)
+  return { address, bytes: bytes.length, shown: `the first ${head.length} characters of ${bytes.length} bytes; the rest stands at the address: load reads it by line, write_file {from} places it whole`, head }
 }
 
 /** The receipt of a live process states what stands: the output so far, the cursor, and the road to the rest. */

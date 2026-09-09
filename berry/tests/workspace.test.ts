@@ -33,6 +33,8 @@ test("the world at birth and the file receipt: a line that removes or changes a 
     writeFileSync(join(root, "big.bin"), new Uint8Array(2 * 1024 * 1024))
     mkdirSync(join(root, ".git"))
     writeFileSync(join(root, ".git", "index"), "x")
+    mkdirSync(join(root, "__pycache__"))
+    writeFileSync(join(root, "__pycache__", "m.pyc"), "c")
     const files = new FileSystem({ root })
     const workspace = new Workspace(files, { bytes: 8 * 1024 * 1024, fileBytes: 1024 * 1024, entries: 1_000 })
     const memory = volatileMemory()
@@ -42,7 +44,7 @@ test("the world at birth and the file receipt: a line that removes or changes a 
     const tools = new ComputerTools(computer, 1_048_576, undefined, true, workspace)
     const fileTools = new FileTools(files, { bytes: 16 * 1024 * 1024, entries: 1_000, depth: 32 }, workspace)
     try {
-      const receipt = await run(named(tools.tools, "bash"), memory, { command: "rm a.txt && echo new > c.txt && printf x >> sub/b.txt && printf y >> big.bin && printf z >> .git/index" })
+      const receipt = await run(named(tools.tools, "bash"), memory, { command: "rm a.txt && echo new > c.txt && printf x >> sub/b.txt && printf y >> big.bin && printf z >> .git/index && printf q >> __pycache__/m.pyc" })
       assert.equal(receipt["exitCode"], 0)
       const changes = receipt["files"] as Readonly<Record<string, Json>>
       assert.deepEqual(changes["created"], ["c.txt"])
@@ -58,6 +60,7 @@ test("the world at birth and the file receipt: a line that removes or changes a 
       assert.equal(changed[0]!["stood"], undefined, "the big file was surveyed, never retained: no address stands for it")
       assert.match(String(receipt["note"]), /^the line removed a\.txt: write_file \{"path":"a\.txt","from":"sha256:[0-9a-f]{64}"\} puts its bytes as last seen back; changed big\.bin \(now 2\.0 MB\); sub\/b\.txt \(now 6 B; write_file \{"path":"sub\/b\.txt","from":"sha256:[0-9a-f]{64}"\} puts its bytes as last seen back\); created 1 file \(c\.txt\)\.$/, "the note leads with the literal repair, names a few changes with their new size, and the paths stand once more in files")
       assert.equal(readFileSync(join(root, ".git", "index"), "utf8"), "xz", ".git was touched and not reported: the survey does not enter it")
+      assert.equal(readFileSync(join(root, "__pycache__", "m.pyc"), "utf8"), "cq", "a cache was touched and not reported: the survey does not enter caches")
       // The road back: the removed file returns whole from the record.
       const stood = parseReference(removed[0]!["stood"], "stood")
       const restored = await run(named(fileTools.tools, "write_file"), memory, { path: "a.txt", from: String(removed[0]!["stood"]) }, [stood])
