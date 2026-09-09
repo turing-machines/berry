@@ -729,9 +729,11 @@ does. The generation ends before the reserve: the whole generation, hidden
 reasoning, words and arguments alike, is bounded at the remaining clock less
 the return's reserve (the last generation, admitted within the reserve, at the
 clock itself), cut as the same spiral, so no channel the wall does not see is a
-refuge and the return still fits. The clock is the world's: the composition's
-clock and deadline read the wall clock the operator's timer reads, not a
-monotonic counter that drifts from it. The opening of a line, trouble
+refuge and the return still fits. The clock is the operator's timer's: the
+composition's clock and deadline run on monotonic time, the clock an
+operator's timeout runs on, never the wall clock, which a host may slew
+against it (8 % under Hyper-V timesync: runs that counted the wall clock were
+killed by the timer before their own deadline). The opening of a line, trouble
 (a refused invocation or a rejected generation since the last output) and a
 routine continuation are named for the log and retain the configured model default.
 Applying reduced reasoning to every routine was measured (minimax-m3, 2026-09-07)

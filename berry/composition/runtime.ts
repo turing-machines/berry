@@ -87,9 +87,11 @@ export class Composition {
     if (reasoningEffort !== undefined && !(REASONING_EFFORTS as readonly string[]).includes(reasoningEffort)) throw new Error(`BERRY_REASONING_EFFORT must be one of ${REASONING_EFFORTS.join(", ")}`)
     this.#overrides = { ...(maxOutput > 0 ? { maxOutput } : {}), ...(reasoningWall > 0 ? { reasoningWall } : {}), ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort as ReasoningEffort }) }
     const deadlineS = this.environment.integer("BERRY_DEADLINE_S", 0)
-    // the clock is the world's: the deadline and the machine's clock read the wall clock the operator's timer reads,
-    // not a monotonic counter that drifts from it (24 s an hour under WSL2 on 2026-09-08).
-    this.#deadlineAt = deadlineS > 0 ? Date.now() + deadlineS * 1000 : undefined
+    // the clock is the operator's timer's: the deadline and the machine's clock run on monotonic time, the clock an
+    // operator's timeout runs on (harbor's asyncio timer), never the wall clock, which the host may slew against it
+    // (8 % on 2026-09-09 under Hyper-V timesync: two runs on the wall clock returned at 852 s of 890 and were killed
+    // at 833 s of the timer's 900).
+    this.#deadlineAt = deadlineS > 0 ? performance.now() + deadlineS * 1000 : undefined
     this.#reasoningShare = Number(this.environment.get("BERRY_REASONING_SHARE") ?? "0.2")
     if (!(this.#reasoningShare > 0 && this.#reasoningShare <= 1)) throw new Error("BERRY_REASONING_SHARE must lie in (0, 1]")
     this.#model = this.#factory.create(this.#modelName, this.#overrides)
@@ -166,7 +168,7 @@ export class Composition {
         // admitted within the reserve, at the clock itself.
         const wall = (): Readonly<{ reasoningWallMs?: number; generationWallMs?: number }> => {
           if (this.#deadlineAt === undefined) return {}
-          const remaining = Math.max(0, this.#deadlineAt - Date.now())
+          const remaining = Math.max(0, this.#deadlineAt - performance.now())
           const median = pace(memory, registers.head) ?? 0
           const reserve = returnReserveMs + median
           return {
@@ -193,7 +195,7 @@ export class Composition {
       observe: diagnostics.observe,
       yield: createHostYield(),
       frameSteps: this.environment.integer("BERRY_FRAME_STEPS", 256),
-      clock: () => Date.now(),
+      clock: () => performance.now(),
       // One clock: BERRY_DEADLINE_S counts from the composition's birth; every run under it sees the same instant.
       ...(this.#deadlineAt === undefined ? {} : { deadlineAt: this.#deadlineAt }),
       returnReserveMs,
