@@ -9,7 +9,7 @@ import { VolatileStorage, volatileMemory } from "../adapters/volatile-storage.ts
 import { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
 import { Memory } from "../memory/memory.ts"
-import { contextDescriptorData } from "../processor/context-descriptor.ts"
+import { contextDescriptorData, toolDefinitionAddress } from "../processor/context-descriptor.ts"
 import { materialize, type Tool, type ToolInvocation } from "../processor/invocation.ts"
 import { parseReference, reference } from "../processor/references.ts"
 import { decodeJson, encodeJson, isJsonObject, type Json } from "../utils/json.ts"
@@ -194,9 +194,10 @@ test("import_directory admits the whole tree before its first Block and names th
   await assert.rejects(smallRead.execute(memory, invocation(memory, smallRead, materialize(memory, context(), { path: "tree/nested/big.bin" }, "read_file arguments"))), /tree\/nested\/big\.bin is 64 bytes, past read_file's 32-byte limit; read a part of it with bash \(head -c, sed -n\)/)
 })
 
-const descriptor = (memory: Memory): Address => {
+/** The tool list is the surface: the descriptor holds the file tools by the addresses of their definitions. */
+const descriptor = (memory: Memory, held: readonly Tool[] = []): Address => {
   const entry = memory.append(bytes("entry"), [])
-  const edges = edgeSet([entry])
+  const edges = edgeSet([entry, ...held.map((tool) => toolDefinitionAddress(memory, tool.definition))])
   return memory.append(contextDescriptorData(
     { name: "root", description: "root", parameters: { type: "object", additionalProperties: true } },
     edges.findIndex((edge) => edge.equals(entry)),
@@ -210,7 +211,7 @@ test("a named file call projects its explicit argument edge as visible authority
     const tools = new FileTools(new FileSystem({ root }), limits)
     const processor = new Processor(memory, { resultBytes: 1_000_000, tools: tools.tools })
     const source = memory.append(bytes("value"), [])
-    const origin = processor.origin(descriptor(memory), source)
+    const origin = processor.origin(descriptor(memory, tools.tools), source)
     const request = processor.step(processor.state(origin), ScriptedModel.call("write_file", { path: "value.txt", from: reference(source) }))
     const waiting = processor.state(request)
     assert.equal(waiting.status, "waiting")
@@ -305,7 +306,7 @@ test("read_file shows a line window numbered as cat -n numbers and states the ne
   const files: Files = { read: () => file(body), write: () => undefined }
   const tools = new FileTools(files, limits)
   const processor = new Processor(memory, { resultBytes: 1_000_000, tools: tools.tools })
-  const origin = processor.origin(descriptor(memory), memory.append(bytes("value"), []))
+  const origin = processor.origin(descriptor(memory, tools.tools), memory.append(bytes("value"), []))
   const page = async (args: Json): Promise<Readonly<{ address: string; text: string }>> => {
     const request = processor.step(processor.state(origin), ScriptedModel.call("read_file", args))
     const state = processor.state(request)
@@ -334,7 +335,7 @@ test("one oversized file line is shown to its Kth byte with the road to the rest
   const body = "header\n" + "x".repeat(5000) + "\nend\n"
   const tools = new FileTools({ read: () => file(body), write: () => undefined }, limits)
   const processor = new Processor(memory, { resultBytes: 128, tools: tools.tools })
-  const origin = processor.origin(descriptor(memory), memory.append(bytes("value"), []))
+  const origin = processor.origin(descriptor(memory, tools.tools), memory.append(bytes("value"), []))
   const request = processor.step(processor.state(origin), ScriptedModel.call("read_file", { path: "long.txt", start_line: 2, end_line: 2 }))
   const state = processor.state(request)
   assert.equal(state.status, "waiting")
@@ -358,7 +359,7 @@ test("an image a connected result returns reaches the window as an image part wi
   const files: Files = { read: (path) => path === "board.png" ? Object.freeze({ kind: "file", size: png.length, read: () => png.slice() }) : undefined, write: () => undefined }
   const tools = new FileTools(files, limits)
   const processor = new Processor(memory, { resultBytes: 1_000_000, tools: tools.tools })
-  const origin = processor.origin(descriptor(memory), memory.append(bytes("value"), []))
+  const origin = processor.origin(descriptor(memory, tools.tools), memory.append(bytes("value"), []))
   const request = processor.step(processor.state(origin), ScriptedModel.call("read_file", { path: "board.png" }))
   const state = processor.state(request)
   assert.equal(state.status, "waiting")
@@ -384,7 +385,7 @@ test("a write_file receipt names the file Block, its path, size and outcome, and
   const files: Files = { read: (path) => path === "note.txt" && standing !== "" ? file(standing) : undefined, write: (_path, value) => { if (value.kind === "file") standing = text(value.read()) } }
   const tools = new FileTools(files, limits)
   const processor = new Processor(memory, { resultBytes: 1_000_000, tools: tools.tools })
-  const origin = processor.origin(descriptor(memory), memory.append(bytes("value"), []))
+  const origin = processor.origin(descriptor(memory, tools.tools), memory.append(bytes("value"), []))
   const run = async (head: Address, name: string, args: Json) => {
     const request = processor.step(processor.state(head), ScriptedModel.call(name, args))
     const state = processor.state(request)

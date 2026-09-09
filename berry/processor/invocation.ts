@@ -5,7 +5,7 @@ import { errorMessage } from "../utils/errors.cjs"
 import { Address } from "../memory/address.ts"
 import { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
-import { contextDescriptorAt, toolDefinition } from "./context-descriptor.ts"
+import { contextDescriptorAt, toolDefinition, toolDefinitionAddress } from "./context-descriptor.ts"
 import type { Context, ToolDefinition } from "../model.ts"
 import type { Invocation } from "./record.ts"
 import { parseReference, reference, REFERENCE_PATTERN, REFERENCE_PREFIX, textReferences, resolveReference, canonicalized } from "./references.ts"
@@ -156,7 +156,7 @@ export class ToolSet {
         name: tool.definition.name,
         parameters: tool.definition.parameters,
       }, "tool definition")
-      const address = memory.append(encodeJson(definition), [])
+      const address = toolDefinitionAddress(memory, definition)
       const { name } = definition
       if (name === CALL_NAME) throw new Error(`${name} is a processor projection`)
       if (names.has(name)) throw new Error(`duplicate tool name: ${name}`)

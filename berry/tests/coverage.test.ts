@@ -6,15 +6,17 @@ import { edgeSet } from "../memory/block.ts"
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Tool } from "../processor/invocation.ts"
-import { contextDescriptorData } from "../processor/context-descriptor.ts"
+import { contextDescriptorData, toolDefinitionAddress } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { Processor } from "../processor/processor.ts"
 import { reference } from "../processor/references.ts"
 import { FileTools, type Files, type FileValue } from "../world/files.ts"
 
-const descriptor = (memory: Memory, name: string): Address => {
+/** The tool list is the surface: the descriptor holds the world's tools the test calls, each by the address of its definition. */
+const descriptor = (memory: Memory, name: string, held: readonly Tool[]): Address => {
   const system = memory.append(new TextEncoder().encode(name), [])
-  return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" } }, 0), edgeSet([system]))
+  const edges = edgeSet([system, ...held.map((tool) => toolDefinitionAddress(memory, tool.definition))])
+  return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" } }, edges.findIndex((edge) => edge.equals(system))), edges)
 }
 const probe: Tool = Object.freeze({ definition: { name: "probe", description: "a world tool whose receipt the test writes", parameters: { type: "object" } }, execute: () => Promise.reject(new Error("the test lands the result itself")) })
 const sample = (memory: Memory): Address => appendValue(memory, { run: { start: "run", modelSteps: { admitted: 1, limit: 10, remaining: 9, shared: true } }, computation: { request: "r", modelSteps: { admitted: 1 } }, currentGenerationIncluded: true, context: { projectionBytes: 1, limitBytes: 100, observationIncluded: false } })
@@ -32,7 +34,7 @@ const land = (processor: Processor, head: Address, tool: string, args: Record<st
 test("presentation coverage: a stream shown as its head is named at the tail until a load asks for more of it", () => {
   const memory = volatileMemory()
   const processor = new Processor(memory, { resultBytes: 1_000_000, tools: [probe] })
-  const origin = processor.origin(descriptor(memory, "root"), appendValue(memory, {}))
+  const origin = processor.origin(descriptor(memory, "root", [probe]), appendValue(memory, {}))
   const big = memory.append(new TextEncoder().encode("line\n".repeat(4000)), [])
   const receipt = appendValue(memory, { ok: true, exitCode: 0, stdout: { address: reference(big), bytes: 20000, shown: "the first 1024 characters of 20000 bytes", head: "line\n".repeat(205).slice(0, 1024) }, stderr: "" })
   const shown = processor.observation(land(processor, origin, "probe", {}, receipt), sample(memory))
@@ -47,8 +49,9 @@ test("presentation coverage: a file read in windows is named with the union of i
   const text = Array.from({ length: 541 }, (_, at) => `line ${at + 1}`).join("\n") + "\n"
   const bytes = new TextEncoder().encode(text)
   const files: Files = { read: (path) => path === "a.txt" ? { kind: "file", size: bytes.length, read: () => bytes } satisfies FileValue : undefined, write: () => undefined }
-  const processor = new Processor(memory, { resultBytes: 1_000_000, tools: new FileTools(files, { bytes: 1_000_000, entries: 1_000, depth: 32 }).tools })
-  const origin = processor.origin(descriptor(memory, "root"), appendValue(memory, {}))
+  const fileTools = new FileTools(files, { bytes: 1_000_000, entries: 1_000, depth: 32 }).tools
+  const processor = new Processor(memory, { resultBytes: 1_000_000, tools: fileTools })
+  const origin = processor.origin(descriptor(memory, "root", fileTools), appendValue(memory, {}))
   const file = memory.append(bytes, [])
   const first = processor.observation(land(processor, origin, "read_file", { path: "a.txt", start_line: 1 }, file), sample(memory))
   assert.equal(account(processor, first), `Shown in part and not asked for since: a.txt (541 lines; lines 1:200 shown; read_file {"path":"a.txt","start_line":201} reads on).`)

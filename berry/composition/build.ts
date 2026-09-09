@@ -10,7 +10,9 @@ import type { Json } from "../utils/json.ts"
 import type { ToolDefinition } from "../model.ts"
 import { decodeText } from "../processor/text.ts"
 
-type BuildLimits = Readonly<{ sources: number; bytes: number }>
+/** The bounds of a build, and the world's tools a program may name as the composition offers them; absent, a
+ * program names definitions of its own source alone. */
+type BuildLimits = Readonly<{ sources: number; bytes: number; offered?: () => ReadonlyMap<string, ToolDefinition> }>
 
 const buildSources = (memory: Memory, argument: Address, args: Readonly<Record<string, Json>>, maximum: number): readonly Address[] => {
   exactArguments(args, ["sources"])
@@ -60,6 +62,6 @@ export class Build implements Tool {
         descriptors.set(descriptor.name, descriptor)
       }
     }
-    return link(memory, compileSource(descriptors, "main"))
+    return link(memory, compileSource(descriptors, "main", this.#limits.offered?.()))
   }
 }

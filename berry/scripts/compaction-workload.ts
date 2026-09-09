@@ -2,7 +2,7 @@ import { edgeSet } from "../memory/block.ts"
 import { exportBundle, importBundle, type Bundle } from "../memory/bundle.ts"
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
+import { contextDescriptorData, readContextDescriptor, routinesOf } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { reference } from "../processor/references.ts"
 import { encodeUtf8 } from "../utils/utf8.ts"
@@ -20,7 +20,7 @@ const descriptor = (memory: Memory, name: string, instructions: string, tools: r
 
 export const prepareCompaction = (memory: Memory, seed: Bundle, scenario: CompactionScenario) => {
   const imported = importBundle(memory, seed)
-  const compact = readContextDescriptor(memory, imported).tools.find(address => readContextDescriptor(memory, address).name === "compact")
+  const compact = routinesOf(memory, readContextDescriptor(memory, imported)).find(address => readContextDescriptor(memory, address).name === "compact")
   if (compact === undefined) throw new Error("seed has no compaction descriptor")
   const record = { approval: "JUNIPER-47-K", revision: 17, checksum: "c09f82ab" }
   const artifact = appendValue(memory, { padding: "Archived supporting material. ".repeat(210), record })

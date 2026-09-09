@@ -7,12 +7,12 @@ import { HostComputer } from "../adapters/host-computer.ts"
 import { createHostYield } from "../adapters/host-yield.ts"
 import { ModelFactory } from "../adapters/model-factory.ts"
 import { WebFetch } from "../adapters/web-fetch.ts"
-import { WebSearch } from "../adapters/web-search.ts"
+import { WEB_SEARCH_DEFINITION, WebSearch } from "../adapters/web-search.ts"
 import { Machine } from "../machine.ts"
 import { Memory } from "../memory/memory.ts"
 import { ModelCatalog } from "../adapters/model-catalog.ts"
 import { appendValue } from "../processor/invocation.ts"
-import { readContextDescriptor } from "../processor/context-descriptor.ts"
+import { readContextDescriptor, routinesOf } from "../processor/context-descriptor.ts"
 import type { Json } from "../utils/json.ts"
 import { REASONING_EFFORTS, type ReasoningEffort, type Model } from "../model.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
@@ -21,7 +21,9 @@ import { World } from "../world/world.ts"
 import { Build } from "./build.ts"
 import { pace, walls } from "./governor.ts"
 import { Diagnostics } from "./diagnostics.ts"
-import { compileSeed } from "./seed.ts"
+import { compileSeed, offeredBy } from "./seed.ts"
+import type { Tool } from "../processor/invocation.ts"
+import type { ToolDefinition } from "../model.ts"
 import { readSource } from "./source.ts"
 
 const ROOT = join(import.meta.dirname, "..")
@@ -106,7 +108,6 @@ export class Composition {
     this.#model = this.#factory.create(this.#modelName, this.#overrides)
 
     const heads = new FileHead(directory)
-    const bundle = heads.read() === undefined ? compileSeed(readSource(join(ROOT, "seed")), "shell") : undefined
     // Spoken paths mean one thing at the file port and in the shell: the
     // /workspace and /tmp spellings exist only where the sandbox binds them.
     const isolated = this.environment.get("BERRY_COMPUTER_UNSAFE") !== "1"
@@ -140,10 +141,11 @@ export class Composition {
       entries: this.environment.integer("BERRY_FILE_ENTRIES", 10_000),
       depth: this.environment.integer("BERRY_FILE_DEPTH", 64),
     })
-    const connected = [
+    const connected: Tool[] = [
       new Build({
         sources: this.environment.integer("BERRY_BUILD_SOURCES", 1_024),
         bytes: this.environment.integer("BERRY_BUILD_BYTES", 16 * 1024 * 1024),
+        offered: (): ReadonlyMap<string, ToolDefinition> => offered,
       }),
       ...this.#computerTools.tools,
       ...fileTools.tools,
@@ -154,6 +156,11 @@ export class Composition {
       }),
     ]
     const searchKey = this.environment.get("SERPER_API_KEY")
+    // The tool list is the surface: the seed's descriptors name what they hold, and a name the composition never
+    // offers is refused at birth; a tool the composition holds back for want of its key (web_search) is still a
+    // name, so a descriptor may declare it wherever the key stands.
+    const offered: ReadonlyMap<string, ToolDefinition> = new Map([...offeredBy(connected), [WEB_SEARCH_DEFINITION.name, WEB_SEARCH_DEFINITION] as const])
+    const bundle = heads.read() === undefined ? compileSeed(readSource(join(ROOT, "seed")), "shell", offered) : undefined
     if (searchKey !== undefined && searchKey !== "") connected.push(new WebSearch({
       key: searchKey,
       timeoutMs: this.environment.integer("BERRY_WEB_TIMEOUT_MS", 30_000),
@@ -187,7 +194,7 @@ export class Composition {
       // The pictures scroll: pictures stand in the window within half the byte bound, so a frame-by-frame look at a
       // video presses the byte wall before it breaks the request, and older frames stay one read_file away.
       mediaBytes: Math.floor(contextBytes / 2),
-      compaction: root => readContextDescriptor(memory, root).tools.find(address => readContextDescriptor(memory, address).name === "compact"),
+      compaction: root => routinesOf(memory, readContextDescriptor(memory, root)).find(address => readContextDescriptor(memory, address).name === "compact"),
       tools: connected,
       observe: diagnostics.observe,
       yield: createHostYield(),

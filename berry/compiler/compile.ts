@@ -1,9 +1,12 @@
 import { encodeUtf8 } from "../utils/utf8.ts"
 import type { RelocatableBlock, RelocatableGraph } from "./link.ts"
+import type { ToolDefinition } from "../model.ts"
 import { TOOL_NAME_PATTERN, toolDefinitionData } from "../processor/context-descriptor.ts"
 import type { ContextDescriptorSource, SourceSet } from "./source-format.ts"
 
 const systemSymbol = (name: string): string => `${name}\u0000system`
+/** The symbol of a world tool's definition Block: linked once, named by every descriptor that holds the tool. */
+const toolSymbol = (name: string): string => `${name}\u0000tool`
 
 /** The skill reference: `[[name]]` in a definition body names another definition's system Block. It is rendered as
  * the name followed by the spelled reference (`name sha256:…`): the name is the handle the Model recalls, the
@@ -80,11 +83,13 @@ const bodyParts = (descriptor: ContextDescriptorSource, source: SourceSet): Read
   return Object.freeze({ parts: Object.freeze(parts), references: Object.freeze(references), inclusions })
 }
 
-const target = (descriptor: ContextDescriptorSource): RelocatableBlock => {
+/** The tool list is the surface: every name in a descriptor's tools is an edge, to a definition of this source (a
+ * routine) or to the definition Block of a world tool the composition offers; the edge is the grant. */
+const target = (descriptor: ContextDescriptorSource, source: SourceSet): RelocatableBlock => {
   const system = systemSymbol(descriptor.name)
   return Object.freeze({
-    data: Object.freeze([{ symbol: system, value: "index" as const }, toolDefinitionData(descriptor, descriptor.surface)]),
-    edges: Object.freeze([system, ...descriptor.tools]),
+    data: Object.freeze([{ symbol: system, value: "index" as const }, toolDefinitionData(descriptor)]),
+    edges: Object.freeze([system, ...descriptor.tools.map((name) => source.has(name) ? name : toolSymbol(name))]),
   })
 }
 
@@ -95,7 +100,7 @@ const reachable = (source: SourceSet, root: string): ReadonlySet<string> => {
     const descriptor = source.get(name)
     if (descriptor === undefined) throw new Error(`source dependency is unresolved: ${name}`)
     found.add(name)
-    for (const tool of descriptor.tools) visit(tool)
+    for (const tool of descriptor.tools) if (source.has(tool)) visit(tool)
     const body = bodyParts(descriptor, source)
     for (const skill of body.references) visit(skill)
     for (const included of body.inclusions) visit(included)
@@ -104,20 +109,29 @@ const reachable = (source: SourceSet, root: string): ReadonlySet<string> => {
   return found
 }
 
-/** Erase one closed source program into a relocatable graph. */
-export const compileSource = (source: SourceSet, root: string): RelocatableGraph => {
+/** Erase one closed source program into a relocatable graph. `offered` holds the world's tools the composition
+ * offers, by name; a descriptor naming a tool that is neither a definition of this source nor offered is refused
+ * here, at birth, never silently unoffered. */
+export const compileSource = (source: SourceSet, root: string, offered: ReadonlyMap<string, ToolDefinition> = new Map()): RelocatableGraph => {
   for (const [symbol, descriptor] of source) if (symbol !== descriptor.name) throw new Error(`${symbol}: source key differs from context descriptor name ${descriptor.name}`)
   if (!source.has(root)) throw new Error(`source root is missing: ${root}`)
+  const held = new Set<string>()
+  for (const descriptor of source.values()) for (const name of descriptor.tools) {
+    if (source.has(name)) continue
+    if (!offered.has(name)) throw new Error(`${descriptor.name}: tools names ${name}, which is neither a definition of this source nor a tool the composition offers (${[...offered.keys()].sort().join(", ") || "none"})`)
+    held.add(name)
+  }
   const live = reachable(source, root)
   if (live.size !== source.size) {
     const dead = [...source.keys()].filter((name) => !live.has(name)).sort()
     throw new Error(`source contains unreachable context descriptors: ${dead.join(", ")}`)
   }
   const blocks = new Map<string, RelocatableBlock>()
+  for (const name of held) blocks.set(toolSymbol(name), Object.freeze({ data: Object.freeze([toolDefinitionData(offered.get(name)!)]), edges: Object.freeze([]) }))
   for (const descriptor of source.values()) {
     const body = bodyParts(descriptor, source)
     blocks.set(systemSymbol(descriptor.name), Object.freeze({ data: body.parts, edges: Object.freeze(body.references.map(systemSymbol)) }))
-    blocks.set(descriptor.name, target(descriptor))
+    blocks.set(descriptor.name, target(descriptor, source))
   }
   return Object.freeze({ root, blocks })
 }

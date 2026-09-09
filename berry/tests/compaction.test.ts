@@ -5,7 +5,7 @@ import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { responsesInput } from "../adapters/responses-codec.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
-import { compileSeed } from "../composition/seed.ts"
+import { compileSeed, seedOffer } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
 import { pressed } from "../processor/compaction.ts"
 import { Machine } from "../machine.ts"
@@ -13,7 +13,7 @@ import type { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
-import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
+import { contextDescriptorData, readContextDescriptor, routinesOf } from "../processor/context-descriptor.ts"
 import { contextBytes } from "../processor/context-size.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { isObservation } from "../processor/compile.ts"
@@ -118,8 +118,8 @@ test("manual compaction inherits a frozen window, runs in parallel and returns t
 
 test("automatic compaction uses the loaded seed descriptor and records machine authorship", { timeout: 10_000 }, async () => {
   const memory = volatileMemory()
-  const seed = importBundle(memory, compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell"))
-  const compact = readContextDescriptor(memory, seed).tools.find(address => readContextDescriptor(memory, address).name === "compact")!
+  const seed = importBundle(memory, ((source) => compileSeed(source, "shell", seedOffer(source)))(readSource(new URL("../seed", import.meta.url).pathname)))
+  const compact = routinesOf(memory, readContextDescriptor(memory, seed)).find(address => readContextDescriptor(memory, address).name === "compact")!
   assert.deepEqual(readContextDescriptor(memory, compact).parameters, { type: "object", additionalProperties: false, properties: {} })
   const root = descriptor(memory, "root", [compact])
   let summaries = 0
@@ -565,8 +565,8 @@ test("the compactor is admitted under the clock: it starts only while the remain
   // second and the arithmetic is the machine's own: reserve 15 s plus the 1 s pace, one more generation on top.
   const attempt = async (deadlineAt: number): Promise<Readonly<{ launches: number; secondGeneration: Context | undefined; observations: Json[] }>> => {
     const memory = volatileMemory()
-    const seed = importBundle(memory, compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell"))
-    const compact = readContextDescriptor(memory, seed).tools.find(address => readContextDescriptor(memory, address).name === "compact")!
+    const seed = importBundle(memory, ((source) => compileSeed(source, "shell", seedOffer(source)))(readSource(new URL("../seed", import.meta.url).pathname)))
+    const compact = routinesOf(memory, readContextDescriptor(memory, seed)).find(address => readContextDescriptor(memory, address).name === "compact")!
     const root = descriptor(memory, "root", [compact])
     let now = 0
     let generations = 0

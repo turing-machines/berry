@@ -46,7 +46,7 @@ for (const file of ["machine.ts", "model.ts", "clients/desktop/main.cjs", ...["a
 
 for (const file of files("compiler")) {
   if (file === "compiler/link.ts") permit(file, (specifier) => specifier.startsWith("../memory/"))
-  else if (file === "compiler/compile.ts") permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../processor/") || pureUtility(specifier))
+  else if (file === "compiler/compile.ts") permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../processor/") || specifier === "../model.ts" || pureUtility(specifier))
   else if (file === "compiler/source-format.ts") permit(file, (specifier) => specifier.startsWith("../processor/") || specifier === "../model.ts" || pureUtility(specifier) || specifier === "yaml")
   else violations.push(`${file} has no compiler-layer import law`)
 }

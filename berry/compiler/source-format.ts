@@ -5,10 +5,10 @@ import type { ToolDefinition } from "../model.ts"
 
 const TOOL_NAME = new RegExp(TOOL_NAME_PATTERN)
 
+/** The tool list is the surface: `tools` names everything a frame of this descriptor may call beyond the record's
+ * own load, store and call, routines of this source and tools of the world alike, and nothing is granted unnamed. */
 export type ContextDescriptorSource = ToolDefinition & Readonly<{
   tools: readonly string[]
-  /** the surface is declared: `surface: record` keeps the computer's tools off this descriptor's frames. */
-  surface?: "record"
   body: string
 }>
 
@@ -46,7 +46,7 @@ const definition = (text: string, origin: string): ContextDescriptorSource => {
   if (end < 0) throw new Error(`${origin}: unterminated frontmatter`)
   const fields = mapping(parse(text.slice(4, end)), origin)
   const required = ["name", "description", "parameters", "tools"]
-  const unknown = Object.keys(fields).find((field) => !required.includes(field) && field !== "surface")
+  const unknown = Object.keys(fields).find((field) => !required.includes(field))
   if (unknown !== undefined) throw new Error(`${origin}: unknown frontmatter field ${unknown}`)
   const missing = required.find((field) => fields[field] === undefined)
   if (missing !== undefined) throw new Error(`${origin}: missing frontmatter field ${missing}`)
@@ -59,18 +59,15 @@ const definition = (text: string, origin: string): ContextDescriptorSource => {
   if (typeof description !== "string" || description.trim() === "") throw new Error(`${origin}: context descriptor description is empty`)
   if (!isJsonObject(parameters) || parameters["type"] !== "object") throw new Error(`${origin}: context descriptor parameters must be an object JSON Schema`)
   encodeJson(parameters as Json)
-  if (!Array.isArray(tools) || tools.some((tool) => typeof tool !== "string" || !TOOL_NAME.test(tool))) throw new Error(`${origin}: tools must be context descriptor names`)
+  if (!Array.isArray(tools) || tools.some((tool) => typeof tool !== "string" || !TOOL_NAME.test(tool))) throw new Error(`${origin}: tools must be names of definitions or of the world's tools`)
   const names = tools as string[]
   if (new Set(names).size !== names.length) throw new Error(`${origin}: tools contain a duplicate`)
-  const surface = fields["surface"]
-  if (surface !== undefined && surface !== "record") throw new Error(`${origin}: surface must be record when given`)
   const body = text.slice(end + 5)
   return Object.freeze({
     name,
     description,
     parameters: parameters as Readonly<Record<string, Json>>,
     tools: Object.freeze([...names]),
-    ...(surface === undefined ? {} : { surface: "record" as const }),
     body: body.endsWith("\n") ? body.slice(0, -1) : body,
   })
 }

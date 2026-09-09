@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
-import { compileSeed } from "../composition/seed.ts"
+import { compileSeed, seedOffer } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
 import { importBundle } from "../memory/bundle.ts"
 import { Processor } from "../processor/processor.ts"
@@ -31,7 +31,7 @@ test("compaction oracle reads approval objects and worker receipts without accep
 
 test("compaction artifact evaluation grants its reference without disclosing the expected record", () => {
   const memory = volatileMemory()
-  const seed = compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell")
+  const seed = ((source) => compileSeed(source, "shell", seedOffer(source)))(readSource(new URL("../seed", import.meta.url).pathname))
   const fixture = prepareCompaction(memory, seed, "artifact")
   const processor = new Processor(memory, { resultBytes: 4096 })
   const head = processor.origin(importBundle(memory, fixture.bundle), fixture.argument)

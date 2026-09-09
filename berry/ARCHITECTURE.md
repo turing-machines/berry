@@ -816,11 +816,20 @@ same tools declared and no call accepted (`toolChoice: none`; a call made
 anyway is rejected), so a frame at its step limit ends with words, the
 compactor's note or a child's answer, never with an invocation the Machine
 could not admit, and the request's cached prefix stands (the return cycle
-keeps the prefix). The surface is declared: a descriptor whose frontmatter says
-`surface: record` offers its frames the record's own tools alone, `load`,
-`store` and `call`, never the computer; the compactor is one, since a
-summarizer holding `bash` once did the task instead and overwrote its caller's
-deliverable.
+keeps the prefix). The tool list is the surface: a descriptor's edges beside
+its system are the tools a frame of it may call, routines (descriptors, text)
+and the world's tools (definitions, code) alike, each by the address of its
+definition, one mechanism; the record's own `load`, `store` and `call` come to
+every frame, and nothing else is granted unnamed. A tool's address is its
+definition's, the same bytes wherever they are appended, so the ToolSet binds
+by address what the seed compiler linked and a descriptor named; which kind an
+edge is decides who binds it, a descriptor opening a child frame, a definition
+the ToolSet holds running code. The source names both in one `tools` list; the
+compiler links a definition of the source as a routine and a name the
+composition offers as its definition Block, and refuses any other name at
+birth. The compactor names nothing, so a summarizer never holds `bash` (one
+once did the task instead and overwrote its caller's deliverable); the shell,
+the workflow and the language routines name the computer's tools one by one.
 
 The parent continues while compaction runs. Stop, selection, join, failure and
 delivery use the same rules as other children. The summary is the exact ordinary

@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
-import { compileSeed } from "../composition/seed.ts"
+import { compileSeed, seedOffer } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
 import { importBundle } from "../memory/bundle.ts"
 import { closure } from "../memory/graph.ts"
@@ -8,7 +8,7 @@ import { closure } from "../memory/graph.ts"
 const [operation, input, root, flag, output] = process.argv.slice(2)
 
 if (operation === "build" && input !== undefined && root !== undefined && flag === "--out" && output !== undefined) {
-  writeFileSync(output, compileSeed(readSource(input), root))
+  writeFileSync(output, ((source) => compileSeed(source, root, seedOffer(source)))(readSource(input)))
 } else if (operation === "inspect" && input !== undefined && root === undefined) {
   const memory = volatileMemory()
   const root = importBundle(memory, readFileSync(input))

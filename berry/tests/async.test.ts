@@ -10,7 +10,7 @@ import { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
-import { contextDescriptorData } from "../processor/context-descriptor.ts"
+import { contextDescriptorData, toolDefinitionAddress } from "../processor/context-descriptor.ts"
 import { appendValue, type Tool } from "../processor/invocation.ts"
 import type { Context, Generation, Model } from "../model.ts"
 import { isObservation } from "../processor/compile.ts"
@@ -224,9 +224,9 @@ test("the return stands: a return at the frame's last admitted generation stays 
 test("mixed native batches defer completion messages until connected tools resolve", { timeout: 5000 }, async () => {
   const memory = volatileMemory()
   const worker = descriptor(memory, "worker")
-  const root = descriptor(memory, "root", [worker])
   const host = deferred<Address>()
   const tool: Tool = { definition: { name: "host", description: "host", parameters: { type: "object" } }, execute: async () => host.promise }
+  const root = descriptor(memory, "root", [worker, toolDefinitionAddress(memory, tool.definition)])
   const contexts: Context[] = []
   const model: Model = { generate: async context => {
     assert.doesNotThrow(() => responsesInput(context))

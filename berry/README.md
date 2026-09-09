@@ -146,8 +146,8 @@ at the reserve, and a tool's wait is bounded by the clock less the reserve.
 The last generation declares the same tools with no call accepted, so its
 cached prefix stands; the compactor starts only while the remaining clock
 covers the reserve and one more generation, so no summary lands after the run;
-a descriptor declaring `surface: record` (the compactor)
-never holds the computer; a picture rides whole for two generations, then by
+a descriptor holds exactly the tools its `tools` list names beside the
+record's own, so the compactor, naming none, never holds the computer; a picture rides whole for two generations, then by
 reference; every bash receipt names its journal directory on the computer.
 Every process the machine starts writes its output to a journal under
 `BERRY_JOURNAL_DIR` (default the record directory's `journal`), kept after it

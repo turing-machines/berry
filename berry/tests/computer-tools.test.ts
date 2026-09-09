@@ -12,7 +12,7 @@ import { Address } from "../memory/address.ts"
 import { Block, edgeSet } from "../memory/block.ts"
 import { exportBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
-import { contextDescriptorData, toolDefinitionData } from "../processor/context-descriptor.ts"
+import { contextDescriptorData, toolDefinitionAddress, toolDefinitionData } from "../processor/context-descriptor.ts"
 import { STILL_RUNNING, INLINE_BYTES } from "../world/receipt.ts"
 import { encodeJson, type Json } from "../utils/json.ts"
 import type { Context, Model } from "../model.ts"
@@ -76,9 +76,10 @@ class Process implements ComputerProcess {
   }
 }
 
-const descriptor = (memory: Memory, payload: ReturnType<Memory["append"]>) => {
+/** The tool list is the surface: the root holds the computer's tools by the addresses of their definitions. */
+const descriptor = (memory: Memory, payload: ReturnType<Memory["append"]>, held: readonly Tool[] = []) => {
   const entry = memory.append(encoder.encode(`ROOT ${reference(payload)}`), [payload])
-  const edges = edgeSet([entry])
+  const edges = edgeSet([entry, ...held.map((tool) => toolDefinitionAddress(memory, tool.definition))])
   return memory.append(contextDescriptorData(
     { name: "root", description: "root", parameters: schema },
     edges.findIndex((edge) => edge.equals(entry)),
@@ -104,7 +105,7 @@ test("spawn, stdin, and stop are independent addressed tools", async () => {
   const tools = new ComputerTools(computer, 1_024)
   const source = volatileMemory()
   const payload = source.append(encoder.encode("payload"), [])
-  const root = descriptor(source, payload)
+  const root = descriptor(source, payload, tools.tools)
   const names: string[] = []
   const model: Model = {
     generate: async (context) => {
@@ -179,7 +180,7 @@ test("a mixed native batch closes with a routine receipt and a world-tool result
     childEdges.findIndex((edge) => edge.equals(childEntry)),
   ), childEdges)
   const rootEntry = source.append(encoder.encode("ROOT"), [])
-  const rootEdges = edgeSet([rootEntry, child])
+  const rootEdges = edgeSet([rootEntry, child, ...tools.tools.map((tool) => toolDefinitionAddress(source, tool.definition))])
   const root = source.append(contextDescriptorData(
     { name: "root", description: "root", parameters: schema },
     rootEdges.findIndex((edge) => edge.equals(rootEntry)),
@@ -272,9 +273,9 @@ test("classic computer execution remains an addressed world tool", async () => {
   try {
     const source = volatileMemory()
     const payload = source.append(encoder.encode("payload"), [])
-    const root = descriptor(source, payload)
-    const memory = volatileMemory()
     const tools = new ComputerTools(new HostComputer({ root: workspace, environment: {}, isolated: false }), 4_096)
+    const root = descriptor(source, payload, tools.tools)
+    const memory = volatileMemory()
     const model: Model = {
       generate: async (context) => {
         const result = context.messages.find((message) => message.role === "tool")
@@ -649,11 +650,11 @@ test("diagnostics carry a receipt's numeric face and the process lifecycle, neve
   try {
     const source = volatileMemory()
     const payload = source.append(encoder.encode("payload"), [])
-    const root = descriptor(source, payload)
     const memory = volatileMemory()
     const events: unknown[] = []
     const observe = (event: unknown): void => { events.push(event) }
     const tools = new ComputerTools(new HostComputer({ root: workspace, environment: {}, isolated: false }), 4_096, observe)
+    const root = descriptor(source, payload, tools.tools)
     const model: Model = {
       generate: async (context) => context.messages.some((message) => message.role === "tool")
         ? ScriptedModel.say("DONE")

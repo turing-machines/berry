@@ -9,7 +9,7 @@ import { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
-import { contextDescriptorData } from "../processor/context-descriptor.ts"
+import { contextDescriptorData, toolDefinitionAddress } from "../processor/context-descriptor.ts"
 import { appendValue, exactArguments, type Tool } from "../processor/invocation.ts"
 import { reference, resolveReference } from "../processor/references.ts"
 import { span } from "../processor/gauge.ts"
@@ -487,7 +487,7 @@ test("a wait never outlives the run's return: a tool that waits sees the remaini
   const memory = volatileMemory()
   let seen: number | undefined
   const probe: Tool = { definition: { name: "probe", description: "probe", parameters: { type: "object" } }, execute: async (held, invocation) => { seen = invocation.remainingMs; return appendValue(held, { probed: true }) } }
-  const root = descriptor(memory, "root")
+  const root = descriptor(memory, "root", [toolDefinitionAddress(memory, probe.definition)])
   const model = new ScriptedModel([ScriptedModel.call("probe", {}), ScriptedModel.say("done")])
   let now = 0
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, tools: [probe], model: () => model, clock: () => now += 1_000, deadlineAt: 10_000, returnReserveMs: 500 })

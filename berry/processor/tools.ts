@@ -7,7 +7,7 @@ import { appendValue, argumentEdge, argumentObject, exactArguments, type Tool, t
 import { REFERENCE_PATTERN, reference } from "./references.ts"
 
 export const LOAD_NAME = "load"
-/** the surface is declared: a descriptor whose surface is the record offers these tools alone, no computer. */
+/** The record's own tools, offered to every frame whatever its descriptor names. */
 export const ISA_NAMES: ReadonlySet<string> = new Set([LOAD_NAME, "store"])
 
 class Load implements Tool {

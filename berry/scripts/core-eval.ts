@@ -7,7 +7,7 @@ import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { Build } from "../composition/build.ts"
-import { compileSeed } from "../composition/seed.ts"
+import { compileSeed, seedOffer } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
 import { Machine } from "../machine.ts"
 import { Address } from "../memory/address.ts"
@@ -19,7 +19,7 @@ import type { Model } from "../model.ts"
 import { Processor } from "../processor/processor.ts"
 import { invocationAt, readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
-import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
+import { contextDescriptorData, readContextDescriptor, toolDefinitionAddress } from "../processor/context-descriptor.ts"
 import { reference } from "../processor/references.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 
@@ -65,9 +65,9 @@ const cases: readonly Case[] = [
     name: "source-context-descriptor-bundle",
     run: () => {
       const memory = volatileMemory()
-      const root = importBundle(memory, compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell"))
+      const root = importBundle(memory, ((source) => compileSeed(source, "shell", seedOffer(source)))(readSource(new URL("../seed", import.meta.url).pathname)))
       assert.equal(readContextDescriptor(memory, root).name, "shell")
-      assert.equal(closure(memory, root).length, 8)
+      assert.equal(closure(memory, root).length, 20, "four descriptors, four systems and the twelve tool definitions the seed names")
       const processor = new Processor(memory, { resultBytes })
       assert.deepEqual(processor.compile(processor.origin(root, unit(memory))).tools.map((tool) => tool.name), ["compact", "language", "workflow", "load", "store", "call"])
     },
@@ -78,7 +78,7 @@ const cases: readonly Case[] = [
       const memory = volatileMemory()
       const build = new Build({ sources: 8, bytes: 100_000 })
       const source = memory.append(encodeUtf8(programSource("main", "PROGRAM")), [])
-      const root = descriptor(memory, "root", `ROOT ${reference(source)}`, [], [source])
+      const root = descriptor(memory, "root", `ROOT ${reference(source)}`, [toolDefinitionAddress(memory, build.definition)], [source])
       const processor = new Processor(memory, { resultBytes, tools: [build] })
       let head = processor.origin(root, unit(memory))
       head = processor.step(processor.state(head), ScriptedModel.call("build", { sources: [reference(source)] }))
@@ -280,9 +280,10 @@ const cases: readonly Case[] = [
     run: async () => {
       const source = volatileMemory()
       const sourceA = source.append(encodeUtf8(`---\nname: main\ndescription: program a\nparameters: ${JSON.stringify(schema)}\ntools: []\n---\nPROGRAM_A`), [])
-      const factoryA = descriptor(source, "factory_a", `FACTORY_A ${reference(sourceA)}`, [], [sourceA])
+      const build = new Build({ sources: 8, bytes: 10000 })
+      const factoryA = descriptor(source, "factory_a", `FACTORY_A ${reference(sourceA)}`, [toolDefinitionAddress(source, build.definition)], [sourceA])
       const sourceB = source.append(encodeUtf8(`---\nname: main\ndescription: program b\nparameters: ${JSON.stringify(schema)}\ntools: []\n---\nPROGRAM_B`), [])
-      const factoryB = descriptor(source, "factory_b", `FACTORY_B ${reference(sourceB)}`, [], [sourceB])
+      const factoryB = descriptor(source, "factory_b", `FACTORY_B ${reference(sourceB)}`, [toolDefinitionAddress(source, build.definition)], [sourceB])
       const root = descriptor(source, "root", "ROOT", [factoryA, factoryB])
       const programTextA = new Block(encodeUtf8("PROGRAM_A"), []).address
       const programTextB = new Block(encodeUtf8("PROGRAM_B"), []).address
@@ -322,7 +323,7 @@ const cases: readonly Case[] = [
         heads: new VolatileHead(),
         resultBytes,
         model: () => model,
-        tools: [new Build({ sources: 8, bytes: 10000 })],
+        tools: [build],
         observe: (event) => {
           if (event.kind === "processor.output") {
             kinds.push(...event.kinds)

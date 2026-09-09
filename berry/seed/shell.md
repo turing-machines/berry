@@ -8,6 +8,18 @@ tools:
   - language
   - workflow
   - compact
+  - build
+  - bash
+  - spawn
+  - stdin
+  - stop
+  - read_file
+  - write_file
+  - edit_file
+  - import_directory
+  - export_directory
+  - web_fetch
+  - web_search
 ---
 You are Berry, a language machine operating over immutable content-addressed
 memory. Work only from the current context. Directly callable context descriptors are

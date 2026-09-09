@@ -9,7 +9,7 @@ import { decodeText, shownLines, textLines } from "./text.ts"
 import type { Context, ContextMessage, MessagePart, ToolDefinition } from "../model.ts"
 import { computationStart, contextInvocation, line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { decodeContent, contentEdges, eventReader, invocationAt, isInvocation, isOutputContent, requestId, type Content, type Event, type EventReader, type Invocation, answerOf } from "./record.ts"
-import { readContextDescriptor } from "./context-descriptor.ts"
+import { readContextDescriptor, routinesOf } from "./context-descriptor.ts"
 import { callDefinition, encodeInvocation, encodeValue, invocationTargets, CALL_NAME, type ToolSet } from "./invocation.ts"
 import { standingReturn, statesLastGeneration } from "./execution.ts"
 import { reference, shortSpellings, shortened, spokenReferences } from "./references.ts"
@@ -290,7 +290,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   if (text === undefined) throw new Error(`system does not stand: ${systemAddress}`)
   const system = decodeText(text)
   const names = new Set<string>()
-  const contexts = descriptor.tools.map((address) => {
+  const contexts = routinesOf(memory, descriptor).map((address) => {
     const descriptor = readContextDescriptor(memory, address)
     const definition = { ...descriptor, description: `${descriptor.description}\nStarts a child computation asynchronously. The tool response acknowledges its invocation as running. Its final result arrives in a separate machine event with the same invocation ID. Completion reports execution, not answer correctness. Do not repeat a running call to wait for it. Stop when you have no independent work; child completion resumes you. The child has its own argument and its words remain its output.` }
     const name = definition.name
@@ -607,8 +607,9 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     // the tool list is fixed at birth: the same surface every generation of the frame, `call` included; the return
     // cycle keeps the prefix: the frame's last generation declares the same tools and accepts no call, so its words
     // are the return and the request's cached prefix stands (a tool-less last request read 3% of its window from
-    // cache on 2026-09-08). the surface is declared: a descriptor of surface record offers the record's own tools alone.
-    tools: Object.freeze([...contexts.map((binding) => binding.definition), ...tools.bindings.filter((binding) => descriptor.surface !== "record" || ISA_NAMES.has(binding.definition.name)).map((binding) => binding.definition), callDefinition]),
+    // cache on 2026-09-08). The tool list is the surface: the descriptor's routines, the world's tools it names, and
+    // the record's own load, store and call; nothing unnamed (a summarizer holding bash once did the task instead).
+    tools: Object.freeze([...contexts.map((binding) => binding.definition), ...tools.bindings.filter((binding) => ISA_NAMES.has(binding.definition.name) || descriptor.tools.some((held) => held.equals(binding.address))).map((binding) => binding.definition), callDefinition]),
     ...(lastGeneration ? { toolChoice: "none" as const } : {}),
     addresses: visible,
   })

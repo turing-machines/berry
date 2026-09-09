@@ -5,7 +5,7 @@ import type { Machine, MachineTrace } from "../machine.ts"
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { parseReference } from "../processor/references.ts"
-import { readContextDescriptor } from "../processor/context-descriptor.ts"
+import { readContextDescriptor, routinesOf } from "../processor/context-descriptor.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"
 import { invocationAt, isInvocation, readEvent, requestId } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
@@ -70,7 +70,7 @@ export const checkFanout = (memory: Memory, machine: Machine, tag: Address, trac
     : jobs.map((job) => ({ id: String(job["id"]), value: Number(job["n"]) ** 2 }))
   const expectedTotal = expected.reduce((sum, result) => sum + result.value, 0)
   const matches = (argument: Record<string, unknown>, job: Record<string, unknown>): boolean => argument["id"] === job["id"] && (ledger ? argument["task"] === job["task"] : Number(argument["n"]) === Number(job["n"]))
-  const worker = readContextDescriptor(memory, origin.target).tools.find((address) => readContextDescriptor(memory, address).name === "worker")
+  const worker = routinesOf(memory, readContextDescriptor(memory, origin.target)).find((address) => readContextDescriptor(memory, address).name === "worker")
   assert.ok(worker !== undefined)
   const events = machine.trace().events
   const rootLine = line(memory, machine.head)

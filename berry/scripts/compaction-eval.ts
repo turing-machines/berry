@@ -9,7 +9,7 @@ import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { Diagnostics } from "../composition/diagnostics.ts"
-import { compileSeed } from "../composition/seed.ts"
+import { compileSeed, seedOffer } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
 import { Machine, type MachineObserver } from "../machine.ts"
 import { Address } from "../memory/address.ts"
@@ -53,7 +53,7 @@ if (scenarios.length === 0) throw new Error(`unknown scenario: ${selected}`)
 const models = argv.length === 0 ? ["minimax-m3", "gpt-5-mini", "glm-5.3"] : argv
 const directory = process.env.EVAL_DIR === undefined ? mkdtempSync(join(tmpdir(), "berry-compaction-eval-")) : resolve(process.env.EVAL_DIR)
 mkdirSync(directory, { recursive: true })
-const seed = compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell")
+const seed = ((source) => compileSeed(source, "shell", seedOffer(source)))(readSource(new URL("../seed", import.meta.url).pathname))
 const catalog = ModelCatalog.fromText(readFileSync(new URL("../catalog/models.yaml", import.meta.url), "utf8"))
 const limits = { contextBytes: contextLimit, windowBytes: windowLimit, launch, resultBytes: 4096, steps: 48, frameSteps: 16, timeoutMs: 300_000, requestTimeoutMs: 90_000, maxOutput: 8192 }
 const json = (value: unknown) => JSON.stringify(value, (_key, held: unknown) => held instanceof Uint8Array ? { bytes: held.length } : held)

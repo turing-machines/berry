@@ -10,6 +10,13 @@ import { requestId } from "../processor/record.ts"
 
 type SearchResult = Readonly<{ title: string; url: string; snippet?: string; date?: string }>
 
+/** The tool's definition, the Block a descriptor names to hold it, whether or not a key lets the composition run it. */
+export const WEB_SEARCH_DEFINITION: ToolDefinition = Object.freeze({
+  name: "web_search",
+  description: "Search the public web. The returned immutable JSON value is {results, answer?}: results holds ranked results (limit of them, default 10, at most 20) with title, url, and optional snippet and date, and is empty when nothing matched; answer is {text, title?, url?} when the engine offers one.",
+  parameters: { type: "object", required: ["query"], additionalProperties: false, properties: { query: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 20 } } },
+})
+
 export type WebSearchOptions = Readonly<{
   key: string
   fetch?: typeof globalThis.fetch
@@ -27,11 +34,7 @@ const searchArguments = (args: Readonly<Record<string, Json>>): Readonly<{ query
 }
 
 export class WebSearch implements Tool {
-  readonly definition: ToolDefinition = {
-    name: "web_search",
-    description: "Search the public web. The returned immutable JSON value is {results, answer?}: results holds ranked results (limit of them, default 10, at most 20) with title, url, and optional snippet and date, and is empty when nothing matched; answer is {text, title?, url?} when the engine offers one.",
-    parameters: { type: "object", required: ["query"], additionalProperties: false, properties: { query: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 20 } } },
-  }
+  readonly definition: ToolDefinition = WEB_SEARCH_DEFINITION
   readonly #key: string
   readonly #fetch: typeof globalThis.fetch
   readonly #timeoutMs: number

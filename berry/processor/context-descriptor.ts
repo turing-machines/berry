@@ -8,11 +8,13 @@ export const TOOL_NAME_PATTERN = "^[A-Za-z0-9_-]{1,64}$"
 const TOOL_NAME = new RegExp(TOOL_NAME_PATTERN)
 const INDEX_BYTES = 4
 
+/** The tool list is the surface: the descriptor's edges beside its system are the tools a frame of it may call,
+ * routines (descriptors, text) and the world's tools (definitions, code) alike, each by the address of its
+ * definition; the record's own load, store and call come to every frame, and nothing else is granted unnamed. Which
+ * kind an edge is decides who binds it: a descriptor opens a child frame, a definition the ToolSet holds runs code. */
 export type ContextDescriptor = ToolDefinition & Readonly<{
   system: Address
   tools: readonly Address[]
-  /** the surface is declared: a frame of this descriptor holds the record alone (load and store), never the computer. */
-  surface?: "record"
 }>
 
 export const toolDefinition = (value: unknown, subject: string): ToolDefinition => {
@@ -30,14 +32,16 @@ export const toolDefinition = (value: unknown, subject: string): ToolDefinition 
   return Object.freeze({ name, description, parameters: snapshot })
 }
 
-export const toolDefinitionData = (definition: ToolDefinition, surface?: "record"): Uint8Array => {
-  const value = toolDefinition({ description: definition.description, name: definition.name, parameters: definition.parameters }, "tool definition")
-  return encodeJson(surface === undefined ? value : { ...value, surface })
-}
+export const toolDefinitionData = (definition: ToolDefinition): Uint8Array =>
+  encodeJson(toolDefinition({ description: definition.description, name: definition.name, parameters: definition.parameters }, "tool definition"))
 
-export const contextDescriptorData = (definition: ToolDefinition, system: number, surface?: "record"): Uint8Array => {
+/** A tool's address is its definition's: the one Block the ToolSet binds, the seed compiler links and a descriptor
+ * names as an edge, the same bytes wherever it is appended. */
+export const toolDefinitionAddress = (memory: Memory, definition: ToolDefinition): Address => memory.append(toolDefinitionData(definition), [])
+
+export const contextDescriptorData = (definition: ToolDefinition, system: number): Uint8Array => {
   if (!Number.isSafeInteger(system) || system < 0 || system > 0xffffffff) throw new Error(`${definition.name}: context descriptor system is not a u32`)
-  const encoded = toolDefinitionData(definition, surface)
+  const encoded = toolDefinitionData(definition)
   const data = new Uint8Array(INDEX_BYTES + encoded.length)
   const view = new DataView(data.buffer)
   view.setUint32(0, system)
@@ -56,13 +60,8 @@ export const contextDescriptorAt = (memory: Memory, address: Address): ContextDe
   const system = block.edges[systemIndex]
   if (system === undefined) return undefined
   let definition: ToolDefinition
-  let surface: "record" | undefined
   try {
-    const json = decodeJson(data.slice(INDEX_BYTES))
-    const { surface: declared, ...rest } = isJsonObject(json) ? json : {}
-    if (declared !== undefined && declared !== "record") return undefined
-    surface = declared
-    definition = toolDefinition(rest, `context descriptor ${address}`)
+    definition = toolDefinition(decodeJson(data.slice(INDEX_BYTES)), `context descriptor ${address}`)
   } catch { return undefined }
   const text = memory.get(system)
   if (text === undefined) throw new Error(`context descriptor system does not stand: ${system}`)
@@ -71,9 +70,12 @@ export const contextDescriptorAt = (memory: Memory, address: Address): ContextDe
     ...definition,
     system,
     tools: Object.freeze(block.edges.filter((_, index) => index !== systemIndex)),
-    ...(surface === undefined ? {} : { surface }),
   })
 }
+
+/** The routines among a descriptor's tools: the edges that are descriptors themselves, each opening a child frame. */
+export const routinesOf = (memory: Memory, descriptor: ContextDescriptor): readonly Address[] =>
+  descriptor.tools.filter((address) => contextDescriptorAt(memory, address) !== undefined)
 
 /** Execution requires the same interpretation used to project available targets. */
 export const readContextDescriptor = (memory: Memory, address: Address): ContextDescriptor => {

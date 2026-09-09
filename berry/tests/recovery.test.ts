@@ -13,7 +13,7 @@ import { Address } from "../memory/address.ts"
 import { Block, edgeSet } from "../memory/block.ts"
 import { exportBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
-import { contextDescriptorData } from "../processor/context-descriptor.ts"
+import { contextDescriptorData, toolDefinitionAddress } from "../processor/context-descriptor.ts"
 import type { Model } from "../model.ts"
 import { Processor } from "../processor/processor.ts"
 import { encodeJson } from "../utils/json.ts"
@@ -151,11 +151,11 @@ test("an external effect receives the stable request and can deduplicate replay"
 
 test("an unresolved invocation cannot disappear when its handler is absent after restart", () => {
   const memory = volatileMemory()
-  const root = descriptor(memory, "root")
   const tool: Tool = {
     definition: { name: "external", description: "external", parameters: schema },
     execute: (_standing, invocation) => Promise.resolve(invocation.argument),
   }
+  const root = descriptor(memory, "root", [toolDefinitionAddress(memory, tool.definition)])
   const connected = new Processor(memory, { ...processorOptions, tools: [tool] })
   const origin = connected.origin(root, memory.append(encodeJson({}), []))
   const head = connected.step(connected.state(origin), ScriptedModel.call("external", {}))
@@ -166,12 +166,12 @@ test("an unresolved invocation cannot disappear when its handler is absent after
 
 test("completed tool history does not require its former handler", async () => {
   const memory = volatileMemory()
-  const root = descriptor(memory, "root")
   const definition = { name: "external", description: "external", parameters: schema }
   const tool: Tool = {
     definition,
     execute: (_standing, invocation) => Promise.resolve(invocation.argument),
   }
+  const root = descriptor(memory, "root", [toolDefinitionAddress(memory, definition)])
   const connected = new Processor(memory, { ...processorOptions, tools: [tool] })
   const origin = connected.origin(root, memory.append(encodeJson({}), []))
   const request = connected.step(connected.state(origin), ScriptedModel.call("external", { value: 7 }))
@@ -191,12 +191,12 @@ test("completed tool history does not require its former handler", async () => {
 
 test("Tool Address owns an immutable definition snapshot", () => {
   const memory = volatileMemory()
-  const root = descriptor(memory, "root")
   const definition = { name: "external", description: "external", parameters: schema }
   const tool: Tool = {
     definition,
     execute: (_standing, invocation) => Promise.resolve(invocation.argument),
   }
+  const root = descriptor(memory, "root", [toolDefinitionAddress(memory, definition)])
   const processor = new Processor(memory, { ...processorOptions, tools: [tool] })
   const origin = processor.origin(root, memory.append(encodeJson({}), []))
   definition.name = "renamed"

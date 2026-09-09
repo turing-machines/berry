@@ -39,7 +39,19 @@ parameters:
         Visible sha256 references to the evidence the part needs, such as
         notes, read files and earlier reports; the part loads them instead of
         rediscovering them.
-tools: []
+tools:
+  - build
+  - bash
+  - spawn
+  - stdin
+  - stop
+  - read_file
+  - write_file
+  - edit_file
+  - import_directory
+  - export_directory
+  - web_fetch
+  - web_search
 ---
 # workflow: one part of a larger work
 

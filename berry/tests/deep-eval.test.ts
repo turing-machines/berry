@@ -9,7 +9,7 @@ import { Machine, type MachineObserver } from "../machine.ts"
 import { importBundle } from "../memory/bundle.ts"
 import { Address } from "../memory/address.ts"
 import { Processor } from "../processor/processor.ts"
-import { readContextDescriptor } from "../processor/context-descriptor.ts"
+import { readContextDescriptor, routinesOf } from "../processor/context-descriptor.ts"
 import type { Context, Model } from "../model.ts"
 import { readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
@@ -27,7 +27,7 @@ test("a pipeline program reports a missing dependency and retries only the rejec
   const scenario = resultScenarios.find(scenario => scenario.name === "pipeline-perspective")!
   const memory = volatileMemory()
   const prepared = prepareDeep(memory, scenario)
-  const definitions = readContextDescriptor(memory, prepared.root).tools.map(address => readContextDescriptor(memory, address))
+  const definitions = routinesOf(memory, readContextDescriptor(memory, prepared.root)).map(address => readContextDescriptor(memory, address))
   assert.deepEqual(definitions.find(tool => tool.name === "transform")!.parameters.required, ["task", "previous"])
   assert.deepEqual(definitions.find(tool => tool.name === "audit")!.parameters.required, ["task", "previous"])
   assert.deepEqual(definitions.find(tool => tool.name === "producer_4")!.parameters.required, ["task"])

@@ -9,7 +9,19 @@ parameters:
     task:
       type: string
   additionalProperties: false
-tools: []
+tools:
+  - build
+  - bash
+  - spawn
+  - stdin
+  - stop
+  - read_file
+  - write_file
+  - edit_file
+  - import_directory
+  - export_directory
+  - web_fetch
+  - web_search
 ---
 You develop programs for the Berry language machine. Complete the development
 task stated in argument.task inside this computation: inspect existing source when present,

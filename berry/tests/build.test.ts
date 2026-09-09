@@ -5,16 +5,16 @@ import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { Build } from "../composition/build.ts"
-import { compileSeed } from "../composition/seed.ts"
+import { compileSeed, seedOffer } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
 import { Machine } from "../machine.ts"
 import { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
-import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
+import { contextDescriptorData, readContextDescriptor, routinesOf, toolDefinitionAddress } from "../processor/context-descriptor.ts"
 import { encodeJson, isJsonObject } from "../utils/json.ts"
-import { materialize } from "../processor/invocation.ts"
+import { materialize, type Tool } from "../processor/invocation.ts"
 import { parseReference, reference, REFERENCE_PATTERN } from "../processor/references.ts"
 import type { Context, Model } from "../model.ts"
 import { decodeText } from "../processor/text.ts"
@@ -64,7 +64,7 @@ test("build links visible source Blocks reproducibly and preserves prior version
   assert.equal((await build.execute(memory, invocation)).toString(), programV1.toString())
   assert.equal(readContextDescriptor(memory, programV1).name, "main")
   assert.equal(system(memory, programV1), "PROGRAM_V1")
-  assert.deepEqual(readContextDescriptor(memory, programV1).tools.map((tool) => readContextDescriptor(memory, tool).name).sort(), ["left", "right"])
+  assert.deepEqual(routinesOf(memory, readContextDescriptor(memory, programV1)).map((tool) => readContextDescriptor(memory, tool).name).sort(), ["left", "right"])
 
   const combined = memory.append(encoder.encode(`${source("main", "PROGRAM_V1", ["left", "right"])}\n${source("left", "LEFT")}\n${source("right", "RIGHT")}`), [])
   const combinedArgument = materialize(memory, context([combined]), { sources: [reference(combined)] }, "build arguments")
@@ -85,9 +85,9 @@ test("build links visible source Blocks reproducibly and preserves prior version
   assert.equal(system(memory, programV2), "PROGRAM_V2")
 })
 
-const descriptor = (memory: Memory): Address => {
+const descriptor = (memory: Memory, held: readonly Tool[] = []): Address => {
   const text = memory.append(encoder.encode("SHELL"), [])
-  const edges = edgeSet([text])
+  const edges = edgeSet([text, ...held.map((tool) => toolDefinitionAddress(memory, tool.definition))])
   return memory.append(contextDescriptorData(
     { name: "shell", description: "shell", parameters: { type: "object", additionalProperties: true } },
     edges.findIndex((edge) => edge.equals(text)),
@@ -163,7 +163,7 @@ test("a running shell builds and immediately calls a nested fanout program", asy
       return ScriptedModel.say("SHELL_OK")
     },
   }
-  const root = descriptor(memory)
+  const root = descriptor(memory, [build, ...files.tools])
   const machine = new Machine({
     memory,
     heads: new VolatileHead(),
@@ -206,7 +206,7 @@ test("the seed language context receives the live development tools on demand", 
     model: () => model,
     tools: [build, ...files.tools],
   })
-  machine.start(compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell"), memory.append(encodeJson({}), []))
+  machine.start(((source) => compileSeed(source, "shell", seedOffer(source, [build, ...files.tools])))(readSource(new URL("../seed", import.meta.url).pathname)), memory.append(encodeJson({}), []))
   const result = await machine.run(8)
 
   assert.equal(result.steps, 4)

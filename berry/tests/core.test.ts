@@ -5,7 +5,7 @@ import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { responsesInput } from "../adapters/responses-codec.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
-import { compileSeed } from "../composition/seed.ts"
+import { compileSeed, seedOffer } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
 import { compileSource } from "../compiler/compile.ts"
 import { link as linkGraph } from "../compiler/link.ts"
@@ -17,7 +17,7 @@ import { exportBundle, importBundle } from "../memory/bundle.ts"
 import { closure } from "../memory/graph.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Processor } from "../processor/processor.ts"
-import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
+import { contextDescriptorData, readContextDescriptor, routinesOf, toolDefinitionAddress } from "../processor/context-descriptor.ts"
 import { appendValue, type Tool } from "../processor/invocation.ts"
 import { reference, parseReference, REFERENCE_PATTERN, REFERENCE_PREFIX, SHORT_HEX, shortSpellings, shortened } from "../processor/references.ts"
 import { decodeJson, encodeJson, isJsonObject, type Json } from "../utils/json.ts"
@@ -54,7 +54,7 @@ const linkedDescriptors = (bundle: Uint8Array): readonly (readonly [string, stri
   const visit = (address: Address): void => {
     const descriptor = readContextDescriptor(memory, address)
     found.set(descriptor.name, address.toString())
-    for (const tool of descriptor.tools) if (!found.has(readContextDescriptor(memory, tool).name)) visit(tool)
+    for (const tool of routinesOf(memory, descriptor)) if (!found.has(readContextDescriptor(memory, tool).name)) visit(tool)
   }
   visit(importBundle(memory, bundle))
   return [...found].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
@@ -177,16 +177,16 @@ test("the transclusion: {{name}} writes another definition's body whole, outside
 })
 
 test("source compilation emits ContextDescriptor closure and erases source syntax", async () => {
-  const bundle = compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell")
+  const bundle = ((source) => compileSeed(source, "shell", seedOffer(source)))(readSource(new URL("../seed", import.meta.url).pathname))
   const memory = volatileMemory()
   const root = importBundle(memory, bundle)
   const shell = readContextDescriptor(memory, root)
-  const tools = shell.tools.map((address) => readContextDescriptor(memory, address))
+  const tools = routinesOf(memory, shell).map((address) => readContextDescriptor(memory, address))
   const language = tools.find(tool => tool.name === "language")
   assert.ok(language !== undefined)
   assert.equal(shell.name, "shell")
   assert.deepEqual(tools.map((tool) => tool.name).sort(), ["compact", "language", "workflow"], "seed routines are callable tools; physical edges have no semantic order")
-  assert.equal(language.tools.length, 0)
+  assert.equal(routinesOf(memory, language).length, 0, "language calls no routine; its tools are the computer's definitions")
   assert.deepEqual(language.parameters["required"], ["task"])
   const languageSystem = memory.get(language.system)
   assert.ok(languageSystem !== undefined)
@@ -199,7 +199,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   assert.deepEqual(system.edges, [], "a transcluded teaching is words, not an edge")
   assert.doesNotMatch(text, /\[\[|\{\{|frontmatter|SKILL\.md|Programs:/)
   assert.match(text, /# computer work[\s\S]*# terminal work/, "the transclusion: the teachings whose triggers always stand are the shell's own words from birth")
-  assert.equal(closure(memory, root).length, 8, "four routines with their systems; the transcluded teachings are no separate Blocks")
+  assert.equal(closure(memory, root).length, 20, "four routines with their systems and the twelve tool definitions the seed names; the transcluded teachings are no separate Blocks")
   const processor = new Processor(memory, processorOptions)
   const supplied = argument(memory)
   const origin = processor.origin(root, supplied)
@@ -606,10 +606,11 @@ test("a generation that carried nothing is a rejection that teaches, not an empt
 test("stop hands off visible artifact references and never grants a hidden address", async () => {
   const memory = volatileMemory()
   const source = memory.append(bytes("---\nname: main\ndescription: program\nparameters: {type: object}\ntools: []\n---\nPROGRAM"), [])
-  const compiler = descriptor(memory, "compiler", `COMPILER ${reference(source)}`, [], [source])
+  const build = new Build({ sources: 8, bytes: 10000 })
+  const compiler = descriptor(memory, "compiler", `COMPILER ${reference(source)}`, [toolDefinitionAddress(memory, build.definition)], [source])
   const payload = argument(memory, "payload")
-  const root = descriptor(memory, "root", `ROOT ${reference(payload)}`, [compiler], [payload])
-  const processor = new Processor(memory, { ...processorOptions, tools: [new Build({ sources: 8, bytes: 10000 })] })
+  const root = descriptor(memory, "root", `ROOT ${reference(payload)}`, [compiler, toolDefinitionAddress(memory, build.definition)], [payload])
+  const processor = new Processor(memory, { ...processorOptions, tools: [build] })
   const hidden = memory.append(bytes("hidden"), [])
   const origin = processor.origin(root, argument(memory))
 
@@ -1195,12 +1196,12 @@ test("nested ContextDescriptor visibility and scheduling derive only from direct
 
 test("Machine feeds rejected generations and connected-tool failures back to the Model", async () => {
   const source = volatileMemory()
-  const root = descriptor(source, "root", "ROOT")
   const memory = volatileMemory()
   const failing: Tool = {
     definition: { name: "failing", description: "fails", parameters: schema },
     execute: () => Promise.reject(new Error("expected domain failure")),
   }
+  const root = descriptor(source, "root", "ROOT", [toolDefinitionAddress(source, failing.definition)])
   const model = new ScriptedModel([
     ScriptedModel.call("call", { tool: "not-an-address", argument: "also-not-an-address" }),
     ScriptedModel.call("failing", {}),
@@ -1283,17 +1284,22 @@ test("a wait is not a loop: a receipt of a process still running is a sample, so
   }
 })
 
-test("the surface is declared: a descriptor of surface record offers the record's own tools and no computer", () => {
+test("the tool list is the surface: a frame holds the record's own tools and exactly the world's tools its descriptor names, nothing unnamed", () => {
   const memory = volatileMemory()
   const bash: Tool = { definition: { name: "bash", description: "the computer", parameters: { type: "object" } }, execute: async (held) => appendValue(held, {}) }
-  const processor = new Processor(memory, { ...processorOptions, tools: [bash] })
+  const lister: Tool = { definition: { name: "read_file", description: "a file", parameters: { type: "object" } }, execute: async (held) => appendValue(held, {}) }
+  const processor = new Processor(memory, { ...processorOptions, tools: [bash, lister] })
   const system = memory.append(bytes("SUMMARIZE"), [])
-  const summarizer = memory.append(contextDescriptorData({ name: "compact", description: "summarize", parameters: schema }, 0, "record"), edgeSet([system]))
-  const ordinary = descriptor(memory, "root", "ROOT")
-  assert.equal(readContextDescriptor(memory, summarizer).surface, "record")
-  assert.equal(readContextDescriptor(memory, ordinary).surface, undefined)
-  assert.deepEqual(processor.compile(processor.origin(summarizer, argument(memory))).tools.map((tool) => tool.name), ["load", "store", "call"], "the record's tools alone")
-  assert.deepEqual(processor.compile(processor.origin(ordinary, argument(memory))).tools.map((tool) => tool.name), ["load", "store", "bash", "call"], "an ordinary frame holds the computer")
+  const summarizer = memory.append(contextDescriptorData({ name: "compact", description: "summarize", parameters: schema }, 0), edgeSet([system]))
+  const holding = edgeSet([system, toolDefinitionAddress(memory, bash.definition)])
+  const holder = memory.append(contextDescriptorData({ name: "root", description: "root", parameters: schema }, holding.findIndex((edge) => edge.equals(system))), holding)
+  const undeclared = descriptor(memory, "bare", "BARE")
+  assert.deepEqual(readContextDescriptor(memory, summarizer).tools, [])
+  assert.deepEqual(readContextDescriptor(memory, holder).tools.map(String), [toolDefinitionAddress(memory, bash.definition).toString()], "the tool is an edge to its definition")
+  assert.deepEqual(routinesOf(memory, readContextDescriptor(memory, holder)), [], "a definition edge is a tool, not a routine")
+  assert.deepEqual(processor.compile(processor.origin(summarizer, argument(memory))).tools.map((tool) => tool.name), ["load", "store", "call"], "a descriptor naming no tool holds the record's own alone")
+  assert.deepEqual(processor.compile(processor.origin(holder, argument(memory))).tools.map((tool) => tool.name), ["load", "store", "bash", "call"], "a descriptor naming bash holds bash and not read_file")
+  assert.deepEqual(processor.compile(processor.origin(undeclared, argument(memory))).tools.map((tool) => tool.name), ["load", "store", "call"], "nothing is granted unnamed")
 })
 
 test("the pictures scroll by recency: a picture rides whole in the two generations after it arrives, then stands by reference within any budget", () => {
