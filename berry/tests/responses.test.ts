@@ -20,18 +20,29 @@ test("Responses statuses cannot turn provider failure or a partial batch into su
     { status: "failed", error: { code: "server_error" }, output: [] },
     { status: "queued", output: [] },
     { status: "incomplete", incomplete_details: { reason: "content_filter" }, output: [] },
-    { status: "completed", output: [{ ...call, status: "incomplete" }] },
     { status: "completed", output: [call, call] },
     { status: "completed", output: [{ type: "unknown_action" }] },
   ]) assert.throws(() => response(value))
   assert.deepEqual(response({ status: "completed", output: [{ ...message, content: [{ type: "refusal", refusal: "Cannot do that." }] }] }).items, [{ kind: "text", text: "Cannot do that." }])
+  // Complete calls are made under a cut: a call whose argument arrived whole before the limit is an act and is
+  // executed; the generation's limit names the cut so the output event and the window carry it after the receipts.
   const cut = response({ status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [message, call] })
-  assert.equal(cut.finishReason, "limit")
-  assert.deepEqual(cut.items, [], "a batch the limit interrupted executes nothing: it is a limited generation that carries why")
-  assert.match(cut.limit ?? "", /interrupted a tool call/)
+  assert.equal(cut.finishReason, "tool")
+  assert.deepEqual(cut.items, [{ kind: "text", text: "partial" }, { kind: "call", tool: call.name, arguments: JSON.parse(call.arguments) }], "the words and the whole call ride")
+  assert.match(cut.limit ?? "", /^the output limit cut this generation after 1 complete call, which is made; make a call shorter/)
+  // A call cut mid-argument is never read, whatever status the provider gives the cut item: it is dropped and named.
   const torn = response({ status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [message, { ...call, status: "in_progress", arguments: '{"value":"abc' }] })
   assert.equal(torn.finishReason, "limit")
-  assert.deepEqual(torn.items, [], "the cut call's argument text is never read, whatever status the provider gives the cut item")
+  assert.deepEqual(torn.items, [{ kind: "text", text: "partial" }], "the words that streamed are kept; the cut call is not")
+  assert.match(torn.limit ?? "", new RegExp(`the call to ${call.name} at 13 characters of its argument was lost, its argument not delivered whole`))
+  // The argument text is the fact and the item's status a label: a call the provider marks incomplete whose argument
+  // is whole JSON is made; a call marked completed whose argument is cut is lost.
+  const labelled = response({ status: "completed", output: [{ ...call, status: "incomplete" }] })
+  assert.equal(labelled.finishReason, "tool")
+  assert.deepEqual(labelled.items, [{ kind: "call", tool: call.name, arguments: JSON.parse(call.arguments) }])
+  const partial = response({ status: "completed", output: [{ ...call, status: "incomplete", arguments: '{"value":' }] })
+  assert.equal(partial.finishReason, "limit", "a completed response whose only call did not arrive whole executes nothing")
+  assert.deepEqual(partial.items, [])
   // a cut the repair cannot mend (a brace inside the cut string), spelled completed by the router: minimax 9j mips step 19
   const mislabelled = response({ status: "completed", output: [{ ...call, arguments: '{"path":"x.c","text":"x = \\"q\\"; {' }] })
   assert.equal(mislabelled.finishReason, "limit")

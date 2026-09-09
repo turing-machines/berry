@@ -645,9 +645,13 @@ matching `call_id`. Every request sends the complete selected history with
 No `previous_response_id` or provider-stored conversation owns execution state.
 Tool schemas explicitly retain `strict: false`: absent optional operands cannot
 be normalized into required null placeholders. Completed responses with function
-calls yield `tool`; otherwise they yield `stop`. A response incomplete because
-of the output-token limit yields `limit` only when it has no function calls;
-partial batches and unsupported statuses fail before Processor execution.
+calls yield `tool`; otherwise they yield `stop`. Under a cut, the output limit's
+or the generation wall's, the calls whose argument text arrived whole are made
+and the generation yields `tool` with the cut named as its limit; a call whose
+argument did not arrive whole is dropped and named, whatever status the
+provider spells on it, since a cut argument repairs into a whole one that says
+something else; a cut that made no call yields `limit`. Partial batches on the
+input side and unsupported statuses fail before Processor execution.
 Unknown output acts fail rather than silently disappearing. Provider media
 extensions stay in the codec. There is no Chat Completions fallback.
 

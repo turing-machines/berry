@@ -323,7 +323,8 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   // neither the task nor its acceptance in sight). An empty argument pins nothing: the work is in the messages.
   const emptyArgument = isJsonObject(argumentJson) && Object.keys(argumentJson).length === 0
   const spelledArgument = typeof argumentJson === "string" ? argumentJson : renderedArgument
-  const pinned = emptyArgument ? system : `${system}\n\nThe argument of this invocation${spelledArgument.length > TASK_BYTES ? `, its first ${TASK_BYTES} characters (the whole stands at ${argumentAddress}; load reads it)` : ""}:\n${spelledArgument.slice(0, TASK_BYTES)}`
+  const pin = emptyArgument ? undefined : `The argument of this invocation${spelledArgument.length > TASK_BYTES ? `, its first ${TASK_BYTES} characters (the whole stands at ${argumentAddress}; load reads it)` : ""}:\n${spelledArgument.slice(0, TASK_BYTES)}`
+  const pinned = pin === undefined ? system : `${system}\n\n${pin}`
   const messages: ContextMessage[] = [{
     role: "user",
     content: [{ kind: "text", text: `Execute this invocation using your instructions.${emptyArgument ? " The argument is empty: the work is stated in the messages that follow." : ` The argument stands in your system text; its address is ${argumentAddress}.`}` }],
@@ -595,8 +596,8 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   invocationTargets(memory, tools, visible)
   const context = Object.freeze({
     request: invoked.request,
-    // The window speaks short in the system text too: the pinned argument's references are spelled as the messages spell them.
-    system: shortened(spellings, pinned),
+    // The pinned argument speaks short as the messages do; the descriptor's own words stand as their author wrote them.
+    system: pin === undefined ? system : `${system}\n\n${shortened(spellings, pin)}`,
     messages: Object.freeze(scrolled(messages, mediaBytes).map(spoken)),
     // the tool list is fixed at birth: the same surface every generation of the frame, `call` included; the return
     // cycle keeps the prefix: the frame's last generation declares the same tools and accepts no call, so its words

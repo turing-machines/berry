@@ -93,8 +93,7 @@ const cases: readonly Case[] = [
       const running = processor.state(head)
       const child = running.children[0]?.head
       assert.ok(child !== undefined)
-      assert.equal(processor.compile(child).system, "PROGRAM")
-      assert.match(processor.compile(child).system, /The argument of this invocation:\n\{"job":"smoke"\}/)
+      assert.equal(processor.compile(child).system, 'PROGRAM\n\nThe argument of this invocation:\n{"job":"smoke"}', "the built program's system text stands first; the argument is pinned after it")
     },
   },
   {
