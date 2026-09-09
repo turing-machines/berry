@@ -41,6 +41,7 @@ const IDENTITY = /^[0-9a-f]{64}$/
 
 /** Process lifecycle observations: launch, exit, the machine letting a process go, and its shutdown. No command text. */
 export type ComputerTrace =
+  | Readonly<{ kind: "computer.files"; files: number; bytes: number; skipped: number; partial: boolean }>
   | Readonly<{ kind: "computer.launch"; process: string; tool: "bash" | "spawn" }>
   | Readonly<{ kind: "computer.exit"; process: string; code: number | null; signal: string | null; outputBytes: number; truncated: boolean }>
   | Readonly<{ kind: "computer.release"; process: string; outputBytes: number }>

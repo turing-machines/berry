@@ -97,17 +97,19 @@ test("address rejection suggests a unique visible transcription repair without r
 
 test("structured diagnostics route faults above trace and skip disabled serialization", () => {
   const lines: string[] = []
-  const log = new Logger("eval", new LogConfig("warn,machine=debug"), { write: (line) => lines.push(line) }, () => 0).with({ evaluation: "fixture" })
+  const log = new Logger("eval", new LogConfig("warn,machine=debug,computer=info"), { write: (line) => lines.push(line) }, () => 0).with({ evaluation: "fixture" })
   const diagnostics = new Diagnostics(log, () => 5)
   diagnostics.observe({ kind: "memory.get", address: "address", outcome: "absent" })
+  diagnostics.observe({ kind: "computer.files", files: 2, bytes: 11, skipped: 1, partial: false })
   diagnostics.observe({ kind: "memory.fault", address: "address", operation: "get", reason: "broken\nrecord" })
   diagnostics.observe({ kind: "processor.rejection", before: "before", after: "after", reason: "invalid generation" })
   diagnostics.observe({ kind: "machine.run.begin", head: "head", maxSteps: 2 })
   diagnostics.observe({ kind: "machine.run.end", head: "head", steps: 1 })
   log.trace("hidden", () => { assert.fail("disabled data must remain unevaluated") })
-  assert.equal(lines.length, 4)
+  assert.equal(lines.length, 5)
   const records = lines.map((line) => JSON.parse(line))
-  assert.deepEqual(records.map((record) => [record.level, record.channel]), [["fault", "memory"], ["warn", "processor"], ["info", "machine"], ["info", "machine"]])
+  assert.deepEqual(records.map((record) => [record.level, record.channel]), [["info", "computer"], ["fault", "memory"], ["warn", "processor"], ["info", "machine"], ["info", "machine"]])
+  assert.equal(records[0].data.files, 2, "the world at birth is an info line: the files and bytes retained")
   assert.ok(records.every((record) => record.time === "1970-01-01T00:00:00.000Z" && record.evaluation === "fixture"))
   assert.ok(lines.every((line) => !line.includes("\n")))
   assert.equal(diagnostics.summary().timings["machine.run.end"]?.count, 1)

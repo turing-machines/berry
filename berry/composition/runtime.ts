@@ -142,7 +142,7 @@ export class Composition {
     // (content-addressed, so an unchanged file costs nothing), and every bash line's receipt names what it created,
     // changed or removed with the address of what stood, so no act on the files is irreversible from the record.
     const worldFiles = new Workspace(files, { bytes: this.environment.integer("BERRY_WORLD_BYTES", 64 * 1024 * 1024), fileBytes, entries: fileEntries })
-    worldFiles.retain(memory)
+    diagnostics.observe({ kind: "computer.files", ...worldFiles.retain(memory) })
     this.#computerTools = new ComputerTools(computer, computerOutputBytes, diagnostics.observe, !isolated, worldFiles)
     const fileTools = new FileTools(files, {
       bytes: fileBytes,

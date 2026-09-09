@@ -71,6 +71,8 @@ def fold(trial: Path) -> dict:
             closing = index + 1
         if index < len(ends):
             paces.append(ends[index][1].get("ms", 0))
+    birth_events = [data for _, event, data in events if event == "computer.files"]
+    row["birth"] = f"{birth_events[0]['files']}/{birth_events[0]['bytes']}" + (f" -{birth_events[0]['skipped']}" if birth_events[0].get("skipped") else "") if birth_events else None
     row["gens"] = len(admissions)
     row["closing"] = closing
     row["after"] = None if closing is None else len(admissions) - closing
@@ -172,7 +174,7 @@ def block_data(path: Path) -> bytes:
     return raw[4 + 32 * edges:]
 
 
-columns = ["trial", "commit", "reward", "gens", "closing", "after", "overrun", "cache", "drops", "walls", "released", "stdin", "look", "lookWrites", "probes", "leaks", "batches", "spread", "refusals", "reads", "chain"]
+columns = ["trial", "commit", "reward", "birth", "gens", "closing", "after", "overrun", "cache", "drops", "walls", "released", "stdin", "look", "lookWrites", "probes", "leaks", "batches", "spread", "refusals", "reads", "chain"]
 for job in sys.argv[1:]:
     rows = [fold(trial) for trial in sorted(Path(job).iterdir()) if (trial / "result.json").exists()]
     print(f"## {Path(job).name}")

@@ -15,7 +15,7 @@ const level = (event: Event): LogLevel => {
   if (event.kind === "machine.model.end" && event.finishReason === "limit") return "warn"
   if (event.kind === "machine.compaction") return "info"
   if (event.kind === "machine.tool.end" && event.outcome === "failure") return "warn"
-  if (event.kind.startsWith("world.") || event.kind.startsWith("machine.run.") || event.kind === "machine.start" || event.kind === "computer.shutdown") return "info"
+  if (event.kind.startsWith("world.") || event.kind.startsWith("machine.run.") || event.kind === "machine.start" || event.kind === "computer.files" || event.kind === "computer.shutdown") return "info"
   if (event.kind.startsWith("memory.") || event.kind.startsWith("machine.state.") || event.kind === "machine.wait" || event.kind === "machine.wake" || event.kind === "processor.context" || event.kind === "processor.select" || event.kind.startsWith("processor.step.")) return "trace"
   return "debug"
 }
