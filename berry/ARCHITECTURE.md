@@ -758,8 +758,19 @@ generation, at the wall's cost rather than the output ceiling's; an endpoint
 that streams no hidden reasoning never reaches the wall. The wall in the
 budget's unit: under a deadline the composition also passes each generation
 `reasoningWallMs`, `BERRY_REASONING_SHARE` (default 0.2) of the remaining wall
-clock, counted from the first hidden token; whichever wall is crossed first ends
-the generation, so one thought cannot cost a fixed share of a shrinking run. A provider failure reported inside a response body (`server_error`,
+clock under the ceiling `BERRY_REASONING_CEILING_MS` (default 120000) and
+never below the machine's median generation, counted from the first hidden
+token; whichever wall is crossed first ends the generation, so one thought
+cannot cost a fixed share of a shrinking run, nor an hour's share of a long
+one. The ceiling is a fold's number: over 3114 productive generations hidden
+reasoning stood at 4 s median and 62 s at the 99th percentile, every
+generation the output limit cut with nothing visible had reasoned 100 to
+250 s, and a wall's cut was followed by a productive generation in 54 of 56
+cases. The cut names its channel: a generation the output limit cut with
+nothing visible was hidden reasoning to the limit and its rejection says so
+with the count and the road (decide, then act); a cut after words names the
+reasoning spent; a cut that lost a call names the call, its argument's size
+and the road of parts. A provider failure reported inside a response body (`server_error`,
 `rate_limit_exceeded`) is retried like its HTTP kin. `BERRY_MAX_OUTPUT` is deployment policy over one
 generation's output, and `BERRY_REASONING_EFFORT` over the configured model's hidden
 reasoning; the catalog holds the model's own ceiling and effort. A

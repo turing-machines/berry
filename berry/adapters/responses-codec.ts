@@ -183,8 +183,17 @@ export const responsesGeneration = (identity: ResponsesIdentity, response: Respo
   const made = outputItems(items.filter(item => item["type"] !== "function_call" || delivered(item)))
   const calling = made.filter(item => item.kind === "call").length
   const loss = lost.map(item => `${typeof item["name"] === "string" && item["name"] !== "" ? item["name"] : "a tool"} at ${(typeof item["arguments"] === "string" ? item["arguments"] : "").length} characters of its argument`).join(", ")
+  // The cut names its channel: a cut that reached nothing visible was hidden reasoning to the limit, and the road
+  // is to decide and act; a cut that reached words or a call names them and the road of parts (circuit-fibsqrt
+  // 2026-09-09: five generations of 250 s each reasoned to the output limit, the rejection naming only calls).
+  const visible = made.some(item => item.kind !== "call")
+  const outputTokens = response.usage?.output_tokens
+  const reasoning = response.usage?.output_tokens_details?.reasoning_tokens
+  const channel = cause === undefined || visible || calling > 0 || lost.length > 0 ? ""
+    : `, all of it hidden reasoning${typeof outputTokens === "number" ? ` (${outputTokens} tokens)` : ""}, nothing visible said: decide in a few sentences, then act, the call or the words`
+  const road = channel !== "" ? "" : lost.length > 0 || calling > 0 ? "; make a call shorter, or write the content in parts: the head with write_file, the rest with edit_file after its last line" : `${typeof reasoning === "number" && reasoning > 0 ? ` after ${reasoning} tokens of hidden reasoning` : ""}; say less, or write the content in parts`
   const limit = cause === undefined && lost.length === 0 ? undefined
-    : `${cause ?? "a tool call's argument text did not arrive whole (status completed)"}${calling > 0 ? ` after ${calling} complete call${calling === 1 ? "" : "s"}, which ${calling === 1 ? "is" : "are"} made` : ""}${lost.length === 0 ? "" : `; the call to ${loss} was lost, its argument not delivered whole`}; make a call shorter, or write the content in parts`
+    : `${cause ?? "a tool call's argument text did not arrive whole (status completed)"}${calling > 0 ? ` after ${calling} complete call${calling === 1 ? "" : "s"}, which ${calling === 1 ? "is" : "are"} made` : ""}${lost.length === 0 ? "" : `; the call to ${loss} was lost, its argument not delivered whole`}${channel}${road}`
   return Object.freeze({
     items: Object.freeze(made),
     finishReason: calling > 0 ? "tool" : limit !== undefined ? "limit" : "stop",

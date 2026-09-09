@@ -131,8 +131,11 @@ composition never changes the request's reasoning effort mid-frame; a
 generation that reached its output limit carrying nothing, or words but no
 call, is a rejection whose words ask for a short act, the words it streamed
 kept as data the rejection names, and calls that arrived whole before a cut
-are made; under a deadline every generation's hidden reasoning is walled at
-`BERRY_REASONING_SHARE` (default 0.2) of the remaining clock, and within the
+are made, and a cut names its channel (hidden reasoning to the limit with
+nothing visible, words, or a lost call) with the road that fits it; under a
+deadline every generation's hidden reasoning is walled at
+`BERRY_REASONING_SHARE` (default 0.2) of the remaining clock under the ceiling
+`BERRY_REASONING_CEILING_MS` (default 120000, a fold's number), and within the
 reserve of the deadline, `BERRY_RETURN_RESERVE_MS` (default 15000) plus the
 median duration of the machine's generations so far, the next generation is
 the last, tool-less, so the run ends with words before the clock's zero. The

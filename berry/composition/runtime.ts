@@ -19,7 +19,7 @@ import { ComputerTools } from "../world/computer-tools.ts"
 import { FileTools } from "../world/files.ts"
 import { World } from "../world/world.ts"
 import { Build } from "./build.ts"
-import { pace } from "./governor.ts"
+import { pace, walls } from "./governor.ts"
 import { Diagnostics } from "./diagnostics.ts"
 import { compileSeed } from "./seed.ts"
 import { readSource } from "./source.ts"
@@ -46,6 +46,8 @@ export class Composition {
   readonly #deadlineAt: number | undefined
   /** The wall in the budget's unit: the share of the remaining wall clock one generation may spend on hidden reasoning. */
   readonly #reasoningShare: number
+  /** The wall's ceiling: hidden reasoning one generation may spend whatever remains, in milliseconds. */
+  readonly #reasoningCeilingMs: number
   #model: Model
 
   constructor(values: Readonly<Record<string, string | undefined>>, argument?: Json) {
@@ -94,6 +96,13 @@ export class Composition {
     this.#deadlineAt = deadlineS > 0 ? performance.now() + deadlineS * 1000 : undefined
     this.#reasoningShare = Number(this.environment.get("BERRY_REASONING_SHARE") ?? "0.2")
     if (!(this.#reasoningShare > 0 && this.#reasoningShare <= 1)) throw new Error("BERRY_REASONING_SHARE must lie in (0, 1]")
+    // The ceiling is a fold's number (bench folds, 2026-09-09, 3114 productive generations): hidden reasoning before
+    // the first visible item stood at 4 s median, 62 s at the 99th percentile, 306 s at most, 6 over 120 s; every
+    // generation the output limit cut with nothing visible had reasoned 100 to 250 s, and a generation cut by the
+    // wall was followed by a productive one in 54 of 56 cases, at 7.5 s median. Under an hour's clock the share
+    // alone allowed twelve minutes; the ceiling makes the wall bind there too.
+    this.#reasoningCeilingMs = this.environment.integer("BERRY_REASONING_CEILING_MS", 120_000)
+    if (this.#reasoningCeilingMs <= 0) throw new Error("BERRY_REASONING_CEILING_MS must be positive")
     this.#model = this.#factory.create(this.#modelName, this.#overrides)
 
     const heads = new FileHead(directory)
@@ -157,22 +166,12 @@ export class Composition {
       heads,
       model: (_target, registers) => {
         const model = this.#model
-        // The wall in the budget's unit: under a deadline, hidden reasoning is bounded by a share of what remains.
-        // the wall stands above the pace: never below this machine's median generation as the record measures it,
-        // since a wall under the ordinary generation fells every generation as the clock runs down (db-wal-recovery
-        // 2026-09-08: walls of 64, 43, 27, 20 and 12 s against a natural deliberation of 54 s).
-        // the generation ends before the reserve: the whole generation is bounded at the remaining clock less the
-        // return's reserve (the constant plus a generation at the record's measured pace), and the last generation,
-        // admitted within the reserve, at the clock itself.
+        // The walls in the budget's unit, the governor's policy over the record's measured pace (db-wal-recovery
+        // 2026-09-08: walls of 64, 43, 27, 20 and 12 s against a natural deliberation of 54 s, before the wall stood
+        // above the pace).
         const wall = (): Readonly<{ reasoningWallMs?: number; generationWallMs?: number }> => {
           if (this.#deadlineAt === undefined) return {}
-          const remaining = Math.max(0, this.#deadlineAt - performance.now())
-          const median = pace(memory, registers.head) ?? 0
-          const reserve = returnReserveMs + median
-          return {
-            reasoningWallMs: Math.max(1, Math.round(Math.max(this.#reasoningShare * remaining, median))),
-            generationWallMs: Math.max(1, Math.round(remaining <= reserve ? remaining : remaining - reserve)),
-          }
+          return walls(Math.max(0, this.#deadlineAt - performance.now()), pace(memory, registers.head) ?? 0, { reasoningShare: this.#reasoningShare, reasoningCeilingMs: this.#reasoningCeilingMs, returnReserveMs })
         }
         return { generate: (context, signal) => model.generate(context, signal, wall()) }
       },

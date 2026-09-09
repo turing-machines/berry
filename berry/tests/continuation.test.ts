@@ -100,7 +100,7 @@ test("a tool call cut by the output limit is a limited generation whose rejectio
   const generation = responsesGeneration(identity, cut as never)
   assert.deepEqual(generation.items, [{ kind: "text", text: "Writing the file" }], "the words that streamed are kept; the cut call is dropped")
   assert.equal(generation.finishReason, "limit")
-  assert.match(generation.limit ?? "", /^the output limit cut this generation; the call to write_file at 27 characters of its argument was lost, its argument not delivered whole; make a call shorter, or write the content in parts$/)
+  assert.match(generation.limit ?? "", /^the output limit cut this generation; the call to write_file at 27 characters of its argument was lost, its argument not delivered whole; make a call shorter, or write the content in parts: the head with write_file, the rest with edit_file after its last line$/)
   const memory = volatileMemory()
   const processor = new Processor(memory, options)
   const origin = processor.origin(descriptor(memory, "root"), appendValue(memory, {}))

@@ -83,7 +83,8 @@ const brokenTransport = (error: unknown): boolean => {
 const withUsage = (generation: Generation, completion: Response): Generation => {
   if (completion.usage == null) return generation
   const cached = completion.usage.input_tokens_details?.cached_tokens
-  return { ...generation, usage: { input: completion.usage.input_tokens, output: completion.usage.output_tokens, ...(Number.isSafeInteger(cached) && cached >= 0 ? { cached } : {}) } }
+  const reasoning = completion.usage.output_tokens_details?.reasoning_tokens
+  return { ...generation, usage: { input: completion.usage.input_tokens, output: completion.usage.output_tokens, ...(Number.isSafeInteger(cached) && cached >= 0 ? { cached } : {}), ...(Number.isSafeInteger(reasoning) && reasoning >= 0 ? { reasoning } : {}) } }
 }
 
 const retryReason = (error: unknown, provider: ResponsesIdentity["provider"]): "route" | "rate" | "server" | "connection" | undefined => {
