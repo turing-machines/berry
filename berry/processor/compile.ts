@@ -170,7 +170,7 @@ export type Compiled = Readonly<{
   target: Address
   context: Context
   contexts: readonly Readonly<{ address: Address; definition: ToolDefinition }>[]
-  /** The return cycle: the observation at the head states that this is the frame's last admitted generation. */
+  /** The return cycle: the observation riding the tail states that this is the frame's last admitted generation. */
   lastGeneration: boolean
   /** The frame's task as the system text pins it: the argument spelled, whole or its head; absent for an empty argument. */
   task?: string
@@ -422,8 +422,9 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     if (event.kind === "observation" && address.equals(state.head)) {
       const block = memory.get(event.value)
       if (block === undefined) throw new Error(`observation value does not stand: ${event.value}`)
-      // The return cycle: an observation naming this generation the frame's last compiles a window without tools,
-      // so the frame ends with words rather than an invocation nothing could admit.
+      // The return cycle: an observation naming this generation the frame's last compiles a window whose tools stay
+      // declared with no call accepted, so the cached prefix stands and the frame ends with words rather than an
+      // invocation nothing could admit.
       if (statesLastGeneration(block)) lastGeneration = true
       const projected = valueProjection(block, resultBytes)
       const gauge = spokenGauge(sampleOf(block))
