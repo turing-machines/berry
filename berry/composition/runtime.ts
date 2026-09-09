@@ -67,13 +67,17 @@ export class Composition {
     const memory = new Memory(new FileStorage(join(directory, "blocks")), diagnostics.observe)
     const catalog = ModelCatalog.fromFile(join(ROOT, "catalog", "models.yaml"))
     this.modelNames = catalog.names()
+    // Under a deadline the road is retried while the run has clock: a provider's outage is waited out rather than
+    // faulted on with time to spare (caffe-cifar-10 2026-09-09: five server errors in 300 s, the run faulted with
+    // 1100 s left); without a deadline the patience is five minutes.
+    const deadlineS = this.environment.integer("BERRY_DEADLINE_S", 0)
     this.#factory = new ModelFactory({
       catalog,
       environment: this.environment.snapshot(),
-      maxAttempts: this.environment.integer("BERRY_MODEL_ATTEMPTS", 12),
+      maxAttempts: this.environment.integer("BERRY_MODEL_ATTEMPTS", deadlineS > 0 ? 60 : 12),
       maxRequestBytes: this.environment.integer("BERRY_MODEL_REQUEST_BYTES", 8 * 1024 * 1024),
       timeoutMs: this.environment.integer("BERRY_MODEL_TIMEOUT_MS", 600_000),
-      patienceMs: this.environment.integer("BERRY_MODEL_PATIENCE_MS", 300_000),
+      patienceMs: this.environment.integer("BERRY_MODEL_PATIENCE_MS", deadlineS > 0 ? deadlineS * 1000 : 300_000),
       maxConcurrency: this.environment.integer("BERRY_MODEL_CONCURRENCY", 64),
       fetch: globalThis.fetch,
       log: this.logger.channel("model"),
@@ -91,7 +95,6 @@ export class Composition {
     const reasoningEffort = this.environment.get("BERRY_REASONING_EFFORT")
     if (reasoningEffort !== undefined && !(REASONING_EFFORTS as readonly string[]).includes(reasoningEffort)) throw new Error(`BERRY_REASONING_EFFORT must be one of ${REASONING_EFFORTS.join(", ")}`)
     this.#overrides = { ...(maxOutput > 0 ? { maxOutput } : {}), ...(reasoningWall > 0 ? { reasoningWall } : {}), ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort as ReasoningEffort }) }
-    const deadlineS = this.environment.integer("BERRY_DEADLINE_S", 0)
     // the clock is the operator's timer's: the deadline and the machine's clock run on monotonic time, the clock an
     // operator's timeout runs on (harbor's asyncio timer), never the wall clock, which the host may slew against it
     // (8 % on 2026-09-09 under Hyper-V timesync: two runs on the wall clock returned at 852 s of 890 and were killed
