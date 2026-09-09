@@ -130,13 +130,13 @@ const editArguments = (value: Json | undefined): readonly Edit[] => {
   if (!Array.isArray(value) || value.length === 0) throw new Error(`edit_file.edits must be a non-empty array; ${EDIT_SHAPES}`)
   return Object.freeze(value.map((given, at): Edit => {
     if (!isJsonObject(given)) throw new Error(`edit_file edit ${at + 1} must be an object; ${EDIT_SHAPES}`)
-    // THE CHARITABLE READ: a string where the site count is declared is the old text under another name
+    // The charitable read: a string where the site count is declared is the old text under another name
     const held: Record<string, Json> = { ...given }
     if (typeof held["expect"] === "string" && held["old"] === undefined) {
       held["old"] = held["expect"]
       delete held["expect"]
     }
-    // THE EMPTY FIELD IS ABSENT: a schema key filled with nothing names no operand; only new may be empty, the deletion
+    // The empty field is absent: a schema key filled with nothing names no operand; only new may be empty, the deletion
     for (const key of ["old", "after", "expect", "all"]) if (held[key] === "" || held[key] === null) delete held[key]
     const unknown = Object.keys(held).find((key) => !["old", "new", "all", "expect", "after"].includes(key))
     if (unknown !== undefined) throw new Error(`edit_file edit ${at + 1} has unknown field ${unknown}; ${EDIT_SHAPES}`)
@@ -173,7 +173,7 @@ const insertionOffset = (text: string, after: number, label: string): number => 
   throw new Error(`${label}.after ${after} is past the last line ${lines}`)
 }
 
-/** THE ANCHOR LADDER: an edit's old text is found exactly, then with line endings normalized, then line by line
+/** The anchor ladder: an edit's old text is found exactly, then with line endings normalized, then line by line
  * with trailing whitespace ignored, then with every line's indentation ignored (the replacement re-indented to the
  * file's own), then with typographic quotes, dashes and spaces read as their ASCII kin, and never further: no
  * edit-distance guess, no model repair. An absent old whose new already stands once is an edit already made. */
@@ -353,7 +353,7 @@ const locate = (text: string, lines: readonly string[], edit: Extract<Edit, { ki
     sites = lineSites(text, lines, edit, pass)
   }
   if (sites.length === 0) {
-    // THE STANDING EDIT: the new text already stands once where the old is absent; the edit was made
+    // The standing edit: the new text already stands once where the old is absent; the edit was made
     if (edit.replacement.trim() !== "" && offsetsOf(text, edit.replacement).length === 1) return []
     throw new Error(`${label}: ${absence(lines, edit.old, text, path)}`)
   }
@@ -421,7 +421,7 @@ export class FileTools {
   readonly tools: readonly Tool[]
   readonly #files: Files
   readonly #limits: FileLimits
-  /** THE AUTHOR'S OWN CONTENT NEEDS NO STANDING PROOF: per path, the content this tool last put there, by write_file
+  /** The author's own content needs no standing proof: per path, the content this tool last put there, by write_file
    * or edit_file, in this process's life; a path standing with exactly that content was seen, and write_file
    * replaces it without replace. */
   readonly #written = new Map<string, Address>()
@@ -488,7 +488,7 @@ export class FileTools {
         const args = withoutPlaceholders(argumentObject(memory, invocation.argument, name), ["from", "replace"])
         exactArguments(args, ["path"], ["text", "from", "replace"])
         const path = pathArgument(args, name)
-        // THE STANDING FILE: write_file creates. A file that stands is replaced only by naming its standing content,
+        // The standing file: write_file creates. A file that stands is replaced only by naming its standing content,
         // the compare value edit_file takes, so nothing is overwritten unseen and a whole rewrite is an explicit act
         // rather than the habit of the cheapest call; the author's own content, the last this tool put there, is
         // already seen. Writing the standing content again is the replay, not a change.
@@ -569,7 +569,7 @@ export class FileTools {
         if (current.kind !== "file") throw new Error(`${name} changes one file and ${path} is a directory; name a file under it`)
         if (current.size > this.#limits.bytes) throw new Error(past(path, current.size, name, this.#limits.bytes, "change it with bash (sed -i)"))
         const currentAddress = memory.append(fileBytes(current), [])
-        // THE REFUSAL NAMES THE CAUSE: an old text absent from a from that is not the standing content is a stale
+        // The refusal names the cause: an old text absent from a from that is not the standing content is a stale
         // compare value, not a copying error, and only a replay of an edit already made passes such a from. The
         // refusal carries the standing reference, the literal repair.
         const stale = !currentAddress.equals(expected)
@@ -581,7 +581,7 @@ export class FileTools {
         const resultBytes = encodeUtf8(applied.text)
         if (resultBytes.length > this.#limits.bytes) throw new Error(past(`the edited ${path}`, resultBytes.length, name, this.#limits.bytes, "change it with bash (sed -i)"))
         const result = memory.append(resultBytes, [])
-        // THE CHANGED LINES ARE THE RECEIPT: the new content stands as its own Block the receipt names, and only the
+        // The changed lines are the receipt: the new content stands as its own Block the receipt names, and only the
         // places that changed are quoted, so a one-line edit of a long file costs the window one line, not the file.
         const unchanged = currentAddress.equals(result)
         if (!unchanged && stale) throw staleRefusal()

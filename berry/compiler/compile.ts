@@ -5,7 +5,7 @@ import type { ContextDescriptorSource, SourceSet } from "./source-format.ts"
 
 const systemSymbol = (name: string): string => `${name}\u0000system`
 
-/** THE SKILL REFERENCE: `[[name]]` in a definition body names another definition's system Block. It is rendered as
+/** The skill reference: `[[name]]` in a definition body names another definition's system Block. It is rendered as
  * the name followed by the spelled reference (`name sha256:…`): the name is the handle the Model recalls, the
  * reference is its authority. The system Block carries the edge, so the skill is visible and `load` brings it into
  * the frame. Fenced code is left as written. */
@@ -14,7 +14,7 @@ const REFERENCE = new RegExp(`\\[\\[(${NAME})\\]\\]`, "g")
 
 type BodyPart = Uint8Array | Readonly<{ symbol: string; value: "reference" }>
 
-/** THE TRANSCLUSION: a line that is exactly `{{name}}` is another definition's body written here, whole. A teaching
+/** The transclusion: a line that is exactly `{{name}}` is another definition's body written here, whole. A teaching
  * whose trigger stands whenever this frame stands (an attached computer, a wall clock) is the frame's own words
  * from birth, not a load the model must think of; `[[name]]` stays for teachings only the model can see the need
  * of. Fenced code is left as written; an inclusion may include, never itself or an ancestor. */

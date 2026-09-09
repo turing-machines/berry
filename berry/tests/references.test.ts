@@ -8,7 +8,7 @@ const hex = (seed: string): string => (seed.repeat(64)).slice(0, 64)
 const a = "a1b2c3d4e5f6" + "0".repeat(52), b = "a1b2c3d4e5f6" + "1".repeat(52), c = hex("0123456789ab")
 const visible = [a, b, c]
 
-test("THE WINDOW SPEAKS SHORT: a visible address is resolved whole, by a unique prefix of at least SHORT_HEX digits, and never by a guess", () => {
+test("the window speaks short: a visible address is resolved whole, by a unique prefix of at least SHORT_HEX digits, and never by a guess", () => {
   assert.equal(resolveReference(visible, reference(Address.parse(c)))?.toString(), c, "whole and visible")
   assert.equal(resolveReference(visible, `sha256:${c.slice(0, SHORT_HEX)}`)?.toString(), c, "a unique short prefix")
   assert.equal(resolveReference(visible, `sha256:${c.slice(0, 20)}`)?.toString(), c, "any longer unique prefix")

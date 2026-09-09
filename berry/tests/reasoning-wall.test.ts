@@ -31,7 +31,7 @@ test("the reasoning wall ends a streamed spiral in flight: an empty limited gene
   }
   const generation = await new ResponsesModel(modelOptions(fetch, 1000)).generate(context)
   assert.deepEqual(generation, { items: [], finishReason: "limit", limit: REASONING_WALL_REASON })
-  assert.ok(spiralReason(generation.limit!), "THE WALL'S WORD: the processor counts the wall's rejection as the same spiral")
+  assert.ok(spiralReason(generation.limit!), "the wall's word: the processor counts the wall's rejection as the same spiral")
   assert.ok(sent >= 11 && sent < 40, `the stream stopped at the wall, not at the ceiling: ${sent} frames`)
   assert.equal(signal?.aborted, true)
   await new Promise((resolve) => setTimeout(resolve, 20))
@@ -71,7 +71,7 @@ test("a stream that ends before its final event is a broken connection the retry
   await assert.rejects(new ResponsesModel({ ...modelOptions(async () => new Response(created, { headers: { "content-type": "text/event-stream" } }), 1000), maxAttempts: 1 }).generate(context), /stream ended before its final event/)
 })
 
-test("THE WALL IN THE BUDGET'S UNIT: a hidden stream past reasoningWallMs with nothing visible ends as the same empty limited generation", async () => {
+test("the wall in the budget's unit: a hidden stream past reasoningWallMs with nothing visible ends as the same empty limited generation", async () => {
   let cancelled = false
   let sent = 0
   const encoder = new TextEncoder()

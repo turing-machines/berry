@@ -125,7 +125,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM HUP
 
-# CRASH-ONLY SUPERVISION: the record is durable and restart restores the
+# CRASH-only supervision: the record is durable and restart restores the
 # head, so an abnormal death of the host process (a V8 segfault, an OOM
 # kill, an uncaught host fault) is answered by relaunch, never by a dead
 # terminal. A graceful exit (status 0) ends the loop; abnormal exits

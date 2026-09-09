@@ -49,7 +49,7 @@ const defer = <T>() => {
   return { promise, resolve }
 }
 const text = (context: Context) => context.messages.filter(message => !isObservation(message)).flatMap(message => message.content.map(part => part.kind === "text" ? part.text : "")).join("\n")
-/** Words that keep the turn open ride with a call, as a model's ongoing turn does: THE CUT WORDS makes a limited
+/** Words that keep the turn open ride with a call, as a model's ongoing turn does: the cut words makes a limited
  * generation without a call a rejection, never an output. */
 const ongoing = (words: string): Generation => ({ items: [{ kind: "text", text: words }, { kind: "call", tool: "store", arguments: { value: words.slice(0, 64) } }], finishReason: "tool" })
 
@@ -447,7 +447,7 @@ test("a restored result from a closed frame cannot stand in for a summary of inh
   assert.ok(machine.registers.base.equals(origin))
 })
 
-test("THE WINDOW IS THE MODEL'S: compaction starts at the pressure of the provider's own token count over the catalog's context length, and the record carries the count", { timeout: 10_000 }, async () => {
+test("the window is the model's: compaction starts at the pressure of the provider's own token count over the catalog's context length, and the record carries the count", { timeout: 10_000 }, async () => {
   const memory = volatileMemory()
   const compact = descriptor(memory, "compact")
   const root = descriptor(memory, "root", [compact])
@@ -472,7 +472,7 @@ test("THE WINDOW IS THE MODEL'S: compaction starts at the pressure of the provid
   assert.equal(machine.status, "terminal")
 })
 
-test("ONE MORE AT THE WALL: a failed compactor is not retried below the bound, and is retried at the bound after the frame's own work", { timeout: 10_000 }, async () => {
+test("one more at the wall: a failed compactor is not retried below the bound, and is retried at the bound after the frame's own work", { timeout: 10_000 }, async () => {
   const memory = volatileMemory()
   const compact = descriptor(memory, "compact")
   const root = descriptor(memory, "root", [compact])
@@ -494,7 +494,7 @@ test("ONE MORE AT THE WALL: a failed compactor is not retried below the bound, a
   assert.equal(machine.status, "terminal")
 })
 
-test("THE RETURN CYCLE: the last admitted generation of a frame carries no tools, so a frame at its step limit ends with words", { timeout: 10_000 }, async () => {
+test("the return cycle: the last admitted generation of a frame carries no tools, so a frame at its step limit ends with words", { timeout: 10_000 }, async () => {
   const memory = volatileMemory()
   const worker = descriptor(memory, "worker")
   const root = descriptor(memory, "root", [worker])
@@ -519,7 +519,7 @@ test("THE RETURN CYCLE: the last admitted generation of a frame carries no tools
   assert.equal(machine.status, "terminal")
 })
 
-test("THE RETURN STANDS: a frame that returned at its last admitted generation with a child still open is joined with that return when the child lands, never killed at its limit", { timeout: 10_000 }, async () => {
+test("the return stands: a frame that returned at its last admitted generation with a child still open is joined with that return when the child lands, never killed at its limit", { timeout: 10_000 }, async () => {
   const memory = volatileMemory()
   const leaf = descriptor(memory, "leaf")
   const worker = descriptor(memory, "worker", [leaf])
@@ -551,7 +551,7 @@ test("THE RETURN STANDS: a frame that returned at its last admitted generation w
   assert.equal(machine.status, "terminal")
 })
 
-test("TWO WALLS, ONE PRESSURE: the model's fill and the projection's bytes each press on their own", () => {
+test("two walls, one pressure: the model's fill and the projection's bytes each press on their own", () => {
   const policy = { contextBytes: 4_000_000, contextTokens: 1000, contextPressure: 0.75 }
   assert.equal(pressed({ contextTokens: 1000, inputTokens: 100, outputTokens: 10, fill: 0.11 }, 2_500_000, policy), true, "a window empty in tokens and full of pictures presses by bytes")
   assert.equal(pressed({ contextTokens: 1000, inputTokens: 800, outputTokens: 20, fill: 0.82 }, 1_000, policy), true, "a full window presses by tokens whatever its bytes")

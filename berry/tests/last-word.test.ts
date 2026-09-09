@@ -18,7 +18,7 @@ const descriptor = (memory: Memory, name: string, tools: readonly Address[] = []
   return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" } }, edges.findIndex(edge => edge.equals(system))), edges)
 }
 
-test("THE LAST WORD IS ASKED AGAIN: a rejected generation does not count against the frame's limit, so a frame whose last words were refused returns on the next ask", async () => {
+test("the last word is asked again: a rejected generation does not count against the frame's limit, so a frame whose last words were refused returns on the next ask", async () => {
   const memory = volatileMemory()
   const worker = descriptor(memory, "worker")
   const root = descriptor(memory, "root", [worker])

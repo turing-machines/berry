@@ -8,9 +8,9 @@ export type ComputerEvent =
   | Readonly<{ kind: "stdout" | "stderr"; bytes: Uint8Array }>
   | Readonly<{ kind: "exit"; code: number | null; signal: string | null; left?: readonly string[]; overflow?: number; unknown?: true }>
 
-/** THE PROCESS IS THE COMPUTER'S: a launched process belongs to the computer it runs on. The machine holds an
+/** The process is the computer's: a launched process belongs to the computer it runs on. The machine holds an
  * attachment: byte writes, stdin close and ordered output events. stop ends the process; release ends the
- * attachment only, and the process stays as the computer keeps it. THE PROCESS JOURNAL: a computer that keeps one
+ * attachment only, and the process stays as the computer keeps it. The process journal: a computer that keeps one
  * writes the process's output to a journal at a known place, named by `journal`, so any reader, this machine after
  * a restart or a shell line, can read what the process said and is saying. */
 export interface ComputerProcess {

@@ -100,7 +100,7 @@ export const checkDeepIntegrity = (memory: Memory, machine: Machine, trace: read
     const own = line(memory, at, undefined, "computation")
     assert.ok(computationStart(state.registers).equals(own[0]!.address), "context must start at this computation's origin or frame")
     assert.ok(state.registers.tag.equals(machine.registers.tag), "nested calls preserve the root tag")
-    // THE WINDOW SPEAKS SHORT: the record keeps whole addresses; the window spells the visible ones short.
+    // The window speaks short: the record keeps whole addresses; the window spells the visible ones short.
     const spellings = shortSpellings(compiled.addresses)
     const assistantContent = own.flatMap(({ event }) => event.kind === "output" ? [event.items.filter(isOutputContent)] : event.kind === "return" ? [decodeContent(memory.get(event.value)!)] : [])
     assert.deepEqual(compiled.messages.flatMap(message => message.role === "assistant" ? [message.content.map(part => part.kind === "text" ? part : { kind: "data", address: part.address, mediaType: part.mediaType })] : []),

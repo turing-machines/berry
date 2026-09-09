@@ -188,7 +188,7 @@ test("child progress does not wake a stopped parent, but operator input does", (
   assert.equal(processor.status(joined), "ready")
 })
 
-test("THE RETURN STANDS: a return at the frame's last admitted generation stays its result while its open children land, and the join takes it", () => {
+test("the return stands: a return at the frame's last admitted generation stays its result while its open children land, and the join takes it", () => {
   const memory = volatileMemory()
   const processor = new Processor(memory, options)
   const leaf = descriptor(memory, "leaf")
@@ -201,7 +201,7 @@ test("THE RETURN STANDS: a return at the frame's last admitted generation stays 
   const grandchild = processor.state(called).children[0]!.head
   const last = processor.observation(called, appendValue(memory, { computation: { lastGeneration: true } }))
   const admitted = processor.state(last)
-  assert.ok(admitted.status === "ready" && admitted.compiled.lastGeneration && admitted.compiled.context.toolChoice === "none" && admitted.compiled.context.tools.length > 0, "THE RETURN CYCLE KEEPS THE PREFIX: the last admitted generation declares its tools and accepts no call")
+  assert.ok(admitted.status === "ready" && admitted.compiled.lastGeneration && admitted.compiled.context.toolChoice === "none" && admitted.compiled.context.tools.length > 0, "the return cycle keeps the prefix: the last admitted generation declares its tools and accepts no call")
   assert.match(admitted.status === "ready" ? admitted.compiled.context.messages.at(-1)!.content[0]!.kind === "text" ? (admitted.compiled.context.messages.at(-1)!.content[0] as { text: string }).text : "" : "", /This is the last generation admitted to this invocation: no call is accepted, the words that end this turn are its return/)
   const returned = processor.step(processor.state(last), ScriptedModel.say("the note"))
   assert.equal(readEvent(memory, returned).kind, "return")

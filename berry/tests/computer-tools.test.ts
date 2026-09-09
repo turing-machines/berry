@@ -475,7 +475,7 @@ const hostTools = (workspace: string): ComputerTools => new ComputerTools(new Ho
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-test("THE PROCESS IS THE COMPUTER'S: a spawned process outlives a cancelled run and the machine's shutdown while writing to its stdout; the foreground line shutdown interrupts is stopped", { timeout: 15_000 }, async () => {
+test("the process is the computer's: a spawned process outlives a cancelled run and the machine's shutdown while writing to its stdout; the foreground line shutdown interrupts is stopped", { timeout: 15_000 }, async () => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-process-law-"))
   const tools = hostTools(workspace)
   const memory = volatileMemory()
@@ -555,7 +555,7 @@ test("bash runs one line to termination and its receipt is data: exit code, stre
   }
 })
 
-test("THE WALL RELEASES THE LINE: past timeoutMs the wait ends and the line goes on as a process the receipt names; stdin reads on to its exit", { timeout: 15000 }, async () => {
+test("the wall releases the line: past timeoutMs the wait ends and the line goes on as a process the receipt names; stdin reads on to its exit", { timeout: 15000 }, async () => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-bash-wall-"))
   const tools = hostTools(workspace)
   const memory = volatileMemory()
@@ -675,7 +675,7 @@ test("a wait never outlives the run: the foreground wall stands at the run's rem
   }
 })
 
-test("THE RECEIPT NAMES THE SHELL'S FACTS: the directory the line started in, the survivors it left, and the batch it ran in", { timeout: 15000 }, async () => {
+test("the receipt names the shell's facts: the directory the line started in, the survivors it left, and the batch it ran in", { timeout: 15000 }, async () => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-shell-facts-"))
   mkdirSync(join(workspace, "sub"))
   const tools = hostTools(workspace)
@@ -709,7 +709,7 @@ test("THE RECEIPT NAMES THE SHELL'S FACTS: the directory the line started in, th
   }
 })
 
-test("THE STOP ENDS THE GROUP: a released line's child that ignores SIGTERM does not outlive the stop, and the receipt names only true escapees", { timeout: 20000 }, async () => {
+test("the stop ends the group: a released line's child that ignores SIGTERM does not outlive the stop, and the receipt names only true escapees", { timeout: 20000 }, async () => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-wall-group-"))
   const tools = hostTools(workspace)
   const memory = volatileMemory()
@@ -729,7 +729,7 @@ test("THE STOP ENDS THE GROUP: a released line's child that ignores SIGTERM does
   }
 })
 
-test("stdin to a process that has exited writes nothing and delivers the exit; THE RECEIPT FITS ITS WINDOW: two streams share one inline bound", { timeout: 15000 }, async () => {
+test("stdin to a process that has exited writes nothing and delivers the exit; the receipt fits its window: two streams share one inline bound", { timeout: 15000 }, async () => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-stdin-exited-"))
   const tools = hostTools(workspace)
   const memory = volatileMemory()
@@ -752,7 +752,7 @@ test("stdin to a process that has exited writes nothing and delivers the exit; T
   }
 })
 
-test("THE PROCESS JOURNAL: output rests under a known directory with pid and exit, is kept after the end, is attached again by a later computer, and stops a process past its bound", { timeout: 20000 }, async () => {
+test("the process journal: output rests under a known directory with pid and exit, is kept after the end, is attached again by a later computer, and stops a process past its bound", { timeout: 20000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "berry-journal-"))
   const journal = join(root, "journal")
   const first = new HostComputer({ root, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 200, journal, journalBytes: 4_000 })
@@ -766,7 +766,7 @@ test("THE PROCESS JOURNAL: output rests under a known directory with pid and exi
     assert.equal(readFileSync(join(journal, id, "out"), "utf8"), "hello\n", "the journal holds what the process said")
     const pid = Number(readFileSync(join(journal, id, "pid"), "utf8").trim())
     assert.ok(alive(pid), "the pid file names the live process")
-    assert.deepEqual(JSON.parse(readFileSync(join(journal, id, "launch"), "utf8")), { command: "echo hello; sleep 3; echo bye", cwd: ".", environment: [] }, "THE RECORDED LAUNCH: the journal spells what was launched")
+    assert.deepEqual(JSON.parse(readFileSync(join(journal, id, "launch"), "utf8")), { command: "echo hello; sleep 3; echo bye", cwd: ".", environment: [] }, "the recorded launch: the journal spells what was launched")
     tools.shutdown()
     await pause(100)
     assert.ok(alive(pid), "release lets the process be")

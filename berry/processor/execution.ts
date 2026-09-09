@@ -7,7 +7,7 @@ import type { Tool, ToolInvocation, ToolSet } from "./invocation.ts"
 import { eventReader, isInvocation, requestId, type Event, type EventReader } from "./record.ts"
 import { advanceRegisters, computationStart, predecessor, type Line, type Registers } from "./registers.ts"
 
-/** THE RETURN CYCLE: an observation stating that the generation it admits is the frame's last makes the return
+/** The return cycle: an observation stating that the generation it admits is the frame's last makes the return
  * that generation gives the frame's result: its window carries no tools, and the results its open children deliver
  * afterwards are recorded after the return without asking it again. */
 export const statesLastGeneration = (block: Block | undefined): boolean => {
@@ -18,7 +18,7 @@ export const statesLastGeneration = (block: Block | undefined): boolean => {
   } catch { return false }
 }
 
-/** THE RETURN STANDS: the return that the line's newest events follow through results and selections alone; it is
+/** The return stands: the return that the line's newest events follow through results and selections alone; it is
  * the frame's result once its children have joined. Absent when a decision came after it or none was made. */
 export const standingReturn = (memory: Memory, head: Address, read: EventReader = eventReader(memory)): Extract<Event, { kind: "return" }> | undefined => {
   let cursor: Address | undefined = head

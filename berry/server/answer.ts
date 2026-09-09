@@ -1,6 +1,6 @@
 import type { ServerResponse } from "node:http"
 
-/** THE DOOR'S ANSWER: every door of the machine answers under the one
+/** The door's answer: every door of the machine answers under the one
  * CORS header, a page or a receipt as JSON, and one fault shape —
  * `{ fault: { code, hint? } }` — so a client reads every refusal the same
  * way whichever door refused. */

@@ -23,7 +23,7 @@ const descriptor = (memory: Memory, name: string, tools: readonly Address[] = []
   return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" } }, edges.findIndex(edge => edge.equals(system))), edges)
 }
 const text = (context: Context) => context.messages.flatMap(message => message.content.map(part => part.kind === "text" ? part.text : "")).join("\n")
-/** Words that keep the turn open ride with a call: THE CUT WORDS makes a limited generation without a call a rejection. */
+/** Words that keep the turn open ride with a call: the cut words makes a limited generation without a call a rejection. */
 const ongoing = (words: string): Generation => ({ items: [{ kind: "text", text: words }, { kind: "call", tool: "store", arguments: { value: words.slice(0, 64) } }], finishReason: "tool" })
 /** The call's receipt lands, so the line stands ready again as it did after words alone. */
 const landed = (processor: Processor, memory: Memory, head: Address): Address => {

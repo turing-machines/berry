@@ -23,7 +23,7 @@ export interface HeadStorage {
 /** Model selection is Machine scheduling state, judged fresh from the record at the registers' head; it is never embedded in a Block. */
 export type ModelSelection = (target: Address, registers: Registers) => Model
 
-/** THE NUMERIC FACE: a value's numbers, booleans and nulls are diagnostics; its words are payload and stay in the record. */
+/** The numeric face: a value's numbers, booleans and nulls are diagnostics; its words are payload and stay in the record. */
 export type Facts = Readonly<Record<string, number | boolean | null>>
 
 export type MachineTrace =
@@ -53,26 +53,26 @@ export type MachineOptions = Readonly<{
   heads: HeadStorage
   model: ModelSelection
   resultBytes: number
-  /** THE PICTURES SCROLL: bytes of pictures a window shows, newest first; the composition ties it to the byte bound. */
+  /** The pictures scroll: bytes of pictures a window shows, newest first; the composition ties it to the byte bound. */
   mediaBytes?: number
   tools?: readonly Tool[]
   observe?: MachineObserver
   yield?: (signal?: AbortSignal) => Promise<void>
   frameSteps?: number
   clock?: () => number
-  /** ONE CLOCK: the deadline is an instant on the machine's clock, not a span from each run's start, so every run
+  /** One clock: the deadline is an instant on the machine's clock, not a span from each run's start, so every run
    * opened under it observes the same remaining wall clock the operator quotes; the observation counts it down. */
   deadlineAt?: number
-  /** THE CLOCK'S ZERO RESERVES THE RETURN: within this many milliseconds of the deadline the next generation is the
+  /** The clock's zero reserves the return: within this many milliseconds of the deadline the next generation is the
    * last admitted, compiled without tools so its words are the return; at zero no generation is admitted. */
   returnReserveMs?: number
-  /** THE OBSERVATION NAMES WHAT LIVES: what the composition holds alive outside the record (attached processes),
+  /** The observation names what lives: what the composition holds alive outside the record (attached processes),
    * sampled into the observation before each generation. */
   live?: () => readonly Json[]
   /** Portable working-window bound. An inherited frame also reserves one frozen
    * source window; automatic compaction starts at half the working bound. */
   contextBytes?: number
-  /** THE WINDOW IS THE MODEL'S: the selected model's context length in its own tokens, when the catalog names it;
+  /** The window is the model's: the selected model's context length in its own tokens, when the catalog names it;
    * with it, the fill is the provider's own count of the last generation, and compaction starts at contextPressure
    * (default 0.75) of the length. Without it, the projection's bytes stand in, at half of contextBytes. */
   contextTokens?: () => number | undefined
@@ -369,7 +369,7 @@ export class Machine {
           const elapsedMilliseconds = now === undefined || budget.started === undefined ? undefined : now - budget.started
           if (elapsedMilliseconds !== undefined && elapsedMilliseconds < 0) throw new Error("machine clock precedes run start")
           const remainingMilliseconds = this.#remainingMs(now)
-          // THE CLOCK'S ZERO RESERVES THE RETURN: at zero nothing more is admitted; within the reserve, one last
+          // The clock's zero reserves the return: at zero nothing more is admitted; within the reserve, one last
           // generation without tools, so the frame ends with words before the deadline and not after it.
           if (remainingMilliseconds === 0) { this.#observe?.({ kind: "machine.exhausted", head: state.registers.head.toString() }); return scope.head() }
           // the reserve is measured: the return's reserve holds the constant plus one generation at this machine's
@@ -388,7 +388,7 @@ export class Machine {
             computation: {
               request: state.compiled.context.request,
               modelSteps: { admitted: frameSteps + 1, ...(frameLimit === undefined ? {} : { limit: frameLimit, remaining: frameLimit - frameSteps - 1 }) },
-              // THE RETURN CYCLE: the observation states that this is the frame's last admitted generation; the
+              // The return cycle: the observation states that this is the frame's last admitted generation; the
               // processor then compiles it without tools, so a frame at its step limit ends with words.
               ...((frameLimit !== undefined && frameSteps + 1 === frameLimit) || atReserve ? { lastGeneration: true } : {}),
             },
@@ -426,7 +426,7 @@ export class Machine {
           if (this.#yield !== undefined) await this.#yield(cancellation)
           cancellation.throwIfAborted()
           const stepped = this.#processor.step(state, generation, scope.head())
-          // THE LAST WORD IS ASKED AGAIN, once: a frame at its last admitted generation whose words were refused is
+          // The last word is asked again, once: a frame at its last admitted generation whose words were refused is
           // asked for its return one more time instead of ending without one; a frame that fails that ask too ends
           // at its limit, so a broken child cannot spin on its caller's budget.
           if (frameLimit !== undefined && frameSteps === frameLimit && !lastWordAsked && readEvent(this.#memory, stepped).kind === "rejection") { lastWordAsked = true; frameSteps -= 1 }

@@ -69,7 +69,7 @@ test("address rejection suggests a unique visible transcription repair without r
   assert.deepEqual(visible.addresses, [correct])
   const storage = new VolatileStorage()
   const memory = new Memory({ read: (key) => storage.read(key), write: () => { assert.fail("a rejected spelling must not append a value") } })
-  // THE WINDOW SPEAKS SHORT: a hex spelling of at least SHORT_HEX digits is a prefix that names no visible Block;
+  // The window speaks short: a hex spelling of at least SHORT_HEX digits is a prefix that names no visible Block;
   // a longer or non-hex spelling is not a reference at all. Both carry the nearby repair and record nothing.
   for (const typo of [correct.slice(1), `${correct}a`, `g${correct.slice(1)}`]) {
     const prefix = /^[0-9a-f]{12,64}$/.test(typo)

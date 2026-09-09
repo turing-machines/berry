@@ -36,7 +36,7 @@ export type ComputerTrace =
   | Readonly<{ kind: "computer.release"; process: string; outputBytes: number }>
   | Readonly<{ kind: "computer.shutdown"; sessions: number; foreground: number }>
 
-/** A WAIT NEVER OUTLIVES THE RUN: a wait stands at the lesser of what was asked and the run's remaining wall clock. */
+/** A wait never outlives the run: a wait stands at the lesser of what was asked and the run's remaining wall clock. */
 const withinRun = (ms: number, invocation: ToolInvocation): number => invocation.remainingMs === undefined ? ms : Math.max(1, Math.min(ms, invocation.remainingMs))
 
 const bound = (name: string, value: Json | undefined, fallback: number): number => {
@@ -111,7 +111,7 @@ export class ComputerTools {
     this.#revived = this.#revive()
   }
 
-  /** THE ATTACHMENT SURVIVES THROUGH THE JOURNAL: at birth every process the computer still keeps under a journal
+  /** The attachment survives through the journal: at birth every process the computer still keeps under a journal
    * is attached again under its own identity, so a machine that restarts reads on from what it left running. */
   async #revive(): Promise<void> {
     const identities = this.#computer.attached?.() ?? []
@@ -132,7 +132,7 @@ export class ComputerTools {
     return this.#revived
   }
 
-  /** THE PROCESS IS THE COMPUTER'S: shutdown stops the foreground lines it interrupts and lets every session go; a
+  /** The process is the computer's: shutdown stops the foreground lines it interrupts and lets every session go; a
    * spawned process stays as the computer keeps it, like a file the machine wrote. */
   async shutdown(): Promise<void> {
     this.#observe?.({ kind: "computer.shutdown", sessions: this.#sessions.size, foreground: this.#foreground.size })
@@ -164,7 +164,7 @@ export class ComputerTools {
     return session
   }
 
-  /** THE OBSERVATION NAMES WHAT LIVES: the processes attached to this machine, for the observation before a generation. */
+  /** The observation names what lives: the processes attached to this machine, for the observation before a generation. */
   ledger(): readonly Json[] {
     return [...this.#sessions.entries()].filter(([, session]) => !session.exited).map(([process, session]) => ({ process, state: "running", ...session.standing }))
   }
@@ -174,7 +174,7 @@ export class ComputerTools {
   async #session(name: string): Promise<Session> {
     const exact = this.#sessions.get(name)
     if (exact !== undefined) return exact
-    // THE ATTACHMENT SURVIVES THROUGH THE JOURNAL: an identity this machine never held may stand on the computer
+    // The attachment survives through the journal: an identity this machine never held may stand on the computer
     // from an earlier life; its journal is attached on demand, live or ended.
     if (IDENTITY.test(name.split(":")[0] ?? "") && !this.#ended.has(name)) {
       const process = await this.#computer.attach?.(name, new AbortController().signal).catch(() => undefined)
@@ -247,10 +247,10 @@ export class ComputerTools {
           const left = exit?.kind === "exit" ? exit.left : undefined
           const out = stream("stdout")
           const err = stream("stderr")
-          // THE RECEIPT FITS ITS WINDOW: both streams share one inline bound, so the receipt is read whole.
+          // The receipt fits its window: both streams share one inline bound, so the receipt is read whole.
           const inline = out.length + err.length <= INLINE_BYTES ? INLINE_BYTES : Math.floor(INLINE_BYTES / 2)
           const road = spawnRoad(this.#persistent)
-          // THE WALL RELEASES THE LINE: past its wall the line is not killed but let go as a process the machine
+          // The wall releases the line: past its wall the line is not killed but let go as a process the machine
           // holds, so no work is lost and the model reads on with stdin or ends it with stop.
           if (run.timedOut) this.#sessions.set(id, session)
           const notes = [

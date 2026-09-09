@@ -11,7 +11,7 @@ export const deepArgument = (context: Context): Readonly<Record<string, Json>> =
   assert.ok(first?.kind === "text")
   const value = first.text.split("\nArgument: ")[1]?.split("\nArgument address:")[0]
   assert.ok(value !== undefined)
-  // THE WINDOW SPEAKS SHORT: the argument is read as the record keeps it, every spelling the window resolves whole.
+  // The window speaks short: the argument is read as the record keeps it, every spelling the window resolves whole.
   return jsonObject(parseJson(canonicalized(context.addresses, value)), "argument")
 }
 

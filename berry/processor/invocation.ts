@@ -13,7 +13,7 @@ import { parseReference, reference, REFERENCE_PATTERN, REFERENCE_PREFIX, textRef
 const CALL_OPERANDS = ["tool", "argument"] as const
 export const CALL_NAME = "call"
 
-/** THE TOOL LIST IS FIXED AT BIRTH: the callable surface a frame offers is the same for its whole life, so the
+/** The tool list is fixed at birth: the callable surface a frame offers is the same for its whole life, so the
  * provider's request prefix never moves and stays cacheable; `call` is always declared, its target a plain reference
  * string that execution validates by visibility, and the refusal names what is visible. */
 export const callDefinition: ToolDefinition = toolDefinition({
@@ -87,7 +87,7 @@ export const appendValue = (memory: Memory, value: Json, name = "value", check =
   return encoded instanceof Address ? encoded : memory.append(encoded.data(), encoded.edges)
 }
 
-/** THE RECORD KEEPS THE WHOLE ADDRESS: every spoken reference the window resolves is spelled whole before the value
+/** The record keeps the whole address: every spoken reference the window resolves is spelled whole before the value
  * enters the record, so an argument's edges and its text agree whatever the model wrote. */
 const canonicalValue = (context: Context, value: Json): Json =>
   typeof value === "string" ? canonicalized(context.addresses, value)
@@ -126,7 +126,7 @@ export const encodeInvocation = (invocation: Invocation): Readonly<{ tool: strin
  * batch is the number of invocations the same generation launched alongside, one when it launched this alone. */
 export type ToolInvocation = Pick<Invocation, "tool" | "argument"> & Readonly<{ request: Address; slot: number; remainingMs?: number; batch?: number }>
 
-/** THE LINE IS THE UNIT: a window over a text value an invocation returns is a range of lines, 1-based and
+/** The line is the unit: a window over a text value an invocation returns is a range of lines, 1-based and
  * inclusive; the projection shows it and states the next range in the spelling its tool supplies. Words have no
  * byte windows; a value that is not text is shown by its head and placed on the computer for the rest. */
 export type Window = Readonly<{ kind: "lines"; start: number; end?: number; continuation: (nextLine: number, span: number) => string }>
@@ -184,7 +184,7 @@ export const argumentObject = (memory: Memory, address: Address, name: string): 
   if (block === undefined) throw new Error(`${name} argument does not stand: ${address}`)
   let value: Json
   try { value = decodeJson(block.data()) } catch {
-    // THE REFUSAL NAMES THE CAUSE: a Block of text handed as the argument itself is not the object of parameters
+    // The refusal names the cause: a Block of text handed as the argument itself is not the object of parameters
     const head = decodeUtf8(block.data().slice(0, 40), false)
     throw new Error(`${name} argument must be a JSON object of its parameters, and this argument Block is not canonical JSON (${block.data().length} bytes beginning ${JSON.stringify(head)}); to hand a Block's content to a tool, name its sha256: reference in the field that takes one`)
   }

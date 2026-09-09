@@ -164,7 +164,7 @@ test("link preserves operand roles across edge permutations and shared targets",
   assert.deepEqual(values(shared), ["left", "left"])
 })
 
-test("THE TRANSCLUSION: {{name}} writes another definition's body whole, outside fences, never itself", () => {
+test("the transclusion: {{name}} writes another definition's body whole, outside fences, never itself", () => {
   const memory = volatileMemory()
   const doc = (name: string, body: string): readonly [string, ContextDescriptorSource] => [name, Object.freeze({ name, description: name, parameters: { type: "object" }, tools: Object.freeze([]), body })]
   const source = new Map([doc("main", "head\n{{part}}\n```\n{{part}}\n```\ntail"), doc("part", "one\n{{leaf}}"), doc("leaf", "two")])
@@ -198,7 +198,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   assert.deepEqual(named, [], "the shell names no skill by reference")
   assert.deepEqual(system.edges, [], "a transcluded teaching is words, not an edge")
   assert.doesNotMatch(text, /\[\[|\{\{|frontmatter|SKILL\.md|Programs:/)
-  assert.match(text, /# computer work[\s\S]*# terminal work/, "THE TRANSCLUSION: the teachings whose triggers always stand are the shell's own words from birth")
+  assert.match(text, /# computer work[\s\S]*# terminal work/, "the transclusion: the teachings whose triggers always stand are the shell's own words from birth")
   assert.equal(closure(memory, root).length, 8, "four routines with their systems; the transcluded teachings are no separate Blocks")
   const processor = new Processor(memory, processorOptions)
   const supplied = argument(memory)
@@ -396,7 +396,7 @@ test("a noncallable target rejection hints only a unique already-visible callabl
   for (const targets of [[], [child, other]]) {
     const start = processor.origin(root, appendValue(memory, { targets: targets.map(reference), data: reference(data) }))
     const call = processor.compile(start).tools.find((tool) => tool.name === "call")
-    assert.deepEqual(call?.parameters["properties"], { tool: { type: "string", pattern: REFERENCE_PATTERN }, argument: {} }, "THE TOOL LIST IS FIXED AT BIRTH: call is declared whatever is visible, its target validated by visibility")
+    assert.deepEqual(call?.parameters["properties"], { tool: { type: "string", pattern: REFERENCE_PATTERN }, argument: {} }, "the tool list is fixed at birth: call is declared whatever is visible, its target validated by visibility")
     const head = processor.step(processor.state(start), ScriptedModel.call("call", { tool: reference(data), argument: {} }))
     const rejection = readEvent(memory, head)
     assert.ok(rejection.kind === "rejection")
@@ -414,7 +414,7 @@ test("loading a graph exposes callable references without promoting data or hidd
   const root = descriptor(memory, "root", "ROOT")
   const processor = new Processor(memory, processorOptions)
   const origin = processor.origin(root, appendValue(memory, { directory: reference(directory) }))
-  assert.equal(processor.compile(origin).tools.some((tool) => tool.name === "call"), true, "THE TOOL LIST IS FIXED AT BIRTH: the surface does not grow when a callable reference is loaded")
+  assert.equal(processor.compile(origin).tools.some((tool) => tool.name === "call"), true, "the tool list is fixed at birth: the surface does not grow when a callable reference is loaded")
   let head = processor.step(processor.state(origin), ScriptedModel.call("load", { from: reference(directory) }))
   head = await executeResult(processor, memory, head)
   const before = exportBundle(memory, head)
@@ -451,11 +451,11 @@ test("store observations retain structured values and opaque Blocks retain their
     const result = JSON.parse(projected.output).result as { address: string; value: Json }
     const stored = appendValue(memory, value)
     assert.deepEqual(JSON.parse(projected.output).result, spoken(shown, { address: reference(stored), value }))
-    assert.equal(result.address.length, REFERENCE_PREFIX.length + SHORT_HEX, "THE WINDOW SPEAKS SHORT: the window spells the stored address by its unique short prefix")
+    assert.equal(result.address.length, REFERENCE_PREFIX.length + SHORT_HEX, "the window speaks short: the window spells the stored address by its unique short prefix")
     head = processor.step(processor.state(head), ScriptedModel.call("load", { from: result.address }))
     const loading = invocationAt(memory, head, 0)
     assert.ok(loading.kind === "invoke")
-    assert.deepEqual(decodeJson(memory.get(loading.argument)!.data()), { from: reference(stored) }, "THE RECORD KEEPS THE WHOLE ADDRESS: the short spelling the model wrote is canonical in the argument Block")
+    assert.deepEqual(decodeJson(memory.get(loading.argument)!.data()), { from: reference(stored) }, "the record keeps the whole address: the short spelling the model wrote is canonical in the argument Block")
     assert.deepEqual(memory.get(loading.argument)!.edges.map(String), [stored.toString()], "the argument Block carries the whole edge though the window showed it short")
     head = await executeResult(processor, memory, head)
     const loaded = responsesInput(processor.compile(head)).at(-1)
@@ -545,7 +545,7 @@ test("result projection folds every large Block and load reads bounded spans", a
   head = await executeResult(processor, memory, head)
   const folded = messageText(processor.compile(head).messages.at(-1))
   assert.match(folded, /^Partial view of this Block\./)
-  assert.match(folded, /1 lines · showing lines 1:1 · line 1 is 10 bytes and is shown to its 4th byte; write_file \{path, from\} places the whole value on the computer to read there \(cut -c\) \(end\)\n"abc$/, "THE LINE IS THE UNIT: one line past the bound is shown to its Kth byte with the road, never paged by bytes")
+  assert.match(folded, /1 lines · showing lines 1:1 · line 1 is 10 bytes and is shown to its 4th byte; write_file \{path, from\} places the whole value on the computer to read there \(cut -c\) \(end\)\n"abc$/, "the line is the unit: one line past the bound is shown to its Kth byte with the road, never paged by bytes")
   assert.ok(processor.compile(head).addresses.includes(stored.toString()))
   const wire = responsesInput(processor.compile(head)).at(-1)
   assert.ok(wire?.type === "function_call_output" && typeof wire.output === "string")
@@ -600,7 +600,7 @@ test("a generation that carried nothing is a rejection that teaches, not an empt
   assert.equal(readEvent(memory, reasoned).kind, "rejection", "hidden reasoning that ended the generation on an idle line is the same lapse")
   const partial = processor.step(processor.state(origin), { items: [{ kind: "text", text: "half" }], finishReason: "limit" })
   const cut = readEvent(memory, partial)
-  assert.ok(cut.kind === "rejection" && cut.reason.startsWith("the output limit cut the words before any tool call"), "THE CUT WORDS: words the limit cut before any call are not a decision and never enter the window")
+  assert.ok(cut.kind === "rejection" && cut.reason.startsWith("the output limit cut the words before any tool call"), "the cut words: words the limit cut before any call are not a decision and never enter the window")
 })
 
 test("stop hands off visible artifact references and never grants a hidden address", async () => {
@@ -1218,7 +1218,7 @@ test("Machine feeds rejected generations and connected-tool failures back to the
   assert.deepEqual(machine.trace().events.map(({ event }) => event.kind), ["origin", "observation", "rejection", "observation", "output", "result", "observation", "return"])
 })
 
-test("THE LOOP GUARD'S TEETH: a call the line's latest results answered three times in a row with one value is rejected, not run", () => {
+test("the loop guard's teeth: a call the line's latest results answered three times in a row with one value is rejected, not run", () => {
   const memory = volatileMemory()
   const root = descriptor(memory, "root", "ROOT")
   const processor = new Processor(memory, processorOptions)
@@ -1244,7 +1244,7 @@ test("THE LOOP GUARD'S TEETH: a call the line's latest results answered three ti
   assert.equal(readEvent(memory, ask(varying, "a poll", appendValue(memory, { tick: 4 }))).kind, "result", "a call whose value changes is progress, never a repeat")
 })
 
-test("THE PICTURES SCROLL: pictures stand in the window newest first within mediaBytes; an older one is named by reference and size", () => {
+test("the pictures scroll: pictures stand in the window newest first within mediaBytes; an older one is named by reference and size", () => {
   const memory = volatileMemory()
   const root = descriptor(memory, "root", "ROOT")
   const processor = new Processor(memory, { ...processorOptions, mediaBytes: 250 })

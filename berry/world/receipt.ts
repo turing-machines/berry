@@ -27,7 +27,7 @@ export const textOrHex = (bytes: Uint8Array): Json => {
   try { return meterRepeats(decodeUtf8(bytes)) } catch { return { hex: encodeHex(bytes) } }
 }
 
-/** THE METER: a line repeated three times or more in a row is written once and counted, so a progress loop, a
+/** The meter: a line repeated three times or more in a row is written once and counted, so a progress loop, a
  * poll's refrain or a retry's chorus costs the window one line. Whole-line equality only; a blank run stays. The
  * byte counts on the receipt remain the bytes that came. */
 export const meterRepeats = (text: string): string => {
@@ -51,7 +51,7 @@ export const eventJson = (memory: Memory, event: ComputerEvent, inline = INLINE_
   ? { exit: { code: event.code, signal: event.signal, ...(event.left === undefined ? {} : { left: [...event.left] }), ...(event.overflow === undefined ? {} : { overflow: event.overflow }), ...(event.unknown === undefined ? {} : { unknown: true, note: "the process ended while no machine held it; its exit code was not seen, its output is the journal's" }) } }
   : { [event.kind]: streamJson(memory, event.bytes, inline) }
 
-/** THE OBSERVATION ROAD: a stream within the inline bound rests in the receipt; a longer one rests once as an
+/** The observation road: a stream within the inline bound rests in the receipt; a longer one rests once as an
  * addressed Block the receipt names with its size and head, so the model pages it with load or places it with
  * write_file {from} without retyping a character. */
 export const streamJson = (memory: Memory, bytes: Uint8Array, inline = INLINE_BYTES): Json => {

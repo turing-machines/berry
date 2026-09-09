@@ -29,7 +29,7 @@ type ModelEntry = Readonly<{
   /** Lowest supported wire effort, verified for this model/endpoint. Unknown
    * capabilities leave provider defaults intact rather than guessing. */
   reasoningFloor?: ReasoningEffort
-  /** THE UPSTREAM IS NAMED: a router (the openrouter protocol) serves one wire id from several hosts whose serving
+  /** The upstream is named: a router (the openrouter protocol) serves one wire id from several hosts whose serving
    * stacks differ — measured on minimax/minimax-m3: one host's tool-call parser dropped a third of the model's calls
    * and finished `stop` with the words alone (the machine read an honest halt and the run ended mid-task), the
    * vendor's own host dropped none in 16 — so an entry may pin the hosts it runs on, in order, no fallback beyond. */

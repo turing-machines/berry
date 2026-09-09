@@ -45,7 +45,7 @@ const text = (value: Json | undefined, name: string): string => {
   return value
 }
 
-/** WHOLE IN STRUCTURE, MENDED IN FLAVOR: an argument is read only once its structure closed, every object, array and
+/** Whole in structure, mended in flavor: an argument is read only once its structure closed, every object, array and
  * string it opened ended, since a cut argument repairs into a whole one that says something else, a truncated file
  * written in silence; a closed structure in a provider's flavor (bare words, single quotes) is then repaired. */
 const parsedArguments = (value: Json | undefined): Json => {
@@ -167,7 +167,7 @@ export const responsesGeneration = (identity: ResponsesIdentity, response: Respo
   const ids = calls.map(item => text(item["call_id"], "call ID"))
   if (new Set(ids).size !== ids.length) throw new Error("Responses output has duplicate call IDs")
   const continuation = { mediaType: continuationMediaType, data: encodeJson({ ...identity, output }) }
-  // THE CUT CALL: a call the limit interrupted, or whose argument text did not arrive whole whatever status the
+  // The cut call: a call the limit interrupted, or whose argument text did not arrive whole whatever status the
   // provider spells, delivers no argument: a cut argument repairs into a whole one that says something else. The
   // rejection says what the codec saw: the limit only when the provider says the limit ended the response.
   if (ids.length > 0 && (response.status === "incomplete" || !calls.every(delivered))) return Object.freeze({

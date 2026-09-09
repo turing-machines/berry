@@ -152,7 +152,7 @@ Markdown frontend `[[name]]` inside a definition body is a reference to that
 definition's system Block, rendered as the name followed by the spelled
 reference: the linker spells it and the body's system Block carries it as an
 edge, so the skill it names is visible to the Model and `load`
-brings it into the frame. THE TRANSCLUSION: a line that is exactly `{{name}}`
+brings it into the frame. The transclusion: a line that is exactly `{{name}}`
 is that definition's body written here whole; a teaching whose trigger stands
 whenever the frame stands (an attached computer, a wall clock) is the frame's
 own words from birth, not a load the model must think of, and the seed
@@ -336,9 +336,9 @@ boundary; its value is an ordinary standing Block. It advances only `head`,
 never opens or revives a frame, completes an invocation, or changes the argument.
 It is invalid on a waiting or terminal computation. This is distinct from
 operator input, model output, and a result belonging to an actual invocation.
-The Model has no operation to mint an observation event. THE OBSERVATION IS
-DATA: its preamble carries no conversational framing to echo, only the sample's
-attribution and the execution meaning of ending a turn. THE PICTURES SCROLL:
+The Model has no operation to mint an observation event. The observation is
+data: its preamble carries no conversational framing to echo, only the sample's
+attribution and the execution meaning of ending a turn. The pictures scroll:
 media (image, video, audio) stands in the compiled window newest first within
 `mediaBytes` (the composition ties it to half the byte bound), and by recency:
 a picture rides whole in the two generations after it arrives (the newest of
@@ -346,8 +346,8 @@ them whatever the budget), then it is named in its own
 message by a stub stating that it did not reach the model's eyes in this
 window, with its reference and size, so `load` puts it back (a picture that
 rode in every later request cost a window its size each time); a frame-by-frame
-look at a video thus fills the window in bytes without breaking the request. TWO WALLS, ONE
-PRESSURE: the model's own token fill and the machine's byte count of the
+look at a video thus fills the window in bytes without breaking the request. Two walls, one
+pressure: the model's own token fill and the machine's byte count of the
 projection each start compaction on their own, whichever first; a window of
 pictures is empty in tokens and full in bytes.
 
@@ -594,7 +594,7 @@ Shown arguments expose their own edges, never recursively expand linked artifact
 and remain recorded task data rather than new instructions. Target and argument
 Addresses are visible; child execution history is not. Completed calls disappear
 from the list on the next admission, and identical calls retain distinct invocation
-IDs. THE LOOP GUARD names a call whose tool, argument and value all stand at the
+IDs. The loop guard names a call whose tool, argument and value all stand at the
 same addresses as an earlier result on the line, with the count and the
 distance; its teeth: a call the line's latest results already answered
 `REPEAT_LIMIT` (3) times in a row with one value, no other call between, is
@@ -715,21 +715,21 @@ provider failure. Model selection reads the record at the registers' head: the
 composition's effort governor leaves hidden reasoning to the model's own
 judgment and intervenes where the record shows it failed: a spiral, the
 rejection of a generation that delivered nothing, empty or cut by the output
-limit before any call whatever words it carried (THE CUT WORDS: such words never
+limit before any call whatever words it carried (the cut words: such words never
 enter the window), requests `reasoningEffort: "none"` until a run of receipts
 has landed on the line that doubles with each spiral, leaving the output budget
-untouched. CALM UNTIL A RECEIPT: one spiral holds until one receipt lands, a
+untouched. Calm until a receipt: one spiral holds until one receipt lands, a
 call made not yet being an act observed, and it ends there: every spiral is
 judged fresh, since a wall in the budget's unit cuts the model's judgment for
 the budget's sake, and a run of spirals must not hold a task's ending at no
-reasoning. ONE WALL: under a clock the wall is the clock's share alone, never
-below this machine's median generation as the record measures it (THE WALL
-STANDS ABOVE THE PACE), and the character wall stands only where no clock
-does. THE GENERATION ENDS BEFORE THE RESERVE: the whole generation, hidden
+reasoning. One wall: under a clock the wall is the clock's share alone, never
+below this machine's median generation as the record measures it (the wall
+stands above the pace), and the character wall stands only where no clock
+does. The generation ends before the reserve: the whole generation, hidden
 reasoning, words and arguments alike, is bounded at the remaining clock less
 the return's reserve (the last generation, admitted within the reserve, at the
 clock itself), cut as the same spiral, so no channel the wall does not see is a
-refuge and the return still fits. THE CLOCK IS THE WORLD'S: the composition's
+refuge and the return still fits. The clock is the world's: the composition's
 clock and deadline read the wall clock the operator's timer reads, not a
 monotonic counter that drifts from it. The opening of a line, trouble
 (a refused invocation or a rejected generation since the last output) and a
@@ -747,8 +747,8 @@ The composition's reasoning wall bounds the spiral itself: under
 `BERRY_REASONING_CHARS` a generation streams, and hidden reasoning past the
 wall before any visible item ends it in flight as that same empty limited
 generation, at the wall's cost rather than the output ceiling's; an endpoint
-that streams no hidden reasoning never reaches the wall. THE WALL IN THE
-BUDGET'S UNIT: under a deadline the composition also passes each generation
+that streams no hidden reasoning never reaches the wall. The wall in the
+budget's unit: under a deadline the composition also passes each generation
 `reasoningWallMs`, `BERRY_REASONING_SHARE` (default 0.2) of the remaining wall
 clock, counted from the first hidden token; whichever wall is crossed first ends
 the generation, so one thought cannot cost a fixed share of a shrinking run. A provider failure reported inside a response body (`server_error`,
@@ -788,13 +788,13 @@ additional graph events or adapter-authored execution instructions.
 The compactor runs under its own instructions, existing tools, Model selection,
 shared run budget and cancellation. Its own steps are bounded by
 min(12, configured frameSteps) per run. It does not automatically compact itself.
-THE RETURN CYCLE holds for every frame: the observation before a frame's last
+The return cycle holds for every frame: the observation before a frame's last
 admitted generation says so, and the Processor compiles that window with the
 same tools declared and no call accepted (`toolChoice: none`; a call made
 anyway is rejected), so a frame at its step limit ends with words, the
 compactor's note or a child's answer, never with an invocation the Machine
-could not admit, and the request's cached prefix stands (THE RETURN CYCLE
-KEEPS THE PREFIX). THE SURFACE IS DECLARED: a descriptor whose frontmatter says
+could not admit, and the request's cached prefix stands (the return cycle
+keeps the prefix). The surface is declared: a descriptor whose frontmatter says
 `surface: record` offers its frames the record's own tools alone, `load`,
 `store` and `call`, never the computer; the compactor is one, since a
 summarizer holding `bash` once did the task instead and overwrote its caller's
@@ -822,8 +822,8 @@ cannot rewind a newer base. Executor failure, empty output or a nonreducing
 note leaves the old base intact; execution completion does not establish summary
 correctness. The request, selected frame, result and base write are the sole
 recovery evidence. Restart resumes an unfinished frame, or accepts an already
-delivered result without reexecuting it. ONE ATTEMPT PER BASE, ONE MORE AT THE
-WALL: below the hard bound a failed attempt is not repeated on an unchanged
+delivered result without reexecuting it. One attempt per base, one more at the
+wall: below the hard bound a failed attempt is not repeated on an unchanged
 base, so no retry loop starts; at the hard bound, where the alternative is
 refusing admission, one more attempt follows each stretch of the frame's own
 work since the last attempt, an input or a generation that invoked something
@@ -831,7 +831,7 @@ other than the compactor, and words alone are not work. A Model may explicitly
 request another attempt at any time. The policy is decided in
 `processor/compaction.ts` over the record and executed by Machine.
 
-THE WINDOW IS THE MODEL'S. Its capacity is the model's context length in its
+The window is the model's. Its capacity is the model's context length in its
 own tokens, as the catalog names it (`context`); its fill is the provider's own
 count of the last generation's prompt and output tokens, which rides that
 generation's output or return event in the record (`usage`), so the fill is a
@@ -889,7 +889,7 @@ data preview obeys this same bound, including when its bytes are canonical JSON.
 A result Block no
 larger than that limit is rendered completely. For a larger Block the compiler
 renders its first `resultBytes`, its exact Address and total byte length, and a
-canonical `load {from, start_line, end_line}` continuation (THE LINE IS THE UNIT: a window over text is a range of lines, 1-based and inclusive, the unit every coding agent and every shell line converged on, and its name carries the unit so no byte prior reads it; shown lines are numbered as `cat -n` numbers them, so a line seen is a line the model can name in an edit or the next range; words have no byte windows; a value that is not text is shown by its head as hexadecimal and placed on the computer with write_file {from} for the rest). Its complete bytes remain
+canonical `load {from, start_line, end_line}` continuation (the line is the unit: a window over text is a range of lines, 1-based and inclusive, the unit every coding agent and every shell line converged on, and its name carries the unit so no byte prior reads it; shown lines are numbered as `cat -n` numbers them, so a line seen is a line the model can name in an edit or the next range; words have no byte windows; a value that is not text is shown by its head as hexadecimal and placed on the computer with write_file {from} for the rest). Its complete bytes remain
 unchanged in Memory. This law depends only on Block size, never on which Tool
 returned it; adapter-specific representations may improve semantics but cannot
 widen the Context boundary.
@@ -927,7 +927,7 @@ not recursively expand a closure. An edge of the system Block becomes
 addressable only when its exact spelling occurs in the rendered system text;
 an unprinted edge conveys no authority. ContextDescriptor and direct-tool Addresses are
 not made addressable merely because their ToolDefinitions became model tools.
-THE WINDOW SPEAKS SHORT: a visible Block is spelled to the model by the first
+The window speaks short: a visible Block is spelled to the model by the first
 twelve hex digits of its address wherever that prefix is unique among the
 window's visible addresses (the whole address where two share them), and the
 model may name a visible Block by any prefix of at least twelve digits that is
@@ -937,14 +937,14 @@ canonical and an argument's edges agree with its text; a spelling that names no
 visible Block, or more than one, is refused with the nearest visible spelling
 when one differs by two digits. A handle is resolved by the window, never
 transcribed digit by digit (a live model copied one digit of sixty-four wrong
-four times in a row against a refusal quoting the right one). THE FOLD KEEPS
-THE NAME: a call whose argument is too long for the window keeps its tool's
+four times in a row against a refusal quoting the right one). The fold keeps
+the name: a call whose argument is too long for the window keeps its tool's
 name and its argument's shape, each long string folded to its head with the
 whole argument's address, so a model reads its own write as a write and not as
 an anonymous call. A rejection spells what it refused and prints nothing: no
 spelling in a rejection makes a reference visible, or the refusal would mint
-what it refused. THE TOOL LIST IS
-FIXED AT BIRTH: the raw `call` tool is declared in every
+what it refused. The tool list is
+fixed at birth: the raw `call` tool is declared in every
 window of a frame's life, its target a plain `sha256:` reference validated at
 execution by visibility (a target that is not visible is a rejection naming
 it), never an enum of what happens to be visible, so the callable surface and
@@ -953,16 +953,16 @@ domain of an operation, not a type of Address or a stored classification of
 Blocks. Every Block remains available under the other interpretations their
 operations permit. All visible addresses remain available to load, store and
 mention in final speech. Named tools remain available through their existing
-direct bindings. THE LAST WORD IS ASKED AGAIN: a rejected generation decided nothing and does
+direct bindings. The last word is asked again: a rejected generation decided nothing and does
 not count against the frame's limit (the run's budget and the clock still
 bound it), so a frame at its last generation whose words were refused is
 asked for its return once more instead of ending without one (a live
 compactor called a tool at its last generation, was refused, and died on its
-limit with no note). THE RETURN STANDS WHEN CHILDREN JOIN: a frame that returned
+limit with no note). The return stands when children join: a frame that returned
 at its last admitted generation while children were open is not ended by its
 limit when they land; their results are recorded after the return as evidence
-and the frame is terminal, joined with that return. THE ANSWER IS NOT ITS
-TIMING: the loop guard reads a receipt without its volatile `ms`, so a line
+and the frame is terminal, joined with that return. The answer is not its
+timing: the loop guard reads a receipt without its volatile `ms`, so a line
 that asks the computer the same question and gets the same answer is seen
 whatever the act took.
 
@@ -1042,9 +1042,9 @@ that stands is changed by `edit_file` at the cost of the changed lines, or
 replaced whole only by naming its standing content in `replace`, the compare
 value `edit_file` takes in `from`, so nothing is overwritten unseen and a whole
 rewrite is an explicit act; writing the standing content again is the replay.
-THE REFUSAL KEEPS THE TEXT: a refused write names the Block the sent text
+The refusal keeps the text: a refused write names the Block the sent text
 already stands as, so the retry is `{path, from, replace}` and the text is not
-sent again. FROM NAMES CONTENT: a write receipt or a call argument given as
+sent again. From names content: a write receipt or a call argument given as
 `from` is refused with the content it names, never placed as bytes.
 File bytes become ordinary
 Blocks; directory structure uses the application graph protocol in section 7.
@@ -1148,40 +1148,40 @@ visible item and how the stream ended. A failure keeps its name, the name and
 transport code of its cause, its status and request identity, never a message:
 provider and transport errors may echo credentials or input. They do not record
 request bodies, response bodies, credentials, or arbitrary provider error objects.
-THE NUMERIC FACE: a tool observation carries the argument's and the receipt's
+The numeric face: a tool observation carries the argument's and the receipt's
 addresses and sizes and their top-level numbers, booleans and nulls; words are
 payload and stay in the record. Machine observations delimit the idle wait for
 children and connected tools, and the model observation carries the gauge the
-generation sees: frame steps, elapsed and remaining wall clock. ONE CLOCK: the
+generation sees: frame steps, elapsed and remaining wall clock. One clock: the
 deadline is an instant on the machine's clock (`deadlineAt`, set by the
 composition at its birth from `BERRY_DEADLINE_S`), not a span from each run's
 start, so a second input under the same deadline observes the same remaining
-clock the operator quotes, never a fresh budget. THE CLOCK'S ZERO RESERVES THE
-RETURN: within the reserve of the deadline the next generation is the last
+clock the operator quotes, never a fresh budget. The clock's zero reserves the
+return: within the reserve of the deadline the next generation is the last
 admitted, compiled without tools so its words are the return; at zero no
 generation is admitted and the machine names the exhaustion
 (`machine.exhausted`), so a run ends with words before the deadline and never
-generates past it. THE RESERVE IS MEASURED: the reserve is `returnReserveMs`
+generates past it. The reserve is measured: the reserve is `returnReserveMs`
 (`BERRY_RETURN_RESERVE_MS`, default 15000) plus the median duration of this
 machine's generations so far, measured on its own clock, so the last tool-less
 generation is admitted while a generation at the measured pace still ends
-before zero, and a constant never has to guess a model's speed. THE GAUGE
-SPEAKS: the sample rides the window as words in the model's units, seconds,
+before zero, and a constant never has to guess a model's speed. The gauge
+speaks: the sample rides the window as words in the model's units, seconds,
 generations, tokens and bytes: the clock that remains and its reserve, the
 run's spend, the measured pace and how many generations fit before the
 reserve, the frame's and the run's generations against their limits, the
 window's fill and what lives; never a field name or a millisecond. The record
 keeps the sample as data at the observation address, so a later reader folds
 the numbers the model read, and the snapshot of open children rides as data
-only while one is open. THE CLOSING STRETCH: when fewer than four generations
+only while one is open. The closing stretch: when fewer than four generations
 fit before the reserve the gauge says so in those words, since a model paces
-on a number it reads but does not infer the wrap-up from it. A WAIT NEVER
-OUTLIVES THE RUN'S RETURN: a tool that waits sees the remaining clock less the
+on a number it reads but does not infer the wrap-up from it. A wait never
+outlives the run's return: a tool that waits sees the remaining clock less the
 reserve and bounds its wait by it, so a line released at its wall still leaves
-the frame its last generation. THE TASK'S ROAD: once the base has moved past
+the frame its last generation. The task's road: once the base has moved past
 the argument's message, the observation names the argument's address and
 quotes the head of the frame's first input, so no window of the frame lacks
-the road to what it was asked. THE OBSERVATION NAMES WHAT LIVES: what
+the road to what it was asked. The observation names what lives: what
 the composition holds alive outside the record, the processes attached to the
 machine (identity, state, age, bytes said), rides the observation as
 `processes`, so a model never has to infer a process's death from an
@@ -1342,29 +1342,29 @@ environment. The returned process exposes its starting directory as the
 computer spells it, byte writes, stdin close, ordered output events, an exit
 that names the processes the line left alive in its group where the computer
 can see them, termination, and release. `ComputerTools` alone owns the live
-process table and projects that port as four atomic tools. THE RECEIPT NAMES
-THE SHELL'S FACTS: a bash receipt carries the directory the line started in,
+process table and projects that port as four atomic tools. The receipt names
+the shell's facts: a bash receipt carries the directory the line started in,
 the calls launched alongside it by the same generation (`concurrent`), the
 survivors it left (`left`, with the words that they are the computer's and
 untracked), and on the wall that the line's process group was ended with the
 bytes each stream carried; "shown above" is spelled only when something was
-said. THE WALL RELEASES THE LINE: past its wall a foreground line is not
+said. The wall releases the line: past its wall a foreground line is not
 killed but let go as a process the machine holds under the invocation's
 identity, with its journal and cursor named in the receipt, so no work is lost
 (a live attack ran 998 s in one line and was killed with nothing written; a
 long build past the default wall lost its progress); the model reads on with
-`stdin {process, until: "exit"}` or ends it with `stop`. THE RECEIPT NAMES
-THE JOURNAL: every line's receipt names the journal directory whose `out` and
+`stdin {process, until: "exit"}` or ends it with `stop`. The receipt names
+the journal: every line's receipt names the journal directory whose `out` and
 `err` files hold its whole output on the computer, so bytes a receipt showed
 are copied from there and never retyped; a silent wall names a last stage that
 holds its input (`| tail`, `| head`, `| sort`) as the reason nothing was said
 yet; a signal that ends a line is spelled with its meaning; and an event past
 the inline bound rests as a Block the receipt names, like a bash stream, so a
-burst never hides the exit. THE STOP ENDS THE
-GROUP: past the grace of a stop, whatever the line's process group still holds
+burst never hides the exit. The stop ends the
+group: past the grace of a stop, whatever the line's process group still holds
 is killed whether or not the shell has exited, so a child that ignores SIGTERM
 (apt-get, a daemon) does not outlive the stop; `left` names what escaped the
-group, sampled after the kill. THE RECEIPT FITS ITS WINDOW: both streams share one inline bound, so
+group, sampled after the kill. The receipt fits its window: both streams share one inline bound, so
 a receipt is read whole and never as a partial view of itself. What a process
 the machine lets go outlives is declared by the composition to ComputerTools
 (`persistent`: the shared computer keeps it, the sandbox ends with the
@@ -1374,36 +1374,36 @@ is read by `stdin {process, waitMs}`. The computer's processes run below the
 machine's priority, so the record and the window are served at the machine's
 own speed whatever the workload.
 
-THE PROCESS JOURNAL. A computer that keeps one writes every process's output
+The process journal. A computer that keeps one writes every process's output
 to `<journal>/<identity>/{out, err, pid, exit, launch}` at a known place
-(THE RECORDED LAUNCH: `launch` spells the command, the directory and the
+(the recorded launch: `launch` spells the command, the directory and the
 environment's keys, so a later reader knows what it reads and what to launch
 again) (the
 composition names `BERRY_JOURNAL_DIR`, default the record directory's
 `journal`), kept after the process ends, so any reader can read what a
 process said and is saying: this machine, this machine after a restart, or a
-shell line. ONE ATTACHMENT, ONE READER: a `Session` (world/session.ts) reads
+shell line. One attachment, one reader: a `Session` (world/session.ts) reads
 one journal onto the machine's road with a cursor per stream, the bytes
 delivered so far, which every receipt carries as `delivered`, a bound on what
 it holds, and the process's end; it knows nothing of tools or receipts. A
 wait names what it is for, `until: "output"` (the next pause) or `"exit"`.
-THE ATTACHMENT SURVIVES THROUGH THE JOURNAL: at birth ComputerTools asks the
+The attachment survives through the journal: at birth ComputerTools asks the
 computer which journals hold a live process (`attached()`) and attaches each
 again under its own identity (`attach()`), reading from the journal's first
 byte; its stdin is not held (the pipe belonged to the machine that launched
 it), stop signals its group. An identity the machine never held is attached
 on demand through its journal, live or ended, so a process that ended while
 no machine held it is still read: its output is the journal's, and its exit,
-which no machine saw, says so (`unknown`). THE BOUND OF A JOURNAL: a process that writes
+which no machine saw, says so (`unknown`). The bound of a journal: a process that writes
 more than `BERRY_JOURNAL_BYTES` (64 MiB) is stopped, since nothing can read
-what nobody keeps, and its exit names the byte (`overflow`). THE METER: a line
+what nobody keeps, and its exit names the byte (`overflow`). The meter: a line
 repeated three times or more in a row is projected once and counted, so a
 poll's refrain costs the window one line. Receipt projection lives in
 world/receipt.ts; the tools, their grammar and the process table in
 world/computer-tools.ts; the host's journal, group and priority in
 adapters/host-computer.ts.
 
-THE PROCESS IS THE COMPUTER'S. A process the machine starts belongs to the
+The process is the computer's. A process the machine starts belongs to the
 computer it runs on, as a file the machine writes does; a session is the
 machine's attachment to it, its input and its held output. `stop` ends the
 process. The machine's shutdown stops the foreground lines it interrupts and

@@ -15,20 +15,20 @@ import { decodeInvocation, CALL_NAME, materialize, visibleAddress, ToolSet, type
 import { canonicalized, reference, spokenReferences } from "./references.ts"
 import { processorTools } from "./tools.ts"
 
-/** THE EMPTY GENERATION: a generation that carried nothing, no text, no data, no call, is not a decision, whether
+/** The empty generation: a generation that carried nothing, no text, no data, no call, is not a decision, whether
  * the output limit cut it or hidden reasoning ended it. It is the reasoning spiral the effort governor reads. */
 export const EMPTY_GENERATION_REASON = "the generation ended before any text or tool call; reply with the next tool call or the answer directly and keep hidden reasoning short"
-/** THE CUT WORDS: a generation the output limit ended before any call is incomplete by construction whatever words it
+/** The cut words: a generation the output limit ended before any call is incomplete by construction whatever words it
  * carried; the words are not a decision either, and they never enter the window. The same spiral at a higher price. */
 export const CUT_WORDS_REASON = "the output limit cut the words before any tool call, so nothing was delivered; an answer is short, an artifact is a file written with write_file in parts; reply with the next tool call or the answer directly"
-/** THE WALL'S WORD: the limit text a model adapter gives a generation the reasoning wall cut, spelled letter for letter
+/** The wall's word: the limit text a model adapter gives a generation the reasoning wall cut, spelled letter for letter
  * as adapters/responses-model.ts spells it (an adapter cannot import the processor); the same spiral. */
 export const REASONING_WALL_REASON = "hidden reasoning ran past the wall with nothing visible yet; reply with the next tool call or the answer directly and keep hidden reasoning short"
 /** The generation wall's word, spelled as adapters/responses-model.ts spells it: a generation cut whole at the clock's
  * reserve delivered nothing either, so the calm regime follows it and the return lands. */
 export const GENERATION_WALL_REASON = "the generation ran to the clock's reserve and was cut whole, hidden reasoning, words and arguments alike, so the return still fits before the deadline; answer within the clock the observation states, with a short act or the return itself"
 export const spiralReason = (reason: string): boolean => reason === EMPTY_GENERATION_REASON || reason === CUT_WORDS_REASON || reason === REASONING_WALL_REASON || reason === GENERATION_WALL_REASON
-/** THE LOOP GUARD'S TEETH: a call the line already made this many times in a row with the same value each time is
+/** The loop guard's teeth: a call the line already made this many times in a row with the same value each time is
  * not made again: the computer answered, nothing changed since, and the receipt already stands. */
 export const REPEAT_LIMIT = 3
 export const LAST_GENERATION_CALL_REASON = "this is the frame's last admitted generation: no call is accepted, the words that end the turn are its return; answer from what the receipts already say"
@@ -77,7 +77,7 @@ export type ProcessorObserver = (event: ProcessorTrace) => void
 
 export type ProcessorOptions = Readonly<{
   resultBytes: number
-  /** THE PICTURES SCROLL: the bytes of pictures a window shows, newest first; default MEDIA_WINDOW_BYTES. */
+  /** The pictures scroll: the bytes of pictures a window shows, newest first; default MEDIA_WINDOW_BYTES. */
   mediaBytes?: number
   tools?: readonly Tool[]
   observe?: ProcessorObserver
@@ -100,7 +100,7 @@ export type ExecutionTrace = Readonly<{ registers: Registers; events: Line }>
 
 
 
-/** THE TOOL LIST IS THE SURFACE: a call names a tool the window offers, by the list the model was given. */
+/** The tool list is the surface: a call names a tool the window offers, by the list the model was given. */
 const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem, { kind: "call" }>, compiled: Compiled): Invocation => {
   const context = compiled.context
   if (!context.tools.some((tool) => tool.name === item.tool)) {
@@ -290,7 +290,7 @@ export class Processor {
     }
 
     const content = items.filter(isOutputContent)
-    // THE RETURN CYCLE: at the frame's last admitted generation the words are the return whatever arrived meanwhile;
+    // The return cycle: at the frame's last admitted generation the words are the return whatever arrived meanwhile;
     // the frame is not asked again, so the arrival is recorded before the return as evidence.
     if (generation.finishReason === "stop" && (!unread || compiled.lastGeneration)) {
       const value = appendContent(this.#memory, content)

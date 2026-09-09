@@ -48,7 +48,7 @@ STEPS = os.environ.get("BERRY_STEPS", "256")
 MAX_OUTPUT = os.environ.get("BERRY_MAX_OUTPUT", "32768")
 # The working-window bound (compaction starts at half of it); unset, the machine's default stands and the summary says so.
 CONTEXT_BYTES = os.environ.get("BERRY_CONTEXT_BYTES")
-# THE WINDOW HAS A PRICE: the working window in the model's tokens, below the catalog's context length. Measured on
+# The window has a price: the working window in the model's tokens, below the catalog's context length. Measured on
 # TB 2.1 first-20 round 2 (2026-09-08): a generation at 200k+ input tokens took 8.6 s against 3.8 s below 50k with the
 # cache at 98%, and a task that grew to 336k tokens under 0.75 of a 1M window timed out; compaction at 0.75 of 200k
 # keeps every generation near the cheap end.

@@ -43,7 +43,7 @@ test("a repeating invalid worker exhausts its own budget without aborting its ca
   await machine.run(16)
   const report = checkStress(memory, machine, initial.tag, trace)
   assert.equal(report.ok, true)
-  assert.equal(report.signals.rejections, 4, "THE LAST WORD IS ASKED AGAIN, once: the worker's third rejection is forgiven and its fourth ends it")
+  assert.equal(report.signals.rejections, 4, "the last word is asked again, once: the worker's third rejection is forgiven and its fourth ends it")
   assert.equal(report.signals.executorFailures, 1)
   assert.equal(trace.filter((event) => event.kind === "machine.model").length, 9)
 })

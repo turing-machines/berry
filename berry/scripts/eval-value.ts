@@ -28,7 +28,7 @@ export const presentedResult = (message: ResultMessage): Readonly<Record<string,
   const evidence = jsonObject(parseJson(first.text), "result presentation")
   if (evidence.invocation !== message.call) throw new Error("result presentation belongs to another invocation")
   const result = jsonObject(evidence.result, "returned Block")
-  // THE WINDOW SPEAKS SHORT: the presentation spells the address short where unique; the message names it whole.
+  // The window speaks short: the presentation spells the address short where unique; the message names it whole.
   if (typeof result.address !== "string" || !message.address.startsWith(result.address)) throw new Error("result presentation names another Block")
   return { ...result, address: message.address }
 }

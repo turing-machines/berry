@@ -12,13 +12,13 @@ razors in order and place the operation before writing a line.
 
 ## The two razors, applied in order
 
-**1. THE MEDIUM RAZOR — which medium does the operation touch?**
+**1. The medium razor — which medium does the operation touch?**
 
 - The machine's own MEMORY → ISA territory. A store was user-mode from
   EDSAC (1949); a memory scan had ISA precedents always (S/360 TRT, x86
   REP SCASB, CAM/TCAM; today in-storage scan offload moves search DOWN
   into the controller, never up).
-- A SECOND-TIER named world — files, directories, devices → OS territory.
+- A second-TIER named world — files, directories, devices → OS territory.
   The file system is an OS invention (CTSS 1961, Multics 1965) because it
   manages a world OVER devices: naming, allocation, protection, drivers.
 - The OUTSIDE → ports/world territory, never the machine's.
@@ -32,7 +32,7 @@ physics + mask, device → none. If every concern dissolves or already
 lives in another word, what remains is ISA. Files DO exist in Berry — at
 the world boundary (disk/workspace), correctly non-ISA.
 
-**2. THE POLICY RAZOR (Hydra 1975; X11 1987: mechanism, not policy) —
+**2. The policy razor (Hydra 1975; X11 1987: mechanism, not policy) —
 does the operation contain a CHOICE someone must own?**
 
 - No choice inside → mechanism → it may sink to the ISA or the medium.

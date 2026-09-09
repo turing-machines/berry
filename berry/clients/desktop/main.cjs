@@ -2,7 +2,7 @@
 // web client and nothing more — one codebase serves web, mobile and
 // this window; the shell gives it a native frame and a clean origin.
 //
-// THE THIN FRAME: the OS title bar hides, the client's own header
+// the thin frame: the OS title bar hides, the client's own header
 // (marked as the drag region in the bundle) stands as the top, and only
 // the native caption buttons remain — painted with the appearance the
 // client REPORTS over chrome:theme. The colors are NOT the shell's to
@@ -52,7 +52,7 @@ const chromeAppearanceOf = (raw) => {
   return { scheme: held.scheme, background: held.background, ink: held.ink, mode }
 }
 
-// WINDOW STATE: where the window stood — an eye preference, tolerant
+// Window state: where the window stood — an eye preference, tolerant
 // and BOUNDED on the way back (a garbage rectangle must not open the
 // window off every display; the restore clamps against the real screen).
 const stateFile = () => path.join(app.getPath("userData"), "window-state.json")
@@ -117,7 +117,7 @@ app.whenReady().then(() => {
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
-      // THE GUEST LIVES IN THE DOM: pane views are
+      // The guest lives in the DOM: pane views are
       // <webview> elements the glass renders — OOPIF content that
       // composites INSIDE the page, under the page's own dialogs. The
       // will-attach-webview hook below forces every guest's shape.
@@ -139,7 +139,7 @@ app.whenReady().then(() => {
     params.partition = "persist:attach"
   })
 
-  // THE PANE BRIDGE: for each pane view the glass hosts, bind the
+  // The pane bridge: for each pane view the glass hosts, bind the
   // machine's HOST wire to one guest webContents and bridge the driving
   // protocol through the guest's own debugger (Chrome DevTools
   // Protocol) — the driver gets exactly one pane, never the glass. The

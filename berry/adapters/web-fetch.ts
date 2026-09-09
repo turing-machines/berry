@@ -118,7 +118,7 @@ export class WebFetch implements Tool {
 
   async execute(memory: Memory, invocation: ToolInvocation, signal?: AbortSignal): Promise<Address> {
     const args = fetchArguments(argumentObject(memory, invocation.argument, "web_fetch"))
-    // THE STANDING FILE: a fetch to a standing path obeys write_file's law; what can be refused before the door is
+    // The standing file: a fetch to a standing path obeys write_file's law; what can be refused before the door is
     // knocked on is, and the rest waits for the bytes, so a replay finds its own content standing and stands.
     const current = args.to === undefined ? undefined : this.#files.read(args.to)
     if (current !== undefined && current.kind !== "file") throw new Error(`web_fetch.to writes one file and ${args.to} is a directory; name a file under it`)

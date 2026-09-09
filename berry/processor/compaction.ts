@@ -8,7 +8,7 @@ import { decodeContent, invocationAt, isInvocation, readEvent, requestId } from 
 import { lastUsage, line, type Line } from "./registers.ts"
 
 /** COMPACTION is a policy over the record, decided here and executed by Machine: nothing in this file invokes,
- * schedules or publishes. THE WINDOW IS THE MODEL'S: its capacity is the model's context length in its own tokens,
+ * schedules or publishes. The window is the model's: its capacity is the model's context length in its own tokens,
  * as the catalog names it, and its fill is the provider's own count of the last generation, as the record carries
  * it; compaction starts at contextPressure of the length. A model whose length or count the record does not hold is
  * measured by the projection's bytes over the machine's bound, at half of it. The bytes bound itself is the
@@ -24,7 +24,7 @@ export const windowFill = (memory: Memory, head: Address, contextTokens: number 
   return { contextTokens, inputTokens: usage.input, outputTokens: usage.output, fill: Math.round(((usage.input + usage.output) / contextTokens) * 1000) / 1000 }
 }
 
-/** TWO WALLS, ONE PRESSURE: the model's own count of its window and the machine's count of the projection's bytes
+/** Two walls, one pressure: the model's own count of its window and the machine's count of the projection's bytes
  * each press on their own, whichever first. Pictures are the case that separates them: a frame of video is a few
  * hundred tokens to the provider and half a megabyte to the machine, so a window that reads frames stays empty in
  * tokens while it fills in bytes, and only the byte wall sees it coming. */
@@ -86,7 +86,7 @@ export const compaction = (memory: Memory, processor: Processor, state: Ready, t
   const adopted = adoption(memory, processor, state, target, history, recent, beforeBytes)
   if (adopted !== undefined) return adopted
   if (state.children.some(child => child.tool.equals(target))) return { kind: "none" }
-  // ONE ATTEMPT PER BASE, ONE MORE AT THE WALL: below the hard bound a failed or unhelpful result stays ordinary
+  // One attempt per base, one more at the wall: below the hard bound a failed or unhelpful result stays ordinary
   // evidence and the same base is not compacted again, so no retry loop starts. At the hard bound, where the
   // alternative is refusing admission, one more attempt follows each stretch of the frame's own work since the
   // last attempt: an input, or a generation that invoked something other than the compactor. Words alone are

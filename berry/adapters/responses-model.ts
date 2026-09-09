@@ -7,7 +7,7 @@ import { REASONING_EFFORTS, type ReasoningEffort, type Context, type Generation,
 import { assertRequestBytes, responsesGeneration, responsesInput, responsesTool, ResponsesError, type ResponsesIdentity } from "./responses-codec.ts"
 import { observeGeneration } from "./model-diagnostics.ts"
 
-/** THE WALL'S WORD: the rejection a wall-cut generation carries, spelled letter for letter as processor/processor.ts
+/** The wall's word: the rejection a wall-cut generation carries, spelled letter for letter as processor/processor.ts
  * spells REASONING_WALL_REASON (an adapter cannot import the processor); the processor counts it as a spiral. */
 const GENERATION_WALL_LIMIT = "the generation ran to the clock's reserve and was cut whole, hidden reasoning, words and arguments alike, so the return still fits before the deadline; answer within the clock the observation states, with a short act or the return itself"
 const REASONING_WALL_LIMIT = "hidden reasoning ran past the wall with nothing visible yet; reply with the next tool call or the answer directly and keep hidden reasoning short"
@@ -23,7 +23,7 @@ export type ResponsesModelOptions = Readonly<{
   vision?: boolean
   reasoningEffort?: ReasoningEffort
   reasoningFloor?: ReasoningEffort
-  /** THE REASONING WALL: characters of hidden reasoning one generation may spend before its first visible item.
+  /** The reasoning wall: characters of hidden reasoning one generation may spend before its first visible item.
    * Under a wall the generation streams; reasoning past the wall with nothing visible yet ends the generation as an
    * empty limited one, the spiral the processor rejects and the effort governor calms, at the wall's cost instead of
    * the output ceiling's. The generation's own reasoningWallMs is the same wall in the budget's unit, milliseconds
@@ -152,7 +152,7 @@ export class ResponsesModel implements Model {
 
   /** One streamed generation under the reasoning wall. The final event carries the whole response, read by the same
    * codec as an unstreamed one; hidden reasoning past the wall before any visible item aborts the stream and stands
-   * as an empty limited generation. THE FINAL EVENT: a body that ends before it is a broken connection the retry loop
+   * as an empty limited generation. The final event: a body that ends before it is a broken connection the retry loop
    * outlives, whether it ends at an event boundary or inside an event, which the SDK, parsing each event as it
    * arrives, surfaces as a syntax error. */
   async #walled(client: OpenAI, request: ResponseCreateParamsNonStreaming, wall: Readonly<{ chars?: number | undefined; ms?: number | undefined; totalMs?: number | undefined }>, log: Logger, requestOptions: Readonly<{ signal: AbortSignal }> | undefined): Promise<Readonly<{ completion: Response; generation: Generation }>> {

@@ -42,9 +42,9 @@ export class Composition {
   readonly #computerTools: ComputerTools
   #modelName: string
   readonly #overrides: Readonly<{ maxOutput?: number; reasoningWall?: number; reasoningEffort?: ReasoningEffort }>
-  /** ONE CLOCK: the instant BERRY_DEADLINE_S names on the machine's clock, from the composition's birth. */
+  /** One clock: the instant BERRY_DEADLINE_S names on the machine's clock, from the composition's birth. */
   readonly #deadlineAt: number | undefined
-  /** THE WALL IN THE BUDGET'S UNIT: the share of the remaining wall clock one generation may spend on hidden reasoning. */
+  /** The wall in the budget's unit: the share of the remaining wall clock one generation may spend on hidden reasoning. */
   readonly #reasoningShare: number
   #model: Model
 
@@ -105,7 +105,7 @@ export class Composition {
       create: true,
       ...(isolated ? { spellings: { "/workspace": workspace, "/tmp": temporary } } : { confinement: "/" }),
     })
-    // THE PROCESS JOURNAL: every process's output rests under the record's own directory, kept after it ends, so a
+    // The process journal: every process's output rests under the record's own directory, kept after it ends, so a
     // machine born later attaches to what still runs and a shell line reads what any process said.
     const computer = new HostComputer({
       root: workspace,
@@ -157,7 +157,7 @@ export class Composition {
         const held = effort(memory, registers.head)
         this.logger.channel("governor")[held.reason === "routine" ? "trace" : "info"]("effort", held)
         const model = this.#model
-        // THE WALL IN THE BUDGET'S UNIT: under a deadline, hidden reasoning is bounded by a share of what remains.
+        // The wall in the budget's unit: under a deadline, hidden reasoning is bounded by a share of what remains.
         // the wall stands above the pace: never below this machine's median generation as the record measures it,
         // since a wall under the ordinary generation fells every generation as the clock runs down (db-wal-recovery
         // 2026-09-08: walls of 64, 43, 27, 20 and 12 s against a natural deliberation of 54 s).
@@ -177,15 +177,15 @@ export class Composition {
         return { generate: (context, signal) => model.generate(context, signal, { ...held, ...wall() }) }
       },
       resultBytes: this.environment.integer("BERRY_RESULT_BYTES", 16 * 1024),
-      // THE WINDOW IS THE MODEL'S: pressure is the provider's own token count over the catalog's context length, and
+      // The window is the model's: pressure is the provider's own token count over the catalog's context length, and
       // compaction starts at BERRY_CONTEXT_PRESSURE of it; BERRY_CONTEXT_BYTES is the machine's admission wall over
       // the bytes it can see before sending, four bytes per context token when the length is known, else 256 KB.
-      // THE WINDOW HAS A PRICE: BERRY_CONTEXT_TOKENS names a working window below the model's own, where each
+      // The window has a price: BERRY_CONTEXT_TOKENS names a working window below the model's own, where each
       // generation's cost is the operator's to pay; the smaller of the two is the window pressure is measured against.
       contextTokens: () => ((declared, own) => own === undefined ? (declared > 0 ? declared : undefined) : declared > 0 ? Math.min(declared, own) : own)(this.environment.integer("BERRY_CONTEXT_TOKENS", 0), catalog.entry(this.#modelName).context),
       contextPressure: Number(this.environment.get("BERRY_CONTEXT_PRESSURE") ?? "0.75"),
       contextBytes,
-      // THE PICTURES SCROLL: pictures stand in the window within half the byte bound, so a frame-by-frame look at a
+      // The pictures scroll: pictures stand in the window within half the byte bound, so a frame-by-frame look at a
       // video presses the byte wall before it breaks the request, and older frames stay one read_file away.
       mediaBytes: Math.floor(contextBytes / 2),
       compaction: root => readContextDescriptor(memory, root).tools.find(address => readContextDescriptor(memory, address).name === "compact"),
@@ -194,7 +194,7 @@ export class Composition {
       yield: createHostYield(),
       frameSteps: this.environment.integer("BERRY_FRAME_STEPS", 256),
       clock: () => Date.now(),
-      // ONE CLOCK: BERRY_DEADLINE_S counts from the composition's birth; every run under it sees the same instant.
+      // One clock: BERRY_DEADLINE_S counts from the composition's birth; every run under it sees the same instant.
       ...(this.#deadlineAt === undefined ? {} : { deadlineAt: this.#deadlineAt }),
       returnReserveMs,
       live: () => this.#computerTools.ledger(),

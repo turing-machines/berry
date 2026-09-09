@@ -32,7 +32,7 @@ const incompleteTail = (bytes: Uint8Array): number => {
   return 0
 }
 
-/** ONE ATTACHMENT, ONE READER: a session reads one process's journal onto the machine's road, holding a cursor per
+/** One attachment, one reader: a session reads one process's journal onto the machine's road, holding a cursor per
  * stream (the bytes delivered so far), a bound on what it will hold, and the process's end when it comes. It knows
  * nothing of tools or receipts: the tools ask it to run, observe, write, stop or let go. */
 export class Session {
@@ -97,8 +97,8 @@ export class Session {
     return this.#deliver()
   }
 
-  /** A foreground run: to termination, or to the wall, where the wait ends and the process goes on (THE WALL
-   * RELEASES THE LINE: the caller keeps the session as a process). Everything it said so far is delivered. */
+  /** A foreground run: to termination, or to the wall, where the wait ends and the process goes on (the wall
+   * releases the line: the caller keeps the session as a process). Everything it said so far is delivered. */
   async run(wallMs: number, signal?: AbortSignal): Promise<Run> {
     const started = performance.now()
     const deadline = started + wallMs

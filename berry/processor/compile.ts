@@ -20,7 +20,7 @@ import type { Window } from "./invocation.ts"
 
 /** Image bytes a result carries into the window as a media part; a larger image is named, not carried. */
 const MEDIA_BYTES = 5 * 1024 * 1024
-/** THE PICTURES SCROLL: media (image, video, audio) stands in the window newest first within this many bytes; the
+/** The pictures scroll: media (image, video, audio) stands in the window newest first within this many bytes; the
  * newest always rides whole, and an older one past the budget is named in its own message by a stub that states
  * the plain truth, it did not reach the model's eyes in this window, with its reference and size, so load puts it
  * back. The record keeps every picture; the window is a viewport. */
@@ -73,7 +73,7 @@ const textLines = (text: string): string[] => {
   return lines
 }
 
-/** THE LINE IS THE UNIT: text is shown by lines within resultBytes, from the window's start (line 1 by default) to
+/** The line is the unit: text is shown by lines within resultBytes, from the window's start (line 1 by default) to
  * its end or as far as the bound allows, and the notice states the range shown and the next; a value that is not
  * text is shown by its first bytes as hexadecimal with the road to the rest. Every edge is spelled, because a
  * listed edge is the model's only authority over it. */
@@ -157,7 +157,7 @@ const describeValue = (block: Block, resultBytes: number, window?: Window): Read
   return { address: reference(block.address), ...(value === undefined ? { content: blockText(block, resultBytes, window) } : { value }) }
 }
 
-/** THE ECHO IS NOT SHOWN TWICE: a result whose bytes are exactly a text the invocation's own argument supplied
+/** The echo is not shown twice: a result whose bytes are exactly a text the invocation's own argument supplied
  * (write_file text, stdin text) already stands in the window as the model's words; the receipt names the Block
  * and its size instead of repeating the text. */
 const echoedArgument = (block: Block, args: Json | undefined): boolean => {
@@ -170,7 +170,7 @@ export type Compiled = Readonly<{
   target: Address
   context: Context
   contexts: readonly Readonly<{ address: Address; definition: ToolDefinition }>[]
-  /** THE RETURN CYCLE: the observation at the head states that this is the frame's last admitted generation. */
+  /** The return cycle: the observation at the head states that this is the frame's last admitted generation. */
   lastGeneration: boolean
 }>
 
@@ -243,7 +243,7 @@ const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result
     addresses.push(...linked.edges)
     return { ...description, bytes: size, contentShown: true, ...(edges.length === 0 ? {} : { references: edges }) }
   })
-  // THE PICTURE IS SHOWN: a connected result whose bytes are an image reaches the window as an image part,
+  // The picture is shown: a connected result whose bytes are an image reaches the window as an image part,
   // with a stub naming its type and size, so an image-reading model sees what read_file or load returned.
   const image = terminal === undefined ? imageType(block.data()) : undefined
   const echoed = terminal === undefined && image === undefined && window === undefined && echoedArgument(block, args)
@@ -370,7 +370,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   // native exchange or before an arrival deferred behind an in-flight response.
   const boundaries = new Map<string, number>([[computationStart(state).toString(), inheritedCount]])
   if (inheritedBase !== undefined) boundaries.set(inheritedBase.toString(), 0)
-  // THE LOOP GUARD: a result whose tool, argument and value all stand at the same addresses as the result before it
+  // The loop guard: a result whose tool, argument and value all stand at the same addresses as the result before it
   // is named as such in its receipt, with the count of the run, so a model asking the computer the same question and
   // getting the same answer reads the fact instead of inferring progress from the asking. The run is counted from
   // the window's base, as the guard's teeth count it (processor.ts repeats), so the receipts it names are in view.
@@ -412,7 +412,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     if (event.kind === "observation" && address.equals(state.head)) {
       const block = memory.get(event.value)
       if (block === undefined) throw new Error(`observation value does not stand: ${event.value}`)
-      // THE RETURN CYCLE: an observation naming this generation the frame's last compiles a window without tools,
+      // The return cycle: an observation naming this generation the frame's last compiles a window without tools,
       // so the frame ends with words rather than an invocation nothing could admit.
       if (statesLastGeneration(block)) lastGeneration = true
       const projected = valueProjection(block, resultBytes)
@@ -438,7 +438,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
         remaining = Math.max(0, remaining - argument.data().length)
         return { invocation, tool: descriptorName(requested.tool), target: reference(requested.tool), argumentAddress: reference(argument.address), ...projection }
       })
-      // THE ENDING'S MEANING, as the processor's step law spells it: a return stands only through a turn that ended
+      // The ending's meaning, as the processor's step law spells it: a return stands only through a turn that ended
       // with nothing unread; at the frame's last admitted generation the words are the return whatever arrived.
       const running = runningInvocations.length > 0
       const ending = lastGeneration
@@ -464,7 +464,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
         role: "user",
         source: "machine",
         observation: true,
-        // THE OBSERVATION IS DATA: a sample of the machine's state with no conversational framing to echo.
+        // The observation is data: a sample of the machine's state with no conversational framing to echo.
         // the gauge speaks: the sample rides as words in the model's units; the snapshot of open children rides as
         // data only while one is open, its exact arguments being what the model must read.
         content: [{ kind: "text", text: preamble }, ...(running ? [{ kind: "text" as const, text: JSON.stringify({ runningInvocations }) }] : []), ...(gauge === undefined ? projected.content : [{ kind: "text" as const, text: gauge }])],
@@ -573,7 +573,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     for (const address of addresses) if (!printed.has(address)) addresses.delete(address)
   }
   const visible = Object.freeze([...addresses].sort())
-  // THE WINDOW SPEAKS SHORT: every whole visible reference in the window's text is spelled by its unique short
+  // The window speaks short: every whole visible reference in the window's text is spelled by its unique short
   // prefix; the record under it keeps the whole address, and the model may answer in either spelling.
   const spellings = shortSpellings(visible)
   const spoken = (message: ContextMessage): ContextMessage => {
@@ -581,7 +581,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     const calls = message.role === "assistant" && message.calls !== undefined ? message.calls.map((call) => ({ ...call, args: shortValue(spellings, call.args) })) : undefined
     return Object.freeze({ ...message, content: Object.freeze(content), ...(calls === undefined ? {} : { calls: Object.freeze(calls) }) })
   }
-  // THE WINDOW STANDS BEFORE IT IS OFFERED: every visible Block, and the system of every callable one, is read
+  // The window stands before it is offered: every visible Block, and the system of every callable one, is read
   // here, so corrupted bytes fault before the model is asked and never become its correction.
   invocationTargets(memory, tools, visible)
   const context = Object.freeze({

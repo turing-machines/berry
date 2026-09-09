@@ -222,7 +222,7 @@ export const eventReader = (memory: Memory): EventReader => {
   return Object.assign(read, { verify: (address: Address): void => { get(address) } })
 }
 
-/** THE ANSWER IS NOT ITS TIMING: what a receipt says, for the loop guard's eye, is its content without the volatile
+/** The answer is not its timing: what a receipt says, for the loop guard's eye, is its content without the volatile
  * measure of how long the act took (`ms`), which differs on every run of the same command and would hide a line that
  * asks the computer the same question and gets the same answer; a value that is not a JSON object is its address. */
 const VOLATILE = new Set(["ms"])

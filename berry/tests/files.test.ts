@@ -322,7 +322,7 @@ test("read_file shows a line window numbered as cat -n numbers and states the ne
   const first = await page({ path: "big.txt", start_line: 1, end_line: 5 })
   assert.equal(first.address, reference(wholeFile))
   assert.match(first.text, /^Partial view of this Block\./)
-  assert.match(first.text, /12 lines · showing lines 1:5; continue with read_file \{"path":"big\.txt","start_line":6,"end_line":10\}\n 1\tline 1\n 2\tline 2\n 3\tline 3\n 4\tline 4\n 5\tline 5$/, "THE LINE IS THE UNIT: the window is a range of lines, each numbered to the width of the count")
+  assert.match(first.text, /12 lines · showing lines 1:5; continue with read_file \{"path":"big\.txt","start_line":6,"end_line":10\}\n 1\tline 1\n 2\tline 2\n 3\tline 3\n 4\tline 4\n 5\tline 5$/, "the line is the unit: the window is a range of lines, each numbered to the width of the count")
   const last = await page({ path: "big.txt", start_line: 11, end_line: 15 })
   assert.match(last.text, /12 lines · showing lines 11:12 \(end\)\n11\tline 11\n12\tline 12$/)
   const read = selected(tools, "read_file")
@@ -348,7 +348,7 @@ test("one oversized file line is shown to its Kth byte with the road to the rest
   const result = (JSON.parse(message.content[0].text) as { result: { address: string; content: string } }).result
   assert.equal(whole(compiled, result.address).toString(), memory.append(bytes(body), []).toString())
   assert.equal(message.address, reference(memory.append(bytes(body), [])), "the value is the whole file however little of a line is shown")
-  assert.match(result.content, /3 lines · showing lines 2:2 · line 2 is 5000 bytes and is shown to its 128th byte; write_file \{path, from\} places the whole value on the computer to read there \(cut -c\); continue with read_file \{"path":"long\.txt","start_line":3,"end_line":3\}\n2\tx{128}$/, "THE LINE IS THE UNIT: a line past the bound is cut at its Kth byte and said so; the next range is still lines")
+  assert.match(result.content, /3 lines · showing lines 2:2 · line 2 is 5000 bytes and is shown to its 128th byte; write_file \{path, from\} places the whole value on the computer to read there \(cut -c\); continue with read_file \{"path":"long\.txt","start_line":3,"end_line":3\}\n2\tx{128}$/, "the line is the unit: a line past the bound is cut at its Kth byte and said so; the next range is still lines")
   assert.doesNotMatch(result.content, /offset|"length"|"limit"/, "no byte window is offered")
 })
 
@@ -401,10 +401,10 @@ test("a write_file receipt names the file Block, its path, size and outcome, and
   const body = "line one\nline two\n"
   const written = await run(origin, "write_file", { path: "note.txt", text: body })
   const once = await run(written.head, "read_file", { path: "note.txt" })
-  assert.equal(once.evidence.result["content"], "1\tline one\n2\tline two", "THE LINE IS THE UNIT: a whole text shown from line 1 to its end is numbered as cat -n numbers and carries no notice")
+  assert.equal(once.evidence.result["content"], "1\tline one\n2\tline two", "the line is the unit: a whole text shown from line 1 to its end is numbered as cat -n numbers and carries no notice")
   assert.equal("repeated" in (once.evidence as Record<string, unknown>), false, "a first result carries no repetition")
   const twice = await run(once.head, "read_file", { path: "note.txt" })
-  assert.equal((twice.evidence as Record<string, unknown>)["repeated"], "the same call with the same argument answered with this same value 2 times in a row on this line", "THE LOOP GUARD names an identical call with an identical value")
+  assert.equal((twice.evidence as Record<string, unknown>)["repeated"], "the same call with the same argument answered with this same value 2 times in a row on this line", "the loop guard names an identical call with an identical value")
   const raw = memory.append(bytes("#!/usr/bin/env node\nconsole.log(1)\n"), [])
   const tool = tools.tools.find((held) => held.definition.name === "write_file")!
   await assert.rejects(tool.execute(memory, { request: origin, slot: 0, tool: memory.append(encodeJson(tool.definition), []), argument: raw }), (error: unknown) => error instanceof Error && error.message.startsWith("write_file argument must be a JSON object of its parameters, and this argument Block is not canonical JSON (") && error.message.includes('beginning "#!/usr/bin/env node') && error.message.endsWith("name its sha256: reference in the field that takes one"), "a text Block handed as the argument is refused by name, with the road")
@@ -429,7 +429,7 @@ test("write_file creates: a standing file is changed by edit_file or replaced wh
   const one = memory.append(bytes("one\n"), [])
   await assert.rejects(call({ path: "note.txt" }), new RegExp(`write_file takes exactly one of text and from: \\{path, text, replace: "${reference(one)}"\\} writes text, \\{path, from, replace: "${reference(one)}"\\} copies a Block; note\\.txt already stands \\(4 bytes\\) and replace names its standing content`), "one refusal names the whole repair")
   const sent = memory.append(bytes("two\n"), [])
-  await assert.rejects(call({ path: "note.txt", text: "two\n" }), new RegExp(`write_file refused: note\\.txt already stands \\(4 bytes\\); change it with edit_file \\{path, from: "${reference(one)}", edits\\} at the cost of the changed lines, or replace it whole with write_file \\{path, from: "${reference(sent)}", replace: "${reference(one)}"\\}: the text you sent stands at ${reference(sent)} and need not be sent again, replace names its standing content`), "THE REFUSAL KEEPS THE TEXT: the sent text stands as a Block the refusal names for from")
+  await assert.rejects(call({ path: "note.txt", text: "two\n" }), new RegExp(`write_file refused: note\\.txt already stands \\(4 bytes\\); change it with edit_file \\{path, from: "${reference(one)}", edits\\} at the cost of the changed lines, or replace it whole with write_file \\{path, from: "${reference(sent)}", replace: "${reference(one)}"\\}: the text you sent stands at ${reference(sent)} and need not be sent again, replace names its standing content`), "the refusal keeps the text: the sent text stands as a Block the refusal names for from")
   assert.equal(standing, "one\n", "a refused write leaves the file")
   assert.deepEqual(receiptOf(memory, await call({ path: "note.txt", text: "one\n" })), { bytes: 4, file: reference(one), outcome: "stood", path: "note.txt" }, "writing the standing content is the replay: outcome stood, nothing written")
   const two = memory.append(bytes("two\n"), [])
@@ -443,7 +443,7 @@ test("write_file creates: a standing file is changed by edit_file or replaced wh
   await assert.rejects(call({ path: "other.txt" }), /write_file takes exactly one of text and from: \{path, text\} writes text, \{path, from\} copies a Block$/)
 })
 
-test("THE AUTHOR'S OWN CONTENT NEEDS NO STANDING PROOF: a path standing with what this tool last wrote there is replaced without replace", async () => {
+test("the author's own content needs no standing proof: a path standing with what this tool last wrote there is replaced without replace", async () => {
   const memory = volatileMemory()
   let standing = ""
   const files: Files = { read: (path) => path === "note.txt" && standing !== "" ? file(standing) : undefined, write: (_path, value) => { if (value.kind === "file") standing = text(value.read()) } }

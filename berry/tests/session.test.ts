@@ -32,7 +32,7 @@ test("a session waits for the next pause in output by default and for the exit w
   }
 })
 
-test("THE METER: a line repeated three times or more in a row is written once and counted", () => {
+test("the meter: a line repeated three times or more in a row is written once and counted", () => {
   assert.equal(meterRepeats("tick\ntick\ntick\ntick\ndone\n"), "tick\n[the same line 3 more times]\ndone\n")
   assert.equal(meterRepeats("a\na\nb\n"), "a\na\nb\n", "two in a row are written as they came")
   assert.equal(meterRepeats("\n\n\n\nx"), "\n\n\n\nx", "a blank run stays")

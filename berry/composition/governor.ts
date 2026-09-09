@@ -18,7 +18,7 @@ const refused = (memory: Memory, value: Address): boolean => {
   } catch { return false }
 }
 
-/** THE EFFORT GOVERNOR (cpufreq canon: the performance state follows the observed load with hysteresis; the
+/** The effort governor (cpufreq canon: the performance state follows the observed load with hysteresis; the
  * processor stays timeless and economy stays composition policy). Each generation is judged fresh from the record
  * at the registers' head. The model decides its own hidden reasoning on the way: a routine continuation, the
  * opening of a line and trouble, a refused invocation or a rejected generation since the last output, all run
@@ -28,7 +28,7 @@ const refused = (memory: Memory, value: Address): boolean => {
  * The governor intervenes only where the record shows that judgment failed: a spiral, a rejected generation that
  * delivered nothing, whether the output limit cut it or hidden reasoning ended it, reduces effort until the next
  * receipt has landed on the line: hidden reasoning off (or at the endpoint's floor) so the model is pushed to act,
- * the output budget whole, since visible work is never what spiralled. CALM UNTIL A RECEIPT: a call made is not yet
+ * the output budget whole, since visible work is never what spiralled. Calm until a receipt: a call made is not yet
  * an act observed; the calm holds until the computer has answered, so a spiral cannot recur at full price on the
  * generation after the one that acted. Repeated spirals hold longer, doubling to a ceiling of four receipts, since
  * a run of spirals must not hold a whole task's ending at no reasoning. */

@@ -2,7 +2,7 @@ import { Address } from "../memory/address.ts"
 import type { Json } from "../utils/json.ts"
 
 export const REFERENCE_PREFIX = "sha256:"
-/** THE WINDOW SPEAKS SHORT: a visible Block is spelled to the model by the first SHORT_HEX digits of its address
+/** The window speaks short: a visible Block is spelled to the model by the first SHORT_HEX digits of its address
  * when that prefix is unique among the window's visible addresses, and the model may name it by any prefix of at
  * least SHORT_HEX digits that is unique among them; the record keeps the whole address. A handle is resolved by the
  * window, never transcribed digit by digit. */

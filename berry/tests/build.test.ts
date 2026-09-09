@@ -144,7 +144,7 @@ test("a running shell builds and immediately calls a nested fanout program", asy
         assert.ok(call !== undefined)
         const message = results.find((held) => held.call === call.id)
         assert.ok(message !== undefined)
-        // THE RECEIPT NAMES THE FILE: a write_file result is a receipt whose file field is the source Block's reference.
+        // The receipt names the file: a write_file result is a receipt whose file field is the source Block's reference.
         const receipt = presentedResult(message)["value"]
         assert.ok(isJsonObject(receipt) && typeof receipt["file"] === "string" && receipt["outcome"] === "created")
         assert.ok(compiled.addresses.includes(whole(compiled, receipt["file"]).toString()), "the receipt's file reference is visible, spelled as the window speaks")
@@ -158,7 +158,7 @@ test("a running shell builds and immediately calls a nested fanout program", asy
         built = parseReference(value, "build result")
         assert.ok(compiled.addresses.includes(built.toString()))
         const selector = compiled.tools.find((tool) => tool.name === "call")
-        assert.deepEqual(selector?.parameters["properties"], { tool: { type: "string", pattern: REFERENCE_PATTERN }, argument: {} }, "THE TOOL LIST IS FIXED AT BIRTH: a built program widens visibility, never the tool list")
+        assert.deepEqual(selector?.parameters["properties"], { tool: { type: "string", pattern: REFERENCE_PATTERN }, argument: {} }, "the tool list is fixed at birth: a built program widens visibility, never the tool list")
         return ScriptedModel.call("call", { tool: value, argument: { job: "smoke" } })
       }
       return ScriptedModel.say("SHELL_OK")

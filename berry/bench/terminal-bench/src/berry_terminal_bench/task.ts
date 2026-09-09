@@ -2,7 +2,7 @@
  * One Terminal-Bench attempt on the language machine.
  *
  * The task instruction is the operator's input; the machine runs until its head
- * is terminal or the run faults (step budget, provider failure). THE SECOND LOOK:
+ * is terminal or the run faults (step budget, provider failure). The second look:
  * a return that arrives with wall clock to spare is answered once, as an operator
  * would answer "let me write the file:" with "go on": the runner delivers one more
  * input naming the remaining time and asking for the acceptance's own proof; the
@@ -24,7 +24,7 @@ const text = readFileSync(resolve(file), "utf8")
 
 /** Below this much remaining wall clock a second look could not finish; the first return stands. */
 const SECOND_LOOK_FLOOR_MS = 90_000
-/** THE STANDING PROOF: the look asks for the acceptance observation that already stands in the record, and for a new
+/** The standing proof: the look asks for the acceptance observation that already stands in the record, and for a new
  * one only when none stands; a proof is never a reset of the deliverable. */
 const secondLook = (seconds: number): string =>
   `The run has not ended: ${seconds} seconds of the wall-clock budget remain, and no one has judged the result yet. For every condition the task states, point at the receipt in this record that already shows it holding on the destination, by its sha256 reference; only for a condition no receipt shows, make that one observation now. Never delete, reset or rebuild the deliverable to observe it again. If the relation does not hold, continue the work. When it holds, end the turn: that ends the run.`

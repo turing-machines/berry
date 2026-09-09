@@ -14,7 +14,7 @@ const SPECIAL_ROOTS = new Set(["/dev", "/proc", "/tmp", SANDBOX_WORKSPACE])
 const EPILOGUE = '"$@"; rc=$?; set -- /proc/[0-9]*; left=$(($# - 2)); if [ "$left" -gt 0 ]; then printf "\\n[%s process(es) this command started were still running and end with it]\\n" "$left" >&2; fi; exit $rc\n'
 /** The output files are read this often while the process lives, and once more after it exits. */
 const POLL_MS = 50
-/** THE COMPUTER'S PROCESSES YIELD TO THE MACHINE: a launched process and everything it forks run at this niceness, so
+/** The computer's processes yield to the machine: a launched process and everything it forks run at this niceness, so
  * the record and the window are served at the machine's own speed whatever the workload it started. */
 const WORKLOAD_NICENESS = 10
 const LEFT_NAMED = 10
@@ -45,7 +45,7 @@ export type HostComputerOptions = Readonly<{
   hidden?: readonly string[]
   isolated?: boolean
   terminationGraceMs?: number
-  /** THE PROCESS JOURNAL: the directory under which every process's output rests, `<journal>/<request>/{out, err,
+  /** The process journal: the directory under which every process's output rests, `<journal>/<request>/{out, err,
    * pid, exit}`, kept after the process ends; absent, a temporary directory that ends with the attachment. */
   journal?: string
   /** The bytes a process may write to its journal (out and err together) before it is stopped; default 64 MiB. */
@@ -61,7 +61,7 @@ const readPid = (directory: string): number | undefined => {
 
 /** A host adapter for the graph-blind Computer port.
  *
- * THE PROCESS IS THE COMPUTER'S: a launched process writes its output to files on the computer, not to pipes the
+ * the process is the computer's: a launched process writes its output to files on the computer, not to pipes the
  * machine holds, so the machine reads what it said and can let it go at any moment at no cost to it; a background
  * child a shell line leaves behind does not hold the line. The isolated computer is a sandbox that ends with the
  * machine, by its own declaration. */
@@ -132,12 +132,12 @@ export class HostComputer implements Computer {
     }
     if (child.pid !== undefined) try { setPriority(child.pid, WORKLOAD_NICENESS) } catch { /* the computer keeps its own scheduling */ }
     if (this.#journal !== undefined && child.pid !== undefined) {
-      // THE RECORDED LAUNCH: the journal spells what was launched, so a later reader knows what it reads and what
+      // The recorded launch: the journal spells what was launched, so a later reader knows what it reads and what
       // to launch again; the environment's values stay out (a secret is not a fact of the launch).
       writeFileSync(join(output, JOURNAL.pid), `${child.pid}\n`)
       writeFileSync(join(output, JOURNAL.launch), `${JSON.stringify({ command: launch.command, cwd: launch.cwd ?? ".", environment: Object.keys(launch.environment ?? {}) })}\n`)
     }
-    // THE LISTENER STANDS BEFORE THE FIRST YIELD: the process owns its child from the instant of the spawn, so an
+    // The listener stands before the first yield: the process owns its child from the instant of the spawn, so an
     // exit that arrives while anything else is awaited, the output files opening among it, is never lost.
     const process = new HostProcess(child, output, this.#grace, lifetime, isolated === undefined ? cwd : join(SANDBOX_WORKSPACE, relative(this.#root, cwd)), isolated === undefined, this.#journal !== undefined, this.#journalBytes)
     if (isolated !== undefined) {
@@ -157,7 +157,7 @@ export class HostComputer implements Computer {
     return names.filter((name) => { const pid = readPid(join(this.#journal!, name)); return pid !== undefined && !existsSync(join(this.#journal!, name, JOURNAL.exit)) && alive(pid) })
   }
 
-  /** THE ATTACHMENT SURVIVES THROUGH THE JOURNAL: a reader over a standing journal, from its first byte, that ends
+  /** The attachment survives through the journal: a reader over a standing journal, from its first byte, that ends
    * when the process does; its stdin is not held (the pipe belonged to the machine that launched it), stop signals
    * the process's group, release lets it be. */
   async attach(identity: string, lifetime: AbortSignal): Promise<ComputerProcess | undefined> {
@@ -172,7 +172,7 @@ export class HostComputer implements Computer {
   /** Without isolation the host is the sandbox: any existing directory may be the working directory, as in the shell. */
   #cwd(value?: string): string {
     const spoken = value ?? "."
-    // THE REFUSAL NAMES THE PATH: the spoken cwd and the workspace root as the shell spells it, so the retry is a
+    // The refusal names the PATH: the spoken cwd and the workspace root as the shell spells it, so the retry is a
     // path named from that root.
     const root = this.#isolated ? SANDBOX_WORKSPACE : this.#root
     const absent = (): Error => new Error(`cwd does not exist: ${spoken}; paths are named from the workspace root ${root}`)
@@ -276,7 +276,7 @@ class HostProcess implements ComputerProcess {
       }
     })
     child.once("exit", (code, signal) => {
-      // THE WALL ENDS THE GROUP: under termination the exit is delivered once the grace has run and the group was
+      // The wall ends the group: under termination the exit is delivered once the grace has run and the group was
       // killed, so the survivors named are the ones that escaped the group, not the ones about to die.
       const settle = (): void => {
         const left = this.#groupOutlives && child.pid !== undefined ? survivors(child.pid, child.pid) : []
@@ -348,7 +348,7 @@ class HostProcess implements ComputerProcess {
     if (this.#done || this.#released || this.#terminating) return
     this.#terminating = true
     this.#signal("SIGTERM")
-    // THE WALL ENDS THE GROUP: past the grace, whatever the line's group still holds is killed, whether or not the
+    // The wall ends the group: past the grace, whatever the line's group still holds is killed, whether or not the
     // shell itself has already exited; a child that ignores SIGTERM (apt-get, a daemon) does not outlive the wall
     // holding its locks against the next line.
     this.#ended = new Promise<void>((resolve) => {
@@ -378,14 +378,14 @@ class HostProcess implements ComputerProcess {
       this.#done = true
       this.#lifetime.removeEventListener("abort", this.#abort)
       await Promise.all(this.#streams.map((stream) => stream.handle.close().catch(() => undefined)))
-      // THE JOURNAL IS KEPT: a temporary output ends with the attachment; a journal stays on the computer.
+      // The journal is kept: a temporary output ends with the attachment; a journal stays on the computer.
       if (!this.#released && this.journal === undefined) rmSync(this.#output, { recursive: true, force: true })
       this.#notify?.()
     }
   }
 
   async #drain(): Promise<void> {
-    // THE BOUND OF A JOURNAL: a process that says more than the journal holds is stopped, since nothing can read
+    // The bound of a journal: a process that says more than the journal holds is stopped, since nothing can read
     // what nobody keeps; the exit says at which byte.
     if (this.#overflow === undefined && !this.#terminating) {
       let total = 0

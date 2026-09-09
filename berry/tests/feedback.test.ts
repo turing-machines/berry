@@ -106,7 +106,7 @@ test("running argument previews share a bound and preserve raw-call identity and
   const first = entries[0]!
   assert.equal(first["argumentAddress"], spelled(context, large))
   assert.equal(typeof first["argsPreview"], "string")
-  assert.match(first["argsPreview"] as string, /1 lines · showing lines 1:1 · line 1 is 1012 bytes and is shown to its 64th byte; write_file \{path, from\}/, "THE LINE IS THE UNIT: a one-line argument past the allowance is shown to its Kth byte")
+  assert.match(first["argsPreview"] as string, /1 lines · showing lines 1:1 · line 1 is 1012 bytes and is shown to its 64th byte; write_file \{path, from\}/, "the line is the unit: a one-line argument past the allowance is shown to its Kth byte")
   assert.doesNotMatch(first["argsPreview"] as string, /x{100}/)
   assert.ok(entries.every(entry => !Object.hasOwn(entry, "args")), "a preview or omitted value is never an operand")
   assert.deepEqual(first["load"], { from: spelled(context, large) })
@@ -184,7 +184,7 @@ test("observations are addressed evidence for one decision and survive Bundle re
   const clipped = new Processor(memory, { resultBytes: 16 }).compile(processor.observation(origin, mute))
   const preview = observation(clipped)?.content.at(-1)
   assert.ok(preview?.kind === "text")
-  assert.match(preview.text, /1 lines · showing lines 1:1 · line 1 is 26 bytes and is shown to its 16th byte; write_file \{path, from\}/, "THE LINE IS THE UNIT: a clipped observation is one line shown to its Kth byte, with the road")
+  assert.match(preview.text, /1 lines · showing lines 1:1 · line 1 is 26 bytes and is shown to its 16th byte; write_file \{path, from\}/, "the line is the unit: a clipped observation is one line shown to its Kth byte, with the road")
   assert.ok(clipped.addresses.includes(mute.toString()))
 })
 
@@ -276,7 +276,7 @@ test("each compiled window extends the previous one minus its observation: nothi
   }
 })
 
-test("ONE CLOCK: under a deadline instant every run's observation counts the same wall clock down beside the steps", async () => {
+test("one clock: under a deadline instant every run's observation counts the same wall clock down beside the steps", async () => {
   const memory = volatileMemory()
   const root = descriptor(memory, "root")
   const model = new ScriptedModel([ScriptedModel.call("store", { value: 1 }), ScriptedModel.say("done"), ScriptedModel.say("again")])
@@ -386,7 +386,7 @@ test("cancellation at observation publication prevents provider dispatch", async
   assert.equal(model.contexts.length, 1)
 })
 
-test("THE CLOCK'S ZERO RESERVES THE RETURN: within the reserve the next generation is the last and tool-less; at zero nothing is admitted", async () => {
+test("the clock's zero reserves the return: within the reserve the next generation is the last and tool-less; at zero nothing is admitted", async () => {
   const memory = volatileMemory()
   const root = descriptor(memory, "root")
   const model = new ScriptedModel([ScriptedModel.call("store", { value: 1 }), ScriptedModel.say("words at the reserve"), ScriptedModel.say("never admitted")])
@@ -410,7 +410,7 @@ test("THE CLOCK'S ZERO RESERVES THE RETURN: within the reserve the next generati
   assert.ok(events.includes("machine.exhausted"), "the machine names the clock's zero")
 })
 
-test("THE GAUGE SPEAKS: the observation rides the window as words in the model's units, the sample stands as data at its address", async () => {
+test("the gauge speaks: the observation rides the window as words in the model's units, the sample stands as data at its address", async () => {
   const memory = volatileMemory()
   const root = descriptor(memory, "root")
   const model = new ScriptedModel([ScriptedModel.call("store", { value: 1 }), ScriptedModel.say("done")])
@@ -433,7 +433,7 @@ test("THE GAUGE SPEAKS: the observation rides the window as words in the model's
   assert.equal(span(7_200), "7.2 s")
 })
 
-test("THE RESERVE IS MEASURED: the return's reserve is the constant plus a generation at this machine's measured pace", async () => {
+test("the reserve is measured: the return's reserve is the constant plus a generation at this machine's measured pace", async () => {
   const memory = volatileMemory()
   const root = descriptor(memory, "root")
   const model = new ScriptedModel([ScriptedModel.call("store", { value: 1 }), ScriptedModel.call("store", { value: 2 }), ScriptedModel.call("store", { value: 3 }), ScriptedModel.say("words at the measured reserve")])
@@ -452,7 +452,7 @@ test("THE RESERVE IS MEASURED: the return's reserve is the constant plus a gener
   assert.equal(machine.status, "terminal")
 })
 
-test("THE OBSERVATION NAMES WHAT LIVES: what the composition holds alive rides the observation as processes", async () => {
+test("the observation names what lives: what the composition holds alive rides the observation as processes", async () => {
   const memory = volatileMemory()
   const root = descriptor(memory, "root")
   const model = new ScriptedModel([ScriptedModel.say("done")])
