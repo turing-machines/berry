@@ -55,7 +55,7 @@ not become a value merely because it exists.
 4. Read a file with `read_file`, by lines (`start_line`, `end_line`) when it
    is long; the value is always the whole file, and an image file is shown as
    the picture itself: look at it, never reconstruct it from pixel code. A
-   picture rides whole for two generations, then a stub names it and `load`
+   newest two pictures ride whole, an older one stands as a stub that names it, and `load`
    puts it back. Change a file with `edit_file`, whose `old` is copied from the
    file as it stands; its receipt names the new content, the next edit's
    `from`, and quotes the changed lines; a refusal quotes the closest lines the

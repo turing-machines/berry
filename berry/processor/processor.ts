@@ -250,7 +250,9 @@ export class Processor {
         // names, so a return cycle may reuse them instead of generating them again (circuit-fibsqrt 2026-09-08:
         // 576 s of cut generations regenerated whole).
         const words = items.filter(isOutputContent)
-        throw new Rejected(generation.limit ?? (items.length === 0 ? EMPTY_GENERATION_REASON : CUT_WORDS_REASON), words.length === 0 ? undefined : appendContent(this.#memory, words), generation.usage)
+        // At the reasoning wall the hidden reasoning that streamed is what stands: the next generation reads it by address.
+        const kept = words.length > 0 ? appendContent(this.#memory, words) : generation.hidden === undefined || generation.hidden === "" ? undefined : this.#memory.append(encodeUtf8(generation.hidden), [])
+        throw new Rejected(generation.limit ?? (items.length === 0 ? EMPTY_GENERATION_REASON : CUT_WORDS_REASON), kept, generation.usage)
       }
       if (generation.finishReason === "tool" && invocations.length === 0) {
         throw new Error("model finish reason tool has no invocation")

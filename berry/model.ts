@@ -29,6 +29,10 @@ export type Generation = Readonly<{
   usage?: Usage
   /** With finishReason limit: what the output limit cut, stated for the rejection that teaches. */
   limit?: string
+  /** With the reasoning wall: the hidden reasoning that streamed before the wall, kept as data the rejection names,
+   * so the next generation continues from what it holds instead of reasoning it again (2026-09-09: 74 walls in one
+   * run discarded 8835 s of reasoning, 19 of them spiralling again on the same question). */
+  hidden?: string
 }>
 
 export type MessagePart =

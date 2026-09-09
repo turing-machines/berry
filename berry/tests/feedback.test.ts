@@ -480,7 +480,7 @@ test("the pace names the walls: a generation that ended at the reasoning wall is
   machine.start(exportBundle(memory, root), appendValue(memory, {}))
   await machine.run(6)
   const words = observation(model.contexts[2]!)!.content.map(part => part.kind === "text" ? part.text : "").join("\n")
-  assert.match(words, /\*\*Pace\.\*\* A generation with its tools costs [0-9.]+ s on median, [0-9.]+ s at most, over 2 so far, 1 of them ended at the reasoning wall \([0-9.]+ s of hidden reasoning discarded\); about/, `the wall is a fact of the pace: ${words}`)
+  assert.match(words, /\*\*Pace\.\*\* A generation with its tools costs [0-9.]+ s on median, [0-9.]+ s at most, over 1 so far; 1 generation ended at the reasoning wall, not counted in the pace \([0-9.]+ s of hidden reasoning discarded\); about/, `the wall is a fact of the pace: ${words}`)
 })
 
 test("the closing stretch: when fewer than four generations fit before the reserve the gauge says so", async () => {

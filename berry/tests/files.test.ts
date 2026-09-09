@@ -466,7 +466,7 @@ test("a write_file receipt names the file Block, its path, size and outcome, and
   assert.equal(once.evidence.result["content"], "1\tline one\n2\tline two", "the line is the unit: a whole text shown from line 1 to its end is numbered as cat -n numbers and carries no notice")
   assert.equal("repeated" in (once.evidence as Record<string, unknown>), false, "a first result carries no repetition")
   const twice = await run(once.head, "read_file", { path: "note.txt" })
-  assert.equal((twice.evidence as Record<string, unknown>)["repeated"], "the same call with the same argument answered with this same value 2 times in a row on this line", "the loop guard names an identical call with an identical value")
+  assert.equal((twice.evidence as Record<string, unknown>)["repeated"], "the same call with the same argument answered with this same value 2 times in this run", "the loop guard names an identical call with an identical value")
   const raw = memory.append(bytes("#!/usr/bin/env node\nconsole.log(1)\n"), [])
   const tool = tools.tools.find((held) => held.definition.name === "write_file")!
   await assert.rejects(tool.execute(memory, { request: origin, slot: 0, tool: memory.append(encodeJson(tool.definition), []), argument: raw }), (error: unknown) => error instanceof Error && error.message.startsWith("write_file argument must be a JSON object of its parameters, and this argument Block is not canonical JSON (") && error.message.includes('beginning "#!/usr/bin/env node') && error.message.endsWith("name its sha256: reference in the field that takes one"), "a text Block handed as the argument is refused by name, with the road")

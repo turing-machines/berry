@@ -18,6 +18,7 @@ import { PresentationCoverage } from "./coverage.ts"
 import { ISA_NAMES } from "./tools.ts"
 import { imageType } from "../utils/media.ts"
 import type { Window } from "./invocation.ts"
+import { REASONING_WALL_REASON } from "../model.ts"
 
 /** Image bytes a result carries into the window as a media part; a larger image is named, not carried. */
 const MEDIA_BYTES = 5 * 1024 * 1024
@@ -48,25 +49,26 @@ const shortValue = (spellings: ReadonlyMap<string, string>, value: Json): Json =
   : isJsonObject(value) ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, shortValue(spellings, item)]))
   : value
 
-/** the pictures scroll by recency: a picture rides whole in the generations that follow its arrival, these many,
- * within the byte bound, newest first; then it stands by reference, one load away. A picture that rode in every
- * later request cost the window its size each time (video-processing 2026-09-08: 2 MB in 79 requests, 340 s). */
-const MEDIA_TURNS = 2
+/** the pictures scroll by recency: the newest pictures ride whole, these many, within the byte bound, newest first;
+ * an older one stands by reference, one load away. A picture that rode in every later request cost the window its
+ * size each time (video-processing 2026-09-08: 2 MB in 79 requests, 340 s); a picture that left after two turns
+ * was loaded again and again while it was still the one the work was about (chess-best-move and extract-moves
+ * 2026-09-09: 2 to 6 loads of the same board or frame per tape). */
+const MEDIA_PICTURES = 2
 /** The argument rides the system text whole up to this many characters; past it, its head and its address. */
 const TASK_BYTES = 8_192
 const scrolled = (messages: readonly ContextMessage[], mediaBytes: number): readonly ContextMessage[] => {
   let held = 0
-  let newest = true
-  let turns = 0
+  let pictures = 0
   const out: ContextMessage[] = []
   for (let at = messages.length - 1; at >= 0; at -= 1) {
     const message = messages[at]!
-    if (message.role === "assistant") turns += 1
     let changed = false
     const content = message.content.map((part): MessagePart => {
       if (part.kind !== "data" || !MEDIA.test(part.mediaType)) return part
       held += part.data.length
-      if (turns < MEDIA_TURNS && (newest || held <= mediaBytes)) { newest = false; return part }
+      pictures += 1
+      if (pictures <= MEDIA_PICTURES && (pictures === 1 || held <= mediaBytes)) return part
       changed = true
       return { kind: "text", text: `[${part.mediaType.split("/")[0]} did not ride this window: ${part.mediaType}, ${part.data.length} bytes, at sha256:${part.address}; ${mediaRoad(part.mediaType, part.data.length)}]` }
     })
@@ -395,7 +397,9 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   // is named as such in its receipt, with the count of the run, so a model asking the computer the same question and
   // getting the same answer reads the fact instead of inferring progress from the asking. The run is counted from
   // the window's base, as the guard's teeth count it (processor.ts repeats), so the receipts it names are in view.
-  let run: Readonly<{ call: string; value: Address; times: number }> | undefined
+  // The guard's memory: per call, the value it last answered with and how many times alike; the answer is read only
+  // when the same call stands again, so a line of distinct calls costs no extra reads.
+  const answers = new Map<string, { value: Address; answer?: string; times: number }>()
   const flush = (): void => {
     if (!generating && pending.size === 0) messages.push(...deferred.splice(0))
   }
@@ -410,7 +414,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   }
   for (let at = base + 1; at < history.length; at += 1) {
     const { address, event } = history[at] as Line[number]
-    if (address.equals(state.base)) run = undefined
+    if (address.equals(state.base)) answers.clear()
     if (pending.size === 0 && ((!generating && deferred.length === 0) || event.kind === "output" || event.kind === "return" || event.kind === "rejection")) boundaries.set(address.toString(), messages.length)
     if (event.kind === "base") {
       if (!boundaries.has(event.value.toString())) throw new Error("base must begin at a complete message exchange")
@@ -501,7 +505,9 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     if (event.kind === "rejection") {
       // the cut rests: the words that streamed before a cut stand as data the rejection names, never as a decision.
       if (event.value !== undefined) { addresses.add(event.value.toString()); kept.add(event.value.toString()) }
-      const rests = event.value === undefined ? "" : ` The words of the rejected generation stand at ${reference(event.value)} as data, not as a decision: load reads them.`
+      const rests = event.value === undefined ? "" : event.reason === REASONING_WALL_REASON
+        ? ` The hidden reasoning of the rejected generation stands at ${reference(event.value)} as data: load reads it, and the next generation continues from what it holds instead of reasoning it again.`
+        : ` The words of the rejected generation stand at ${reference(event.value)} as data, not as a decision: load reads them.`
       messages.push({ role: "user", source: "machine", rejection: true, content: [{ kind: "text", text: `generation rejected: ${event.reason}\nThe whole generation was discarded; nothing of it was recorded but this reason${event.value === undefined ? "" : " and its words"}, and everything before it stands as recorded: the record, the files and the processes are as the last receipt left them.${rests} Produce the whole response again, corrected.` }] })
     }
     if (event.kind === "output") {
@@ -560,10 +566,19 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       const window = binding?.window?.(args, resultBytes)
       // Presentation coverage rides this pass: a receipt's streams past the bound and a file's window are offered.
       if (binding !== undefined && terminal === undefined) { const offered = memory.get(event.value); if (offered !== undefined) coverage.offered(binding.definition.name, offered, binding.definition.name === "read_file" ? undefined : jsonValue(offered), args, window, resultBytes) }
-      // The answer is read only where a repeat is possible: the same tool and argument as the last result.
+      // A repeat is named wherever it stands in the run, not only in a row: the same tool and argument answered
+      // with the same value (winning-avg-corewars 2026-09-09: one benchmark line answered alike 21 times between
+      // other lines, never named).
       const call = `${requested.tool}:${requested.argument}`
-      run = run !== undefined && run.call === call && answerOf(memory, run.value) === answerOf(memory, event.value) ? { call, value: event.value, times: run.times + 1 } : { call, value: event.value, times: 1 }
-      const repeated = run.times === 1 ? undefined : `the same call with the same argument answered with this same value ${run.times} times in a row on this line`
+      const seen = answers.get(call)
+      let times = 1
+      if (seen !== undefined) {
+        seen.answer ??= answerOf(memory, seen.value)
+        const answer = answerOf(memory, event.value)
+        times = seen.answer === answer ? seen.times + 1 : 1
+        answers.set(call, { value: event.value, answer, times })
+      } else answers.set(call, { value: event.value, times })
+      const repeated = times === 1 ? undefined : `the same call with the same argument answered with this same value ${times} times in this run`
       const projection = resultProjection(memory, event, terminal, invoked.request, resultBytes, read, window, args, repeated)
       for (const address of projection.addresses) addresses.add(address.toString())
       const request = read(event.request)

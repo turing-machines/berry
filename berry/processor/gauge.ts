@@ -32,7 +32,7 @@ export const spokenGauge = (sample: Json): string | undefined => {
     const walls = object(pace?.["walls"])
     const walled = number(walls?.["count"])
     const wallMs = number(walls?.["ms"])
-    const spiral = walled === undefined || walled === 0 ? "" : `, ${count(walled)} of them ended at the reasoning wall${wallMs === undefined ? "" : ` (${span(wallMs)} of hidden reasoning discarded)`}`
+    const spiral = walled === undefined || walled === 0 ? "" : `; ${count(walled)} generation${walled === 1 ? "" : "s"} ended at the reasoning wall, not counted in the pace${wallMs === undefined ? "" : ` (${span(wallMs)} of hidden reasoning discarded)`}`
     lines.push(`**Pace.** A generation with its tools costs ${span(median)} on median, ${span(longest)} at most, over ${count(generations)} so far${spiral}${fit === undefined ? "" : `; about ${count(fit)} more fit before the reserve${fit < CLOSING_GENERATIONS ? ", the closing stretch" : ""}`}.`)
   }
   const frame = steps(object(computation?.["modelSteps"]))

@@ -40,6 +40,8 @@ export type ResponsesModelOptions = Readonly<{
 }>
 
 const TYPES = ["null", "boolean", "number", "string", "array", "object"] as const
+/** The hidden reasoning kept at a wall, at most this many characters: enough to continue from, never the window's size. */
+const HIDDEN_KEPT = 256 * 1024
 const schemaTypes = (schema: Json): readonly string[] => !isJsonObject(schema) ? TYPES
   : typeof schema["type"] === "string" ? [schema["type"]]
   : Array.isArray(schema["type"]) ? schema["type"].filter((value): value is string => typeof value === "string") : TYPES
@@ -175,12 +177,14 @@ export class ResponsesModel implements Model {
     // The item in flight when the wall falls is handed to the codec incomplete, its argument as far as it came, so
     // the loss is named by tool and size and never repaired into a whole argument.
     const inFlight = new Map<number, Record<string, unknown>>()
+    // The reasoning that streamed before a wall rests as data, within a bound: the wall loses nothing.
+    let hiddenText = ""
     const streamEnd = (end: string): void => log.debug("model.stream.end", () => ({ end, events, items, hiddenChars: hidden, ...(visibleMs === undefined ? {} : { visibleMs: Math.round(visibleMs) }), ms: Math.round(performance.now() - began) }))
     try {
       for await (const event of stream) {
         events += 1
         if (event.type === "response.created") id = event.response.id
-        else if (event.type === "response.reasoning_text.delta" || event.type === "response.reasoning_summary_text.delta") { hidden += event.delta.length; thinking ??= performance.now() }
+        else if (event.type === "response.reasoning_text.delta" || event.type === "response.reasoning_summary_text.delta") { hidden += event.delta.length; if (hiddenText.length < HIDDEN_KEPT) hiddenText += event.delta; thinking ??= performance.now() }
         else if (event.type === "response.output_item.added") {
           items += 1
           if (!visible && event.item.type !== "reasoning") { visible = true; visibleMs = performance.now() - began }
@@ -210,7 +214,7 @@ export class ResponsesModel implements Model {
           log.warn("model.reasoning.wall", { ...(wall.chars === undefined ? {} : { wall: wall.chars }), ...(wall.ms === undefined ? {} : { wallMs: wall.ms }), hidden, thoughtMs: Math.round(thought) })
           streamEnd("reasoning_wall")
           const completion = { id, status: "incomplete", incomplete_details: { reason: "reasoning_wall" }, output: [] } as unknown as Response
-          return { completion, generation: { items: [], finishReason: "limit", limit: REASONING_WALL_REASON } }
+          return { completion, generation: { items: [], finishReason: "limit", limit: REASONING_WALL_REASON, ...(hiddenText === "" ? {} : { hidden: hiddenText }) } }
         }
       }
     } catch (error) {

@@ -21,6 +21,16 @@ export type Fill = Readonly<{ contextTokens?: number; inputTokens?: number; outp
 export const windowFill = (memory: Memory, head: Address, contextTokens: number | undefined): Fill => {
   const usage = lastUsage(memory, head)
   if (contextTokens === undefined || usage === undefined) return {}
+  // A usage measured before the base moved measured another window: after a compaction the fill is unknown until
+  // the next generation (path-tracing 2026-09-09: "75 % full" spoken of a window a tenth full).
+  let at = head
+  for (let steps = 0; steps < 64; steps += 1) {
+    const event = readEvent(memory, at)
+    if (event.kind === "base") return { contextTokens }
+    if (event.kind === "output" || event.kind === "origin" || event.kind === "frame") break
+    if (!("predecessor" in event)) break
+    at = event.predecessor
+  }
   return { contextTokens, inputTokens: usage.input, outputTokens: usage.output, fill: Math.round(((usage.input + usage.output) / contextTokens) * 1000) / 1000 }
 }
 

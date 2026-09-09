@@ -44,7 +44,9 @@ from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-STEPS = os.environ.get("BERRY_STEPS", "256")
+# The clock is the budget: at 256 steps the cap bound a 60-minute task at its 19th minute (winning-avg-corewars
+# 2026-09-09), and the look then granted 256 more; 2048 stands above what an hour holds at any measured pace.
+STEPS = os.environ.get("BERRY_STEPS", "2048")
 MAX_OUTPUT = os.environ.get("BERRY_MAX_OUTPUT", "32768")
 # The working-window bound (compaction starts at half of it); unset, the machine's default stands and the summary says so.
 CONTEXT_BYTES = os.environ.get("BERRY_CONTEXT_BYTES")

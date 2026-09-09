@@ -9,6 +9,7 @@ import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { Processor } from "../processor/processor.ts"
+import { readEvent } from "../processor/record.ts"
 
 const descriptor = (memory: Memory): Address => {
   const system = memory.append(new TextEncoder().encode("root"), [])
@@ -33,8 +34,8 @@ test("the walls: hidden reasoning takes the share of what remains under the ceil
   assert.deepEqual(walls(100_000, 54_000, policy), { reasoningWallMs: 54_000, generationWallMs: 31_000 }, "the wall stands above the pace")
   assert.deepEqual(walls(10_000, 4_000, policy), { reasoningWallMs: 4_000, generationWallMs: 10_000 }, "within the reserve the last generation has the clock itself")
   assert.deepEqual(walls(0, 0, policy), { reasoningWallMs: 1, generationWallMs: 1 }, "never zero: a zero wall is no wall to the adapter")
-  assert.deepEqual(walls(3_600_000, 4_000, policy, true), { reasoningWallMs: 60_000, generationWallMs: 3_581_000 }, "the wall after a wall stands at half the ceiling")
-  assert.deepEqual(walls(100_000, 54_000, policy, true), { reasoningWallMs: 54_000, generationWallMs: 31_000 }, "and never below the pace")
+  assert.deepEqual(walls(3_600_000, 4_000, policy, true), { reasoningEffort: "low", reasoningWallMs: 60_000, generationWallMs: 3_581_000 }, "the wall after a wall stands at half the ceiling, and the generation is asked at low effort")
+  assert.deepEqual(walls(100_000, 54_000, policy, true), { reasoningEffort: "low", reasoningWallMs: 54_000, generationWallMs: 31_000 }, "and never below the pace")
 })
 
 test("the wall after a wall: the frame's last event being the wall's own rejection is what the governor reads", () => {
@@ -42,8 +43,14 @@ test("the wall after a wall: the frame's last event being the wall's own rejecti
   const processor = new Processor(memory, { resultBytes: 4096 })
   const origin = processor.origin(descriptor(memory), appendValue(memory, {}))
   assert.equal(afterWall(memory, origin), false)
-  const walled = processor.step(processor.state(origin), { items: [], finishReason: "limit", limit: REASONING_WALL_REASON })
+  const walled = processor.step(processor.state(origin), { items: [], finishReason: "limit", limit: REASONING_WALL_REASON, hidden: "the first half of a proof" })
   assert.equal(afterWall(memory, walled), true, "a generation the wall cut is the wall's rejection")
+  // The reasoning that streamed before the wall stands as data the rejection names, and the window says so.
+  const rejection = readEvent(memory, walled)
+  assert.ok(rejection.kind === "rejection" && rejection.value !== undefined, "the wall's rejection keeps the hidden reasoning")
+  assert.equal(new TextDecoder().decode(memory.get(rejection.value!)!.data()), "the first half of a proof")
+  const words = processor.compile(walled).messages.at(-1)!.content.map((part) => part.kind === "text" ? part.text : "").join("\n")
+  assert.match(words, /The hidden reasoning of the rejected generation stands at sha256:[0-9a-f]{12} as data: load reads it, and the next generation continues from what it holds instead of reasoning it again\./)
   // The machine publishes an observation before every generation: the check reads past it to the rejection.
   const observed = processor.observation(walled, appendValue(memory, { sample: 1 }))
   assert.equal(afterWall(memory, observed), true, "the wall's rejection stands behind the observation the machine publishes before the next generation")

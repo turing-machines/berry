@@ -15,7 +15,7 @@
  *   BERRY_DIR=/logs/agent/berry/.berry BERRY_WORKSPACE=/app BERRY_MODEL=minimax-m3 \
  *   BERRY_COMPUTER_UNSAFE=1 node scripts/task.ts --file instruction.md
  */
-import { readFileSync } from "node:fs"
+import { readFileSync, statSync } from "node:fs"
 import { resolve } from "node:path"
 import { Composition } from "../composition/runtime.ts"
 
@@ -31,8 +31,18 @@ const text = readFileSync(resolve(file), "utf8")
 const SECOND_LOOK_FLOOR_MS = 90_000
 /** The standing proof: the look asks for the acceptance observation that already stands in the record, and for a new
  * one only when none stands; a proof is never a reset of the deliverable. */
-const secondLook = (seconds: number): string =>
-  `The run has not ended: ${seconds} seconds of the wall-clock budget remain, and no one has judged the result yet. First list the conditions the task states, one line each, so the derivation stands in the record; then for every condition, point at the receipt visible in this window that already shows it holding on the destination, by its sha256 reference as it stands here; a receipt that left the window with a compaction is not visible, so for such a condition, and for a condition no receipt shows, make that one observation now. Never delete, reset or rebuild the deliverable to observe it again. If a condition does not hold, continue the work. When every condition holds, end the turn: that ends the run.`
+/** The paths the task names, as they stand on the computer at the look: a fact the look states, not a question it
+ * asks (the look of 2026-09-09 asked the model to grade itself: 14 of 14 answered that every condition held). */
+const namedPaths = (instruction: string): string => {
+  const paths = [...new Set(instruction.match(/(?<![\w.])\/(?:app|tmp|root|home|usr|etc|var|opt|data|logs)(?:\/[\w.@+-]+)+/g) ?? [])].slice(0, 12)
+  if (paths.length === 0) return ""
+  const stood = paths.map((path) => {
+    try { const stat = statSync(path); return `${path} stands (${stat.isDirectory() ? "a directory" : `${stat.size} bytes`})` } catch { return `${path} does not stand` }
+  })
+  return ` The paths the task names, as they stand on the computer now: ${stood.join("; ")}.`
+}
+const secondLook = (seconds: number, instruction: string): string =>
+  `The run has not ended: ${seconds} seconds of the wall-clock budget remain, and no one has judged the result yet.${namedPaths(instruction)} First list the conditions the task states, one line each, so the derivation stands in the record; then for every condition, point at the receipt visible in this window that already shows it holding on the destination, by its sha256 reference as it stands here; a receipt that left the window with a compaction is not visible, so for such a condition, and for a condition no receipt shows, make that one observation now. Never delete, reset or rebuild the deliverable to observe it again. If a condition does not hold and a road to it stands, continue the work; if you judge it beyond reach, say so, name what stands, and end the turn. When every condition holds, end the turn: that ends the run.`
 
 const composition = new Composition(process.env, text)
 const started = Date.now()
@@ -47,7 +57,7 @@ try {
   // slow against it, and a look opened at "147 s remaining" with 25 s on the machine's clock).
   const remaining = deadlineMs > 0 ? deadlineMs - (performance.now() - startedMonotonic) : 0
   if (remaining > SECOND_LOOK_FLOOR_MS) {
-    const look = await composition.world.input([{ kind: "text", text: secondLook(Math.round(remaining / 1000)) }])
+    const look = await composition.world.input([{ kind: "text", text: secondLook(Math.round(remaining / 1000), text) }])
     summary.steps = result.steps + look.steps
     summary.secondLook = { remainingMs: remaining, steps: look.steps }
   }

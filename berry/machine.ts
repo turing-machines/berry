@@ -152,6 +152,10 @@ export class Machine {
   /** The generations that ended at the reasoning wall and the hidden time they cost: the gauge names them, so the
    * model reads its own spiral in the pace and not only in each rejection. */
   readonly #walls = { count: 0, ms: 0 }
+  /** Whether the last generation ended at the reasoning wall: its cycle is the wall's cost, named apart, never the pace
+   * the reserve and the forecast fold over (feal 2026-09-09: a median folded over eight walled generations of eleven grew
+   * the reserve to 2 min 24 s and cut the run with 173 s unused). */
+  #lastWalled = false
   readonly #live: MachineOptions["live"]
   readonly #contextBytes: number
   readonly #compaction: MachineOptions["compaction"]
@@ -375,7 +379,7 @@ export class Machine {
           // The cycle is measured where it ends: at the next admission's door, before the compactor asks whether
           // one more generation fits, so the pace holds the generation's model time with its tools and the waits.
           const arrived = this.#time()
-          if (arrived !== undefined && this.#lastAdmissionMs !== undefined) { this.#paceMs.push(Math.max(0, arrived - this.#lastAdmissionMs)); this.#lastAdmissionMs = undefined }
+          if (arrived !== undefined && this.#lastAdmissionMs !== undefined) { if (!this.#lastWalled) this.#paceMs.push(Math.max(0, arrived - this.#lastAdmissionMs)); this.#lastAdmissionMs = undefined }
           if (this.#compact(scope)) continue
           // Inheritance retains a frozen caller window alongside the frame's
           // own continuation. Reserve one additional window for any such frame,
@@ -452,7 +456,8 @@ export class Machine {
             throw new InvocationFailure(registers.frame === undefined ? error : new Error(`the child's model call failed: ${errorMessage(error)}; calling the routine again starts a fresh child`, { cause: error }))
           })
           const ended = this.#time()
-          if (generation.finishReason === "limit" && generation.limit === REASONING_WALL_REASON) { this.#walls.count += 1; this.#walls.ms += now === undefined || ended === undefined ? 0 : Math.max(0, ended - now) }
+          this.#lastWalled = generation.finishReason === "limit" && generation.limit === REASONING_WALL_REASON
+          if (this.#lastWalled) { this.#walls.count += 1; this.#walls.ms += now === undefined || ended === undefined ? 0 : Math.max(0, ended - now) }
           this.#observe?.({ kind: "machine.model.end", head: decision.toString(), step, finishReason: generation.finishReason, items: generation.items.length, ...(now === undefined || ended === undefined ? {} : { ms: Math.round(ended - now) }) })
           if (this.#yield !== undefined) await this.#yield(cancellation)
           cancellation.throwIfAborted()

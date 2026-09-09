@@ -1247,7 +1247,7 @@ test("the loop guard names, never refuses: a call the line's latest results answ
   let head = origin
   for (let times = 1; times <= 4; times += 1) head = ask(head, "the same question", same)
   const words = processor.compile(head).messages.flatMap((message) => message.content).map((part) => part.kind === "text" ? part.text : "").join("\n")
-  assert.match(words, /answered with this same value 4 times in a row on this line/, "the fourth identical call is made and its receipt names the count: equal receipts do not prove the world unchanged")
+  assert.match(words, /answered with this same value 4 times in this run/, "the fourth identical call is made and its receipt names the count: equal receipts do not prove the world unchanged")
   assert.equal(readEvent(memory, head).kind, "result")
   const changed = ask(head, "another question", appendValue(memory, { ok: true }))
   const again = ask(changed, "the same question", same)
@@ -1276,7 +1276,7 @@ test("the pictures scroll: pictures stand in the window newest first within medi
   const oldest = named[0]!.kind === "text" ? named[0]!.text.match(/(sha256:[0-9a-f]{12,64})/)![1]! : ""
   assert.ok(context.addresses.includes(whole(context, oldest).toString()), "a scrolled picture stays visible by reference")
   const wide = new Processor(memory, { ...processorOptions, mediaBytes: 1000 }).compile(head)
-  assert.equal(wide.messages.flatMap((message) => message.content).filter((part) => part.kind === "data").length, 3, "within the budget every picture is shown")
+  assert.equal(wide.messages.flatMap((message) => message.content).filter((part) => part.kind === "data").length, 2, "the newest two pictures ride whole, whatever the budget above them")
   const narrow = new Processor(memory, { ...processorOptions, mediaBytes: 10 }).compile(head)
   const rode = narrow.messages.flatMap((message) => message.content).filter((part) => part.kind === "data")
   assert.deepEqual(rode.map((part) => part.kind === "data" ? part.data[0] : -1), [3], "the newest always rides whole, whatever the budget")
@@ -1315,7 +1315,7 @@ test("the tool list is the surface: a frame holds the record's own tools and exa
   assert.deepEqual(processor.compile(processor.origin(undeclared, argument(memory))).tools.map((tool) => tool.name), ["load", "store", "history", "diff", "referrers", "call"], "nothing is granted unnamed")
 })
 
-test("the pictures scroll by recency: a picture rides whole in the two generations after it arrives, then stands by reference within any budget", () => {
+test("the pictures scroll by recency: the newest two pictures ride whole, however many generations pass, and an older one stands by reference within any budget", () => {
   const memory = volatileMemory()
   const root = descriptor(memory, "root", "ROOT")
   const processor = new Processor(memory, { ...processorOptions, mediaBytes: 100_000 })
@@ -1332,7 +1332,10 @@ test("the pictures scroll by recency: a picture rides whole in the two generatio
   head = act(head, "first act")
   assert.equal(rode(head), 1, "one generation later it still rides")
   head = act(head, "second act")
-  assert.equal(rode(head), 0, "two generations later it stands by reference, whatever the byte budget")
+  assert.equal(rode(head), 1, "generations later it still rides: the newest picture stays before the eyes until a newer one arrives")
+  head = processor.input(head, [{ kind: "data", data: new Uint8Array(100).fill(8), mediaType: "image/png" }])
+  head = processor.input(head, [{ kind: "data", data: new Uint8Array(100).fill(9), mediaType: "image/png" }])
+  assert.equal(rode(head), 2, "the newest two ride whole")
   const parts = processor.compile(head).messages.flatMap((message) => message.content)
-  assert.ok(parts.some((part) => part.kind === "text" && part.text.startsWith("[image did not ride this window: image/png, 100 bytes, at sha256:")), "the stub names it for load")
+  assert.ok(parts.some((part) => part.kind === "text" && part.text.startsWith("[image did not ride this window: image/png, 100 bytes, at sha256:")), "the oldest stands by reference, one load away")
 })

@@ -33,13 +33,17 @@ export type WallPolicy = Readonly<{ reasoningShare: number; reasoningCeilingMs: 
  * ordinary generation fells every generation as the clock runs down). The whole generation ends before the
  * reserve, the constant plus one generation at the measured pace, and the last generation, admitted within the
  * reserve, at the clock itself. */
-export const walls = (remainingMs: number, medianMs: number, policy: WallPolicy, afterWall = false): Readonly<{ reasoningWallMs: number; generationWallMs: number }> => {
+export const walls = (remainingMs: number, medianMs: number, policy: WallPolicy, afterWall = false): Readonly<{ reasoningWallMs: number; generationWallMs: number; reasoningEffort?: "low" }> => {
   const reserve = policy.returnReserveMs + medianMs
   // The wall after a wall stands at half the ceiling: the generation that follows a walled one recovers in 3.5 s
   // median and 59 s at the 90th percentile when it recovers, and spirals again in two of five cases (rounds g, h and
   // the failing set, 2026-09-09: 49 recoveries, 31 second spirals), so the second spiral is cut at half the cost.
   const ceiling = afterWall ? policy.reasoningCeilingMs / 2 : policy.reasoningCeilingMs
+  // After a wall the request changes, not only its words: the next generation is asked at low reasoning effort,
+  // since the road in the rejection is one a spiralling model does not take by being told (2026-09-09: 19 second
+  // spirals in one run, six walls in a row in feal-linear-cryptanalysis).
   return {
+    ...(afterWall ? { reasoningEffort: "low" as const } : {}),
     reasoningWallMs: Math.max(1, Math.round(Math.max(Math.min(policy.reasoningShare * remainingMs, ceiling), medianMs))),
     generationWallMs: Math.max(1, Math.round(remainingMs <= reserve ? remainingMs : remainingMs - reserve)),
   }
