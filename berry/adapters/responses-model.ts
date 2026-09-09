@@ -133,7 +133,10 @@ export class ResponsesModel implements Model {
         ...(options.provider !== "openrouter" || options.upstream === undefined ? {} : { provider: { order: options.upstream, allow_fallbacks: false } }),
       }
       assertRequestBytes(request, options.maxRequestBytes)
-      const patience = options.patienceMs ?? 0
+      // The retries stand within the generation's wall, the run's remaining clock less the reserve, whatever the
+      // patience says: a provider's outage under a deadline is waited out only while the run has clock (dna-assembly
+      // 2026-09-10: a look's retries, patient for the whole deadline, ran 480 s past the run's end into the kill).
+      const patience = Math.min(options.patienceMs === undefined || options.patienceMs <= 0 ? Infinity : options.patienceMs, generation?.generationWallMs ?? Infinity)
       const started = performance.now()
       for (let attempt = 1; ; attempt++) {
         try {
@@ -149,7 +152,7 @@ export class ResponsesModel implements Model {
         } catch (error) {
           const reason = retryReason(error, options.provider)
           const waitMs = Math.min(500 * 2 ** (attempt - 1), BACKOFF_CAP_MS)
-          if (reason === undefined || signal?.aborted === true || attempt >= options.maxAttempts || (patience > 0 && performance.now() - started + waitMs > patience)) throw error
+          if (reason === undefined || signal?.aborted === true || attempt >= options.maxAttempts || (Number.isFinite(patience) && performance.now() - started + waitMs > patience)) throw error
           log.warn("model.retry", { attempt, maxAttempts: options.maxAttempts, reason, waitMs, patienceMs: patience })
           await delay(waitMs, undefined, signal === undefined ? undefined : { signal })
         }
