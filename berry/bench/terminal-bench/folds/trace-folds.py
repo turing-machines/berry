@@ -114,7 +114,16 @@ def fold(trial: Path) -> dict:
                 continue
             try:
                 text = (blocks / address).read_bytes()
-            except OSError:
+                # An observation head is an event block whose value is the gauge's sample: the ledger's entries
+                # stand in the sample, so the sample is read (an event block never names a process).
+                if b'"event":"observation"' in text:
+                    # A block is a count, 32-byte edges, then data; the event names its value by edge index.
+                    count = int.from_bytes(text[:4], "big")
+                    edges = [text[4 + 32 * i:4 + 32 * (i + 1)].hex() for i in range(count)]
+                    value = json.loads(text[4 + 32 * count:]).get("value")
+                    if isinstance(value, int) and 0 <= value < len(edges):
+                        text = (blocks / edges[value]).read_bytes()
+            except (OSError, ValueError, KeyError):
                 continue
             if short in text and (b'"exited"' in text or b'"kind":"exit"' in text):
                 delivered = time
