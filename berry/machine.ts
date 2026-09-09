@@ -7,6 +7,7 @@ import { exportBundle, importBundle, type Bundle } from "./memory/bundle.ts"
 import type { Memory } from "./memory/memory.ts"
 import { closure } from "./memory/graph.ts"
 import type { Context, Model } from "./model.ts"
+import { REASONING_WALL_REASON } from "./model.ts"
 import { Processor, type ExecutionTrace, type InputContent, type ProcessorStatus, type ProcessorTrace } from "./processor/processor.ts"
 import { line, type Registers } from "./processor/registers.ts"
 import { compaction, windowFill, type Pressure, type WindowPolicy } from "./processor/compaction.ts"
@@ -135,7 +136,14 @@ export class Machine {
   readonly #deadlineAt: number | undefined
   readonly #returnReserveMs: number
   /** the reserve is measured: the duration of every generation this machine has run, on its own clock. */
+  /** The pace: the round trip from one admission to the next, the model's time with its tools and the machine's own,
+   * so a forecast of how many more fit counts what a generation costs the clock (circuit-fibsqrt 2026-09-09: "about
+   * 21 more fit" from model seconds alone, then two 120 s generator runs). */
   readonly #paceMs: number[] = []
+  #lastAdmissionMs: number | undefined
+  /** The generations that ended at the reasoning wall and the hidden time they cost: the gauge names them, so the
+   * model reads its own spiral in the pace and not only in each rejection. */
+  readonly #walls = { count: 0, ms: 0 }
   readonly #live: MachineOptions["live"]
   readonly #contextBytes: number
   readonly #compaction: MachineOptions["compaction"]
@@ -352,6 +360,10 @@ export class Machine {
           track(key, running)
         }
         if (state.status === "ready") {
+          // The cycle is measured where it ends: at the next admission's door, before the compactor asks whether
+          // one more generation fits, so the pace holds the generation's model time with its tools and the waits.
+          const arrived = this.#time()
+          if (arrived !== undefined && this.#lastAdmissionMs !== undefined) { this.#paceMs.push(Math.max(0, arrived - this.#lastAdmissionMs)); this.#lastAdmissionMs = undefined }
           if (this.#compact(scope)) continue
           // Inheritance retains a frozen caller window alongside the frame's
           // own continuation. Reserve one additional window for any such frame,
@@ -367,6 +379,7 @@ export class Machine {
           if (budget.steps >= budget.maxSteps) throw new Error(`machine exceeded ${budget.maxSteps} processor steps`)
           const step = budget.steps + 1
           const now = this.#time()
+          this.#lastAdmissionMs = now
           const elapsedMilliseconds = now === undefined || budget.started === undefined ? undefined : now - budget.started
           if (elapsedMilliseconds !== undefined && elapsedMilliseconds < 0) throw new Error("machine clock precedes run start")
           const remainingMilliseconds = this.#remainingMs(now)
@@ -384,7 +397,7 @@ export class Machine {
               modelSteps: { admitted: step, limit: budget.maxSteps, remaining: budget.maxSteps - step, shared: true },
               ...(elapsedMilliseconds === undefined ? {} : { elapsedMilliseconds: Math.round(elapsedMilliseconds) }),
               ...(remainingMilliseconds === undefined ? {} : { wallClock: { remainingMilliseconds, reserveMilliseconds: reserveMs } }),
-              ...(this.#paceMs.length === 0 ? {} : { pace: { generations: this.#paceMs.length, medianMs: this.#paceMedianMs(), longestMs: Math.round(Math.max(...this.#paceMs)) } }),
+              ...(this.#paceMs.length === 0 ? {} : { pace: { generations: this.#paceMs.length, medianMs: this.#paceMedianMs(), longestMs: Math.round(Math.max(...this.#paceMs)), ...(this.#walls.count === 0 ? {} : { walls: { count: this.#walls.count, ms: Math.round(this.#walls.ms) } }) } }),
             },
             computation: {
               request: state.compiled.context.request,
@@ -422,7 +435,7 @@ export class Machine {
             throw new InvocationFailure(registers.frame === undefined ? error : new Error(`the child's model call failed: ${errorMessage(error)}; calling the routine again starts a fresh child`, { cause: error }))
           })
           const ended = this.#time()
-          if (now !== undefined && ended !== undefined) this.#paceMs.push(Math.max(0, ended - now))
+          if (generation.finishReason === "limit" && generation.limit === REASONING_WALL_REASON) { this.#walls.count += 1; this.#walls.ms += now === undefined || ended === undefined ? 0 : Math.max(0, ended - now) }
           this.#observe?.({ kind: "machine.model.end", head: decision.toString(), step, finishReason: generation.finishReason, items: generation.items.length, ...(now === undefined || ended === undefined ? {} : { ms: Math.round(ended - now) }) })
           if (this.#yield !== undefined) await this.#yield(cancellation)
           cancellation.throwIfAborted()

@@ -9,6 +9,7 @@ import { contextDescriptorAt, toolDefinition, toolDefinitionAddress } from "./co
 import type { Context, ToolDefinition } from "../model.ts"
 import type { Invocation } from "./record.ts"
 import { parseReference, reference, REFERENCE_PATTERN, REFERENCE_PREFIX, textReferences, resolveReference, canonicalized } from "./references.ts"
+import { FOLD_WORDS } from "./text.ts"
 
 const CALL_OPERANDS = ["tool", "argument"] as const
 export const CALL_NAME = "call"
@@ -102,8 +103,12 @@ const canonicalValue = (context: Context, value: Json): Json =>
   : isJsonObject(value) ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, canonicalValue(context, item)]))
   : value
 
-export const materialize = (memory: Memory, context: Context, value: Json, name: string): Address =>
-  appendValue(memory, canonicalValue(context, value), name, (reference, path) => { visibleAddress(context, reference, path, (address) => memory.get(address) !== undefined) })
+export const materialize = (memory: Memory, context: Context, value: Json, name: string): Address => {
+  // The window's fold marker is a reference to text the window did not show, never text: an argument that carries it
+  // would write the notation as bytes.
+  if (JSON.stringify(value).includes(FOLD_WORDS)) throw new Error(`${name} carries the window's fold marker ("[N ${FOLD_WORDS} sha256:...]"), the window's notation for text it did not show, not text: send the whole text, or name the Block that holds it with from`)
+  return appendValue(memory, canonicalValue(context, value), name, (reference, path) => { visibleAddress(context, reference, path, (address) => memory.get(address) !== undefined) })
+}
 
 const isInvocationTarget = (memory: Memory, tools: ToolSet, address: Address): boolean =>
   tools.addressed(address) !== undefined || contextDescriptorAt(memory, address) !== undefined

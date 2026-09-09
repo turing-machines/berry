@@ -21,6 +21,7 @@ import { computationStart } from "../processor/registers.ts"
 import { decodeJson, jsonObject } from "../utils/json.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import { pendingCalls, resultMessages, spelled, spoken } from "../scripts/eval-value.ts"
+import { REASONING_WALL_REASON } from "../model.ts"
 
 const options = { resultBytes: 4096 }
 const descriptor = (memory: Memory, name: string, tools: readonly Address[] = []): Address => {
@@ -288,14 +289,15 @@ test("one clock: under a deadline instant every run's observation counts the sam
   const run = jsonObject(reading(memory, model.contexts[1]!)["run"], "run")
   const wall = jsonObject(run["wallClock"], "wallClock")
   assert.ok((run["elapsedMilliseconds"] as number) > 0)
-  // reads: the run's start, the first admission, its generation's end, the second admission
-  assert.equal(wall["remainingMilliseconds"], 10_000 - reads[3]!, "remaining is measured from the instant, not from the run's start")
+  // reads: the run's start, the door of the first cycle, the first admission, its generation's end, the door of the
+  // second cycle (where the pace is measured), the second admission
+  assert.equal(wall["remainingMilliseconds"], 10_000 - reads[5]!, "remaining is measured from the instant, not from the run's start")
   machine.input([{ kind: "text", text: "more" }])
   await machine.run(2)
   const second = jsonObject(reading(memory, model.contexts[2]!)["run"], "run")
   assert.ok((second["elapsedMilliseconds"] as number) < 1000, "a second run's elapsed is its own")
-  // reads: the second generation's end, the second run's start, the third admission
-  assert.equal(jsonObject(second["wallClock"], "wallClock")["remainingMilliseconds"], 10_000 - reads[6]!, "a second run under the same deadline sees the same clock, not a fresh budget")
+  // reads: the second generation's end, the second run's start, the door, the third admission
+  assert.equal(jsonObject(second["wallClock"], "wallClock")["remainingMilliseconds"], 10_000 - reads[9]!, "a second run under the same deadline sees the same clock, not a fresh budget")
   const undated = new ScriptedModel([ScriptedModel.say("done")])
   const free = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => undated, clock: () => now += 250 })
   free.start(exportBundle(memory, root), appendValue(memory, {}))
@@ -392,7 +394,7 @@ test("the clock's zero reserves the return: within the reserve the next generati
   const model = new ScriptedModel([ScriptedModel.call("store", { value: 1 }), ScriptedModel.say("words at the reserve"), ScriptedModel.say("never admitted")])
   let now = 0
   const events: string[] = []
-  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model, clock: () => now += 400, deadlineAt: 2_400, returnReserveMs: 1_000, observe: (event) => { events.push(event.kind) } })
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model, clock: () => now += 400, deadlineAt: 3_200, returnReserveMs: 1_000, observe: (event) => { events.push(event.kind) } })
   machine.start(exportBundle(memory, root), appendValue(memory, {}))
   await machine.run(6)
   const first = reading(memory, model.contexts[0]!)
@@ -422,13 +424,13 @@ test("the gauge speaks: the observation rides the window as words in the model's
   assert.ok(parts.every(part => part.kind === "text"), "the gauge is words, not data")
   const words = parts.map(part => part.kind === "text" ? part.text : "").join("\n")
   assert.ok(!words.includes("Milliseconds") && !words.includes("modelSteps") && !words.includes("runningInvocations"), `no field name or millisecond in the window: ${words}`)
-  assert.match(words, /\*\*Clock\.\*\* 9 min 5[0-9] s remain, the last 16 s reserved for the return; this run has spent [0-9.]+ s since the last input\./)
-  assert.match(words, /\*\*Pace\.\*\* A generation costs 1\.0 s on median, 1\.0 s at most, over 1 so far; about [0-9,]+ more fit before the reserve\./)
+  assert.match(words, /\*\*Clock\.\*\* 9 min 5[0-9] s remain, the last 1[0-9] s reserved for the return; this run has spent [0-9.]+ s since the last input\./)
+  assert.match(words, /\*\*Pace\.\*\* A generation with its tools costs [0-9.]+ s on median, [0-9.]+ s at most, over 1 so far; about [0-9,]+ more fit before the reserve\./, "the pace is the round trip between admissions")
   assert.match(words, /\*\*Generations\.\*\* This is the frame's 2nd; the run's 2nd of 4, 2 more, shared by every frame\./)
   assert.match(words, /\*\*Processes this machine holds\.\*\* Bytes said are stdout and stderr; `stdin \{process\}` reads on, `stop` ends\.\n\n\| process \| line \| running for \| said \| since the last look \|\n\|---\|---\|---\|---\|---\|\n\| abc:0 \|  \| 1\.2 s \| 40 B \|  \|/, "a live process is a table row")
   assert.match(words, /\*\*Ended since the last observation\.\*\* No stdin, no stop; the journal keeps what it said\.\n\n\| process \| line \| exit \| after \| said \| journal \|\n\|---\|---\|---\|---\|---\|---\|\n\| dddddddddddd:0 \| cd \/app && make -j4 all 2>&1 \\\| tail -50 \| 2 \| 5\.3 s \| 0 B \| \/logs\/j\/dddd:0 \|/, "a death is a fact at the tail, a table row spoken short with the line it ran, the pipe escaped")
   const sample = reading(memory, model.contexts[1]!)
-  assert.deepEqual(jsonObject(jsonObject(sample["run"], "run")["pace"], "pace"), { generations: 1, medianMs: 1000, longestMs: 1000 }, "the record keeps the numbers")
+  assert.deepEqual(jsonObject(jsonObject(sample["run"], "run")["pace"], "pace"), { generations: 1, medianMs: 3000, longestMs: 3000 }, "the record keeps the numbers: the round trip between admissions, three reads of a clock that ticks per read")
   assert.equal(span(219_282), "3 min 39 s")
   assert.equal(span(3_600_000), "1 h")
   assert.equal(span(7_200), "7.2 s")
@@ -439,17 +441,18 @@ test("the reserve is measured: the return's reserve is the constant plus a gener
   const root = descriptor(memory, "root")
   const model = new ScriptedModel([ScriptedModel.call("store", { value: 1 }), ScriptedModel.call("store", { value: 2 }), ScriptedModel.call("store", { value: 3 }), ScriptedModel.say("words at the measured reserve")])
   let now = 0
-  // every clock read costs 1 s (the run's start, each admission, each generation's end, each waiting tool): a
-  // generation is measured at 1 s, so with a reserve constant of zero the fourth admission, at 0.5 s remaining,
-  // is under the measured reserve of 1 s and is the last, tool-less generation; a constant of zero would admit tools
-  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model, clock: () => now += 1_000, deadlineAt: 11_500, returnReserveMs: 0 })
+  // every clock read costs 1 s (the run's start, the door of each cycle, each admission, each generation's end,
+  // each tool's remaining clock): a cycle is measured at 3 s from its admission to the next door and admissions
+  // stand 4 s apart (3, 7, 11, 15), so with a reserve constant of zero the fourth admission, at 2.5 s remaining, is
+  // under the measured reserve of 3 s and is the last, tool-less generation
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model, clock: () => now += 1_000, deadlineAt: 17_500, returnReserveMs: 0 })
   machine.start(exportBundle(memory, root), appendValue(memory, {}))
   await machine.run(8)
   assert.equal(model.contexts.length, 4)
   for (const context of model.contexts.slice(0, 3)) assert.equal(context.toolChoice, undefined, "above the measured reserve the generation is ordinary")
   const last = model.contexts[3]!
-  assert.equal(last.toolChoice, "none", "at 0.5 s remaining with a 1 s pace the generation is the last")
-  assert.equal(jsonObject(jsonObject(reading(memory, last)["run"], "run")["wallClock"], "wallClock")["reserveMilliseconds"], 1_000)
+  assert.equal(last.toolChoice, "none", "at 2.5 s remaining with a 3 s pace the generation is the last")
+  assert.equal(jsonObject(jsonObject(reading(memory, last)["run"], "run")["wallClock"], "wallClock")["reserveMilliseconds"], 3_000)
   assert.equal(machine.status, "terminal")
 })
 
@@ -468,19 +471,32 @@ test("the observation names what lives: what the composition holds alive rides t
   assert.equal(reading(memory, quiet.contexts[0]!)["processes"], undefined, "nothing alive, no field")
 })
 
+test("the pace names the walls: a generation that ended at the reasoning wall is counted with the hidden time it cost", async () => {
+  const memory = volatileMemory()
+  const root = descriptor(memory, "root")
+  const model = new ScriptedModel([{ items: [], finishReason: "limit", limit: REASONING_WALL_REASON }, ScriptedModel.call("store", { value: 1 }), ScriptedModel.say("done")])
+  let now = 0
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model, clock: () => now += 1_000, deadlineAt: 600_000, returnReserveMs: 15_000 })
+  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.run(6)
+  const words = observation(model.contexts[2]!)!.content.map(part => part.kind === "text" ? part.text : "").join("\n")
+  assert.match(words, /\*\*Pace\.\*\* A generation with its tools costs [0-9.]+ s on median, [0-9.]+ s at most, over 2 so far, 1 of them ended at the reasoning wall \([0-9.]+ s of hidden reasoning discarded\); about/, `the wall is a fact of the pace: ${words}`)
+})
+
 test("the closing stretch: when fewer than four generations fit before the reserve the gauge says so", async () => {
   const memory = volatileMemory()
   const root = descriptor(memory, "root")
   const model = new ScriptedModel([ScriptedModel.call("store", { value: 1 }), ScriptedModel.call("store", { value: 2 }), ScriptedModel.say("done")])
   let now = 0
-  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model, clock: () => now += 1_000, deadlineAt: 12_000, returnReserveMs: 0 })
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model, clock: () => now += 1_000, deadlineAt: 23_000, returnReserveMs: 0 })
   machine.start(exportBundle(memory, root), appendValue(memory, {}))
   await machine.run(6)
   const words = (context: Context) => observation(context)!.content.map(part => part.kind === "text" ? part.text : "").join("\n")
   assert.doesNotMatch(words(model.contexts[0]!), /closing stretch/, "no pace yet, no stretch")
-  // the clock is read at the start, at each admission, at each generation's end and by each tool: the second
-  // admission at 5 s has 7 s, a generation costs 1 s and the reserve holds one, so six fit; the third at 8 s has 4 s, three fit
-  assert.match(words(model.contexts[1]!), /; about 6 more fit before the reserve\./)
+  // the clock is read at the start, at the door of each cycle, at each admission, at each generation's end and by
+  // each tool: a cycle costs 3 s from its admission to the next door and the reserve holds one; the second admission
+  // at 7 s has 16 s, so four fit; the third at 11 s has 12 s, three fit
+  assert.match(words(model.contexts[1]!), /; about 4 more fit before the reserve\./)
   assert.match(words(model.contexts[2]!), /; about 3 more fit before the reserve, the closing stretch\./)
 })
 

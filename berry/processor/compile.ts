@@ -5,7 +5,7 @@ import { decodeJson, isJsonObject, jsonText, type Json } from "../utils/json.ts"
 import { Address } from "../memory/address.ts"
 import type { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
-import { decodeText, shownLines, textLines } from "./text.ts"
+import { FOLD_WORDS, decodeText, shownLines, textLines } from "./text.ts"
 import type { Context, ContextMessage, MessagePart, ToolDefinition } from "../model.ts"
 import { computationStart, contextInvocation, line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { decodeContent, contentEdges, eventReader, invocationAt, isInvocation, isOutputContent, requestId, type Content, type Event, type EventReader, type Invocation, answerOf } from "./record.ts"
@@ -182,7 +182,7 @@ const foldedValue = (block: Block): Json | undefined => {
   const value = jsonValue(block)
   if (!isJsonObject(value)) return undefined
   return Object.fromEntries(Object.entries(value).map(([key, held]) => [key, typeof held === "string" && held.length > FOLD_CHARS
-    ? `${held.slice(0, FOLD_CHARS / 2)}\u2026 [${held.length - FOLD_CHARS / 2} more characters folded; the whole argument stands at ${reference(block.address)}]`
+    ? `${held.slice(0, FOLD_CHARS / 2)}\u2026 [${held.length - FOLD_CHARS / 2} ${FOLD_WORDS} ${reference(block.address)}]`
     : held]))
 }
 

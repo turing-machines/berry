@@ -43,7 +43,9 @@ try {
   const result = await composition.world.resume()
   summary.steps = result.steps
   summary.outcome = "returned"
-  const remaining = deadlineMs > 0 ? deadlineMs - (Date.now() - started) : 0
+  // One clock: the machine paces on the monotonic clock, and so does the look (round i: the wall clock ran 3 to 5 %
+  // slow against it, and a look opened at "147 s remaining" with 25 s on the machine's clock).
+  const remaining = deadlineMs > 0 ? deadlineMs - (performance.now() - startedMonotonic) : 0
   if (remaining > SECOND_LOOK_FLOOR_MS) {
     const look = await composition.world.input([{ kind: "text", text: secondLook(Math.round(remaining / 1000)) }])
     summary.steps = result.steps + look.steps

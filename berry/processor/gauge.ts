@@ -29,7 +29,11 @@ export const spokenGauge = (sample: Json): string | undefined => {
   const generations = number(pace?.["generations"])
   if (median !== undefined && longest !== undefined && generations !== undefined) {
     const fit = remaining === undefined || median <= 0 ? undefined : Math.max(0, Math.floor((remaining - (reserve ?? 0)) / median))
-    lines.push(`**Pace.** A generation costs ${span(median)} on median, ${span(longest)} at most, over ${count(generations)} so far${fit === undefined ? "" : `; about ${count(fit)} more fit before the reserve${fit < CLOSING_GENERATIONS ? ", the closing stretch" : ""}`}.`)
+    const walls = object(pace?.["walls"])
+    const walled = number(walls?.["count"])
+    const wallMs = number(walls?.["ms"])
+    const spiral = walled === undefined || walled === 0 ? "" : `, ${count(walled)} of them ended at the reasoning wall${wallMs === undefined ? "" : ` (${span(wallMs)} of hidden reasoning discarded)`}`
+    lines.push(`**Pace.** A generation with its tools costs ${span(median)} on median, ${span(longest)} at most, over ${count(generations)} so far${spiral}${fit === undefined ? "" : `; about ${count(fit)} more fit before the reserve${fit < CLOSING_GENERATIONS ? ", the closing stretch" : ""}`}.`)
   }
   const frame = steps(object(computation?.["modelSteps"]))
   const shared = steps(object(run?.["modelSteps"]))

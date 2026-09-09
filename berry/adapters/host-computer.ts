@@ -71,7 +71,12 @@ const statusOf = (group: number): ProcessStatus | undefined => {
   const younger = (a: ProcStat, b: ProcStat): boolean => Number(a.fields[19]) > Number(b.fields[19]) || (Number(a.fields[19]) === Number(b.fields[19]) && a.pid > b.pid)
   const youngest = processes.reduce((oldest, stat) => younger(stat, oldest) ? stat : oldest)
   const wchan = ((): string | undefined => { try { return readFileSync(`/proc/${youngest.pid}/wchan`, "utf8").trim() } catch { return undefined } })()
-  const stdin = ((): string | undefined => { try { return readlinkSync(`/proc/${youngest.pid}/fd/0`) } catch { return undefined } })()
+  // What its stdin is, in words: an inode number was read as a pid and killed (circuit-fibsqrt 2026-09-09).
+  const stdin = ((): string | undefined => {
+    let link: string
+    try { link = readlinkSync(`/proc/${youngest.pid}/fd/0`) } catch { return undefined }
+    return link.startsWith("socket:") ? "a socket" : link.startsWith("pipe:") ? "a pipe" : /^\/dev\/(pts\/|tty)/.test(link) ? "a terminal" : link
+  })()
   return { cpuMs, writtenBytes, youngest: { command: youngest.command, state: youngest.fields[0] ?? "?", ...(wchan === undefined || wchan === "" || wchan === "0" ? {} : { wchan }), ...(stdin === undefined ? {} : { stdin }) } }
 }
 /** The shell's own command line: the option and the line come from the environment, by name. */

@@ -23,6 +23,8 @@ import { Processor, type ProcessorTrace } from "../processor/processor.ts"
 import { readEvent } from "../processor/record.ts"
 import { checkWorkflow } from "../scripts/workflow-check.ts"
 import { World } from "../world/world.ts"
+import { FOLD_WORDS } from "../processor/text.ts"
+import { volatileMemory } from "../adapters/volatile-storage.ts"
 
 const context = (request: string): Context => ({ request, system: "PRIVATE_PROMPT", messages: [], tools: [], addresses: [] })
 
@@ -68,6 +70,8 @@ test("address rejection suggests a unique visible transcription repair without r
   assert.equal(visibleAddress(visible, `sha256:${correct}`, "load.from").toString(), correct)
   assert.throws(() => visibleAddress(visible, `sha256:${"b".repeat(64)}`, "final content", () => false), (error: Error) => /names no Block of the record: sha256:b{64}; a digest a command printed \(sha256sum, git, a checksum\) has the shape of a reference and is none/.test(error.message) && !/compaction/.test(error.message), "a digest no Block stands at is no reference: the refusal never blames a compaction that did not happen")
   assert.throws(() => visibleAddress(visible, `sha256:${"b".repeat(64)}`, "final content", () => true), /is not visible: sha256:b{64}; it stands in the record but not in this window/, "a Block that left the window is named with its road")
+  // The window's fold marker is the window's notation, never content: an argument that carries it is refused with the road.
+  assert.throws(() => materialize(volatileMemory(), visible, { path: "gen.py", text: `import x\u2026 [20114 ${FOLD_WORDS} sha256:${"c".repeat(64)}]` }, "write_file arguments"), /write_file arguments carries the window's fold marker \("\[N more characters folded; the whole argument stands at sha256:\.\.\.\]"\), the window's notation for text it did not show, not text: send the whole text, or name the Block that holds it with from/)
   assert.deepEqual(visible.addresses, [correct])
   const storage = new VolatileStorage()
   const memory = new Memory({ read: (key) => storage.read(key), write: () => { assert.fail("a rejected spelling must not append a value") } })
