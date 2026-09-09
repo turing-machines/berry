@@ -54,6 +54,13 @@ export class Workspace {
     return { files, bytes, skipped, partial: surveyed.partial }
   }
 
+  /** The address a file's bytes were last seen at, when the machine has seen them; the road the file's own tools
+   * take to know a write is not blind. */
+  seen(path: string): Address | undefined {
+    const stat = this.#files.stat?.(path)
+    return stat === undefined ? undefined : this.#seen.get(stat.path)?.address
+  }
+
   /** A file the machine read or wrote stands at this address, as of now. */
   saw(path: string, address: Address): void {
     const stat = this.#files.stat?.(path)

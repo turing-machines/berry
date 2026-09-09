@@ -69,7 +69,10 @@ export const readFileLines = (args: Json | undefined): Readonly<{ path: string; 
   const end = args["end_line"]
   if (start === undefined && end === undefined) return undefined
   const first = typeof start === "number" ? start : 1
-  return { path: args["path"], start: first, end: typeof end === "number" ? end : first + READ_FILE_LINES - 1 }
+  // An end before the start can only mean a count of lines from the start (six of six such calls on 2026-09-09
+  // asked for 25 to 100 lines from line 190 to 2780): readers are total where the intent is single.
+  const last = typeof end !== "number" ? first + READ_FILE_LINES - 1 : end < first ? first + end - 1 : end
+  return { path: args["path"], start: first, end: last }
 }
 
 /** The window read_file projects, from its arguments: the tool's and the window folder's. */
@@ -477,7 +480,6 @@ export class FileTools {
         exactArguments(args, ["path"], ["start_line", "end_line"])
         const path = pathArgument(args, name)
         for (const field of ["start_line", "end_line"] as const) if (args[field] !== undefined && (!Number.isSafeInteger(args[field]) || (args[field] as number) < 1)) throw new Error(`${name}.${field} must be a positive integer: a line number, 1-based`)
-        if (typeof args["start_line"] === "number" && typeof args["end_line"] === "number" && args["end_line"] < args["start_line"]) throw new Error(`${name}.end_line ${args["end_line"]} is before start_line ${args["start_line"]}`)
         const value = this.#files.read(path)
         if (value === undefined) throw new Error(absent(this.#files, path))
         if (value.kind !== "file") throw new Error(`${name} reads one file and ${path} is a directory. ${LISTING_ROAD}`)
@@ -500,12 +502,12 @@ export class FileTools {
     const name = "write_file"
     const definition: ToolDefinition = {
       name,
-      description: "Create one workspace file with exact bytes. The body rides in the JSON argument: complete UTF-8 text as the text string, or a visible sha256: Block reference as from, never as a bare argument; from writes that entire Block however much of it was shown, so a loaded or returned value needs no copying through text. A file longer than a few thousand lines is written in parts, the head here and the rest with edit_file after its last line, since one call whose argument runs past the generation's output limit is lost whole. A file that already stands is changed with edit_file at the cost of the changed lines; to replace it whole, pass replace: the visible sha256: reference of its standing content, as returned by read_file or named as file by a write_file or edit_file receipt. replace is the compare value: a different current value is refused. A file standing with the content the last write_file or edit_file of this run put there needs no replace: what stands was seen. The receipt is {file: the written Block's reference, the compare value for a later edit_file or replace; path; bytes; outcome: created, replaced, or stood when the same content already stood and nothing was written}.",
+      description: "Create one workspace file with exact bytes. The body rides in the JSON argument: complete UTF-8 text as the text string, or a visible sha256: Block reference as from, never as a bare argument; from writes that entire Block however much of it was shown, so a loaded or returned value needs no copying through text. A file longer than a few thousand lines is written in parts, the head here and the rest with edit_file after its last line, since one call whose argument runs past the generation's output limit is lost whole. A file that already stands is changed with edit_file at the cost of the changed lines, or replaced whole: when its standing bytes have been seen (read_file returned them, this tool or edit_file put them there, or a line's survey took them in) the write replaces them and the receipt names them at replaced; otherwise pass replace: the visible sha256: reference of its standing content, as returned by read_file or named as file by a write_file or edit_file receipt. replace is the compare value: a different current value is refused. A file standing with the content the last write_file or edit_file of this run put there needs no replace: what stands was seen. The receipt is {file: the written Block's reference, the compare value for a later edit_file or replace; path; bytes; outcome: created, replaced, or stood when the same content already stood and nothing was written}.",
       parameters: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" }, text: { type: "string" }, from: { type: "string", pattern: REFERENCE_PATTERN }, replace: { type: "string", pattern: REFERENCE_PATTERN, description: "The standing content this write replaces whole: the sha256: reference read_file returned for this path, or the file field of the write_file or edit_file receipt that last wrote it. Omit when the file does not exist yet." } } },
     }
     return fileTool(definition,
       async (memory, invocation) => {
-        const args = withoutPlaceholders(argumentObject(memory, invocation.argument, name), ["from", "replace"])
+        let args = withoutPlaceholders(argumentObject(memory, invocation.argument, name), ["from", "replace"])
         exactArguments(args, ["path"], ["text", "from", "replace"])
         const path = pathArgument(args, name)
         // The standing file: write_file creates. A file that stands is replaced only by naming its standing content,
@@ -516,9 +518,18 @@ export class FileTools {
         if (current !== undefined && current.kind !== "file") throw new Error(`${name} writes one file and ${path} is a directory; name a file under it`)
         if (current !== undefined && current.size > this.#limits.bytes) throw new Error(past(path, current.size, name, this.#limits.bytes, "change it with bash (sed -i)"))
         const standing = current === undefined ? undefined : memory.append(fileBytes(current), [])
-        const own = standing !== undefined && this.#written.get(path)?.equals(standing) === true
+        // The standing content is seen when this tool put it there, when read_file returned it, or when a line's
+        // survey absorbed it: its bytes stand in the record and the replaced receipt names them, so nothing is lost
+        // unseen (29 refusals over rounds h to j, each a generation, for files the model had read or made).
+        const own = standing !== undefined && (this.#written.get(path)?.equals(standing) === true || this.#workspace?.seen(path)?.equals(standing) === true)
         // A refusal that names a repair carries the literal repair: the standing content's reference, to copy.
         const proof = standing === undefined || own ? "" : `, replace: "${reference(standing)}"`
+        // from beside text named the standing content in seven of seven such calls: it is the pin replace takes, not
+        // a second source; read so when it names what stands, refused as the ambiguity it is otherwise.
+        if (typeof args["text"] === "string" && typeof args["from"] === "string" && standing !== undefined && argumentEdge(memory, invocation.argument, args["from"], `${name}.from`).equals(standing)) {
+          const { from: pin, ...rest } = args
+          args = { ...rest, replace: args["replace"] ?? pin }
+        }
         if ((args["text"] === undefined) === (args["from"] === undefined)) throw new Error(`${name} takes exactly one of text and from: {path, text${proof}} writes text, {path, from${proof}} copies a Block${proof === "" ? "" : `; ${path} already stands (${current!.size} bytes) and replace names its standing content`}`)
         let source: Address
         if (typeof args["text"] === "string") source = memory.append(encodeUtf8(args["text"]), [])
@@ -600,8 +611,14 @@ export class FileTools {
         const stale = !currentAddress.equals(expected)
         const staleRefusal = (): Error => new Error(`${name} refused: from does not name the standing content of ${path}; the standing content is "${reference(currentAddress)}" (${current.size} bytes): pass that reference as from, with old copied from the lines this window shows of the file; read_file the region again only when no window of it stands here`)
         let applied: ReturnType<typeof applyEdits>
+        let located: string | undefined
         try { applied = applyEdits(source, editArguments(args["edits"]), path) } catch (error) {
-          throw stale ? staleRefusal() : error
+          if (!stale) throw error
+          // A stale from whose every old text locates in the standing content asks for exactly what it would ask of
+          // the standing content: the anchors are the precondition, the pin was a guess at an address (19 refusals
+          // over rounds h to j, each a generation and often a read). The receipt names the version the edits landed on.
+          try { applied = applyEdits(decodeUtf8(fileBytes(current)), editArguments(args["edits"]), path) } catch { throw staleRefusal() }
+          located = `from named an earlier version of ${path}; every edit located in the standing content ${reference(currentAddress)} and was applied there`
         }
         const resultBytes = encodeUtf8(applied.text)
         if (resultBytes.length > this.#limits.bytes) throw new Error(past(`the edited ${path}`, resultBytes.length, name, this.#limits.bytes, "change it with bash (sed -i)"))
@@ -609,11 +626,11 @@ export class FileTools {
         // The changed lines are the receipt: the new content stands as its own Block the receipt names, and only the
         // places that changed are quoted, so a one-line edit of a long file costs the window one line, not the file.
         const unchanged = currentAddress.equals(result)
-        if (!unchanged && stale) throw staleRefusal()
+        if (!unchanged && stale && located === undefined) throw staleRefusal()
         if (!unchanged) this.#files.write(path, fileValue(resultBytes))
         this.#written.set(path, result)
         this.#workspace?.saw(path, result)
-        return appendValue(memory, { file: reference(result), bytes: resultBytes.length, changed: applied.changed, ...(unchanged ? { note: `every edit already stood; ${path} was not written` } : {}) }, `${name} receipt`)
+        return appendValue(memory, { file: reference(result), bytes: resultBytes.length, changed: applied.changed, ...(unchanged ? { note: `every edit already stood; ${path} was not written` } : located === undefined ? {} : { note: located }) }, `${name} receipt`)
       })
   }
 

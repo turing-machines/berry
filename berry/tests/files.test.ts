@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -15,9 +15,10 @@ import { parseReference, reference } from "../processor/references.ts"
 import { decodeJson, encodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import type { Context } from "../model.ts"
 import { Processor } from "../processor/processor.ts"
-import { FileTools, type Files, type FileValue } from "../world/files.ts"
+import { FileTools, type Files, type FileValue, readFileLines } from "../world/files.ts"
 import { imageType } from "../utils/media.ts"
 import { spelled, whole } from "../scripts/eval-value.ts"
+import { Workspace } from "../world/workspace.ts"
 
 const bytes = (value: string): Uint8Array => new TextEncoder().encode(value)
 const text = (value: Uint8Array): string => new TextDecoder().decode(value)
@@ -203,6 +204,49 @@ const descriptor = (memory: Memory, held: readonly Tool[] = []): Address => {
     edges.findIndex((edge) => edge.equals(entry)),
   ), edges)
 }
+
+test("the tools read the intent where it is single: a write over bytes the machine has seen replaces and names them, from beside text is the pin, a stale from whose edits locate lands on the standing content, and an end before the start is a count of lines", async () => {
+  const root = mkdtempSync(join(tmpdir(), "berry-tool-friction-"))
+  try {
+    const files = new FileSystem({ root })
+    const workspace = new Workspace(files, { bytes: 1_000_000, fileBytes: 100_000, entries: 1_000 })
+    const tools = new FileTools(files, limits, workspace)
+    const memory = volatileMemory()
+    const write = selected(tools, "write_file")
+    const edit = selected(tools, "edit_file")
+    const read = selected(tools, "read_file")
+    const call = async (tool: Tool, args: Json, visible: readonly Address[] = []) => decodeJson(memory.get(await tool.execute(memory, invocation(memory, tool, materialize(memory, context(visible), args, `${tool.definition.name} arguments`))))!.data()) as Record<string, Json>
+    // A file the world made and the model never saw is not overwritten blind: the refusal stands.
+    writeFileSync(join(root, "conf.txt"), "made by the world\n")
+    await assert.rejects(call(write, { path: "conf.txt", text: "mine\n" }), /write_file refused: conf\.txt already stands \(18 bytes\)/)
+    // Read, the file is seen: the write replaces it and the receipt names the bytes it replaced.
+    const seen = await read.execute(memory, invocation(memory, read, materialize(memory, context(), { path: "conf.txt" }, "read_file arguments")))
+    const replaced = await call(write, { path: "conf.txt", text: "mine\n" })
+    assert.equal(replaced["outcome"], "replaced")
+    assert.equal(replaced["replaced"], reference(seen), "the replaced bytes stand at the address the read saw")
+    assert.equal(readFileSync(join(root, "conf.txt"), "utf8"), "mine\n")
+    // from beside text that names the standing content is the pin: the text is written under it.
+    const standing = String(replaced["file"])
+    const pinned = await call(write, { path: "conf.txt", text: "pinned\n", from: standing }, [parseReference(standing, "file")])
+    assert.equal(pinned["outcome"], "replaced")
+    assert.equal(pinned["replaced"], standing)
+    assert.equal(readFileSync(join(root, "conf.txt"), "utf8"), "pinned\n")
+    // A stale from whose edits locate in the standing content lands there, and the receipt says so.
+    const located = await call(edit, { path: "conf.txt", from: standing, edits: [{ old: "pinned", new: "edited" }] }, [parseReference(standing, "file")])
+    assert.deepEqual(located["changed"], ["1\tedited"])
+    assert.match(String(located["note"]), /^from named an earlier version of conf\.txt; every edit located in the standing content sha256:[0-9a-f]{64} and was applied there$/)
+    assert.equal(readFileSync(join(root, "conf.txt"), "utf8"), "edited\n")
+    // A stale from whose edit does not locate is refused with the standing reference, as before.
+    await assert.rejects(call(edit, { path: "conf.txt", from: standing, edits: [{ old: "nowhere", new: "x" }] }, [parseReference(standing, "file")]), /edit_file refused: from does not name the standing content of conf\.txt/)
+    // An end before the start is a count of lines from the start: the window reads lines 3 to 4.
+    writeFileSync(join(root, "lines.txt"), Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join("\n") + "\n")
+    const window = readFileLines({ path: "lines.txt", start_line: 3, end_line: 2 })
+    assert.deepEqual(window, { path: "lines.txt", start: 3, end: 4 })
+    await read.execute(memory, invocation(memory, read, materialize(memory, context(), { path: "lines.txt", start_line: 3, end_line: 2 }, "read_file arguments")))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
 
 test("one edit written as one object is the list of one edit: readers are total, since from pins the standing content", async () => {
   const root = mkdtempSync(join(tmpdir(), "berry-edit-object-"))
