@@ -1,11 +1,12 @@
 import type { ComputerEvent, ComputerProcess } from "./computer.ts"
-import { concat, type Observation } from "./receipt.ts"
+import { concat, type Liveness, type Observation } from "./receipt.ts"
 
 /** An observation of a live process ends when it exits, when its output has been quiet this long, or at the caller's bound. */
 const SETTLE_MS = 500
 
-/** What one foreground run delivered: everything the line said, whether the wall stood first, and the bytes produced. */
-export type Run = Readonly<{ events: readonly ComputerEvent[]; timedOut: boolean; ms: number; truncated: boolean; produced: number }>
+/** What one foreground run delivered: everything the line said, whether the wall stood first, the bytes produced,
+ * and past the wall the liveness of the line that goes on. */
+export type Run = Readonly<{ events: readonly ComputerEvent[]; timedOut: boolean; ms: number; truncated: boolean; produced: number; liveness?: Liveness }>
 
 /** What an observation waits for: the next pause in output (the default), or the exit itself. */
 export type Until = "output" | "exit"
@@ -43,6 +44,8 @@ export class Session {
   readonly #driving: Promise<void>
   readonly #launched = performance.now()
   readonly #delivered = { stdout: 0, stderr: 0 }
+  /** The CPU cursor: the group's CPU time at the previous look, so a look delivers the time used since. */
+  #cpuMs: number | undefined
   #bytes = 0
   #done = false
   #exit: Extract<ComputerEvent, { kind: "exit" }> | undefined
@@ -113,8 +116,8 @@ export class Session {
       await this.#wait(remaining, signal)
     }
     const timedOut = !this.#done
-    const { events } = this.#deliver()
-    return { events, timedOut, ms: Math.round(performance.now() - started), truncated: this.#bytes > this.#limit, produced: this.#bytes }
+    const { events, liveness } = this.#deliver()
+    return { events, timedOut, ms: Math.round(performance.now() - started), truncated: this.#bytes > this.#limit, produced: this.#bytes, ...(liveness === undefined ? {} : { liveness }) }
   }
 
   async stop(): Promise<Observation> {
@@ -141,7 +144,18 @@ export class Session {
       }
     }
     for (const event of events) if (event.kind !== "exit") this.#delivered[event.kind] += event.bytes.length
-    return { state: this.#done ? "exited" : "running", events, truncated: this.#bytes > this.#limit, delivered: { ...this.#delivered } }
+    const liveness = this.#look()
+    return { state: this.#done ? "exited" : "running", events, truncated: this.#bytes > this.#limit, delivered: { ...this.#delivered }, ...(liveness === undefined ? {} : { liveness }) }
+  }
+
+  /** One look at the live process: the computer's totals against the cursor, the cursor moved to them. */
+  #look(): Liveness | undefined {
+    if (this.#done) return undefined
+    const status = this.#process.status?.()
+    if (status === undefined) return undefined
+    const liveness: Liveness = { cpuMs: Math.max(0, status.cpuMs - (this.#cpuMs ?? 0)), since: this.#cpuMs === undefined ? "launch" : "look", ...(status.youngest === undefined ? {} : { youngest: status.youngest }) }
+    this.#cpuMs = status.cpuMs
+    return liveness
   }
 
   async #drive(): Promise<void> {

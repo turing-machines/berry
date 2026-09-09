@@ -842,10 +842,18 @@ request another attempt at any time. The policy is decided in
 The window is the model's. Its capacity is the model's context length in its
 own tokens, as the catalog names it (`context`); its fill is the provider's own
 count of the last generation's prompt and output tokens, which rides that
-generation's output or return event in the record (`usage`), so the fill is a
-fold of the record and survives restart. Compaction starts when the fill
+generation's output or return event in the record (`usage`, with the tokens
+the provider served from its cache when it says so, `cached`), so the fill is
+a fold of the record and survives restart. Compaction starts when the fill
 reaches `BERRY_CONTEXT_PRESSURE` (default 0.75) of the length, and the
 observation before each generation states the length, the count and the fill.
+The compactor is admitted under the clock: under a deadline it starts only
+while the remaining wall clock covers the return's reserve and one more
+generation at the measured pace, since a summary that lands after the run's
+end costs the frame its closing stretch; an adoption is never withheld.
+The prefix is stable: the system region, the tools and every message before
+the tail's observation are byte-identical between consecutive windows of a
+frame, so a provider's cache serves them (tests/cache.test.ts folds the law).
 A model whose length the catalog does not name, or a generation the provider
 did not count, is measured by the projection's bytes instead: compaction starts
 at half of `BERRY_CONTEXT_BYTES`. That byte bound is the Machine's own
@@ -1371,7 +1379,13 @@ are copied from there and never retyped; a silent wall names a last stage that
 holds its input (`| tail`, `| head`, `| sort`) as the reason nothing was said
 yet; a signal that ends a line is spelled with its meaning; and an event past
 the inline bound rests as a Block the receipt names, like a bash stream, so a
-burst never hides the exit. The stop ends the
+burst never hides the exit. Liveness rides the receipt of a process that goes
+on: the computer states the kernel's numbers on its process group, the CPU
+time used since the previous look (since the launch at the first) and the
+youngest process with its command, its state, the kernel function it waits in
+and its stdin, spoken as words in `liveness`; the session keeps the CPU cursor
+as it keeps the byte cursor; no threshold, no verdict and no kill follow from
+it (a tzdata prompt read as a 13-minute build, 2026-09-09). The stop ends the
 group: past the grace of a stop, whatever the line's process group still holds
 is killed whether or not the shell has exited, so a child that ignores SIGTERM
 (apt-get, a daemon) does not outlive the stop; `left` names what escaped the

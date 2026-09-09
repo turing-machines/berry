@@ -18,7 +18,8 @@ export type Continuation = Readonly<{ data: Uint8Array; mediaType: string }>
 
 /** The provider's own count of one generation's prompt and output tokens: the fill of the model's window, as the
  * model itself measured it. */
-export type Usage = Readonly<{ input: number; output: number }>
+/** The provider's own count of a generation: input and output tokens, and of the input the tokens the provider served from its cache when it says so. */
+export type Usage = Readonly<{ input: number; output: number; cached?: number }>
 
 export type Generation = Readonly<{
   items: readonly GenerationItem[]

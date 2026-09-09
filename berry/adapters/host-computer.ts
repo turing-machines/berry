@@ -1,11 +1,11 @@
 import { encodeUtf8 } from "../utils/utf8.ts"
 import { spawn, spawnSync, type ChildProcessByStdio } from "node:child_process"
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { open, type FileHandle } from "node:fs/promises"
 import { setPriority, tmpdir } from "node:os"
 import { join, relative, resolve } from "node:path"
 import type { Writable } from "node:stream"
-import type { Computer, ComputerEvent, ComputerLaunch, ComputerProcess } from "../world/computer.ts"
+import type { Computer, ComputerEvent, ComputerLaunch, ComputerProcess, ProcessStatus } from "../world/computer.ts"
 
 const ISOLATOR = "bwrap"
 const ISOLATOR_ARGS_FD = 3
@@ -19,22 +19,45 @@ const POLL_MS = 50
 const WORKLOAD_NICENESS = 10
 const LEFT_NAMED = 10
 
-/** The processes still alive in a process group, "pid command" each, as /proc shows them; empty where /proc is not readable. */
-const survivors = (group: number, except: number): readonly string[] => {
-  const left: string[] = []
+/** One line of /proc/<pid>/stat: the command between the parentheses and the fields after them, so that field n of
+ * the kernel's numbering is fields[n - 4]. */
+type ProcStat = Readonly<{ pid: number; command: string; fields: readonly string[] }>
+
+/** The processes alive in a process group as /proc shows them; empty where /proc is not readable. */
+const groupProcesses = (group: number): ProcStat[] => {
+  const found: ProcStat[] = []
   let names: string[]
-  try { names = readdirSync("/proc") } catch { return left }
+  try { names = readdirSync("/proc") } catch { return found }
   for (const name of names) {
     const pid = Number(name)
-    if (!Number.isInteger(pid) || pid === except) continue
+    if (!Number.isInteger(pid)) continue
     try {
       const stat = readFileSync(`/proc/${name}/stat`, "utf8")
       const close = stat.lastIndexOf(")")
       const fields = stat.slice(close + 2).split(" ")
-      if (Number(fields[2]) === group) left.push(`${pid} ${stat.slice(stat.indexOf("(") + 1, close)}`)
+      if (Number(fields[2]) === group) found.push({ pid, command: stat.slice(stat.indexOf("(") + 1, close), fields })
     } catch { /* gone between the listing and the read */ }
   }
-  return left
+  return found
+}
+
+/** The processes still alive in a process group, "pid command" each. */
+const survivors = (group: number, except: number): readonly string[] => groupProcesses(group).filter(({ pid }) => pid !== except).map(({ pid, command }) => `${pid} ${command}`)
+
+/** The clock ticks /proc/<pid>/stat counts CPU time in: USER_HZ, 100 on every Linux the kernel's interface is defined for. */
+const USER_HZ = 100
+/** The status of a process group at this instant: its CPU time summed over the live processes (their own and their
+ * reaped children's), and the youngest process by start time, with its state, the kernel function it waits in and
+ * its stdin as the kernel names them; absent when nothing of the group is alive or /proc is not readable. */
+const statusOf = (group: number): ProcessStatus | undefined => {
+  const processes = groupProcesses(group)
+  if (processes.length === 0) return undefined
+  const ticks = (stat: ProcStat, ...indices: number[]): number => indices.reduce((sum, index) => sum + Number(stat.fields[index]), 0)
+  const cpuMs = Math.round(processes.reduce((sum, stat) => sum + ticks(stat, 11, 12, 13, 14), 0) * (1000 / USER_HZ))
+  const youngest = processes.reduce((oldest, stat) => Number(stat.fields[19]) > Number(oldest.fields[19]) ? stat : oldest)
+  const wchan = ((): string | undefined => { try { return readFileSync(`/proc/${youngest.pid}/wchan`, "utf8").trim() } catch { return undefined } })()
+  const stdin = ((): string | undefined => { try { return readlinkSync(`/proc/${youngest.pid}/fd/0`) } catch { return undefined } })()
+  return { cpuMs, youngest: { command: youngest.command, state: youngest.fields[0] ?? "?", ...(wchan === undefined || wchan === "" || wchan === "0" ? {} : { wchan }), ...(stdin === undefined ? {} : { stdin }) } }
 }
 const READ_CHUNK = 256 * 1024
 
@@ -330,6 +353,11 @@ class HostProcess implements ComputerProcess {
     return Promise.race([new Promise<void>((resolve) => this.#child.stdin.end(resolve)), this.#closed])
   }
 
+  /** The group's status as /proc shows it: the child leads its own group, so the group is its pid. */
+  status(): ProcessStatus | undefined {
+    return this.#done || this.#child.pid === undefined ? undefined : statusOf(this.#child.pid)
+  }
+
   async stop(): Promise<void> {
     // Stop must not wait for stdin to drain before starting bounded termination.
     this.terminate()
@@ -478,6 +506,10 @@ class AttachedProcess implements ComputerProcess {
 
   close(): Promise<void> {
     return Promise.resolve()
+  }
+
+  status(): ProcessStatus | undefined {
+    return this.#done ? undefined : statusOf(this.#pid)
   }
 
   async stop(): Promise<void> {

@@ -36,6 +36,13 @@ export type Compaction =
   | Readonly<{ kind: "start"; request: Address }>
   | Readonly<{ kind: "none" }>
 
+/** What the machine says of the moment the decision is made at. atWall: the frame cannot be admitted as it stands.
+ * covered: the run's remaining clock covers the return's reserve and one more generation, so a compactor started
+ * now can return before the deadline; under a clock that does not, no compactor starts, since its summary would
+ * land after the run's end and the generations it costs are the frame's closing stretch (a run with no clock is
+ * covered). An adoption is never withheld: a summary that stands shrinks the window at no cost. */
+export type Admission = Readonly<{ atWall: boolean; covered: boolean }>
+
 type Ready = Extract<ProcessorState, { status: "ready" }>
 
 /** Whether a delivered compactor result may move the base: the result of a compactor started from this base, with
@@ -75,8 +82,8 @@ const adoption = (memory: Memory, processor: Processor, state: Ready, target: Ad
 }
 
 /** The decision at a ready boundary of a frame that is not itself the compactor: adopt a delivered summary, start
- * a compactor, or nothing. atWall says the frame cannot be admitted as it stands. */
-export const compaction = (memory: Memory, processor: Processor, state: Ready, target: Address, policy: WindowPolicy, atWall: boolean): Compaction => {
+ * a compactor, or nothing. */
+export const compaction = (memory: Memory, processor: Processor, state: Ready, target: Address, policy: WindowPolicy, { atWall, covered }: Admission): Compaction => {
   if (state.compiled.target.equals(target)) return { kind: "none" }
   const head = state.registers.head
   const history = line(memory, head, undefined, "computation")
@@ -98,5 +105,6 @@ export const compaction = (memory: Memory, processor: Processor, state: Ready, t
     if (!atWall || !recent.slice(lastAttempt + 1).some(work)) return { kind: "none" }
   } else if (lastBase >= 0 && !recent.some(({ event }) => event.kind === "input" || event.kind === "output" || event.kind === "return")) return { kind: "none" }
   if (!atWall && !pressed(windowFill(memory, head, policy.contextTokens), beforeBytes, policy)) return { kind: "none" }
+  if (!covered) return { kind: "none" }
   return { kind: "start", request: processor.invoke(head, target, appendValue(memory, {})) }
 }

@@ -383,7 +383,7 @@ export class Machine {
               modelSteps: { admitted: step, limit: budget.maxSteps, remaining: budget.maxSteps - step, shared: true },
               ...(elapsedMilliseconds === undefined ? {} : { elapsedMilliseconds: Math.round(elapsedMilliseconds) }),
               ...(remainingMilliseconds === undefined ? {} : { wallClock: { remainingMilliseconds, reserveMilliseconds: reserveMs } }),
-              ...(this.#paceMs.length === 0 ? {} : { pace: { generations: this.#paceMs.length, medianMs: Math.round(median(this.#paceMs)), longestMs: Math.round(Math.max(...this.#paceMs)) } }),
+              ...(this.#paceMs.length === 0 ? {} : { pace: { generations: this.#paceMs.length, medianMs: this.#paceMedianMs(), longestMs: Math.round(Math.max(...this.#paceMs)) } }),
             },
             computation: {
               request: state.compiled.context.request,
@@ -472,7 +472,11 @@ export class Machine {
     if (target === undefined) return false
     const state = this.#processor.state(scope.head())
     if (state.status !== "ready") return false
-    const decision = compaction(this.#memory, this.#processor, state, target, this.#windowPolicy(), atWall)
+    // The compactor is admitted under the clock: only while the remaining wall clock covers the return's reserve
+    // and one more generation at the measured pace can its summary land before the deadline.
+    const remaining = this.#remainingMs()
+    const covered = remaining === undefined || remaining > this.#reserveMs() + this.#paceMedianMs()
+    const decision = compaction(this.#memory, this.#processor, state, target, this.#windowPolicy(), { atWall, covered })
     if (decision.kind === "adopt") {
       scope.publish(decision.next, "base")
       this.#observe?.({ kind: "machine.compaction", head: decision.next.toString(), base: decision.base.toString(), result: decision.result.toString(), beforeBytes: decision.beforeBytes, afterBytes: decision.afterBytes })
@@ -499,7 +503,12 @@ export class Machine {
 
   /** the reserve is measured: the constant plus the median duration of this machine's generations so far. */
   #reserveMs(): number {
-    return this.#returnReserveMs + (this.#paceMs.length === 0 ? 0 : Math.round(median(this.#paceMs)))
+    return this.#returnReserveMs + this.#paceMedianMs()
+  }
+
+  /** The pace: the median duration of this machine's generations so far, 0 before the first. */
+  #paceMedianMs(): number {
+    return this.#paceMs.length === 0 ? 0 : Math.round(median(this.#paceMs))
   }
 
   /** The run's remaining wall clock at this instant, when the machine runs under a deadline. */

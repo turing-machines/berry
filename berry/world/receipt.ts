@@ -4,16 +4,35 @@ import { encodeJson, type Json } from "../utils/json.ts"
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { reference } from "../processor/references.ts"
-import type { ComputerEvent } from "./computer.ts"
+import type { ComputerEvent, ProcessStatus } from "./computer.ts"
 
 /** A stream within this bound rests in the receipt; a longer one rests once as its own Block the receipt names. */
 export const INLINE_BYTES = 8_192
 const HEAD_CHARS = 1_024
 export const STILL_RUNNING = "still running: stdin {process, waitMs} returns further output or the exit, stdin {process, until: \"exit\", waitMs} waits through pauses to the end; stop ends the process"
 
+/** The look at a live process an observation carries: the CPU time its group used since the previous look, since
+ * the launch at the first, and its youngest process as the computer sees it. */
+export type Liveness = Readonly<{ cpuMs: number; since: "launch" | "look"; youngest?: ProcessStatus["youngest"] }>
+
 /** What one observation of a process delivered: its state, the events since the last observation, whether output
- * past the bound was dropped, and the journal cursor, the bytes of each stream delivered so far. */
-export type Observation = Readonly<{ state: "running" | "exited"; events: readonly ComputerEvent[]; truncated: boolean; delivered: Readonly<{ stdout: number; stderr: number }> }>
+ * past the bound was dropped, the journal cursor, the bytes of each stream delivered so far, and, while the process
+ * lives and the computer can see it, its liveness. */
+export type Observation = Readonly<{ state: "running" | "exited"; events: readonly ComputerEvent[]; truncated: boolean; delivered: Readonly<{ stdout: number; stderr: number }>; liveness?: Liveness }>
+
+/** The kernel's process states as words. */
+const STATE_WORDS: Readonly<Record<string, string>> = { R: "running", S: "sleeping", D: "waiting on disk or a device", T: "stopped", t: "stopped under a tracer", Z: "a zombie", I: "idle" }
+
+/** The liveness words: the kernel's numbers and names spoken, so a silent process is read from what it does and not
+ * guessed from its silence (caffe 2026-09-09: 13 minutes on a tzdata prompt read as a build). No verdict rides. */
+export const livenessWords = (liveness: Liveness): string => {
+  const since = liveness.since === "launch" ? "since the launch" : "since the last look"
+  const cpu = liveness.cpuMs === 0 ? `no CPU time ${since}` : liveness.cpuMs < 1000 ? `${liveness.cpuMs} ms of CPU time ${since}` : `${(liveness.cpuMs / 1000).toFixed(1)} s of CPU time ${since}`
+  const youngest = liveness.youngest
+  if (youngest === undefined) return cpu
+  const state = STATE_WORDS[youngest.state] ?? `in state ${youngest.state}`
+  return `${cpu}; the youngest process, ${youngest.command}, is ${state}${youngest.wchan === undefined ? "" : ` in ${youngest.wchan}`}${youngest.stdin === undefined ? "" : `, its stdin ${youngest.stdin}`}`
+}
 
 export const concat = (left: Uint8Array, right: Uint8Array): Uint8Array => {
   const out = new Uint8Array(left.length + right.length)
@@ -74,5 +93,6 @@ export const observed = (memory: Memory, process: string, observation: Observati
   delivered: { stdout: observation.delivered.stdout, stderr: observation.delivered.stderr },
   ...(observation.truncated ? { truncated: true } : {}),
   ...(observation.state === "running" ? { note: STILL_RUNNING } : {}),
+  ...(observation.liveness === undefined ? {} : { liveness: livenessWords(observation.liveness) }),
   ...extra,
 }), [])

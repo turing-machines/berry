@@ -80,8 +80,11 @@ const brokenTransport = (error: unknown): boolean => {
 }
 
 /** The provider's own token count rides the generation: the fill of the model's window, measured by the model. */
-const withUsage = (generation: Generation, completion: Response): Generation =>
-  completion.usage == null ? generation : { ...generation, usage: { input: completion.usage.input_tokens, output: completion.usage.output_tokens } }
+const withUsage = (generation: Generation, completion: Response): Generation => {
+  if (completion.usage == null) return generation
+  const cached = completion.usage.input_tokens_details?.cached_tokens
+  return { ...generation, usage: { input: completion.usage.input_tokens, output: completion.usage.output_tokens, ...(Number.isSafeInteger(cached) && cached >= 0 ? { cached } : {}) } }
+}
 
 const retryReason = (error: unknown, provider: ResponsesIdentity["provider"]): "route" | "rate" | "server" | "connection" | undefined => {
   if (brokenTransport(error)) return "connection"

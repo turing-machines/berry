@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { HostComputer } from "../adapters/host-computer.ts"
 import { Session } from "../world/session.ts"
-import { meterRepeats } from "../world/receipt.ts"
+import { livenessWords, meterRepeats } from "../world/receipt.ts"
 
 const text = (bytes: Uint8Array): string => new TextDecoder().decode(bytes)
 const said = (events: readonly { kind: string; bytes?: Uint8Array }[]): string => events.filter((event) => event.kind === "stdout").map((event) => text(event.bytes!)).join("")
@@ -28,6 +28,38 @@ test("a session waits for the next pause in output by default and for the exit w
     assert.equal(all.state, "exited")
     assert.equal(said(all.events), "a\nb\n", "one wait until exit delivers everything at once")
   } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("liveness rides the observation: the CPU time since the previous look and the youngest process as the kernel names it, no verdict", { timeout: 15000 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "berry-session-"))
+  const computer = new HostComputer({ root, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 200 })
+  const sessions: Session[] = []
+  try {
+    const spinning = new Session(await computer.spawn({ request: "spinning", command: "while :; do :; done" }, new AbortController().signal), 1_000_000)
+    sessions.push(spinning)
+    const first = await spinning.observe(400)
+    assert.equal(first.state, "running")
+    assert.ok(first.liveness !== undefined, "a live process the computer can see carries its liveness")
+    assert.equal(first.liveness.since, "launch", "the first look counts from the launch")
+    assert.ok(first.liveness.cpuMs > 100, `a spinning shell used CPU time: ${first.liveness.cpuMs} ms`)
+    assert.equal(first.liveness.youngest?.command, "bash")
+    const second = await spinning.observe(300)
+    assert.equal(second.liveness?.since, "look", "a later look counts from the previous one")
+    assert.ok(second.liveness !== undefined && second.liveness.cpuMs > 100 && second.liveness.cpuMs < first.liveness.cpuMs + 400, "the cursor moved: the time since the last look, not the total")
+    const waiting = new Session(await computer.spawn({ request: "waiting", command: "cat" }, new AbortController().signal), 1_000_000)
+    sessions.push(waiting)
+    const look = await waiting.observe(300)
+    assert.equal(look.liveness?.youngest?.command, "cat")
+    assert.equal(look.liveness?.youngest?.state, "S", "a process reading stdin sleeps")
+    assert.match(look.liveness?.youngest?.stdin ?? "", /^(socket|pipe):\[\d+\]$/, "its stdin is the channel the machine holds")
+    assert.match(livenessWords(look.liveness!), /^(no CPU time|\d+ ms of CPU time) since the launch; the youngest process, cat, is sleeping( in \w+)?, its stdin (socket|pipe):\[\d+\]$/)
+    const exited = await waiting.stop()
+    assert.equal(exited.liveness, undefined, "an exited process has no liveness")
+  } finally {
+    // Tests never hang: every process the test launched is ended before the runner is left with its handles.
+    await Promise.all(sessions.map((session) => session.stop()))
     rmSync(root, { recursive: true, force: true })
   }
 })

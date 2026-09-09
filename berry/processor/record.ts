@@ -78,7 +78,7 @@ const eventJson = (event: Event, edges: readonly Address[]): Json => {
   const edge = indexer(edges)
   const continuation = (event.kind === "output" || event.kind === "return") && event.continuation !== undefined
     ? { continuation: contentJson(event.continuation, edge) } : {}
-  const usage = (event.kind === "output" || event.kind === "return" || event.kind === "rejection") && event.usage !== undefined ? { usage: { input: event.usage.input, output: event.usage.output } } : {}
+  const usage = (event.kind === "output" || event.kind === "return" || event.kind === "rejection") && event.usage !== undefined ? { usage: { input: event.usage.input, output: event.usage.output, ...(event.usage.cached === undefined ? {} : { cached: event.usage.cached }) } } : {}
   switch (event.kind) {
     case "origin": return { event: "origin", target: edge(event.target), argument: edge(event.argument) }
     case "frame": return { event: "frame", request: edge(event.request), slot: event.slot }
@@ -123,9 +123,10 @@ const parseInvocation = (value: Readonly<Record<string, Json>>, edges: readonly 
 const parseUsage = (value: Json | undefined): Readonly<{ usage?: Usage }> => {
   if (value === undefined) return {}
   const held = jsonObject(value, "usage")
-  const input = held["input"], output = held["output"]
+  const input = held["input"], output = held["output"], cached = held["cached"]
   if (!Number.isSafeInteger(input) || (input as number) < 0 || !Number.isSafeInteger(output) || (output as number) < 0) throw new Error("usage must carry non-negative integer input and output")
-  return { usage: { input: input as number, output: output as number } }
+  if (cached !== undefined && (!Number.isSafeInteger(cached) || (cached as number) < 0)) throw new Error("usage.cached must be a non-negative integer")
+  return { usage: { input: input as number, output: output as number, ...(cached === undefined ? {} : { cached: cached as number }) } }
 }
 
 const parseContinuation = (value: Json | undefined, edges: readonly Address[]): Readonly<{ continuation?: Data }> => {

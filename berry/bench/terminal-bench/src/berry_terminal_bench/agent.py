@@ -55,10 +55,13 @@ CONTEXT_BYTES = os.environ.get("BERRY_CONTEXT_BYTES")
 # make-mips-interpreter 2026-09-08: 124 generations at ~80k tokens each paid 729 s of 1819 s in time to first byte
 # with no compaction under 200k; a 128k window compacts at 96k and keeps every generation near the cheap end.
 CONTEXT_TOKENS = os.environ.get("BERRY_CONTEXT_TOKENS", "128000")
-# Seconds of harbor's agent timeout spent outside the machine's clock: birth before, shutdown after.
-SETUP_S = 10
+# Seconds of harbor's agent timeout spent outside the machine's clock: birth before, shutdown after. Measured by
+# folds/setup-gap.py over 48 trials of 2026-09-09 (rounds d, e and the failing set): median 0.7 s, p95 0.9 s,
+# max 1.0 s; 2 s covers the largest with a second to spare. The machine's own reserve covers its return.
+SETUP_S = 2
 NODE_VERSION = "24.20.0"  # package.json engines: node >= 24; the official linux-x64 build, fetched once on the host
 NODE_DIST = f"https://nodejs.org/dist/v{NODE_VERSION}/node-v{NODE_VERSION}-linux-x64.tar.gz"
+NODE_SUMS = f"https://nodejs.org/dist/v{NODE_VERSION}/SHASUMS256.txt"
 PASSTHROUGH_KEYS = ("OPENROUTER_API_KEY", "OPENAI_API_KEY", "SERPER_API_KEY")
 
 AGENT_HOME = "$HOME/berry"
@@ -97,18 +100,33 @@ class BerryAgent(BaseInstalledAgent):
 
     @staticmethod
     def _node_archive() -> Path:
-        """The node runtime, fetched once on the host with retries and kept; the container never talks to nodejs.org."""
+        """The node runtime, fetched once on the host with retries and kept, its digest checked against the published
+        sums before it is kept, so a part that arrived short never becomes the cached archive; the container never
+        talks to nodejs.org."""
         archive = Path(tempfile.gettempdir()) / f"node-v{NODE_VERSION}-linux-x64.tar.gz"
         if not archive.exists():
             part = archive.with_suffix(".part")
+            sums = subprocess.run(["curl", "-fsSL", "--http1.1", "--retry", "5", "--retry-all-errors", NODE_SUMS], check=True, capture_output=True, text=True).stdout
+            expected = next((line.split()[0] for line in sums.splitlines() if line.endswith(f" {archive.name}") or line.endswith(f"  {archive.name}")), None)
+            if expected is None:
+                raise RuntimeError(f"{archive.name} is not in {NODE_SUMS}")
             subprocess.run(["curl", "-fsSL", "--http1.1", "--retry", "5", "--retry-all-errors", "-o", str(part), NODE_DIST], check=True)
+            actual = hashlib.sha256(part.read_bytes()).hexdigest()
+            if actual != expected:
+                part.unlink()
+                raise RuntimeError(f"{archive.name}: sha256 {actual} does not match the published {expected}")
             part.replace(archive)
         return archive
 
     @staticmethod
-    def _modules_archive() -> Path:
+    def _lockfile_hash() -> str:
+        """The lockfile's digest, the key of the modules archive and a fact of the trial."""
+        return hashlib.sha256((REPO_ROOT / "package-lock.json").read_bytes()).hexdigest()[:16]
+
+    @classmethod
+    def _modules_archive(cls) -> Path:
         """The host's node_modules as one tarball, keyed by the lockfile; the container never talks to the registry."""
-        lock = hashlib.sha256((REPO_ROOT / "package-lock.json").read_bytes()).hexdigest()[:16]
+        lock = cls._lockfile_hash()
         archive = Path(tempfile.gettempdir()) / f"berry-modules-{lock}.tar.gz"
         if not archive.exists():
             part = archive.with_suffix(".part")
@@ -214,5 +232,6 @@ class BerryAgent(BaseInstalledAgent):
                 summary = json.loads(line)["berry"]
             except (json.JSONDecodeError, KeyError):
                 return
-            context.metadata = {**(context.metadata or {}), "berry": summary}
+            # The trial names what ran it beside the commit: the node build and the lockfile the modules came from.
+            context.metadata = {**(context.metadata or {}), "berry": {**summary, "node": NODE_VERSION, "lockfile": self._lockfile_hash()}}
             return

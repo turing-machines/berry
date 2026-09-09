@@ -568,8 +568,14 @@ test("the wall releases the line: past timeoutMs the wait ends and the line goes
     assert.equal(receipt["exitCode"], null)
     assert.deepEqual(receipt["delivered"], { stdout: 6, stderr: 0 })
     assert.match(String(receipt["note"]), /wall stood at 300 ms.*the wait ended, the line did not; it continues on the computer as process .*stop ends it.*runs under spawn/)
+    // Liveness rides the receipt of a line that goes on: the kernel's numbers on the group, the youngest process named.
+    assert.match(String(receipt["liveness"]), /^(no CPU time|\d+ ms of CPU time) since the launch; the youngest process, sleep, is sleeping/)
+    const glance = await observe(tools, memory, "stdin", { process: String(receipt["process"]), waitMs: 100, until: "output" })
+    assert.equal(glance["state"], "running")
+    assert.match(String(glance["liveness"]), /since the last look; the youngest process, sleep, is sleeping/, "a later look counts from the previous one")
     const rest = await observe(tools, memory, "stdin", { process: String(receipt["process"]), waitMs: 5_000, until: "exit" })
     assert.equal(rest["state"], "exited", "the released line is read on to its exit")
+    assert.equal(rest["liveness"], undefined, "an exited process has no liveness")
     assert.ok(JSON.stringify(rest["events"]).includes("late"), "nothing the line said after the wall is lost")
   } finally {
     await tools.shutdown()

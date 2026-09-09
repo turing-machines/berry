@@ -559,3 +559,39 @@ test("two walls, one pressure: the model's fill and the projection's bytes each 
   assert.equal(pressed({}, 2_500_000, policy), true, "without a count the bytes decide")
   assert.equal(pressed({}, 1_000, policy), false)
 })
+
+test("the compactor is admitted under the clock: it starts only while the remaining wall clock covers the return's reserve and one more generation", { timeout: 10_000 }, async () => {
+  // The clock moves only inside the first generation, by exactly one second, so every later reading stands at that
+  // second and the arithmetic is the machine's own: reserve 15 s plus the 1 s pace, one more generation on top.
+  const attempt = async (deadlineAt: number): Promise<Readonly<{ launches: number; secondGeneration: Context | undefined; observations: Json[] }>> => {
+    const memory = volatileMemory()
+    const seed = importBundle(memory, compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell"))
+    const compact = readContextDescriptor(memory, seed).tools.find(address => readContextDescriptor(memory, address).name === "compact")!
+    const root = descriptor(memory, "root", [compact])
+    let now = 0
+    let generations = 0
+    let secondGeneration: Context | undefined
+    const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 100_000, compaction: () => compact, clock: () => now, deadlineAt, returnReserveMs: 15_000, model: () => ({ generate: async context => {
+      if (context.system.split("\n")[0] !== "root") return ScriptedModel.say("the summary")
+      generations += 1
+      if (generations === 1) { now = 1_000; return { items: [{ kind: "text", text: "old ".repeat(20_000) }, { kind: "call", tool: "store", arguments: { value: "work" } }], finishReason: "tool" } }
+      secondGeneration = context
+      return ScriptedModel.say("done")
+    } }) })
+    machine.start(exportBundle(memory, root), appendValue(memory, {}))
+    await machine.run(12)
+    assert.equal(machine.status, "terminal")
+    const observations = machine.trace().events.filter(({ event }) => event.kind === "observation").map(({ event }) => event.kind === "observation" ? decodeJson(memory.get(event.value)!.data()) : null)
+    return { launches: machine.trace().events.filter(({ event }) => event.kind === "output" && event.source === "machine").length, secondGeneration, observations }
+  }
+  // 17 s remain against a 16 s reserve: a generation with tools is admitted, but a compactor would need 17 s and more.
+  const uncovered = await attempt(18_000)
+  const second = uncovered.observations[1] as { run: { wallClock: { remainingMilliseconds: number; reserveMilliseconds: number } }; computation: { lastGeneration?: boolean } }
+  assert.deepEqual(second.run.wallClock, { remainingMilliseconds: 17_000, reserveMilliseconds: 16_000 }, "the premise: above the reserve, within the reserve plus one generation")
+  assert.equal(second.computation.lastGeneration, undefined, "the frame's own generation still stands with tools")
+  assert.ok(uncovered.secondGeneration !== undefined && uncovered.secondGeneration.tools.length > 0)
+  assert.equal(uncovered.launches, 0, "no compactor starts when its summary could not land before the deadline")
+  // One second more and the clock covers it: the same pressure starts the compactor.
+  const covered = await attempt(19_000)
+  assert.equal(covered.launches, 1)
+})

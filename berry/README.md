@@ -141,13 +141,18 @@ generations, tokens and bytes, names the closing stretch when fewer than four
 generations fit, and the record keeps it as data; the whole generation is cut
 at the reserve, and a tool's wait is bounded by the clock less the reserve.
 The last generation declares the same tools with no call accepted, so its
-cached prefix stands; a descriptor declaring `surface: record` (the compactor)
+cached prefix stands; the compactor starts only while the remaining clock
+covers the reserve and one more generation, so no summary lands after the run;
+a descriptor declaring `surface: record` (the compactor)
 never holds the computer; a picture rides whole for two generations, then by
 reference; every bash receipt names its journal directory on the computer.
 Every process the machine starts writes its output to a journal under
 `BERRY_JOURNAL_DIR` (default the record directory's `journal`), kept after it
 ends and bounded by `BERRY_JOURNAL_BYTES` (64 MiB); a machine born later
-attaches again to what still runs, and `stdin {until: "exit"}` waits for the end. The adapter uses
+attaches again to what still runs, and `stdin {until: "exit"}` waits for the end.
+The receipt of a process that goes on carries its liveness in words: the CPU
+time its group used since the last look and its youngest process with its
+state, the kernel function it waits in and its stdin, no verdict. The adapter uses
 the verified endpoint floor where reasoning cannot be disabled, leaving the
 output budget unchanged. Repeated empty generations extend the recovery period.
 Counts include the admitted
