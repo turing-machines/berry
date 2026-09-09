@@ -70,3 +70,8 @@ export type GenerationOptions = Readonly<{ reasoningEffort?: ReasoningEffort; re
 export interface Model {
   generate(context: Context, signal?: AbortSignal, options?: GenerationOptions): Promise<Generation>
 }
+
+/** The limit a generation carries when hidden reasoning ran past the wall with nothing visible: the adapter names it,
+ * the processor rejects with it and the governor reads it back, one spelling. The words carry the road: the working
+ * goes into words, a note or one cheap observation, so a wall loses nothing. */
+export const REASONING_WALL_REASON = "hidden reasoning ran past the wall with nothing visible yet; reply with the next tool call or the answer directly: put the working into words, a store note or one cheap observation and decide from what it shows, so a wall loses nothing"

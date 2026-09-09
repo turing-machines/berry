@@ -18,13 +18,12 @@ import { processorTools } from "./tools.ts"
 
 /** The empty generation: a generation that carried nothing, no text, no data, no call, is not a decision, whether
  * the output limit cut it or hidden reasoning ended it. It is the reasoning spiral the effort governor reads. */
-export const EMPTY_GENERATION_REASON = "the generation ended before any text or tool call; reply with the next tool call or the answer directly and keep hidden reasoning short"
+export const EMPTY_GENERATION_REASON = "the generation ended before any text or tool call; reply with the next tool call or the answer directly: put the working into words, a store note or one cheap observation and decide from what it shows"
 /** The cut words: a generation the output limit ended before any call is incomplete by construction whatever words it
  * carried; the words are not a decision either, and they never enter the window. The same spiral at a higher price. */
 export const CUT_WORDS_REASON = "the output limit cut the words before any tool call, so nothing was delivered; an answer is short, an artifact is a file written with write_file in parts; reply with the next tool call or the answer directly"
 /** The wall's word: the limit text a model adapter gives a generation the reasoning wall cut, spelled letter for letter
  * as adapters/responses-model.ts spells it (an adapter cannot import the processor). */
-export const REASONING_WALL_REASON = "hidden reasoning ran past the wall with nothing visible yet; reply with the next tool call or the answer directly and keep hidden reasoning short"
 
 /** A rejection that carries what the record keeps of the refused generation: the words that streamed before a cut,
  * as a content Block, and the usage the provider counted, so a cut is a fact in the record and never a loss. */
@@ -229,7 +228,7 @@ export class Processor {
     try {
       items = generation.items.flatMap((item): OutputItem[] => {
         if (item.kind === "text") {
-          if (generation.finishReason === "stop") for (const token of spokenReferences(item.text)) visibleAddress(compiled.context, token, "final content")
+          if (generation.finishReason === "stop") for (const token of spokenReferences(item.text)) visibleAddress(compiled.context, token, "final content", (address) => this.#memory.get(address) !== undefined)
           return [{ kind: "text", text: canonicalized(compiled.context.addresses, item.text) }]
         }
         if (item.kind === "data") {

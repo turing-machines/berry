@@ -595,7 +595,7 @@ test("a generation that carried nothing is a rejection that teaches, not an empt
   const origin = processor.origin(root, argument(memory))
   const head = processor.step(processor.state(origin), { items: [], finishReason: "limit" })
   assert.equal(readEvent(memory, head).kind, "rejection")
-  assert.match(messageText(processor.compile(head).messages.at(-1)), /generation rejected: the generation ended before any text or tool call; reply with the next tool call or the answer directly and keep hidden reasoning short/)
+  assert.match(messageText(processor.compile(head).messages.at(-1)), /generation rejected: the generation ended before any text or tool call; reply with the next tool call or the answer directly: put the working into words, a store note or one cheap observation and decide from what it shows/)
   const reasoned = processor.step(processor.state(origin), { items: [], finishReason: "stop" })
   assert.equal(readEvent(memory, reasoned).kind, "rejection", "hidden reasoning that ended the generation on an idle line is the same lapse")
   const partial = processor.step(processor.state(origin), { items: [{ kind: "text", text: "half" }], finishReason: "limit" })

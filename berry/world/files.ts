@@ -595,7 +595,7 @@ export class FileTools {
         // compare value, not a copying error, and only a replay of an edit already made passes such a from. The
         // refusal carries the standing reference, the literal repair.
         const stale = !currentAddress.equals(expected)
-        const staleRefusal = (): Error => new Error(`${name} refused: from does not name the standing content of ${path}; the standing content is "${reference(currentAddress)}" (${current.size} bytes): read_file it again, copy old from what it shows, and pass that reference as from`)
+        const staleRefusal = (): Error => new Error(`${name} refused: from does not name the standing content of ${path}; the standing content is "${reference(currentAddress)}" (${current.size} bytes): pass that reference as from, with old copied from the lines this window shows of the file; read_file the region again only when no window of it stands here`)
         let applied: ReturnType<typeof applyEdits>
         try { applied = applyEdits(source, editArguments(args["edits"]), path) } catch (error) {
           throw stale ? staleRefusal() : error

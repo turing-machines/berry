@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { ResponsesModel } from "../adapters/responses-model.ts"
 import type { Context } from "../model.ts"
-import { REASONING_WALL_REASON } from "../processor/processor.ts"
+import { REASONING_WALL_REASON } from "../model.ts"
 
 const context: Context = { request: "r", system: "S", messages: [{ role: "user", content: [{ kind: "text", text: "hi" }] }], tools: [], addresses: [] }
 const frame = (event: Record<string, unknown>): string => `event: ${String(event["type"])}\ndata: ${JSON.stringify(event)}\n\n`

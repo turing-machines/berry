@@ -1,7 +1,7 @@
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { readEvent } from "../processor/record.ts"
-import { REASONING_WALL_REASON } from "../processor/processor.ts"
+import { REASONING_WALL_REASON } from "../model.ts"
 import { decodeJson, isJsonObject } from "../utils/json.ts"
 
 /** The wall governor: composition policy over the record, timeless in the processor. The effort switch after a

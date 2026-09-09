@@ -123,7 +123,7 @@ test("file tools admit exact bytes, compare edits, and round-trip directory grap
 
     files.write("note.txt", file("concurrent"))
     const standing = reference(memory.append(bytes("concurrent"), []))
-    await assert.rejects(edit.execute(memory, invocation(memory, edit, editArgument)), new RegExp(`edit_file refused: from does not name the standing content of note\\.txt; the standing content is "${standing}" \\(10 bytes\\): read_file it again, copy old from what it shows, and pass that reference as from`), "a stale from is refused with the standing reference, the literal repair")
+    await assert.rejects(edit.execute(memory, invocation(memory, edit, editArgument)), new RegExp(`edit_file refused: from does not name the standing content of note\\.txt; the standing content is "${standing}" \\(10 bytes\\): pass that reference as from, with old copied from the lines this window shows of the file; read_file the region again only when no window of it stands here`), "a stale from is refused with the standing reference, the literal repair")
     const receiptAsFrom = materialize(memory, context([edited]), { path: "note.txt", from: reference(edited), edits: [{ old: "beta", new: "BETA" }] }, "edit_file arguments")
     await assert.rejects(edit.execute(memory, invocation(memory, edit, receiptAsFrom)), new RegExp(`refused: from does not name the standing content of note\\.txt; the standing content is "${standing}" \\(10 bytes\\)`), "a from that is not the file names the stale compare value, not a copying error")
 

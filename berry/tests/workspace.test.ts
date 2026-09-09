@@ -56,7 +56,7 @@ test("the world at birth and the file receipt: a line that removes or changes a 
       assert.equal(changed[1]!["bytes"], 6)
       assert.match(String(changed[1]!["stood"]), /^sha256:/, "a changed file the machine saw names what stood")
       assert.equal(changed[0]!["stood"], undefined, "the big file was surveyed, never retained: no address stands for it")
-      assert.match(String(receipt["note"]), /the line removed a\.txt \(its bytes as last seen stand at sha256:[0-9a-f]{64}; write_file \{path, from\} puts them back\); the line changed big\.bin \(the machine had not seen its bytes\), sub\/b\.txt \(its bytes as last seen stand at sha256:[0-9a-f]{64}; write_file \{path, from\} puts them back\); the line created 1 file\./)
+      assert.match(String(receipt["note"]), /^the line removed a\.txt \(its bytes as last seen stand at sha256:[0-9a-f]{64}\), changed 2 files, created 1 file; files names each with the address its bytes stand at where the machine had seen them \(1 of the changed\), and write_file \{path, from\} puts them back\.$/, "the note names the removal and counts the rest; the paths stand once, in files")
       assert.equal(readFileSync(join(root, ".git", "index"), "utf8"), "xz", ".git was touched and not reported: the survey does not enter it")
       // The road back: the removed file returns whole from the record.
       const stood = parseReference(removed[0]!["stood"], "stood")

@@ -30,13 +30,20 @@ export const callDefinition: ToolDefinition = toolDefinition({
   },
 }, "call definition")
 
-export const visibleAddress = (context: Context, value: Json | undefined, name: string): Address => {
+/** A reference is refused with its cause and only the roads that work: a reference to a Block the record holds
+ * that left the window (a compaction moved the base) can be loaded by its address; a well-formed digest no Block
+ * stands at, such as one a command printed (sha256sum, git), is not a reference at all, and the only road is to copy
+ * one from where it stands (cobol-modernization 2026-09-09: a sha256sum digest was refused as "left the window
+ * with a compaction" when no compaction had happened, and the road offered could not work). */
+export const visibleAddress = (context: Context, value: Json | undefined, name: string, known?: (address: Address) => boolean): Address => {
   let reason: string
   const resolved = typeof value === "string" ? resolveReference(context.addresses, value) : undefined
   if (resolved !== undefined) return resolved
   try {
     const address = parseReference(value, name)
-    reason = `${name} is not visible: ${reference(address)}; it stands in the record but not in this window (a compaction moves the base and earlier receipts leave the window): name what stands in the window, load it by that address, or observe it again`
+    reason = known !== undefined && !known(address)
+      ? `${name} names no Block of the record: ${reference(address)}; a digest a command printed (sha256sum, git, a checksum) has the shape of a reference and is none, and a reference is only copied from where it stands in this window`
+      : `${name} is not visible: ${reference(address)}; it stands in the record but not in this window (a compaction moves the base and earlier receipts leave the window): name what stands in the window, load it by that address, or observe it again`
   } catch (error) {
     reason = typeof value === "string" && new RegExp(REFERENCE_PATTERN).test(value) ? `${name} names no visible Block, or more than one, by its prefix: ${value}` : errorMessage(error)
   }
@@ -96,7 +103,7 @@ const canonicalValue = (context: Context, value: Json): Json =>
   : value
 
 export const materialize = (memory: Memory, context: Context, value: Json, name: string): Address =>
-  appendValue(memory, canonicalValue(context, value), name, (reference, path) => { visibleAddress(context, reference, path) })
+  appendValue(memory, canonicalValue(context, value), name, (reference, path) => { visibleAddress(context, reference, path, (address) => memory.get(address) !== undefined) })
 
 const isInvocationTarget = (memory: Memory, tools: ToolSet, address: Address): boolean =>
   tools.addressed(address) !== undefined || contextDescriptorAt(memory, address) !== undefined

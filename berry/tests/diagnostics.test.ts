@@ -60,12 +60,14 @@ test("address rejection suggests a unique visible transcription repair without r
   const visible = { ...context("transcription"), addresses: [correct] }
   assert.throws(() => materialize(new Memory(new VolatileStorage()), visible, { from: `sha256:${wrong}` }, "load arguments"), (error) => {
     assert.ok(error instanceof Error)
-    assert.match(error.message, /load arguments\.from is not visible/)
+    assert.match(error.message, /load arguments\.from names no Block of the record/, "a typo'd digest stands at no Block: the refusal says so and names the nearby reference")
     assert.ok(error.message.includes(`A nearby visible reference is sha256:${correct}`))
     assert.match(error.message, /Nothing was recorded/)
     return true
   })
   assert.equal(visibleAddress(visible, `sha256:${correct}`, "load.from").toString(), correct)
+  assert.throws(() => visibleAddress(visible, `sha256:${"b".repeat(64)}`, "final content", () => false), (error: Error) => /names no Block of the record: sha256:b{64}; a digest a command printed \(sha256sum, git, a checksum\) has the shape of a reference and is none/.test(error.message) && !/compaction/.test(error.message), "a digest no Block stands at is no reference: the refusal never blames a compaction that did not happen")
+  assert.throws(() => visibleAddress(visible, `sha256:${"b".repeat(64)}`, "final content", () => true), /is not visible: sha256:b{64}; it stands in the record but not in this window/, "a Block that left the window is named with its road")
   assert.deepEqual(visible.addresses, [correct])
   const storage = new VolatileStorage()
   const memory = new Memory({ read: (key) => storage.read(key), write: () => { assert.fail("a rejected spelling must not append a value") } })

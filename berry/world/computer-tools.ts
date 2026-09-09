@@ -91,13 +91,20 @@ const filesJson = (changes: Changes): Json => ({
   ...(changes.partial ? { partial: "the survey stopped at its entries bound; files past it were not compared" } : {}),
 })
 const changeJson = (change: FileChange): Json => ({ path: change.path, bytes: change.size, ...(change.stood === undefined ? {} : { stood: reference(change.stood) }), ...(change.earlier === undefined ? {} : { earlier: reference(change.earlier) }) })
+/** The note names what a removal took, since a removed file is the one act the model cannot see again, and counts
+ * the rest: the paths and the addresses stand once, in the receipt's files field, and the road once in the note
+ * (build tapes 2026-09-09: a note that re-narrated every path files listed doubled the receipt). */
 const filesWords = (changes: Changes): string => {
+  const plural = (n: number): string => n === 1 ? "file" : "files"
   const words: string[] = []
-  const road = (change: FileChange): string => change.stood !== undefined ? ` (its bytes as last seen stand at ${reference(change.stood)}; write_file {path, from} puts them back)` : change.earlier !== undefined ? ` (an earlier version the machine saw stands at ${reference(change.earlier)})` : " (the machine had not seen its bytes)"
-  if (changes.removed.length > 0) words.push(`the line removed ${changes.removed.slice(0, NAMED_FILES).map((change) => `${change.path}${road(change)}`).join(", ")}${changes.removed.length > NAMED_FILES ? ` and ${changes.removed.length - NAMED_FILES} more` : ""}`)
-  if (changes.changed.length > 0) words.push(`the line changed ${changes.changed.slice(0, NAMED_FILES).map((change) => `${change.path}${road(change)}`).join(", ")}${changes.changed.length > NAMED_FILES ? ` and ${changes.changed.length - NAMED_FILES} more` : ""}`)
-  if (changes.created.length > 0) words.push(`the line created ${changes.created.length} file${changes.created.length === 1 ? "" : "s"}`)
-  return `${words.join("; ")}.`
+  if (changes.removed.length > 0) words.push(`removed ${changes.removed.slice(0, NAMED_FILES).map((change) => `${change.path}${change.stood !== undefined ? ` (its bytes as last seen stand at ${reference(change.stood)})` : change.earlier !== undefined ? ` (an earlier version the machine saw stands at ${reference(change.earlier)})` : " (the machine had not seen its bytes)"}`).join(", ")}${changes.removed.length > NAMED_FILES ? ` and ${changes.removed.length - NAMED_FILES} more` : ""}`)
+  if (changes.changed.length > 0) words.push(`changed ${changes.changed.length} ${plural(changes.changed.length)}`)
+  if (changes.created.length > 0) words.push(`created ${changes.created.length} ${plural(changes.created.length)}`)
+  const seen = changes.changed.filter((change) => change.stood !== undefined).length
+  const road = changes.removed.some((change) => change.stood !== undefined) || seen > 0
+    ? `; files names each with the address its bytes stand at where the machine had seen them${seen > 0 ? ` (${seen} of the changed)` : ""}, and write_file {path, from} puts them back`
+    : "; files names each"
+  return `the line ${words.join(", ")}${road}.`
 }
 
 const untilArgument = (name: string, value: Json | undefined): Until | undefined => {
