@@ -372,8 +372,10 @@ test("inherited windows preserve automatic launch descriptions and exclude only 
         assert.equal(context.messages.filter(isObservation).length, 1, "only this frame's current sample is projected")
         if (summaries === 2) {
           const source = context.messages.filter(message => !isObservation(message))
-          assert.ok(source.some(message => message.content.some(part => part.kind === "text" && part.text.startsWith("Machine initiated these invocations:"))))
-          assert.ok(source.some(message => "call" in message), "the associated receipt/result stays with its launch")
+          // The caller's window is quoted as data: the launch description and its receipt stand inside the one inherited message, under their roles.
+          assert.ok(source.some(message => message.content.some(part => part.kind === "text" && part.text.includes("Machine initiated these invocations:"))))
+          assert.ok(source.some(message => message.content.some(part => part.kind === "text" && /--- message \d+, machine, the result of call /.test(part.text))), "the associated receipt/result stays with its launch, quoted under its role")
+          assert.ok(!source.some(message => message.role === "assistant" || message.role === "tool"), "none of the caller's turns is this frame's own")
         }
         return ScriptedModel.say(`Summary ${summaries}`)
       }

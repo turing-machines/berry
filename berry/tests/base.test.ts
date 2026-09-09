@@ -79,8 +79,9 @@ test("child frames start at their own head and base does not transfer execution 
   const inherited = processor.setBase(child.head, fresh)
   assert.match(text(processor.compile(inherited)), /fresh input/)
   const inheritedContext = processor.compile(inherited)
-  const end = inheritedContext.messages.findIndex(message => message.content.some(part => part.kind === "text" && part.text.startsWith("End of inherited conversation")))
-  assert.ok(end > 0)
+  // The inherited conversation is one message of data: it opens with the caller's frozen window quoted under its roles and closes with the boundary.
+  const end = inheritedContext.messages.findIndex(message => message.content.some(part => part.kind === "text" && part.text.startsWith("Inherited conversation from invocation") && part.text.includes("End of inherited conversation")))
+  assert.ok(end >= 0)
   const boundary = inheritedContext.messages[end]!
   assert.ok("source" in boundary && boundary.source === "machine")
   assert.ok(boundary.content.some(part => part.kind === "text" && part.text.includes(`current invocation ${inheritedContext.request}`)))
