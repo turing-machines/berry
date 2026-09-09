@@ -33,7 +33,7 @@ const observation = (context: Context) => context.messages.find(isObservation)
 const reading = (memory: Memory, context: Context) => {
   const part = observation(context)?.content[0]
   assert.ok(part?.kind === "text")
-  const token = /Observation address: (sha256:[0-9a-f]+)/.exec(part.text)?.[1]
+  const token = /This observation stands as data at (sha256:[0-9a-f]+)\./.exec(part.text)?.[1]
   assert.ok(token !== undefined)
   const address = resolveReference(context.addresses, token)
   assert.ok(address !== undefined)
@@ -425,8 +425,8 @@ test("the gauge speaks: the observation rides the window as words in the model's
   assert.match(words, /Wall clock: 9 min 5[0-9] s remain, the last 16 s of them reserved for the return; this run, begun by the last input, has spent [0-9.]+ s\./)
   assert.match(words, /A generation of this machine has cost 1\.0 s on median and 1\.0 s at most over 1 so far, so about [0-9,]+ more fit before the reserve\./)
   assert.match(words, /Generations: this one is the frame's 2nd; the run's 2nd of 4, 2 more after it, shared by every frame\./)
-  assert.match(words, /Alive: abc:0 running for 1\.2 s, 40 bytes said\./)
-  assert.match(words, /Ended since the last observation: dddddddddddd:0 \(cd \/app && make -j4 all 2>&1 \| tail -50\) exited 2 after 5\.3 s, 0 bytes said, its journal at \/logs\/j\/dddd:0; an ended process takes no stdin and needs no stop\./, "a death is a fact at the tail, spoken short with the line it ran")
+  assert.match(words, /Processes this machine holds, still running \(bytes said are their stdout and stderr; stdin \{process\} reads on, stop ends\): abc:0 running for 1\.2 s, 40 bytes said\./)
+  assert.match(words, /Processes this machine held that ended since the last observation: dddddddddddd:0 \(cd \/app && make -j4 all 2>&1 \| tail -50\) exited 2 after 5\.3 s, 0 bytes said, its journal at \/logs\/j\/dddd:0; an ended process takes no stdin and needs no stop, its journal on the computer keeps what it said\./, "a death is a fact at the tail, spoken short with the line it ran")
   const sample = reading(memory, model.contexts[1]!)
   assert.deepEqual(jsonObject(jsonObject(sample["run"], "run")["pace"], "pace"), { generations: 1, medianMs: 1000, longestMs: 1000 }, "the record keeps the numbers")
   assert.equal(span(219_282), "3 min 39 s")

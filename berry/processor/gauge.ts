@@ -47,10 +47,11 @@ export const spokenGauge = (sample: Json): string | undefined => {
   const window = [
     // One occupancy estimate, its operands spelled: the last generation's input and output tokens over the context
     // length, as the provider counted them; the percentage is of that sum, never of the input alone.
-    inputTokens === undefined || contextTokens === undefined ? undefined : `the last generation's ${count(inputTokens)} input${outputTokens === undefined ? "" : ` and ${count(outputTokens)} output`} tokens of ${count(contextTokens)}${fill === undefined ? "" : `, ${Math.round(fill * 100)}% full`}`,
-    projectionBytes === undefined || limitBytes === undefined ? undefined : `${sizeWords(projectionBytes)} of ${sizeWords(limitBytes)}`,
+    inputTokens === undefined || contextTokens === undefined ? undefined : `the last generation's ${count(inputTokens)} input${outputTokens === undefined ? "" : ` and ${count(outputTokens)} output`} tokens of the model's ${count(contextTokens)}${fill === undefined ? "" : `, ${Math.round(fill * 100)}% full`}`,
+    projectionBytes === undefined || limitBytes === undefined ? undefined : `its text ${sizeWords(projectionBytes)} of the ${sizeWords(limitBytes)} bound`,
   ].filter((part): part is string => part !== undefined)
-  if (window.length > 0) lines.push(`Window: ${window.join("; ")}.`)
+  // The window's fill against both bounds, and what the bound does: the compaction is the road the seed explains.
+  if (window.length > 0) lines.push(`Window: ${window.join("; ")}; past a bound the window is compacted and what the record holds stays reachable by address.`)
   // What lives and what ended: a process is spoken short, by the twelve characters and the slot that resolve it,
   // with the head of its line, its age and what it said; a live one with its liveness since the last look, an ended
   // one with its exit, once, so a death is a fact at the tail and never an absence to infer.
@@ -68,7 +69,7 @@ export const spokenGauge = (sample: Json): string | undefined => {
     const liveness = livenessOf(process["liveness"])
     return `${named(process)} running${ms === undefined ? "" : ` for ${span(ms)}`}${said === undefined ? "" : `, ${count(said)} bytes said`}${liveness === undefined ? "" : `, ${livenessWords(liveness)}`}${process["stdin"] === "not held" ? ", stdin not held" : ""}`
   })
-  if (alive.length > 0) lines.push(`Alive: ${alive.join("; ")}.`)
+  if (alive.length > 0) lines.push(`Processes this machine holds, still running (bytes said are their stdout and stderr; stdin {process} reads on, stop ends): ${alive.join("; ")}.`)
   const ended = entries.filter((process) => process["state"] === "exited").map((process) => {
     const ms = number(process["ms"])
     const said = number(process["outputBytes"])
@@ -78,7 +79,7 @@ export const spokenGauge = (sample: Json): string | undefined => {
     const journal = typeof process["journal"] === "string" ? `, its journal at ${process["journal"]}` : ""
     return `${named(process)} ${end}${ms === undefined ? "" : ` after ${span(ms)}`}${said === undefined ? "" : `, ${count(said)} bytes said`}${journal}`
   })
-  if (ended.length > 0) lines.push(`Ended since the last observation: ${ended.join("; ")}; an ended process takes no stdin and needs no stop.`)
+  if (ended.length > 0) lines.push(`Processes this machine held that ended since the last observation: ${ended.join("; ")}; an ended process takes no stdin and needs no stop, its journal on the computer keeps what it said.`)
   return lines.length === 0 ? undefined : lines.join("\n")
 }
 

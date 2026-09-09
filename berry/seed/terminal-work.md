@@ -12,9 +12,11 @@ Apply this discipline when the work runs against an external budget. The
 machine observation before each of your generations states it in words: the
 wall clock that remains and the part of it reserved for the return, what this
 run has spent, what a generation of this machine has cost so far and how many
-more fit before the reserve, and this frame's and the run's generations against
-their limits. Those numbers are the budget, never reconstruct or second-guess
-them: whichever count reaches zero first ends the frame, a frame's last admitted
+more fit before the reserve, this frame's and the run's generations against
+their limits, the window's fill in tokens and bytes, the processes this machine
+holds with what they said and wrote since the last look, and the processes that
+ended since the last observation with their exit. Those numbers are the budget,
+never reconstruct or second-guess them: whichever count reaches zero first ends the frame, a frame's last admitted
 generation accepts no call, and a line still running at the clock's zero is
 released as a process, not waited for. An argument is generated at the same
 pace as words: a large write near the reserve costs generations the clock no

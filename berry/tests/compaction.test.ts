@@ -28,7 +28,7 @@ import { decodeJson, type Json } from "../utils/json.ts"
 const sampleOf = (memory: Memory, context: Context): Json => {
   const part = context.messages.find(isObservation)?.content[0]
   assert.ok(part?.kind === "text")
-  const token = /Observation address: (sha256:[0-9a-f]+)/.exec(part.text)?.[1]
+  const token = /This observation stands as data at (sha256:[0-9a-f]+)\./.exec(part.text)?.[1]
   assert.ok(token !== undefined)
   const address = resolveReference(context.addresses, token)
   assert.ok(address !== undefined)
