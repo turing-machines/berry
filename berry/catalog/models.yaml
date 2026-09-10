@@ -91,6 +91,22 @@ models:
     upstream: [StreamLake]
     max_output: 16000
     vision: false
+  deepseek-v4.1-flash:
+    provider: openrouter
+    wire: deepseek/deepseek-v4.1-flash
+    # Verified 2026-09-10: https://openrouter.ai/api/v1/models/deepseek/deepseek-v4.1-flash/endpoints
+    # Pin the vendor endpoint: other hosts advertise different context/output caps and caching support.
+    upstream: [DeepSeek]
+    context: 1048576
+    max_output: 384000
+    vision: true
+    # Thinking efforts: low, high (default), max. Optional thinking can be disabled with none.
+    reasoning_effort: high
+    reasoning_floor: none
+    # Address presentation uses the catalog's line default until measured for this model.
+    # Vendor pricing, USD per 1M tokens (input / cached input / output):
+    # off-peak 0.15 / 0.003 / 0.60; peak 0.30 / 0.006 / 1.20.
+    # Peak: Mon-Fri 01:00-04:00 and 06:00-10:00 UTC; https://api-docs.deepseek.com/quick_start/pricing/
   kimi-k3:
     provider: openrouter
     wire: moonshotai/kimi-k3
