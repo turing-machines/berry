@@ -80,20 +80,34 @@ test("production Composition boots the complete shell seed and shared routine te
     assert.ok(origin.kind === "origin")
     assert.equal(readContextDescriptor(restored, origin.target).name, "shell")
     const system = restored.get(readContextDescriptor(restored, origin.target).system)!
-    assert.equal(system.edges.length, 4)
+    assert.equal(system.edges.length, 5)
     for (const address of system.edges) {
       const descriptor = readContextDescriptor(restored, address)
       assert.ok(source.has(descriptor.name))
       assert.ok(context.system.includes(`sha256:${String(address).slice(0, 12)}`))
     }
     const computer = system.edges.find(address => readContextDescriptor(restored, address).name === "computer-work")!
+    const screen = system.edges.find(address => readContextDescriptor(restored, address).name === "screen-work")!
+    const browser = system.edges.find(address => readContextDescriptor(restored, address).name === "browser-work")!
     const exports = readContextDescriptor(restored, computer).tools
     const bindings = exports.map(address => ({ definition: toolDefinition(decodeJson(restored.get(address)!.data()), "computer tool"), execute: async () => { throw new Error("fixture must not execute the host") } }))
-    const processor = new Processor(restored, { resultBytes: 16_384, tools: bindings })
+    const browserBindings = readContextDescriptor(restored, browser).tools.map(address => ({ definition: toolDefinition(decodeJson(restored.get(address)!.data()), "browser tool"), execute: async () => { throw new Error("fixture must not execute the browser") } }))
+    assert.deepEqual(browserBindings.map(binding => binding.definition.name), ["browser"])
+    assert.deepEqual(readContextDescriptor(restored, screen).tools, [])
+    const processor = new Processor(restored, { resultBytes: 16_384, tools: [...bindings, ...browserBindings] })
     const requested = processor.step(processor.state(head), ScriptedModel.call("load", { from: reference(computer) }))
     const load = processor.state(requested).tools[0]!
     const loaded = processor.result(requested, load.request, load.slot, await load.execute(restored, load))
     for (const binding of bindings) assert.ok(processor.compile(loaded).tools.some(tool => tool.name === binding.definition.name), `${binding.definition.name} fits the production descriptor read budget`)
+    let current = loaded
+    for (const reading of [screen, browser]) {
+      assert.ok(!processor.compile(current).tools.some(tool => tool.name === "browser"), "computer and screen reads do not offer browser control")
+      const requested = processor.step(processor.state(current), ScriptedModel.call("load", { from: reference(reading) }))
+      const load = processor.state(requested).tools[0]!
+      current = processor.result(requested, load.request, load.slot, await load.execute(restored, load))
+      assert.equal(processor.state(current).children.length, 0, "reading instructions opens no child computation")
+    }
+    assert.ok(processor.compile(current).tools.some(tool => tool.name === "browser"), "browser-work offers browser control within the production read budget")
   } finally {
     await composition.shutdown()
     rmSync(directory, { recursive: true, force: true })

@@ -35,6 +35,9 @@ class PageProtocol {
         if (params.discover) this.#send({ method: "Target.targetCreated", params: { targetInfo: info } })
       } else if (method === "Target.attachToTarget" || params.autoAttach) {
         if (!this.#attached) {
+          // The guest debugger outlives drivers. Re-enabling an already enabled
+          // Runtime does not replay its contexts to a new CDP client.
+          await this.#debugger.sendCommand("Runtime.disable")
           this.#attached = true
           this.#send({ method: "Target.attachedToTarget", params: { sessionId: PageProtocol.session, targetInfo: info, waitingForDebugger: false } })
         }

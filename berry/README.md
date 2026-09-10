@@ -338,7 +338,10 @@ The previous implementation's display capabilities map to these owners:
 | Desktop browser tabs and CDP automation | `world/browser.ts`, `BrowserHosts`, `PageProtocol`, `BrowserPane` |
 | Pixel frames, direct input, geometry, focus and presentation acknowledgment | `world/cast.ts`, `world/focus.ts`, `CastPane` |
 
-Desktop hosts the real browser. A `browser` tool receipt supplies its driver
+Desktop hosts the real browser. Load `browser-work` for the `browser` tool and
+the runnable connection and operation recipe in [seed/browser-work.md](seed/browser-work.md).
+`screen-work` covers application publication and carries no browser tool.
+A `browser` tool receipt supplies its driver
 WebSocket URL. CDP clients operate the existing page; Playwright 1.60+ connects
 with `chromium.connectOverCDP(driver, {noDefaults:true})`, then selects
 `browser.contexts()[0].pages()[0]`. The adapter exposes only that guest and its

@@ -1,8 +1,6 @@
 ---
 name: screen-work
-description: Publish interactive screens and operate the client's browser.
-tools:
-  - browser
+description: Publish generated interfaces, documents and interactive application screens.
 ---
 Load the computer instructions before writing screen files or starting their
 backends: [[computer-work]]. Loading a linked descriptor stays in this frame;
@@ -28,7 +26,7 @@ A live application instead uses store {value:{title:"Name",url:"http://localhost
 and the same screen link. Start its backend with spawn and verify an actual HTTP
 response before publishing it. The URL must be reachable from the user's client
 and have a different origin from Berry's API and UI. Its interactions go directly
-to its backend. Sites that refuse framing can be opened in the Desktop browser.
+to its backend.
 
 Generated HTML runs on an opaque origin. Include its data and use external
 libraries or addressed media as needed; it cannot call Berry's API directly.
@@ -52,21 +50,6 @@ Or {"card":"form","ask":"Details","fields":[{"name":"name","label":"Name",
 Fields support text, number and secret. Answers return as choice or form events
 and the rendered answer derives from the record. Invalid specifications remain
 visible code.
-
-The browser tool opens a real browser in Berry Desktop: browser {action:"open",
-url:"https://example.com",title:"Research"}. Its receipt supplies the session and
-driver WebSocket URL. Drive it with a CDP client, or Playwright 1.60+
-chromium.connectOverCDP(driver,{noDefaults:true}) when available in the workspace.
-Use browser.contexts()[0].pages()[0]; the endpoint exposes this page and its
-descendants. Creating contexts or tabs, closing the host browser and changing
-global download policy are unavailable. The Desktop
-hosts the browser; opening requests presentation, while connected in browser
-{action:"list"} establishes the host connection. A driver waits at most 15 seconds
-for its host. If Desktop is absent, report that limitation. A disconnected driver
-must reconnect explicitly. Recent real user input temporarily refuses driver
-commands. browser {action:"close",session:"..."} ends the session. Record visual
-observations and evidence through ordinary tools; a connected browser alone does
-not prove task success.
 
 Programs that draw their own pixels can use the cast relay. POST /cast/open to
 Berry's HTTP door with {title} returns feed and view tokens. Keep a WebSocket

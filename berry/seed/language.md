@@ -198,4 +198,6 @@ If its tools are no longer offered, load the skill again before continuing.
 
 [[screen-work]]
 
+[[browser-work]]
+
 [[terminal-work]]

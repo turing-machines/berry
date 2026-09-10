@@ -158,8 +158,8 @@ whole ContextDescriptor, rendered as its name, frontmatter description and spell
 load address. The containing system Block carries the descriptor edge. The
 transclusion `{{name}}` on a line writes that definition's body here whole.
 Both forms accept whitespace inside their delimiters. Names identify definitions,
-never filenames. The seed defers routine-work, screen-work, computer-work and
-terminal-work through descriptor references; their specialized tools belong to
+never filenames. The seed defers routine-work, screen-work, browser-work,
+computer-work and terminal-work through descriptor references; their specialized tools belong to
 their own descriptors. There is no runtime skill type, activation operation or
 source parser. Fenced code is left as written; an unknown reference, self-reference
 or recursive inclusion is refused. The linker writes dependencies before referrers and
@@ -1851,9 +1851,16 @@ Closing a session or composition invalidates its live capabilities. Desktop's
 bridge projects exactly one guest as a CDP page, preserves reply and descendant
 session IDs and refuses foreign target selection and host-global Browser/Target
 operations. Playwright connects with noDefaults to the existing page; it never
-owns the desktop browser context. Each command has a 60-second deadline and at
+owns the desktop browser context. Attaching a fresh projected page session resets
+Runtime notifications so the next enable supplies its existing execution contexts
+to that driver, even though the guest debugger outlives driver connections.
+Each command has a 60-second deadline and at
 most 32 commands may be outstanding. Real native input temporarily owns browser
-control; it is not machine history.
+control; it is not machine history. The browser-work source owns browser
+operation instructions and the direct browser tool edge; screen-work owns
+application publication and interaction teaching. The browser driver recipe is
+ordinary source data executed through Computer, with no runtime skill mechanism
+or additional processor operation.
 
 A cast feeder renders its own images; the server relays bytes and never rasterizes.
 The feeder must connect within 15 seconds and its disconnection ends the session.

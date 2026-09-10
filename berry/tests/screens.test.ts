@@ -51,6 +51,28 @@ test("desktop CDP projects only its guest and routes page and descendant session
   ]) await assert.rejects(protocol.command(command), /Foreign|one browser page/)
 })
 
+test("a new desktop CDP driver receives the standing page's execution contexts", async () => {
+  const events: unknown[] = []
+  let enabled = false
+  const protocol = new PageProtocol({ sendCommand: async (method: string) => {
+    if (method === "Target.getTargetInfo") return { targetInfo: { targetId: "guest", type: "webview" } }
+    if (method === "Runtime.disable") enabled = false
+    if (method === "Runtime.enable" && !enabled) {
+      enabled = true
+      protocol.event("Runtime.executionContextCreated", { context: { id: 7, auxData: { isDefault: true } } })
+    }
+    return {}
+  } }, (event: unknown) => events.push(event))
+  for (let driver = 0; driver < 2; driver += 1) {
+    events.length = 0
+    await protocol.command({ method: "Browser.getVersion" })
+    await protocol.command({ method: "Target.setAutoAttach", params: { autoAttach: true, flatten: true } })
+    await protocol.command({ method: "Runtime.enable", sessionId: "berry-page" })
+    assert.deepEqual(events.at(-1), { method: "Runtime.executionContextCreated", params: { context: { id: 7, auxData: { isDefault: true } } }, sessionId: "berry-page" }, `driver ${driver} can evaluate in the existing page's main world`)
+    assert.equal(events.length, 2, "attachment and main context both reach this driver")
+  }
+})
+
 const fixture = () => {
   const memory = volatileMemory()
   const html = memory.append(encodeUtf8('<!doctype html><button id="send" onclick="parent.postMessage({event:{choice:1}},\'*\')">Choose</button>'), [])
