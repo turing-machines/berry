@@ -21,10 +21,12 @@ providers:
 models:
   plain: {provider: fixture, wire: same-model, max_output: 512}
   tagged: {provider: fixture, wire: same-model, max_output: 512, address_format: xml}
+  keyed: {provider: fixture, wire: same-model, max_output: 512, address_format: address}
 `
   const catalog = ModelCatalog.fromText(yaml)
   assert.equal(catalog.entry("plain").addressFormat, "line")
   assert.equal(catalog.entry("tagged").addressFormat, "xml")
+  assert.equal(catalog.entry("keyed").addressFormat, "address")
   assert.throws(() => ModelCatalog.fromText(yaml.replace("address_format: xml", "address_format: unknown")), /address_format/)
   let writes = 0
   const memory = new Memory(new VolatileStorage(), event => { if (event.kind === "memory.append") writes++ })
@@ -52,15 +54,16 @@ models:
   }
   const factory = new ModelFactory({ catalog, environment: { FIXTURE_KEY: "fixture" }, maxConcurrency: 1, maxAttempts: 1, timeoutMs: 1000, maxRequestBytes: 100_000, fetch })
   for (const [index, format] of ADDRESS_FORMATS.entries()) {
-    await factory.create(index === 0 ? "plain" : "tagged").generate(context)
+    await factory.create(["plain", "tagged", "keyed"][index]!).generate(context)
     const body = bodies[index]!
     assert.equal(body.instructions, contextInstructions(context, format))
     assert.equal(body.instructions.split(MEMORY_CONTEXT_INSTRUCTIONS).length, 2, "one instruction per request")
     assert.deepEqual(body.input, responsesInput(context, undefined, format))
     assert.deepEqual(body.tools, context.tools.map(tool => responsesTool(tool, tool.parameters, context.addresses, format)))
+    const spellings = { line: "[sha256:", xml: "<block address=", address: "[address=sha256:" } as const
     for (const text of [body.instructions, JSON.stringify(body.input), JSON.stringify(body.tools)]) {
-      assert.ok(text.includes(format === "xml" ? "<block address=" : "[sha256:"))
-      assert.ok(!text.includes(format === "xml" ? "[sha256:" : "<block address="))
+      assert.ok(text.includes(spellings[format]), `${format} spells its label`)
+      for (const other of ADDRESS_FORMATS) if (other !== format) assert.ok(!text.includes(spellings[other]), `${format} never spells ${other}'s label`)
     }
   }
   assert.deepEqual(context, before)
@@ -72,4 +75,5 @@ test("selected production presentations match their evaluated address labels and
   const probe = { address: "abcdef123456" + "0".repeat(52), text: "Real content\n<block ref=\"example\">literal</block>", role: "user" as const }
   assert.equal(renderBlock(`sha256:${probe.address}`, probe.text, [probe.address], "line"), formatAddressedBlock("sha-line", probe))
   assert.equal(renderBlock(`sha256:${probe.address}`, probe.text, [probe.address], "xml"), formatAddressedBlock("sha-xml-address", probe))
+  assert.equal(renderBlock(`sha256:${probe.address}`, probe.text, [probe.address], "address"), formatAddressedBlock("sha-address-bracket", probe))
 })

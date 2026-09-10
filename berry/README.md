@@ -350,9 +350,11 @@ Bundle and a fixture Bundle whose envelope includes the inaccessible outside
 note. Existing per-run artifact filenames are never overwritten.
 
 The model catalog's `address_format` selects presentation per model: `line`
-renders `[sha256:a1b2c3d4e5f6]\ncontent`, while `xml` renders
-`<block address="sha256:a1b2c3d4e5f6">\ncontent\n</block>`.
-GPT-5-mini uses `line`; MiniMax-M3 uses `xml`. Other entries default to `line`
+renders `[sha256:a1b2c3d4e5f6]\ncontent`, `xml` renders
+`<block address="sha256:a1b2c3d4e5f6">\ncontent\n</block>`, and `address` renders
+`[address=sha256:a1b2c3d4e5f6]\ncontent`.
+GPT-5-mini uses `line`; MiniMax-M3 uses `address` (18 of 18 probes exact, 4 tokens
+fewer per block than `xml`). Other entries default to `line`
 until evaluated. These settings change provider rendering, never stored Blocks
 or the common `sha256:` operand notation.
 
@@ -370,6 +372,19 @@ To isolate the XML attribute for MiniMax-M3, run:
 ```sh
 npm run eval:address-format -- minimax-m3 --formats sha-xml,sha-xml-address,sha-xml-addr,sha-xml-id,sha-xml-source --sizes 32,256 --runs 2
 ```
+
+To compare the selected XML with compact address labels, including a plain
+bracket control without the `address` keyword, run:
+
+```sh
+npm run eval:address-format -- minimax-m3 --formats sha-xml-address,sha-address-bracket,sha-address-colon-bracket,sha-address-line,sha-address-equals,sha-line --sizes 32,256 --runs 3
+```
+
+The four compact candidates are `[address=sha256:…]`, `[address: sha256:…]`,
+`address: sha256:…` and `address=sha256:…`, each followed by one newline and
+unchanged content. Reports pair against `sha-xml-address` when present, otherwise
+`sha-line`, `sha-xml`, or the first available format. These candidates do not
+change the production catalog or renderer.
 
 The probes measure observable context use, not internal attention weights:
 source binding, fact retrieval, reverse address lookup, adjacent-block boundaries,

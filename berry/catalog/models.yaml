@@ -58,7 +58,7 @@ models:
   minimax-m3:
     provider: openrouter
     wire: minimax/minimax-m3
-    address_format: xml
+    address_format: address
     context: 1048576
     # measured 2026-08-22 on one live window: DeepInfra dropped 4 of 12 tool calls (finish `stop`, the words alone); MiniMax 0 of 16
     upstream: [MiniMax]

@@ -466,7 +466,8 @@ Synthetic role framing and correction prose need no invented Block.
 Context carries raw `system` text with `systemAddress`, and the pinned argument's
 text, address and semantic notice separately. The compiler bakes no source wrapper
 into them. `model.ts` owns address rendering; the catalog selects `address_format`
-for the model adapter. `line` uses `[sha256:<12 hex>]`, one newline, then content.
+for the model adapter. `line` uses `[sha256:<12 hex>]`, one newline, then content;
+`address` uses `[address=sha256:<12 hex>]`, one newline, then content.
 `xml` uses `<block address="sha256:<12 hex>">`, one newline, content, one newline
 and `</block>`. The default is `line`; the current catalog selects `line` for
 GPT-5-mini and `xml` for MiniMax-M3. One selected format renders system, argument,

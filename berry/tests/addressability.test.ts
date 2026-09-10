@@ -212,7 +212,7 @@ test("native replay labels exact annotated text and preserves opaque state, phas
     assert.equal(wire.filter(item => item.type === "function_call").length, 1)
     assert.ok(!wire.some(item => item.role === "assistant" && typeof item.content === "string" && item.content.includes("[request=")), "call metadata is never synthetic assistant speech")
     assert.match(wire.find(item => item.type === "function_call_output")!.output, /\[request=/)
-    assert.match(replayed.content[0].text, format === "xml" ? /^<block address="sha256:[0-9a-f]{12}">\n$/ : /^\[sha256:[0-9a-f]{12}\]\n$/)
+    assert.match(replayed.content[0].text, format === "xml" ? /^<block address="sha256:[0-9a-f]{12}">\n$/ : format === "address" ? /^\[address=sha256:[0-9a-f]{12}\]\n$/ : /^\[sha256:[0-9a-f]{12}\]\n$/)
     if (format === "xml") assert.equal(replayed.content.at(-1).text, "\n</block>")
   }
 })
