@@ -37,6 +37,8 @@ longer holds, so near the end write short and edit in place.
    to the measure-refine loop: run the acceptance observation, read its verdict,
    make the smallest causal change, run it again.
 3. Derive acceptance from the request before fitting a check to the candidate.
+   Read an available acceptance test, checker or stated rule before designing
+   the solution, including constraints on how the result may be reached.
    Execute the required public behavior on the current destination artifact,
    with the caller's stated inputs and environment. Extra search paths, altered
    defaults, a different artifact or a repaired transcription change the claim
@@ -60,7 +62,9 @@ longer holds, so near the end write short and edit in place.
 6. Before stopping, try to falsify the least supported original condition.
    Choose an observation that can fail even though existing checks passed,
    then run it against the current deliverable. For a whole-package request,
-   execute untested public paths; imports alone do not exercise them. Preserve
+   search all occurrences of the repaired pattern and execute untested public
+   paths; imports alone do not exercise them. Remove temporary scaffolding
+   such as a PATH shim or stub, and prove a requested build from clean. Preserve
    the deliverable and valid evidence; repeat only missing or invalidated
    checks. A failed or untested required condition means the work is incomplete.
    State that plainly; do not headline "verified" and bury the failure in caveats.

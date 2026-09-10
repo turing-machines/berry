@@ -1319,7 +1319,9 @@ projections, never graph facts or scheduling inputs. Window prefixes and cycle
 intervals belong to one computation's drive, not a global last-window slot shared
 with concurrent children. Window diagnostics name their decision head, run and
 invocation. Folds join model completions by head and compactions through their
-recorded frame/request identities; missing attribution is unknown, never zero.
+recorded frame/request identities, for both automatic and model-initiated calls;
+initiation and adoption are separate observations. Missing attribution is
+unknown, never zero.
 A changed projection prefix is not lost Memory. Model-visible measurements
 are supplied through the separate recorded observation transition below, never
 by consuming diagnostic observer callbacks. Cancellation is a lifecycle
@@ -1577,7 +1579,12 @@ each) at every power-on, content-addressed so an unchanged file costs nothing;
 a file read_file, write_file or edit_file touched is seen at the address of
 its bytes; and every bash line's receipt names, from a survey of the workspace
 before and after it (`world/workspace.ts`, `Files.survey`, never entering
-.git, node_modules, .tmp or .berry), the files it created, changed or removed,
+.git, node_modules, .tmp or .berry), the files it created, changed or removed.
+Absence proves creation only with a complete before survey, and removal only
+with a complete after survey; an entry bound or inaccessible path makes a
+survey partial. Changes observed on both sides remain reportable. Retention
+skips external read races and files outside its actual-byte bounds without
+discarding later candidates that fit; Memory failures still propagate. It names
 a changed or removed file with the address its bytes stand at when the machine
 had seen them and the road back, `write_file {path, from}` (db-wal-recovery
 2026-09-09: an open unlinked the file the machine had listed, and eleven runs
@@ -1587,6 +1594,9 @@ to infer which stages ran, why output is absent or which process sent a signal.
 A numeric exit code alone does not prove termination by a signal or utility.
 There is no independent `ok` flag on a shell receipt: exitCode, signal and any
 released process state are the observed outcome, not a task-success judgment.
+File tools recognize process receipts by these emitted fields, never by an
+obsolete success flag; passing a receipt as file content names the road to its
+actual file or stream bytes instead of writing the receipt over an artifact.
 A signal actually observed at process exit is spelled with its meaning; an event past
 the inline bound rests as a Block the receipt names, like a bash stream, so a
 burst never hides the exit. Liveness rides the receipt of a process that goes
@@ -1716,7 +1726,10 @@ already made. A refusal names the closest lines the file holds, with the first
 line where old and the file part and both spellings quoted, or every site an
 ambiguous old names; an edit mixing the replacement shape `{old, new}` with the
 insertion shape `{after, new}` is refused naming both. An insertion reads an
-empty `old` and a false `all` as absence.
+empty `old` and a false `all` as absence. Every edit in a batch addresses the
+same original file, not the output of a preceding edit. Overlapping regions
+are refused before writing; the refusal names both original spans and teaches
+combining them or using separate calls with the new file Address.
 
 Web tools are explicit connected effects, not Processor operations. Their
 network client, credentials, HTTP rules, timeout, and response-size bound live
@@ -1802,6 +1815,10 @@ shell with a teaching, remove routines or inject scripted generations and claim
 production task performance. Isolated mechanism witnesses remain explicitly
 separate. Evaluation artifacts preserve the graph closure identifying the actual
 program; focused task evaluations also export its Bundle and initial Context.
+Benchmark installation pins one immutable project subtree and takes its runner
+from that same archive. Host dependencies require a lockfile equal to the pinned
+tree's; reported dependency identity is captured at installation, never inferred
+from a later mutable host checkout.
 
 Game acceptance is an application policy in scripts, not Processor termination.
 An evaluation return triggers independent verification: snapshot source bytes,

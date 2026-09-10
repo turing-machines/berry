@@ -16,8 +16,8 @@ output a record.
       --agent-import-path berry_terminal_bench:BerryAgent \
       -m berry/minimax-m3 -n 6 -k 1 --jobs-dir ./results
 
-The per-attempt runner (task.ts, next to this file) is uploaded beside the
-tree: it feeds the instruction as operator input, runs to a terminal head, and
+The per-attempt runner (task.ts, next to this file) comes from the pinned
+tree: it feeds the instruction as the startup argument, runs to a terminal head, and
 prints a {"berry": ...} summary line. BERRY_STEPS bounds the run's model steps
 (the machine default, 256).
 
@@ -34,6 +34,7 @@ import os
 import re
 import shlex
 import subprocess
+import tarfile
 import tempfile
 from pathlib import Path
 from typing import override
@@ -68,7 +69,6 @@ PASSTHROUGH_KEYS = ("OPENROUTER_API_KEY", "OPENAI_API_KEY", "SERPER_API_KEY")
 
 AGENT_HOME = "$HOME/berry"
 NODE_HOME = "$HOME/node"
-RUNNER = Path(__file__).with_name("task.ts")
 LOGS = "/logs/agent/berry"
 
 
@@ -93,13 +93,20 @@ class BerryAgent(BaseInstalledAgent):
 
     @staticmethod
     def _archive() -> tuple[Path, str]:
-        """The committed tree as one tarball, built once per commit; the container gets the repo without any credential.
+        """The committed project subtree as one tarball, cached by tree identity without any credential.
         The job pins its commit: BENCH_COMMIT, set by run.sh at launch, names the tree every trial installs, so a
         commit made while the job runs never reaches it; without it, the trial archives HEAD as it stands."""
-        commit = os.environ.get("BENCH_COMMIT") or subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO_ROOT, check=True, capture_output=True, text=True).stdout.strip()
-        archive = Path(tempfile.gettempdir()) / f"berry-{commit}.tar.gz"
+        def git(*args: str) -> str:
+            return subprocess.run(["git", *args], cwd=REPO_ROOT, check=True, capture_output=True, text=True).stdout.strip()
+        commit = git("rev-parse", "--verify", "--end-of-options", f"{os.environ.get('BENCH_COMMIT') or 'HEAD'}^{{commit}}")
+        prefix = git("rev-parse", "--show-prefix").rstrip("/")
+        tree = git("rev-parse", f"{commit}:{prefix}" if prefix else f"{commit}^{{tree}}")
+        archive = Path(tempfile.gettempdir()) / f"berry-tree-{tree}.tar.gz"
         if not archive.exists():
-            subprocess.run(["git", "archive", "--format=tar.gz", "-o", str(archive), commit], cwd=REPO_ROOT, check=True)
+            with tempfile.TemporaryDirectory(dir=archive.parent) as temporary:
+                part = Path(temporary) / "tree.tar.gz"
+                subprocess.run(["git", "archive", "--format=tar.gz", "-o", str(part), tree], cwd=git("rev-parse", "--show-toplevel"), check=True)
+                part.replace(archive)
         return archive, commit
 
     @staticmethod
@@ -123,29 +130,29 @@ class BerryAgent(BaseInstalledAgent):
         return archive
 
     @staticmethod
-    def _lockfile_hash() -> str:
-        """The lockfile's digest, the key of the modules archive and a fact of the trial."""
-        return hashlib.sha256((REPO_ROOT / "package-lock.json").read_bytes()).hexdigest()[:16]
-
-    @classmethod
-    def _modules_archive(cls) -> Path:
+    def _modules_archive(tree_archive: Path) -> tuple[Path, str]:
         """The host's node_modules as one tarball, keyed by the lockfile; the container never talks to the registry."""
-        lock = cls._lockfile_hash()
+        with tarfile.open(tree_archive) as tree:
+            lockfile = tree.extractfile("package-lock.json").read()
+        if lockfile != (REPO_ROOT / "package-lock.json").read_bytes():
+            raise RuntimeError("Host package-lock.json differs from the pinned tree; install dependencies from that revision before running trials")
+        lock = hashlib.sha256(lockfile).hexdigest()[:16]
         archive = Path(tempfile.gettempdir()) / f"berry-modules-{lock}.tar.gz"
         if not archive.exists():
-            part = archive.with_suffix(".part")
-            subprocess.run(["tar", "-czf", str(part), "-C", str(REPO_ROOT), "node_modules"], check=True)
-            part.replace(archive)
-        return archive
+            with tempfile.TemporaryDirectory(dir=archive.parent) as temporary:
+                part = Path(temporary) / "modules.tar.gz"
+                subprocess.run(["tar", "-czf", str(part), "-C", str(REPO_ROOT), "node_modules"], check=True)
+                part.replace(archive)
+        return archive, lock
 
     @override
     async def install(self, environment: BaseEnvironment) -> None:
         await self.ensure_system_dependencies(environment, ("bash", "tar"))
         archive, commit = self._archive()
+        modules, self._installed_lock = self._modules_archive(archive)
         await environment.upload_file(self._node_archive(), "/tmp/node.tar.gz")
         await environment.upload_file(archive, "/tmp/berry.tar.gz")
-        await environment.upload_file(self._modules_archive(), "/tmp/berry-modules.tar.gz")
-        await environment.upload_file(RUNNER, "/tmp/berry-task.ts")
+        await environment.upload_file(modules, "/tmp/berry-modules.tar.gz")
         await self.exec_as_agent(
             environment,
             command=(
@@ -153,7 +160,7 @@ class BerryAgent(BaseInstalledAgent):
                 f"rm -rf {AGENT_HOME} {NODE_HOME} && mkdir -p {AGENT_HOME} {NODE_HOME} && "
                 f"tar -xzf /tmp/node.tar.gz -C {NODE_HOME} --strip-components=1 && "
                 f"tar -xzf /tmp/berry.tar.gz -C {AGENT_HOME} && tar -xzf /tmp/berry-modules.tar.gz -C {AGENT_HOME} && "
-                f"mkdir -p {AGENT_HOME}/scripts && cp /tmp/berry-task.ts {AGENT_HOME}/scripts/task.ts && "
+                f"mkdir -p {AGENT_HOME}/scripts && cp {AGENT_HOME}/bench/terminal-bench/src/berry_terminal_bench/task.ts {AGENT_HOME}/scripts/task.ts && "
                 f"echo {shlex.quote(commit)} > {AGENT_HOME}/.berry-commit && "
                 f"{NODE_HOME}/bin/node --version"
             ),
@@ -238,5 +245,5 @@ class BerryAgent(BaseInstalledAgent):
             except (json.JSONDecodeError, KeyError):
                 return
             # The trial names what ran it beside the commit: the node build and the lockfile the modules came from.
-            context.metadata = {**(context.metadata or {}), "berry": {**summary, "node": NODE_VERSION, "lockfile": self._lockfile_hash()}}
+            context.metadata = {**(context.metadata or {}), "berry": {**summary, "node": NODE_VERSION, "lockfile": getattr(self, "_installed_lock", None)}}
             return

@@ -18,7 +18,7 @@ export type FileValue =
 export type FileStat = Readonly<{ path: string; size: number; mtimeMs: number }>
 
 /** The host filesystem boundary. Paths and mutable directory state stop here. A computer that can survey its
- * workspace lists its regular files within an entries bound, `partial` when the bound cut the walk, and stats one. */
+ * workspace lists its regular files within an entries bound, `partial` when the walk is incomplete, and stats one. */
 export interface Files {
   read(path: string): FileValue | undefined
   write(path: string, value: FileValue): void
@@ -422,7 +422,10 @@ const applyEdits = (text: string, edits: readonly Edit[], path: string): Readonl
   for (let at = 1; at < changes.length; at += 1) {
     const prior = changes[at - 1] as Change
     const current = changes[at] as Change
-    if (current.start < prior.end || (current.start === prior.start && current.end === current.start && prior.end === prior.start)) throw new Error(`edit_file edits ${prior.edit + 1} and ${current.edit + 1} overlap at line ${lineAt(text, current.start)}`)
+    if (current.start < prior.end || (current.start === prior.start && current.end === current.start && prior.end === prior.start)) {
+      const span = (change: Change): string => `${lineAt(text, change.start)}-${lineAt(text, Math.max(change.start, change.end - 1))}`
+      throw new Error(`edit_file edits ${prior.edit + 1} and ${current.edit + 1} overlap at line ${lineAt(text, current.start)} in ${path} (original lines ${span(prior)} and ${span(current)}). All edits address the same original file, not the result of earlier edits; nothing was written. Combine overlapping changes into one replacement, or send separate calls using the file address returned by the preceding edit as from.`)
+    }
   }
   let result = text
   for (const change of [...changes].reverse()) result = result.slice(0, change.start) + change.replacement + result.slice(change.end)
@@ -555,7 +558,8 @@ export class FileTools {
             if (typeof named["file"] === "string" && named["file"].startsWith("sha256:") && typeof named["path"] === "string") throw new Error(`${name}.from names a write receipt, not content: the file it names stands at ${named["file"]}; pass that reference as from`)
             // A receipt of any tool is words about an act, never the bytes of a file (db-wal-recovery 2026-09-09: a bash
             // receipt of 1483 bytes was written over the WAL).
-            if (typeof named["ok"] === "boolean" && ["exitCode", "state", "outcome", "journal", "process", "events"].some((key) => key in named)) throw new Error(`${name}.from names a tool receipt, not content: a receipt says what an act did; a file's bytes stand at the address the receipt's files field names (stood or earlier), a stream that rested as its own Block at the address its stdout or stderr names, and text shown inline is passed as text`)
+            if (((typeof named["exitCode"] === "number" || named["exitCode"] === null) && "stdout" in named && "stderr" in named)
+              || (typeof named["process"] === "string" && typeof named["state"] === "string" && Array.isArray(named["events"]))) throw new Error(`${name}.from names a tool receipt, not content: a receipt says what an act did; a file's bytes stand at the address the receipt's files field names (stood or earlier), a stream that rested as its own Block at the address its stdout or stderr names, and text shown inline is passed as text`)
             const keys = Object.keys(named)
             if (typeof named["path"] === "string" && keys.every((key) => ["path", "text", "from", "replace", "edits", "cwd"].includes(key)) && keys.some((key) => ["text", "from", "edits"].includes(key))) throw new Error(`${name}.from names a call argument, not content: ${typeof named["text"] === "string" ? "its text is the content, pass it as text" : typeof named["from"] === "string" ? `its from ${named["from"]} is the content, pass that as from` : "read_file the file and pass the reference its receipt names"}`)
           }
@@ -592,7 +596,7 @@ export class FileTools {
         properties: {
           path: { type: "string" },
           from: { type: "string", pattern: REFERENCE_PATTERN },
-          edits: { type: "array", minItems: 1, items: { type: "object", required: ["new"], additionalProperties: false, properties: {
+          edits: { type: "array", description: "All anchors address the same original file. Regions must not overlap, including a smaller edit inside a larger replacement. Combine such changes into one replacement; dependent edits use separate calls with the preceding receipt's file as from.", minItems: 1, items: { type: "object", required: ["new"], additionalProperties: false, properties: {
             old: { type: "string", description: "Exact text currently in the file, copied from read_file; found exactly or up to line endings, trailing whitespace, indentation and typographic punctuation. Exclusive with after." },
             new: { type: "string", description: "The replacement text (empty deletes old), or the text to insert after the named line." },
             all: { type: "boolean", description: "Replace every site old names; otherwise old must name exactly one." },

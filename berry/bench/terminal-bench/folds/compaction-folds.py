@@ -70,7 +70,7 @@ def fold(trial):
                 continue
             try:
                 event = json.loads(line)
-                if event.get("event") in {"machine.model", "machine.model.end", "processor.step.begin", "processor.output", "machine.compaction.start", "machine.compaction"}:
+                if event.get("event") in {"machine.model", "machine.model.end", "processor.step.begin", "processor.output", "processor.fork", "processor.result", "machine.compaction.start", "machine.compaction"}:
                     events.append(event)
             except Exception:
                 pass
@@ -92,20 +92,45 @@ def fold(trial):
         elif k == "processor.output" and active == root:
             outputs.append((when(x), x.get("data") or {}))
     rows = []
-    starts = [x for x in events if x.get("event") == "machine.compaction.start"]
-    ends = [x for x in events if x.get("event") == "machine.compaction"]
-    for i, start in enumerate(starts):
-        t0 = when(start)
-        d0 = start.get("data") or {}
+    starts = []
+    automatic = set()
+    forks = {x["data"]["selection"]: x["data"] for x in events if x.get("event") == "processor.fork"}
+    results = {f"{x['data']['request']}:{x['data']['slot']}": x["data"].get("value") for x in events if x.get("event") == "processor.result"}
+    for start in events:
+        if start.get("event") != "machine.compaction.start":
+            continue
         try:
-            request, compactor = child_identity(blocks, d0["head"])
+            head = start["data"]["head"]
+            fork = forks.get(head)
+            request, compactor = (fork["request"], f"{fork['request']}:{fork['slot']}") if fork else child_identity(blocks, head)
         except (OSError, KeyError, ValueError):
             request, compactor = None, None
-        end = next((x for x in ends if request is not None and (x.get("data") or {}).get("base") == request), None)
+        automatic.add(compactor)
+        starts.append((start, request, compactor, "automatic"))
+    for output in events:
+        if output.get("event") != "processor.output":
+            continue
+        d = output.get("data") or {}
+        for slot, invocation in enumerate(d.get("invocations") or []):
+            if invocation.get("name") != "compact":
+                continue
+            request = d.get("address")
+            compactor = None if request is None else f"{request}:{slot}"
+            if compactor not in automatic:
+                starts.append((output, request, compactor, "model"))
+    ends = [x for x in events if x.get("event") == "machine.compaction"]
+    for start, request, compactor, initiator in sorted(starts, key=lambda row: when(row[0])):
+        t0 = when(start)
+        d0 = start.get("data") or {}
+        # A batch may contain two compact calls. Its base alone cannot select a slot.
+        sole = sum(1 for row in starts if request is not None and row[1] == request) == 1
+        end = next((x for x in ends if request is not None and (x.get("data") or {}).get("base") == request and
+                    (x["data"].get("result") == results[compactor] if compactor in results else sole)), None)
         t1 = when(end) if end else None
         remaining = next((r for (t, req, r) in reversed(models) if req == root and t <= t0), None)
         gens = [x for x in events if x.get("event") == "machine.model.end" and compactor is not None and admissions.get((x.get("data") or {}).get("head"), {}).get("request") == compactor]
-        gen_ms = None if compactor is None or any((x.get("data") or {}).get("ms") is None for x in gens) else sum(x["data"]["ms"] for x in gens) / 1000
+        admitted = sum(1 for d in admissions.values() if compactor is not None and d.get("request") == compactor)
+        gen_ms = None if compactor is None or len(gens) != admitted or any((x.get("data") or {}).get("ms") is None for x in gens) else sum(x["data"]["ms"] for x in gens) / 1000
         before = [e for (t, e) in outputs if t <= t0][-BEFORE_AFTER:]
         after = [e for (t, e) in outputs if t1 is not None and t > t1][:BEFORE_AFTER]
         read_before = set(p for e in before for p in paths_of(blocks, e))
@@ -113,6 +138,9 @@ def fold(trial):
         reread = [p for p in read_after if p in read_before]
         rows.append({
             "task": os.path.basename(trial).split("__")[0],
+            "invocation": compactor,
+            "initiator": initiator,
+            "adopted": end is not None,
             "remaining_s": None if remaining is None else round(remaining / 1000),
             "pressure": (d0.get("pressure") or {}).get("kind") if isinstance(d0.get("pressure"), dict) else d0.get("pressure"),
             "compactor_gens": None if compactor is None else len(gens),
@@ -131,10 +159,10 @@ def main(results):
     for trial in sorted(glob.glob(os.path.join(results, "*"))):
         rows.extend(fold(trial))
     print(f"## {os.path.basename(results.rstrip('/'))}: compactions {len(rows)}")
-    print("| task | remaining s | pressure | compactor gens | compactor s | wall s | bytes | reads before | reads after | reread | paths |")
-    print("|---|---|---|---|---|---|---|---|---|---|---|")
+    print("| task | initiator | adopted | remaining s | pressure | compactor gens | compactor s | wall s | bytes | reads before | reads after | reread | paths |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for r in rows:
-        print(f"| {r['task']} | {r['remaining_s']} | {r['pressure']} | {r['compactor_gens']} | {r['compactor_s']} | {r['wall_s']} | {r['bytes']} | {r['reads_before']} | {r['reads_after']} | {r['reread']} | {', '.join(r['reread_paths'])} |")
+        print(f"| {r['task']} | {r['initiator']} | {r['adopted']} | {r['remaining_s']} | {r['pressure']} | {r['compactor_gens']} | {r['compactor_s']} | {r['wall_s']} | {r['bytes']} | {r['reads_before']} | {r['reads_after']} | {r['reread']} | {', '.join(r['reread_paths'])} |")
     if rows:
         closing = [r for r in rows if r["remaining_s"] is not None and r["remaining_s"] < 300]
         known = [r['compactor_s'] for r in rows if r['compactor_s'] is not None]

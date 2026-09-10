@@ -357,6 +357,22 @@ test("edit_file refusals teach: the closest lines for an absent anchor, the site
   await assert.rejects(applied(files, memory, "b.txt", [{ after: 99, new: "x\n" }]), /edit_file edit 1\.after 99 is past the last line 4/)
 })
 
+test("overlapping edits refuse atomically and teach a combined replacement against the original", async () => {
+  const memory = volatileMemory()
+  const original = "head\nalpha\nbeta\ntail\n"
+  let standing = original
+  let writes = 0
+  const files: Files = { read: () => file(standing), write: (_path, value) => { if (value.kind === "file") { standing = text(value.read()); writes += 1 } } }
+  await assert.rejects(applied(files, memory, "batch.txt", [
+    { old: "alpha\nbeta", new: "ALPHA\nbeta" },
+    { old: "beta", new: "BETA" },
+  ]), /original lines 2-3 and 3-3.*All edits address the same original file.*nothing was written.*Combine overlapping changes.*file address returned by the preceding edit as from/)
+  assert.equal(standing, original)
+  assert.equal(writes, 0)
+  assert.equal(await applied(files, memory, "batch.txt", [{ old: "alpha\nbeta", new: "ALPHA\nBETA" }]), "head\nALPHA\nBETA\ntail\n")
+  assert.equal(writes, 1)
+})
+
 test("an edit that changes nothing says so and leaves the file unwritten", async () => {
   const memory = volatileMemory()
   let writes = 0
@@ -574,8 +590,10 @@ test("from names content: a write receipt or a call argument given as from is re
   const argument = memory.append(encodeJson({ path: "note.txt", text: "hello\n" }), [])
   await assert.rejects(call({ path: "note.txt", from: reference(argument) }, [argument]), /write_file\.from names a call argument, not content: its text is the content, pass it as text/)
   // A receipt of any tool says what an act did; it is never the bytes of a file (a bash receipt was written over a WAL).
-  const bash = memory.append(encodeJson({ ok: true, exitCode: 0, ms: 3, cwd: "/app", stdout: "hello\n", stderr: "", journal: "/logs/j/abc:0" }), [])
+  const bash = memory.append(encodeJson({ exitCode: 0, ms: 3, cwd: "/app", stdout: "hello\n", stderr: "", journal: "/logs/j/abc:0" }), [])
   await assert.rejects(call({ path: "note.txt", from: reference(bash) }, [bash]), /write_file\.from names a tool receipt, not content: a receipt says what an act did; a file's bytes stand at the address the receipt's files field names \(stood or earlier\), a stream that rested as its own Block at the address its stdout or stderr names, and text shown inline is passed as text/)
+  const process = memory.append(encodeJson({ process: "request:0", state: "exited", events: [{ exit: { code: 0, signal: null } }], delivered: { stdout: 0, stderr: 0 } }), [])
+  await assert.rejects(call({ path: "note.txt", from: reference(process) }, [process]), /from names a tool receipt, not content/)
   assert.equal(standing, "", "nothing was written")
   assert.deepEqual(receiptOf(memory, await call({ path: "note.txt", from: reference(content) }, [content])), { bytes: 6, file: reference(content), outcome: "created", path: "note.txt" }, "content itself is placed")
 })

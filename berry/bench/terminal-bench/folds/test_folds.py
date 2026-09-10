@@ -68,6 +68,38 @@ class Folds(unittest.TestCase):
         self.assertEqual(row["unattributed_windows"], 1)
         self.assertNotIn("messages_lost", row)
 
+    def test_compaction_auto_failure_and_explicit_retry_are_both_counted_once(self):
+        self.log([
+            (0, "machine.model", {"head": "root", "request": "root", "remainingMs": 9000}),
+            (1, "processor.output", {"address": "auto", "invocations": [{"name": "compact"}]}),
+            (1, "processor.fork", {"selection": "launch", "request": "auto", "slot": 0}),
+            (1, "machine.compaction.start", {"head": "launch", "pressure": "tokens"}),
+            (2, "machine.model", {"head": "auto-child", "request": "auto:0"}),
+            (3, "machine.model.end", {"head": "auto-child", "ms": 1000}),
+            (3, "processor.result", {"request": "auto", "slot": 0, "value": "failure"}),
+            (4, "processor.output", {"address": "retry", "invocations": [{"name": "store"}, {"name": "compact"}, {"name": "compact"}]}),
+            (5, "machine.model", {"head": "child-one", "request": "retry:1"}),
+            (5, "machine.model", {"head": "child-two", "request": "retry:2"}),
+            (6, "machine.model.end", {"head": "child-two", "ms": 250}),
+            (6, "processor.result", {"request": "retry", "slot": 2, "value": "unused"}),
+            (7, "machine.model.end", {"head": "child-one", "ms": 500}),
+            (7, "processor.result", {"request": "retry", "slot": 1, "value": "note"}),
+            (8, "machine.compaction", {"base": "retry", "result": "note", "beforeBytes": 1000, "afterBytes": 100}),
+        ])
+        rows = module("compaction-folds").fold(str(self.trial))
+        self.assertEqual([(r["invocation"], r["initiator"], r["adopted"]) for r in rows], [
+            ("auto:0", "automatic", False), ("retry:1", "model", True), ("retry:2", "model", False),
+        ])
+        self.assertEqual([r["compactor_s"] for r in rows], [1, .5, .25])
+        self.assertEqual(rows[1]["bytes"], "1000->100")
+
+    def test_missing_model_completion_is_unknown_compaction_cost(self):
+        self.log([
+            (0, "processor.output", {"address": "request", "invocations": [{"name": "compact"}]}),
+            (1, "machine.model", {"head": "child", "request": "request:0"}),
+        ])
+        self.assertIsNone(module("compaction-folds").fold(str(self.trial))[0]["compactor_s"])
+
     def test_cause_clock_and_mixed_batch_slot_accounting(self):
         argument = self.block({"path": "/work/a", "start_line": 1})
         self.log([

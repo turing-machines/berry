@@ -16,8 +16,6 @@ export type FileSystemOptions = Readonly<{
 /** Whether path is directory itself or lies beneath it; the filesystem root has no separator to append. */
 const inside = (directory: string, path: string): boolean => path === directory || path.startsWith(directory.endsWith(sep) ? directory : `${directory}${sep}`)
 
-/** Confined host filesystem mechanics. Graph encoding belongs to World. */
-/** Directories a survey does not enter: the machine's own, the package cache, the source control store. */
 /** Directories the survey does not enter: the record's own, a version store, dependency trees and caches, whose churn is no act of the model's (2026-09-09: 279 pip-cache files named in one receipt with restore roads). */
 const UNSURVEYED: ReadonlySet<string> = new Set([".git", "node_modules", ".tmp", ".berry", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".cache", ".venv", "venv", ".tox", ".ipynb_checkpoints"])
 
@@ -159,15 +157,18 @@ export class FileSystem implements Files {
     let partial = false
     const walk = (directory: string, spoken: string): void => {
       let names: import("node:fs").Dirent[]
-      try { names = readdirSync(directory, { withFileTypes: true }) } catch { return }
+      try { names = readdirSync(directory, { withFileTypes: true }) } catch { partial = true; return }
       for (const entry of names.sort((left, right) => compareText(left.name, right.name))) {
-        if (partial) return
         if ((seen += 1) > entries) { partial = true; return }
         const path = spoken === "" ? entry.name : `${spoken}/${entry.name}`
         if (entry.isSymbolicLink()) continue
         if (entry.isDirectory()) { if (!UNSURVEYED.has(entry.name)) walk(join(directory, entry.name), path); continue }
         if (!entry.isFile()) continue
-        try { const stat = lstatSync(join(directory, entry.name)); files.push({ path, size: stat.size, mtimeMs: stat.mtimeMs }) } catch { /* gone between the listing and the stat */ }
+        try {
+          const stat = lstatSync(join(directory, entry.name))
+          if (stat.isFile()) files.push({ path, size: stat.size, mtimeMs: stat.mtimeMs })
+          else partial = true
+        } catch { partial = true }
       }
     }
     walk(this.#root, "")

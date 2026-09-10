@@ -13,7 +13,7 @@ import { materialize, type Tool } from "../processor/invocation.ts"
 import { parseReference } from "../processor/references.ts"
 import { decodeJson, encodeJson, type Json } from "../utils/json.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
-import { FileTools } from "../world/files.ts"
+import { FileTools, type Files, type FileStat } from "../world/files.ts"
 import { Workspace } from "../world/workspace.ts"
 
 const context = (addresses: readonly Address[] = []): Context => Object.freeze({ request: "request", system: "", messages: [], tools: [], addresses: addresses.map(String) })
@@ -23,6 +23,73 @@ const run = async (tool: Tool, memory: Memory, args: Json, visible: readonly Add
   return decodeJson(memory.get(value)!.data()) as Readonly<Record<string, Json>>
 }
 const named = (tools: readonly Tool[], name: string): Tool => tools.find((tool) => tool.definition.name === name)!
+
+test("partial surveys cannot establish absence, but changes observed on both sides remain facts", () => {
+  const files: Files = { read: () => undefined, write: () => undefined }
+  const workspace = new Workspace(files, { bytes: 1024, fileBytes: 1024, entries: 2 })
+  const memory = volatileMemory()
+  const before = [{ path: "hidden-after", size: 1, mtimeMs: 1 }, { path: "both", size: 1, mtimeMs: 1 }]
+  const after = [{ path: "hidden-before", size: 1, mtimeMs: 1 }, { path: "both", size: 2, mtimeMs: 2 }]
+  for (const beforePartial of [false, true]) for (const afterPartial of [false, true]) {
+    const result = workspace.absorb(memory, { files: before, partial: beforePartial }, { files: after, partial: afterPartial })
+    assert.deepEqual(result.created.map((file) => file.path), beforePartial ? [] : ["hidden-before"])
+    assert.deepEqual(result.removed.map((file) => file.path), afterPartial ? [] : ["hidden-after"])
+    assert.deepEqual(result.changed, [{ path: "both", size: 2 }])
+    assert.equal(result.partial, beforePartial || afterPartial)
+  }
+})
+
+test("retention skips external read races and excess bytes, but does not hide a Memory failure", () => {
+  const stats: FileStat[] = ["lookup-race", "read-race", "grown", "small"].map((path) => ({ path, size: 1, mtimeMs: 1 }))
+  const files: Files = {
+    read: (path) => {
+      if (path === "lookup-race") throw new Error("disappeared before lookup")
+      return { kind: "file", size: 1, read: () => {
+        if (path === "read-race") throw new Error("disappeared before read")
+        return new Uint8Array(path === "grown" ? 2048 : 1)
+      } }
+    },
+    write: () => undefined,
+    survey: () => ({ files: stats, partial: false }),
+    stat: (path) => stats.find((stat) => stat.path === path),
+  }
+  const memory = volatileMemory()
+  for (const birth of [false, true]) {
+    const workspace = new Workspace(files, { bytes: 1024, fileBytes: 1024, entries: 10 })
+    if (birth) assert.deepEqual(workspace.retain(memory), { files: 1, bytes: 1, skipped: 3, partial: false })
+    else workspace.absorb(memory, { files: [], partial: false }, files.survey!(10))
+    for (const path of ["lookup-race", "read-race", "grown"]) assert.equal(workspace.seen(path), undefined)
+    assert.ok(workspace.seen("small"))
+  }
+  const broken = volatileMemory()
+  broken.append = () => { throw new Error("storage failure") }
+  const workspace = new Workspace(files, { bytes: 1024, fileBytes: 1024, entries: 10 })
+  assert.throws(() => workspace.retain(broken), /storage failure/)
+  assert.throws(() => workspace.absorb(broken, { files: [], partial: false }, files.survey!(10)), /storage failure/)
+})
+
+test("a known oversized candidate does not starve a later small new file", () => {
+  const mib = 1024 * 1024
+  const before = [{ path: "large", size: 9 * mib, mtimeMs: 1 }]
+  const after = [{ path: "large", size: 9 * mib, mtimeMs: 2 }, { path: "small", size: 1, mtimeMs: 2 }]
+  const files: Files = {
+    read: (path) => { const stat = after.find((held) => held.path === path)!; return { kind: "file", size: stat.size, read: () => new Uint8Array(stat.size) } },
+    write: () => undefined,
+    stat: (path) => after.find((held) => held.path === path),
+  }
+  const memory = volatileMemory()
+  const workspace = new Workspace(files, { bytes: 20 * mib, fileBytes: 10 * mib, entries: 10 })
+  workspace.saw("large", memory.append(new Uint8Array(9 * mib), []))
+  workspace.absorb(memory, { files: before, partial: false }, { files: after, partial: false })
+  assert.ok(workspace.seen("small"))
+})
+
+test("a survey that cannot read its root is partial, not an empty complete workspace", () => {
+  const root = mkdtempSync(join(tmpdir(), "berry-survey-"))
+  const files = new FileSystem({ root })
+  rmSync(root, { recursive: true })
+  assert.deepEqual(files.survey(10), { files: [], partial: true })
+})
 
 test("the world at birth and the file receipt: a line that removes or changes a file the machine saw names it with the address of what stood, and write_file {from} puts it back", { timeout: 20_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "berry-workspace-"))
@@ -111,6 +178,9 @@ test("a text parameter takes the address of a text Block in place of the text, f
       const line = memory.append(new TextEncoder().encode("printf through-the-address"), [])
       const ran = await run(named(tools.tools, "bash"), memory, { command: `sha256:${line}` }, [line])
       assert.equal(ran["stdout"], "through-the-address", "bash ran the Block's text as its line")
+      const receipt = memory.append(encodeJson(ran), [])
+      await assert.rejects(run(named(fileTools.tools, "write_file"), memory, { path: "receipt.txt", from: `sha256:${receipt}` }, [receipt]), /from names a tool receipt, not content/, "a real current bash receipt cannot masquerade as the stream's bytes")
+      assert.equal(files.read("receipt.txt"), undefined)
       const text = memory.append(new TextEncoder().encode("alpha\nbeta\n"), [])
       const written = await run(named(fileTools.tools, "write_file"), memory, { path: "a.txt", text: `sha256:${text}` }, [text])
       assert.equal(written["outcome"], "created")
