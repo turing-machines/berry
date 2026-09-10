@@ -13,7 +13,7 @@ import { parseJson } from "../utils/parse-json.cjs"
 
 /** Presentation experiments stay outside the production renderer. This measures
  * observable retrieval and binding, not inaccessible internal attention weights. */
-export const addressFormats = ["sha-inline", "sha-line", "sha-gap", "sha-key", "sha-xml", "hash-line", "sha-full", "berry-xml", "sha-xml-address", "sha-xml-addr", "sha-xml-id", "sha-xml-source"] as const
+export const addressFormats = ["sha-inline", "sha-line", "sha-gap", "sha-key", "sha-xml", "hash-line", "sha-full", "berry-xml", "sha-xml-address", "sha-xml-addr", "sha-xml-id", "sha-xml-source", "sha-address-bracket", "sha-address-colon-bracket", "sha-address-line", "sha-address-equals"] as const
 export type AddressFormat = typeof addressFormats[number]
 export const positions = ["beginning", "middle", "end"] as const
 type Position = typeof positions[number]
@@ -28,6 +28,10 @@ export const formatAddressedBlock = (format: AddressFormat, source: Source): str
     case "sha-inline": return `[${ref}] ${source.text}`
     case "sha-gap": return `[${ref}]\n\n${source.text}`
     case "sha-key": return `source: ${ref}\n${source.text}`
+    case "sha-address-bracket": return `[address=${ref}]\n${source.text}`
+    case "sha-address-colon-bracket": return `[address: ${ref}]\n${source.text}`
+    case "sha-address-line": return `address: ${ref}\n${source.text}`
+    case "sha-address-equals": return `address=${ref}\n${source.text}`
     case "sha-xml":
     case "sha-xml-address":
     case "sha-xml-addr":
@@ -113,10 +117,10 @@ type Row = Readonly<{
 }>
 const percent = (value: number, total: number) => total === 0 ? "—" : `${(100 * value / total).toFixed(1)}%`
 export const formatReport = (rows: readonly Row[]): string => {
-  const baselineFormat = rows.some(row => row.format === "sha-line") ? "sha-line" : "sha-xml"
+  const baselineFormat = (["sha-xml-address", "sha-line", "sha-xml"] as const).find(format => rows.some(row => row.format === format)) ?? rows[0]?.format
   const lines = ["# Address format evaluation", "",
     "This is a behavioral attention proxy, not a measurement of internal attention matrices. Six checks cover forward source binding, value retrieval, reverse lookup, adjacent-block boundaries and native-role binding/value. Operand syntax and exact copying are scored separately.", "",
-    "Within each seed/size/position, all formats receive identical source bytes, addresses, roles, order and questions (references use the arm's spelling). No tools, runtime reference rewriting, output stripping or opaque replay participate. Both models use low reasoning effort. Format order rotates between cases. The shared JSON repair reader decodes answers; objectDecoded is not a strict JSON-validity claim. Source identity may be correct even when brackets make the operand invalid. Errors and incomplete generations count as failures. Zero token counts denote unavailable accounting and are excluded from token means. Fields within a response are correlated; rates are descriptive, not significance tests.", "",
+    "Within each seed/size/position, all formats receive identical source bytes, addresses, roles, order and questions (references use the arm's spelling). No tools, runtime reference rewriting, output stripping or opaque replay participate. Models use low reasoning effort. Format order rotates between cases. The shared JSON repair reader decodes answers; objectDecoded is not a strict JSON-validity claim. Source identity may be correct even when brackets make the operand invalid. Errors and incomplete generations count as failures. Zero token counts denote unavailable accounting and are excluded from token means. Fields within a response are correlated; rates are descriptive, not significance tests.", "",
     "| Model | Format | Cases | Decoded objects | Binding/retrieval checks | Checks among decoded objects | Valid operands | Exact copy | All checks | Metadata echoes | Errors | Mean input tokens |",
     "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
   for (const model of [...new Set(rows.map(row => row.model))]) for (const format of addressFormats) {

@@ -78,4 +78,8 @@ test("the wall after a wall: the frame's last event being the wall's own rejecti
   assert.ok(stop.kind === "rejection" && stop.cause === EMPTY_STOP_CAUSE, "an empty stop carries its cause")
   assert.equal(rejectionCause({ kind: "rejection", predecessor: origin, reason: "hidden reasoning ran past the wall with nothing visible yet; reply with the next tool call" }), REASONING_WALL_CAUSE, "a record of the old spelling reads as the wall")
   assert.equal(rejectionCause({ kind: "rejection", predecessor: origin, reason: "the output limit cut this generation" }), undefined)
+  // A refused generation's words ride whole in the newest rejection, as a wall's reasoning does.
+  const refused = processor.step(processor.state(origin), { items: [{ kind: "text", text: "the design so far, see sha256:0123456789ab" }], finishReason: "stop" })
+  const refusal = processor.compile(refused).messages.at(-1)!.content.map((part) => part.kind === "text" ? part.text : "").join("\n")
+  assert.match(refusal, /The words of the rejected generation stand at sha256:[0-9a-f]{12} as data, not as a decision: load reads them\. The words, whole, as they were said:\nthe design so far, see sha256:0123456789ab/, "the refused words ride whole")
 })

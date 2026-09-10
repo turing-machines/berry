@@ -34,14 +34,12 @@ const MEDIA = /^(image|video|audio)\//
  * had concluded the file's format rightly, the inlined tail was code, the next generation asserted the opposite and
  * kept it to the end; the named address was loaded in 1 of 8 walls); the last lines for an older wall, so the window
  * holds one chain at a time (circuit-fibsqrt 2026-09-09: seven walls in a row, the kept reasoning never loaded). */
-const reasoningRests = (memory: Memory, value: Address, whole: boolean): string => {
+const restsWhole = (memory: Memory, value: Address, lead: string): string => {
   const block = memory.get(value)
   if (block === undefined) return ""
   let text: string
   try { text = decodeUtf8(block.data()) } catch { return "" }
-  if (text.trim() === "") return ""
-  if (whole) return ` The reasoning, whole, as it stood when the wall came:\n${text}`
-  return ""
+  return text.trim() === "" ? "" : ` ${lead}\n${text}`
 }
 
 /** A window quoted as data: every message under its role, an assistant's calls spelled with their arguments, a
@@ -534,8 +532,11 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
         // the newest alone (compile-compcert 2026-09-10: 71 rejections whole, 29 percent of the window).
         if (!whole) return { role: "user", source: "machine", rejection: true, content: [{ kind: "text", text: `generation rejected: ${event.reason}${event.value === undefined ? "" : ` (its ${walled ? "hidden reasoning" : "words"} stand${walled ? "s" : ""} at ${reference(event.value)})`}` }] }
         const rests = event.value === undefined ? "" : walled
-          ? ` The hidden reasoning of the rejected generation stands at ${reference(event.value)} as data: load reads it, and the next generation continues from what it holds instead of reasoning it again.${reasoningRests(memory, event.value, true)}`
-          : ` The words of the rejected generation stand at ${reference(event.value)} as data, not as a decision: load reads them.`
+          ? ` The hidden reasoning of the rejected generation stands at ${reference(event.value)} as data: load reads it, and the next generation continues from what it holds instead of reasoning it again.${restsWhole(memory, event.value, "The reasoning, whole, as it stood when the wall came:")}`
+          // The newest rejection's words ride whole, the wall's reasoning and a refused generation's words alike: the
+          // road to load them is one the model does not take (circuit-fibsqrt 2026-09-10: 23 refused generations over
+          // 5 kB, 761 kB of working never loaded, the argument restarted each time; 0 loads in 111 generations).
+          : ` The words of the rejected generation stand at ${reference(event.value)} as data, not as a decision: load reads them.${restsWhole(memory, event.value, "The words, whole, as they were said:")}`
         return { role: "user", source: "machine", rejection: true, content: [{ kind: "text", text: `generation rejected: ${event.reason}\nThe whole generation was discarded; nothing of it was recorded but this reason${event.value === undefined ? "" : " and its words"}, and everything before it stands as recorded: the record, the files and the processes are as the last receipt left them.${rests} Produce the whole response again, corrected.` }] }
       }
       // The newest rejection rides whole and the one before it steps back to a line: one road, one chain in the window.
