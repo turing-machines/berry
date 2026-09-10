@@ -282,6 +282,7 @@ npm run eval:deep -- --runs 3 minimax-m3 gpt-5-mini glm-5.3
 npm run eval:compaction -- --runs 2 minimax-m3 gpt-5-mini glm-5.3
 npm run eval:memory -- scripted
 npm run eval:memory -- --sizes 8,32,128 --runs 3 gpt-5-mini
+npm run eval:address-format -- gpt-5-mini minimax-m3 --sizes 32,256 --runs 2
 npm run eval:workflow -- minimax-m3 gpt-5-mini glm-5.3
 LOG=trace npm run eval:recursion -- minimax-m3 gpt-5-mini glm-5.3
 LOG=trace npm run eval:fanout -- minimax-m3 gpt-5-mini glm-5.3
@@ -347,6 +348,46 @@ a failed baseline is a quality comparison, not proof of token savings. Each run
 also saves model-facing contexts/generations, execution trace, replayable final
 Bundle and a fixture Bundle whose envelope includes the inaccessible outside
 note. Existing per-run artifact filenames are never overwritten.
+
+The model catalog's `address_format` selects presentation per model: `line`
+renders `[sha256:a1b2c3d4e5f6]\ncontent`, while `xml` renders
+`<block address="sha256:a1b2c3d4e5f6">\ncontent\n</block>`.
+GPT-5-mini uses `line`; MiniMax-M3 uses `xml`. Other entries default to `line`
+until evaluated. These settings change provider rendering, never stored Blocks
+or the common `sha256:` operand notation.
+
+`eval:address-format` compares source presentations: a short `sha256:`
+reference inline, on its own line, before a blank line, as a `source:` field,
+inside a small XML element, a short `#` label, a full digest, and the former
+nested XML wrapper. The small XML variants compare `ref`, `address`, `addr`,
+`id` and `source` attributes. Experimental variants remain in the evaluator;
+production supports only the two selected presentations above. Each arm
+receives the same source bytes, addresses, native roles, ordering and questions.
+Target records move between the beginning, middle and end of the archive.
+
+To isolate the XML attribute for MiniMax-M3, run:
+
+```sh
+npm run eval:address-format -- minimax-m3 --formats sha-xml,sha-xml-address,sha-xml-addr,sha-xml-id,sha-xml-source --sizes 32,256 --runs 2
+```
+
+The probes measure observable context use, not internal attention weights:
+source binding, fact retrieval, reverse address lookup, adjacent-block boundaries,
+and author-role binding. Correct source identity is scored separately from valid
+operand syntax, exact copying and metadata echo. There are no tools or runtime
+output transformations. Decoding failures, incomplete generations and transport
+errors remain visible; results among decoded answers are also reported separately.
+The shared JSON repair reader is used only by the oracle.
+
+`--formats`, `--sizes`, `--runs`, `--concurrency` (per model), `--timeout-ms`, and
+`--max-output` bound the matrix. The default models are `gpt-5-mini` and
+`minimax-m3`; this command makes live provider requests. Both use low reasoning
+effort, with 8192 output tokens by default shared by hidden reasoning and final
+answers. `EVAL_DIR` or a fresh temporary directory
+holds the configuration, prompts with separate oracle expectations, raw answers,
+per-case grades, `summary.json` and `REPORT.md`. Expectations are never sent to the
+model. Rates from this small matrix are descriptive; checks within one answer
+are correlated and cannot be treated as independent trials.
 
 `eval:deep` exercises four addressed artifact programs: asymmetric branches of
 depth seven, dynamic recursion of depth six, dependent pipeline stages of depth

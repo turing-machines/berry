@@ -12,13 +12,14 @@ import { decodeContent, contentEdges, eventReader, invocationAt, isInvocation, i
 import { readContextDescriptor, routinesOf } from "./context-descriptor.ts"
 import { callDefinition, encodeInvocation, encodeValue, invocationTargets, CALL_NAME, type ToolSet } from "./invocation.ts"
 import { standingReturn, statesLastGeneration } from "./execution.ts"
-import { reference, shortSpellings, shortened, spokenReferences } from "./references.ts"
+import { reference, spokenReferences } from "./references.ts"
+import { shortSpellings, shortened } from "../utils/reference-text.ts"
 import { spokenGauge } from "./gauge.ts"
 import { PresentationCoverage } from "./coverage.ts"
 import { PROCESSOR_TOOL_NAMES } from "./tools.ts"
 import { imageType } from "../utils/media.ts"
 import type { Window } from "./invocation.ts"
-import { REASONING_WALL_CAUSE, contextContent, invocationMetadata, renderBlock, MEMORY_CONTEXT_INSTRUCTIONS } from "../model.ts"
+import { REASONING_WALL_CAUSE, invocationMetadata } from "../model.ts"
 
 /** Image bytes a result carries into the window as a media part; a larger image is named, not carried. */
 const MEDIA_BYTES = 5 * 1024 * 1024
@@ -40,9 +41,9 @@ const reasoningRests = (memory: Memory, value: Address, whole: boolean): string 
   let text: string
   try { text = decodeUtf8(block.data()) } catch { return "" }
   if (text.trim() === "") return ""
-  if (whole) return ` The reasoning, whole, as it stood when the wall came:\n${renderBlock(reference(value), text)}`
+  if (whole) return ` The reasoning, whole, as it stood when the wall came:\n${text}`
   const tail = text.length > REASONING_TAIL_CHARS ? `\u2026${text.slice(-REASONING_TAIL_CHARS)}` : text
-  return ` Its last lines, where it stood when the wall came:\n${renderBlock(reference(value), tail, "projection")}`
+  return ` Its last lines, where it stood when the wall came:\n${tail}`
 }
 
 /** A window quoted as data: every message under its role, an assistant's calls spelled with their arguments, a
@@ -52,8 +53,8 @@ const quotedConversation = (messages: readonly ContextMessage[]): string => mess
     ? `assistant${message.calls === undefined || message.calls.length === 0 ? "" : `, calling ${message.calls.map((call) => `${call.tool} ${JSON.stringify(call.args)}`).join("; ")}`}`
     : message.role === "tool" ? `tool result for call ${message.call}`
     : "source" in message ? ("call" in message ? `machine, the result of call ${message.call}` : "machine") : "user"
-  const body = [...contextContent(message).map((part) => part.kind === "text" ? part.text : `[${part.mediaType}, ${part.data.length} bytes, at sha256:${part.address}]`), ...(message.role === "assistant" ? (message.calls ?? []).map(invocationMetadata).filter(value => value !== undefined) : [])].join("\n")
-  return `--- message ${index + 1}, ${head}\n${body}`
+  const body = [...message.content.map((part) => part.kind === "text" ? part.text : `[${part.mediaType}, ${part.data.length} bytes, at sha256:${part.address}]`), ...(message.role === "assistant" ? (message.calls ?? []).map(invocationMetadata).filter(value => value !== undefined) : [])].join("\n")
+  return `--- message ${index + 1}, ${head}${message.address === undefined ? "" : `, source ${message.address}`}\n${body}`
 }).join("\n\n")
 
 /** The road back to a picture that left the window: load shows an image as the picture, other bytes as hexadecimal. */
@@ -89,7 +90,7 @@ const scrolled = (messages: readonly ContextMessage[], mediaBytes: number): read
       changed = true
       return { kind: "text", text: `[${part.mediaType.split("/")[0]} did not ride this window: ${part.mediaType}, ${part.data.length} bytes, at sha256:${part.address}; ${mediaRoad(part.mediaType, part.data.length)}]` }
     })
-    out.unshift(changed ? Object.freeze({ ...message, view: "projection", content: Object.freeze(content) }) : message)
+    out.unshift(changed ? Object.freeze({ ...message, content: Object.freeze(content) }) : message)
   }
   return out
 }
@@ -353,8 +354,8 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   // neither the task nor its acceptance in sight). An empty argument is named too; its work is in the messages.
   const emptyArgument = isJsonObject(argumentJson) && Object.keys(argumentJson).length === 0
   const spelledArgument = typeof argumentJson === "string" ? argumentJson : renderedArgument
-  const pin = `The argument of this invocation${spelledArgument.length > TASK_BYTES ? `, its first ${TASK_BYTES} characters (the whole stands at ${argumentAddress}; load reads it)` : ""}:\n${renderBlock(argumentAddress, spelledArgument.slice(0, TASK_BYTES), argumentJson === undefined || spelledArgument.length > TASK_BYTES ? "projection" : "content")}`
-  const pinned = `${MEMORY_CONTEXT_INSTRUCTIONS}\n\n${renderBlock(reference(systemAddress), system)}\n\n${pin}`
+  const argumentHeading = `The argument of this invocation${spelledArgument.length > TASK_BYTES ? `, its first ${TASK_BYTES} characters (the whole stands at ${argumentAddress}; load reads it)` : ""}:\n`
+  const pinned = `${system}\n${argumentHeading}${spelledArgument.slice(0, TASK_BYTES)}`
   let newestWall: Readonly<{ index: number; older: ContextMessage }> | undefined
   const messages: ContextMessage[] = [{
     role: "user",
@@ -515,7 +516,6 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
         source: "machine",
         observation: true,
         address: reference(event.value),
-        view: "projection",
         // The observation is data: a sample of the machine's state with no conversational framing to echo.
         // the gauge speaks: the sample rides as words in the model's units; the snapshot of open children rides as
         // data only while one is open, its exact arguments being what the model must read.
@@ -525,7 +525,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     if (event.kind === "input") {
       addresses.add((event.contentAddress ?? address).toString())
       for (const visible of contentEdges(event.content)) addresses.add(visible.toString())
-      deliver({ role: "user", address: reference(event.contentAddress ?? address), view: event.contentAddress === undefined ? "record" : "content", content: contentParts(memory, event.content) })
+      deliver({ role: "user", address: reference(event.contentAddress ?? address), content: contentParts(memory, event.content) })
     }
     if (event.kind === "rejection") {
       // the cut rests: the words that streamed before a cut stand as data the rejection names, never as a decision.
@@ -559,7 +559,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
         const args = argument.data().length <= resultBytes ? inlineValue(argument) : undefined
         return { invocation: requestId(address, slot), request: reference(address), tool: descriptorName(item.tool), target: reference(item.tool), argumentAddress: reference(item.argument), ...(args === undefined ? {} : { args }) }
       }))}` }] })
-      else messages.push({ role: "assistant", ...(words.length === 0 ? {} : { address: reference(event.contentAddress ?? address), view: event.contentAddress === undefined ? "record" as const : "content" as const }), content: contentParts(memory, words), ...(calls.length === 0 ? {} : { calls }), ...continuationProjection(memory, event) })
+      else messages.push({ role: "assistant", ...(words.length === 0 ? {} : { address: reference(event.contentAddress ?? address) }), content: contentParts(memory, words), ...(calls.length === 0 ? {} : { calls }), ...continuationProjection(memory, event) })
       // A cut that ended the generation after complete calls: the calls were made, and the loss is stated after their
       // receipts, where the deferred delivery lands it.
       if (event.limit !== undefined) deliver({ role: "user", source: "machine", content: [{ kind: "text", text: `This generation was cut: ${event.limit}` }] })
@@ -576,7 +576,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       if (!selected.has(id)) {
         const request = read(frame.request)
         addresses.add(frame.request.toString())
-        const message: Extract<ContextMessage, { role: "tool" }> = { role: "tool", call: id, address: reference(frame.request), view: "record", content: [{ kind: "text", text: JSON.stringify({
+        const message: Extract<ContextMessage, { role: "tool" }> = { role: "tool", call: id, address: reference(frame.request), content: [{ kind: "text", text: JSON.stringify({
         invocation: id,
         status: "running",
         message: `This call successfully started child invocation ${id}. The child is running; this receipt is not its final answer. Its result or execution error will be delivered automatically in a later machine message with invocation "${id}". You do not need to poll or call the routine again to receive it. Calling the routine again starts a separate child, even with identical arguments. Continue any independent work you have. Otherwise, end your assistant turn without tool calls to wait; the machine will resume you when a child result or new input arrives.`,
@@ -616,8 +616,8 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       const projection = resultProjection(memory, event, terminal, invoked.request, resultBytes, read, window, args, repeated)
       for (const address of projection.addresses) addresses.add(address.toString())
       const request = read(event.request)
-      if (terminal === undefined && !(request.kind === "output" && request.source === "machine")) receipt({ role: "tool", call: id, address: reference(event.value), view: "projection", content: projection.content })
-      else deliver({ role: "user", source: "machine", call: id, address: reference(event.value), view: "projection", content: projection.content })
+      if (terminal === undefined && !(request.kind === "output" && request.source === "machine")) receipt({ role: "tool", call: id, address: reference(event.value), content: projection.content })
+      else deliver({ role: "user", source: "machine", call: id, address: reference(event.value), content: projection.content })
       selected.delete(id)
     }
     if (event.kind === "output" || event.kind === "return" || event.kind === "rejection") {
@@ -675,7 +675,9 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   const context = Object.freeze({
     request: invoked.request,
     // The pinned argument speaks short as the messages do; the descriptor's own words stand as their author wrote them.
-    system: `${MEMORY_CONTEXT_INSTRUCTIONS}\n\n${renderBlock(shortened(spellings, reference(systemAddress)), system)}\n\n${shortened(spellings, pin)}`,
+    system,
+    systemAddress: reference(systemAddress),
+    argument: { address: argumentAddress, text: shortened(spellings, spelledArgument.slice(0, TASK_BYTES)), notice: shortened(spellings, argumentHeading.trimEnd()) },
     messages: Object.freeze(scrolled(messages, mediaBytes).map(spoken)),
     // the tool list is fixed at birth: the same surface every generation of the frame, `call` included; the return
     // cycle keeps the prefix: the frame's last generation declares the same tools and accepts no call, so its words

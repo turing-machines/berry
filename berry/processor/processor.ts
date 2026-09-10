@@ -231,7 +231,9 @@ export class Processor {
     try {
       items = generation.items.flatMap((item): OutputItem[] => {
         if (item.kind === "text") {
-          if (generation.finishReason === "stop") for (const token of spokenReferences(item.text)) visibleAddress(compiled.context, token, "final content", (address) => this.#memory.get(address) !== undefined)
+          // Every accepted message now stands as Content with bound references, including words beside a call.
+          // Reject invented references before appending that Content, so a proposal cannot fault the machine.
+          for (const token of spokenReferences(item.text)) visibleAddress(compiled.context, token, "content", (address) => this.#memory.get(address) !== undefined)
           return [{ kind: "text", text: canonicalized(compiled.context.addresses, item.text) }]
         }
         if (item.kind === "data") {

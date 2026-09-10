@@ -7,7 +7,8 @@ import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { ToolDefinition } from "../model.ts"
 import { appendValue, argumentEdge, argumentObject, exactArguments, type Tool, type Window } from "../processor/invocation.ts"
-import { REFERENCE_PATTERN, reference } from "../processor/references.ts"
+import { reference } from "../processor/references.ts"
+import { REFERENCE_PATTERN } from "../utils/reference-text.ts"
 
 export type FileValue =
   | Readonly<{ kind: "file"; size: number; read(): Uint8Array }>

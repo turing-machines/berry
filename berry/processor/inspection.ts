@@ -7,7 +7,8 @@ import { encodeJson, type Json } from "../utils/json.ts"
 import type { ToolDefinition } from "../model.ts"
 import { argumentEdge, argumentObject, exactArguments, type Tool, type ToolInvocation } from "./invocation.ts"
 import { readEvent, isOutputContent } from "./record.ts"
-import { REFERENCE_PATTERN, reference } from "./references.ts"
+import { reference } from "./references.ts"
+import { REFERENCE_PATTERN } from "../utils/reference-text.ts"
 
 const addressSchema = { type: "string", pattern: REFERENCE_PATTERN } as const
 const pageSchema = { offset: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: 100 } } as const

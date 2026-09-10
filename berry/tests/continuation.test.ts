@@ -12,7 +12,7 @@ import { readEvent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
 import { encodeJson } from "../utils/json.ts"
 import { parseJson } from "../utils/parse-json.cjs"
-import type { Context } from "../model.ts"
+import { addressLabel, type Context } from "../model.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Address } from "../memory/address.ts"
 import { responsesGeneration } from "../adapters/responses-codec.ts"
@@ -62,14 +62,14 @@ test("Responses output items and native batch IDs survive fresh adapter and Bund
   assert.equal(request["previous_response_id"], undefined)
   assert.deepEqual(request["include"], ["reasoning.encrypted_content"])
   const wire = request["input"]
-  assert.match(wire[1].content, /berry_invocation/)
-  assert.deepEqual(wire[2], reasoning)
-  assert.deepEqual(wire[3], { ...commentary, content: [
-    { type: "output_text", text: `<berry_block source="processor" ref="${reference(recorded.contentAddress!)}" view="content">\n<content>`, annotations: [] },
+  assert.deepEqual(wire[1], reasoning)
+  assert.deepEqual(wire[2], { ...commentary, content: [
+    { type: "output_text", text: `${addressLabel(reference(recorded.contentAddress!), context.addresses)}\n`, annotations: [] },
     ...commentary.content,
-    { type: "output_text", text: "</content>\n</berry_block>", annotations: [] },
   ] })
-  assert.deepEqual(wire.slice(4, 6), calls, "native arguments and IDs remain exact")
+  assert.deepEqual(wire.slice(3, 5), calls, "native arguments and IDs remain exact")
+  assert.match(wire[5].output, /\[request=/)
+  assert.ok(wire[5].output.includes(`"invocation":"${output}:1"`), "metadata follows its own receipt even when results arrive out of slot order")
   assert.deepEqual(wire.filter((item: any) => item.type === "function_call_output").map((item: any) => item.call_id), ["native_2", "native_1"])
   assert.equal(wire.at(-2).type, "function_call_output")
   assert.equal(wire.at(-1).role, "user", "the machine observation is the tail of the window")

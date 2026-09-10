@@ -377,8 +377,11 @@ hexadecimal digits selects a Block. Complete reference tokens inside text bind
 the same edges, including inside JSON-looking strings and object names. Tokens
 cannot be embedded in a longer alphanumeric or underscore token. One Processor
 reference scanner governs materialization and final speech. A standalone
-malformed `sha256:` operand is an error; abbreviated spellings inside prose
-remain text and grant no authority. Every recognized reference must pass the
+malformed `sha256:` operand is an error. In a Model proposal, unique visible
+`sha256:` prefixes are resolved to full
+references before materialization; neither spelling creates authority. Outside
+that window, local references cannot be stored as unresolved edges.
+Every recognized reference must pass the
 calling boundary's authority check before the value is appended.
 
 All materialized values, including strings, use canonical JSON bytes. Thus
@@ -412,7 +415,7 @@ An output keeps invocation items in place and indexes its non-invocation items
 into that Content sequence. The content stands before its execution record;
 it has no predecessor edge. Outside text binds no printed references, while
 accepted Model text binds its validated references. Historical inline records
-remain readable and are identified as record views, never as independent values.
+remain readable and retain their execution record as their displayed source.
 All retain the bytes in the execution closure. There is no Blob,
 Attachment, Media Block, registry, URL, filename, or encoding in Memory.
 
@@ -449,7 +452,7 @@ the imported Bundle.
 ## 10. Context compilation and addressability
 
 Every Memory-backed value shown in Context names its standing source explicitly.
-Message `address` and `view` carry that provenance separately from raw content;
+Message `address` carries that provenance separately from raw content;
 native calls carry their request, argument and target references plus the stable
 invocation ID. The source is the Content Block for input and assistant words,
 the returned value for results, the sample for observations, and the request
@@ -460,20 +463,42 @@ projection; the native name and parameter schema remain unchanged. The synthetic
 raw `call` definition has no invented Block.
 Synthetic role framing and correction prose need no invented Block.
 
-`model.ts` owns the one presentation spelling: a `berry_block` element with
-`source="processor"`, `ref` and `view`, enclosing a `content` element containing
-the actual displayed payload. Adapters render this from the explicit provenance;
-they do not discover addresses in text. Nested data parts name their byte Blocks.
-`view="projection"` marks derived facts, scrolled media or bounded excerpts;
-`view="record"` names a record rather than an independent content value.
-Range notices continue to identify the shown extent. Native call metadata uses
-`berry_invocation`; argument values are never modified to carry metadata.
-These tags are presentation, not an authority or an XML parsing protocol: content
-may itself contain tags. Native roles keep their meaning. Models produce content
-normally; only after storage can a later request show its address. Compilation
-does not append Blocks. Visible source references participate in the same bounded
+Context carries raw `system` text with `systemAddress`, and the pinned argument's
+text, address and semantic notice separately. The compiler bakes no source wrapper
+into them. `model.ts` owns address rendering; the catalog selects `address_format`
+for the model adapter. `line` uses `[sha256:<12 hex>]`, one newline, then content.
+`xml` uses `<block address="sha256:<12 hex>">`, one newline, content, one newline
+and `</block>`. The default is `line`; the current catalog selects `line` for
+GPT-5-mini and `xml` for MiniMax-M3. One selected format renders system, argument,
+messages, media sources and tool descriptions for the entire provider request.
+The common metadata instruction is added once to that request's instructions.
+Changing presentation writes no Blocks and does not change opaque continuation
+identity; the adapter can render the same standing context in either format.
+The prefix must uniquely identify a visible Block;
+otherwise the label carries its full `sha256:` address. The same reference
+without brackets is used directly as an operand; accepted prefixes become full
+references before storage. The spelling and token rules live in `utils/reference-text.ts`;
+Processor alone resolves them against visible graph authority.
+Adapters render labels from explicit provenance, never by discovering addresses
+in content. Media parts name their byte Blocks. Range notices identify excerpts.
+There are no presentation-view types. Native tool receipts carry
+one flat `[request=… argument=… target=…]` line beside their source and result;
+their native call ID supplies the pairing. Argument values remain unchanged.
+Labels are presentation, not a parsing or authority protocol. Native roles keep
+their meaning. Models produce content normally; only after storage can a later
+request show its address. Model output is not stripped based on label-like text.
+Compilation does not append Blocks. Visible source references participate in the same bounded
 address authority and base pruning as all other shown references. Passing a
 content reference transfers that value's closure, not its execution predecessor.
+
+Every generated text part is checked against the generation's visible references
+before accepting Content, including text beside a tool call or under a limit.
+An invented reference rejects the whole proposal through the ordinary rejection
+path; it cannot fault execution while appending the output or execute a call from
+that rejected proposal. Rejected words remain literal unbound data. Native call
+metadata belongs to its paired tool receipt, even when results arrive out of order;
+the adapter does not teach the assistant to author metadata through synthetic
+assistant messages.
 
 `Processor.setBase(head, value)` records `base(predecessor=head, value)` on a
 ready computation. `value` must already stand on that computation's own line,
@@ -673,12 +698,13 @@ retains the complete ordered output items, including reasoning, encrypted state,
 message phase, native call IDs and argument strings, with provider, model and
 endpoint identity. It replays them only for the same identity with unchanged
 projected content, call names and argument values, mapping results to those
-retained IDs. Source wrappers are inserted as separate visible text parts around
-native assistant content, preserving its original parts, annotation coordinates,
+retained IDs. Source labels are inserted as separate visible text parts before
+native assistant content, with a separate closing part for XML, preserving its original parts, annotation coordinates,
 phase and opaque items. Multiple native messages are projections of the same
-Content Block. Invocation metadata precedes the batch and names each stable
-invocation ID; it adds no native call or argument. A native generated-image
-act remains intact and its bytes are additionally projected through the ordinary
+Content Block. Invocation metadata travels inside its paired native tool receipt
+and identifies the request, argument and target; it adds no assistant message,
+native call or argument. A native generated-image act remains intact and its
+bytes are additionally projected through the ordinary
 addressed media presentation. An incompatible Model
 or a transformed historical call receives ordinary visible history without that
 opaque continuation. Unknown formats are not interpreted. Request admission

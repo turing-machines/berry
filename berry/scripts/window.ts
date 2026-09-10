@@ -8,6 +8,7 @@ import { Memory } from "../memory/memory.ts"
 import { closure } from "../memory/graph.ts"
 import type { Address } from "../memory/address.ts"
 import type { Context, MessagePart } from "../model.ts"
+import { contextInstructions, contextContent } from "../model.ts"
 import type { Json } from "../utils/json.ts"
 import { Processor } from "../processor/processor.ts"
 import { decodeContent, readEvent } from "../processor/record.ts"
@@ -20,7 +21,7 @@ import { contextInvocation, line, registers } from "../processor/registers.ts"
 import { decodeJson } from "../utils/json.ts"
 import { decodeUtf8 } from "../utils/utf8.ts"
 
-/** Folds a saved record into the exact window each generation received.
+/** Folds a saved record into its portable context, using the default source presentation.
  * Usage: node scripts/window.ts BUNDLE|.berry-DIRECTORY [TEXT] [--outputs] [--tools] [--brief] */
 const [file, ...rest] = process.argv.slice(2)
 if (file === undefined) throw new Error("supply a .bundle path or a .berry directory, an optional match text, and --outputs, --tools or --brief")
@@ -83,11 +84,11 @@ const show = (context: Context): void => {
     console.log(JSON.stringify(context.tools, null, 1))
     return
   }
-  console.log(`--- SYSTEM\n${context.system}`)
+  console.log(`--- SYSTEM\n${contextInstructions(context)}`)
   context.messages.forEach((message, index) => {
     const calls = message.role === "assistant" && message.calls !== undefined ? ` CALLS ${JSON.stringify(message.calls)}` : ""
     console.log(`--- MESSAGE ${index} ${message.role}${calls}`)
-    for (const part of message.content) console.log(partText(part))
+    for (const part of contextContent(message, context.addresses)) console.log(partText(part))
   })
 }
 

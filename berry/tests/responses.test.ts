@@ -4,7 +4,7 @@ import type { Response } from "openai/resources/responses/responses"
 import { responsesGeneration, responsesInput } from "../adapters/responses-codec.ts"
 import { ResponsesModel } from "../adapters/responses-model.ts"
 import type { Context } from "../model.ts"
-import { blockOpening, BLOCK_CLOSING } from "../model.ts"
+import { addressLabel } from "../model.ts"
 
 const identity = { provider: "openrouter" as const, model: "fixture", endpoint: "https://provider.invalid/v1" }
 const message = { type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "partial" }] }
@@ -60,14 +60,13 @@ test("a text-only model receives a media part's label, never its bytes", () => {
   ] }
   const seeing = responsesInput(context, identity)
   assert.ok(seeing[0]?.type === "message" && Array.isArray(seeing[0].content))
-  assert.deepEqual((seeing[0].content as { type: string }[]).map(part => part.type), ["input_text", "input_text", "input_text", "input_image", "input_text"])
+  assert.deepEqual((seeing[0].content as { type: string }[]).map(part => part.type), ["input_text", "input_text", "input_text", "input_image"])
   const blind = responsesInput(context, { ...identity, vision: false })
   assert.ok(blind[0]?.type === "message" && Array.isArray(blind[0].content))
   assert.deepEqual(blind[0].content, [
     { type: "input_text", text: "what is this" },
-    { type: "input_text", text: blockOpening("sha256:picture") },
-    { type: "input_text", text: "data picture image/png (3 bytes; this model takes no image input, so the bytes are not shown)" },
-    { type: "input_text", text: BLOCK_CLOSING },
+    { type: "input_text", text: addressLabel("sha256:picture") },
+    { type: "input_text", text: "image/png (3 bytes; this model takes no image input, so the bytes are not shown)" },
   ])
 })
 
@@ -82,13 +81,11 @@ test("Responses pairs addressed media results with their actual function call", 
   const wire = responsesInput(context, identity)
   assert.deepEqual(wire[0], { type: "function_call", call_id: "call_0", name: "capture", arguments: "{}" })
   assert.deepEqual(wire[1], { type: "function_call_output", call_id: "call_0", output: [
-    { type: "input_text", text: blockOpening("sha256:result") },
+    { type: "input_text", text: addressLabel("sha256:result") },
     { type: "input_text", text: '{"address":"sha256:result"}' },
-    { type: "input_text", text: blockOpening("sha256:image") },
-    { type: "input_text", text: "data image image/png" },
+    { type: "input_text", text: addressLabel("sha256:image") },
+    { type: "input_text", text: "image/png" },
     { type: "input_image", image_url: "data:image/png;base64,AQI=" },
-    { type: "input_text", text: BLOCK_CLOSING },
-    { type: "input_text", text: BLOCK_CLOSING },
   ] })
   assert.throws(() => responsesInput({ ...context, messages: [...context.messages, context.messages[1]!] }, identity), /no pending provider call/)
 })

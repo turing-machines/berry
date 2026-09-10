@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { blockOpening, BLOCK_CLOSING } from "../model.ts"
+import { addressLabel } from "../model.ts"
 import { blockPayload } from "../scripts/eval-value.ts"
 import test from "node:test"
 import { responsesInput } from "../adapters/responses-codec.ts"
@@ -124,7 +124,7 @@ test("OpenAI adapter materializes provider-native multimodal parts", () => {
   }
   const projected = responsesInput(context)
   const openai = projected[1] as Readonly<{ content: readonly unknown[] }>
-  assert.deepEqual(openai.content[11], {
+  assert.deepEqual(openai.content[9], {
     type: "input_file",
     file_data: "data:video/mp4;base64,BQY=", filename: `${"3".repeat(64)}.mp4`,
   })
@@ -157,12 +157,10 @@ test("native tool results retain call provenance and do not reinterpret textual 
   assert.equal(structured.call_id, "call_1")
   assert.equal(textual.call_id, "call_0")
   assert.deepEqual(structured.output, [
-    { type: "input_text", text: blockOpening(`sha256:${address}`) },
-    { type: "input_text", text: blockOpening(`sha256:${address}`) },
-    { type: "input_text", text: `data ${address} application/json` },
+    { type: "input_text", text: addressLabel(`sha256:${address}`) },
+    { type: "input_text", text: addressLabel(`sha256:${address}`) },
+    { type: "input_text", text: "application/json" },
     { type: "input_text", text: '{"results":[1,4,9],"total":14}' },
-    { type: "input_text", text: BLOCK_CLOSING },
-    { type: "input_text", text: BLOCK_CLOSING },
   ])
   assert.equal(blockPayload(textual.output), "{\"total\":14}")
 })
@@ -192,14 +190,12 @@ test("OpenRouter adapter owns its audio and video extensions", async () => {
   })
   const messages = body?.["input"] as readonly Readonly<{ content: unknown }>[]
   assert.deepEqual(messages[1]?.content, [
-    { type: "input_text", text: blockOpening(`sha256:${"3".repeat(64)}`) },
-    { type: "input_text", text: `data ${"3".repeat(64)} video/mp4` },
+    { type: "input_text", text: addressLabel(`sha256:${"3".repeat(64)}`) },
+    { type: "input_text", text: "video/mp4" },
     { type: "input_video", video_url: "data:video/mp4;base64,BQY=" },
-    { type: "input_text", text: BLOCK_CLOSING },
-    { type: "input_text", text: blockOpening(`sha256:${"4".repeat(64)}`) },
-    { type: "input_text", text: `data ${"4".repeat(64)} audio/x-wav` },
+    { type: "input_text", text: addressLabel(`sha256:${"4".repeat(64)}`) },
+    { type: "input_text", text: "audio/x-wav" },
     { type: "input_audio", input_audio: { data: "Bwg=", format: "wav" } },
-    { type: "input_text", text: BLOCK_CLOSING },
   ])
   assert.deepEqual({ items: generation.items, finishReason: generation.finishReason }, {
     items: [{ kind: "text", text: "done" }, { kind: "data", data: bytes(9, 8), mediaType: "image/webp" }],

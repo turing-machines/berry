@@ -43,6 +43,6 @@ test("the prefix is stable: consecutive windows agree byte for byte up to the pr
   const later = responsesInput(two)
   assert.deepEqual(later.slice(0, held.length), held, "on the wire, the earlier window minus its observation is a prefix of the later one")
   assert.equal(JSON.stringify(later.slice(0, held.length)), JSON.stringify(held), "byte for byte: the key order and the spellings are stable")
-  assert.equal(later.length, held.length + 4, "what follows the prefix is the invocation metadata, generation, receipt and new observation")
+  assert.equal(later.length, held.length + 3, "what follows the prefix is the generation, receipt with invocation metadata and new observation")
   assert.ok(later.slice(held.length).some((item) => JSON.stringify(item).includes("Machine observation")), "the new observation is at the tail")
 })

@@ -8,7 +8,8 @@ import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorAt, toolDefinition, toolDefinitionAddress } from "./context-descriptor.ts"
 import type { Context, ToolDefinition } from "../model.ts"
 import type { Invocation } from "./record.ts"
-import { parseReference, reference, REFERENCE_PATTERN, REFERENCE_PREFIX, textReferences, resolveReference, canonicalized } from "./references.ts"
+import { parseReference, reference, textReferences, resolveReference, canonicalized } from "./references.ts"
+import { REFERENCE_PATTERN, REFERENCE_PREFIX } from "../utils/reference-text.ts"
 import { FOLD_WORDS } from "./text.ts"
 
 const CALL_OPERANDS = ["tool", "argument"] as const

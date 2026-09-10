@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { Address } from "../memory/address.ts"
-import { canonicalized, reference, resolveReference, shortSpellings, shortened, spokenReferences, SHORT_HEX } from "../processor/references.ts"
+import { addressLabel } from "../model.ts"
+import { canonicalized, reference, resolveReference, spokenReferences } from "../processor/references.ts"
+import { shortSpellings, shortened, SHORT_HEX } from "../utils/reference-text.ts"
 
 const hex = (seed: string): string => (seed.repeat(64)).slice(0, 64)
 /** a and b share their first twelve digits and part at the thirteenth; c stands alone. */
@@ -34,4 +36,17 @@ test("the window spells a visible address short only where its prefix is unique 
   assert.equal(spellings.get(b), undefined)
   const text = `receipt ${reference(Address.parse(c))} and ${reference(Address.parse(a))} and ${reference(Address.parse(hex("ffff")))}`
   assert.equal(shortened(spellings, text), `receipt sha256:${c.slice(0, SHORT_HEX)} and ${reference(Address.parse(a))} and ${reference(Address.parse(hex("ffff")))}`, "an address outside the visible set is never shortened")
+})
+
+test("source labels are usable local references and collisions retain full identity", () => {
+  const local = `sha256:${c.slice(0, SHORT_HEX)}`
+  assert.equal(addressLabel(`sha256:${c}`, visible), `[${local}]`)
+  assert.equal(addressLabel(`sha256:${a}`, visible), `[sha256:${a}]`)
+  assert.equal(resolveReference(visible, local)?.toString(), c)
+  assert.equal(resolveReference(visible, `sha256:${a.slice(0, SHORT_HEX)}`), undefined)
+  assert.equal(resolveReference(visible, `#${c}`), undefined)
+  assert.equal(canonicalized(visible, `use ${local}`), `use sha256:${c}`)
+  assert.deepEqual(spokenReferences(`[${local}]\ntext`), [local])
+  assert.deepEqual(spokenReferences(`word${local} ${local}z`), [])
+  assert.deepEqual(spokenReferences("#heading"), [], "ordinary hashtags are not memory references")
 })

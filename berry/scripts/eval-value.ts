@@ -3,7 +3,8 @@ import type { Memory } from "../memory/memory.ts"
 import { decodeJson, isJsonObject, jsonObject, type Json } from "../utils/json.ts"
 import type { Context, ContextMessage } from "../model.ts"
 import { parseJson } from "../utils/parse-json.cjs"
-import { canonicalized, reference, resolveReference, shortSpellings, shortened } from "../processor/references.ts"
+import { canonicalized, reference, resolveReference } from "../processor/references.ts"
+import { shortSpellings, shortened } from "../utils/reference-text.ts"
 
 /** Scripted evaluators consume the result selected by the message's actual call. */
 export type ResultMessage = Extract<ContextMessage, { call: string }>
@@ -48,10 +49,7 @@ export const sameReference = (context: Context, left: Json | undefined, right: J
 /** The spelling the window gives a visible address: short where its prefix is unique, else whole. */
 /** The argument the system text pins for the frame, as spelled there; undefined for an empty argument. */
 export const pinnedArgument = (context: Context): string | undefined => {
-  const at = context.system.indexOf("\n\nThe argument of this invocation")
-  if (at < 0) return undefined
-  const section = context.system.slice(at)
-  return blockPayload(section)
+  return context.argument?.text
 }
 /** The pinned argument as a value: JSON when it parses, else the spelled text, and {} when nothing is pinned. */
 export const argumentOf = (context: Context): Json => {
@@ -62,17 +60,15 @@ export const argumentOf = (context: Context): Json => {
 
 export const spelled = (context: Context, address: Address): string => shortened(shortSpellings(context.addresses), reference(address))
 
-/** Fixture readers unwrap presentation boundaries, never use their text as authority. */
+/** Fixture readers skip the source line; they never use its text as authority. */
 export const blockPayload = (text: string): string => {
-  const start = text.indexOf("\n<content>\n")
-  const end = text.lastIndexOf("\n</content>\n</berry_block>")
-  if (start < 0 || end < start) throw new Error("presentation has no content boundary")
-  return text.slice(start + "\n<content>\n".length, end)
+  const label = /^\[sha256:[^\]\n]+\]\n/m.exec(text)
+  if (label === null) throw new Error("presentation has no source line")
+  return text.slice(label.index + label[0].length)
 }
 
 export const systemOf = (context: Context): string => {
-  const end = context.system.indexOf("\n\nThe argument of this invocation")
-  return blockPayload(end < 0 ? context.system : context.system.slice(0, end))
+  return context.system
 }
 
 /** A JSON value as the window spells it: every whole visible reference in its strings shortened, as call

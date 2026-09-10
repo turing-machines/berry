@@ -7,7 +7,8 @@ import type { Memory } from "../memory/memory.ts"
 import { appendValue, argumentEdge, argumentObject, exactArguments, type Tool, type ToolInvocation } from "../processor/invocation.ts"
 import type { ToolDefinition } from "../model.ts"
 import { requestId } from "../processor/record.ts"
-import { REFERENCE_PATTERN, reference } from "../processor/references.ts"
+import { reference } from "../processor/references.ts"
+import { REFERENCE_PATTERN } from "../utils/reference-text.ts"
 import type { Files } from "../world/files.ts"
 
 export type WebFetchOptions = Readonly<{

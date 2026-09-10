@@ -2,6 +2,7 @@ import { Logger, type WireSink } from "../utils/log.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import type { Response } from "openai/resources/responses/responses"
 import type { Context, Generation } from "../model.ts"
+import { contextInstructions } from "../model.ts"
 
 type Options = Readonly<{
   provider: string
@@ -39,7 +40,7 @@ export const observeGeneration = async (
     tools: context.tools.length,
     visibleAddresses: context.addresses.length,
     continuationBytes: context.messages.reduce((sum, message) => sum + (message.role === "assistant" ? message.continuation?.data.length ?? 0 : 0), 0),
-    textBytes: Buffer.byteLength(context.system) + context.messages.reduce((sum, message) => sum + message.content.reduce((bytes, part) => bytes + (part.kind === "text" ? Buffer.byteLength(part.text) : 0), 0), 0),
+    textBytes: Buffer.byteLength(contextInstructions(context)) + context.messages.reduce((sum, message) => sum + message.content.reduce((bytes, part) => bytes + (part.kind === "text" ? Buffer.byteLength(part.text) : 0), 0), 0),
     dataBytes: context.messages.reduce((sum, message) => sum + message.content.reduce((bytes, part) => bytes + (part.kind === "data" ? part.data.length : 0), 0), 0),
   }))
   const exchange = { provider: options.provider, model: options.model, request: context.request, turn: context.messages.length }

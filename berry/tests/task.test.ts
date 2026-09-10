@@ -41,11 +41,11 @@ test("a long argument pins its addressed head, and an empty argument also names 
   const processor = new Processor(memory, { resultBytes: 1_000_000 })
   const long = appendValue(memory, { text: "x".repeat(20_000) })
   const context = processor.compile(processor.origin(descriptor(memory, "root"), long))
-  const pin = context.system.slice(context.system.indexOf("\n\nThe argument of this invocation") + 2)
-  assert.match(pin, /^The argument of this invocation, its first 8192 characters \(the whole stands at sha256:[0-9a-f]{12}; load reads it\):\n/)
+  const pin = context.argument!.notice
+  assert.match(pin, /^The argument of this invocation, its first 8192 characters \(the whole stands at sha256:[0-9a-f]{12}; load reads it\):$/)
   const head = pinnedArgument(context)!
   assert.equal(head.length, 8192, "the pin holds the head, never more")
-  const spelled = /the whole stands at (sha256:[0-9a-f]{12})/.exec(context.system)![1]!
+  const spelled = /the whole stands at (sha256:[0-9a-f]{12})/.exec(pin)![1]!
   assert.equal(whole(context, spelled).toString(), long.toString())
   const empty = processor.compile(processor.origin(descriptor(memory, "root"), appendValue(memory, {})))
   assert.equal(systemOf(empty), "root")

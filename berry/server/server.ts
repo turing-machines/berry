@@ -33,6 +33,8 @@ const contextPage = (world: World): WireContext => {
   const context = world.compile()
   return {
     system: context.system,
+    ...(context.systemAddress === undefined ? {} : { systemAddress: context.systemAddress }),
+    ...(context.argument === undefined ? {} : { argument: context.argument }),
     messages: context.messages.map((message) => ({
       ...message,
       ...(message.role === "assistant" && message.continuation !== undefined ? { continuation: { address: message.continuation.address, mediaType: message.continuation.mediaType } } : {}),

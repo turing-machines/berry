@@ -37,6 +37,7 @@ export class ModelFactory {
       ...(entry.provider.baseUrl === undefined ? {} : { endpoint: entry.provider.baseUrl }),
       maxOutput: overrides?.maxOutput ?? entry.maxOutput,
       vision: entry.vision,
+      addressFormat: entry.addressFormat,
       ...((overrides?.reasoningEffort ?? entry.reasoningEffort) === undefined ? {} : { reasoningEffort: overrides?.reasoningEffort ?? entry.reasoningEffort }),
       ...(entry.reasoningFloor === undefined ? {} : { reasoningFloor: entry.reasoningFloor }),
       ...(overrides?.reasoningWall === undefined ? {} : { reasoningWall: overrides.reasoningWall }),

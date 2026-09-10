@@ -7,7 +7,7 @@ import { exportBundle, importBundle, type Bundle } from "./memory/bundle.ts"
 import type { Memory } from "./memory/memory.ts"
 import { closure } from "./memory/graph.ts"
 import type { Context, Model } from "./model.ts"
-import { REASONING_WALL_REASON } from "./model.ts"
+import { REASONING_WALL_REASON, contextInstructions } from "./model.ts"
 import { Processor, type ExecutionTrace, type InputContent, type ProcessorOptions, type ProcessorStatus, type ProcessorTrace } from "./processor/processor.ts"
 import { line, type Registers } from "./processor/registers.ts"
 import { compaction, windowFill, type Pressure, type WindowPolicy } from "./processor/compaction.ts"
@@ -138,7 +138,7 @@ type ExecutionLine = Readonly<{ head: () => Address; publish: Publish }>
 /** The window's anatomy: bytes by the kind of message that carries them, the pictures riding whole, and a digest per
  * message for the prefix that stands from one window to the next. */
 const windowAnatomy = (context: Context): Readonly<{ bytes: Readonly<Record<string, number>>; pictures: readonly string[]; digests: readonly string[] }> => {
-  const bytes: Record<string, number> = { system: Buffer.byteLength(context.system), inputs: 0, words: 0, calls: 0, receipts: 0, rejections: 0, observation: 0, pictures: 0 }
+  const bytes: Record<string, number> = { system: Buffer.byteLength(contextInstructions(context)), inputs: 0, words: 0, calls: 0, receipts: 0, rejections: 0, observation: 0, pictures: 0 }
   const pictures: string[] = []
   const digests: string[] = []
   for (const message of context.messages) {

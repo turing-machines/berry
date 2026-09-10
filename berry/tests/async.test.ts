@@ -260,7 +260,7 @@ test("interrupt drains open generations and cold restart resumes only unresolved
     signal.addEventListener("abort", () => { drained += 1; reject(signal.reason) }, { once: true })
   })
   const model: Model = { generate: async (context, signal) => {
-    if (systemOf(context) === "worker") return context.system.includes('"id":1') ? ScriptedModel.say("first") : hold(signal!)
+    if (systemOf(context) === "worker") return context.argument?.text.includes('"id":1') ? ScriptedModel.say("first") : hold(signal!)
     if (calls(context).length === 0) return ScriptedModel.bundle({ tool: "worker", args: { id: 1 } }, { tool: "worker", args: { id: 2 } })
     if (resultMessages(context).length === 0) return stop
     parentStarted.resolve()

@@ -28,10 +28,12 @@ export type WireMessage = (
       calls?: readonly Readonly<{ id: string; tool: string; args: WireJson; request?: string; argument?: string; target?: string }>[]
     }>
   | Readonly<{ role: "tool"; call: string; address: string; content: readonly WirePart[] }>
-) & Readonly<{ address?: string; view?: "content" | "projection" | "record" }>
+) & Readonly<{ address?: string }>
 
 export type WireContext = Readonly<{
   system: string
+  systemAddress?: string
+  argument?: Readonly<{ address: string; text: string; notice: string }>
   messages: readonly WireMessage[]
   tools: readonly WireTool[]
   addresses: readonly string[]

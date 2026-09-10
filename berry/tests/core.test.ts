@@ -20,7 +20,8 @@ import type { Memory } from "../memory/memory.ts"
 import { Processor } from "../processor/processor.ts"
 import { contextDescriptorData, readContextDescriptor, routinesOf, toolDefinitionAddress } from "../processor/context-descriptor.ts"
 import { appendValue, type Tool } from "../processor/invocation.ts"
-import { reference, parseReference, REFERENCE_PATTERN, REFERENCE_PREFIX, SHORT_HEX, shortSpellings, shortened } from "../processor/references.ts"
+import { reference, parseReference } from "../processor/references.ts"
+import { REFERENCE_PATTERN, REFERENCE_PREFIX, SHORT_HEX, shortSpellings, shortened } from "../utils/reference-text.ts"
 import { decodeJson, encodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import type { Context, Model } from "../model.ts"
 import { appendEvent, decodeContent, invocationAt, readEvent, requestId } from "../processor/record.ts"
@@ -751,7 +752,7 @@ test("a child handoff keeps its own call and message identity beside one-level b
   assert.deepEqual(exportBundle(memory, caller), before, "presentation writes no Blocks")
   const native = responsesInput(context).at(-1)
   assert.ok(native?.type === "message" && native.role === "user")
-  assert.equal(blockPayload(native.content as string), part.text, "the adapter encloses Processor's presentation with its declared source")
+  assert.equal(blockPayload(native.content as string), part.text, "the adapter labels Processor's presentation with its declared source")
 })
 
 test("small child-result previews share one allowance instead of multiplying it by edge count", () => {

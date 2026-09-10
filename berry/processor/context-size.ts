@@ -1,5 +1,5 @@
 import type { Context } from "../model.ts"
-import { contextContent, invocationMetadata, toolDescription } from "../model.ts"
+import { contextContent, contextInstructions, invocationMetadata, toolDescription } from "../model.ts"
 
 /** Portable projection bytes, not provider tokens or encoded request bytes.
  * Binary content and opaque continuation count in full. */
@@ -10,8 +10,8 @@ export const mediaBytes = (context: Pick<Context, "messages">): number => {
   return bytes
 }
 
-export const contextBytes = (context: Pick<Context, "system" | "tools" | "messages">): number => {
-  let bytes = Buffer.byteLength(context.system) + Buffer.byteLength(JSON.stringify(context.tools.map(tool => ({ ...tool, description: toolDescription(tool) }))))
+export const contextBytes = (context: Pick<Context, "system" | "tools" | "messages"> & Partial<Pick<Context, "systemAddress" | "argument" | "addresses">>): number => {
+  let bytes = Buffer.byteLength(contextInstructions({ ...context, addresses: context.addresses ?? [] })) + Buffer.byteLength(JSON.stringify(context.tools.map(tool => ({ ...tool, description: toolDescription(tool) }))))
   for (const message of context.messages) {
     const content = contextContent(message).map(part => {
       if (part.kind === "text") return part

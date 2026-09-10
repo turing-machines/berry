@@ -10,7 +10,7 @@ import { decodeContent, invocationAt, isInvocation, isOutputContent, readEvent, 
 import { decodeJson, isJsonObject, jsonObject, jsonText, type Json } from "../utils/json.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { expectedTotal, planDepth, planSize, type DeepScenario, type Plan } from "./deep-workload.ts"
-import { shortSpellings, shortened } from "../processor/references.ts"
+import { shortSpellings, shortened } from "../utils/reference-text.ts"
 import { resultMessages, speechValue } from "./eval-value.ts"
 import { responsesInput } from "../adapters/responses-codec.ts"
 

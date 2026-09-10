@@ -3,7 +3,7 @@ import type { Response, ResponseCreateParamsNonStreaming } from "openai/resource
 import { setTimeout as delay } from "node:timers/promises"
 import { isJsonObject, type Json } from "../utils/json.ts"
 import type { Logger, WireSink } from "../utils/log.ts"
-import { REASONING_EFFORTS, type ReasoningEffort, type Context, type Generation, type Model, type GenerationOptions, REASONING_WALL_REASON, REASONING_WALL_CAUSE } from "../model.ts"
+import { REASONING_EFFORTS, contextInstructions, type AddressFormat, type ReasoningEffort, type Context, type Generation, type Model, type GenerationOptions, REASONING_WALL_REASON, REASONING_WALL_CAUSE } from "../model.ts"
 import { assertRequestBytes, responsesGeneration, responsesInput, responsesTool, ResponsesError, type ResponsesIdentity, GENERATION_WALL } from "./responses-codec.ts"
 import { observeGeneration } from "./model-diagnostics.ts"
 
@@ -19,6 +19,7 @@ export type ResponsesModelOptions = Readonly<{
   maxRequestBytes: number
   /** Whether the model takes image input; default true. */
   vision?: boolean
+  addressFormat?: AddressFormat
   reasoningEffort?: ReasoningEffort
   reasoningFloor?: ReasoningEffort
   /** The reasoning wall: characters of hidden reasoning one generation may spend before its first visible item.
@@ -126,8 +127,8 @@ export class ResponsesModel implements Model {
     return observeGeneration({ ...options, context, ...(signal === undefined ? {} : { signal }) }, async (fetch, log) => {
       log.debug("model.reasoning.effort", { requested: requested ?? "default", applied: reasoningEffort ?? "default", floor: options.reasoningFloor ?? "unknown" })
       const request: ResponseCreateParamsNonStreaming & Readonly<{ provider?: Readonly<{ order: readonly string[]; allow_fallbacks: false }> }> = {
-        model: options.model, instructions: context.system, input: responsesInput(context, this.#identity),
-        tools: context.tools.map(tool => responsesTool(tool, options.provider === "openrouter" ? explicitSchema(tool.parameters) as Readonly<Record<string, Json>> : tool.parameters)),
+        model: options.model, instructions: contextInstructions(context, options.addressFormat), input: responsesInput(context, this.#identity, options.addressFormat),
+        tools: context.tools.map(tool => responsesTool(tool, options.provider === "openrouter" ? explicitSchema(tool.parameters) as Readonly<Record<string, Json>> : tool.parameters, context.addresses, options.addressFormat)),
         store: false, truncation: "disabled", include: ["reasoning.encrypted_content"], max_output_tokens: options.maxOutput,
         ...(context.toolChoice === undefined ? {} : { tool_choice: context.toolChoice }),
         ...(reasoningEffort === undefined ? {} : { reasoning: { effort: reasoningEffort } }),

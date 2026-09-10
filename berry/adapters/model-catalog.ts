@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { parse } from "yaml"
-import { REASONING_EFFORTS, type ReasoningEffort } from "../model.ts"
+import { REASONING_EFFORTS, ADDRESS_FORMATS, type AddressFormat, type ReasoningEffort } from "../model.ts"
 
 /**
  * The model catalog: the machine's parts list for its compute organ. A
@@ -38,6 +38,8 @@ type ModelEntry = Readonly<{
    * because the router refuses the whole request otherwise (measured 2026-09-07 against the router's own
    * modality list: glm-5.3, deepseek-chat and qwen3-coder are text-only; minimax-m3 and kimi-k3 take images). */
   vision: boolean
+  /** Presentation is chosen for the model; it does not change graph identity. */
+  addressFormat: AddressFormat
 }>
 
 const refuse = (path: string, diagnostic: string): never => {
@@ -117,12 +119,15 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
     }
     const vision = held["vision"] ?? true
     if (typeof vision !== "boolean") refuse(`models.${name}.vision`, "expected true or false")
+    const addressFormat = held["address_format"] ?? "line"
+    if (!(ADDRESS_FORMATS as readonly unknown[]).includes(addressFormat)) refuse(`models.${name}.address_format`, `expected ${ADDRESS_FORMATS.join(", ")}`)
     models.set(name, {
       provider: provider as Provider,
       wire: wire as string,
       maxOutput,
       ...(context === undefined ? {} : { context }),
       vision: vision as boolean,
+      addressFormat: addressFormat as AddressFormat,
       ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort as ReasoningEffort }),
       ...(reasoningFloor === undefined ? {} : { reasoningFloor: reasoningFloor as ReasoningEffort }),
       ...(upstream === undefined ? {} : { upstream }),
