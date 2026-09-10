@@ -1,3 +1,4 @@
+import { systemOf } from "../scripts/eval-value.ts"
 import { resultMessages, pendingCalls } from "../scripts/eval-value.ts"
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -48,7 +49,7 @@ test("every selected child head survives restart through the root head", async (
     const requests = new Map<string, Set<string>>()
     const model: Model = {
       generate: async (context) => {
-        const current = context.system
+        const current = systemOf(context)
         const seen = requests.get(current) ?? new Set<string>()
         seen.add(context.request)
         requests.set(current, seen)

@@ -99,7 +99,8 @@ test("one hundred identical workers read distinct ledgers and join after reverse
     }, 0)
     return ScriptedModel.say(JSON.stringify({ results: results.map((result) => result.address), total }))
   } }
-  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, model: (target) => readContextDescriptor(memory, target).name === "worker" ? worker : main, observe: (event) => {
+  // This witness measures 100-worker scheduling; its window includes each call's explicit provenance.
+  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, contextBytes: 512 * 1024, model: (target) => readContextDescriptor(memory, target).name === "worker" ? worker : main, observe: (event) => {
     trace.push(event)
     if (event.kind === "processor.join") pending.pop()?.()
   } })
@@ -112,7 +113,8 @@ test("one hundred identical workers read distinct ledgers and join after reverse
   // not by the old barrier's single aggregation turn. Index-only bounds have
   // their own corruption and wide-request witnesses.
   const projectedMessages = trace.reduce((sum, event) => sum + (event.kind === "machine.model" ? event.turn : 0), 0)
-  assert.ok(reads < jobs.length * 200 + projectedMessages * 16, `execution reread ${reads} Blocks for ${projectedMessages} projected messages`)
+  // Addressed content and exact call operands also stand and are reverified at each observation.
+  assert.ok(reads < jobs.length * 200 + projectedMessages * 18, `execution reread ${reads} Blocks for ${projectedMessages} projected messages`)
   const report = checkFanout(memory, machine, initial.tag, trace)
   assert.equal(report.ok, true, JSON.stringify(report.checks))
   assert.equal(loaded.size, 100)
@@ -159,7 +161,7 @@ test("a hundred-worker batch contains one executor failure and drains cancellati
       assert.equal(results.length, 100)
       return ScriptedModel.say(JSON.stringify({ results: results.map((result) => result.address), total: 0 }))
     } }
-    const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, model: (target) => readContextDescriptor(memory, target).name === "worker" ? worker : main, observe: (event) => trace.push(event) })
+    const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, contextBytes: 512 * 1024, model: (target) => readContextDescriptor(memory, target).name === "worker" ? worker : main, observe: (event) => trace.push(event) })
     const initial = machine.start(bundle, memory.append(encodeJson({ jobs }), jobs.map((job) => Address.parse(job.task.slice(7)))))
     if (scenario === "cancellation") {
       await assert.rejects(machine.run(250, cancellation.signal), /cancelled workload/)

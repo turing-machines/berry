@@ -4,6 +4,7 @@ export type WireJson = null | boolean | number | string | readonly WireJson[] | 
 
 export type WireTool = Readonly<{
   name: string
+  address?: string
   description: string
   parameters: WireJson
 }>
@@ -16,7 +17,7 @@ export type WireInputPart =
   | Readonly<{ kind: "text"; text: string }>
   | Readonly<{ kind: "data"; data: string; mediaType: string }>
 
-export type WireMessage =
+export type WireMessage = (
   | Readonly<{ role: "user"; content: readonly WirePart[] }>
   | Readonly<{ role: "user"; source: "machine"; content: readonly WirePart[] }>
   | Readonly<{ role: "user"; source: "machine"; call: string; address: string; content: readonly WirePart[] }>
@@ -24,9 +25,10 @@ export type WireMessage =
       role: "assistant"
       content: readonly WirePart[]
       continuation?: Readonly<{ address: string; mediaType: string }>
-      calls?: readonly Readonly<{ id: string; tool: string; args: WireJson }>[]
+      calls?: readonly Readonly<{ id: string; tool: string; args: WireJson; request?: string; argument?: string; target?: string }>[]
     }>
   | Readonly<{ role: "tool"; call: string; address: string; content: readonly WirePart[] }>
+) & Readonly<{ address?: string; view?: "content" | "projection" | "record" }>
 
 export type WireContext = Readonly<{
   system: string
@@ -61,11 +63,11 @@ export type WireTraceEvent =
   | Readonly<{ kind: "origin"; target: string; argument: string }>
   | Readonly<{ kind: "frame"; request: string; slot: number }>
   | Readonly<{ kind: "selection"; predecessor: string; head: string }>
-  | Readonly<{ kind: "input"; predecessor: string; content: readonly WireTraceContentItem[] }>
+  | Readonly<{ kind: "input"; predecessor: string; content: readonly WireTraceContentItem[]; contentAddress?: string }>
   | Readonly<{ kind: "observation"; predecessor: string; value: string }>
   | Readonly<{ kind: "base"; predecessor: string; value: string }>
   | Readonly<{ kind: "rejection"; predecessor: string; reason: string }>
-  | Readonly<{ kind: "output"; predecessor: string; items: readonly WireTraceItem[]; continuation?: WireTraceContentItem; source?: "machine" }>
+  | Readonly<{ kind: "output"; predecessor: string; items: readonly WireTraceItem[]; contentAddress?: string; continuation?: WireTraceContentItem; source?: "machine" }>
   | Readonly<{ kind: "return"; predecessor: string; value: string; continuation?: WireTraceContentItem }>
   | Readonly<{ kind: "result"; predecessor: string; request: string; slot: number; value: string }>
 

@@ -29,13 +29,13 @@ export type Event =
   | Readonly<{ kind: "origin"; target: Address; argument: Address }>
   | Readonly<{ kind: "frame"; request: Address; slot: number }>
   | Readonly<{ kind: "selection"; predecessor: Address; head: Address }>
-  | Readonly<{ kind: "input"; predecessor: Address; content: Content }>
+  | Readonly<{ kind: "input"; predecessor: Address; content: Content; contentAddress?: Address }>
   | Readonly<{ kind: "observation"; predecessor: Address; value: Address }>
   | Readonly<{ kind: "base"; predecessor: Address; value: Address }>
   /** the cut rests: a rejected generation's words that streamed before a cut stand as data at value, never as a decision. */
   | Readonly<{ kind: "rejection"; predecessor: Address; reason: string; cause?: string; value?: Address; usage?: Usage }>
   /** limit: the words of a cut that ended the generation after these items were complete, so the calls are made and the loss is named. */
-  | Readonly<{ kind: "output"; predecessor: Address; items: readonly OutputItem[]; continuation?: Data; source?: "machine"; usage?: Usage; limit?: string }>
+  | Readonly<{ kind: "output"; predecessor: Address; items: readonly OutputItem[]; contentAddress?: Address; continuation?: Data; source?: "machine"; usage?: Usage; limit?: string }>
   | Readonly<{ kind: "return"; predecessor: Address; value: Address; continuation?: Data; usage?: Usage }>
   | Readonly<{ kind: "result"; predecessor: Address; request: Address; slot: number; value: Address }>
 
@@ -47,11 +47,11 @@ const eventEdges = (event: Event): readonly Address[] => {
     case "origin": values = [event.target, event.argument]; break
     case "frame": values = [event.request]; break
     case "selection": values = [event.predecessor, event.head]; break
-    case "input": values = [event.predecessor, ...contentEdges(event.content)]; break
+    case "input": values = [event.predecessor, ...(event.contentAddress === undefined ? contentEdges(event.content) : [event.contentAddress])]; break
     case "observation": values = [event.predecessor, event.value]; break
     case "base": values = [event.predecessor, event.value]; break
     case "rejection": values = event.value === undefined ? [event.predecessor] : [event.predecessor, event.value]; break
-    case "output": values = [event.predecessor, ...event.items.flatMap((item) => isInvocation(item) ? [item.tool, item.argument] : contentEdges([item]))]; break
+    case "output": values = [event.predecessor, ...(event.contentAddress === undefined ? [] : [event.contentAddress]), ...event.items.flatMap((item) => isInvocation(item) ? [item.tool, item.argument] : event.contentAddress === undefined ? contentEdges([item]) : [])]; break
     case "return": values = [event.predecessor, event.value]; break
     case "result": values = [event.predecessor, event.request, event.value]; break
   }
@@ -84,11 +84,14 @@ const eventJson = (event: Event, edges: readonly Address[]): Json => {
     case "origin": return { event: "origin", target: edge(event.target), argument: edge(event.argument) }
     case "frame": return { event: "frame", request: edge(event.request), slot: event.slot }
     case "selection": return { event: "selection", predecessor: edge(event.predecessor), head: edge(event.head) }
-    case "input": return { event: "input", predecessor: edge(event.predecessor), content: event.content.map((part) => contentJson(part, edge)) }
+    case "input": return { event: "input", predecessor: edge(event.predecessor), content: event.contentAddress === undefined ? event.content.map((part) => contentJson(part, edge)) : edge(event.contentAddress) }
     case "observation": return { event: "observation", predecessor: edge(event.predecessor), value: edge(event.value) }
     case "base": return { event: "base", predecessor: edge(event.predecessor), value: edge(event.value) }
     case "rejection": return { event: "rejection", predecessor: edge(event.predecessor), reason: event.reason, ...(event.cause === undefined ? {} : { cause: event.cause }), ...(event.value === undefined ? {} : { value: edge(event.value) }), ...usage }
-    case "output": return { event: "output", predecessor: edge(event.predecessor), items: event.items.map((item) => isInvocation(item) ? invocationJson(item, edge) : contentJson(item, edge)), ...continuation, ...usage, ...(event.limit === undefined ? {} : { limit: event.limit }), ...(event.source === undefined ? {} : { source: event.source }) }
+    case "output": {
+      let part = 0
+      return { event: "output", predecessor: edge(event.predecessor), ...(event.contentAddress === undefined ? {} : { content: edge(event.contentAddress) }), items: event.items.map((item) => isInvocation(item) ? invocationJson(item, edge) : event.contentAddress === undefined ? contentJson(item, edge) : { content: part++ }), ...continuation, ...usage, ...(event.limit === undefined ? {} : { limit: event.limit }), ...(event.source === undefined ? {} : { source: event.source }) }
+    }
     case "return": return { event: "return", predecessor: edge(event.predecessor), value: edge(event.value), ...continuation, ...usage }
     case "result": return { event: "result", predecessor: edge(event.predecessor), request: edge(event.request), slot: event.slot, value: edge(event.value) }
   }
@@ -142,29 +145,44 @@ const parseContinuation = (value: Json | undefined, edges: readonly Address[]): 
   return { continuation: part }
 }
 
-const parseEvent = (value: Json, edges: readonly Address[]): Event => {
+const parseEvent = (value: Json, edges: readonly Address[], get: (address: Address) => Block | undefined): Event => {
   const event = jsonObject(value, "event")
   const kind = event["event"]
+  const heldContent = (value: Json): Readonly<{ contentAddress: Address; content: Content }> => {
+    const contentAddress = edgeAt(edges, value, "event content")
+    const block = get(contentAddress)
+    if (block === undefined) throw new Error(`event content does not stand: ${contentAddress}`)
+    return { contentAddress, content: decodeContent(block) }
+  }
   if (kind === "origin") return { kind, target: edgeAt(edges, event["target"], "origin target"), argument: edgeAt(edges, event["argument"], "origin argument") }
   if (kind === "frame") return { kind, request: edgeAt(edges, event["request"], "frame request"), slot: natural(event["slot"], "frame slot") }
   if (kind === "selection") return { kind, predecessor: edgeAt(edges, event["predecessor"], "selection predecessor"), head: edgeAt(edges, event["head"], "selection head") }
-  if (kind === "input") return { kind, predecessor: edgeAt(edges, event["predecessor"], "input predecessor"), content: parseContent(event["content"], edges) }
+  if (kind === "input") return { kind, predecessor: edgeAt(edges, event["predecessor"], "input predecessor"), ...(typeof event["content"] === "number" ? heldContent(event["content"]) : { content: parseContent(event["content"], edges) }) }
   if (kind === "observation") return { kind, predecessor: edgeAt(edges, event["predecessor"], "observation predecessor"), value: edgeAt(edges, event["value"], "observation value") }
   if (kind === "base") return { kind, predecessor: edgeAt(edges, event["predecessor"], "base predecessor"), value: edgeAt(edges, event["value"], "base value") }
   if (kind === "rejection" && typeof event["reason"] === "string") {
     return { kind, predecessor: edgeAt(edges, event["predecessor"], "rejection predecessor"), reason: event["reason"], ...(typeof event["cause"] === "string" ? { cause: event["cause"] } : {}), ...(event["value"] === undefined ? {} : { value: edgeAt(edges, event["value"], "rejection value") }), ...parseUsage(event["usage"]) }
   }
   if (kind === "output" && Array.isArray(event["items"])) {
-    const items = event["items"].map((held): OutputItem => {
-      const item = jsonObject(held, "output item")
+    const held = event["content"] === undefined ? undefined : heldContent(event["content"])
+    let part = 0
+    const items = event["items"].map((value): OutputItem => {
+      const item = jsonObject(value, "output item")
       const invocation = parseInvocation(item, edges)
       if (invocation !== undefined) return invocation
+      if (item["content"] !== undefined) {
+        if (natural(item["content"], "output content part") !== part++) throw new Error("output content parts are not in order")
+        const value = held?.content[part - 1]
+        if (value === undefined || Object.keys(item).length !== 1) throw new Error("output content part is invalid")
+        return value
+      }
       const content = parseContent([item], edges)[0]
       if (content !== undefined) return content
       throw new Error("output item is invalid")
     })
+    if (held !== undefined && (part === 0 || part !== held.content.length)) throw new Error("output has unused content")
     if (event["source"] !== undefined && (event["source"] !== "machine" || items.length === 0 || !items.every(isInvocation) || event["continuation"] !== undefined)) throw new Error("machine output must contain invocations only")
-    return { kind, predecessor: edgeAt(edges, event["predecessor"], "output predecessor"), items, ...parseContinuation(event["continuation"], edges), ...parseUsage(event["usage"]), ...(typeof event["limit"] === "string" ? { limit: event["limit"] } : {}), ...(event["source"] === "machine" ? { source: "machine" as const } : {}) }
+    return { kind, predecessor: edgeAt(edges, event["predecessor"], "output predecessor"), items, ...(held === undefined ? {} : { contentAddress: held.contentAddress }), ...parseContinuation(event["continuation"], edges), ...parseUsage(event["usage"]), ...(typeof event["limit"] === "string" ? { limit: event["limit"] } : {}), ...(event["source"] === "machine" ? { source: "machine" as const } : {}) }
   }
   if (kind === "return") {
     return {
@@ -182,14 +200,23 @@ const parseEvent = (value: Json, edges: readonly Address[]): Event => {
 }
 
 export const appendEvent = (memory: Memory, event: Event): Address => {
+  // Content stands independently of its execution predecessor. Historical inline
+  // records remain readable; every new admission uses the addressed spelling.
+  if (event.kind === "input" || event.kind === "output") {
+    const content = event.kind === "input" ? event.content : event.items.filter(isOutputContent)
+    if (event.kind === "input" || content.length > 0) {
+      const block = contentBlock(content, event.kind !== "input")
+      event = { ...event, contentAddress: memory.append(block.data(), block.edges) }
+    }
+  }
   const edges = eventEdges(event)
   const body = encodeJson(eventJson(event, edges))
   return memory.append(body, edges)
 }
 
-const decodedEvent = (block: Block, address: Address): Event => {
+const decodedEvent = (block: Block, address: Address, get: (address: Address) => Block | undefined): Event => {
   const body = block.data()
-  const event = parseEvent(decodeJson(body), block.edges)
+  const event = parseEvent(decodeJson(body), block.edges, get)
   const expected = eventEdges(event)
   if (!Address.same(expected, block.edges)) throw new Error(`event has unused edges: ${address}`)
   if (!equalBytes(body, encodeJson(eventJson(event, expected)))) throw new Error(`event is not canonical: ${address}`)
@@ -199,7 +226,7 @@ const decodedEvent = (block: Block, address: Address): Event => {
 export const readEvent = (memory: Pick<Memory, "get">, address: Address): Event => {
   const block = memory.get(address)
   if (block === undefined) throw new Error(`event does not stand: ${address}`)
-  return decodedEvent(block, address)
+  return decodedEvent(block, address, held => memory.get(held))
 }
 
 export type EventReader = ((address: Address) => Event) & Readonly<{ verify: (address: Address) => void }>
@@ -223,7 +250,7 @@ export const eventReader = (memory: Memory): EventReader => {
     const key = address.toString()
     let event = observed.get(key)
     if (event === undefined) {
-      event = decodedEvent(get(address), address)
+      event = decodedEvent(get(address), address, get)
       observed.set(key, event)
     }
     return event
@@ -267,8 +294,8 @@ export const invocationAt = (memory: Memory, request: Address, slot: number, rea
 }
 
 /** Canonical by-value representation of one model Content value. */
-export const contentBlock = (content: Content): Block => {
-  const references = content.flatMap(part => part.kind !== "text" ? []
+export const contentBlock = (content: Content, bindReferences = true): Block => {
+  const references = content.flatMap(part => !bindReferences || part.kind !== "text" ? []
     : textReferences(part.text).map(token => parseReference(token, "content")))
   const edges = edgeSet([...contentEdges(content), ...references])
   const edge = indexer(edges)

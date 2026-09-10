@@ -1,3 +1,4 @@
+import { systemOf, pinnedArgument } from "./eval-value.ts"
 import { resultMessages, pendingCalls } from "./eval-value.ts"
 import { encodeUtf8 } from "../utils/utf8.ts"
 import { errorMessage } from "../utils/errors.cjs"
@@ -93,7 +94,8 @@ const cases: readonly Case[] = [
       const running = processor.state(head)
       const child = running.children[0]?.head
       assert.ok(child !== undefined)
-      assert.equal(processor.compile(child).system, 'PROGRAM\n\nThe argument of this invocation:\n{"job":"smoke"}', "the built program's system text stands first; the argument is pinned after it")
+      assert.equal(systemOf(processor.compile(child)), "PROGRAM")
+      assert.equal(pinnedArgument(processor.compile(child)), '{"job":"smoke"}', "the argument is pinned in its own source boundary")
     },
   },
   {
@@ -233,7 +235,7 @@ const cases: readonly Case[] = [
         generate: async (context) => {
           if (pendingCalls(context).length > 0) return { items: [], finishReason: "stop" }
           const results = resultMessages(context).length
-          const current = context.system
+          const current = systemOf(context)
           const leaf = Object.values(artifacts).find((address) => current === `RETURN ${reference(address)}`)
           if (leaf !== undefined) return ScriptedModel.say(JSON.stringify(reference(leaf)))
           if (current === "LEFT" && results === 0) return ScriptedModel.bundle({ tool: "left_a", args: {} }, { tool: "left_b", args: {} })
@@ -300,7 +302,7 @@ const cases: readonly Case[] = [
         generate: async (context) => {
           if (pendingCalls(context).length > 0) return { items: [], finishReason: "stop" }
           const results = resultMessages(context).length
-          const current = context.system
+          const current = systemOf(context)
           if (current === "PROGRAM_A") return ScriptedModel.say("PROGRAM_A_OK")
           if (current === "PROGRAM_B") return ScriptedModel.say("PROGRAM_B_OK")
           if (current.startsWith("FACTORY_A ") && results === 0) return ScriptedModel.call("build", { sources: [reference(sourceA)] })

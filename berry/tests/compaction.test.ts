@@ -1,3 +1,4 @@
+import { systemOf } from "../scripts/eval-value.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { setImmediate } from "node:timers/promises"
@@ -65,8 +66,8 @@ test("manual compaction inherits a frozen window, runs in parallel and returns t
   const parents: Context[] = []
   const model: Model = { generate: async context => {
     assert.doesNotThrow(() => responsesInput(context))
-    if (context.system.split("\n")[0] === "compact") { summaryContext = context; return summary.promise }
-    if (context.system.split("\n")[0] === "worker") return workerResult.promise
+    if (systemOf(context) === "compact") { summaryContext = context; return summary.promise }
+    if (systemOf(context) === "worker") return workerResult.promise
     parents.push(context)
     if (parents.length === 1) return ScriptedModel.bundle({ tool: "compact", args: {} }, { tool: "worker", args: {} })
     if (parents.length === 2) { parentEntered.resolve(); return parentResult.promise }
@@ -125,7 +126,7 @@ test("automatic compaction uses the loaded seed descriptor and records machine a
   const parents: Context[] = []
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 100_000, compaction: () => compact, model: () => ({ generate: async context => {
     assert.doesNotThrow(() => responsesInput(context))
-    if (context.system !== "root") {
+    if (systemOf(context) !== "root") {
       summaries += 1
       assert.match(context.system, /Summarize the inherited conversation/)
       assert.match(text(context), /KEEP THIS CONSTRAINT/)
@@ -153,7 +154,7 @@ test("a failed compactor keeps base and does not trigger automatic retries", { t
   const root = descriptor(memory, "root", [compact])
   let summaries = 0
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 100_000, compaction: () => compact, model: () => ({ generate: async context => {
-    if (context.system.split("\n")[0] === "compact") { summaries += 1; throw new Error("summary unavailable") }
+    if (systemOf(context) === "compact") { summaries += 1; throw new Error("summary unavailable") }
     return ScriptedModel.say("done")
   } }) })
   machine.start(exportBundle(memory, root), appendValue(memory, {}))
@@ -173,7 +174,7 @@ test("restart resumes the existing inherited frame and never repeats a completed
   const artifact = appendValue(memory, { evidence: "exact" })
   const cancellation = new AbortController()
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 100_000, compaction: () => compact, model: () => ({ generate: async context => {
-    if (context.system.split("\n")[0] === "compact") {
+    if (systemOf(context) === "compact") {
       if (!context.messages.some(message => message.role === "tool")) return ScriptedModel.call("load", { from: reference(artifact) })
       cancellation.abort(new Error("restart"))
       throw cancellation.signal.reason
@@ -190,7 +191,7 @@ test("restart resumes the existing inherited frame and never repeats a completed
   heads.compareExchange(undefined, head)
   let summaries = 0
   const restored = new Machine({ memory: replay, heads, ...options, contextBytes: 100_000, compaction: () => compact, model: () => ({ generate: async context => {
-    if (context.system.split("\n")[0] === "compact") {
+    if (systemOf(context) === "compact") {
       summaries += 1
       assert.equal(context.messages.filter(message => message.role === "tool").length, 1)
       return ScriptedModel.say(`Evidence is ${reference(artifact)}`)
@@ -221,7 +222,7 @@ test("delivered summary is adopted after restart without reexecuting its frame",
   const heads = new VolatileHead()
   heads.compareExchange(undefined, head)
   const machine = new Machine({ memory, heads, ...options, compaction: () => compact, model: () => ({ generate: async context => {
-    assert.equal(context.system, "root")
+    assert.equal(systemOf(context), "root")
     assert.match(text(context), /Prepared note/)
     assert.doesNotMatch(text(context), /source source/)
     return ScriptedModel.say("done")
@@ -254,7 +255,7 @@ test("the hard bound parks only the parent, retaining arrivals without consuming
     if (event.kind === "machine.wait") parked.resolve()
   }, model: () => ({ generate: async context => {
     assert.ok(contextBytes(context) <= 100_000)
-    if (context.system.split("\n")[0] === "compact") return summary.promise
+    if (systemOf(context) === "compact") return summary.promise
     parents.push(context)
     return parents.length === 1 ? ongoing("NEW TAIL " + "tail ".repeat(5000)) : ScriptedModel.say("done")
   } }) })
@@ -278,7 +279,7 @@ test("a nonreducing manual summary stays an ordinary result without moving base"
   const root = descriptor(memory, "root", [compact])
   let calls = 0
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 100_000, compaction: () => compact, model: () => ({ generate: async context => {
-    if (context.system.split("\n")[0] === "compact") return ScriptedModel.say("large note ".repeat(3000))
+    if (systemOf(context) === "compact") return ScriptedModel.say("large note ".repeat(3000))
     if (++calls === 1) return ScriptedModel.call("compact", {})
     return ScriptedModel.say("done")
   } }) })
@@ -302,7 +303,7 @@ test("successive compactions move base forward and retain original blocks in the
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 100_000, compaction: () => compact, observe: event => {
     if (event.kind === "machine.compaction") accepted.push(event.base)
   }, model: () => ({ generate: async context => {
-    if (context.system.split("\n")[0] === "compact") { summaries += 1; return ScriptedModel.say(`NOTE ${summaries}`) }
+    if (systemOf(context) === "compact") { summaries += 1; return ScriptedModel.say(`NOTE ${summaries}`) }
     if (accepted.length > rounds && rounds < 2) { rounds += 1; return ongoing(`ROUND ${rounds} ` + "new ".repeat(20_000)) }
     return ScriptedModel.say("done")
   } }) })
@@ -333,7 +334,7 @@ test("parallel manual compactions keep both results but a late result cannot mov
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 100_000, compaction: () => compact, observe: event => {
     if (event.kind === "machine.compaction") { moves += 1; accepted.resolve() }
   }, model: () => ({ generate: async context => {
-    if (context.system.split("\n")[0] === "compact") {
+    if (systemOf(context) === "compact") {
       const gate = gates[children++]!
       if (children === 2) opened.resolve()
       return gate.promise
@@ -367,7 +368,7 @@ test("inherited windows preserve automatic launch descriptions and exclude only 
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 36_000, compaction: () => compact,
     observe: event => { if (event.kind === "machine.compaction") accepted += 1 },
     model: () => ({ generate: async context => {
-      if (context.system.split("\n")[0] === "compact") {
+      if (systemOf(context) === "compact") {
         summaries += 1
         assert.equal(context.messages.filter(isObservation).length, 1, "only this frame's current sample is projected")
         if (summaries === 2) {
@@ -398,19 +399,19 @@ test("an inherited frame has a bounded source reserve for its own load and conti
     let accepted = 0
     let read = false
     const failures: string[] = []
-    const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 36_000, compaction: () => compact,
+    const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 40_000, compaction: () => compact,
       observe: event => {
         if (event.kind === "machine.compaction") accepted += 1
         if (event.kind === "machine.invocation.failure") failures.push(event.reason)
       },
       model: () => ({ generate: async context => {
-        if (context.system !== "compact") return ScriptedModel.say("done")
+        if (systemOf(context) !== "compact") return ScriptedModel.say("done")
         if (!read) {
           read = true
           return { ...ScriptedModel.call("load", { from: reference(artifact) }), continuation: { mediaType: "application/octet-stream", data: new Uint8Array(continuationBytes) } }
         }
-        assert.ok(contextBytes(context) > 36_000 && contextBytes(context) <= 72_000)
-        assert.equal((sampleOf(memory, context) as { context: { limitBytes: number } }).context.limitBytes, 72_000)
+        assert.ok(contextBytes(context) > 40_000 && contextBytes(context) <= 80_000)
+        assert.equal((sampleOf(memory, context) as { context: { limitBytes: number } }).context.limitBytes, 80_000)
         return ScriptedModel.say(`Retained evidence ${reference(artifact)}`)
       } }),
     })
@@ -422,7 +423,7 @@ test("an inherited frame has a bounded source reserve for its own load and conti
     assert.equal(accepted, continuationBytes === 14_000 ? 1 : 0)
     assert.equal(machine.registers.base.equals(origin), continuationBytes === 80_000)
     assert.equal(failures.length, continuationBytes === 80_000 ? 1 : 0)
-    if (failures.length > 0) assert.match(failures[0]!, /over its limit of 72000/)
+    if (failures.length > 0) assert.match(failures[0]!, /over its limit of 80000/)
   }
 })
 
@@ -440,7 +441,7 @@ test("a restored result from a closed frame cannot stand in for a summary of inh
   const heads = new VolatileHead()
   heads.compareExchange(undefined, head)
   const machine = new Machine({ memory, heads, ...options, compaction: () => compact, model: () => ({ generate: async context => {
-    assert.equal(context.system, "root")
+    assert.equal(systemOf(context), "root")
     assert.match(text(context), /SOURCE NOT READ/)
     return ScriptedModel.say("done")
   } }) })
@@ -457,7 +458,7 @@ test("the window is the model's: compaction starts at the pressure of the provid
   let parentGenerations = 0
   const parents: Context[] = []
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 10_000_000, contextTokens: () => 1000, contextPressure: 0.75, compaction: () => compact, model: () => ({ generate: async context => {
-    if (context.system.split("\n")[0] === "compact") { summaries += 1; return ScriptedModel.say("note") }
+    if (systemOf(context) === "compact") { summaries += 1; return ScriptedModel.say("note") }
     parents.push(context)
     parentGenerations += 1
     return parentGenerations === 1 ? { ...ongoing("work"), usage: { input: 800, output: 20 } } : ScriptedModel.say("done")
@@ -481,8 +482,8 @@ test("one more at the wall: a failed compactor is not retried below the bound, a
   let summaries = 0
   let parentGenerations = 0
   let adopted = 0
-  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 30_000, compaction: () => compact, observe: event => { if (event.kind === "machine.compaction") adopted += 1 }, model: () => ({ generate: async context => {
-    if (context.system.split("\n")[0] === "compact") { summaries += 1; if (summaries === 1) throw new Error("summary unavailable"); return ScriptedModel.say("note") }
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 34_000, compaction: () => compact, observe: event => { if (event.kind === "machine.compaction") adopted += 1 }, model: () => ({ generate: async context => {
+    if (systemOf(context) === "compact") { summaries += 1; if (summaries === 1) throw new Error("summary unavailable"); return ScriptedModel.say("note") }
     parentGenerations += 1
     if (parentGenerations === 1) return ScriptedModel.call("store", { value: 1 })
     if (parentGenerations === 2) return ongoing("new ".repeat(6000))
@@ -504,7 +505,7 @@ test("the return cycle: the last admitted generation of a frame carries no tools
   let rootGenerations = 0
   const failures: string[] = []
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, frameSteps: 2, observe: event => { if (event.kind === "machine.invocation.failure") failures.push(event.reason) }, model: () => ({ generate: async context => {
-    if (context.system.split("\n")[0] === "worker") {
+    if (systemOf(context) === "worker") {
       workerContexts.push(context)
       return context.toolChoice === "none" ? ScriptedModel.say("the note") : ScriptedModel.call("store", { value: 1 })
     }
@@ -533,8 +534,8 @@ test("the return stands: a frame that returned at its last admitted generation w
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, frameSteps: 2, observe: event => {
     if (event.kind === "machine.invocation.failure") failures.push(event.reason)
   }, model: () => ({ generate: async context => {
-    if (context.system.split("\n")[0] === "leaf") { await workerReturned.promise; return ScriptedModel.say("leaf done") }
-    if (context.system.split("\n")[0] === "worker") {
+    if (systemOf(context) === "leaf") { await workerReturned.promise; return ScriptedModel.say("leaf done") }
+    if (systemOf(context) === "worker") {
       workerGenerations += 1
       if (context.toolChoice !== "none") return ScriptedModel.call("leaf", {})
       // The leaf lands only after the worker's return is appended: the return cycle's words with a child still open.
@@ -574,7 +575,7 @@ test("the compactor is admitted under the clock: it starts only while the remain
     let generations = 0
     let secondGeneration: Context | undefined
     const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 100_000, compaction: () => compact, clock: () => now, deadlineAt, returnReserveMs: 15_000, model: () => ({ generate: async context => {
-      if (context.system.split("\n")[0] !== "root") return ScriptedModel.say("the summary")
+      if (systemOf(context) !== "root") return ScriptedModel.say("the summary")
       generations += 1
       if (generations === 1) { now = 1_000; return { items: [{ kind: "text", text: "old ".repeat(20_000) }, { kind: "call", tool: "store", arguments: { value: "work" } }], finishReason: "tool" } }
       secondGeneration = context

@@ -12,7 +12,7 @@ import type { Json } from "../utils/json.ts"
 import { Processor } from "../processor/processor.ts"
 import { decodeContent, readEvent } from "../processor/record.ts"
 import { contextDescriptorAt, toolDefinition } from "../processor/context-descriptor.ts"
-import { ISA_NAMES } from "../processor/tools.ts"
+import { PROCESSOR_TOOL_NAMES } from "../processor/tools.ts"
 import { readFileWindow } from "../world/files.ts"
 import type { Tool } from "../processor/invocation.ts"
 import type { ToolDefinition } from "../model.ts"
@@ -63,7 +63,7 @@ for (const { event } of line(memory, head)) {
     try { const definition = toolDefinition(decodeJson(block.data()), "tool definition"); definitions.set(definition.name, definition) } catch { /* a descriptor or data */ }
   }
 }
-const stubs: Tool[] = [...definitions.values()].filter((definition) => !ISA_NAMES.has(definition.name)).map((definition) => ({
+const stubs: Tool[] = [...definitions.values()].filter((definition) => !PROCESSOR_TOOL_NAMES.has(definition.name)).map((definition) => ({
   definition,
   execute: () => Promise.reject(new Error(`${definition.name} is replayed, never run`)),
   ...(definition.name === "read_file" ? { window: (args: Json | undefined) => readFileWindow(args) } : {}),

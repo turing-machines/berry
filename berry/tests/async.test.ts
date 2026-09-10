@@ -1,3 +1,4 @@
+import { systemOf } from "../scripts/eval-value.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { setImmediate } from "node:timers/promises"
@@ -44,7 +45,7 @@ test("routine receipts allow new calls, independent work and per-arrival resumpt
   let started = 0
   const model: Model = { generate: async context => {
     assert.doesNotThrow(() => responsesInput(context))
-    if (context.system.split("\n")[0] === "worker") return gates[started++]!.promise
+    if (systemOf(context) === "worker") return gates[started++]!.promise
     contexts.push(context)
     const requests = calls(context)
     if (requests.length < 2) return ScriptedModel.call("worker", { same: true })
@@ -102,7 +103,7 @@ for (const response of ["stop", "tool"] as const) test(`world input and child co
   const model: Model = { generate: async (context, signal) => {
     signals.push(signal!)
     assert.doesNotThrow(() => responsesInput(context))
-    if (context.system.split("\n")[0] === "worker") return child.promise
+    if (systemOf(context) === "worker") return child.promise
     contexts.push(context)
     if (contexts.length === 1) return ScriptedModel.call("worker", {})
     if (contexts.length === 2) { generating.resolve(); return parent.promise }
@@ -230,7 +231,7 @@ test("mixed native batches defer completion messages until connected tools resol
   const contexts: Context[] = []
   const model: Model = { generate: async context => {
     assert.doesNotThrow(() => responsesInput(context))
-    if (context.system.split("\n")[0] === "worker") return ScriptedModel.say("child done")
+    if (systemOf(context) === "worker") return ScriptedModel.say("child done")
     contexts.push(context)
     if (contexts.length === 1) return ScriptedModel.bundle({ tool: "worker", args: {} }, { tool: "host", args: {} })
     return ScriptedModel.say("done")
@@ -259,7 +260,7 @@ test("interrupt drains open generations and cold restart resumes only unresolved
     signal.addEventListener("abort", () => { drained += 1; reject(signal.reason) }, { once: true })
   })
   const model: Model = { generate: async (context, signal) => {
-    if (context.system.split("\n")[0] === "worker") return context.system.includes('"id":1') ? ScriptedModel.say("first") : hold(signal!)
+    if (systemOf(context) === "worker") return context.system.includes('"id":1') ? ScriptedModel.say("first") : hold(signal!)
     if (calls(context).length === 0) return ScriptedModel.bundle({ tool: "worker", args: { id: 1 } }, { tool: "worker", args: { id: 2 } })
     if (resultMessages(context).length === 0) return stop
     parentStarted.resolve()
@@ -284,7 +285,7 @@ test("interrupt drains open generations and cold restart resumes only unresolved
   let resumedChildren = 0
   const resumed = new Machine({ memory: cold, heads, ...options, model: () => ({ generate: async context => {
     assert.doesNotThrow(() => responsesInput(context))
-    if (context.system.split("\n")[0] === "worker") { resumedChildren += 1; return ScriptedModel.say("second") }
+    if (systemOf(context) === "worker") { resumedChildren += 1; return ScriptedModel.say("second") }
     assert.equal(calls(context).length, 2)
     return pendingCalls(context).length > 0 ? stop : ScriptedModel.say("done")
   } }) })

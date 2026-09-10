@@ -51,7 +51,7 @@ export const pinnedArgument = (context: Context): string | undefined => {
   const at = context.system.indexOf("\n\nThe argument of this invocation")
   if (at < 0) return undefined
   const section = context.system.slice(at)
-  return section.slice(section.indexOf(":\n") + 2)
+  return blockPayload(section)
 }
 /** The pinned argument as a value: JSON when it parses, else the spelled text, and {} when nothing is pinned. */
 export const argumentOf = (context: Context): Json => {
@@ -61,6 +61,19 @@ export const argumentOf = (context: Context): Json => {
 }
 
 export const spelled = (context: Context, address: Address): string => shortened(shortSpellings(context.addresses), reference(address))
+
+/** Fixture readers unwrap presentation boundaries, never use their text as authority. */
+export const blockPayload = (text: string): string => {
+  const start = text.indexOf("\n<content>\n")
+  const end = text.lastIndexOf("\n</content>\n</berry_block>")
+  if (start < 0 || end < start) throw new Error("presentation has no content boundary")
+  return text.slice(start + "\n<content>\n".length, end)
+}
+
+export const systemOf = (context: Context): string => {
+  const end = context.system.indexOf("\n\nThe argument of this invocation")
+  return blockPayload(end < 0 ? context.system : context.system.slice(0, end))
+}
 
 /** A JSON value as the window spells it: every whole visible reference in its strings shortened, as call
  * arguments and result presentations are spelled; keys and other scalars stand as they are. */

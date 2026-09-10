@@ -1,6 +1,6 @@
 ---
 name: layer-placement
-description: The historical criterion for placing an operation on its layer — medium, ISA, processor mechanics, policy, monitor, world, or the semantics owner. Derived from CS canon (EDSAC, Atlas, Hydra, Denning, Stonebraker). Use whenever a new Berry operation, organ or instruction is proposed and the question is WHERE it belongs.
+description: The historical criterion for placing an operation on its layer — medium, primitive operations, processor mechanics, policy, monitor, world, or the semantics owner. Derived from CS canon (EDSAC, Atlas, Hydra, Denning, Stonebraker). Use whenever a new Berry operation, organ or instruction is proposed and the question is WHERE it belongs.
 ---
 
 # Layer placement — the criterion history actually used
@@ -14,8 +14,8 @@ razors in order and place the operation before writing a line.
 
 **1. The medium razor — which medium does the operation touch?**
 
-- The machine's own MEMORY → ISA territory. A store was user-mode from
-  EDSAC (1949); a memory scan had ISA precedents always (S/360 TRT, x86
+- The machine's own MEMORY → Processor operations. A store was user-mode from
+  EDSAC (1949); a memory scan had native instruction precedents (S/360 TRT, x86
   REP SCASB, CAM/TCAM; today in-storage scan offload moves search DOWN
   into the controller, never up).
 - A second-TIER named world — files, directories, devices → OS territory.
@@ -29,13 +29,13 @@ construction. Check each OS-shaped concern individually: naming → bind
 (the TLB analog), allocation → dissolved by content addressing (the
 address is computed, placement has no chooser), protection → append-only
 physics + mask, device → none. If every concern dissolves or already
-lives in another word, what remains is ISA. Files DO exist in Berry — at
-the world boundary (disk/workspace), correctly non-ISA.
+lives in another word, what remains belongs to Processor. Files DO exist in
+Berry at the world boundary (disk/workspace), outside Processor.
 
 **2. The policy razor (Hydra 1975; X11 1987: mechanism, not policy) —
 does the operation contain a CHOICE someone must own?**
 
-- No choice inside → mechanism → it may sink to the ISA or the medium.
+- No choice inside → mechanism → it may become a primitive operation or belong to the medium.
 - A choice inside → policy → it rises to the supervisor/monitor (the
   slice, the backoff, eviction, scheduling).
 - A choice about MEANING → it goes to the semantics owner (the model,
@@ -65,14 +65,14 @@ entities. Apply the same split to any "not everything fits" problem:
    register-write, semantic cut of one's own visible past, in every CPU
    since the subroutine. Berry: compact = the SP class; the summary is
    the model's, the "when" is judgment or policy, the register write is
-   ISA.
+   a Processor operation.
 
 Confusing layer 3 with layer 1 ("isn't compaction just swap?") is the
 exact mistake history spent thirty years untangling. Never remake it.
 
-## The closure criterion for the ISA
+## The closure criterion for primitive operations
 
-An instruction enters the ISA only by passing ALL of:
+An operation becomes primitive only by passing ALL of:
 
 - inexpressible as a composition of the existing words;
 - inexpressible as a tool of the world;
@@ -113,9 +113,9 @@ mechanism; imagined ones do not.
 
 | Operation | Choice? | Floor | Canon anchor |
 |---|---|---|---|
-| put | no | ISA | store, EDSAC 1949 |
-| grep | no | ISA | TRT / REP SCASB; in-storage scan |
-| compact (the write) | no | ISA | SP/return-with-value |
+| put | no | Processor | store, EDSAC 1949 |
+| grep | no | Processor | TRT / REP SCASB; in-storage scan |
+| compact (the write) | no | Processor | SP/return-with-value |
 | compact (summary, when) | yes | model / policy | overlays; Denning 1968 |
 | search index | yes | medium microarch / monitor cache | TLB; DB index |
 | eviction | yes | monitor | Atlas 1962 |

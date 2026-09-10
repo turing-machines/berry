@@ -15,10 +15,10 @@ import { standingReturn, statesLastGeneration } from "./execution.ts"
 import { reference, shortSpellings, shortened, spokenReferences } from "./references.ts"
 import { spokenGauge } from "./gauge.ts"
 import { PresentationCoverage } from "./coverage.ts"
-import { ISA_NAMES } from "./tools.ts"
+import { PROCESSOR_TOOL_NAMES } from "./tools.ts"
 import { imageType } from "../utils/media.ts"
 import type { Window } from "./invocation.ts"
-import { REASONING_WALL_CAUSE } from "../model.ts"
+import { REASONING_WALL_CAUSE, contextContent, invocationMetadata, renderBlock, MEMORY_CONTEXT_INSTRUCTIONS } from "../model.ts"
 
 /** Image bytes a result carries into the window as a media part; a larger image is named, not carried. */
 const MEDIA_BYTES = 5 * 1024 * 1024
@@ -40,9 +40,9 @@ const reasoningRests = (memory: Memory, value: Address, whole: boolean): string 
   let text: string
   try { text = decodeUtf8(block.data()) } catch { return "" }
   if (text.trim() === "") return ""
-  if (whole) return ` The reasoning, whole, as it stood when the wall came:\n${text}`
+  if (whole) return ` The reasoning, whole, as it stood when the wall came:\n${renderBlock(reference(value), text)}`
   const tail = text.length > REASONING_TAIL_CHARS ? `\u2026${text.slice(-REASONING_TAIL_CHARS)}` : text
-  return ` Its last lines, where it stood when the wall came:\n${tail}`
+  return ` Its last lines, where it stood when the wall came:\n${renderBlock(reference(value), tail, "projection")}`
 }
 
 /** A window quoted as data: every message under its role, an assistant's calls spelled with their arguments, a
@@ -52,7 +52,7 @@ const quotedConversation = (messages: readonly ContextMessage[]): string => mess
     ? `assistant${message.calls === undefined || message.calls.length === 0 ? "" : `, calling ${message.calls.map((call) => `${call.tool} ${JSON.stringify(call.args)}`).join("; ")}`}`
     : message.role === "tool" ? `tool result for call ${message.call}`
     : "source" in message ? ("call" in message ? `machine, the result of call ${message.call}` : "machine") : "user"
-  const body = message.content.map((part) => part.kind === "text" ? part.text : `[${part.mediaType}, ${part.data.length} bytes, at sha256:${part.address}]`).join("\n")
+  const body = [...contextContent(message).map((part) => part.kind === "text" ? part.text : `[${part.mediaType}, ${part.data.length} bytes, at sha256:${part.address}]`), ...(message.role === "assistant" ? (message.calls ?? []).map(invocationMetadata).filter(value => value !== undefined) : [])].join("\n")
   return `--- message ${index + 1}, ${head}\n${body}`
 }).join("\n\n")
 
@@ -89,7 +89,7 @@ const scrolled = (messages: readonly ContextMessage[], mediaBytes: number): read
       changed = true
       return { kind: "text", text: `[${part.mediaType.split("/")[0]} did not ride this window: ${part.mediaType}, ${part.data.length} bytes, at sha256:${part.address}; ${mediaRoad(part.mediaType, part.data.length)}]` }
     })
-    out.unshift(changed ? Object.freeze({ ...message, content: Object.freeze(content) }) : message)
+    out.unshift(changed ? Object.freeze({ ...message, view: "projection", content: Object.freeze(content) }) : message)
   }
   return out
 }
@@ -339,6 +339,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   const descriptorName = (tool: Address): string => contexts.find(binding => binding.address.equals(tool))?.definition.name
     ?? (tool.equals(invoked.target) ? descriptor.name : readContextDescriptor(memory, tool).name)
   const addresses = new Set<string>(text.edges.filter((edge) => system.includes(reference(edge))).map(String))
+  addresses.add(systemAddress.toString())
   addresses.add(invoked.argument.toString())
   const argument = memory.get(invoked.argument)
   if (argument === undefined) throw new Error(`argument does not stand: ${invoked.argument}`)
@@ -349,11 +350,11 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   // the task stands in the system region: the argument is the frame's task, constant for the frame's life, so it rides
   // the system text whole, or its head with its address past TASK_BYTES, and never leaves the window with the base;
   // the opening message names only its address (regex-chess 2026-09-08: seventy generations after compaction with
-  // neither the task nor its acceptance in sight). An empty argument pins nothing: the work is in the messages.
+  // neither the task nor its acceptance in sight). An empty argument is named too; its work is in the messages.
   const emptyArgument = isJsonObject(argumentJson) && Object.keys(argumentJson).length === 0
   const spelledArgument = typeof argumentJson === "string" ? argumentJson : renderedArgument
-  const pin = emptyArgument ? undefined : `The argument of this invocation${spelledArgument.length > TASK_BYTES ? `, its first ${TASK_BYTES} characters (the whole stands at ${argumentAddress}; load reads it)` : ""}:\n${spelledArgument.slice(0, TASK_BYTES)}`
-  const pinned = pin === undefined ? system : `${system}\n\n${pin}`
+  const pin = `The argument of this invocation${spelledArgument.length > TASK_BYTES ? `, its first ${TASK_BYTES} characters (the whole stands at ${argumentAddress}; load reads it)` : ""}:\n${renderBlock(argumentAddress, spelledArgument.slice(0, TASK_BYTES), argumentJson === undefined || spelledArgument.length > TASK_BYTES ? "projection" : "content")}`
+  const pinned = `${MEMORY_CONTEXT_INSTRUCTIONS}\n\n${renderBlock(reference(systemAddress), system)}\n\n${pin}`
   let newestWall: Readonly<{ index: number; older: ContextMessage }> | undefined
   const messages: ContextMessage[] = [{
     role: "user",
@@ -513,6 +514,8 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
         role: "user",
         source: "machine",
         observation: true,
+        address: reference(event.value),
+        view: "projection",
         // The observation is data: a sample of the machine's state with no conversational framing to echo.
         // the gauge speaks: the sample rides as words in the model's units; the snapshot of open children rides as
         // data only while one is open, its exact arguments being what the model must read.
@@ -520,8 +523,9 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       })
     }
     if (event.kind === "input") {
+      addresses.add((event.contentAddress ?? address).toString())
       for (const visible of contentEdges(event.content)) addresses.add(visible.toString())
-      deliver({ role: "user", content: contentParts(memory, event.content) })
+      deliver({ role: "user", address: reference(event.contentAddress ?? address), view: event.contentAddress === undefined ? "record" : "content", content: contentParts(memory, event.content) })
     }
     if (event.kind === "rejection") {
       // the cut rests: the words that streamed before a cut stand as data the rejection names, never as a decision.
@@ -544,16 +548,18 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       const projected = invocations.map((item) => toolCall(argumentBlock(item.argument), item, contexts, tools, resultBytes))
       for (const item of invocations) if (tools.addressed(item.tool)?.definition.name === "load") coverage.asked("load", jsonValue(argumentBlock(item.argument)))
       for (const visible of projected.flatMap((held) => held.addresses)) addresses.add(visible.toString())
-      const calls = projected.map(({ call }, slot) => ({ id: requestId(address, slot), ...call }))
+      const calls = projected.map(({ call }, slot) => ({ id: requestId(address, slot), ...call, request: reference(address), argument: reference(invocations[slot]!.argument), target: reference(invocations[slot]!.tool) }))
+      for (const item of invocations) { addresses.add(item.argument.toString()); addresses.add(item.tool.toString()) }
+      if (words.length > 0) addresses.add((event.contentAddress ?? address).toString())
       if (event.source === undefined) for (const call of calls) pending.add(call.id)
       if (calls.length > 0) addresses.add(address.toString())
       // A machine-initiated routine is named as the running list names it, never as an anonymous raw call.
       if (event.source === "machine") deliver({ role: "user", source: "machine", content: [{ kind: "text", text: `Machine initiated these invocations: ${JSON.stringify(invocations.map((item, slot) => {
         const argument = argumentBlock(item.argument)
         const args = argument.data().length <= resultBytes ? inlineValue(argument) : undefined
-        return { invocation: requestId(address, slot), tool: descriptorName(item.tool), target: reference(item.tool), ...(args === undefined ? { argumentAddress: reference(item.argument) } : { args }) }
+        return { invocation: requestId(address, slot), request: reference(address), tool: descriptorName(item.tool), target: reference(item.tool), argumentAddress: reference(item.argument), ...(args === undefined ? {} : { args }) }
       }))}` }] })
-      else messages.push({ role: "assistant", content: contentParts(memory, words), ...(calls.length === 0 ? {} : { calls }), ...continuationProjection(memory, event) })
+      else messages.push({ role: "assistant", ...(words.length === 0 ? {} : { address: reference(event.contentAddress ?? address), view: event.contentAddress === undefined ? "record" as const : "content" as const }), content: contentParts(memory, words), ...(calls.length === 0 ? {} : { calls }), ...continuationProjection(memory, event) })
       // A cut that ended the generation after complete calls: the calls were made, and the loss is stated after their
       // receipts, where the deferred delivery lands it.
       if (event.limit !== undefined) deliver({ role: "user", source: "machine", content: [{ kind: "text", text: `This generation was cut: ${event.limit}` }] })
@@ -562,14 +568,15 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       const block = memory.get(event.value)!
       addresses.add(event.value.toString())
       for (const visible of block.edges) addresses.add(visible.toString())
-      messages.push({ role: "assistant", content: contentParts(memory, decodeContent(block)), ...continuationProjection(memory, event) })
+      messages.push({ role: "assistant", address: reference(event.value), content: contentParts(memory, decodeContent(block)), ...continuationProjection(memory, event) })
     }
     if (event.kind === "selection") {
       const frame = contextFrame(memory, event.head, read)
       const id = requestId(frame.request, frame.slot)
       if (!selected.has(id)) {
         const request = read(frame.request)
-        const message: Extract<ContextMessage, { role: "tool" }> = { role: "tool", call: id, address: reference(event.head), content: [{ kind: "text", text: JSON.stringify({
+        addresses.add(frame.request.toString())
+        const message: Extract<ContextMessage, { role: "tool" }> = { role: "tool", call: id, address: reference(frame.request), view: "record", content: [{ kind: "text", text: JSON.stringify({
         invocation: id,
         status: "running",
         message: `This call successfully started child invocation ${id}. The child is running; this receipt is not its final answer. Its result or execution error will be delivered automatically in a later machine message with invocation "${id}". You do not need to poll or call the routine again to receive it. Calling the routine again starts a separate child, even with identical arguments. Continue any independent work you have. Otherwise, end your assistant turn without tool calls to wait; the machine will resume you when a child result or new input arrives.`,
@@ -609,8 +616,8 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       const projection = resultProjection(memory, event, terminal, invoked.request, resultBytes, read, window, args, repeated)
       for (const address of projection.addresses) addresses.add(address.toString())
       const request = read(event.request)
-      if (terminal === undefined && !(request.kind === "output" && request.source === "machine")) receipt({ role: "tool", call: id, address: reference(event.value), content: projection.content })
-      else deliver({ role: "user", source: "machine", call: id, address: reference(event.value), content: projection.content })
+      if (terminal === undefined && !(request.kind === "output" && request.source === "machine")) receipt({ role: "tool", call: id, address: reference(event.value), view: "projection", content: projection.content })
+      else deliver({ role: "user", source: "machine", call: id, address: reference(event.value), view: "projection", content: projection.content })
       selected.delete(id)
     }
     if (event.kind === "output" || event.kind === "return" || event.kind === "rejection") {
@@ -636,24 +643,30 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     for (const message of messages) {
       // A rejection spells what was refused; a spelling there prints nothing, or the refusal would mint what it refused.
       if ("rejection" in message && message.rejection === true) continue
-      if ("address" in message) printed.add(message.address.slice(7))
+      if (message.address !== undefined) printed.add(message.address.slice(7))
       for (const part of message.content) {
         if (part.kind === "data") printed.add(part.address)
         let text: string
         try { text = part.kind === "text" ? part.text : decodeUtf8(part.data) } catch { continue }
         mark(text)
       }
-      if (message.role === "assistant") for (const call of message.calls ?? []) mark(JSON.stringify(call.args))
+      if (message.role === "assistant") for (const call of message.calls ?? []) { mark(JSON.stringify(call.args)); mark(invocationMetadata(call) ?? "") }
     }
     for (const address of addresses) if (!printed.has(address) && !kept.has(address)) addresses.delete(address)
   }
+  const offeredTools: Context["tools"] = [
+    ...contexts.map(binding => ({ ...binding.definition, address: reference(binding.address) })),
+    ...tools.bindings.filter(binding => PROCESSOR_TOOL_NAMES.has(binding.definition.name) || descriptor.tools.some(held => held.equals(binding.address))).map(binding => ({ ...binding.definition, address: reference(binding.address) })),
+    callDefinition,
+  ]
+  for (const tool of offeredTools) if (tool.address !== undefined) addresses.add(tool.address.slice(7))
   const visible = Object.freeze([...addresses].sort())
   // The window speaks short: every whole visible reference in the window's text is spelled by its unique short
   // prefix; the record under it keeps the whole address, and the model may answer in either spelling.
   const spellings = shortSpellings(visible)
   const spoken = (message: ContextMessage): ContextMessage => {
     const content = message.content.map((part): MessagePart => part.kind === "text" ? { kind: "text", text: shortened(spellings, part.text) } : part)
-    const calls = message.role === "assistant" && message.calls !== undefined ? message.calls.map((call) => ({ ...call, args: shortValue(spellings, call.args) })) : undefined
+    const calls = message.role === "assistant" && message.calls !== undefined ? message.calls.map((call) => ({ ...call, args: shortValue(spellings, call.args), ...(call.request === undefined ? {} : { request: shortened(spellings, call.request) }), ...(call.argument === undefined ? {} : { argument: shortened(spellings, call.argument) }), ...(call.target === undefined ? {} : { target: shortened(spellings, call.target) }) })) : undefined
     return Object.freeze({ ...message, content: Object.freeze(content), ...(calls === undefined ? {} : { calls: Object.freeze(calls) }) })
   }
   // The window stands before it is offered: every visible Block, and the system of every callable one, is read
@@ -662,14 +675,14 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   const context = Object.freeze({
     request: invoked.request,
     // The pinned argument speaks short as the messages do; the descriptor's own words stand as their author wrote them.
-    system: pin === undefined ? system : `${system}\n\n${shortened(spellings, pin)}`,
+    system: `${MEMORY_CONTEXT_INSTRUCTIONS}\n\n${renderBlock(shortened(spellings, reference(systemAddress)), system)}\n\n${shortened(spellings, pin)}`,
     messages: Object.freeze(scrolled(messages, mediaBytes).map(spoken)),
     // the tool list is fixed at birth: the same surface every generation of the frame, `call` included; the return
     // cycle keeps the prefix: the frame's last generation declares the same tools and accepts no call, so its words
     // are the return and the request's cached prefix stands (a tool-less last request read 3% of its window from
     // cache on 2026-09-08). The tool list is the surface: the descriptor's routines, the world's tools it names, and
     // the record's own load, store, history, diff, referrers and call; nothing unnamed (a summarizer holding bash once did the task instead).
-    tools: Object.freeze([...contexts.map((binding) => binding.definition), ...tools.bindings.filter((binding) => ISA_NAMES.has(binding.definition.name) || descriptor.tools.some((held) => held.equals(binding.address))).map((binding) => binding.definition), callDefinition]),
+    tools: Object.freeze(offeredTools.map(tool => Object.freeze(tool))),
     ...(lastGeneration ? { toolChoice: "none" as const } : {}),
     addresses: visible,
   })

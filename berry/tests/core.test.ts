@@ -1,3 +1,4 @@
+import { systemOf, pinnedArgument, blockPayload } from "../scripts/eval-value.ts"
 import { Build } from "../composition/build.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
@@ -261,7 +262,7 @@ test("Processor lowers a ContextDescriptor tool to canonical invocation and pres
   const initial = processor.compile(origin)
   assert.ok(initial.tools.some((tool) => tool.name === "child"))
   assert.equal(Object.isFrozen(initial.addresses), true)
-  assert.equal(initial.addresses.includes(child.toString()), false)
+  assert.equal(initial.addresses.includes(child.toString()), true, "the tool definition names its source")
   const input = processor.input(origin, [{ kind: "text", text: "run" }])
   let caller = processor.step(processor.state(input), ScriptedModel.call("child", { job: "x" }))
   const waiting = processor.state(caller)
@@ -271,7 +272,7 @@ test("Processor lowers a ContextDescriptor tool to canonical invocation and pres
   assert.ok(frame !== undefined)
   const redundant = appendEvent(memory, { kind: "selection", predecessor: caller, head: frame })
   assert.throws(() => processor.state(redundant), /selection does not advance/)
-  assert.equal(processor.compile(caller).addresses.includes(child.toString()), false)
+  assert.equal(processor.compile(caller).addresses.includes(child.toString()), true, "the invocation metadata names its target")
   const childRegisters = processor.registers(frame)
   const frameEvent = readEvent(memory, frame)
   assert.equal(frameEvent.kind, "frame")
@@ -279,7 +280,8 @@ test("Processor lowers a ContextDescriptor tool to canonical invocation and pres
   assert.equal(childRegisters.tag.toString(), origin.toString())
   assert.equal(computationStart(childRegisters).toString(), frame.toString())
   const childContext = processor.compile(frame)
-  assert.equal(childContext.system, 'CHILD\n\nThe argument of this invocation:\n{"job":"x"}', "the task stands in the system region")
+  assert.equal(systemOf(childContext), "CHILD")
+  assert.equal(pinnedArgument(childContext), '{"job":"x"}', "the task stands in its addressed system region")
   const opening = messageText(childContext.messages[0]).match(/^Execute this invocation using your instructions\. The argument stands in your system text; its address is (sha256:[0-9a-f]{12,64})\.$/)
   assert.ok(opening !== null)
   assert.equal(whole(childContext, opening[1]!).toString(), appendValue(memory, { job: "x" }).toString())
@@ -321,7 +323,7 @@ test("raw call retains its argument identity and projects its exact JSON operand
   const held = opened.kind === "frame" ? invocationAt(memory, opened.request, opened.slot) : undefined
   assert.ok(held?.kind === "invoke")
   assert.ok(held?.kind === "invoke" && held.argument.equals(supplied))
-  assert.match(processor.compile(frame).system, /The argument of this invocation:\n\{"query":"value"\}/)
+  assert.equal(pinnedArgument(processor.compile(frame)), '{"query":"value"}')
   const replayed = processor.compile(caller)
   const replay = replayed.messages.findLast(message => message.role === "assistant")
   assert.deepEqual(replay?.role === "assistant" ? replay.calls?.[0]?.args : undefined, { tool: spelled(replayed, child), argument: { query: "value" } })
@@ -372,7 +374,7 @@ test("large historical operands stay addressable without expanding the call hist
   assert.deepEqual(requested?.parameters["properties"], { tool: { type: "string", pattern: REFERENCE_PATTERN }, argument: {} })
 })
 
-test("a noncallable target rejection hints only a unique already-visible callable", () => {
+test("a noncallable target rejection does not guess among explicitly addressed tools", () => {
   const memory = volatileMemory()
   const child = descriptor(memory, "child", "CHILD")
   const other = descriptor(memory, "other", "OTHER")
@@ -386,7 +388,7 @@ test("a noncallable target rejection hints only a unique already-visible callabl
   const rejected = processor.step(processor.state(origin), ScriptedModel.call("call", { tool: reference(data), argument: {} }))
   const event = readEvent(memory, rejected)
   assert.ok(event.kind === "rejection")
-  assert.ok(event.reason.includes(`The only visible callable reference is ${reference(child)}`))
+  assert.ok(!event.reason.includes("The only visible callable reference"), "the Processor tool definitions are visible callable sources too")
   assert.ok(!event.reason.includes(reference(other)))
   assert.match(event.reason, /No invocation was recorded/)
   assert.deepEqual(processor.compile(rejected).addresses, visible)
@@ -428,7 +430,7 @@ test("loading a graph exposes callable references without promoting data or hidd
   assert.deepEqual(exportBundle(memory, head), before)
   const wire = responsesInput(context).at(-1)
   assert.ok(wire?.type === "function_call_output" && typeof wire.output === "string")
-  assert.deepEqual(JSON.parse(wire.output).result, spoken(context, {
+  assert.deepEqual(JSON.parse(blockPayload(wire.output)).result, spoken(context, {
     address: reference(directory), value: { data: reference(data), program: reference(child) },
   }))
   const waiting = processor.state(processor.step(processor.state(head), ScriptedModel.call("call", { tool: reference(child), argument: { n: 3 } })))
@@ -449,9 +451,9 @@ test("store observations retain structured values and opaque Blocks retain their
     const shown = processor.compile(head)
     const projected = responsesInput(shown).at(-1)
     assert.ok(projected?.type === "function_call_output" && typeof projected.output === "string")
-    const result = JSON.parse(projected.output).result as { address: string; value: Json }
+    const result = JSON.parse(blockPayload(projected.output)).result as { address: string; value: Json }
     const stored = appendValue(memory, value)
-    assert.deepEqual(JSON.parse(projected.output).result, spoken(shown, { address: reference(stored), value }))
+    assert.deepEqual(JSON.parse(blockPayload(projected.output)).result, spoken(shown, { address: reference(stored), value }))
     assert.equal(result.address.length, REFERENCE_PREFIX.length + SHORT_HEX, "the window speaks short: the window spells the stored address by its unique short prefix")
     head = processor.step(processor.state(head), ScriptedModel.call("load", { from: result.address }))
     const loading = invocationAt(memory, head, 0)
@@ -461,14 +463,14 @@ test("store observations retain structured values and opaque Blocks retain their
     head = await executeResult(processor, memory, head)
     const loaded = responsesInput(processor.compile(head)).at(-1)
     assert.ok(loaded?.type === "function_call_output" && typeof loaded.output === "string")
-    assert.deepEqual(JSON.parse(loaded.output).result, result)
+    assert.deepEqual(JSON.parse(blockPayload(loaded.output)).result, result)
   }
   const origin = processor.origin(root, appendValue(memory, { source: reference(opaque) }))
   const head = await executeResult(processor, memory, processor.step(processor.state(origin), ScriptedModel.call("load", { from: reference(opaque) })))
   const opened = processor.compile(head)
   const projected = responsesInput(opened).at(-1)
   assert.ok(projected?.type === "function_call_output" && typeof projected.output === "string")
-  const result = JSON.parse(projected.output).result
+  const result = JSON.parse(blockPayload(projected.output)).result
   assert.equal(result.address, spelled(opened, opaque))
   assert.equal(result.value, undefined)
   assert.match(result.content, /^\{"edge":0\}\nedges/)
@@ -508,6 +510,7 @@ test("load and store invoke the graph values they expose", async () => {
   const storeCall = storing.messages.at(-1)
   assert.deepEqual(storeCall?.role === "assistant" ? storeCall.calls?.[0] : undefined, {
     id: `${head}:0`, tool: "store", args: spoken(storing, storeArgs),
+    request: spelled(storing, head), argument: spelled(storing, storeInvocation.argument), target: spelled(storing, storeInvocation.tool),
   })
   head = await executeResult(processor, memory, head)
   assert.deepEqual(memory.get(stored)?.data(), data)
@@ -527,6 +530,7 @@ test("load and store invoke the graph values they expose", async () => {
   const loadCall = loading.messages.at(-1)
   assert.deepEqual(loadCall?.role === "assistant" ? loadCall.calls?.[0] : undefined, {
     id: `${loadRequest}:0`,
+    request: spelled(loading, loadRequest), argument: spelled(loading, loadInvocation.argument), target: spelled(loading, loadInvocation.tool),
     tool: "load",
     args: { from: spelled(loading, stored) },
   }, "the whole address the model wrote is canonical in the record above and spelled short in the window")
@@ -550,7 +554,7 @@ test("result projection folds every large Block and load reads bounded spans", a
   assert.ok(processor.compile(head).addresses.includes(stored.toString()))
   const wire = responsesInput(processor.compile(head)).at(-1)
   assert.ok(wire?.type === "function_call_output" && typeof wire.output === "string")
-  assert.deepEqual(JSON.parse(wire.output).result, { address: spelled(processor.compile(head), stored), content: folded })
+  assert.deepEqual(JSON.parse(blockPayload(wire.output)).result, { address: spelled(processor.compile(head), stored), content: folded })
 
   head = processor.step(processor.state(head), ScriptedModel.call("load", { from: reference(lines), start_line: 2, end_line: 3 }))
   head = await executeResult(processor, memory, head)
@@ -563,7 +567,7 @@ test("result projection folds every large Block and load reads bounded spans", a
   assert.equal(windowed?.role === "tool" ? windowed.address : undefined, reference(lines), "a load window never mints a new Block: the result is the source")
   assert.equal(decodeJson(memory.get(stored)!.data()), "abcdefgh")
   const invoked = processor.origin(root, stored)
-  assert.match(processor.compile(invoked).system, /The argument of this invocation:\nPartial view of this Block\./, "a large argument is pinned as its head")
+  assert.match(pinnedArgument(processor.compile(invoked))!, /^Partial view of this Block\./, "a large argument is pinned as its head")
   assert.equal(processor.compile(invoked).messages.length, 1)
 })
 
@@ -648,7 +652,7 @@ test("stop hands off visible artifact references and never grants a hidden addre
   const launched = processor.step(processor.state(joined), ScriptedModel.call("call", { tool: reference(program), argument: reference(payload) }))
   const running = processor.state(launched)
   assert.equal(running.status, "ready")
-  assert.equal(running.status === "ready" ? processor.compile(running.children[0]!.head).system : "", "PROGRAM\n\nThe argument of this invocation:\npayload", "the child's task, a raw text argument, is pinned as it is")
+  assert.equal(running.status === "ready" ? pinnedArgument(processor.compile(running.children[0]!.head)) : "", "payload", "the child's task, a raw text argument, is pinned as it is")
   assert.match(running.status === "ready" ? messageText(processor.compile(running.children[0]!.head).messages[0]) : "", /^Execute this invocation using your instructions\. The argument stands in your system text/)
 })
 
@@ -747,7 +751,7 @@ test("a child handoff keeps its own call and message identity beside one-level b
   assert.deepEqual(exportBundle(memory, caller), before, "presentation writes no Blocks")
   const native = responsesInput(context).at(-1)
   assert.ok(native?.type === "message" && native.role === "user")
-  assert.equal(native.content, part.text, "the adapter forwards Processor's presentation without adding its own semantics")
+  assert.equal(blockPayload(native.content as string), part.text, "the adapter encloses Processor's presentation with its declared source")
 })
 
 test("small child-result previews share one allowance instead of multiplying it by edge count", () => {
@@ -1161,7 +1165,7 @@ test("nested ContextDescriptor visibility and scheduling derive only from direct
     generate: async (context) => {
       if (pendingCalls(context).length > 0) return { items: [], finishReason: "stop" }
       const results = resultMessages(context).length
-      const current = context.system
+      const current = systemOf(context)
       if (current === "A") return ScriptedModel.say("A_DONE")
       if (current === "B") return ScriptedModel.say("B_DONE")
       if (current === "MIDDLE" && results === 0) {

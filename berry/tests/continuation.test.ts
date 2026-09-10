@@ -9,6 +9,7 @@ import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { Processor } from "../processor/processor.ts"
 import { readEvent } from "../processor/record.ts"
+import { reference } from "../processor/references.ts"
 import { encodeJson } from "../utils/json.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import type { Context } from "../model.ts"
@@ -61,7 +62,14 @@ test("Responses output items and native batch IDs survive fresh adapter and Bund
   assert.equal(request["previous_response_id"], undefined)
   assert.deepEqual(request["include"], ["reasoning.encrypted_content"])
   const wire = request["input"]
-  assert.deepEqual(wire.slice(1, 5), outputItems)
+  assert.match(wire[1].content, /berry_invocation/)
+  assert.deepEqual(wire[2], reasoning)
+  assert.deepEqual(wire[3], { ...commentary, content: [
+    { type: "output_text", text: `<berry_block source="processor" ref="${reference(recorded.contentAddress!)}" view="content">\n<content>`, annotations: [] },
+    ...commentary.content,
+    { type: "output_text", text: "</content>\n</berry_block>", annotations: [] },
+  ] })
+  assert.deepEqual(wire.slice(4, 6), calls, "native arguments and IDs remain exact")
   assert.deepEqual(wire.filter((item: any) => item.type === "function_call_output").map((item: any) => item.call_id), ["native_2", "native_1"])
   assert.equal(wire.at(-2).type, "function_call_output")
   assert.equal(wire.at(-1).role, "user", "the machine observation is the tail of the window")

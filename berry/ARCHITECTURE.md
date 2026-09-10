@@ -406,9 +406,14 @@ text(value) | data(address, mediaType)
 `data` projects the addressed Block's
 bytes as a native model content part under a canonical lowercase IANA media
 type. On outside input, and on binary Model output, Processor first appends the
-bytes as a leaf and records `data(address, mediaType)` in content. Input and
-nonterminal output carry that content inline; a return addresses its Content
-Block. Both retain the bytes in the execution closure. There is no Blob,
+bytes as a leaf and records `data(address, mediaType)` in content. Input,
+nonterminal output and return address an ordinary canonical Content Block.
+An output keeps invocation items in place and indexes its non-invocation items
+into that Content sequence. The content stands before its execution record;
+it has no predecessor edge. Outside text binds no printed references, while
+accepted Model text binds its validated references. Historical inline records
+remain readable and are identified as record views, never as independent values.
+All retain the bytes in the execution closure. There is no Blob,
 Attachment, Media Block, registry, URL, filename, or encoding in Memory.
 
 There is no mutable event. A later fact is another Block whose `predecessor`
@@ -443,6 +448,33 @@ the imported Bundle.
 
 ## 10. Context compilation and addressability
 
+Every Memory-backed value shown in Context names its standing source explicitly.
+Message `address` and `view` carry that provenance separately from raw content;
+native calls carry their request, argument and target references plus the stable
+invocation ID. The source is the Content Block for input and assistant words,
+the returned value for results, the sample for observations, and the request
+record for running receipts. Private child frame heads are not exposed by receipts.
+The descriptor's system and the pinned argument each name their own source.
+Native tool descriptions name their descriptor or connected-tool Block as a
+projection; the native name and parameter schema remain unchanged. The synthetic
+raw `call` definition has no invented Block.
+Synthetic role framing and correction prose need no invented Block.
+
+`model.ts` owns the one presentation spelling: a `berry_block` element with
+`source="processor"`, `ref` and `view`, enclosing a `content` element containing
+the actual displayed payload. Adapters render this from the explicit provenance;
+they do not discover addresses in text. Nested data parts name their byte Blocks.
+`view="projection"` marks derived facts, scrolled media or bounded excerpts;
+`view="record"` names a record rather than an independent content value.
+Range notices continue to identify the shown extent. Native call metadata uses
+`berry_invocation`; argument values are never modified to carry metadata.
+These tags are presentation, not an authority or an XML parsing protocol: content
+may itself contain tags. Native roles keep their meaning. Models produce content
+normally; only after storage can a later request show its address. Compilation
+does not append Blocks. Visible source references participate in the same bounded
+address authority and base pruning as all other shown references. Passing a
+content reference transfers that value's closure, not its execution predecessor.
+
 `Processor.setBase(head, value)` records `base(predecessor=head, value)` on a
 ready computation. `value` must already stand on that computation's own line,
 or name its caller's base at the frame's fixed predecessor snapshot, and begin
@@ -458,7 +490,7 @@ cannot split a native call from its receipts or a deferred delivery from the
 response ahead of it. An in-flight generation cannot commit across a base write;
 its original snapshot no longer describes the selected window. Opaque provider
 continuation preceding the write is dropped, while later continuation remains.
-Direct address visibility comes only from the selected messages and system;
+Direct address visibility comes only from the selected messages, system and tool descriptions;
 displaced blocks remain immutable in the execution closure. Replaying that
 closure restores the same base and window. Window validation may inspect the
 earlier execution prefix to reconstruct pairing and delivery order; that prefix
@@ -490,13 +522,14 @@ tools    = direct ContextDescriptors + connected tools + visible raw call
 ```
 
 The execution line is an event stream; the Model boundary is a message stream.
-At origin and at a new frame, `base = head`. That boundary projects the invocation
-argument exactly once as the first
-user message; this derived message is not an `input` event. It begins with
-`Execute this invocation using your instructions.`, then a blank line and
-`Argument: <rendered value>` followed by `Argument address: <reference>`.
-The same execution directive applies to every origin and child frame, including
-an empty-object argument: the program has already been invoked. It changes only
+At origin and at a new frame, `base = head`. The invocation argument is rendered
+once in its own addressed region after the descriptor's system text; this pin
+survives a base move. The first user message is a derived execution directive,
+not an `input` event. It begins with `Execute this invocation using your instructions.`,
+then names the pinned argument's address or states that the argument is empty.
+The same execution directive applies to every origin and child frame: the
+program has already been invoked. Even an empty-object argument names its Block
+in the system region. This changes only
 the Context presentation, never the argument Block or its identity. Input becomes
 its user content, output becomes an assistant message with optional calls, and a
 rejected invalid Generation becomes one user-role correction for the next Model
@@ -640,7 +673,13 @@ retains the complete ordered output items, including reasoning, encrypted state,
 message phase, native call IDs and argument strings, with provider, model and
 endpoint identity. It replays them only for the same identity with unchanged
 projected content, call names and argument values, mapping results to those
-retained IDs. An incompatible Model
+retained IDs. Source wrappers are inserted as separate visible text parts around
+native assistant content, preserving its original parts, annotation coordinates,
+phase and opaque items. Multiple native messages are projections of the same
+Content Block. Invocation metadata precedes the batch and names each stable
+invocation ID; it adds no native call or argument. A native generated-image
+act remains intact and its bytes are additionally projected through the ordinary
+addressed media presentation. An incompatible Model
 or a transformed historical call receives ordinary visible history without that
 opaque continuation. Unknown formats are not interpreted. Request admission
 counts the full encoded continuation; it is never silently truncated. Public
@@ -965,9 +1004,9 @@ still present, it reproduces the named call; otherwise it renders raw
 `call {tool: "sha256:...", argument: "sha256:..."}`. Raw `call` selects its tool by
 reference and lowers its argument through the same rule. The transient
 name-to-Address bindings are derived afresh and are never stored as names in
-Memory. A raw projection always makes its tool Address visible and makes the
-argument Address visible only when it prints that exact spelling. A named
-projection exposes only argument edges whose exact reference literals it prints.
+Memory. Every call projection explicitly prints its request, target and argument
+sources beside the call. Argument edges become visible only when their exact
+reference literals are shown.
 
 An Address is accepted from a Model only through the exact
 `sha256:<64 lowercase hex>` reference literal and only when that Address was
@@ -978,8 +1017,9 @@ set; those addresses become available for later invocations. An empty edge set
 has no rendering because it carries no address or authority. The projection does
 not recursively expand a closure. An edge of the system Block becomes
 addressable only when its exact spelling occurs in the rendered system text;
-an unprinted edge conveys no authority. ContextDescriptor and direct-tool Addresses are
-not made addressable merely because their ToolDefinitions became model tools.
+an unprinted edge conveys no authority. Offered ToolDefinitions explicitly name
+their ContextDescriptor or connected-tool Address in their description, making
+those sources addressable without exposing unprinted descendants.
 The window speaks short: a visible Block is spelled to the model by the first
 twelve hex digits of its address wherever that prefix is unique among the
 window's visible addresses (the whole address where two share them), and the
@@ -1093,9 +1133,10 @@ authority cannot reinterpret an immutable historical result.
 Inspection. `history {head, text?, offset?, limit?}` reads the predecessor line
 newest first, including head and stopping at the first origin or frame; it does
 not follow selection edges into children or cross a frame into its caller.
-Each row names the event, its kind, byte size and a bounded preview of its
-canonical JSON. The optional text is a case-sensitive literal search of those
-event bytes decoded as UTF-8, not of linked payloads or semantic assertions.
+Each row names the event, its kind, byte size and a bounded preview of its own
+message text, or canonical event JSON when it has no text. The optional text is
+a case-sensitive literal search of event JSON and its own input/output text,
+including addressed Content, not arbitrary linked payloads or semantic assertions.
 `load` reads the named event and its operand edges for exact evidence.
 
 `diff {before, after, mode?, offset?, limit?}` defaults to `value`: compare the

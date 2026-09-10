@@ -6,7 +6,7 @@ import { decodeUtf8 } from "../utils/utf8.ts"
 import { encodeJson, type Json } from "../utils/json.ts"
 import type { ToolDefinition } from "../model.ts"
 import { argumentEdge, argumentObject, exactArguments, type Tool, type ToolInvocation } from "./invocation.ts"
-import { readEvent } from "./record.ts"
+import { readEvent, isOutputContent } from "./record.ts"
 import { REFERENCE_PATTERN, reference } from "./references.ts"
 
 const addressSchema = { type: "string", pattern: REFERENCE_PATTERN } as const
@@ -67,7 +67,7 @@ class History implements Tool {
   readonly #limits: InspectionLimits
   readonly definition: ToolDefinition = {
     name: "history",
-    description: "Read execution events newest first from an explicit visible head, stopping at origin or frame. Returns event addresses and bounded previews; load an event for exact bytes and edges. text is an optional case-sensitive literal filter over recorded event JSON, not semantic search or linked payloads. offset/limit page matches; continue at next with the same head and text. No next means this computation segment is exhausted, never the whole Memory.",
+    description: "Read execution events newest first from an explicit visible head, stopping at origin or frame. Returns event addresses and bounded previews; load an event for exact bytes and edges. text is an optional case-sensitive literal filter over recorded event JSON and its own message content, not semantic search or arbitrary linked payloads. offset/limit page matches; continue at next with the same head and text. No next means this computation segment is exhausted, never the whole Memory.",
     parameters: { type: "object", required: ["head"], additionalProperties: false, properties: { head: addressSchema, text: { type: "string" }, ...pageSchema } },
   }
   constructor(bytes: number, limits: InspectionLimits) {
@@ -84,9 +84,11 @@ class History implements Tool {
       let cursor: Address | undefined = head
       while (cursor !== undefined) {
         const block = read.get(cursor)!
-        const event = readEvent({ get: () => block }, cursor)
+        const event = readEvent({ get: address => address.equals(cursor!) ? block : read.get(address) }, cursor)
         const text = decodeUtf8(block.data())
-        if (args.text === undefined || text.includes(args.text as string)) yield { value: { address: reference(cursor), kind: event.kind, preview: text.slice(0, 160).replace(/[\uD800-\uDBFF]$/, ""), bytes: block.data().length }, edges: [cursor] }
+        const content = event.kind === "input" ? event.content : event.kind === "output" ? event.items.filter(isOutputContent) : []
+        const words = content.filter(part => part.kind === "text").map(part => part.text).join("\n")
+        if (args.text === undefined || text.includes(args.text as string) || words.includes(args.text as string)) yield { value: { address: reference(cursor), kind: event.kind, preview: (words || text).slice(0, 160).replace(/[\uD800-\uDBFF]$/, ""), bytes: block.data().length }, edges: [cursor] }
         cursor = event.kind === "origin" || event.kind === "frame" ? undefined : event.predecessor
       }
     }

@@ -1,6 +1,6 @@
 ---
 name: channel-audit
-description: Audit the harness as the model's sensorimotor system. The afferent channels carry the world and the machine's own state to a stateless model (receipts, the gauge, rejections, the window); the efferent channels carry its acts back (calls, arguments, the ISA, the tool descriptions); the reflexes stand between them (walls, the reserve, salvage under a cut). Use when reading Terminal-Bench tapes for what the harness cost, when a tape shows waste without a visible failure, when deciding which channel a defect lives in, or before moving a budget constant.
+description: Audit the harness as the model's sensorimotor system. The afferent channels carry the world and the machine's own state to a stateless model (receipts, the gauge, rejections, the window); the efferent channels carry its acts back (calls, arguments, Processor operations, the tool descriptions); the reflexes stand between them (walls, the reserve, salvage under a cut). Use when reading Terminal-Bench tapes for what the harness cost, when a tape shows waste without a visible failure, when deciding which channel a defect lives in, or before moving a budget constant.
 ---
 
 # Channel audit
@@ -25,7 +25,7 @@ and the procedure.
 | Nociception | afferent | pain with a road: the cut and its channel, the wall, the loop guard, a refused write, the last generation's call | `processor/processor.ts` (the reasons), `adapters/responses-codec.ts` (`limit`), the refusals in every tool |
 | Attention and working memory | afferent | what reaches the brain at all, in what spelling and order: the task in the system region, the observation at the tail, short references, folds, pictures by recency, the summary's place | `processor/compile.ts`, `processor/compaction.ts` |
 | Motor map | efferent | what the brain believes its muscles do: tool descriptions, parameters, defaults, limits | the `definition` of every tool, `seed/*.md` for the residue |
-| Motor path | efferent | the act itself: calls, arguments, the ISA, the words | `adapters/responses-codec.ts`, `processor/instruction.ts`, `processor/processor.ts` |
+| Motor path | efferent | the act itself: calls, arguments, Processor operations, the words | `adapters/responses-codec.ts`, `processor/instruction.ts`, `processor/processor.ts` |
 | Reflexes | neither | what the body does without the brain: the reasoning wall and its ceiling, the generation wall, the reserve, the return cycle, the compactor's admission, the released line, complete calls under a cut | `composition/governor.ts` (`walls`), `machine.ts`, `adapters/responses-model.ts`, `processor/compaction.ts` |
 | Instinct | neither | teachings for the residue no mechanism closes | `seed/*.md` |
 

@@ -1,3 +1,4 @@
+import { systemOf } from "../scripts/eval-value.ts"
 import assert from "node:assert/strict"
 import { mkdtempSync, readFileSync, rmSync, realpathSync, mkdirSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -188,7 +189,7 @@ test("a mixed native batch closes with a routine receipt and a world-tool result
   const rootContexts: Context[] = []
   const model: Model = {
     generate: async (context) => {
-      if (context.system.split("\n")[0] === "CHILD") {
+      if (systemOf(context) === "CHILD") {
         await new Promise((resolve) => setTimeout(resolve, 5))
         return ScriptedModel.say("child done")
       }

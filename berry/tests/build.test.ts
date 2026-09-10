@@ -1,3 +1,4 @@
+import { systemOf, pinnedArgument } from "../scripts/eval-value.ts"
 import { resultMessages, pendingCalls, presentedResult, whole } from "../scripts/eval-value.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
@@ -121,11 +122,11 @@ test("a running shell builds and immediately calls a nested fanout program", asy
       if (pendingCalls(compiled).length > 0) return { items: [], finishReason: "stop" }
       const results = resultMessages(compiled)
       const calls = compiled.messages.flatMap((message) => message.role === "assistant" ? message.calls ?? [] : [])
-      const current = compiled.system.split("\n")[0]
+      const current = systemOf(compiled)
       if (current === "LEFT") return ScriptedModel.say("LEFT_OK")
       if (current === "RIGHT") return ScriptedModel.say("RIGHT_OK")
       if (current === "PROGRAM") {
-        assert.match(compiled.system, /The argument of this invocation:\n\{"job":"smoke"\}/)
+        assert.equal(pinnedArgument(compiled), '{"job":"smoke"}')
         if (results.length === 0) return ScriptedModel.bundle({ tool: "left", args: {} }, { tool: "right", args: {} })
         return ScriptedModel.say("PROGRAM_OK")
       }

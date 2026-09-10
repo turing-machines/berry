@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { pinnedArgument } from "../scripts/eval-value.ts"
 import test from "node:test"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { responsesInput } from "../adapters/responses-codec.ts"
@@ -74,7 +75,7 @@ test("child frames start at their own head and base does not transfer execution 
   assert.ok(childRegisters.base.equals(child.frame))
   assert.ok(childRegisters.head.equals(child.frame))
   assert.ok(childRegisters.tag.equals(origin))
-  assert.match(processor.compile(child.head).system, /The argument of this invocation:\n\{"n":3\}/, "the child's task is pinned in its system text")
+  assert.equal(pinnedArgument(processor.compile(child.head)), '{"n":3}', "the child's task is pinned in its system text")
   assert.doesNotMatch(text(processor.compile(child.head)), /fresh input|old input/)
   const inherited = processor.setBase(child.head, fresh)
   assert.match(text(processor.compile(inherited)), /fresh input/)
@@ -171,7 +172,7 @@ test("Machine restoration consumes the recorded base without a second state owne
     assert.match(text(context), /fresh input/)
     assert.doesNotMatch(text(context), /old response|original task/)
     // the task stands in the system region: the argument never leaves with the base
-    assert.match(context.system, /The argument of this invocation:\n\{"objective":"original task"\}/)
+    assert.equal(pinnedArgument(context), '{"objective":"original task"}')
     return ScriptedModel.say("done")
   } }) })
   machine.start()

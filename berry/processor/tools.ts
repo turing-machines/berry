@@ -9,7 +9,7 @@ import { inspectionTools, type InspectionLimits } from "./inspection.ts"
 
 export const LOAD_NAME = "load"
 /** The record's own tools, offered to every frame whatever its descriptor names. */
-export const ISA_NAMES: ReadonlySet<string> = new Set([LOAD_NAME, "store", "history", "diff", "referrers"])
+export const PROCESSOR_TOOL_NAMES: ReadonlySet<string> = new Set([LOAD_NAME, "store", "history", "diff", "referrers"])
 
 class Load implements Tool {
   readonly definition: ToolDefinition

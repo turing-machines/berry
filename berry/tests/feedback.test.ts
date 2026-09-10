@@ -1,3 +1,4 @@
+import { systemOf } from "../scripts/eval-value.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { responsesInput, assertRequestBytes } from "../adapters/responses-codec.ts"
@@ -215,8 +216,8 @@ test("Machine records shared admissions and local frame measurements before ever
     assert.deepEqual(new Processor(memory, options).compile(modelHeads.get(context.request)!), context)
     if (pendingCalls(context).length > 0) return { items: [], finishReason: "stop" }
     const completed = resultMessages(context)
-    if (context.system.split("\n")[0] === "root" && completed.length === 0) return ScriptedModel.bundle({ tool: "a", args: { n: 1 } }, { tool: "b", args: { n: 2 } })
-    if (context.system.split("\n")[0] === "root") assert.equal(completed.length, 2)
+    if (systemOf(context) === "root" && completed.length === 0) return ScriptedModel.bundle({ tool: "a", args: { n: 1 } }, { tool: "b", args: { n: 2 } })
+    if (systemOf(context) === "root") assert.equal(completed.length, 2)
     return ScriptedModel.say(context.system)
   } }
   const modelHeads = new Map<string, Address>()
@@ -246,7 +247,7 @@ test("Machine records shared admissions and local frame measurements before ever
     assert.equal(computation["request"], context.request)
     const admitted = (localSteps.get(context.request) ?? 0) + 1
     localSteps.set(context.request, admitted)
-    assert.deepEqual(computation["modelSteps"], context.system.split("\n")[0] === "root" ? { admitted } : { admitted, limit: 3, remaining: 3 - admitted })
+    assert.deepEqual(computation["modelSteps"], systemOf(context) === "root" ? { admitted } : { admitted, limit: 3, remaining: 3 - admitted })
     assert.equal(context.messages.filter(message => message.role === "user" && !("source" in message)).length, 1)
     const native = responsesInput(context)
     assert.equal(native.filter(message => JSON.stringify(message).includes("Machine observation for invocation")).length, 1)
