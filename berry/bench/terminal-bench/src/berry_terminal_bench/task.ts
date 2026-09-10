@@ -31,13 +31,20 @@ const SECOND_LOOK_FLOOR_MS = 90_000
 /** The paths the task names, as they stand on the computer at the look: a fact the look states, not a question it
  * asks (the look of 2026-09-09 asked the model to grade itself: 14 of 14 answered that every condition held). */
 const namedPaths = (instruction: string): string => {
-  // A segment never ends in a dot: the prose's full stop after a path is the sentence's, not the name's
-  // (query-optimize 2026-09-10: "/app/oewn.sqlite." stat'd as a literal, three standing files reported as not standing).
-  const paths = [...new Set(instruction.match(/(?<![\w.])\/(?:app|tmp|root|home|usr|etc|var|opt|data|logs)(?:\/[\w@+-]+(?:\.[\w@+-]+)*)+/g) ?? [])].slice(0, 12)
-  if (paths.length === 0) return ""
-  const stood = paths.map((path) => {
-    try { const stat = statSync(path); return `${path} stands (${stat.isDirectory() ? "a directory" : `${stat.size} bytes`})` } catch { return `${path} does not stand` }
-  })
+  // A segment never ends in a dot or a dash: the prose's full stop after a path is the sentence's, not the name's
+  // (query-optimize 2026-09-10: "/app/oewn.sqlite." stat'd as a literal, three standing files reported as not
+  // standing), and a template's "/app/pmars-<version>/" names no path. A deliverable the task names without a root
+  // (vm.js, image.c, input.tex, examples/cifar10/...) is resolved in the working directory and stated when it stands;
+  // a bare name that does not stand says nothing, since prose holds such tokens (circuit-fibsqrt, path-tracing,
+  // overfull-hbox 2026-09-10: every deliverable relative, none stated, the model stat'd them itself).
+  const absolute = [...new Set(instruction.match(/(?<![\w.])\/(?:app|tmp|root|home|usr|etc|var|opt|data|logs)(?:\/[\w@+]+(?:[-.][\w@+]+)*)+(?![\w<-])/g) ?? [])]
+  const relative = [...new Set(instruction.match(/(?<![\w/.@-])(?:[\w@+-]+\/)*[\w@+-]+\.[a-z][\w]{0,7}(?![\w/])/g) ?? [])].filter((name) => !absolute.some((path) => path.endsWith(`/${name}`)))
+  const stat = (path: string): string | undefined => { try { const held = statSync(path); return `${path} stands (${held.isDirectory() ? "a directory" : `${held.size} bytes`})` } catch { return undefined } }
+  const stood = [
+    ...absolute.slice(0, 12).map((path) => stat(path) ?? `${path} does not stand`),
+    ...relative.slice(0, 12).map((name) => { const seen = stat(name); return seen === undefined ? undefined : `${seen}, relative to ${process.cwd()}` }).filter((line): line is string => line !== undefined),
+  ]
+  if (stood.length === 0) return ""
   return ` The paths the task names, as they stand on the computer now: ${stood.join("; ")}.`
 }
 const secondLook = (seconds: number, instruction: string): string =>

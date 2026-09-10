@@ -7,7 +7,7 @@ import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { ToolDefinition } from "../model.ts"
 import { requestId } from "../processor/record.ts"
-import { appendValue, argumentEdge, argumentObject, exactArguments, type Tool, type ToolInvocation } from "../processor/invocation.ts"
+import { appendValue, argumentEdge, argumentObject, exactArguments, type Tool, type ToolInvocation, argumentOwners, type ArgumentOwners } from "../processor/invocation.ts"
 import { REFERENCE_PATTERN } from "../processor/references.ts"
 import type { Computer, ComputerLaunch } from "./computer.ts"
 import { Session, type Until } from "./session.ts"
@@ -72,8 +72,8 @@ const processName = (value: Json | undefined): string => {
   return value
 }
 
-const launchArguments = (name: string, args: Readonly<Record<string, Json>>, extra: readonly string[]): Readonly<{ command: string; cwd?: string; environment?: Readonly<Record<string, string>> }> => {
-  exactArguments(args, ["command"], ["cwd", "environment", ...extra])
+const launchArguments = (name: string, args: Readonly<Record<string, Json>>, extra: readonly string[], owners: ArgumentOwners): Readonly<{ command: string; cwd?: string; environment?: Readonly<Record<string, string>> }> => {
+  exactArguments(args, ["command"], ["cwd", "environment", ...extra], name, owners)
   const command = args["command"]
   if (typeof command !== "string" || command === "") throw new Error(`${name}.command must be a non-empty string`)
   const cwd = args["cwd"]
@@ -119,7 +119,7 @@ const untilArgument = (name: string, value: Json | undefined): Until | undefined
   return value
 }
 
-const stdinArguments = (memory: Memory, argument: Address, args: Readonly<Record<string, Json>>): Readonly<{
+const stdinArguments = (memory: Memory, argument: Address, args: Readonly<Record<string, Json>>, owners: ArgumentOwners): Readonly<{
   process: string
   text?: string
   from?: Address
@@ -127,7 +127,7 @@ const stdinArguments = (memory: Memory, argument: Address, args: Readonly<Record
   waitMs?: number
   until?: Until
 }> => {
-  exactArguments(args, ["process"], ["text", "from", "end", "waitMs", "until"])
+  exactArguments(args, ["process"], ["text", "from", "end", "waitMs", "until"], "stdin", owners)
   const process = processName(args["process"])
   const text = args["text"]
   const from = args["from"]
@@ -143,6 +143,8 @@ const stdinArguments = (memory: Memory, argument: Address, args: Readonly<Record
 
 export class ComputerTools {
   readonly tools: readonly Tool[]
+  /** The tools each argument belongs to, read from this world's own definitions: the road of an unknown argument. */
+  readonly #owners: ArgumentOwners
   readonly #computer: Computer
   readonly #outputBytes: number
   readonly #sessions = new Map<string, Session>()
@@ -164,6 +166,7 @@ export class ComputerTools {
     this.#outputBytes = outputBytes
     this.#observe = observeSafely(observe)
     this.tools = Object.freeze([this.#bash(), this.#spawn(), this.#stdin(), this.#stop()])
+    this.#owners = argumentOwners(this.tools.map((tool) => tool.definition))
     this.#revived = this.#revive()
   }
 
@@ -295,7 +298,7 @@ export class ComputerTools {
       definition,
       execute: (memory, invocation, signal) => this.#once(invocation, async () => {
         const args = argumentObject(memory, invocation.argument, "bash")
-        const launch = launchArguments("bash", args, ["input", "timeoutMs"])
+        const launch = launchArguments("bash", args, ["input", "timeoutMs"], this.#owners)
         const input = args["input"]
         if (input !== undefined && typeof input !== "string") throw new Error("bash.input must be a string")
         const asked = bound("bash.timeoutMs", args["timeoutMs"], BASH_WALL_MS)
@@ -391,7 +394,7 @@ export class ComputerTools {
       definition,
       execute: (memory, invocation, signal) => this.#once(invocation, async () => {
         const args = argumentObject(memory, invocation.argument, "spawn")
-        const launch = launchArguments("spawn", args, ["waitMs", "until"])
+        const launch = launchArguments("spawn", args, ["waitMs", "until"], this.#owners)
         const waitMs = withinRun(bound("spawn.waitMs", args["waitMs"], SPAWN_WAIT_MS), invocation)
         const until = untilArgument("spawn", args["until"])
         const id = requestId(invocation.request, invocation.slot)
@@ -427,7 +430,7 @@ export class ComputerTools {
     return {
       definition,
       execute: (memory, invocation, signal) => this.#once(invocation, async () => {
-        const args = stdinArguments(memory, invocation.argument, argumentObject(memory, invocation.argument, "stdin"))
+        const args = stdinArguments(memory, invocation.argument, argumentObject(memory, invocation.argument, "stdin"), this.#owners)
         await this.#revived
         const session = await this.#session(args.process)
         const id = [...this.#sessions.entries()].find(([, held]) => held === session)![0]
@@ -464,7 +467,7 @@ export class ComputerTools {
       definition,
       execute: (memory, invocation) => this.#once(invocation, async () => {
         const args = argumentObject(memory, invocation.argument, "stop")
-        exactArguments(args, ["process"])
+        exactArguments(args, ["process"], [], "stop", this.#owners)
         await this.#revived
         const session = await this.#session(processName(args["process"]))
         const id = [...this.#sessions.entries()].find(([, held]) => held === session)![0]

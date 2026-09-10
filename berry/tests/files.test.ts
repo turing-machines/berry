@@ -335,6 +335,12 @@ test("edit_file refusals teach: the closest lines for an absent anchor, the site
   let longLine = paragraph
   const prose: Files = { read: () => file(longLine), write: (_path, value) => { if (value.kind === "file") longLine = text(value.read()) } }
   await assert.rejects(applied(prose, memory, "p.tex", [{ old: "unusually open in a reserved way", new: "x" }]), /closest text is at line 1, column 42: "unusually communicative in a reserved way" \(old says "open" where the file says "communicative"\)/)
+  // A long old that begins mid-line is aligned within the line that holds it, whatever its length: the refusal names
+  // the column and the one place it parts, never two line heads (overfull-hbox 2026-09-10: a 614-character old).
+  const midLine = paragraph.slice(20, 620).replace("reserve all", "reserve any")
+  assert.ok(midLine.length === 600 && !midLine.startsWith("He"))
+  await assert.rejects(applied(prose, memory, "p.tex", [{ old: midLine, new: "x" }]), /closest text is at line 1, column 22: .*\(old says "ny" where the file says "ll"\); copy the file's text exactly/)
+  await assert.rejects(applied(files, memory, "b.txt", [{ after: "beta two", new: "x" }]), /after must be a non-negative integer: the number of the line the insertion follows, 0 for the top; to place text after a passage, replace the passage with itself and the text/)
   await assert.rejects(applied(files, memory, "b.txt", [{ old: "beta two", new: "x" }]), /old text occurs 2 times at lines 2, 4:\n2\tbeta two\n4\tbeta two\nextend old with a neighbouring line/)
   assert.equal(await applied(files, memory, "b.txt", [{ after: 1, old: "", all: false, new: "inserted\n" }]), "alpha one\ninserted\nbeta two\ngamma three\nbeta two\n")
   standing = source

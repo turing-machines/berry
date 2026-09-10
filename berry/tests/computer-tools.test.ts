@@ -636,6 +636,18 @@ test("exit 141 names the skipped stages: under pipefail a pipeline ended by SIGP
   }
 })
 
+test("a refusal of an unknown argument names the tool refusing and the tool the argument belongs to", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-bash-owner-"))
+  const tools = hostTools(workspace)
+  const memory = volatileMemory()
+  try {
+    await assert.rejects(observe(tools, memory, "bash", { command: "true", until: "exit", waitMs: 10 }), /bash refused: unknown argument: until \(until is an argument of spawn and stdin\); unknown argument: waitMs \(waitMs is an argument of spawn and stdin\)\. Required fields: \["command"\]/)
+  } finally {
+    await tools.shutdown()
+    rmSync(workspace, { recursive: true, force: true })
+  }
+})
+
 test("a long stream rests as its own Block the receipt names with size and head", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-bash-stream-"))
   const tools = hostTools(workspace)

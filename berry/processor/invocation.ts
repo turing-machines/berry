@@ -106,7 +106,7 @@ const canonicalValue = (context: Context, value: Json): Json =>
 export const materialize = (memory: Memory, context: Context, value: Json, name: string): Address => {
   // The window's fold marker is a reference to text the window did not show, never text: an argument that carries it
   // would write the notation as bytes.
-  if (JSON.stringify(value).includes(FOLD_WORDS)) throw new Error(`${name} carries the window's fold marker ("[N ${FOLD_WORDS} sha256:...]"), the window's notation for text it did not show, not text: send the whole text, or name the Block that holds it with from`)
+  if (JSON.stringify(value).includes(FOLD_WORDS)) throw new Error(`${name} carries the window's fold marker ("[N ${FOLD_WORDS} sha256:...]"), the window's notation for text it did not show, not text: send the whole text${name.startsWith("bash") ? "; a line that long goes to the computer as a file, write_file {path, from} naming the Block that holds it whole, and one short line runs it" : ", or name the Block that holds it whole with from"}`)
   return appendValue(memory, canonicalValue(context, value), name, (reference, path) => { visibleAddress(context, reference, path, (address) => memory.get(address) !== undefined) })
 }
 
@@ -204,12 +204,31 @@ export const argumentObject = (memory: Memory, address: Address, name: string): 
   return value
 }
 
-export const exactArguments = (value: Readonly<Record<string, Json>>, required: readonly string[], optional: readonly string[] = []): void => {
+/** The tools each argument name belongs to, from their definitions: the road a refusal of an unknown argument names. */
+export type ArgumentOwners = ReadonlyMap<string, readonly string[]>
+export const argumentOwners = (definitions: readonly ToolDefinition[]): ArgumentOwners => {
+  const owners = new Map<string, string[]>()
+  for (const definition of definitions) {
+    const properties = definition.parameters["properties"]
+    if (!isJsonObject(properties)) continue
+    for (const field of Object.keys(properties)) owners.set(field, [...(owners.get(field) ?? []), definition.name])
+  }
+  return owners
+}
+
+/** The refusal names the tool refusing and, for an argument another tool takes, that tool: a field list alone read
+ * as another tool's (install-windows-3.11 2026-09-10: bash refused until and waitMs with the field list, the model
+ * read the list as spawn's and concluded spawn was gone). */
+export const exactArguments = (value: Readonly<Record<string, Json>>, required: readonly string[], optional: readonly string[] = [], name?: string, owners?: ArgumentOwners): void => {
   const admitted = new Set([...required, ...optional])
   const received = Object.keys(value)
+  const belongs = (field: string): string => {
+    const elsewhere = (owners?.get(field) ?? []).filter(owner => owner !== name)
+    return elsewhere.length === 0 ? "" : ` (${field} is an argument of ${elsewhere.join(" and ")})`
+  }
   const errors = [
-    ...required.filter(name => value[name] === undefined).map(name => `missing argument: ${name}`),
-    ...received.filter(name => !admitted.has(name)).map(name => `unknown argument: ${name}`),
+    ...required.filter(field => value[field] === undefined).map(field => `missing argument: ${field}`),
+    ...received.filter(field => !admitted.has(field)).map(field => `unknown argument: ${field}${belongs(field)}`),
   ]
-  if (errors.length > 0) throw new Error(`${errors.join("; ")}. Required fields: ${jsonText(required)}. Optional fields: ${jsonText(optional)}. Received fields: ${jsonText(received)}.`)
+  if (errors.length > 0) throw new Error(`${name === undefined ? "" : `${name} refused: `}${errors.join("; ")}. Required fields: ${jsonText(required)}. Optional fields: ${jsonText(optional)}. Received fields: ${jsonText(received)}.`)
 }

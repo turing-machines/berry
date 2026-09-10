@@ -176,7 +176,7 @@ const editArguments = (value: Json | undefined): readonly Edit[] => {
     if (held["after"] !== undefined) {
       const named = Object.keys(held).filter((key) => !["new", "after"].includes(key) && !(key === "all" && held[key] === false))
       if (named.length > 0) throw new Error(`edit_file edit ${at + 1} mixes the two shapes: a replacement is {old, new}, an insertion is {after, new}; give one of them (received after with ${named.join(", ")})`)
-      if (!Number.isSafeInteger(held["after"]) || (held["after"] as number) < 0) throw new Error(`edit_file edit ${at + 1}.after must be a non-negative integer`)
+      if (!Number.isSafeInteger(held["after"]) || (held["after"] as number) < 0) throw new Error(`edit_file edit ${at + 1}.after must be a non-negative integer: the number of the line the insertion follows, 0 for the top; to place text after a passage, replace the passage with itself and the text (install-windows-3.11 2026-09-10: a text given as after, refused without this road, and the file rewritten whole)`)
       if (replacement === "") throw new Error(`edit_file edit ${at + 1}.new must not be empty for insertion`)
       return Object.freeze({ kind: "insert", after: held["after"] as number, replacement })
     }
@@ -305,17 +305,26 @@ const clip = (line: string, around: number, width = 160): string => {
 }
 
 const FRAGMENT_TEXT = 512 * 1024
-const FRAGMENT_OLD = 400
 
-/** A single-line old against every window of its length in the file: the closest fragment, its line and column, and the exact
- * place it parts from old. Bigram containment over whole lines would call any fragment 99% present in a paragraph-long line. */
+/** A single-line old, whatever its length, against every window of its length within the line that holds most of it:
+ * the closest fragment, its line and column, and the exact place it parts from old. The line is found by containment
+ * of old's bigrams, cheap over every line; the alignment slides within that line alone, so a 600-character old costs
+ * the line's length and not the file's (overfull-hbox 2026-09-10: a 614-character old, a mid-line substring one
+ * character off, fell to the line comparison and the refusal named two unrelated line heads). Bigram containment
+ * over whole lines would call any fragment 99% present in a paragraph-long line, so it never decides the place. */
 const closestFragment = (text: string, lines: readonly string[], old: string): string | undefined => {
-  if (old.includes("\n") || old.length < 4 || old.length > FRAGMENT_OLD || text.length > FRAGMENT_TEXT) return undefined
+  if (old.includes("\n") || old.length < 4 || text.length > FRAGMENT_TEXT) return undefined
   const target = old.trim()
-  let best = { score: 0, at: 0 }
-  for (let at = 0; at + target.length <= text.length; at += 1) {
-    const score = similarity(target, text.slice(at, at + target.length))
-    if (score > best.score) best = { score, at }
+  const starts = lineStarts(lines)
+  let held = { score: 0, line: 0 }
+  lines.forEach((line, index) => { const score = line.length >= target.length / 2 ? similarity(target, line) : 0; if (score > held.score) held = { score, line: index } })
+  if (held.score < 0.6) return undefined
+  const within = lines[held.line]!
+  const base = starts[held.line] ?? 0
+  let best = { score: 0, at: base }
+  for (let at = 0; at + Math.min(target.length, within.length) <= within.length; at += 1) {
+    const score = similarity(target, within.slice(at, at + target.length))
+    if (score > best.score) best = { score, at: base + at }
   }
   if (best.score < 0.6) return undefined
   // align on the words that do agree: the start with the longest shared prefix near the best window, the end with the longest shared suffix
