@@ -25,8 +25,9 @@ export type ResponsesModelOptions = Readonly<{
    * Under a wall the generation streams; reasoning past the wall with nothing visible yet ends the generation as an
    * empty limited one, the spiral the processor rejects and the effort governor calms, at the wall's cost instead of
    * the output ceiling's. The generation's own reasoningWallMs is the same wall in the budget's unit, milliseconds
-   * from the first hidden token; whichever is crossed first ends it. Absent both, the generation is one response.
-   * Endpoints that do not stream hidden reasoning never reach the wall. */
+   * from the request's first byte out with nothing visible yet, hidden tokens streaming or nothing at all; whichever
+   * is crossed first ends it. Absent both, the generation is one response. Endpoints that do not stream hidden
+   * reasoning reach the time wall only by silence. */
   reasoningWall?: number
   upstream?: readonly string[]
   maxAttempts: number
@@ -146,7 +147,7 @@ export class ResponsesModel implements Model {
           // clock does, since two walls fell every long thought at the shorter one whatever the budget held
           // (circuit-fibsqrt 2026-09-08: six character walls at 84 to 96 s while the clock allowed 152 to 358 s).
           const clocked = generation?.reasoningWallMs !== undefined || generation?.generationWallMs !== undefined
-          if (options.reasoningWall !== undefined || clocked) return await this.#walled(client, request, clocked ? { ms: generation?.reasoningWallMs, totalMs: generation?.generationWallMs } : { chars: options.reasoningWall }, log, requestOptions)
+          if (options.reasoningWall !== undefined || clocked) return await this.#walled(client, request, clocked ? { ms: generation?.reasoningWallMs, totalMs: generation?.generationWallMs } : { chars: options.reasoningWall }, log, signal, started)
           const completion = await client.responses.create(request, requestOptions)
           return { completion, generation: withUsage(responsesGeneration(this.#identity, completion), completion) }
         } catch (error) {
@@ -160,16 +161,20 @@ export class ResponsesModel implements Model {
     })
   }
 
-  /** One streamed generation under the reasoning wall. The final event carries the whole response, read by the same
-   * codec as an unstreamed one; hidden reasoning past the wall before any visible item aborts the stream and stands
-   * as an empty limited generation. The final event: a body that ends before it is a broken connection the retry loop
-   * outlives, whether it ends at an event boundary or inside an event, which the SDK, parsing each event as it
-   * arrives, surfaces as a syntax error. */
-  async #walled(client: OpenAI, request: ResponseCreateParamsNonStreaming, wall: Readonly<{ chars?: number | undefined; ms?: number | undefined; totalMs?: number | undefined }>, log: Logger, requestOptions: Readonly<{ signal: AbortSignal }> | undefined): Promise<Readonly<{ completion: Response; generation: Generation }>> {
+  /** One streamed generation under the walls. The final event carries the whole response, read by the same codec as
+   * an unstreamed one. The walls are clocks: each falls at its time whether the stream speaks or not, from the request's
+   * first byte out and from the generation's admission across its attempts, so a provider that shows nothing is walled
+   * like a hidden spiral (2026-09-09: four streams silent for 307 to 389 s under a wall of 120 s, bounded by nothing
+   * but the transport) and a retry inherits the clock its broken stream spent. Nothing visible by the reasoning wall
+   * ends the generation as an empty limited one, the reasoning that streamed kept as data; the generation wall cuts it
+   * whole, the items done kept and the one in flight handed to the codec incomplete, its argument as far as it came, so
+   * the loss is named by tool and size and never repaired into a whole argument. The character wall is a count, read on
+   * the events that carry it. A body that ends before its final event is a broken connection the retry loop outlives,
+   * whether it ends at an event boundary or inside an event, which the SDK, parsing each event as it arrives, surfaces
+   * as a syntax error. */
+  async #walled(client: OpenAI, request: ResponseCreateParamsNonStreaming, wall: Readonly<{ chars?: number | undefined; ms?: number | undefined; totalMs?: number | undefined }>, log: Logger, signal: AbortSignal | undefined, admitted: number): Promise<Readonly<{ completion: Response; generation: Generation }>> {
     const began = performance.now()
-    const stream = await client.responses.create({ ...request, stream: true }, requestOptions)
     let hidden = 0
-    let thinking: number | undefined
     let visible = false
     let visibleMs: number | undefined
     let events = 0
@@ -177,17 +182,39 @@ export class ResponsesModel implements Model {
     let id = ""
     let final: Response | undefined
     const done: unknown[] = []
-    // The item in flight when the wall falls is handed to the codec incomplete, its argument as far as it came, so
-    // the loss is named by tool and size and never repaired into a whole argument.
     const inFlight = new Map<number, Record<string, unknown>>()
     // The reasoning that streamed before a wall rests as data, within a bound: the wall loses nothing.
     let hiddenText = ""
-    const streamEnd = (end: string): void => log.debug("model.stream.end", () => ({ end, events, items, hiddenChars: hidden, ...(visibleMs === undefined ? {} : { visibleMs: Math.round(visibleMs) }), ms: Math.round(performance.now() - began) }))
+    const spent = (): number => Math.round(performance.now() - began)
+    const streamEnd = (end: string): void => log.debug("model.stream.end", () => ({ end, events, items, hiddenChars: hidden, ...(visibleMs === undefined ? {} : { visibleMs: Math.round(visibleMs) }), ms: spent() }))
+    const reasoningWalled = (): Readonly<{ completion: Response; generation: Generation }> => {
+      log.warn("model.reasoning.wall", { ...(wall.chars === undefined ? {} : { wall: wall.chars }), ...(wall.ms === undefined ? {} : { wallMs: wall.ms }), hidden, spentMs: spent() })
+      streamEnd("reasoning_wall")
+      const completion = { id, status: "incomplete", incomplete_details: { reason: "reasoning_wall" }, output: [] } as unknown as Response
+      return { completion, generation: { items: [], finishReason: "limit", limit: REASONING_WALL_REASON, ...(hiddenText === "" ? {} : { hidden: hiddenText }) } }
+    }
+    const generationWalled = (): Readonly<{ completion: Response; generation: Generation }> => {
+      log.warn("model.generation.wall", { wallMs: wall.totalMs, hidden, visible, completed: done.length, spentMs: spent() })
+      streamEnd(GENERATION_WALL)
+      const completion = { id, status: "incomplete", incomplete_details: { reason: GENERATION_WALL }, output: [...done, ...inFlight.values()] } as unknown as Response
+      return { completion, generation: responsesGeneration(this.#identity, completion) }
+    }
+    // The clocks: whichever wall falls first names itself and aborts the request, headers and body alike.
+    const clock = new AbortController()
+    let fell: "reasoning" | "generation" | undefined
+    const fall = (which: "reasoning" | "generation"): void => { if (fell === undefined) { fell = which; clock.abort() } }
+    // The clocks run from the generation's admission, so the attempts of one generation share them: a stream that
+    // broke at 84 s of a 120 s wall leaves its retry 36 s (path-tracing-reverse 2026-09-10: 84 s, a break, 124 s more).
+    const left = (ms: number): number => Math.max(0, ms - (performance.now() - admitted))
+    const timers: NodeJS.Timeout[] = []
+    if (wall.ms !== undefined) timers.push(setTimeout(() => { if (!visible) fall("reasoning") }, left(wall.ms)))
+    if (wall.totalMs !== undefined) timers.push(setTimeout(() => fall("generation"), left(wall.totalMs)))
     try {
+      const stream = await client.responses.create({ ...request, stream: true }, { signal: signal === undefined ? clock.signal : AbortSignal.any([signal, clock.signal]) })
       for await (const event of stream) {
         events += 1
         if (event.type === "response.created") id = event.response.id
-        else if (event.type === "response.reasoning_text.delta" || event.type === "response.reasoning_summary_text.delta") { hidden += event.delta.length; if (hiddenText.length < HIDDEN_KEPT) hiddenText += event.delta; thinking ??= performance.now() }
+        else if (event.type === "response.reasoning_text.delta" || event.type === "response.reasoning_summary_text.delta") { hidden += event.delta.length; if (hiddenText.length < HIDDEN_KEPT) hiddenText += event.delta }
         else if (event.type === "response.output_item.added") {
           items += 1
           if (!visible && event.item.type !== "reasoning") { visible = true; visibleMs = performance.now() - began }
@@ -199,36 +226,22 @@ export class ResponsesModel implements Model {
         }
         else if (event.type === "response.output_item.done") { done.push(event.item); inFlight.delete(event.output_index) }
         else if (event.type === "response.completed" || event.type === "response.incomplete" || event.type === "response.failed") { final = event.response; streamEnd(event.type); break }
-        const thought = thinking === undefined ? 0 : performance.now() - thinking
-        // the generation ends before the reserve: the whole generation, hidden or visible, is cut at the clock's
-        // reserve, so the return still fits; a channel the wall does not see is no refuge (dna-assembly 2026-09-08:
-        // 219 s of comment lines in a write_file argument at 143 s remaining, the call refused at zero).
-        // The items that completed before the cut are the generation's, calls made and words kept; only the item
-        // in flight is lost, and the codec names it.
-        if (wall.totalMs !== undefined && performance.now() - began > wall.totalMs) {
-          stream.controller.abort()
-          log.warn("model.generation.wall", { wallMs: wall.totalMs, hidden, visible, completed: done.length, spentMs: Math.round(performance.now() - began) })
-          streamEnd(GENERATION_WALL)
-          const completion = { id, status: "incomplete", incomplete_details: { reason: GENERATION_WALL }, output: [...done, ...inFlight.values()] } as unknown as Response
-          return { completion, generation: responsesGeneration(this.#identity, completion) }
-        }
-        if (!visible && ((wall.chars !== undefined && hidden > wall.chars) || (wall.ms !== undefined && thought > wall.ms))) {
-          stream.controller.abort()
-          log.warn("model.reasoning.wall", { ...(wall.chars === undefined ? {} : { wall: wall.chars }), ...(wall.ms === undefined ? {} : { wallMs: wall.ms }), hidden, thoughtMs: Math.round(thought) })
-          streamEnd("reasoning_wall")
-          const completion = { id, status: "incomplete", incomplete_details: { reason: "reasoning_wall" }, output: [] } as unknown as Response
-          return { completion, generation: { items: [], finishReason: "limit", limit: REASONING_WALL_REASON, ...(hiddenText === "" ? {} : { hidden: hiddenText }) } }
-        }
+        if (!visible && wall.chars !== undefined && hidden > wall.chars) { stream.controller.abort(); return reasoningWalled() }
       }
     } catch (error) {
-      streamEnd("broken")
-      if (brokenTransport(error)) throw error
-      throw new OpenAI.APIConnectionError({ message: `${this.#identity.model} stream broke before its final event`, ...(error instanceof Error ? { cause: error } : {}) })
+      // The SDK ends a stream quietly at an abort of its own; one it did not see arrives here.
+      if (fell === undefined) {
+        streamEnd("broken")
+        if (brokenTransport(error)) throw error
+        throw new OpenAI.APIConnectionError({ message: `${this.#identity.model} stream broke before its final event`, ...(error instanceof Error ? { cause: error } : {}) })
+      }
+    } finally {
+      for (const timer of timers) clearTimeout(timer)
     }
-    if (final === undefined) {
-      streamEnd("ended")
-      throw new OpenAI.APIConnectionError({ message: `${this.#identity.model} stream ended before its final event` })
-    }
-    return { completion: final, generation: withUsage(responsesGeneration(this.#identity, final), final) }
+    if (final !== undefined) return { completion: final, generation: withUsage(responsesGeneration(this.#identity, final), final) }
+    if (fell === "reasoning") return reasoningWalled()
+    if (fell === "generation") return generationWalled()
+    streamEnd("ended")
+    throw new OpenAI.APIConnectionError({ message: `${this.#identity.model} stream ended before its final event` })
   }
 }

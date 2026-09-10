@@ -65,8 +65,9 @@ export const REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "x
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number]
 /** An omitted effort leaves the configured model default. An adapter resolves
  * a requested effort against the endpoint's capabilities. */
-/** reasoningWallMs bounds one generation's hidden reasoning in the budget's own unit: milliseconds from its first
- * hidden token with nothing visible yet, beside the adapter's character wall; whichever is crossed first ends it. */
+/** reasoningWallMs bounds one generation's hidden reasoning in the budget's own unit: milliseconds from the request's
+ * first byte out with nothing visible yet, hidden tokens streaming or nothing at all, beside the adapter's character
+ * wall; whichever is crossed first ends it. The walls are clocks: they fall at their time whether the stream speaks. */
 /** generationWallMs bounds the whole generation, hidden and visible alike, at the clock's reserve, so a return
  * still fits before the deadline whatever channel the model spent the clock in. */
 export type GenerationOptions = Readonly<{ reasoningEffort?: ReasoningEffort; reasoningWallMs?: number; generationWallMs?: number }>
@@ -75,7 +76,7 @@ export interface Model {
   generate(context: Context, signal?: AbortSignal, options?: GenerationOptions): Promise<Generation>
 }
 
-/** The limit a generation carries when hidden reasoning ran past the wall with nothing visible: the adapter names it,
- * the processor rejects with it and the governor reads it back, one spelling. The words carry the road: the working
- * goes into words, a note or one cheap observation, so a wall loses nothing. */
-export const REASONING_WALL_REASON = "hidden reasoning ran past the wall with nothing visible yet; reply with the next tool call or the answer directly: put the working into words, a store note or one cheap observation and decide from what it shows, so a wall loses nothing"
+/** The limit a generation carries when the wall fell with nothing visible, hidden reasoning or silence: the adapter
+ * names it, the processor rejects with it and the governor reads it back, one spelling. The words carry the fact and
+ * the road: the working goes into words, a note or one cheap observation, so a wall loses nothing. */
+export const REASONING_WALL_REASON = "nothing visible arrived within the wall, hidden reasoning or silence ran past it; reply with the next tool call or the answer directly: put the working into words, a store note or one cheap observation and decide from what it shows, so a wall loses nothing"

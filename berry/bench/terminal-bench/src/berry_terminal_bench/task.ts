@@ -31,7 +31,9 @@ const SECOND_LOOK_FLOOR_MS = 90_000
 /** The paths the task names, as they stand on the computer at the look: a fact the look states, not a question it
  * asks (the look of 2026-09-09 asked the model to grade itself: 14 of 14 answered that every condition held). */
 const namedPaths = (instruction: string): string => {
-  const paths = [...new Set(instruction.match(/(?<![\w.])\/(?:app|tmp|root|home|usr|etc|var|opt|data|logs)(?:\/[\w.@+-]+)+/g) ?? [])].slice(0, 12)
+  // A segment never ends in a dot: the prose's full stop after a path is the sentence's, not the name's
+  // (query-optimize 2026-09-10: "/app/oewn.sqlite." stat'd as a literal, three standing files reported as not standing).
+  const paths = [...new Set(instruction.match(/(?<![\w.])\/(?:app|tmp|root|home|usr|etc|var|opt|data|logs)(?:\/[\w@+-]+(?:\.[\w@+-]+)*)+/g) ?? [])].slice(0, 12)
   if (paths.length === 0) return ""
   const stood = paths.map((path) => {
     try { const stat = statSync(path); return `${path} stands (${stat.isDirectory() ? "a directory" : `${stat.size} bytes`})` } catch { return `${path} does not stand` }

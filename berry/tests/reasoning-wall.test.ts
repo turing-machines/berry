@@ -131,3 +131,68 @@ test("the generation ends before the reserve: a stream past generationWallMs is 
   assert.match(generation.limit!, /the clock's reserve cut this generation whole/)
   assert.ok(sent >= 3 && sent < 200, `the visible stream stopped at the wall: ${sent} frames`)
 })
+
+test("the walls are clocks: a stream that shows nothing at all is walled at reasoningWallMs like a hidden spiral, the request aborted", async () => {
+  let cancelled = false
+  let pulled = 0
+  const fetch: typeof globalThis.fetch = async () => new Response(new ReadableStream<Uint8Array>({
+    pull() { pulled += 1; return new Promise(() => undefined) },
+    cancel() { cancelled = true },
+  }), { headers: { "content-type": "text/event-stream" } })
+  const { reasoningWall: _wall, ...plain } = modelOptions(fetch, 1)
+  const began = performance.now()
+  const generation = await new ResponsesModel(plain).generate(context, undefined, { reasoningWallMs: 100 })
+  assert.deepEqual(generation, { items: [], finishReason: "limit", limit: REASONING_WALL_REASON }, "silence is nothing visible: the same empty limited generation, with no reasoning to keep")
+  assert.ok(performance.now() - began < 2000, "the wall fell at its time, no event needed")
+  assert.equal(pulled, 1)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(cancelled, true, "the body is released")
+})
+
+test("the walls cover the request's headers: a provider that never answers is walled at reasoningWallMs", async () => {
+  const fetch: typeof globalThis.fetch = (_url, init) => new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))))
+  const { reasoningWall: _wall, ...plain } = modelOptions(fetch, 1)
+  const began = performance.now()
+  const generation = await new ResponsesModel(plain).generate(context, undefined, { reasoningWallMs: 100 })
+  assert.deepEqual(generation, { items: [], finishReason: "limit", limit: REASONING_WALL_REASON })
+  assert.ok(performance.now() - began < 2000, "the wall fell before any header arrived")
+})
+
+test("the generation wall is a clock too: visible words then silence are cut whole at generationWallMs with the words kept", async () => {
+  const message = { id: "msg_1", type: "message", role: "assistant", status: "in_progress", content: [] }
+  const encoder = new TextEncoder()
+  let sent = 0
+  const fetch: typeof globalThis.fetch = async () => new Response(new ReadableStream<Uint8Array>({
+    pull(controller) {
+      sent += 1
+      if (sent === 1) { controller.enqueue(encoder.encode(created + frame({ type: "response.output_item.added", output_index: 0, sequence_number: 1, item: message }) + frame({ type: "response.output_item.done", output_index: 0, sequence_number: 2, item: { ...message, status: "completed", content: [{ type: "output_text", text: "so far", annotations: [] }] } }))); return undefined }
+      return new Promise(() => undefined)
+    },
+  }), { headers: { "content-type": "text/event-stream" } })
+  const { reasoningWall: _wall, ...plain } = modelOptions(fetch, 1)
+  const began = performance.now()
+  const generation = await new ResponsesModel(plain).generate(context, undefined, { reasoningWallMs: 50, generationWallMs: 150 })
+  assert.equal(generation.finishReason, "limit")
+  assert.match(generation.limit!, /the clock's reserve cut this generation whole/)
+  assert.deepEqual(generation.items, [{ kind: "text", text: "so far" }], "the words done before the silence are the generation's")
+  assert.ok(performance.now() - began < 2000)
+})
+
+test("the attempts of one generation share its clocks: a retry after a broken stream is walled at what the wall has left", async () => {
+  const encoder = new TextEncoder()
+  let attempts = 0
+  const fetch: typeof globalThis.fetch = async () => {
+    attempts += 1
+    if (attempts === 1) return new Response(new ReadableStream<Uint8Array>({
+      pull(controller) { return new Promise((resolve) => setTimeout(() => { controller.enqueue(encoder.encode(created + reasoningAdded + delta(2))); setTimeout(() => { controller.error(new Error("reset")); resolve() }, 60) }, 5)) },
+    }), { headers: { "content-type": "text/event-stream" } })
+    return new Response(new ReadableStream<Uint8Array>({ pull() { return new Promise(() => undefined) } }), { headers: { "content-type": "text/event-stream" } })
+  }
+  const { reasoningWall: _wall, ...plain } = modelOptions(fetch, 1)
+  const began = performance.now()
+  const generation = await new ResponsesModel({ ...plain, maxAttempts: 3 }).generate(context, undefined, { reasoningWallMs: 150 })
+  assert.equal(attempts, 2, "the broken stream was retried once")
+  assert.deepEqual(generation, { items: [], finishReason: "limit", limit: REASONING_WALL_REASON })
+  const elapsed = performance.now() - began
+  assert.ok(elapsed >= 140 && elapsed < 1000, `one wall for the generation, not one per attempt: ${Math.round(elapsed)} ms`)
+})
