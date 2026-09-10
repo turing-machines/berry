@@ -1,7 +1,7 @@
 import type { ComputerEvent, ComputerProcess } from "./computer.ts"
 import type { Liveness } from "../processor/liveness.ts"
 import { concat, type Observation } from "./receipt.ts"
-import type { FileStat } from "./workspace.ts"
+import type { FileStat } from "./files.ts"
 
 /** An observation of a live process ends when it exits, when its output has been quiet this long, or at the caller's bound. */
 const SETTLE_MS = 500
