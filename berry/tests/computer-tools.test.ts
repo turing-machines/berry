@@ -916,7 +916,7 @@ test("a last stage that holds its input is named in a silent wall's receipt, and
     await observe(tools, memory, "stop", { process: String(walled["process"]) })
     const crashed = await observe(tools, memory, "bash", { command: "kill -SEGV $$" })
     assert.equal(crashed["signal"], "SIGSEGV")
-    assert.match(String(crashed["note"]), /^signal SIGSEGV ended the line \(a segmentation fault: a program on the line crashed\)/)
+    assert.match(String(crashed["note"]), /^signal SIGSEGV ended the line, a segmentation fault: a program on the line crashed/)
     assert.doesNotMatch(String(crashed["note"]), /kills by pattern/)
     // A line that kills by pattern matches its own shell: the note says so, and names this machine among the reachable.
     // The shell holds no word of the line: a pattern that names only the line's own words finds nothing, and a
@@ -929,7 +929,7 @@ test("a last stage that holds its input is named in a silent wall's receipt, and
     assert.match(String(child["stdout"]), /^done\n0\n$/, "the pattern found the program and not the shell, and pgrep counts no shell")
     const killed = await observe(tools, memory, "bash", { command: "pkill -9 -f berry-nothing-here; kill -9 $$" })
     assert.equal(killed["signal"], "SIGKILL")
-    assert.match(String(killed["note"]), /^signal SIGKILL ended the line \(a kill -9, or the kernel's memory killer\); this line kills by pattern: every process on the computer whose command line holds the pattern ends with it, this machine's processes among them/)
+    assert.match(String(killed["note"]), /^signal SIGKILL ended the line, a kill -9, or the kernel's memory killer; this line kills by pattern: every process on the computer whose command line holds the pattern ends with it, this machine's processes among them/)
   } finally {
     await tools.shutdown()
     rmSync(workspace, { recursive: true, force: true })
