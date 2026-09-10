@@ -85,7 +85,7 @@ export const bareContent = (text: string): string => text.replace(ECHOED_TAG, ""
 export const renderBlock = (address: string, text: string, visible: readonly string[] = [], format: AddressFormat = "line"): string =>
   `${addressLabel(address, visible, format)}\n${text}${format === "xml" ? `\n${addressClosing(format)}` : ""}`
 
-export const MEMORY_CONTEXT_INSTRUCTIONS = "Berry supplies source metadata for displayed blocks. Use only the sha256: reference as a memory operand, without brackets or tags. Short references are unique in this window; collisions use full addresses. Native roles still apply. Write only your content; Berry adds its address after storage. Do not copy source metadata into answers. For execution record addresses, use history. Tool receipts name request, argument and target separately from the returned value."
+export const MEMORY_CONTEXT_INSTRUCTIONS = "Berry supplies source metadata for displayed blocks. Use only the sha256: reference as a memory operand, without brackets or tags. Short references are unique in this window; collisions use full addresses. Native roles still apply. Write only your content; Berry adds its address after storage. Any text parameter of any tool takes the address of a text Block in place of the text: the tool receives the Block's text and the record keeps the address. Do not copy source metadata into answers. For execution record addresses, use history. Tool receipts name request, argument and target separately from the returned value."
 
 export const contextContent = (message: ContextMessage, visible: readonly string[] = [], format: AddressFormat = "line"): readonly MessagePart[] => {
   const enclose = (address: string, content: readonly MessagePart[]): readonly MessagePart[] => [

@@ -76,7 +76,7 @@ class History implements Tool {
     this.#limits = limits
   }
   execute(memory: Memory, invocation: ToolInvocation, signal?: AbortSignal): Promise<Address> {
-    const args = argumentObject(memory, invocation.argument, "history")
+    const args = argumentObject(memory, invocation.argument, this.definition)
     exactArguments(args, ["head"], ["text", "offset", "limit"])
     const head = argumentEdge(memory, invocation.argument, args.head, "history.head")
     if (args.text !== undefined && typeof args.text !== "string") throw new Error("history.text must be a string")
@@ -110,7 +110,7 @@ class Referrers implements Tool {
     this.#limits = limits
   }
   execute(memory: Memory, invocation: ToolInvocation, signal?: AbortSignal): Promise<Address> {
-    const args = argumentObject(memory, invocation.argument, "referrers")
+    const args = argumentObject(memory, invocation.argument, this.definition)
     exactArguments(args, ["root", "target"], ["offset", "limit"])
     const root = argumentEdge(memory, invocation.argument, args.root, "referrers.root")
     const target = argumentEdge(memory, invocation.argument, args.target, "referrers.target")
@@ -151,7 +151,7 @@ class Diff implements Tool {
     this.#limits = limits
   }
   execute(memory: Memory, invocation: ToolInvocation, signal?: AbortSignal): Promise<Address> {
-    const args = argumentObject(memory, invocation.argument, "diff")
+    const args = argumentObject(memory, invocation.argument, this.definition)
     exactArguments(args, ["before", "after"], ["mode", "offset", "limit"])
     const before = argumentEdge(memory, invocation.argument, args.before, "diff.before")
     const after = argumentEdge(memory, invocation.argument, args.after, "diff.after")

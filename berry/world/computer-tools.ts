@@ -298,7 +298,7 @@ export class ComputerTools {
     return {
       definition,
       execute: (memory, invocation, signal) => this.#once(invocation, async () => {
-        const args = argumentObject(memory, invocation.argument, "bash")
+        const args = argumentObject(memory, invocation.argument, definition)
         const launch = launchArguments("bash", args, ["input", "timeoutMs"], this.#owners)
         const input = args["input"]
         if (input !== undefined && typeof input !== "string") throw new Error("bash.input must be a string")
@@ -398,7 +398,7 @@ export class ComputerTools {
     return {
       definition,
       execute: (memory, invocation, signal) => this.#once(invocation, async () => {
-        const args = argumentObject(memory, invocation.argument, "spawn")
+        const args = argumentObject(memory, invocation.argument, definition)
         const launch = launchArguments("spawn", args, ["waitMs", "until"], this.#owners)
         const waitMs = withinRun(bound("spawn.waitMs", args["waitMs"], SPAWN_WAIT_MS), invocation)
         const until = untilArgument("spawn", args["until"])
@@ -435,7 +435,7 @@ export class ComputerTools {
     return {
       definition,
       execute: (memory, invocation, signal) => this.#once(invocation, async () => {
-        const args = stdinArguments(memory, invocation.argument, argumentObject(memory, invocation.argument, "stdin"), this.#owners)
+        const args = stdinArguments(memory, invocation.argument, argumentObject(memory, invocation.argument, definition), this.#owners)
         await this.#revived
         const session = await this.#session(args.process)
         const id = [...this.#sessions.entries()].find(([, held]) => held === session)![0]
@@ -471,7 +471,7 @@ export class ComputerTools {
     return {
       definition,
       execute: (memory, invocation) => this.#once(invocation, async () => {
-        const args = argumentObject(memory, invocation.argument, "stop")
+        const args = argumentObject(memory, invocation.argument, definition)
         exactArguments(args, ["process"], [], "stop", this.#owners)
         await this.#revived
         const session = await this.#session(processName(args["process"]))

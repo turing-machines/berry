@@ -486,7 +486,7 @@ export class FileTools {
     const lineWindow = readFileLines
     return fileTool(definition,
       async (memory, invocation) => {
-        const args = argumentObject(memory, invocation.argument, name)
+        const args = argumentObject(memory, invocation.argument, definition)
         exactArguments(args, ["path"], ["start_line", "end_line"])
         const path = pathArgument(args, name)
         for (const field of ["start_line", "end_line"] as const) if (args[field] !== undefined && (!Number.isSafeInteger(args[field]) || (args[field] as number) < 1)) throw new Error(`${name}.${field} must be a positive integer: a line number, 1-based`)
@@ -517,7 +517,7 @@ export class FileTools {
     }
     return fileTool(definition,
       async (memory, invocation) => {
-        let args = withoutPlaceholders(argumentObject(memory, invocation.argument, name), ["from", "replace"])
+        let args = withoutPlaceholders(argumentObject(memory, invocation.argument, definition), ["from", "replace"])
         exactArguments(args, ["path"], ["text", "from", "replace"])
         const path = pathArgument(args, name)
         // The standing file: write_file creates. A file that stands is replaced only by naming its standing content,
@@ -604,7 +604,7 @@ export class FileTools {
     }
     return fileTool(definition,
       async (memory, invocation) => {
-        const args = argumentObject(memory, invocation.argument, name)
+        const args = argumentObject(memory, invocation.argument, definition)
         exactArguments(args, ["path", "from", "edits"])
         const path = pathArgument(args, name)
         const expected = argumentEdge(memory, invocation.argument, args["from"], `${name}.from`)
@@ -656,7 +656,7 @@ export class FileTools {
     }
     return fileTool(definition,
       async (memory, invocation) => {
-        const args = argumentObject(memory, invocation.argument, name)
+        const args = argumentObject(memory, invocation.argument, definition)
         exactArguments(args, ["path"])
         const path = pathArgument(args, name)
         const value = this.#files.read(path)
@@ -676,7 +676,7 @@ export class FileTools {
     }
     return fileTool(definition,
       async (memory, invocation) => {
-        const args = argumentObject(memory, invocation.argument, name)
+        const args = argumentObject(memory, invocation.argument, definition)
         exactArguments(args, ["path", "from"])
         const path = pathArgument(args, name)
         const source = argumentEdge(memory, invocation.argument, args["from"], `${name}.from`)

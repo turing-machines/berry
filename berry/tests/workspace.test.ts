@@ -96,3 +96,38 @@ test("the world at birth and the file receipt: a line that removes or changes a 
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test("a text parameter takes the address of a text Block in place of the text, for every tool at the one argument reader: the record keeps the address, the tool receives the text", { timeout: 20_000 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "berry-read-through-"))
+  try {
+    const files = new FileSystem({ root })
+    const workspace = new Workspace(files, { bytes: 8 * 1024 * 1024, fileBytes: 1024 * 1024, entries: 1_000 })
+    const memory = volatileMemory()
+    workspace.retain(memory)
+    const computer = new HostComputer({ root, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 200 })
+    const tools = new ComputerTools(computer, 1_048_576, undefined, true, workspace)
+    const fileTools = new FileTools(files, { bytes: 16 * 1024 * 1024, entries: 1_000, depth: 32 }, workspace)
+    try {
+      const line = memory.append(new TextEncoder().encode("printf through-the-address"), [])
+      const ran = await run(named(tools.tools, "bash"), memory, { command: `sha256:${line}` }, [line])
+      assert.equal(ran["stdout"], "through-the-address", "bash ran the Block's text as its line")
+      const text = memory.append(new TextEncoder().encode("alpha\nbeta\n"), [])
+      const written = await run(named(fileTools.tools, "write_file"), memory, { path: "a.txt", text: `sha256:${text}` }, [text])
+      assert.equal(written["outcome"], "created")
+      assert.equal(readFileSync(join(root, "a.txt"), "utf8"), "alpha\nbeta\n", "write_file wrote the Block's text")
+      const replacement = memory.append(new TextEncoder().encode("gamma"), [])
+      const edited = await run(named(fileTools.tools, "edit_file"), memory, { path: "a.txt", from: String(written["file"]), edits: [{ old: "beta", new: `sha256:${replacement}` }] }, [replacement, parseReference(written["file"], "file")])
+      assert.equal(readFileSync(join(root, "a.txt"), "utf8"), "alpha\ngamma\n", "an edit's new text by address, at any depth; from stays the address it is")
+      assert.match(String(edited["file"]), /^sha256:/)
+      const binary = memory.append(new Uint8Array([0xff, 0xfe, 0x00, 0x01]), [])
+      await assert.rejects(run(named(fileTools.tools, "write_file"), memory, { path: "b.txt", text: `sha256:${binary}` }, [binary]), /write_file\.text names sha256:[0-9a-f]{64}, a Block that is not text \(4 bytes\): a text parameter takes text or the address of a text Block; bytes go to the computer with write_file \{path, from\}/)
+      const copied = await run(named(fileTools.tools, "write_file"), memory, { path: "b.bin", from: `sha256:${binary}` }, [binary])
+      assert.equal(copied["outcome"], "created", "from is the address itself and places the bytes")
+      assert.equal(readFileSync(join(root, "b.bin")).length, 4)
+    } finally {
+      await tools.shutdown()
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

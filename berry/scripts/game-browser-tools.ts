@@ -52,7 +52,7 @@ export class GameBrowserTools {
       {
         definition: { name: "browser_check", description: "Run a fresh browser smoke against an immutable snapshot. Returns full-observation graph references, all console levels, native image/audio reviewer findings and behavioral checks. Does not prove full playthrough.", parameters: { type: "object", required: ["directory"], additionalProperties: false, properties: { directory: { type: "string" }, actions: actionsSchema } } },
         execute: async (memory, invocation, signal) => {
-          const args = argumentObject(memory, invocation.argument, "browser_check")
+          const args = argumentObject(memory, invocation.argument, { name: "browser_check", description: "", parameters: { type: "object" } })
           const id = invocation.request + ":" + invocation.slot
           const held = await open(memory, id, args["directory"], signal)
           try { return await observe(memory, id, await held.browser.act(args["actions"] === undefined ? smokeActions : gameActions(args["actions"]), signal), held.artifact, signal) }
@@ -62,7 +62,7 @@ export class GameBrowserTools {
       {
         definition: { name: "browser_open", description: "Open a persistent browser on an immutable game snapshot. Observe title, console, DOM, accessibility and visual review. Use browser_act with its session to continue the same game, then browser_close. Sessions expire after ten minutes; page time continues between calls.", parameters: { type: "object", required: ["directory"], additionalProperties: false, properties: { directory: { type: "string" } } } },
         execute: async (memory, invocation, signal) => {
-          const args = argumentObject(memory, invocation.argument, "browser_open"), id = invocation.request + ":" + invocation.slot
+          const args = argumentObject(memory, invocation.argument, { name: "browser_open", description: "", parameters: { type: "object" } }), id = invocation.request + ":" + invocation.slot
           const held = await open(memory, id, args["directory"], signal)
           try { return await observe(memory, id, await held.browser.act([], signal), held.artifact, signal) }
           catch (error) { await held.browser.close(); this.#sessions.delete(id); throw error }
@@ -71,7 +71,7 @@ export class GameBrowserTools {
       {
         definition: { name: "browser_act", description: "Apply real keyboard actions in an existing browser session and observe the same game's new state, console, screenshots and audio review. Empty actions inspect without resetting. Never changes game-internal state.", parameters: { type: "object", required: ["session", "actions"], additionalProperties: false, properties: { session: sessionSchema, actions: actionsSchema } } },
         execute: async (memory, invocation, signal) => {
-          const args = argumentObject(memory, invocation.argument, "browser_act")
+          const args = argumentObject(memory, invocation.argument, { name: "browser_act", description: "", parameters: { type: "object" } })
           const id = String(args["session"]), held = this.#sessions.get(id)
           if (!held) throw new Error("browser session is absent or lost after restart; open a new session")
           return observe(memory, id, await held.browser.act(gameActions(args["actions"]), signal), held.artifact, signal)
@@ -80,7 +80,7 @@ export class GameBrowserTools {
       {
         definition: { name: "browser_close", description: "Close a browser session and release its resources. Evidence remains in the graph.", parameters: { type: "object", required: ["session"], additionalProperties: false, properties: { session: sessionSchema } } },
         execute: async (memory, invocation) => {
-          const id = String(argumentObject(memory, invocation.argument, "browser_close")["session"]), held = this.#sessions.get(id)
+          const id = String(argumentObject(memory, invocation.argument, { name: "browser_close", description: "", parameters: { type: "object" } })["session"]), held = this.#sessions.get(id)
           if (held) { await held.browser.close(); this.#sessions.delete(id) }
           return memory.append(encodeJson({ closed: id }), [])
         },

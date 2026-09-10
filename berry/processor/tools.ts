@@ -34,7 +34,7 @@ class Load implements Tool {
   }
 
   execute(memory: Memory, invocation: ToolInvocation): Promise<Address> {
-    const args = argumentObject(memory, invocation.argument, "load")
+    const args = argumentObject(memory, invocation.argument, this.definition)
     exactArguments(args, ["from"], ["start_line", "end_line"])
     const sourceAddress = argumentEdge(memory, invocation.argument, args["from"], "load.from")
     const start = args["start_line"]
@@ -64,7 +64,7 @@ class Store implements Tool {
   }
 
   execute(memory: Memory, invocation: ToolInvocation): Promise<Address> {
-    const args = argumentObject(memory, invocation.argument, "store")
+    const args = argumentObject(memory, invocation.argument, this.definition)
     exactArguments(args, ["value"])
     return Promise.resolve(appendValue(memory, args.value!, "store.value", (reference, path) => { argumentEdge(memory, invocation.argument, reference, path) }))
   }

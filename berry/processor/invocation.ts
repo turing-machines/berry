@@ -196,7 +196,34 @@ export class ToolSet {
   }
 }
 
-export const argumentObject = (memory: Memory, address: Address, name: string): Readonly<Record<string, Json>> => {
+/** A text parameter takes the address of a text Block in place of the text, for every tool at this one point: the
+ * record keeps the address the model wrote and the tool receives the Block's text, so a line, a stdin, a file's text
+ * or an edit's new text never need retyping (2026-09-10: 28 to 32 percent of bash lines with long literals carried
+ * a copy by hand of an earlier receipt's bytes). The schema decides, at any depth: a string the schema types as a
+ * reference (from, replace, tool, a build source) is the address itself and stands; a string the schema types as
+ * text that is exactly a reference the argument carries as an edge is read through; a value the schema leaves
+ * untyped (store's value: any JSON, whose references derive edges) is data as written. A Block that is not text is
+ * refused with the road. */
+const readThrough = (memory: Memory, argument: Block, name: string, schema: Json | undefined, value: Json, path: string): Json => {
+  if (!isJsonObject(schema) || Object.keys(schema).length === 0) return value
+  if (typeof value === "string") {
+    if (schema["type"] !== "string" || schema["pattern"] === REFERENCE_PATTERN || !/^sha256:[0-9a-f]{64}$/.test(value)) return value
+    const address = parseReference(value, `${name}${path}`)
+    if (!argument.edges.some((edge) => edge.equals(address))) return value
+    const block = memory.get(address)
+    if (block === undefined) return value
+    try { return decodeUtf8(block.data()) } catch { throw new Error(`${name}${path} names ${value}, a Block that is not text (${block.data().length} bytes): a text parameter takes text or the address of a text Block; bytes go to the computer with write_file {path, from}`) }
+  }
+  if (Array.isArray(value)) return value.map((item, at) => readThrough(memory, argument, name, schema["items"], item, `${path}[${at}]`))
+  if (isJsonObject(value)) {
+    const properties = schema["properties"]
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, readThrough(memory, argument, name, isJsonObject(properties) && key in properties ? properties[key] : isJsonObject(schema["additionalProperties"]) ? schema["additionalProperties"] : undefined, item, `${path}.${key}`)]))
+  }
+  return value
+}
+
+export const argumentObject = (memory: Memory, address: Address, definition: ToolDefinition): Readonly<Record<string, Json>> => {
+  const name = definition.name
   const block = memory.get(address)
   if (block === undefined) throw new Error(`${name} argument does not stand: ${address}`)
   let value: Json
@@ -206,7 +233,7 @@ export const argumentObject = (memory: Memory, address: Address, name: string): 
     throw new Error(`${name} argument must be a JSON object of its parameters, and this argument Block is not canonical JSON (${block.data().length} bytes beginning ${JSON.stringify(head)}); to hand a Block's content to a tool, name its sha256: reference in the field that takes one`)
   }
   if (!isJsonObject(value)) throw new Error(`${name} argument must be a JSON object of its parameters, and this argument is ${Array.isArray(value) ? "an array" : `a ${typeof value === "object" ? "null" : typeof value}`}; pass the parameters as an object`)
-  return value
+  return readThrough(memory, block, name, definition.parameters, value, "") as Readonly<Record<string, Json>>
 }
 
 /** A reader is total where the intent is single: an argument of one key the tool does not take, whose value is an

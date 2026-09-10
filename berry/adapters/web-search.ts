@@ -51,7 +51,7 @@ export class WebSearch implements Tool {
   }
 
   async execute(memory: Memory, invocation: ToolInvocation, signal?: AbortSignal): Promise<Address> {
-    const { query, limit } = searchArguments(argumentObject(memory, invocation.argument, "web_search"))
+    const { query, limit } = searchArguments(argumentObject(memory, invocation.argument, this.definition))
     const timeout = AbortSignal.timeout(this.#timeoutMs)
     const combined = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
     const response = await this.#fetch("https://google.serper.dev/search", {

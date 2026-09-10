@@ -49,7 +49,7 @@ export class Build implements Tool {
   }
 
   async execute(memory: Memory, invocation: ToolInvocation): Promise<Address> {
-    const sources = buildSources(memory, invocation.argument, argumentObject(memory, invocation.argument, "build"), this.#limits.sources)
+    const sources = buildSources(memory, invocation.argument, argumentObject(memory, invocation.argument, this.definition), this.#limits.sources)
     const descriptors = new Map<string, ContextDescriptorSource>()
     let size = 0
     for (const address of sources) {
