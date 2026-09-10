@@ -77,10 +77,10 @@ export const readFileLines = (args: Json | undefined): Readonly<{ path: string; 
 
 /** The window read_file projects, from its arguments: the tool's and the window folder's. */
 export const readFileWindow = (args: Json | undefined): Window | undefined => {
+  if (!isJsonObject(args) || typeof args["path"] !== "string") return undefined
+  const path = args["path"]
   const window = readFileLines(args)
-  if (window === undefined) return undefined
-  const path = window.path
-  return { kind: "lines", start: window.start, ...(window.end === undefined ? {} : { end: window.end }), continuation: (next, span) => `read_file {"path":${JSON.stringify(path)},"start_line":${next},"end_line":${next + span - 1}}` }
+  return { kind: "lines", start: window?.start ?? 1, ...(window?.end === undefined ? {} : { end: window.end }), name: path, continuation: (next, span) => `read_file {"path":${JSON.stringify(path)},"start_line":${next},"end_line":${next + span - 1}}` }
 }
 
 /** A file past a tool's byte limit: what it is, how big, the limit, and the road. */

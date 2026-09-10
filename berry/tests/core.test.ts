@@ -26,6 +26,7 @@ import { appendEvent, decodeContent, invocationAt, readEvent, requestId } from "
 import { computationStart } from "../processor/registers.ts"
 import { presentedResult, isResultMessage, resultMessages, pendingCalls, whole, spelled, spoken } from "../scripts/eval-value.ts"
 import { isObservation } from "../processor/compile.ts"
+import { readFileWindow } from "../world/files.ts"
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
 const processorOptions = Object.freeze({ resultBytes: 1_000_000 })
@@ -1349,4 +1350,22 @@ test("the pictures scroll by recency: the newest two pictures ride whole, howeve
   const receipts = processor.compile(head).messages.flatMap((message) => message.content).filter((part) => part.kind === "text" && part.text.includes('"result":{"address":"sha256:') && part.text.includes('"mediaType":"image/png"'))
   assert.equal(receipts.length, 2, "two reads of the same picture")
   assert.ok(receipts.every((part) => part.kind === "text" && !part.text.includes("repeated")), "a picture answered alike twice is not named a repeat: re-reading it is the road the window offers")
+})
+
+test("a receipt names the argument it answers: a read_file value carries its path beside the address, whole reads inline as before and paged reads by their lines", () => {
+  const memory = volatileMemory()
+  const text = memory.append(bytes("alpha\nbeta\ngamma\n"), [])
+  const reader: Tool = { definition: { name: "read_file", description: "a file", parameters: { type: "object" } }, execute: async () => text, window: readFileWindow }
+  const root = descriptor(memory, "root", "ROOT", [toolDefinitionAddress(memory, reader.definition)])
+  const processor = new Processor(memory, { ...processorOptions, tools: [reader] })
+  const read = (at: Address, args: Record<string, Json>): Address => {
+    const called = processor.step(processor.state(at), ScriptedModel.call("read_file", args))
+    const pending = processor.state(called)
+    return pending.status === "waiting" ? processor.result(called, pending.tools[0]!.request, pending.tools[0]!.slot, text) : called
+  }
+  let head = read(processor.origin(root, argument(memory)), { path: "notes/a.txt" })
+  const receipts = (at: Address) => processor.compile(at).messages.flatMap((message) => message.content).filter((part) => part.kind === "text" && part.text.includes('"result":{')).map((part) => (part as { text: string }).text)
+  assert.match(receipts(head).at(-1)!, /"result":\{"address":"sha256:[0-9a-f]{12}","path":"notes\/a.txt","content":"1\\talpha\\n2\\tbeta\\n3\\tgamma"\}/, "a whole read: the path, then the lines whole as before, no partial view")
+  head = read(head, { path: "notes/a.txt", start_line: 2, end_line: 2 })
+  assert.match(receipts(head).at(-1)!, /"result":\{"address":"sha256:[0-9a-f]{12}","path":"notes\/a.txt","content":"Partial view of this Block[^"]*showing lines 2:2; continue with read_file \{\\"path\\":\\"notes\/a.txt\\",\\"start_line\\":3,\\"end_line\\":3\}/, "a paged read: the path, then the lines and the road to the next page")
 })

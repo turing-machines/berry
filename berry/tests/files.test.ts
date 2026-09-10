@@ -15,7 +15,7 @@ import { parseReference, reference } from "../processor/references.ts"
 import { decodeJson, encodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import type { Context } from "../model.ts"
 import { Processor } from "../processor/processor.ts"
-import { FileTools, type Files, type FileValue, readFileLines } from "../world/files.ts"
+import { FileTools, type Files, type FileValue, readFileLines, readFileWindow } from "../world/files.ts"
 import { imageType } from "../utils/media.ts"
 import { spelled, whole } from "../scripts/eval-value.ts"
 import { Workspace } from "../world/workspace.ts"
@@ -573,4 +573,15 @@ test("from names content: a write receipt or a call argument given as from is re
   await assert.rejects(call({ path: "note.txt", from: reference(bash) }, [bash]), /write_file\.from names a tool receipt, not content: a receipt says what an act did; a file's bytes stand at the address the receipt's files field names \(stood or earlier\), a stream that rested as its own Block at the address its stdout or stderr names, and text shown inline is passed as text/)
   assert.equal(standing, "", "nothing was written")
   assert.deepEqual(receiptOf(memory, await call({ path: "note.txt", from: reference(content) }, [content])), { bytes: 6, file: reference(content), outcome: "created", path: "note.txt" }, "content itself is placed")
+})
+
+test("a read_file window names its path: a whole read is the whole value's window from line 1, a paged read carries its lines, and both answer to the path", () => {
+  const whole = readFileWindow({ path: "notes/a.txt" })
+  assert.equal(whole?.name, "notes/a.txt")
+  assert.equal(whole?.start, 1)
+  assert.equal(whole?.end, undefined)
+  const paged = readFileWindow({ path: "notes/a.txt", start_line: 40, end_line: 60 })
+  assert.deepEqual([paged?.name, paged?.start, paged?.end], ["notes/a.txt", 40, 60])
+  assert.equal(paged?.continuation(61, 21), 'read_file {"path":"notes/a.txt","start_line":61,"end_line":81}')
+  assert.equal(readFileWindow({ from: "x" }), undefined, "no path, no window")
 })

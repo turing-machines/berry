@@ -178,8 +178,9 @@ const sampleOf = (block: Block): Json => {
 }
 
 const describeValue = (block: Block, resultBytes: number, window?: Window): Readonly<Record<string, Json>> => {
-  const value = window === undefined && block.data().length <= resultBytes ? inlineValue(block) : undefined
-  return { address: reference(block.address), ...(value === undefined ? { content: blockText(block, resultBytes, window) } : { value }) }
+  const whole = window === undefined || (window.start === 1 && window.end === undefined)
+  const value = whole && block.data().length <= resultBytes ? inlineValue(block) : undefined
+  return { address: reference(block.address), ...(window?.name === undefined ? {} : { path: window.name }), ...(value === undefined ? { content: blockText(block, resultBytes, window) } : { value }) }
 }
 
 /** The echo is not shown twice: a result whose bytes are exactly a text the invocation's own argument supplied
