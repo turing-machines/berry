@@ -1086,7 +1086,8 @@ addressable only when its exact spelling occurs in the rendered system text;
 an unprinted edge conveys no authority. Offered ToolDefinitions explicitly name
 their ContextDescriptor or connected-tool Address in their description, making
 those sources addressable without exposing unprinted descendants.
-The window speaks short: a visible Block is spelled to the model by the first
+The window speaks short in system text, arguments and messages alike; source
+Blocks keep their canonical full references. A visible Block is spelled to the model by the first
 twelve hex digits of its address wherever that prefix is unique among the
 window's visible addresses (the whole address where two share them), and the
 model may name a visible Block by any prefix of at least twelve digits that is

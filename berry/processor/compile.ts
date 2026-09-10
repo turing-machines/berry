@@ -734,8 +734,9 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   invocationTargets(memory, tools, visible)
   const context = Object.freeze({
     request: invoked.request,
-    // The pinned argument speaks short as the messages do; the descriptor's own words stand as their author wrote them.
-    system,
+    // System, argument and messages share the same unambiguous window spelling;
+    // the addressed source Blocks retain their canonical full references.
+    system: shortened(spellings, system),
     systemAddress: reference(systemAddress),
     argument: { address: argumentAddress, text: shortened(spellings, spelledArgument.slice(0, TASK_BYTES)), notice: shortened(spellings, argumentHeading.trimEnd()) },
     messages: Object.freeze(scrolled(messages, mediaBytes).map(spoken)),

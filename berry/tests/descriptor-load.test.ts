@@ -66,10 +66,14 @@ Worker instructions.
 }
 
 test("descriptor load stays in its frame and exposes only its direct interface", async () => {
-  const { processor, module, nested, origin, invoke } = fixture()
+  const { memory, root, processor, module, nested, origin, invoke } = fixture()
   assert.ok(!names(processor.compile(origin)).includes("probe"))
   assert.match(processor.compile(origin).system, /module — A useful interface \(load: sha256:/)
-  const loaded = await invoke(origin, "load", { from: reference(module) })
+  const listed = /\(load: (sha256:[0-9a-f]+)\)/.exec(processor.compile(origin).system)?.[1]
+  assert.equal(listed, `sha256:${String(module).slice(0, 12)}`)
+  const source = memory.get(readContextDescriptor(memory, root).system)!
+  assert.ok(new TextDecoder().decode(source.data()).includes(reference(module)), "the immutable system source retains the full reference")
+  const loaded = await invoke(origin, "load", { from: listed! })
   const state = processor.state(loaded)
   assert.equal(state.children.length, 0)
   assert.equal(state.registers.frame, undefined)

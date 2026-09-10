@@ -84,7 +84,7 @@ test("production Composition boots the complete shell seed and shared routine te
     for (const address of system.edges) {
       const descriptor = readContextDescriptor(restored, address)
       assert.ok(source.has(descriptor.name))
-      assert.ok(context.system.includes(reference(address)))
+      assert.ok(context.system.includes(`sha256:${String(address).slice(0, 12)}`))
     }
     const computer = system.edges.find(address => readContextDescriptor(restored, address).name === "computer-work")!
     const exports = readContextDescriptor(restored, computer).tools
