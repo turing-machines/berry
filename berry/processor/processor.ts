@@ -6,7 +6,7 @@ import { mediaType } from "../utils/media.ts"
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Context, Generation, Usage, GenerationItem } from "../model.ts"
-import { REASONING_WALL_REASON, REASONING_WALL_CAUSE, EMPTY_STOP_CAUSE, CUT_WORDS_CAUSE } from "../model.ts"
+import { REASONING_WALL_REASON, REASONING_WALL_CAUSE, EMPTY_STOP_CAUSE, CUT_WORDS_CAUSE, bareContent } from "../model.ts"
 import { compile as compileContext, MEDIA_WINDOW_BYTES, type Compiled } from "./compile.ts"
 import { appendContent, appendEvent, eventReader, isInvocation, isOutputContent, requestId, type Content, type Data, type Invocation, type OutputItem } from "./record.ts"
 import { line, predecessor, registers, type Line, type Registers } from "./registers.ts"
@@ -231,10 +231,14 @@ export class Processor {
     try {
       items = generation.items.flatMap((item): OutputItem[] => {
         if (item.kind === "text") {
+          // The window's notation the model echoed around its words is stripped: the words are the content, the
+          // record spells their address itself; words that were nothing but notation are no words.
+          const text = bareContent(item.text)
+          if (text.trim() === "") return []
           // Every accepted message now stands as Content with bound references, including words beside a call.
           // Reject invented references before appending that Content, so a proposal cannot fault the machine.
-          for (const token of spokenReferences(item.text)) visibleAddress(compiled.context, token, "content", (address) => this.#memory.get(address) !== undefined)
-          return [{ kind: "text", text: canonicalized(compiled.context.addresses, item.text) }]
+          for (const token of spokenReferences(text)) visibleAddress(compiled.context, token, "content", (address) => this.#memory.get(address) !== undefined)
+          return [{ kind: "text", text: canonicalized(compiled.context.addresses, text) }]
         }
         if (item.kind === "data") {
           return [{ kind: "data", address: this.#memory.append(item.data, []), mediaType: mediaType(item.mediaType) }]

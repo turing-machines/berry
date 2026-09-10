@@ -15,8 +15,8 @@
  *   BERRY_DIR=/logs/agent/berry/.berry BERRY_WORKSPACE=/app BERRY_MODEL=minimax-m3 \
  *   BERRY_COMPUTER_UNSAFE=1 node scripts/task.ts --file instruction.md
  */
-import { readFileSync, statSync } from "node:fs"
-import { resolve } from "node:path"
+import { readFileSync, statSync, readdirSync } from "node:fs"
+import { resolve, basename, dirname, join } from "node:path"
 import { Composition } from "../composition/runtime.ts"
 
 const at = process.argv.indexOf("--file")
@@ -38,11 +38,21 @@ const namedPaths = (instruction: string): string => {
   // a bare name that does not stand says nothing, since prose holds such tokens (circuit-fibsqrt, path-tracing,
   // overfull-hbox 2026-09-10: every deliverable relative, none stated, the model stat'd them itself).
   const absolute = [...new Set(instruction.match(/(?<![\w.])\/(?:app|tmp|root|home|usr|etc|var|opt|data|logs)(?:\/[\w@+]+(?:[-.][\w@+]+)*)+(?![\w<-])/g) ?? [])]
+  // A template names its prefix's siblings: for "/app/pmars-<version>/" the entries under /app that begin with
+  // "pmars-" are what the task points at, and each is stated as it stands (build-pmars 2026-09-10: the one
+  // directory the verifier inspects stood in front of the model as nothing).
+  const templated = [...new Set((instruction.match(/(?<![\w.])\/(?:app|tmp|root|home|usr|etc|var|opt|data|logs)(?:\/[\w@+.-]+)*\/[\w@+.-]*(?=<)/g) ?? []))].flatMap((prefix) => {
+    try { return readdirSync(dirname(prefix)).filter((entry) => entry.startsWith(basename(prefix))).map((entry) => join(dirname(prefix), entry)) } catch { return [] }
+  })
   const relative = [...new Set(instruction.match(/(?<![\w/.@-])(?:[\w@+-]+\/)*[\w@+-]+\.[a-z][\w]{0,7}(?![\w/])/g) ?? [])].filter((name) => !absolute.some((path) => path.endsWith(`/${name}`)))
+  // A relative name resolves against the computer's workspace, never the machine's own process directory
+  // (build-cython-ext 2026-09-10: "README.md stands (40876 bytes), relative to /root/berry", the harness's own readme).
+  const workspace = resolve(process.env["BERRY_WORKSPACE"] ?? process.cwd())
   const stat = (path: string): string | undefined => { try { const held = statSync(path); return `${path} stands (${held.isDirectory() ? "a directory" : `${held.size} bytes`})` } catch { return undefined } }
   const stood = [
     ...absolute.slice(0, 12).map((path) => stat(path) ?? `${path} does not stand`),
-    ...relative.slice(0, 12).map((name) => { const seen = stat(name); return seen === undefined ? undefined : `${seen}, relative to ${process.cwd()}` }).filter((line): line is string => line !== undefined),
+    ...templated.slice(0, 12).map((path) => stat(path)).filter((line): line is string => line !== undefined),
+    ...relative.slice(0, 12).map((name) => { const seen = stat(join(workspace, name)); return seen === undefined ? undefined : `${seen}, ${name} relative to ${workspace}` }).filter((line): line is string => line !== undefined),
   ]
   if (stood.length === 0) return ""
   return ` The paths the task names, as they stand on the computer now: ${stood.join("; ")}.`

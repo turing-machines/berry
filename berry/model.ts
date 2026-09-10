@@ -1,5 +1,5 @@
 import type { Json } from "./utils/json.ts"
-import { shortened, shortSpellings } from "./utils/reference-text.ts"
+import { shortened, shortSpellings, REFERENCE_PREFIX, SHORT_HEX } from "./utils/reference-text.ts"
 
 export type ToolDefinition = Readonly<{
   name: string
@@ -68,6 +68,14 @@ export const addressLabel = (address: string, visible: readonly string[] = [], f
   return format === "xml" ? `<block address="${ref}">` : `[${ref}]`
 }
 export const addressClosing = (format: AddressFormat): string => format === "xml" ? "</block>" : ""
+/** The window's notation is never the model's content: what the window spells around a Block, the model echoes
+ * around its own words, in whatever format the window spoke (round l 2026-09-10: 150 returns refused in 11 of 15
+ * tapes for an invented address in an echoed block tag). The reader strips the notation and keeps the words; the
+ * record spells the address itself. A label on its own line and a block tag anywhere are the notation; a reference
+ * inside the prose is the model's own and stands to the visibility check. */
+const ECHOED_TAG = new RegExp(String.raw`<block address="${REFERENCE_PREFIX}[0-9a-f]{${SHORT_HEX},64}">[ \t]*\n?|[ \t]*\n?</block>`, "g")
+const ECHOED_LABEL = new RegExp(String.raw`^[ \t]*\[${REFERENCE_PREFIX}[0-9a-f]{${SHORT_HEX},64}\][ \t]*(?:\n|$)`, "gm")
+export const bareContent = (text: string): string => text.replace(ECHOED_TAG, "").replace(ECHOED_LABEL, "")
 export const renderBlock = (address: string, text: string, visible: readonly string[] = [], format: AddressFormat = "line"): string =>
   `${addressLabel(address, visible, format)}\n${text}${format === "xml" ? `\n${addressClosing(format)}` : ""}`
 

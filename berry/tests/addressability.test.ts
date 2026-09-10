@@ -173,7 +173,8 @@ test("invented references beside a valid call reject the proposal without faulti
     const memory = volatileMemory()
     const processor = new Processor(memory, { resultBytes: 4096 })
     const origin = processor.origin(descriptor(memory, "root"), appendValue(memory, {}))
-    const text = { kind: "text" as const, text: `[${invented}]\nworking` }
+    // An invented reference inside the prose is the model's own: a label on its own line is the window's notation and is stripped.
+    const text = { kind: "text" as const, text: `working, see ${invented} for the receipt` }
     const call = { kind: "call" as const, tool: "store", arguments: { value: 1 } }
     const rejected = processor.step(processor.state(origin), { finishReason: "tool", items: textFirst ? [text, call] : [call, text] })
     const event = readEvent(memory, rejected)

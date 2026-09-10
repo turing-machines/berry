@@ -1393,3 +1393,20 @@ test("a reader is total where the intent is single: an argument of one key the t
   assert.deepEqual(call({ wrapper: { text: "x" } }), { wrapper: { text: "x" } }, "an inner object missing a required field is not the argument")
   void seen
 })
+
+test("the window's notation is never the model's content: a block tag or a label the model echoed around its words is stripped, the words stand, and words that were nothing but notation are no words", () => {
+  const memory = volatileMemory()
+  const root = descriptor(memory, "root", "ROOT")
+  const processor = new Processor(memory, processorOptions)
+  const said = (text: string): string => {
+    const head = processor.step(processor.state(processor.origin(root, argument(memory))), { items: [{ kind: "text", text }], finishReason: "stop" })
+    const event = readEvent(memory, head)
+    if (event.kind === "rejection") return `rejected: ${event.reason}`
+    assert.equal(event.kind, "return", "words alone at the root are the return")
+    return event.kind === "return" ? decodeContent(memory.get(event.value)!).filter((part): part is Extract<typeof part, { kind: "text" }> => part.kind === "text").map((part) => part.text).join("|") : ""
+  }
+  assert.equal(said('<block address="sha256:0123456789abcdef">\nthe words\n</block>'), "the words", "the xml notation echoed with an invented address is stripped, not refused")
+  assert.equal(said("[sha256:0123456789ab]\nthe words"), "the words", "the line notation echoed as a label on its own line is stripped")
+  assert.match(said("see sha256:0123456789ab for the receipt"), /^rejected: content names no visible Block/, "a reference inside the prose is the model's own and stands to the visibility check")
+  assert.match(said('<block address="sha256:0123456789ab"></block>'), /^rejected: the generation ended before any text or tool call/, "words that were nothing but notation are no words")
+})
