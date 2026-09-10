@@ -2,6 +2,9 @@ import { systemOf, pinnedArgument } from "../scripts/eval-value.ts"
 import { resultMessages, pendingCalls, presentedResult, whole } from "../scripts/eval-value.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
@@ -70,6 +73,42 @@ test("omitted source parameters and tools link identically to an explicit zero-p
     assert.throws(() => read(fields), /parameters|tools|unknown frontmatter/)
   }
   assert.throws(() => parseSourceBlock("---\nname: main\n---\nTeaching", "source"), /missing frontmatter field description/)
+})
+
+test("source paths resolve from their own container and erase to the same graph as names", t => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-source-paths-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  mkdirSync(join(directory, "browser"))
+  writeFileSync(join(directory, "main.md"), source("main", "{{browser/intro.md}}\n[[browser/browser-work]]"))
+  writeFileSync(join(directory, "browser/intro.md"), source("intro", "[[./browser-work.md]]\n```\n[[./missing]]\n```"))
+  writeFileSync(join(directory, "browser/browser-work.md"), source("browser-work", "[[../computer.md]]"))
+  writeFileSync(join(directory, "computer.md"), source("computer", "Computer instructions"))
+  writeFileSync(join(directory, "browser/driver.ts"), "throw new Error('source reading must not execute installed programs')")
+  const paths = readSource(directory)
+  const named = new Map([...paths].map(([name, descriptor]) => [name, { ...descriptor,
+    body: descriptor.body.replace("{{browser/intro.md}}", "{{intro}}")
+      .replace("[[browser/browser-work]]", "[[browser-work]]")
+      .replace("[[./browser-work.md]]", "[[browser-work]]")
+      .replace("[[../computer.md]]", "[[computer]]"),
+  }]))
+  assert.deepEqual(compileSeed(paths, "main"), compileSeed(named, "main"))
+  const memory = volatileMemory()
+  const root = importBundle(memory, compileSeed(paths, "main"))
+  assert.match(system(memory, root), /browser-work — browser-work context \(load: sha256:/)
+  assert.match(system(memory, root), /\[\[\.\/missing\]\]/, "fenced paths remain literal")
+  assert.doesNotMatch(system(memory, root), /browser\/browser-work/)
+
+  const check = (body: string, expected: RegExp): void => {
+    writeFileSync(join(directory, "main.md"), source("main", body))
+    assert.throws(() => compileSeed(readSource(directory), "main"), expected)
+  }
+  check("[[browser/missing]]", /names no definition/)
+  check("[[../outside]]", /escapes the source root/)
+  check("[[/computer.md]]", /must be a relative source path/)
+  check("[[./main]]", /cannot reference itself/)
+  check("{{./main}}", /includes itself/)
+  writeFileSync(join(directory, "browser/intro.md"), `${source("intro", "a")}\n${source("second", "b")}`)
+  check("[[browser/intro]]", /names multiple definitions/)
 })
 
 test("build links visible source Blocks reproducibly and preserves prior versions", async () => {

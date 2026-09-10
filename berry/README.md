@@ -62,7 +62,11 @@ and direct tools in the same frame.
 In source bodies, `{{name}}` on a line inlines a definition's body during build;
 `[[name]]` renders its name, description and whole descriptor address for deferred
 reading. Both forms allow internal whitespace and leave fenced code literal.
-Names select definitions, never files. Frontmatter requires only name and
+Filesystem sources also accept relative container paths such as
+`{{browser/intro}}` or `[[browser/browser-work.md]]`, with `.md` optional.
+Nested references resolve from their own source file, including `./` and `../`.
+Each referenced file must contain one definition; bare names address definitions.
+Frontmatter requires only name and
 description; omitted parameters mean `{type: object, additionalProperties: false}`
 and omitted tools mean `[]`. Explicit defaults compile to the same graph.
 
@@ -339,7 +343,11 @@ The previous implementation's display capabilities map to these owners:
 | Pixel frames, direct input, geometry, focus and presentation acknowledgment | `world/cast.ts`, `world/focus.ts`, `CastPane` |
 
 Desktop hosts the real browser. Load `browser-work` for the `browser` tool and
-the runnable connection and operation recipe in [seed/browser-work.md](seed/browser-work.md).
+the process instructions in [seed/browser/browser-work.md](seed/browser/browser-work.md).
+The adjacent driver and its pinned Playwright dependency are supplied with the
+installation. Composition exposes its path as `BERRY_BROWSER_DRIVER` on Computer;
+`spawn` starts it, `stdin` sends JSON-line commands using the existing Playwright
+page, and `stop` disconnects it. The agent does not install or write driver code.
 `screen-work` covers application publication and carries no browser tool.
 A `browser` tool receipt supplies its driver
 WebSocket URL. CDP clients operate the existing page; Playwright 1.60+ connects

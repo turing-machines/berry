@@ -10,6 +10,7 @@ const TOOL_NAME = new RegExp(TOOL_NAME_PATTERN)
 export type ContextDescriptorSource = ToolDefinition & Readonly<{
   tools: readonly string[]
   body: string
+  sourcePath?: string
 }>
 
 export type SourceSet = ReadonlyMap<string, ContextDescriptorSource>

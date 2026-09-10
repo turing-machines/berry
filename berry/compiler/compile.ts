@@ -1,7 +1,7 @@
 import { encodeUtf8 } from "../utils/utf8.ts"
 import type { RelocatableBlock, RelocatableGraph } from "./link.ts"
 import type { ToolDefinition } from "../model.ts"
-import { TOOL_NAME_PATTERN, toolDefinitionData } from "../processor/context-descriptor.ts"
+import { toolDefinitionData } from "../processor/context-descriptor.ts"
 import type { ContextDescriptorSource, SourceSet } from "./source-format.ts"
 
 const systemSymbol = (name: string): string => `${name}\u0000system`
@@ -10,7 +10,7 @@ const toolSymbol = (name: string): string => `${name}\u0000tool`
 
 /** A deferred reading names the whole descriptor, including its direct interface.
  * Compilation erases the source syntax; load never parses frontmatter. */
-const NAME = TOOL_NAME_PATTERN.replace(/^\^|\$$/g, "")
+const NAME = "[a-zA-Z0-9_./-]+"
 const REFERENCE = new RegExp(`\\[\\[\\s*(${NAME})\\s*\\]\\]`, "g")
 
 type BodyPart = Uint8Array | Readonly<{ symbol: string; value: "reference" }>
@@ -20,6 +20,28 @@ type BodyPart = Uint8Array | Readonly<{ symbol: string; value: "reference" }>
  * from birth, not a load the model must think of; `[[name]]` stays for teachings only the model can see the need
  * of. Fenced code is left as written; an inclusion may include, never itself or an ancestor. */
 const INCLUSION = new RegExp(`^\\{\\{\\s*(${NAME})\\s*\\}\\}$`)
+
+const resolve = (descriptor: ContextDescriptorSource, source: SourceSet, spelling: string, form: string): ContextDescriptorSource => {
+  if (!spelling.includes("/") && !spelling.endsWith(".md")) {
+    const named = source.get(spelling)
+    if (named !== undefined) return named
+  } else if (descriptor.sourcePath !== undefined) {
+    const segments = descriptor.sourcePath.split("/").slice(0, -1)
+    if (spelling.startsWith("/")) throw new Error(`${descriptor.name}: ${form} must be a relative source path`)
+    for (const segment of spelling.split("/")) {
+      if (segment === "" || segment === ".") continue
+      if (segment === "..") {
+        if (segments.pop() === undefined) throw new Error(`${descriptor.name}: ${form} escapes the source root`)
+      } else segments.push(segment)
+    }
+    const path = segments.join("/")
+    const file = path.endsWith(".md") ? path : `${path}.md`
+    const found = [...source.values()].filter(value => value.sourcePath === file)
+    if (found.length > 1) throw new Error(`${descriptor.name}: ${form} names multiple definitions; use a definition name`)
+    if (found[0] !== undefined) return found[0]
+  }
+  throw new Error(`${descriptor.name}: ${form} names no definition`)
+}
 
 const fenced = (line: string, fence: Readonly<{ marker: string; length: number }> | undefined): Readonly<{ marker: string; length: number }> | undefined => {
   if (fence !== undefined) {
@@ -37,12 +59,15 @@ const expanded = (descriptor: ContextDescriptorSource, source: SourceSet, stack:
     const before = fence
     fence = fenced(line, fence)
     const name = before === undefined && fence === undefined ? INCLUSION.exec(line)?.[1] : undefined
-    if (name === undefined) return line
-    const included = source.get(name)
-    if (included === undefined) throw new Error(`${descriptor.name}: {{${name}}} names no definition`)
-    if (name === descriptor.name || stack.includes(name)) throw new Error(`${descriptor.name}: {{${name}}} includes itself`)
+    if (name === undefined) return before !== undefined || fence !== undefined ? line : line.replace(REFERENCE, (_, spelling: string) => {
+      const referred = resolve(descriptor, source, spelling, `[[${spelling}]]`)
+      if (referred.name === descriptor.name) throw new Error(`${descriptor.name}: a definition cannot reference itself`)
+      return `[[${referred.name}]]`
+    })
+    const included = resolve(descriptor, source, name, `{{${name}}}`)
+    if (included.name === descriptor.name || stack.includes(included.name)) throw new Error(`${descriptor.name}: {{${name}}} includes itself`)
     const inner = expanded(included, source, [...stack, descriptor.name])
-    for (const held of [name, ...inner.inclusions]) if (!inclusions.includes(held)) inclusions.push(held)
+    for (const held of [included.name, ...inner.inclusions]) if (!inclusions.includes(held)) inclusions.push(held)
     return inner.body
   })
   return Object.freeze({ body: lines.join("\n"), inclusions: Object.freeze(inclusions) })

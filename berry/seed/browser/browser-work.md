@@ -4,8 +4,8 @@ description: "Operate the user's Desktop browser: navigate, click, scroll, read 
 tools:
   - browser
 ---
-Load the computer instructions before running the driver or writing its files:
-[[computer-work]]. This reading and its direct tools stay in the current frame.
+Load the computer instructions before running the installed driver:
+[[../computer-work]]. This reading and its direct tools stay in the current frame.
 
 The browser tool opens a real page in Berry Desktop:
 browser {action:"open",url:"https://example.com",title:"Research"}.
@@ -20,41 +20,35 @@ the missing connection. Keep the Browser panel open while working. There is one
 driver per browser session: finish or disconnect it before starting another.
 After host loss, reconnect explicitly to a connected host.
 
-Use this Playwright recipe to attach to the existing page. It needs Node and
-playwright-core, not a separately launched Chromium or an MCP server. Inspect
-the workspace first; if the driver package is missing, install it with bash:
-```sh
-timeout 120s npm install --prefix .browser-driver --no-audit --no-fund playwright-core@1.61.0
+The Computer supplies the ready driver and its pinned Playwright dependency.
+Start it once with spawn:
+```json
+{"command":"node \"$BERRY_BROWSER_DRIVER\" '<driver URL from receipt>'"}
 ```
-Write browser-task.mjs with write_file in the workspace root:
-```js
-import { chromium } from "./.browser-driver/node_modules/playwright-core/index.mjs"
-
-const driver = process.argv[2]
-if (!driver) throw new Error("Pass the browser receipt's driver WebSocket URL")
-const browser = await chromium.connectOverCDP(driver, {
-  noDefaults: true,
-  timeout: 20_000,
-})
-try {
-  const page = browser.contexts()[0]?.pages()[0]
-  if (!page) throw new Error("The Desktop endpoint has no page")
-  page.setDefaultTimeout(15_000)
-  page.setDefaultNavigationTimeout(20_000)
-  console.log(JSON.stringify({ url: page.url(), title: await page.title() }))
-  console.log(await page.locator("body").innerText())
-  await page.screenshot({ path: "browser.png" })
-} finally {
-  await browser.close()
-}
+The process emits {ready:true,url,title} after attaching to the existing page.
+Keep its process handle. Send one JSON line per command through stdin; each
+command has an id and an async JavaScript function body with page supplied:
+```json
+{"process":"<spawn process>","text":"{\"id\":1,\"code\":\"return await page.locator('body').ariaSnapshot()\"}\n","waitMs":20000}
 ```
-Run bash with `timeout 90s node browser-task.mjs '<driver URL from receipt>'`.
-Read browser.png with read_file to see the page. A successful connection alone
-is not task success; inspect the resulting page and the command's exitCode,
-stdout and stderr. The finally block disconnects Playwright's CDP connection;
-it leaves the Desktop page open. Subsequent scripts reconnect to that same page.
+A reply is {id,ok:true,result} or {id,ok:false,error}. Inspect ok, not just the
+Computer receipt's exitCode. A command that was dispatched and then failed is
+marked indeterminate: inspect the page before repeating a possible mutation.
+If the stdin wait returns before the reply, read that same process again without
+resending the command. Commands execute serially and share the same attached page.
 
-Edit the script's try block for the task, using observed page structure:
+Use return for values to collect. For a screenshot, send code
+`await page.screenshot({path:'browser.png'}); return {path:'browser.png'}`,
+then read_file browser.png to see it. Save large datasets as files through code
+using `await import('node:fs/promises')`; replies are limited to 1 MiB.
+The driver limits each command to 20 seconds by default; timeoutMs may be set
+to 1..60000. A timeout or lost connection ends this driver rather than running
+queued commands on uncertain state. Launch it again when needed. stop ends the
+process and disconnects automation; browser {action:"close",session:"<id>"}
+closes the actual Desktop page. Installation and driver code are already supplied;
+use the process directly.
+
+Send task commands using observed page structure:
 - Navigate with page.goto(url,{waitUntil:"domcontentloaded"}).
 - Inspect await page.locator("body").ariaSnapshot() or innerText() to find
   controls, then use getByRole, getByLabel or a selector observed in the page.
@@ -76,8 +70,8 @@ its scrolling or pagination. A search result, direct HTTP download or separate
 scraper does not establish what was observed in this browser. Do not invent
 selectors, continuation tokens or page contents. Read failures before retrying.
 
-The endpoint exposes one existing page and its descendants. Always attach with
-noDefaults:true; use the existing context and page. Creating contexts or tabs,
+The endpoint exposes one existing page and its descendants. The driver attaches
+with noDefaults:true and supplies that page. Creating contexts or tabs,
 closing the host application and changing global download policy are unavailable.
 Recent real user input temporarily refuses driver commands. Let the user finish,
 then inspect the page before retrying an action whose effect is uncertain.

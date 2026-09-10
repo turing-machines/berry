@@ -29,6 +29,12 @@ The same Bundle is independent of the Model that later executes it.
 declarations, and entry-file conventions are possible source-language layers.
 None of them is a Memory or Processor concept.
 
+The boot source reader collects Markdown definitions. Adjacent TypeScript
+programs are installed Computer software, executed as ordinary processes rather
+than descriptor bodies. They have no machine-layer imports or graph authority.
+Their dependencies are installation dependencies pinned by the lockfile, and
+composition supplies their installed paths explicitly in the Computer environment.
+
 ## 2. Address
 
 An `Address` is exactly 32 bytes:
@@ -157,8 +163,13 @@ Markdown frontend `[[name]]` inside a definition body references that definition
 whole ContextDescriptor, rendered as its name, frontmatter description and spelled
 load address. The containing system Block carries the descriptor edge. The
 transclusion `{{name}}` on a line writes that definition's body here whole.
-Both forms accept whitespace inside their delimiters. Names identify definitions,
-never filenames. The seed defers routine-work, screen-work, browser-work,
+Both forms accept whitespace inside their delimiters. A bare name identifies a
+definition. A spelling containing `/` or ending in `.md` names a Markdown container
+relative to the referring source file, with the `.md` suffix optional. The
+container must hold exactly one definition; paths cannot escape the source root.
+Nested inclusions resolve paths from their own source file before expansion.
+Container paths exist only in the filesystem frontend and are erased before
+linking; sources built from graph Blocks use definition names. The seed defers routine-work, screen-work, browser-work,
 computer-work and terminal-work through descriptor references; their specialized tools belong to
 their own descriptors. There is no runtime skill type, activation operation or
 source parser. Fenced code is left as written; an unknown reference, self-reference
@@ -1862,9 +1873,15 @@ Each command has a 60-second deadline and at
 most 32 commands may be outstanding. Real native input temporarily owns browser
 control; it is not machine history. The browser-work source owns browser
 operation instructions and the direct browser tool edge; screen-work owns
-application publication and interaction teaching. The browser driver recipe is
-ordinary source data executed through Computer, with no runtime skill mechanism
-or additional processor operation.
+application publication and interaction teaching. The ready browser driver lives
+beside its teaching in seed/browser; composition supplies BERRY_BROWSER_DRIVER
+to Computer. Its pinned Playwright connection owns one existing page. Ordinary
+spawn, stdin and stop launch, drive and end that process; loading the descriptor
+does not start it or install software. JSON-line commands run serially, return
+values or explicit failures and have bounded input, output and time. A dispatched
+failure may have changed the page; a timeout ends the driver before queued commands
+can run. Host loss ends it too. There is no runtime skill mechanism, browser
+process registry in the core or additional processor operation.
 
 A cast feeder renders its own images; the server relays bytes and never rasterizes.
 The feeder must connect within 15 seconds and its disconnection ends the session.

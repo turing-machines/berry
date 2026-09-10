@@ -16,7 +16,7 @@ test("architecture rejects model, adapter and governor responsibility leaks", as
   }
   // Copy only the source inspected by the checker; runtime state and credentials
   // never enter the fixture. Mutations exercise the real checker in isolation.
-  for (const directory of ["memory", "compiler", "processor", "adapters", "world", "server", "indexer", "composition", "infra", "scripts", "clients/app/src", "utils"]) {
+  for (const directory of ["memory", "compiler", "processor", "adapters", "world", "server", "indexer", "composition", "infra", "scripts", "clients/app/src", "utils", "seed/browser"]) {
     mkdirSync(join(fixture, directory), { recursive: true })
     for (const entry of readdirSync(join(root, directory), { withFileTypes: true })) {
       if (entry.isFile() && /\.(ts|tsx|cjs)$/.test(entry.name)) copy(`${directory}/${entry.name}`)
@@ -31,6 +31,7 @@ test("architecture rejects model, adapter and governor responsibility leaks", as
   assert.equal(baseline.status, 0, baseline.stderr)
 
   const cases = [
+    { file: "seed/browser/driver.ts", code: 'import { Machine } from "../../machine.ts"', forbidden: "../../machine.ts" },
     { file: "model.ts", code: 'import type { Memory } from "./memory/memory.ts"', forbidden: "./memory/memory.ts" },
     { file: "model.ts", code: 'import "node:fs"', forbidden: "node:fs" },
     { file: "processor/compile.ts", code: 'import { ModelCatalog } from "../adapters/model-catalog.ts"', forbidden: "../adapters/model-catalog.ts" },

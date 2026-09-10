@@ -1,8 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { join, relative, sep } from "node:path"
 import { parseSourceBlock, type ContextDescriptorSource, type SourceSet } from "../compiler/source-format.ts"
 
-/** Read source definitions from Markdown containers; file names have no semantics. */
+/** Container paths resolve frontend references and disappear during compilation. */
 export const readSource = (directory: string): SourceSet => {
   const descriptors = new Map<string, ContextDescriptorSource>()
   const visit = (current: string): void => {
@@ -12,9 +12,9 @@ export const readSource = (directory: string): SourceSet => {
       else if (entry.isFile() && entry.name.endsWith(".md")) {
         for (const descriptor of parseSourceBlock(readFileSync(path, "utf8"), path)) {
           if (descriptors.has(descriptor.name)) throw new Error(`${path}: duplicate context descriptor name ${descriptor.name}`)
-          descriptors.set(descriptor.name, descriptor)
+          descriptors.set(descriptor.name, Object.freeze({ ...descriptor, sourcePath: relative(directory, path).split(sep).join("/") }))
         }
-      } else throw new Error(`${path}: source containers must be directories or .md files`)
+      } else if (!entry.isFile() || !entry.name.endsWith(".ts")) throw new Error(`${path}: source containers must be directories, .md definitions or .ts Computer programs`)
     }
   }
   visit(directory)
