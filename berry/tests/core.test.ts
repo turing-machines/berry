@@ -1338,4 +1338,15 @@ test("the pictures scroll by recency: the newest two pictures ride whole, howeve
   assert.equal(rode(head), 2, "the newest two ride whole")
   const parts = processor.compile(head).messages.flatMap((message) => message.content)
   assert.ok(parts.some((part) => part.kind === "text" && part.text.startsWith("[image did not ride this window: image/png, 100 bytes, at sha256:")), "the oldest stands by reference, one load away")
+  // A picture read again is the road the window offers when it scrolled, not a repeat to name.
+  const png = memory.append(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array(92).fill(1)]), [])
+  const look = (at: Address): Address => {
+    const called = processor.step(processor.state(at), ScriptedModel.call("store", { value: "board.png" }))
+    const pending = processor.state(called)
+    return pending.status === "waiting" ? processor.result(called, pending.tools[0]!.request, pending.tools[0]!.slot, png) : called
+  }
+  head = look(look(head))
+  const receipts = processor.compile(head).messages.flatMap((message) => message.content).filter((part) => part.kind === "text" && part.text.includes('"result":{"address":"sha256:') && part.text.includes('"mediaType":"image/png"'))
+  assert.equal(receipts.length, 2, "two reads of the same picture")
+  assert.ok(receipts.every((part) => part.kind === "text" && !part.text.includes("repeated")), "a picture answered alike twice is not named a repeat: re-reading it is the road the window offers")
 })

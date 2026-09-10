@@ -152,10 +152,14 @@ export class Machine {
   /** The generations that ended at the reasoning wall and the hidden time they cost: the gauge names them, so the
    * model reads its own spiral in the pace and not only in each rejection. */
   readonly #walls = { count: 0, ms: 0 }
+  /** the reserve is the return's cost: the model time of this machine's productive generations, whose median with the
+   * constant reserves the last, tool-less one; a round trip with its tools and waits is the pace, not the return
+   * (count-dataset-tokens 2026-09-10: two 300 s waits the model chose moved the reserve 21 to 230 s and back). */
+  readonly #returnMs: number[] = []
   /** Whether the last generation ended at the reasoning wall: its cycle is the wall's cost, named apart, never the pace
    * the reserve and the forecast fold over (feal 2026-09-09: a median folded over eight walled generations of eleven grew
    * the reserve to 2 min 24 s and cut the run with 173 s unused). */
-  #lastWalled = false
+  #lastRejected = false
   readonly #live: MachineOptions["live"]
   readonly #contextBytes: number
   readonly #compaction: MachineOptions["compaction"]
@@ -379,7 +383,7 @@ export class Machine {
           // The cycle is measured where it ends: at the next admission's door, before the compactor asks whether
           // one more generation fits, so the pace holds the generation's model time with its tools and the waits.
           const arrived = this.#time()
-          if (arrived !== undefined && this.#lastAdmissionMs !== undefined) { if (!this.#lastWalled) this.#paceMs.push(Math.max(0, arrived - this.#lastAdmissionMs)); this.#lastAdmissionMs = undefined }
+          if (arrived !== undefined && this.#lastAdmissionMs !== undefined) { if (!this.#lastRejected) this.#paceMs.push(Math.max(0, arrived - this.#lastAdmissionMs)); this.#lastAdmissionMs = undefined }
           if (this.#compact(scope)) continue
           // Inheritance retains a frozen caller window alongside the frame's
           // own continuation. Reserve one additional window for any such frame,
@@ -456,12 +460,18 @@ export class Machine {
             throw new InvocationFailure(registers.frame === undefined ? error : new Error(`the child's model call failed: ${errorMessage(error)}; calling the routine again starts a fresh child`, { cause: error }))
           })
           const ended = this.#time()
-          this.#lastWalled = generation.finishReason === "limit" && generation.limit === REASONING_WALL_REASON
-          if (this.#lastWalled) { this.#walls.count += 1; this.#walls.ms += now === undefined || ended === undefined ? 0 : Math.max(0, ended - now) }
+          const walled = generation.finishReason === "limit" && generation.limit === REASONING_WALL_REASON
+          if (walled) { this.#walls.count += 1; this.#walls.ms += now === undefined || ended === undefined ? 0 : Math.max(0, ended - now) }
           this.#observe?.({ kind: "machine.model.end", head: decision.toString(), step, finishReason: generation.finishReason, items: generation.items.length, ...(now === undefined || ended === undefined ? {} : { ms: Math.round(ended - now) }) })
           if (this.#yield !== undefined) await this.#yield(cancellation)
           cancellation.throwIfAborted()
           const stepped = this.#processor.step(state, generation, scope.head())
+          // A rejected generation is not a cycle of the pace, a wall's or any other's (count-dataset-tokens 2026-09-10:
+          // a 4 s rejected generation in the fold lowered the reserve by 90 s and reopened a gate that had said last).
+          this.#lastRejected = readEvent(this.#memory, stepped).kind === "rejection"
+          // A productive generation's model time is a sample of the return's cost; a rejected one, walled or not, is no
+          // sample, so the reserve a gate was read against does not move while the gate is shut.
+          if (!this.#lastRejected && generation.finishReason !== "limit" && now !== undefined && ended !== undefined) this.#returnMs.push(Math.max(0, ended - now))
           // The last word is asked again, once: a frame at its last admitted generation whose words were refused is
           // asked for its return one more time instead of ending without one; a frame that fails that ask too ends
           // at its limit, so a broken child cannot spin on its caller's budget.
@@ -538,9 +548,9 @@ export class Machine {
     return time
   }
 
-  /** the reserve is measured: the constant plus the median duration of this machine's generations so far. */
+  /** the reserve is measured: the constant plus the median model time of this machine's productive generations. */
   #reserveMs(): number {
-    return this.#returnReserveMs + this.#paceMedianMs()
+    return this.#returnReserveMs + (this.#returnMs.length === 0 ? 0 : Math.round(median(this.#returnMs)))
   }
 
   /** The pace: the median duration of this machine's generations so far, 0 before the first. */

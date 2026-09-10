@@ -9,7 +9,6 @@ import { livenessWords, type Liveness } from "../processor/liveness.ts"
 
 /** A stream within this bound rests in the receipt; a longer one rests once as its own Block the receipt names. */
 export const INLINE_BYTES = 8_192
-const HEAD_CHARS = 1_024
 export const STILL_RUNNING = "still running: stdin {process, until: \"exit\"} reads it to its end in one call, the wait bounded by the run's remaining clock; stdin {process, waitMs} returns at the next pause in its output or after waitMs; stop ends the process"
 
 /** What one observation of a process delivered: its state, the events since the last observation, whether output
@@ -78,7 +77,9 @@ export const streamJson = (memory: Memory, bytes: Uint8Array, inline = INLINE_BY
   const address = reference(memory.append(bytes, []))
   const text = mostlyText(bytes)
   if (text === undefined) return { address, bytes: bytes.length, shown: `nothing: the bytes are not text; the whole stands at the address` }
-  const head = text.slice(0, HEAD_CHARS)
+  // The part shown is the bound's worth, one bound for a stream within it and past it: a 9 kB dump showed 1 kB where an
+  // 8 kB one showed all (financial-document-processor 2026-09-10: four OCR dumps of 10 kB re-run three times, read by their 1 kB).
+  const head = text.slice(0, inline)
   return { address, bytes: bytes.length, shown: `the first ${head.length} characters of ${bytes.length} bytes; the rest stands at the address: load reads it by line, write_file {from} places it whole`, head }
 }
 

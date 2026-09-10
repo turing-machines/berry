@@ -28,17 +28,21 @@ const MEDIA_BYTES = 5 * 1024 * 1024
  * back. The record keeps every picture; the window is a viewport. */
 export const MEDIA_WINDOW_BYTES = 2 * 1024 * 1024
 const MEDIA = /^(image|video|audio)\//
-/** The last lines of the reasoning a wall cut, inline, so the generation that follows continues from where the
- * last one stood and not from the start (circuit-fibsqrt 2026-09-09: seven walls in a row at low effort, the kept
- * reasoning never loaded). */
+/** The reasoning a wall cut rides in its rejection: whole for the newest wall, so the generation that follows
+ * continues from what the chain concluded and not from its last lines (gpt2-codegolf 2026-09-10: the discarded chain
+ * had concluded the file's format rightly, the inlined tail was code, the next generation asserted the opposite and
+ * kept it to the end; the named address was loaded in 1 of 8 walls); the last lines for an older wall, so the window
+ * holds one chain at a time (circuit-fibsqrt 2026-09-09: seven walls in a row, the kept reasoning never loaded). */
 const REASONING_TAIL_CHARS = 1_500
-const reasoningTail = (memory: Memory, value: Address): string => {
+const reasoningRests = (memory: Memory, value: Address, whole: boolean): string => {
   const block = memory.get(value)
   if (block === undefined) return ""
   let text: string
   try { text = decodeUtf8(block.data()) } catch { return "" }
+  if (text.trim() === "") return ""
+  if (whole) return ` The reasoning, whole, as it stood when the wall came:\n${text}`
   const tail = text.length > REASONING_TAIL_CHARS ? `\u2026${text.slice(-REASONING_TAIL_CHARS)}` : text
-  return tail.trim() === "" ? "" : ` Its last lines, where it stood when the wall came:\n${tail}`
+  return ` Its last lines, where it stood when the wall came:\n${tail}`
 }
 
 /** A window quoted as data: every message under its role, an assistant's calls spelled with their arguments, a
@@ -284,7 +288,9 @@ const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result
     ...(terminal === undefined ? {} : { source: "machine", status: returnedContent === undefined ? "failed" : "completed" }),
     result: description,
     ...(references.length === 0 ? {} : { references }),
-    ...(repeated === undefined ? {} : { repeated }),
+    // A picture read again is the road the window offers when it scrolled, not a repeat to name (video-processing
+    // 2026-09-10: 61 receipts in one window named a repeat and said the picture did not ride).
+    ...(repeated === undefined || image !== undefined ? {} : { repeated }),
   }
   return {
     // Presentation order is deliberate: the answer precedes its linked evidence.
@@ -347,6 +353,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   const spelledArgument = typeof argumentJson === "string" ? argumentJson : renderedArgument
   const pin = emptyArgument ? undefined : `The argument of this invocation${spelledArgument.length > TASK_BYTES ? `, its first ${TASK_BYTES} characters (the whole stands at ${argumentAddress}; load reads it)` : ""}:\n${spelledArgument.slice(0, TASK_BYTES)}`
   const pinned = pin === undefined ? system : `${system}\n\n${pin}`
+  let newestWall: Readonly<{ index: number; older: ContextMessage }> | undefined
   const messages: ContextMessage[] = [{
     role: "user",
     content: [{ kind: "text", text: `Execute this invocation using your instructions.${emptyArgument ? " The argument is empty: the work is stated in the messages that follow." : ` The argument stands in your system text; its address is ${argumentAddress}.`}` }],
@@ -518,10 +525,16 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     if (event.kind === "rejection") {
       // the cut rests: the words that streamed before a cut stand as data the rejection names, never as a decision.
       if (event.value !== undefined) { addresses.add(event.value.toString()); kept.add(event.value.toString()) }
-      const rests = event.value === undefined ? "" : event.reason === REASONING_WALL_REASON
-        ? ` The hidden reasoning of the rejected generation stands at ${reference(event.value)} as data: load reads it, and the next generation continues from what it holds instead of reasoning it again.${reasoningTail(memory, event.value)}`
-        : ` The words of the rejected generation stand at ${reference(event.value)} as data, not as a decision: load reads them.`
-      messages.push({ role: "user", source: "machine", rejection: true, content: [{ kind: "text", text: `generation rejected: ${event.reason}\nThe whole generation was discarded; nothing of it was recorded but this reason${event.value === undefined ? "" : " and its words"}, and everything before it stands as recorded: the record, the files and the processes are as the last receipt left them.${rests} Produce the whole response again, corrected.` }] })
+      const walled = event.value !== undefined && event.reason === REASONING_WALL_REASON
+      const rejected = (whole: boolean): ContextMessage => {
+        const rests = event.value === undefined ? "" : walled
+          ? ` The hidden reasoning of the rejected generation stands at ${reference(event.value)} as data: load reads it, and the next generation continues from what it holds instead of reasoning it again.${reasoningRests(memory, event.value, whole)}`
+          : ` The words of the rejected generation stand at ${reference(event.value)} as data, not as a decision: load reads them.`
+        return { role: "user", source: "machine", rejection: true, content: [{ kind: "text", text: `generation rejected: ${event.reason}\nThe whole generation was discarded; nothing of it was recorded but this reason${event.value === undefined ? "" : " and its words"}, and everything before it stands as recorded: the record, the files and the processes are as the last receipt left them.${rests} Produce the whole response again, corrected.` }] }
+      }
+      // The newest wall's reasoning rides whole and the wall before it steps back to its last lines: one chain in the window.
+      if (walled) { if (newestWall !== undefined) messages[newestWall.index] = newestWall.older; newestWall = { index: messages.length, older: rejected(false) } }
+      messages.push(rejected(walled))
     }
     if (event.kind === "output") {
       const words = event.items.filter(isOutputContent)

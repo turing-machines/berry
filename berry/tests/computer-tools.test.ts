@@ -603,14 +603,14 @@ test("the wall releases the line: past timeoutMs the wait ends and the line goes
     assert.deepEqual(receipt["delivered"], { stdout: 6, stderr: 0 })
     assert.match(String(receipt["note"]), /wall stood at 300 ms.*the wait ended, the line did not; it continues on the computer as process .*stop ends it.*runs under spawn/)
     // Liveness rides the receipt of a line that goes on: the kernel's numbers on the group, the youngest process named.
-    assert.match(String(receipt["liveness"]), /^(no CPU time|\d+ ms of CPU time) since the launch, (nothing written to files|[\d.]+ (B|kB) written to files[^;]*); the youngest process, sleep, is sleeping/)
+    assert.match(String(receipt["liveness"]), /^(no CPU time|\d+ ms of CPU time) in the \d+ ms since the launch, (nothing written to files|[\d.]+ (B|kB) written to files[^;]*); the youngest process, sleep, is sleeping/)
     // The window speaks short for processes: the request's first twelve characters and the slot name the line.
     const short = `${String(receipt["process"]).slice(0, 12)}:${String(receipt["process"]).split(":")[1]}`
     const glimpse = await observe(tools, memory, "stdin", { process: short, waitMs: 50, until: "output" })
     assert.equal(glimpse["process"], receipt["process"], "a short identity resolves to the line it names")
     const glance = await observe(tools, memory, "stdin", { process: String(receipt["process"]), waitMs: 100, until: "output" })
     assert.equal(glance["state"], "running")
-    assert.match(String(glance["liveness"]), /since the last look, [^;]*; the youngest process, sleep, is sleeping/, "a later look counts from the previous one")
+    assert.match(String(glance["liveness"]), /in the [\d.]+ (ms|s) since the last look, [^;]*; the youngest process, sleep, is sleeping/, "a later look counts from the previous one")
     const rest = await observe(tools, memory, "stdin", { process: String(receipt["process"]), waitMs: 5_000, until: "exit" })
     assert.equal(rest["state"], "exited", "the released line is read on to its exit")
     assert.equal(rest["liveness"], undefined, "an exited process has no liveness")
@@ -645,7 +645,7 @@ test("a long stream rests as its own Block the receipt names with size and head"
     const stdout = receipt["stdout"] as Record<string, unknown>
     assert.equal(stdout["bytes"], 20000)
     assert.match(String(stdout["address"]), /^sha256:[0-9a-f]{64}$/)
-    assert.equal(String(stdout["head"]).length, 1024)
+    assert.equal(String(stdout["head"]).length, 4096, "the part shown is the bound's worth: one bound for a stream within it and past it, halved when both streams overflow")
     const block = memory.get(Address.parse(String(stdout["address"]).slice(7)))
     assert.equal(block?.data().length, 20000)
   } finally {

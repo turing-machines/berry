@@ -16,7 +16,10 @@ export const sizeWords = (bytes: number): string => bytes < 1024 ? `${bytes} B` 
 /** The liveness words: the kernel's numbers and names spoken, so a silent process is read from what it does and not
  * guessed from its silence (caffe 2026-09-09: 13 minutes on a tzdata prompt read as a build). No verdict rides. */
 export const livenessWords = (liveness: Liveness): string => {
-  const since = liveness.since === "launch" ? "since the launch" : "since the last look"
+  // The interval rides with the time: 4.2 s of CPU time is a busy process in a 4.3 s interval and an idle one in two
+  // minutes (feal-linear-cryptanalysis 2026-09-10: a brute force read as idle and killed).
+  const interval = liveness.sinceMs < 1000 ? `${Math.max(0, Math.round(liveness.sinceMs))} ms` : `${(liveness.sinceMs / 1000).toFixed(1)} s`
+  const since = `in the ${interval} since ${liveness.since === "launch" ? "the launch" : "the last look"}`
   const cpu = liveness.cpuMs === 0 ? `no CPU time ${since}` : liveness.cpuMs < 1000 ? `${liveness.cpuMs} ms of CPU time ${since}` : `${(liveness.cpuMs / 1000).toFixed(1)} s of CPU time ${since}`
   // A download says nothing on its streams while it writes a file: the bytes written and their rate are the fact
   // that separates a working line from a stuck one (caffe-cifar-10 2026-09-09: "0 bytes said" read as stuck, killed).
