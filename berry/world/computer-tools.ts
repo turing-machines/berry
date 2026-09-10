@@ -88,7 +88,7 @@ const NAMED_FILES = 20
 /** Changes and creations named in the note one by one, with their new size; past this count the note counts. */
 const NAMED_CHANGES = 5
 const filesJson = (changes: Changes): Json => ({
-  ...(changes.created.length === 0 ? {} : { created: [...changes.created.slice(0, NAMED_FILES), ...(changes.created.length > NAMED_FILES ? [`and ${changes.created.length - NAMED_FILES} more`] : [])] }),
+  ...(changes.created.length === 0 ? {} : { created: [...changes.created.slice(0, NAMED_FILES).map(changeJson), ...(changes.created.length > NAMED_FILES ? [`and ${changes.created.length - NAMED_FILES} more`] : [])] }),
   ...(changes.changed.length === 0 ? {} : { changed: changes.changed.slice(0, NAMED_FILES).map(changeJson) }),
   ...(changes.removed.length === 0 ? {} : { removed: changes.removed.slice(0, NAMED_FILES).map(changeJson) }),
   ...(changes.partial ? { partial: "the survey stopped at its entries bound; files past it were not compared" } : {}),
@@ -109,7 +109,7 @@ const filesWords = (changes: Changes): string => {
   if (changes.changed.length > 0) words.push(changes.changed.length <= NAMED_CHANGES
     ? `changed ${changes.changed.map((change) => `${change.path} (now ${sizeWords(change.size)}${change.stood !== undefined ? `; ${repair(change)}` : change.earlier !== undefined ? `; ${repair(change)}` : ""})`).join("; ")}`
     : `changed ${changes.changed.length} files, named in files with the addresses of what stood where the machine had seen them`)
-  if (changes.created.length > 0) words.push(`created ${changes.created.length} ${plural(changes.created.length)}${changes.created.length <= NAMED_CHANGES ? ` (${changes.created.join(", ")})` : ""}`)
+  if (changes.created.length > 0) words.push(`created ${changes.created.length} ${plural(changes.created.length)}${changes.created.length <= NAMED_CHANGES ? ` (${changes.created.map((change) => `${change.path} ${sizeWords(change.size)}`).join(", ")})` : ""}`)
   return `the line ${words.join("; ")}.`
 }
 
@@ -210,9 +210,10 @@ export class ComputerTools {
     return pending
   }
 
-  async #launch(id: string, tool: "bash" | "spawn", launch: Omit<ComputerLaunch, "request">, signal?: AbortSignal): Promise<Session> {
+  async #launch(id: string, tool: "bash" | "spawn", launch: Omit<ComputerLaunch, "request">, signal?: AbortSignal, survey = this.#workspace?.survey()): Promise<Session> {
     const process = await this.#computer.spawn({ request: id, ...launch }, signal ?? new AbortController().signal)
     const session = new Session(process, this.#outputBytes, tool === "bash", launch.command)
+    session.survey = survey
     if (this.#observe !== undefined) {
       const observe = this.#observe
       observe({ kind: "computer.launch", process: id, tool })
@@ -307,13 +308,15 @@ export class ComputerTools {
         // The world's files are observed at the boundary: a survey before and after the line, so the receipt names
         // what the line created, changed or removed, with the address of what stood when the machine had seen it.
         const before = this.#workspace?.survey()
-        const session = await this.#launch(id, "bash", launch, signal)
+        const session = await this.#launch(id, "bash", launch, signal, before)
         this.#foreground.add(session)
         try {
           await session.write(input === undefined ? new Uint8Array() : encodeUtf8(input), true, signal)
           const run = await session.run(wall, signal)
           const after = before === undefined ? undefined : this.#workspace?.survey()
           const changes = before !== undefined && after !== undefined ? this.#workspace!.absorb(memory, this.#workspace!.changes(before, after)) : undefined
+          // A line let go keeps writing: its stop names what it wrote from here on.
+          session.survey = after
           const moved = changes !== undefined && changes.created.length + changes.changed.length + changes.removed.length > 0
           const exit = run.events.find((event) => event.kind === "exit")
           const words = exit?.kind === "exit" && exit.code !== null ? exitWords(exit.code, session.cwd, launch.command) : exit?.kind === "exit" && exit.signal !== null ? `signal ${exit.signal} ended the line${SIGNAL_WORDS[exit.signal] ?? ""}${killsByPattern(launch.command)}` : undefined
@@ -475,7 +478,11 @@ export class ComputerTools {
         const id = [...this.#sessions.entries()].find(([, held]) => held === session)![0]
         const observation = await session.stop()
         this.#settle(id, "exited")
-        return observed(memory, id, observation)
+        // The stop's receipt names the files the process wrote since its launch or release, as a line's does.
+        const after = this.#workspace?.survey()
+        const changes = session.survey !== undefined && after !== undefined ? this.#workspace!.absorb(memory, this.#workspace!.changes(session.survey, after)) : undefined
+        const moved = changes !== undefined && changes.created.length + changes.changed.length + changes.removed.length > 0
+        return observed(memory, id, observation, moved ? { files: filesJson(changes!), note: filesWords(changes!).replace(/^the line /, "the process ") } : {})
       }),
     }
   }

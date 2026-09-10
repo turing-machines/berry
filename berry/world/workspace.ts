@@ -16,7 +16,7 @@ type Seen = Readonly<{ address: Address; size: number; mtimeMs: number }>
  * the file on disk before the line was what the machine saw, `earlier` when the machine saw an older version. */
 export type FileChange = Readonly<{ path: string; size: number; stood?: Address; earlier?: Address }>
 
-export type Changes = Readonly<{ created: readonly string[]; changed: readonly FileChange[]; removed: readonly FileChange[]; partial: boolean }>
+export type Changes = Readonly<{ created: readonly FileChange[]; changed: readonly FileChange[]; removed: readonly FileChange[]; partial: boolean }>
 
 /** The world's files as the machine has seen them. No act of the model on the computer's files is irreversible
  * from the record: the workspace's files at birth are appended within the bounds, a file read or written is seen at
@@ -82,7 +82,7 @@ export class Workspace {
       if (seen === undefined) return {}
       return seen.size === stat.size && seen.mtimeMs === stat.mtimeMs ? { stood: seen.address } : { earlier: seen.address }
     }
-    const created = [...is.keys()].filter((path) => !was.has(path)).sort()
+    const created = [...is.values()].filter((stat) => !was.has(stat.path)).sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0).map((stat) => ({ path: stat.path, size: stat.size }))
     const removed = [...was.values()].filter((stat) => !is.has(stat.path)).map((stat) => ({ path: stat.path, size: stat.size, ...stood(stat) }))
     this.#after = is
     const changed = [...was.values()].filter((stat) => { const now = is.get(stat.path); return now !== undefined && (now.size !== stat.size || now.mtimeMs !== stat.mtimeMs) }).map((stat) => ({ path: stat.path, size: is.get(stat.path)!.size, ...stood(stat) }))
@@ -97,7 +97,7 @@ export class Workspace {
   absorb(memory: Memory, changes: Changes): Changes {
     const after = this.#after
     if (after === undefined) return changes
-    const candidates = [...changes.changed.map((change) => ({ path: change.path, seen: change.stood !== undefined || change.earlier !== undefined })), ...changes.created.map((path) => ({ path, seen: false }))]
+    const candidates = [...changes.changed.map((change) => ({ path: change.path, seen: change.stood !== undefined || change.earlier !== undefined })), ...changes.created.map((change) => ({ path: change.path, seen: false }))]
       .map((candidate) => ({ ...candidate, stat: after.get(candidate.path) }))
       .filter((candidate): candidate is { path: string; seen: boolean; stat: FileStat } => candidate.stat !== undefined && candidate.stat.size <= this.#bounds.fileBytes)
       .sort((left, right) => Number(right.seen) - Number(left.seen) || left.stat.size - right.stat.size)

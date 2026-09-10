@@ -47,7 +47,7 @@ test("the world at birth and the file receipt: a line that removes or changes a 
       const receipt = await run(named(tools.tools, "bash"), memory, { command: "rm a.txt && echo new > c.txt && printf x >> sub/b.txt && printf y >> big.bin && printf z >> .git/index && printf q >> __pycache__/m.pyc" })
       assert.equal(receipt["exitCode"], 0)
       const changes = receipt["files"] as Readonly<Record<string, Json>>
-      assert.deepEqual(changes["created"], ["c.txt"])
+      assert.deepEqual(changes["created"], [{ path: "c.txt", bytes: 4 }], "a created file is named with its size")
       const removed = changes["removed"] as readonly Readonly<Record<string, Json>>[]
       assert.equal(removed.length, 1)
       assert.equal(removed[0]!["path"], "a.txt")
@@ -58,7 +58,7 @@ test("the world at birth and the file receipt: a line that removes or changes a 
       assert.equal(changed[1]!["bytes"], 6)
       assert.match(String(changed[1]!["stood"]), /^sha256:/, "a changed file the machine saw names what stood")
       assert.equal(changed[0]!["stood"], undefined, "the big file was surveyed, never retained: no address stands for it")
-      assert.match(String(receipt["note"]), /^the line removed a\.txt: write_file \{"path":"a\.txt","from":"sha256:[0-9a-f]{64}"\} puts its bytes as last seen back; changed big\.bin \(now 2\.0 MB\); sub\/b\.txt \(now 6 B; write_file \{"path":"sub\/b\.txt","from":"sha256:[0-9a-f]{64}"\} puts its bytes as last seen back\); created 1 file \(c\.txt\)\.$/, "the note leads with the literal repair, names a few changes with their new size, and the paths stand once more in files")
+      assert.match(String(receipt["note"]), /^the line removed a\.txt: write_file \{"path":"a\.txt","from":"sha256:[0-9a-f]{64}"\} puts its bytes as last seen back; changed big\.bin \(now 2\.0 MB\); sub\/b\.txt \(now 6 B; write_file \{"path":"sub\/b\.txt","from":"sha256:[0-9a-f]{64}"\} puts its bytes as last seen back\); created 1 file \(c\.txt 4 B\)\.$/, "the note leads with the literal repair, names a few changes with their new size, and the paths stand once more in files")
       assert.equal(readFileSync(join(root, ".git", "index"), "utf8"), "xz", ".git was touched and not reported: the survey does not enter it")
       assert.equal(readFileSync(join(root, "__pycache__", "m.pyc"), "utf8"), "cq", "a cache was touched and not reported: the survey does not enter caches")
       // The road back: the removed file returns whole from the record.

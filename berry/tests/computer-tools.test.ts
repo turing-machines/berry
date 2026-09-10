@@ -5,6 +5,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import { HostComputer } from "../adapters/host-computer.ts"
+import { FileSystem } from "../adapters/file-system.ts"
+import { Workspace } from "../world/workspace.ts"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
@@ -967,5 +969,24 @@ test("a released line is read to its end by default: stdin without until or wait
   } finally {
     await tools.shutdown()
     rmSync(workspace, { recursive: true, force: true })
+  }
+})
+
+test("the stop's receipt names the files the process wrote since its launch, as a line's receipt does", { timeout: 20_000 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "berry-stop-files-"))
+  const memory = volatileMemory()
+  const workspace = new Workspace(new FileSystem({ root }), { bytes: 8 * 1024 * 1024, fileBytes: 1024 * 1024, entries: 1_000 })
+  workspace.retain(memory)
+  const computer = new HostComputer({ root, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 200 })
+  const tools = new ComputerTools(computer, 1_048_576, undefined, true, workspace)
+  try {
+    const spawned = await observe(tools, memory, "spawn", { command: "printf partial > out.bin; sleep 30", waitMs: 300 })
+    const stopped = await observe(tools, memory, "stop", { process: String(spawned["process"]) })
+    const files = stopped["files"] as Record<string, unknown>
+    assert.deepEqual(files["created"], [{ path: "out.bin", bytes: 7 }], "the file the process wrote is named with its size")
+    assert.match(String(stopped["note"]), /^the process created 1 file \(out\.bin 7 B\)\.$/)
+  } finally {
+    await tools.shutdown()
+    rmSync(root, { recursive: true, force: true })
   }
 })

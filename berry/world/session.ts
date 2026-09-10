@@ -1,6 +1,7 @@
 import type { ComputerEvent, ComputerProcess } from "./computer.ts"
 import type { Liveness } from "../processor/liveness.ts"
 import { concat, type Observation } from "./receipt.ts"
+import type { FileStat } from "./workspace.ts"
 
 /** An observation of a live process ends when it exits, when its output has been quiet this long, or at the caller's bound. */
 const SETTLE_MS = 500
@@ -58,6 +59,9 @@ export class Session {
   readonly line: boolean
   /** The shell line the process runs, when this machine launched it; a process attached through its journal has none. */
   readonly command: string | undefined
+  /** The workspace as the machine surveyed it when this process was launched or let go, so the receipt of its stop
+   * names the files it wrote since (caffe-cifar-10 2026-09-10: a partial download's size probed after three of four stops). */
+  survey: Readonly<{ files: readonly FileStat[]; partial: boolean }> | undefined
 
   constructor(process: ComputerProcess, limit: number, line = false, command?: string) {
     this.#process = process
