@@ -8,6 +8,7 @@ import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Block } from "../memory/block.ts"
 import type { Usage } from "../model.ts"
+import { REASONING_WALL_REASON, REASONING_WALL_CAUSE } from "../model.ts"
 
 
 type Text = Readonly<{ kind: "text"; text: string }>
@@ -32,7 +33,7 @@ export type Event =
   | Readonly<{ kind: "observation"; predecessor: Address; value: Address }>
   | Readonly<{ kind: "base"; predecessor: Address; value: Address }>
   /** the cut rests: a rejected generation's words that streamed before a cut stand as data at value, never as a decision. */
-  | Readonly<{ kind: "rejection"; predecessor: Address; reason: string; value?: Address; usage?: Usage }>
+  | Readonly<{ kind: "rejection"; predecessor: Address; reason: string; cause?: string; value?: Address; usage?: Usage }>
   /** limit: the words of a cut that ended the generation after these items were complete, so the calls are made and the loss is named. */
   | Readonly<{ kind: "output"; predecessor: Address; items: readonly OutputItem[]; continuation?: Data; source?: "machine"; usage?: Usage; limit?: string }>
   | Readonly<{ kind: "return"; predecessor: Address; value: Address; continuation?: Data; usage?: Usage }>
@@ -86,7 +87,7 @@ const eventJson = (event: Event, edges: readonly Address[]): Json => {
     case "input": return { event: "input", predecessor: edge(event.predecessor), content: event.content.map((part) => contentJson(part, edge)) }
     case "observation": return { event: "observation", predecessor: edge(event.predecessor), value: edge(event.value) }
     case "base": return { event: "base", predecessor: edge(event.predecessor), value: edge(event.value) }
-    case "rejection": return { event: "rejection", predecessor: edge(event.predecessor), reason: event.reason, ...(event.value === undefined ? {} : { value: edge(event.value) }), ...usage }
+    case "rejection": return { event: "rejection", predecessor: edge(event.predecessor), reason: event.reason, ...(event.cause === undefined ? {} : { cause: event.cause }), ...(event.value === undefined ? {} : { value: edge(event.value) }), ...usage }
     case "output": return { event: "output", predecessor: edge(event.predecessor), items: event.items.map((item) => isInvocation(item) ? invocationJson(item, edge) : contentJson(item, edge)), ...continuation, ...usage, ...(event.limit === undefined ? {} : { limit: event.limit }), ...(event.source === undefined ? {} : { source: event.source }) }
     case "return": return { event: "return", predecessor: edge(event.predecessor), value: edge(event.value), ...continuation, ...usage }
     case "result": return { event: "result", predecessor: edge(event.predecessor), request: edge(event.request), slot: event.slot, value: edge(event.value) }
@@ -151,7 +152,7 @@ const parseEvent = (value: Json, edges: readonly Address[]): Event => {
   if (kind === "observation") return { kind, predecessor: edgeAt(edges, event["predecessor"], "observation predecessor"), value: edgeAt(edges, event["value"], "observation value") }
   if (kind === "base") return { kind, predecessor: edgeAt(edges, event["predecessor"], "base predecessor"), value: edgeAt(edges, event["value"], "base value") }
   if (kind === "rejection" && typeof event["reason"] === "string") {
-    return { kind, predecessor: edgeAt(edges, event["predecessor"], "rejection predecessor"), reason: event["reason"], ...(event["value"] === undefined ? {} : { value: edgeAt(edges, event["value"], "rejection value") }), ...parseUsage(event["usage"]) }
+    return { kind, predecessor: edgeAt(edges, event["predecessor"], "rejection predecessor"), reason: event["reason"], ...(typeof event["cause"] === "string" ? { cause: event["cause"] } : {}), ...(event["value"] === undefined ? {} : { value: edgeAt(edges, event["value"], "rejection value") }), ...parseUsage(event["usage"]) }
   }
   if (kind === "output" && Array.isArray(event["items"])) {
     const items = event["items"].map((held): OutputItem => {
@@ -289,3 +290,8 @@ export const decodeContent = (block: Block): Content => {
   if (block.edges.some(edge => !mentioned.has(reference(edge))) || !equalBytes(encoded, block.data())) throw new Error(`content is not canonical: ${block.address}`)
   return content
 }
+
+/** A rejection's cause as data: the code the record keeps, or for a record written before the code, the wall read
+ * from its words of that day (the words were respelled on 2026-09-10; a replay reads the cause, not the spelling). */
+export const rejectionCause = (event: Extract<Event, { kind: "rejection" }>): string | undefined =>
+  event.cause ?? (event.reason === REASONING_WALL_REASON || event.reason.startsWith("hidden reasoning ran past the wall") ? REASONING_WALL_CAUSE : undefined)

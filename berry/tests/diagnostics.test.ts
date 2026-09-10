@@ -335,5 +335,15 @@ test("workflow accepts alternate paths and wording but rejects an incorrect fina
     assert.equal(trace.filter((event) => event.kind === "machine.model").length, trace.filter((event) => event.kind === "machine.model.end").length)
     assert.equal(trace.filter((event) => event.kind === "machine.tool.begin").length, 9)
     assert.equal(trace.filter((event) => event.kind === "machine.tool.end").length, 9)
+    // The window's anatomy rides before every generation, and the cycle's seconds by owner after every one but the last.
+    const windows = trace.filter((event): event is Extract<typeof event, { kind: "machine.window" }> => event.kind === "machine.window")
+    assert.equal(windows.length, trace.filter((event) => event.kind === "machine.model").length)
+    for (const window of windows) {
+      assert.ok(window.messages >= 1 && window.stable >= 0 && window.stable <= window.messages, `the prefix that stands is within the window: ${window.stable} of ${window.messages}`)
+      assert.ok(window.bytes["system"]! > 0 && window.bytes["observation"]! > 0, "the system text and the observation are counted")
+    }
+    assert.ok(windows.slice(1).some((window) => window.stable >= 1), "a later window keeps a prefix of the one before")
+    const cycles = trace.filter((event): event is Extract<typeof event, { kind: "machine.cycle" }> => event.kind === "machine.cycle")
+    assert.ok(cycles.length >= 1 && cycles.every((cycle) => cycle.doorMs >= 0 && cycle.toolsMs >= 0 && cycle.overheadMs >= 0 && cycle.modelMs >= 0), `the cycle's seconds by owner: ${cycles.length}`)
   }
 })

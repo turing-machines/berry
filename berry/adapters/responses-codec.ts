@@ -197,7 +197,7 @@ export const responsesGeneration = (identity: ResponsesIdentity, response: Respo
   return Object.freeze({
     items: Object.freeze(made),
     finishReason: calling > 0 ? "tool" : limit !== undefined ? "limit" : "stop",
-    ...(limit === undefined ? {} : { limit }),
+    ...(limit === undefined ? {} : { limit, cause: cut ?? "argument_cut" }),
     continuation,
   })
 }

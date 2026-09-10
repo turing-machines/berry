@@ -764,6 +764,11 @@ test("the receipt names the shell's facts: the directory the line started in, th
     const left = orphaned["left"]
     assert.ok(Array.isArray(left) && left.length === 1 && /^\d+ sleep$/.test(String(left[0])), `the survivor is named: ${JSON.stringify(left)}`)
     assert.match(String(orphaned["note"]), /left alive after the shell exited: \d+ sleep; they stay on the computer untracked, their output going where the line sent it\. Any process expected to outlive one foreground wall.*runs under spawn/)
+    // A daemon that made its own session is the line's work all the same: born during the line, alive after it, named.
+    const detached = await observe(tools, memory, "bash", { command: "setsid sleep 30 >/dev/null 2>&1 </dev/null & echo detached" })
+    const stray = detached["left"]
+    assert.ok(Array.isArray(stray) && stray.length >= 1 && stray.every((name) => /^\d+ (sleep|setsid)$/.test(String(name))), `the stray in its own session is named: ${JSON.stringify(stray)}`)
+    for (const name of stray) try { process.kill(Number(String(name).split(" ")[0]), "SIGKILL") } catch { /* already gone */ }
     const walled = await observe(tools, memory, "bash", { command: "echo early; sleep 30", timeoutMs: 300 })
     assert.equal(walled["outcome"], "released")
     assert.match(String(walled["note"]), /the foreground wall stood at 300 ms: the wait ended, the line did not; it continues on the computer as process [0-9a-f]{64}:0.*stdout and stderr so far hold 6 and 0 bytes/)

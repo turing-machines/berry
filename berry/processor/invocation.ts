@@ -208,6 +208,21 @@ export const argumentObject = (memory: Memory, address: Address, name: string): 
   return value
 }
 
+/** A reader is total where the intent is single: an argument of one key the tool does not take, whose value is an
+ * object of the tool's own fields, is that object, the model's markup around it leaked (circuit-fibsqrt 2026-09-10:
+ * {"invoke name=\"write_file\"": {path, text}} refused with a field list and no address for its 46 kB text, 190 s). */
+export const singleIntent = (args: Readonly<Record<string, Json>>, definition: ToolDefinition): Readonly<Record<string, Json>> => {
+  const keys = Object.keys(args)
+  if (keys.length !== 1) return args
+  const properties = definition.parameters["properties"]
+  if (!isJsonObject(properties) || keys[0]! in properties) return args
+  const inner = args[keys[0]!]
+  if (!isJsonObject(inner)) return args
+  const required = Array.isArray(definition.parameters["required"]) ? definition.parameters["required"].filter((name): name is string => typeof name === "string") : []
+  const innerKeys = Object.keys(inner)
+  return innerKeys.length > 0 && innerKeys.every((key) => key in properties) && required.every((key) => key in inner) ? inner : args
+}
+
 /** The tools each argument name belongs to, from their definitions: the road a refusal of an unknown argument names. */
 export type ArgumentOwners = ReadonlyMap<string, readonly string[]>
 export const argumentOwners = (definitions: readonly ToolDefinition[]): ArgumentOwners => {

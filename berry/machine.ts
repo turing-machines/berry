@@ -34,6 +34,13 @@ export type MachineTrace =
   | Readonly<{ kind: "machine.compaction.start"; head: string; request: string; pressure: Pressure }>
   | Readonly<{ kind: "machine.model"; head: string; target: string; tag: string; frame?: string; request: string; turn: number; step: number; frameSteps: number; elapsedMs?: number; remainingMs?: number }>
   | Readonly<{ kind: "machine.model.end"; head: string; step: number; finishReason: string; items: number }>
+  /** The window's anatomy before a generation: its bytes by kind, the pictures riding whole, and how many leading
+   * messages stand unchanged since the last window, so a cache loss has a named cause (a scrolled picture, a
+   * compaction, a wall's chain stepping back) and the stubs' and the compactor's policies have their numbers. */
+  | Readonly<{ kind: "machine.window"; step: number; messages: number; stable: number; bytes: Readonly<Record<string, number>>; pictures: readonly string[] }>
+  /** A cycle's seconds by owner: the model's, the tools' and the machine's own between the generation's end and the
+   * next admission, so the harness's share of the pace is a number and not a remainder. */
+  | Readonly<{ kind: "machine.cycle"; step: number; modelMs: number; toolsMs: number; doorMs: number; overheadMs: number }>
   | Readonly<{ kind: "machine.model.failed"; head: string; step: number; cancelled: boolean }>
   | Readonly<{ kind: "machine.state.begin"; head: string }>
   | Readonly<{ kind: "machine.state.end"; head: string; status: ProcessorStatus; history: number; children: number; tools: number }>
@@ -128,6 +135,28 @@ type Publish = (head: Address, transition: Transition) => void
 type ExecutionLine = Readonly<{ head: () => Address; publish: Publish }>
 
 /** Owns the selected head and schedules Processor frames to completion. */
+/** The window's anatomy: bytes by the kind of message that carries them, the pictures riding whole, and a digest per
+ * message for the prefix that stands from one window to the next. */
+const windowAnatomy = (context: Context): Readonly<{ bytes: Readonly<Record<string, number>>; pictures: readonly string[]; digests: readonly string[] }> => {
+  const bytes: Record<string, number> = { system: Buffer.byteLength(context.system), inputs: 0, words: 0, calls: 0, receipts: 0, rejections: 0, observation: 0, pictures: 0 }
+  const pictures: string[] = []
+  const digests: string[] = []
+  for (const message of context.messages) {
+    let text = 0
+    for (const part of message.content) {
+      if (part.kind === "text") text += Buffer.byteLength(part.text)
+      else if (/^(image|video|audio)\//.test(part.mediaType)) { bytes["pictures"] = (bytes["pictures"] ?? 0) + part.data.length; pictures.push(part.address) }
+      else text += part.data.length
+    }
+    const kind = message.role === "assistant" ? "words" : message.role === "tool" ? "receipts"
+      : "source" in message ? ("observation" in message && message.observation === true ? "observation" : "rejection" in message && message.rejection === true ? "rejections" : "receipts") : "inputs"
+    bytes[kind] = (bytes[kind] ?? 0) + text
+    if (message.role === "assistant" && message.calls !== undefined) { const calls = Buffer.byteLength(JSON.stringify(message.calls)); bytes["calls"] = (bytes["calls"] ?? 0) + calls }
+    digests.push(Address.hash(new TextEncoder().encode(JSON.stringify({ role: message.role, ...("source" in message ? { source: message.source } : {}), content: message.content.map((part) => part.kind === "text" ? part.text : `${part.mediaType}:${part.address}`), ...(message.role === "assistant" && message.calls !== undefined ? { calls: message.calls } : {}) }))).toString())
+  }
+  return { bytes, pictures, digests }
+}
+
 export class Machine {
   readonly #memory: Memory
   readonly #heads: HeadStorage
@@ -156,6 +185,11 @@ export class Machine {
    * constant reserves the last, tool-less one; a round trip with its tools and waits is the pace, not the return
    * (count-dataset-tokens 2026-09-10: two 300 s waits the model chose moved the reserve 21 to 230 s and back). */
   readonly #returnMs: number[] = []
+  /** The last window's message digests, for the prefix that stands from one window to the next. */
+  #lastWindow: readonly string[] = []
+  /** The cycle in flight on the process clock, the machine's own clock untouched: the generation's admission and end,
+   * and the tools' span. */
+  #cycle: { step: number; admittedAt?: number; endedAt?: number; toolsBegan?: number; toolsEnded?: number } = { step: 0 }
   /** Whether the last generation ended at the reasoning wall: its cycle is the wall's cost, named apart, never the pace
    * the reserve and the forecast fold over (feal 2026-09-09: a median folded over eight walled generations of eleven grew
    * the reserve to 2 min 24 s and cut the run with 173 s unused). */
@@ -364,8 +398,10 @@ export class Machine {
           // generation (feal 2026-09-08: a 998 s line ran to the deadline and the machine was exhausted without a return).
           const remainingMs = ((remaining) => remaining === undefined ? undefined : Math.max(0, remaining - this.#reserveMs()))(this.#remainingMs())
           const timed = Object.freeze({ ...invocation, ...(remainingMs === undefined ? {} : { remainingMs }), batch: state.tools.length })
+          this.#cycle.toolsBegan ??= performance.now()
           const running = Promise.resolve().then(() => timed.execute(this.#memory, timed, cancellation)).then(
             (value): Settlement => {
+              this.#cycle.toolsEnded = performance.now()
               if (this.#observe !== undefined) {
                 const receipt = face(this.#memory, value)
                 this.#observe({ kind: "machine.tool.end", request: invocation.request.toString(), slot: invocation.slot, outcome: "success", value: value.toString(), valueBytes: receipt.bytes, facts: receipt.facts })
@@ -373,6 +409,7 @@ export class Machine {
               return { ok: true, kind: "tool", request: invocation.request, slot: invocation.slot, value }
             },
             (error: unknown): Settlement => {
+              this.#cycle.toolsEnded = performance.now()
               this.#observe?.({ kind: "machine.tool.end", request: invocation.request.toString(), slot: invocation.slot, outcome: cancellation.aborted ? "cancelled" : "failure" })
               return { ok: false, request: invocation.request, slot: invocation.slot, error: new InvocationFailure(error) }
             },
@@ -384,6 +421,12 @@ export class Machine {
           // one more generation fits, so the pace holds the generation's model time with its tools and the waits.
           const arrived = this.#time()
           if (arrived !== undefined && this.#lastAdmissionMs !== undefined) { if (!this.#lastRejected) this.#paceMs.push(Math.max(0, arrived - this.#lastAdmissionMs)); this.#lastAdmissionMs = undefined }
+          if (this.#cycle.endedAt !== undefined && this.#observe !== undefined) {
+            const toolsMs = this.#cycle.toolsBegan === undefined || this.#cycle.toolsEnded === undefined ? 0 : Math.max(0, Math.round(this.#cycle.toolsEnded - this.#cycle.toolsBegan))
+            const doorMs = Math.max(0, Math.round(performance.now() - this.#cycle.endedAt))
+            this.#observe({ kind: "machine.cycle", step: this.#cycle.step, modelMs: Math.max(0, Math.round(this.#cycle.endedAt - (this.#cycle.admittedAt ?? this.#cycle.endedAt))), toolsMs, doorMs, overheadMs: Math.max(0, doorMs - toolsMs) })
+            this.#cycle = { step: this.#cycle.step }
+          }
           if (this.#compact(scope)) continue
           // Inheritance retains a frozen caller window alongside the frame's
           // own continuation. Reserve one additional window for any such frame,
@@ -403,6 +446,7 @@ export class Machine {
           const step = budget.steps + 1
           const now = this.#time()
           this.#lastAdmissionMs = now
+          this.#cycle = { step, admittedAt: performance.now() }
           const elapsedMilliseconds = now === undefined || budget.started === undefined ? undefined : now - budget.started
           if (elapsedMilliseconds !== undefined && elapsedMilliseconds < 0) throw new Error("machine clock precedes run start")
           const remainingMilliseconds = this.#remainingMs(now)
@@ -449,6 +493,12 @@ export class Machine {
           scope.publish(observed, "observation")
           const { registers, compiled } = state
           const decision = state.registers.head
+          if (this.#observe !== undefined) {
+            const anatomy = windowAnatomy(compiled.context)
+            const stable = anatomy.digests.findIndex((digest, at) => this.#lastWindow[at] !== digest)
+            this.#lastWindow = anatomy.digests
+            this.#observe({ kind: "machine.window", step, messages: anatomy.digests.length, stable: stable < 0 ? anatomy.digests.length : stable, bytes: anatomy.bytes, pictures: anatomy.pictures })
+          }
           this.#observe?.({ kind: "machine.model", head: decision.toString(), target: compiled.target.toString(), tag: registers.tag.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }), request: compiled.context.request, turn: compiled.context.messages.length, step, frameSteps, ...(elapsedMilliseconds === undefined ? {} : { elapsedMs: Math.round(elapsedMilliseconds) }), ...(remainingMilliseconds === undefined ? {} : { remainingMs: remainingMilliseconds }) })
           const generation = await Promise.resolve().then(() => {
             cancellation.throwIfAborted()
@@ -460,6 +510,7 @@ export class Machine {
             throw new InvocationFailure(registers.frame === undefined ? error : new Error(`the child's model call failed: ${errorMessage(error)}; calling the routine again starts a fresh child`, { cause: error }))
           })
           const ended = this.#time()
+          this.#cycle = { step, ...(this.#cycle.admittedAt === undefined ? {} : { admittedAt: this.#cycle.admittedAt }), endedAt: performance.now() }
           const walled = generation.finishReason === "limit" && generation.limit === REASONING_WALL_REASON
           if (walled) { this.#walls.count += 1; this.#walls.ms += now === undefined || ended === undefined ? 0 : Math.max(0, ended - now) }
           this.#observe?.({ kind: "machine.model.end", head: decision.toString(), step, finishReason: generation.finishReason, items: generation.items.length, ...(now === undefined || ended === undefined ? {} : { ms: Math.round(ended - now) }) })

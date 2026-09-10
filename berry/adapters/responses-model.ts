@@ -3,7 +3,7 @@ import type { Response, ResponseCreateParamsNonStreaming } from "openai/resource
 import { setTimeout as delay } from "node:timers/promises"
 import { isJsonObject, type Json } from "../utils/json.ts"
 import type { Logger, WireSink } from "../utils/log.ts"
-import { REASONING_EFFORTS, type ReasoningEffort, type Context, type Generation, type Model, type GenerationOptions, REASONING_WALL_REASON } from "../model.ts"
+import { REASONING_EFFORTS, type ReasoningEffort, type Context, type Generation, type Model, type GenerationOptions, REASONING_WALL_REASON, REASONING_WALL_CAUSE } from "../model.ts"
 import { assertRequestBytes, responsesGeneration, responsesInput, responsesTool, ResponsesError, type ResponsesIdentity, GENERATION_WALL } from "./responses-codec.ts"
 import { observeGeneration } from "./model-diagnostics.ts"
 
@@ -185,13 +185,19 @@ export class ResponsesModel implements Model {
     const inFlight = new Map<number, Record<string, unknown>>()
     // The reasoning that streamed before a wall rests as data, within a bound: the wall loses nothing.
     let hiddenText = ""
+    // The stream's progress, for the folds: the wait for its first event, its longest silence and the visible
+    // characters it delivered, so a trickle and a stall are numbers and not a reading of the wall's fall.
+    let lastEventAt = began
+    let firstEventMs: number | undefined
+    let maxGapMs = 0
+    let visibleChars = 0
     const spent = (): number => Math.round(performance.now() - began)
-    const streamEnd = (end: string): void => log.debug("model.stream.end", () => ({ end, events, items, hiddenChars: hidden, ...(visibleMs === undefined ? {} : { visibleMs: Math.round(visibleMs) }), ms: spent() }))
+    const streamEnd = (end: string): void => log.debug("model.stream.end", () => ({ end, events, items, hiddenChars: hidden, visibleChars, ...(firstEventMs === undefined ? {} : { firstEventMs: Math.round(firstEventMs) }), maxGapMs: Math.round(Math.max(maxGapMs, performance.now() - lastEventAt)), ...(visibleMs === undefined ? {} : { visibleMs: Math.round(visibleMs) }), ms: spent() }))
     const reasoningWalled = (): Readonly<{ completion: Response; generation: Generation }> => {
       log.warn("model.reasoning.wall", { ...(wall.chars === undefined ? {} : { wall: wall.chars }), ...(wall.ms === undefined ? {} : { wallMs: wall.ms }), hidden, spentMs: spent() })
       streamEnd("reasoning_wall")
       const completion = { id, status: "incomplete", incomplete_details: { reason: "reasoning_wall" }, output: [] } as unknown as Response
-      return { completion, generation: { items: [], finishReason: "limit", limit: REASONING_WALL_REASON, ...(hiddenText === "" ? {} : { hidden: hiddenText }) } }
+      return { completion, generation: { items: [], finishReason: "limit", limit: REASONING_WALL_REASON, cause: REASONING_WALL_CAUSE, ...(hiddenText === "" ? {} : { hidden: hiddenText }) } }
     }
     const generationWalled = (): Readonly<{ completion: Response; generation: Generation }> => {
       log.warn("model.generation.wall", { wallMs: wall.totalMs, hidden, visible, completed: done.length, spentMs: spent() })
@@ -213,6 +219,11 @@ export class ResponsesModel implements Model {
       const stream = await client.responses.create({ ...request, stream: true }, { signal: signal === undefined ? clock.signal : AbortSignal.any([signal, clock.signal]) })
       for await (const event of stream) {
         events += 1
+        const at = performance.now()
+        firstEventMs ??= at - began
+        maxGapMs = Math.max(maxGapMs, at - lastEventAt)
+        lastEventAt = at
+        if (event.type === "response.output_text.delta") visibleChars += event.delta.length
         if (event.type === "response.created") id = event.response.id
         else if (event.type === "response.reasoning_text.delta" || event.type === "response.reasoning_summary_text.delta") { hidden += event.delta.length; if (hiddenText.length < HIDDEN_KEPT) hiddenText += event.delta }
         else if (event.type === "response.output_item.added") {
@@ -221,6 +232,7 @@ export class ResponsesModel implements Model {
           if (event.item.type === "function_call") inFlight.set(event.output_index, { ...event.item, arguments: "", status: "incomplete" })
         }
         else if (event.type === "response.function_call_arguments.delta") {
+          visibleChars += event.delta.length
           const item = inFlight.get(event.output_index)
           if (item !== undefined) item["arguments"] = `${String(item["arguments"])}${event.delta}`
         }

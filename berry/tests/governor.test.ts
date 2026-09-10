@@ -2,14 +2,14 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { pace, walls, wallsInARow } from "../composition/governor.ts"
-import { REASONING_WALL_REASON } from "../model.ts"
+import { REASONING_WALL_REASON, REASONING_WALL_CAUSE, EMPTY_STOP_CAUSE } from "../model.ts"
 import { edgeSet } from "../memory/block.ts"
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { Processor } from "../processor/processor.ts"
-import { readEvent } from "../processor/record.ts"
+import { readEvent, rejectionCause } from "../processor/record.ts"
 
 const descriptor = (memory: Memory): Address => {
   const system = memory.append(new TextEncoder().encode("root"), [])
@@ -69,4 +69,12 @@ test("the wall after a wall: the frame's last event being the wall's own rejecti
   assert.equal(wallsInARow(memory, empty), 1, "an empty stop is nothing visible, the wall's fact")
   const cut = processor.step(processor.state(origin), { items: [], finishReason: "limit", limit: "the output limit cut this generation" })
   assert.equal(wallsInARow(memory, cut), 0, "another rejection is not the wall's")
+  // The cause rides as data: the record keeps the code beside the words, and a record written before the code is
+  // read by the wall's words of its day, so a replay never depends on the spelling of the day.
+  const wall = readEvent(memory, walled)
+  assert.ok(wall.kind === "rejection" && wall.cause === REASONING_WALL_CAUSE, "the wall's rejection carries its cause")
+  const stop = readEvent(memory, empty)
+  assert.ok(stop.kind === "rejection" && stop.cause === EMPTY_STOP_CAUSE, "an empty stop carries its cause")
+  assert.equal(rejectionCause({ kind: "rejection", predecessor: origin, reason: "hidden reasoning ran past the wall with nothing visible yet; reply with the next tool call" }), REASONING_WALL_CAUSE, "a record of the old spelling reads as the wall")
+  assert.equal(rejectionCause({ kind: "rejection", predecessor: origin, reason: "the output limit cut this generation" }), undefined)
 })

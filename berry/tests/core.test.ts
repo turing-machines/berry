@@ -1369,3 +1369,22 @@ test("a receipt names the argument it answers: a read_file value carries its pat
   head = read(head, { path: "notes/a.txt", start_line: 2, end_line: 2 })
   assert.match(receipts(head).at(-1)!, /"result":\{"address":"sha256:[0-9a-f]{12}","path":"notes\/a.txt","content":"Partial view of this Block[^"]*showing lines 2:2; continue with read_file \{\\"path\\":\\"notes\/a.txt\\",\\"start_line\\":3,\\"end_line\\":3\}/, "a paged read: the path, then the lines and the road to the next page")
 })
+
+test("a reader is total where the intent is single: an argument of one key the tool does not take, holding the tool's own fields, is that argument", () => {
+  const memory = volatileMemory()
+  let seen: Json | undefined
+  const probe: Tool = { definition: { name: "probe", description: "a probe", parameters: { type: "object", required: ["path"], properties: { path: { type: "string" }, text: { type: "string" } } } }, execute: async (held, invocation) => { seen = decodeJson(held.get(invocation.argument)!.data()); return appendValue(held, { ok: true }) } }
+  const root = descriptor(memory, "root", "ROOT", [toolDefinitionAddress(memory, probe.definition)])
+  const processor = new Processor(memory, { ...processorOptions, tools: [probe] })
+  const call = (args: Json): Json | undefined => {
+    const called = processor.step(processor.state(processor.origin(root, argument(memory))), ScriptedModel.call("probe", args))
+    const pending = processor.state(called)
+    assert.equal(pending.status, "waiting")
+    return pending.status === "waiting" ? decodeJson(memory.get(pending.tools[0]!.argument)!.data()) : undefined
+  }
+  assert.deepEqual(call({ 'invoke name="probe"': { path: "a.txt", text: "hello" } }), { path: "a.txt", text: "hello" }, "the leaked markup's key is read through")
+  assert.deepEqual(call({ path: "a.txt" }), { path: "a.txt" }, "a plain argument is itself")
+  assert.deepEqual(call({ wrapper: { other: 1 } }), { wrapper: { other: 1 } }, "an unknown key over fields the tool does not take is left as it is, for the refusal to name")
+  assert.deepEqual(call({ wrapper: { text: "x" } }), { wrapper: { text: "x" } }, "an inner object missing a required field is not the argument")
+  void seen
+})

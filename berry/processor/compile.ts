@@ -8,7 +8,7 @@ import type { Memory } from "../memory/memory.ts"
 import { FOLD_WORDS, decodeText, shownLines, textLines } from "./text.ts"
 import type { Context, ContextMessage, MessagePart, ToolDefinition } from "../model.ts"
 import { computationStart, contextInvocation, line, predecessor, registers, type Line, type Registers } from "./registers.ts"
-import { decodeContent, contentEdges, eventReader, invocationAt, isInvocation, isOutputContent, requestId, type Content, type Event, type EventReader, type Invocation, answerOf } from "./record.ts"
+import { decodeContent, contentEdges, eventReader, invocationAt, isInvocation, isOutputContent, requestId, type Content, type Event, type EventReader, type Invocation, answerOf, rejectionCause } from "./record.ts"
 import { readContextDescriptor, routinesOf } from "./context-descriptor.ts"
 import { callDefinition, encodeInvocation, encodeValue, invocationTargets, CALL_NAME, type ToolSet } from "./invocation.ts"
 import { standingReturn, statesLastGeneration } from "./execution.ts"
@@ -18,7 +18,7 @@ import { PresentationCoverage } from "./coverage.ts"
 import { ISA_NAMES } from "./tools.ts"
 import { imageType } from "../utils/media.ts"
 import type { Window } from "./invocation.ts"
-import { REASONING_WALL_REASON } from "../model.ts"
+import { REASONING_WALL_CAUSE } from "../model.ts"
 
 /** Image bytes a result carries into the window as a media part; a larger image is named, not carried. */
 const MEDIA_BYTES = 5 * 1024 * 1024
@@ -526,7 +526,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     if (event.kind === "rejection") {
       // the cut rests: the words that streamed before a cut stand as data the rejection names, never as a decision.
       if (event.value !== undefined) { addresses.add(event.value.toString()); kept.add(event.value.toString()) }
-      const walled = event.value !== undefined && event.reason === REASONING_WALL_REASON
+      const walled = event.value !== undefined && rejectionCause(event) === REASONING_WALL_CAUSE
       const rejected = (whole: boolean): ContextMessage => {
         const rests = event.value === undefined ? "" : walled
           ? ` The hidden reasoning of the rejected generation stands at ${reference(event.value)} as data: load reads it, and the next generation continues from what it holds instead of reasoning it again.${reasoningRests(memory, event.value, whole)}`

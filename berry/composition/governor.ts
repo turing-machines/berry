@@ -1,8 +1,8 @@
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { readEvent } from "../processor/record.ts"
-import { REASONING_WALL_REASON } from "../model.ts"
-import { EMPTY_GENERATION_REASON } from "../processor/processor.ts"
+import { REASONING_WALL_CAUSE, EMPTY_STOP_CAUSE } from "../model.ts"
+import { rejectionCause } from "../processor/record.ts"
 import { decodeJson, isJsonObject } from "../utils/json.ts"
 
 /** The wall governor: composition policy over the record, timeless in the processor. The effort switch after a
@@ -64,7 +64,8 @@ export const wallsInARow = (memory: Memory, head: Address): number => {
     if (event.kind === "rejection") {
       // An empty stop is the wall's fact, nothing visible: it continues the chain and the ladder does not reset
       // (regex-chess 2026-09-10: an empty generation after a wall, then a fresh 120 s wall at full effort).
-      if (event.reason !== REASONING_WALL_REASON && event.reason !== EMPTY_GENERATION_REASON) return walls
+      const cause = rejectionCause(event)
+      if (cause !== REASONING_WALL_CAUSE && cause !== EMPTY_STOP_CAUSE) return walls
       walls += 1
     } else if (event.kind !== "observation" && event.kind !== "base") return walls
     at = event.predecessor

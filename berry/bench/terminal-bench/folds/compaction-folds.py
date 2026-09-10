@@ -1,0 +1,116 @@
+"""Folds over compactions: when each fired (the caller's remaining clock, the pressure), what it cost (the compactor's
+generations and seconds, the caller's own clock while it ran), and what the caller read again after it: the read_file
+and load paths of the five root generations before the compaction that recur in the five after (make-doom 2026-09-10:
+a compaction at 121 s remaining folded away the file windows just read, 26 s of re-reads). One row per compaction,
+then the run's totals. Usage: compaction-folds.py <results dir>.
+"""
+import glob, json, os, re, sys
+from datetime import datetime
+
+BEFORE_AFTER = 5
+
+def when(x):
+    return datetime.fromisoformat(x["time"].replace("Z", "+00:00")).timestamp()
+
+def data(blocks, address):
+    try:
+        raw = open(os.path.join(blocks, address), "rb").read()
+        n = int.from_bytes(raw[:4], "big")
+        return raw[4 + 32 * n:]
+    except Exception:
+        return b""
+
+def paths_of(blocks, event):
+    """The paths a root generation's calls read: read_file {path}, load {from} (an address is a path of the record)."""
+    out = []
+    for inv in event.get("invocations") or []:
+        try:
+            a = json.loads(data(blocks, inv["argument"]))
+        except Exception:
+            continue
+        if not isinstance(a, dict):
+            continue
+        if inv.get("name") == "read_file" and isinstance(a.get("path"), str):
+            out.append(("read_file", a["path"]))
+        elif inv.get("name") == "load" and isinstance(a.get("from"), str):
+            out.append(("load", a["from"][:19]))
+        elif inv.get("name") == "bash" and isinstance(a.get("command"), str):
+            # a line that reads a file by a reading command names the file it read
+            for m in re.finditer(r"(?:^|[\s;&|(])(?:cat|head|tail|sed|grep|awk|wc|less|nl|od|xxd|hexdump)\b[^;&|\n]*", a["command"]):
+                for tok in re.findall(r"(?<![\w-])[\w./-]+\.[A-Za-z]\w{0,7}(?![\w/])", m.group(0)):
+                    if not tok.startswith("-"):
+                        out.append(("bash", tok))
+    return out
+
+def fold(trial):
+    log = os.path.join(trial, "agent", "berry", "berry.log")
+    blocks = os.path.join(trial, "agent", "berry", ".berry", "blocks")
+    if not os.path.exists(log):
+        return []
+    events = []
+    for line in open(log, errors="replace"):
+        if not line.startswith("{"):
+            continue
+        try:
+            events.append(json.loads(line))
+        except Exception:
+            pass
+    root = None
+    outputs = []  # (time, event) of root generations' outputs
+    models = []  # (time, request, remainingMs)
+    for x in events:
+        k = x.get("event")
+        if k == "machine.model":
+            d = x.get("data") or {}
+            if root is None:
+                root = x.get("request")
+            models.append((when(x), x.get("request"), d.get("remainingMs")))
+        elif k == "processor.output" and x.get("request") == root:
+            outputs.append((when(x), x.get("data") or {}))
+    rows = []
+    starts = [x for x in events if x.get("event") == "machine.compaction.start"]
+    ends = [x for x in events if x.get("event") == "machine.compaction"]
+    for i, start in enumerate(starts):
+        t0 = when(start)
+        d0 = start.get("data") or {}
+        compactor = d0.get("request")
+        end = ends[i] if i < len(ends) else None
+        t1 = when(end) if end else None
+        remaining = next((r for (t, req, r) in reversed(models) if req == root and t <= t0), None)
+        gens = [x for x in events if x.get("event") == "machine.model.end" and compactor is not None and str(x.get("request", "")).startswith(str(compactor).split(":")[0])]
+        gen_ms = sum(((x.get("data") or {}).get("ms") or 0) for x in gens) / 1000
+        before = [e for (t, e) in outputs if t <= t0][-BEFORE_AFTER:]
+        after = [e for (t, e) in outputs if t1 is not None and t > t1][:BEFORE_AFTER]
+        read_before = set(p for e in before for p in paths_of(blocks, e))
+        read_after = [p for e in after for p in paths_of(blocks, e)]
+        reread = [p for p in read_after if p in read_before]
+        rows.append({
+            "task": os.path.basename(trial).split("__")[0],
+            "remaining_s": None if remaining is None else round(remaining / 1000),
+            "pressure": (d0.get("pressure") or {}).get("kind") if isinstance(d0.get("pressure"), dict) else d0.get("pressure"),
+            "compactor_gens": len(gens),
+            "compactor_s": round(gen_ms, 1),
+            "wall_s": None if t1 is None else round(t1 - t0, 1),
+            "bytes": None if end is None else f"{(end.get('data') or {}).get('beforeBytes')}->{(end.get('data') or {}).get('afterBytes')}",
+            "reads_before": len(read_before),
+            "reads_after": len(read_after),
+            "reread": len(reread),
+            "reread_paths": sorted(set(p for (_, p) in reread))[:6],
+        })
+    return rows
+
+def main(results):
+    rows = []
+    for trial in sorted(glob.glob(os.path.join(results, "*"))):
+        rows.extend(fold(trial))
+    print(f"## {os.path.basename(results.rstrip('/'))}: compactions {len(rows)}")
+    print("| task | remaining s | pressure | compactor gens | compactor s | wall s | bytes | reads before | reads after | reread | paths |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|")
+    for r in rows:
+        print(f"| {r['task']} | {r['remaining_s']} | {r['pressure']} | {r['compactor_gens']} | {r['compactor_s']} | {r['wall_s']} | {r['bytes']} | {r['reads_before']} | {r['reads_after']} | {r['reread']} | {', '.join(r['reread_paths'])} |")
+    if rows:
+        closing = [r for r in rows if r["remaining_s"] is not None and r["remaining_s"] < 300]
+        print(f"\ncompactions {len(rows)}; in the closing stretch (under 300 s) {len(closing)}; with re-reads {sum(1 for r in rows if r['reread'] > 0)}; re-read paths total {sum(r['reread'] for r in rows)}; compactor seconds total {round(sum(r['compactor_s'] for r in rows))}; wall seconds total {round(sum((r['wall_s'] or 0) for r in rows))}")
+
+if __name__ == "__main__":
+    main(sys.argv[1])

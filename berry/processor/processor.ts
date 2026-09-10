@@ -6,13 +6,14 @@ import { mediaType } from "../utils/media.ts"
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Context, Generation, Usage, GenerationItem } from "../model.ts"
+import { REASONING_WALL_REASON, REASONING_WALL_CAUSE, EMPTY_STOP_CAUSE, CUT_WORDS_CAUSE } from "../model.ts"
 import { compile as compileContext, MEDIA_WINDOW_BYTES, type Compiled } from "./compile.ts"
 import { appendContent, appendEvent, eventReader, isInvocation, isOutputContent, requestId, type Content, type Data, type Invocation, type OutputItem } from "./record.ts"
 import { line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { ExecutionIndex, standingReturn, type Child, type PendingTool, type ProcessorStatus } from "./execution.ts"
 export type { Child, PendingTool, ProcessorStatus } from "./execution.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
-import { decodeInvocation, CALL_NAME, materialize, visibleAddress, ToolSet, type Tool, type ToolInvocation } from "./invocation.ts"
+import { decodeInvocation, CALL_NAME, materialize, visibleAddress, ToolSet, type Tool, type ToolInvocation, singleIntent } from "./invocation.ts"
 import { canonicalized, spokenReferences } from "./references.ts"
 import { processorTools } from "./tools.ts"
 import type { InspectionLimits } from "./inspection.ts"
@@ -29,10 +30,10 @@ export const CUT_WORDS_REASON = "the output limit cut the words before any tool 
 /** A rejection that carries what the record keeps of the refused generation: the words that streamed before a cut,
  * as a content Block, and the usage the provider counted, so a cut is a fact in the record and never a loss. */
 class Rejected extends Error {
-  readonly record: Readonly<{ value?: Address; usage?: Usage }>
-  constructor(reason: string, value: Address | undefined, usage: Usage | undefined) {
+  readonly record: Readonly<{ cause?: string; value?: Address; usage?: Usage }>
+  constructor(reason: string, cause: string | undefined, value: Address | undefined, usage: Usage | undefined) {
     super(reason)
-    this.record = { ...(value === undefined ? {} : { value }), ...(usage === undefined ? {} : { usage }) }
+    this.record = { ...(cause === undefined ? {} : { cause }), ...(value === undefined ? {} : { value }), ...(usage === undefined ? {} : { usage }) }
   }
 }
 export const LAST_GENERATION_CALL_REASON = "this is the frame's last admitted generation: no call is accepted, the words that end the turn are its return; answer from what the receipts already say"
@@ -88,7 +89,7 @@ const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem
       ? `unknown tool: ${item.tool}; no tool is offered to this generation, the frame's last: end with the words that are its return`
       : `unknown tool: ${item.tool}; the tools offered to this invocation are ${context.tools.map((tool) => tool.name).join(", ")}`)
   }
-  const args = jsonObject(item.arguments, `${item.tool} arguments`)
+  const args = singleIntent(jsonObject(item.arguments, `${item.tool} arguments`), context.tools.find((tool) => tool.name === item.tool)!)
   if (item.tool === CALL_NAME) return decodeInvocation(memory, context, tools, args)
   const target = compiled.contexts.find((binding) => binding.definition.name === item.tool)?.address ?? tools.named(item.tool)!.address
   return { kind: "invoke", tool: target, argument: materialize(memory, context, args, `${item.tool} arguments`) }
@@ -252,7 +253,9 @@ export class Processor {
         const words = items.filter(isOutputContent)
         // At the reasoning wall the hidden reasoning that streamed is what stands: the next generation reads it by address.
         const kept = words.length > 0 ? appendContent(this.#memory, words) : generation.hidden === undefined || generation.hidden === "" ? undefined : this.#memory.append(encodeUtf8(generation.hidden), [])
-        throw new Rejected(generation.limit ?? (items.length === 0 ? EMPTY_GENERATION_REASON : CUT_WORDS_REASON), kept, generation.usage)
+        // The cause rides as data: the adapter's code, or for a model that spells the wall's words alone, the code they name.
+        const cause = generation.cause ?? (generation.limit === REASONING_WALL_REASON ? REASONING_WALL_CAUSE : generation.limit === undefined ? (items.length === 0 ? EMPTY_STOP_CAUSE : CUT_WORDS_CAUSE) : undefined)
+        throw new Rejected(generation.limit ?? (items.length === 0 ? EMPTY_GENERATION_REASON : CUT_WORDS_REASON), cause, kept, generation.usage)
       }
       if (generation.finishReason === "tool" && invocations.length === 0) {
         throw new Error("model finish reason tool has no invocation")

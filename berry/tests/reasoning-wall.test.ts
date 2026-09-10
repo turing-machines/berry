@@ -2,7 +2,8 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { ResponsesModel } from "../adapters/responses-model.ts"
 import type { Context } from "../model.ts"
-import { REASONING_WALL_REASON } from "../model.ts"
+import { REASONING_WALL_REASON, REASONING_WALL_CAUSE } from "../model.ts"
+import { LogConfig, Logger } from "../utils/log.ts"
 
 const context: Context = { request: "r", system: "S", messages: [{ role: "user", content: [{ kind: "text", text: "hi" }] }], tools: [], addresses: [] }
 const frame = (event: Record<string, unknown>): string => `event: ${String(event["type"])}\ndata: ${JSON.stringify(event)}\n\n`
@@ -30,7 +31,7 @@ test("the reasoning wall ends a streamed spiral in flight: an empty limited gene
     return new Response(body, { headers: { "content-type": "text/event-stream" } })
   }
   const generation = await new ResponsesModel(modelOptions(fetch, 1000)).generate(context)
-  assert.deepEqual({ ...generation, hidden: undefined }, { items: [], finishReason: "limit", limit: REASONING_WALL_REASON, hidden: undefined })
+  assert.deepEqual({ ...generation, hidden: undefined }, { items: [], finishReason: "limit", limit: REASONING_WALL_REASON, cause: REASONING_WALL_CAUSE, hidden: undefined })
   assert.ok(typeof generation.hidden === "string" && generation.hidden.length > 0, "the reasoning that streamed before the wall rests as data")
   assert.ok(sent >= 11 && sent < 40, `the stream stopped at the wall, not at the ceiling: ${sent} frames`)
   assert.equal(signal?.aborted, true)
@@ -90,7 +91,7 @@ test("the wall in the budget's unit: a hidden stream past reasoningWallMs with n
   const { reasoningWall: _wall, ...plain } = modelOptions(fetch, 1)
   const began = performance.now()
   const generation = await new ResponsesModel(plain).generate(context, undefined, { reasoningWallMs: 120 })
-  assert.deepEqual({ ...generation, hidden: undefined }, { items: [], finishReason: "limit", limit: REASONING_WALL_REASON, hidden: undefined })
+  assert.deepEqual({ ...generation, hidden: undefined }, { items: [], finishReason: "limit", limit: REASONING_WALL_REASON, cause: REASONING_WALL_CAUSE, hidden: undefined })
   assert.ok(typeof generation.hidden === "string" && generation.hidden.length > 0, "the reasoning that streamed before the wall rests as data")
   assert.ok(performance.now() - began < 2000 && sent < 40, `the stream stopped at the time wall: ${sent} frames`)
   await new Promise((resolve) => setTimeout(resolve, 20))
@@ -142,7 +143,7 @@ test("the walls are clocks: a stream that shows nothing at all is walled at reas
   const { reasoningWall: _wall, ...plain } = modelOptions(fetch, 1)
   const began = performance.now()
   const generation = await new ResponsesModel(plain).generate(context, undefined, { reasoningWallMs: 100 })
-  assert.deepEqual(generation, { items: [], finishReason: "limit", limit: REASONING_WALL_REASON }, "silence is nothing visible: the same empty limited generation, with no reasoning to keep")
+  assert.deepEqual(generation, { items: [], finishReason: "limit", limit: REASONING_WALL_REASON, cause: REASONING_WALL_CAUSE }, "silence is nothing visible: the same empty limited generation, with no reasoning to keep")
   assert.ok(performance.now() - began < 2000, "the wall fell at its time, no event needed")
   assert.equal(pulled, 1)
   await new Promise((resolve) => setTimeout(resolve, 20))
@@ -154,7 +155,7 @@ test("the walls cover the request's headers: a provider that never answers is wa
   const { reasoningWall: _wall, ...plain } = modelOptions(fetch, 1)
   const began = performance.now()
   const generation = await new ResponsesModel(plain).generate(context, undefined, { reasoningWallMs: 100 })
-  assert.deepEqual(generation, { items: [], finishReason: "limit", limit: REASONING_WALL_REASON })
+  assert.deepEqual(generation, { items: [], finishReason: "limit", limit: REASONING_WALL_REASON, cause: REASONING_WALL_CAUSE })
   assert.ok(performance.now() - began < 2000, "the wall fell before any header arrived")
 })
 
@@ -192,7 +193,33 @@ test("the attempts of one generation share its clocks: a retry after a broken st
   const began = performance.now()
   const generation = await new ResponsesModel({ ...plain, maxAttempts: 3 }).generate(context, undefined, { reasoningWallMs: 150 })
   assert.equal(attempts, 2, "the broken stream was retried once")
-  assert.deepEqual(generation, { items: [], finishReason: "limit", limit: REASONING_WALL_REASON })
+  assert.deepEqual(generation, { items: [], finishReason: "limit", limit: REASONING_WALL_REASON, cause: REASONING_WALL_CAUSE })
   const elapsed = performance.now() - began
   assert.ok(elapsed >= 140 && elapsed < 1000, `one wall for the generation, not one per attempt: ${Math.round(elapsed)} ms`)
+})
+
+test("the stream's progress is measured for the folds: the wait for its first event, its longest silence and the visible characters it delivered", async () => {
+  const lines: Record<string, unknown>[] = []
+  const log = new Logger("model", new LogConfig("debug"), { write: (line) => { lines.push(JSON.parse(line) as Record<string, unknown>) } })
+  const ends = () => lines.filter((line) => line["event"] === "model.stream.end").map((line) => line["data"] as Record<string, unknown>)
+  // A silent stream: no first event, the silence is the whole wall, nothing visible.
+  const silent: typeof globalThis.fetch = async () => new Response(new ReadableStream<Uint8Array>({ pull() { return new Promise(() => undefined) } }), { headers: { "content-type": "text/event-stream" } })
+  const { reasoningWall: _wall, ...plain } = modelOptions(silent, 1)
+  await new ResponsesModel({ ...plain, log }).generate(context, undefined, { reasoningWallMs: 100 })
+  const stalled = ends().at(-1)!
+  assert.equal(stalled["end"], "reasoning_wall")
+  assert.equal(stalled["firstEventMs"], undefined, "no event arrived")
+  assert.ok(Number(stalled["maxGapMs"]) >= 90, `the silence is the wall's length: ${String(stalled["maxGapMs"])}`)
+  assert.equal(stalled["visibleChars"], 0)
+  // A stream that speaks: the first event's wait and the visible characters are counted.
+  const message = { id: "msg_1", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "done", annotations: [] }] }
+  const response = { id: "resp_2", object: "response", status: "completed", output: [message], usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } }
+  const body = created + frame({ type: "response.output_item.added", output_index: 0, sequence_number: 1, item: { ...message, status: "in_progress", content: [] } }) + frame({ type: "response.output_text.delta", output_index: 0, item_id: "msg_1", content_index: 0, sequence_number: 2, delta: "done" }) + frame({ type: "response.completed", sequence_number: 3, response })
+  const speaking: typeof globalThis.fetch = async () => new Response(body, { headers: { "content-type": "text/event-stream" } })
+  await new ResponsesModel({ ...plain, fetch: speaking, log }).generate(context, undefined, { reasoningWallMs: 1000 })
+  const spoke = ends().at(-1)!
+  assert.equal(spoke["end"], "response.completed")
+  assert.ok(typeof spoke["firstEventMs"] === "number" && Number(spoke["firstEventMs"]) >= 0)
+  assert.equal(spoke["visibleChars"], 4, "the visible characters delivered")
+  assert.ok(typeof spoke["maxGapMs"] === "number")
 })

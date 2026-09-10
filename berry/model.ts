@@ -29,6 +29,10 @@ export type Generation = Readonly<{
   usage?: Usage
   /** With finishReason limit: what the output limit cut, stated for the rejection that teaches. */
   limit?: string
+  /** The limit's code beside its words: the provider's incomplete reason (max_output_tokens), the adapter's walls
+   * (reasoning_wall, generation_wall) or the cut call (argument_cut); the record keeps it, so a fold or a replay reads
+   * the cause as data and not by the spelling of the day. */
+  cause?: string
   /** With the reasoning wall: the hidden reasoning that streamed before the wall, kept as data the rejection names,
    * so the next generation continues from what it holds instead of reasoning it again (2026-09-09: 74 walls in one
    * run discarded 8835 s of reasoning, 19 of them spiralling again on the same question). */
@@ -79,4 +83,8 @@ export interface Model {
 /** The limit a generation carries when the wall fell with nothing visible, hidden reasoning or silence: the adapter
  * names it, the processor rejects with it and the governor reads it back, one spelling. The words carry the fact and
  * the road: the working goes into words, a note or one cheap observation, so a wall loses nothing. */
+/** The cause codes the record keeps beside a rejection's words: the wall, and an empty stop, which is the wall's fact. */
+export const REASONING_WALL_CAUSE = "reasoning_wall"
+export const EMPTY_STOP_CAUSE = "empty"
+export const CUT_WORDS_CAUSE = "cut"
 export const REASONING_WALL_REASON = "nothing visible arrived within the wall, hidden reasoning or silence ran past it; reply with the next tool call or the answer directly: put the working into words, a store note or one cheap observation and decide from what it shows, so a wall loses nothing"

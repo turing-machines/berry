@@ -27,7 +27,8 @@ type ProcStat = Readonly<{ pid: number; command: string; fields: readonly string
 /** The processes of a line: those in its process group and those descended from its shell by parent, since a
  * program that starts its own group (apt runs dpkg so) is the line's work all the same (caffe-cifar-10 2026-09-09:
  * "nothing written to files; the youngest process, tail" during a 300 MB install). */
-const groupProcesses = (group: number): ProcStat[] => {
+/** Every process /proc shows at this instant, with its parent and group; empty where /proc is not readable. */
+const processTable = (): (ProcStat & { ppid: number; pgid: number })[] => {
   const all: (ProcStat & { ppid: number; pgid: number })[] = []
   let names: string[]
   try { names = readdirSync("/proc") } catch { return [] }
@@ -41,6 +42,24 @@ const groupProcesses = (group: number): ProcStat[] => {
       all.push({ pid, command: stat.slice(stat.indexOf("(") + 1, close), fields, ppid: Number(fields[1]), pgid: Number(fields[2]) })
     } catch { /* gone between the listing and the read */ }
   }
+  return all
+}
+
+/** The processes born while a line ran and alive after it, outside its group and outside every group that stood
+ * before the line: a daemon that made its own session (qemu -daemonize, setsid) is the line's work all the same,
+ * and the receipt names it (install-windows-3.11 2026-09-10: a daemonized guest invisible to the ledger, polled by
+ * hand for 2697 s of sleeps; feal 2026-09-10: nohup children found by scanning /proc). */
+const strays = (before: ReadonlyMap<number, number>, group: number, mark: string): readonly string[] => {
+  const groups = new Set(before.values())
+  const owned = new Set(groupProcesses(group).map(({ pid }) => pid))
+  // The line's own mark decides: every process born of the line carries BERRY_REQUEST in its environment, and a
+  // process another line or session started at the same time does not (the survey never guesses by time alone).
+  const marked = (pid: number): boolean => { try { return readFileSync(`/proc/${pid}/environ`).includes(`BERRY_REQUEST=${mark}\0`) } catch { return false } }
+  return processTable().filter(({ pid, pgid }) => !before.has(pid) && pid !== group && !owned.has(pid) && !groups.has(pgid) && marked(pid)).map(({ pid, command }) => `${pid} ${command}`)
+}
+
+const groupProcesses = (group: number): ProcStat[] => {
+  const all = processTable()
   const mine = new Set<number>([group])
   let grew = true
   while (grew) {
@@ -166,6 +185,8 @@ export class HostComputer implements Computer {
     const output = this.#journal === undefined ? mkdtempSync(join(tmpdir(), "berry-process-")) : join(this.#journal, launch.request)
     if (this.#journal !== undefined) { rmSync(output, { recursive: true, force: true }); mkdirSync(output, { recursive: true }) }
     const sinks = [openSync(join(output, JOURNAL.out), "w"), openSync(join(output, JOURNAL.err), "w")]
+    // The processes standing before the line, by group: what is born during it and outlives it is the line's.
+    const before = new Map(processTable().map(({ pid, pgid }) => [pid, pgid] as const))
     let child: ChildProcessByStdio<Writable, null, null>
     try {
       child = spawn(isolated === undefined ? argv[0] as string : ISOLATOR, isolated === undefined ? argv.slice(1) : ["--args", String(ISOLATOR_ARGS_FD), "--", ...isolated.command], {
@@ -191,7 +212,7 @@ export class HostComputer implements Computer {
     }
     // The listener stands before the first yield: the process owns its child from the instant of the spawn, so an
     // exit that arrives while anything else is awaited, the output files opening among it, is never lost.
-    const process = new HostProcess(child, output, this.#grace, lifetime, isolated === undefined ? cwd : join(SANDBOX_WORKSPACE, relative(this.#root, cwd)), isolated === undefined, this.#journal !== undefined, this.#journalBytes)
+    const process = new HostProcess(child, output, this.#grace, lifetime, isolated === undefined ? cwd : join(SANDBOX_WORKSPACE, relative(this.#root, cwd)), isolated === undefined, this.#journal !== undefined, this.#journalBytes, before, launch.request)
     if (isolated !== undefined) {
       const options = child.stdio[ISOLATOR_ARGS_FD] as Writable
       options.on("error", () => undefined)
@@ -306,7 +327,7 @@ class HostProcess implements ComputerProcess {
   #ended: Promise<void> | undefined
   #stdinClosed = false
 
-  constructor(child: ChildProcessByStdio<Writable, null, null>, output: string, grace: number, lifetime: AbortSignal, cwd: string, groupOutlives: boolean, journaled: boolean, bound: number) {
+  constructor(child: ChildProcessByStdio<Writable, null, null>, output: string, grace: number, lifetime: AbortSignal, cwd: string, groupOutlives: boolean, journaled: boolean, bound: number, before: ReadonlyMap<number, number>, mark: string) {
     this.cwd = cwd
     this.journal = journaled ? output : undefined
     this.#bound = bound
@@ -331,7 +352,7 @@ class HostProcess implements ComputerProcess {
       // The wall ends the group: under termination the exit is delivered once the grace has run and the group was
       // killed, so the survivors named are the ones that escaped the group, not the ones about to die.
       const settle = (): void => {
-        const left = this.#groupOutlives && child.pid !== undefined ? survivors(child.pid, child.pid) : []
+        const left = this.#groupOutlives && child.pid !== undefined ? [...survivors(child.pid, child.pid), ...strays(before, child.pid, mark)] : []
         this.#exit = { kind: "exit", code, signal, ...(left.length === 0 ? {} : { left: left.slice(0, LEFT_NAMED) }), ...(this.#overflow === undefined ? {} : { overflow: this.#overflow }) }
         if (this.journal !== undefined) try { writeFileSync(join(this.journal, JOURNAL.exit), `${code ?? ""} ${signal ?? ""}\n`) } catch { /* the journal's directory is gone */ }
         this.#wake?.()
