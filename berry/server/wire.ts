@@ -94,3 +94,17 @@ export type WireFault = Readonly<{ fault: Readonly<{ code: string; hint?: string
 
 export const HEARTBEAT_MS = 15_000
 export const HEARTBEAT_TIMEOUT_MS = HEARTBEAT_MS * 3
+
+/** Screens are application projections of ordinary graph values. */
+export type WireScreen = Readonly<{
+  address: string
+  title: string
+}> & (
+  | Readonly<{ kind: "app"; url: string }>
+  | Readonly<{ kind: "page" | "site" | "text" | "media" | "download"; content: string; mediaType: string }>
+)
+
+export const SCREEN_SANDBOX = "allow-scripts allow-forms allow-modals allow-downloads allow-pointer-lock"
+export const SCREEN_REPORT_BYTES = 16_384
+
+export type WireBrowser = Readonly<{ id: string; title: string; url: string; connected: boolean; driving: boolean; userUntil: number; host: string }>

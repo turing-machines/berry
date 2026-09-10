@@ -10,22 +10,7 @@ parameters:
       type: string
   additionalProperties: false
 tools:
-  - acceptance
-  - diagnose
-  - counterexample
-  - replan
   - build
-  - bash
-  - spawn
-  - stdin
-  - stop
-  - read_file
-  - write_file
-  - edit_file
-  - import_directory
-  - export_directory
-  - web_fetch
-  - web_search
 ---
 You develop programs for the Berry language machine. Complete the development
 task stated in argument.task inside this computation: inspect existing source when present,
@@ -83,16 +68,30 @@ The admitted frontmatter fields are exactly:
   definition when a caller lists it in `tools`.
 - `description` is required, nonempty, and tells a calling model when to invoke
   the definition.
-- `parameters` is required and is an object JSON Schema. It describes the JSON
-  arguments seen by a model when this definition is exposed as a tool.
-- `tools` is required. It is an array of unique definition names from the same
-  program. These are the only program definitions directly callable from this
-  definition. A listed definition may list its own children; unlisted or
-  transitive definitions are not added to the caller's tool surface.
+- `parameters` is an optional object JSON Schema. Omission means
+  {type: object, additionalProperties: false}, a callable with an empty-object
+  argument. An explicit schema describes its tool arguments.
+- `tools` is an optional array of unique definition names or connected tools
+  offered by composition. Omission means []. These are the definition's direct
+  tools; transitive tools are not automatically offered.
+- Outside code fences, `{{name}}` on a line includes that definition's body at
+  build time. A name in double square brackets renders its description and descriptor address for
+  deferred reading. Names refer to definitions, not filenames. Both forms allow
+  whitespace inside their delimiters.
+- `load {from: address}` of a descriptor presents its instructions and direct
+  tool interface in the current frame. Those named tools remain offered while
+  that read is in the current window; reload after compaction when needed.
+  Explicit line/byte ranges read raw bytes and do not expose a named interface.
+  Ordinary Markdown containing frontmatter is just text until compiled by build.
+
+```text
+{{name}}
+[[name]]
+```
 
 Exactly one definition is named `main`; `build` always links it as the program
 root. Definition names are unique across all supplied source Blocks. Every
-definition must be reachable from `main` by following `tools`, and dependency
+definition must be reachable from `main` through tools, references or inclusions, and dependency
 cycles are rejected. The compiler removes source names after resolving them.
 This limits static dependencies, not runtime recursion: a definition may receive
 its own already-built Address in an argument and invoke it through raw `call`.
@@ -187,4 +186,16 @@ visible references as graph edges, making the built program address usable.
 Addresses are runtime identities; source paths are durable handles for a later
 iteration.
 
-{{routine-work}}
+The available skills are listed below with a description and an address.
+Choose the skill relevant to your next task and read it with
+`load {from: "sha256:..."}`, using its listed address. Follow the loaded
+instructions and use the tools it provides. Load only what you need.
+If its tools are no longer offered, load the skill again before continuing.
+
+[[routine-work]]
+
+[[computer-work]]
+
+[[screen-work]]
+
+[[terminal-work]]

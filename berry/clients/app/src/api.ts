@@ -1,5 +1,6 @@
 import { parseJson } from "../../../utils/parse-json.cjs"
-import type { StatePage, WireContext, WireFault, WireInputPart } from "../../../server/wire.ts"
+import type { StatePage, WireContext, WireFault, WireInputPart, WireScreen, WireJson } from "../../../server/wire.ts"
+import type { WireBrowser } from "../../../server/wire.ts"
 
 export class Api {
   readonly #base: string
@@ -12,14 +13,40 @@ export class Api {
     return `${this.#base.replace(/^http/, "ws")}/events`
   }
 
+  browserWire(host: string, client: string): string {
+    return `${this.#base.replace(/^http/, "ws")}${host}?client=${encodeURIComponent(client)}`
+  }
+
+  browsers(signal?: AbortSignal): Promise<readonly WireBrowser[]> { return this.#request("/browsers", undefined, signal) as Promise<readonly WireBrowser[]> }
+
+  async browserAction(action: "open" | "close" | "focus", args: unknown): Promise<void> { await this.#request(`/browser/${action}`, args) }
+
+  screens(signal: AbortSignal): Promise<readonly Readonly<{ address: string; title: string }>[]> { return this.#request("/screens", undefined, signal) as Promise<readonly Readonly<{ address: string; title: string }>[]> }
+  casts(signal: AbortSignal): Promise<readonly Readonly<{ view: string; title: string }>[]> { return this.#request("/casts", undefined, signal) as Promise<readonly Readonly<{ view: string; title: string }>[]> }
+
   data(address: string): string {
     return `${this.#base}/data?address=${encodeURIComponent(address)}`
   }
 
-  async #request(path: string, body?: unknown): Promise<unknown> {
-    const response = await fetch(`${this.#base}${path}`, body === undefined
+  screenData(address: string, frame = false): string {
+    return `${this.#base}/screen/${frame ? "frame" : "data"}?address=${encodeURIComponent(address)}`
+  }
+
+  screenSite(address: string): string { return `${this.#base}/site/${encodeURIComponent(address)}/` }
+
+  screen(address: string, signal: AbortSignal): Promise<WireScreen> {
+    return this.#request(`/screen?address=${encodeURIComponent(address)}`, undefined, signal) as Promise<WireScreen>
+  }
+
+  async screenInput(screen: string, report: Readonly<{ event: WireJson }> | Readonly<{ fault: WireJson }>, signal: AbortSignal): Promise<void> {
+    await this.#request("/screen/input", { screen, ...report }, signal)
+  }
+
+  async #request(path: string, body?: unknown, cancellation?: AbortSignal): Promise<unknown> {
+    const signal = cancellation ?? AbortSignal.timeout(300_000)
+    const response = await fetch(`${this.#base}${path}`, { ...(body === undefined
       ? { cache: "no-store" }
-      : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+      : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), signal } as RequestInit)
     const value = parseJson(await response.text())
     if (!response.ok) {
       const fault = (value as WireFault).fault

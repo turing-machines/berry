@@ -15,9 +15,8 @@ import { FOLD_WORDS } from "./text.ts"
 const CALL_OPERANDS = ["tool", "argument"] as const
 export const CALL_NAME = "call"
 
-/** The tool list is fixed at birth: the callable surface a frame offers is the same for its whole life, so the
- * provider's request prefix never moves and stays cacheable; `call` is always declared, its target a plain reference
- * string that execution validates by visibility, and the refusal names what is visible. */
+/** The raw call declaration stays constant even when descriptor reads change
+ * named bindings. Its target is a visible reference, never a generated enum. */
 export const callDefinition: ToolDefinition = toolDefinition({
   name: CALL_NAME,
   description: `Invoke a ContextDescriptor or connected tool by its visible ${REFERENCE_PREFIX}<Address>. A ContextDescriptor starts asynchronously with its own argument: the tool response acknowledges a running invocation, and a later machine event delivers its final result with the same invocation ID. Completion reports execution, not answer correctness. Do not repeat a running call to wait for it. Stop when no independent work remains; child completion resumes you, and your argument stays the first message. A connected tool returns its result directly. Use an available named tool when known. argument accepts any JSON value. An exact sha256:<Address> selects an existing Block; complete visible references inside text, objects and arrays derive edges. Standalone malformed references are errors.`,

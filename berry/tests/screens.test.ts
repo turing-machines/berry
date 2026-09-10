@@ -1,0 +1,216 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { once } from "node:events"
+import { createRequire } from "node:module"
+import WebSocket from "ws"
+import { volatileMemory } from "../adapters/volatile-storage.ts"
+import { VolatileHead } from "../adapters/volatile-head.ts"
+import { Machine } from "../machine.ts"
+import { exportBundle, importBundle } from "../memory/bundle.ts"
+import { contextDescriptorData } from "../processor/context-descriptor.ts"
+import { appendValue } from "../processor/invocation.ts"
+import { encodeJson } from "../utils/json.ts"
+import { parseJson } from "../utils/parse-json.cjs"
+import { encodeUtf8, decodeUtf8 } from "../utils/utf8.ts"
+import { Screens } from "../server/screen.ts"
+import { BerryServer } from "../server/server.ts"
+import { World } from "../world/world.ts"
+import { Browsers, type BrowserOptions, type BrowserPeer } from "../world/browser.ts"
+import { Casts } from "../world/cast.ts"
+import { readCards, foldAnswers } from "../clients/app/src/card-spec.ts"
+import { buildMarkdown } from "../clients/app/src/markdown.ts"
+
+const { PageProtocol } = createRequire(import.meta.url)("../clients/desktop/page-protocol.cjs")
+
+test("desktop CDP projects only its guest and routes page and descendant sessions", async () => {
+  const events: unknown[] = []
+  const commands: unknown[] = []
+  const protocol = new PageProtocol({ sendCommand: async (method: string, params?: unknown, sessionId?: string) => {
+    commands.push({ method, params, sessionId })
+    return method === "Target.getTargetInfo" ? { targetInfo: { targetId: "guest", type: "webview", url: "https://example.com" } } : {}
+  } }, (event: unknown) => events.push(event))
+  const targets = await protocol.command({ method: "Target.getTargets" })
+  assert.deepEqual(targets.targetInfos.map((info: { targetId: string }) => info.targetId), ["guest"])
+  await protocol.command({ method: "Target.setAutoAttach", params: { autoAttach: true } })
+  assert.equal(events.length, 1)
+  await protocol.command({ method: "Runtime.evaluate", params: { expression: "1" }, sessionId: "berry-page" })
+  assert.deepEqual(commands.at(-1), { method: "Runtime.evaluate", params: { expression: "1" }, sessionId: undefined })
+  protocol.event("Target.attachedToTarget", { sessionId: "child" })
+  await protocol.command({ method: "Runtime.enable", sessionId: "child" })
+  assert.deepEqual(commands.at(-1), { method: "Runtime.enable", params: {}, sessionId: "child" })
+  protocol.event("Runtime.consoleAPICalled", { type: "log" })
+  assert.deepEqual(events.at(-1), { method: "Runtime.consoleAPICalled", params: { type: "log" }, sessionId: "berry-page" })
+  protocol.event("Target.detachedFromTarget", { sessionId: "child" })
+  for (const command of [
+    { method: "Browser.close" },
+    { method: "Browser.setDownloadBehavior" },
+    { method: "Target.createTarget" },
+    { method: "Target.getTargetInfo", params: { targetId: "glass" } },
+    { method: "Runtime.enable", sessionId: "child" },
+    { method: "Target.detachFromTarget", params: { sessionId: "glass" } },
+  ]) await assert.rejects(protocol.command(command), /Foreign|one browser page/)
+})
+
+const fixture = () => {
+  const memory = volatileMemory()
+  const html = memory.append(encodeUtf8('<!doctype html><button id="send" onclick="parent.postMessage({event:{choice:1}},\'*\')">Choose</button>'), [])
+  const descriptor = appendValue(memory, { title: "Demo", content: `sha256:${html}`, mediaType: "text/html" })
+  const screens = new Screens({ read: address => memory.get(address) })
+  return { memory, html, descriptor, screens }
+}
+
+const clock = () => {
+  let at = 0, token = 0
+  const timers = new Map<() => void, number>()
+  const options: BrowserOptions = { door: "http://localhost:8787", limit: 4, clock: () => at, token: () => `token-${++token}`, later: (callback, ms) => { timers.set(callback, at + ms); return () => { timers.delete(callback) } } }
+  return { options, advance: (ms: number) => { at += ms; for (const [callback, deadline] of timers) if (deadline <= at) { timers.delete(callback); callback() } } }
+}
+
+const peer = () => {
+  const messages: string[] = [], closed: string[] = []
+  const wire: BrowserPeer = { send: message => messages.push(message), close: reason => closed.push(reason) }
+  return { wire, messages, closed }
+}
+
+test("a screen is a graph value: source stays exact and its closure replays", () => {
+  const { memory, html, descriptor, screens } = fixture()
+  const screen = screens.resolve(descriptor)
+  assert.equal(screen.kind, "page")
+  assert.deepEqual(screens.data(screen), memory.get(html)!.data())
+  assert.match(decodeUtf8(screens.frame(screen)), /^<!doctype html><script>/)
+  assert.match(decodeUtf8(screens.frame(screen)), /unhandledrejection/)
+  const restored = volatileMemory()
+  const root = importBundle(restored, exportBundle(memory, descriptor))
+  assert.deepEqual(new Screens({ read: address => restored.get(address) }).resolve(root), screen)
+  const forged = memory.append(encodeJson({ title: "Forged", content: `sha256:${html}`, mediaType: "text/html" }), [])
+  assert.throws(() => screens.resolve(forged), /descriptor edge/)
+  for (const url of ["javascript:alert(1)", "file:///etc/passwd", "https://user:secret@example.com"]) {
+    assert.throws(() => screens.resolve(appendValue(memory, { title: "Bad", url })), /HTTP/)
+  }
+})
+
+test("directory applications serve only graph assets with explicit media types", () => {
+  const { memory, html, screens } = fixture()
+  const root = memory.append(encodeJson({ entries: [{ name: "index.html", kind: "file", edge: 0 }] }), [html])
+  const screen = screens.resolve(appendValue(memory, { title: "Site", content: `sha256:${root}`, mediaType: "application/vnd.berry.directory" }))
+  assert.equal(screens.asset(screen, []).mediaType, "text/html")
+  assert.match(decodeUtf8(screens.asset(screen, ["index.html"]).data), /<button/)
+  assert.throws(() => screens.asset(screen, ["..", "secret"]), /invalid application path/)
+  assert.throws(() => screens.asset(screen, ["missing.js"]), /asset is absent/)
+})
+
+test("screen publications replace titles while malformed and historical values stay inspectable", async t => {
+  const { memory, html, descriptor, screens } = fixture()
+  const next = appendValue(memory, { title: "Demo", content: `sha256:${html}`, mediaType: "text/plain" })
+  const invalid = appendValue(memory, { unexpected: true })
+  const system = memory.append(encodeUtf8("Publish screens"), [])
+  const target = memory.append(contextDescriptorData({ name: "root", description: "root", parameters: { type: "object" } }, 0), [system])
+  let turn = 0
+  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 100_000, model: () => ({ generate: async () => ({ items: [{ kind: "text", text: ++turn === 1 ? `[Demo](screen:sha256:${descriptor}) [Invalid](screen:sha256:${invalid})` : `[Demo](screen:sha256:${next})` }], finishReason: "stop" }) }) })
+  machine.start(exportBundle(memory, target), appendValue(memory, [descriptor, next, invalid].map(address => `sha256:${address}`)))
+  const world = new World(machine, { maxSteps: 4 })
+  t.after(() => world.shutdown())
+  await world.resume()
+  assert.deepEqual(screens.list(world.trace()), [{ address: String(descriptor), title: "Demo" }, { address: String(invalid), title: `Invalid screen ${String(invalid).slice(0, 12)}` }])
+  await world.input([{ kind: "text", text: "Replace the screen" }])
+  assert.deepEqual(screens.list(world.trace())[0], { address: String(next), title: "Demo" })
+  assert.equal(screens.resolve(descriptor).kind, "page")
+  assert.throws(() => screens.resolve(invalid), /title/)
+})
+
+test("browser rendezvous, tenancy, focus and host death have bounded ownership", () => {
+  const time = clock()
+  const browsers = new Browsers(time.options)
+  const session = browsers.open("one", "https://example.com")
+  const driver = peer(), host = peer(), other = peer()
+  session.driver(driver.wire)
+  session.fromDriver(driver.wire, '{"id":1,"method":"Page.enable"}')
+  assert.equal(host.messages.length, 0)
+  const disconnect = session.host(host.wire, "desktop-one")
+  assert.equal(host.messages.length, 1)
+  assert.throws(() => session.host(other.wire, "desktop-two"), /reserved/)
+  session.focus("desktop-one", true)
+  session.fromDriver(driver.wire, '{"id":2,"method":"Input.dispatchKeyEvent","sessionId":"berry-page"}')
+  assert.match(driver.messages[0]!, /user is controlling/)
+  assert.deepEqual(parseJson(driver.messages[0]!), { id: 2, sessionId: "berry-page", error: { code: -32000, message: "The user is controlling this browser; retry after they release it" } })
+  time.advance(2001)
+  session.fromDriver(driver.wire, '{"id":3,"method":"Page.getFrameTree"}')
+  assert.equal(host.messages.length, 2)
+  disconnect()
+  assert.match(driver.closed[0]!, /host disconnected/)
+  const late = browsers.open("late", "https://example.com")
+  late.driver(other.wire)
+  time.advance(15_000)
+  assert.match(other.closed[0]!, /15000/)
+  browsers.shutdown()
+  assert.equal(browsers.find(session.driveToken, "drive"), undefined)
+})
+
+test("casts reject geometry drift, distinguish available from presented, and die with the feeder", () => {
+  const time = clock()
+  const casts = new Casts(time.options)
+  const session = casts.open("Canvas")
+  const events: { event: string; value: unknown }[] = []
+  const sink = { send: (event: string, value: unknown) => events.push({ event, value }), close: () => undefined }
+  const end = session.attach("feed", sink)
+  session.attach("view", sink)
+  session.viewer("geometry", { width: 1, height: 1 })
+  const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV1kAAAAASUVORK5CYII="
+  assert.deepEqual(session.guard("before"), { allow: true })
+  assert.deepEqual(session.frame({ data, width: 2, height: 2 }), { accepted: false, geometry: { width: 1, height: 1 } })
+  session.frame({ data, width: 1, height: 1 })
+  assert.deepEqual(session.guard("after"), { connected: true, frame: "available" })
+  session.viewer("ack", { seq: 1 })
+  assert.deepEqual(session.guard("after"), { connected: true, frame: "presented" })
+  end()
+  assert.equal(casts.find(session.feed, "feed"), undefined)
+  assert.throws(() => session.frame({ data, width: 1, height: 1 }), /not connected/)
+})
+
+test("cards stay ordered and invalid specs stay code; screen links do not navigate", () => {
+  const text = 'Before\n```card\n{"card":"choice","options":["One","Two"]}\n```\nAfter'
+  assert.deepEqual(readCards(text).map(segment => segment.kind), ["words", "card", "words"])
+  assert.equal(readCards('```card\n{"card":"missing"}\n```')[0]?.kind, "words")
+  assert.deepEqual(foldAnswers([{ choice: "One" }, { choice: "Two" }]), { choice: "Two" })
+  const markdown = buildMarkdown(() => "")
+  const rendered = markdown.render(`[Demo](screen:sha256:${"a".repeat(64)})`)
+  assert.match(rendered, /data-screen="a{64}"/)
+  assert.doesNotMatch(rendered, /href="screen:/)
+  assert.doesNotMatch(markdown.render('<script>alert(1)</script>'), /<script>/)
+})
+
+test("HTTP screen reporting records the source edge and browser CDP is relayed", async t => {
+  const { memory, descriptor } = fixture()
+  const system = memory.append(encodeUtf8("Reply done"), [])
+  const target = memory.append(contextDescriptorData({ name: "root", description: "root", parameters: { type: "object" } }, 0), [system])
+  const machine = new Machine({ memory, heads: new VolatileHead(), model: () => ({ generate: async () => ({ items: [{ kind: "text", text: "Done" }], finishReason: "stop" }) }), resultBytes: 100_000 })
+  machine.start(exportBundle(memory, target), appendValue(memory, {}))
+  const world = new World(machine, { maxSteps: 4 })
+  const time = clock()
+  const browsers = new Browsers(time.options)
+  const browser = browsers.open("browser", "https://example.com")
+  const server = new BerryServer({ world, browsers })
+  await server.listen(0)
+  const base = `http://127.0.0.1:${server.address()!.port}`
+  t.after(async () => { await server.close(); browsers.shutdown(); await world.shutdown() })
+  const response = await fetch(`${base}/screen/frame?address=${descriptor}`)
+  assert.equal(response.status, 200)
+  assert.match(response.headers.get("content-security-policy")!, /sandbox allow-scripts/)
+  assert.doesNotMatch(response.headers.get("content-security-policy")!, /allow-same-origin/)
+  assert.equal((await fetch(`${base}/state`, { headers: { origin: "null" } })).status, 403)
+  const report = await fetch(`${base}/screen/input`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ screen: String(descriptor), event: { choice: 1 } }) })
+  assert.equal(report.status, 200, await report.text())
+  const input = world.trace().events.find(entry => entry.event.kind === "input")
+  assert.ok(input?.event.kind === "input")
+  assert.ok(input.event.content.some(part => part.kind === "data" && part.address.equals(descriptor)))
+  const host = new WebSocket(`${base.replace("http", "ws")}/browser/${browser.hostToken}/host?client=test`)
+  const driver = new WebSocket(`${base.replace("http", "ws")}/browser/${browser.driveToken}/drive`)
+  t.after(() => { host.terminate(); driver.terminate() })
+  await Promise.all([once(host, "open"), once(driver, "open")])
+  const received = once(host, "message")
+  driver.send('{"id":7,"method":"Page.enable"}')
+  assert.equal(String((await received)[0]), '{"id":7,"method":"Page.enable"}')
+  const answered = once(driver, "message")
+  host.send('{"id":7,"result":{}}')
+  assert.deepEqual(parseJson(String((await answered)[0])), { id: 7, result: {} })
+})

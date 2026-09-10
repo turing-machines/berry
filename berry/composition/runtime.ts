@@ -1,6 +1,9 @@
 import { Environment } from "../utils/env.ts"
 import { LogConfig, Logger, StderrSink, WireDirectory } from "../utils/log.ts"
 import { join, resolve } from "node:path"
+import { randomUUID } from "node:crypto"
+import { Browsers } from "../world/browser.ts"
+import { Casts } from "../world/cast.ts"
 import { FileHead, FileStorage } from "../adapters/file-storage.ts"
 import { FileSystem } from "../adapters/file-system.ts"
 import { HostComputer } from "../adapters/host-computer.ts"
@@ -40,6 +43,8 @@ export class Composition {
   readonly port: number
   readonly door: string
   readonly world: World
+  readonly browsers: Browsers
+  readonly casts: Casts
   readonly modelNames: readonly string[]
   readonly #factory: ModelFactory
   readonly #computerTools: ComputerTools
@@ -60,6 +65,18 @@ export class Composition {
     this.bind = this.environment.get("BERRY_BIND") ?? "127.0.0.1"
     this.port = this.environment.integer("BERRY_PORT", 8787)
     this.door = `http://${doorHost(this.bind)}:${this.port}`
+    const displayOptions = {
+      token: randomUUID,
+      clock: () => performance.now(),
+      later: (callback: () => void, ms: number) => {
+        const timer = setTimeout(callback, ms)
+        timer.unref()
+        return () => clearTimeout(timer)
+      },
+      limit: this.environment.integer("BERRY_BROWSER_SESSIONS", 8),
+    }
+    this.browsers = new Browsers({ ...displayOptions, door: this.door })
+    this.casts = new Casts(displayOptions)
 
     const directory = resolve(this.environment.get("BERRY_DIR") ?? join(ROOT, ".berry"))
     const workspace = resolve(this.environment.get("BERRY_WORKSPACE") ?? join(directory, "workspace"))
@@ -154,6 +171,7 @@ export class Composition {
       depth: this.environment.integer("BERRY_FILE_DEPTH", 64),
     }, worldFiles)
     const connected: Tool[] = [
+      this.browsers,
       new Build({
         sources: this.environment.integer("BERRY_BUILD_SOURCES", 1_024),
         bytes: this.environment.integer("BERRY_BUILD_BYTES", 16 * 1024 * 1024),
@@ -241,6 +259,8 @@ export class Composition {
   }
 
   async shutdown(): Promise<void> {
+    this.browsers.shutdown()
+    this.casts.shutdown()
     await this.world.shutdown()
     await this.#computerTools.shutdown()
   }

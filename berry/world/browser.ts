@@ -1,0 +1,193 @@
+import type { Address } from "../memory/address.ts"
+import type { Memory } from "../memory/memory.ts"
+import type { Tool, ToolInvocation } from "../processor/invocation.ts"
+import { appendValue } from "../processor/invocation.ts"
+import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
+import { parseJson } from "../utils/parse-json.cjs"
+import { externalHttpUrl } from "../utils/url.cjs"
+
+export type BrowserPeer = Readonly<{ send(message: string): void; close(reason: string): void }>
+export type BrowserOptions = Readonly<{
+  token(): string
+  clock(): number
+  later(callback: () => void, ms: number): () => void
+  door: string
+  limit: number
+}>
+
+/** A browser target owns one host, one driver and one expiring human claim. */
+export class BrowserSession {
+  readonly id: string
+  readonly title: string
+  readonly url: string
+  readonly hostToken: string
+  readonly driveToken: string
+  readonly #options: BrowserOptions
+  #host: BrowserPeer | undefined
+  #driver: BrowserPeer | undefined
+  #waiting: string[] = []
+  #waitingBytes = 0
+  #cancelWait: (() => void) | undefined
+  #holder: string | undefined
+  #userUntil = 0
+  #ended = false
+
+  constructor(id: string, title: string, url: string, options: BrowserOptions) {
+    this.id = id
+    this.title = title
+    this.url = url
+    this.#options = options
+    this.hostToken = options.token()
+    this.driveToken = options.token()
+    if (this.hostToken === this.driveToken) throw new Error("browser capabilities must be distinct")
+  }
+
+  snapshot() {
+    return { id: this.id, title: this.title, url: this.url, connected: this.#host !== undefined, driving: this.#driver !== undefined, userUntil: this.#userUntil > this.#options.clock() ? this.#userUntil : 0 }
+  }
+
+  host(peer: BrowserPeer, client: string): () => void {
+    if (this.#ended || (this.#holder !== undefined && this.#holder !== client)) throw new Error("browser is reserved for another client or ended")
+    this.#holder = client
+    this.#host?.close("host replaced")
+    this.#host = peer
+    this.#cancelWait?.()
+    this.#cancelWait = undefined
+    for (const message of this.#waiting) peer.send(message)
+    this.#waiting = []
+    this.#waitingBytes = 0
+    return () => {
+      if (this.#host !== peer) return
+      this.#host = undefined
+      this.#driver?.close("browser host disconnected")
+      this.#driver = undefined
+    }
+  }
+
+  driver(peer: BrowserPeer): () => void {
+    if (this.#ended) throw new Error("browser ended")
+    this.#driver?.close("driver replaced")
+    this.#driver = peer
+    this.#waiting = []
+    this.#waitingBytes = 0
+    this.#cancelWait?.()
+    if (this.#host === undefined) this.#cancelWait = this.#options.later(() => {
+      if (this.#driver !== peer || this.#host !== undefined) return
+      peer.close("browser host did not connect within 15000 ms")
+      this.#driver = undefined
+      this.#waiting = []
+      this.#waitingBytes = 0
+    }, 15_000)
+    return () => {
+      if (this.#driver !== peer) return
+      this.#driver = undefined
+      this.#waiting = []
+      this.#waitingBytes = 0
+      this.#cancelWait?.()
+    }
+  }
+
+  fromDriver(peer: BrowserPeer, message: string): void {
+    if (this.#driver !== peer || this.#ended) return
+    const value = parseJson(message)
+    if (!isJsonObject(value) || typeof value["method"] !== "string") throw new Error("browser driver requires a CDP command")
+    if (this.#userUntil > this.#options.clock()) {
+      peer.send(JSON.stringify({ id: value["id"], ...(typeof value["sessionId"] === "string" ? { sessionId: value["sessionId"] } : {}), error: { code: -32000, message: "The user is controlling this browser; retry after they release it" } }))
+      return
+    }
+    if (this.#host !== undefined) this.#host.send(message)
+    else {
+      this.#waitingBytes += new TextEncoder().encode(message).length
+      if (this.#waitingBytes > 1_048_576) throw new Error("browser rendezvous exceeds 1048576 bytes")
+      this.#waiting.push(message)
+    }
+  }
+
+  fromHost(peer: BrowserPeer, message: string): void {
+    if (this.#host !== peer || this.#ended) return
+    const value = parseJson(message)
+    if (isJsonObject(value) && "berryFocus" in value) {
+      this.#userUntil = value["berryFocus"] === true ? this.#options.clock() + 2000 : 0
+      return
+    }
+    this.#driver?.send(message)
+  }
+
+  focus(client: string, interacted: boolean): void {
+    if (this.#holder !== client) throw new Error("browser focus belongs to its host")
+    this.#userUntil = interacted ? this.#options.clock() + 2000 : 0
+  }
+
+  close(): void {
+    this.#ended = true
+    this.#cancelWait?.()
+    this.#host?.close("browser ended")
+    this.#driver?.close("browser ended")
+    this.#host = undefined
+    this.#driver = undefined
+    this.#waiting = []
+    this.#waitingBytes = 0
+  }
+}
+
+/** Ephemeral outside capability, never a second machine or execution registry. */
+export class Browsers implements Tool {
+  readonly #options: BrowserOptions
+  readonly #sessions = new Map<string, BrowserSession>()
+  readonly definition = {
+    name: "browser",
+    description: "Open, list or close a browser in Berry Desktop. Open returns a CDP WebSocket URL: drive the visible page with a CDP client or Playwright 1.60+ chromium.connectOverCDP(driver, {noDefaults:true}) through bash. Use the existing context and page; host-global browser operations are unavailable. The host must connect within 15 seconds of the driver. Browser input is live outside interaction; record observations through ordinary tools. Sessions end on close or machine shutdown, and a disconnected driver must reconnect explicitly.",
+    parameters: { type: "object", properties: { action: { enum: ["open", "list", "close"] }, url: { type: "string" }, title: { type: "string" }, session: { type: "string" } }, required: ["action"], additionalProperties: false },
+  } as const
+
+  constructor(options: BrowserOptions) {
+    if (!Number.isSafeInteger(options.limit) || options.limit < 1) throw new Error("browser limit must be positive")
+    this.#options = options
+  }
+
+  list() { return [...this.#sessions.values()].map(session => ({ ...session.snapshot(), host: `/browser/${session.hostToken}/host` })) }
+
+  open(id: string, url: string, title = "Browser"): BrowserSession {
+    const existing = this.#sessions.get(id)
+    if (existing !== undefined) return existing
+    if (id.length < 1 || id.length > 256) throw new Error("browser identity must have 1 to 256 characters")
+    const normalized = externalHttpUrl(url)
+    if (normalized === undefined || new URL(normalized).username !== "" || new URL(normalized).password !== "") throw new Error("browser url must be HTTP(S) without credentials")
+    if (title.trim() === "" || title.length > 200) throw new Error("browser title must contain 1 to 200 characters")
+    if (this.#sessions.size >= this.#options.limit) throw new Error("browser session limit reached; close a browser first")
+    const session = new BrowserSession(id, title, normalized, this.#options)
+    for (const held of this.#sessions.values()) if ([held.hostToken, held.driveToken].some(token => token === session.hostToken || token === session.driveToken)) throw new Error("browser capability collision")
+    this.#sessions.set(id, session)
+    return session
+  }
+
+  find(token: string, side: "host" | "drive"): BrowserSession | undefined {
+    return [...this.#sessions.values()].find(session => (side === "host" ? session.hostToken : session.driveToken) === token)
+  }
+
+  close(id: string): void {
+    this.#sessions.get(id)?.close()
+    this.#sessions.delete(id)
+  }
+
+  shutdown(): void {
+    for (const session of this.#sessions.values()) session.close()
+    this.#sessions.clear()
+  }
+
+  async execute(memory: Memory, invocation: ToolInvocation): Promise<Address> {
+    const block = memory.get(invocation.argument)
+    const args = block === undefined ? undefined : decodeJson(block.data())
+    if (!isJsonObject(args)) throw new Error("browser args must be an object")
+    let result: Json
+    if (args["action"] === "list") result = this.list().map(({ host: _host, ...session }) => session)
+    else if (args["action"] === "close" && typeof args["session"] === "string") {
+      this.close(args["session"])
+      result = { closed: args["session"] }
+    } else if (args["action"] === "open" && typeof args["url"] === "string") {
+      const session = this.open(`${invocation.request}:${invocation.slot}`, args["url"], typeof args["title"] === "string" ? args["title"] : "Browser")
+      result = { ...session.snapshot(), driver: `${this.#options.door.replace(/^http/, "ws")}/browser/${session.driveToken}/drive` }
+    } else throw new Error("browser requires action open with url, list, or close with session")
+    return appendValue(memory, result)
+  }
+}

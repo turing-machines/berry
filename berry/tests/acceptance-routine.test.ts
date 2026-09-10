@@ -9,25 +9,28 @@ import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { compileSeed, seedOffer } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
-import { readContextDescriptor, routinesOf } from "../processor/context-descriptor.ts"
+import { readContextDescriptor, routinesOf, toolDefinition } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { Processor } from "../processor/processor.ts"
 import { reference } from "../processor/references.ts"
 import { readEvent } from "../processor/record.ts"
 import { evalValue } from "../scripts/eval-value.ts"
+import { decodeJson } from "../utils/json.ts"
 
-test("acceptance is shared seed source; its clean frame reads addressed inputs and joins an ordinary result across cold replay", () => {
+test("acceptance is shared seed source; its clean frame reads addressed inputs and joins an ordinary result across cold replay", async () => {
   const source = readSource(new URL("../seed", import.meta.url).pathname)
   const memory = volatileMemory()
   const root = importBundle(memory, compileSeed(source, "shell", seedOffer(source)))
   const shell = readContextDescriptor(memory, root)
   const routines = routinesOf(memory, shell)
+  const reading = memory.get(shell.system)!.edges.find(address => readContextDescriptor(memory, address).name === "routine-work")!
+  const focused = readContextDescriptor(memory, reading).tools
   for (const name of ["acceptance", "diagnose", "counterexample", "replan"]) {
-    const address = routines.find(address => readContextDescriptor(memory, address).name === name)!
+    const address = focused.find(address => readContextDescriptor(memory, address).name === name)!
     assert.deepEqual(readContextDescriptor(memory, address).tools, [])
     for (const caller of ["language", "workflow"]) {
       const descriptor = readContextDescriptor(memory, routines.find(address => readContextDescriptor(memory, address).name === caller)!)
-      assert.ok(descriptor.tools.some(tool => tool.equals(address)), `${caller} calls the same immutable ${name}`)
+      assert.ok(memory.get(descriptor.system)!.edges.some(edge => edge.equals(reading)), `${caller} reads the same immutable routine interface`)
     }
   }
   const processor = new Processor(memory, { resultBytes: 8192 })
@@ -35,6 +38,9 @@ test("acceptance is shared seed source; its clean frame reads addressed inputs a
   const correction = appendValue(memory, "Use crates of capacity 12")
   const evidence = appendValue(memory, { check: "aggregate then round", passed: true })
   let caller = processor.origin(root, task)
+  caller = processor.step(processor.state(caller), ScriptedModel.call("load", { from: reference(reading) }))
+  const load = processor.state(caller).tools[0]!
+  caller = processor.result(caller, load.request, load.slot, await load.execute(memory, load))
   caller = processor.input(caller, [{ kind: "text", text: "PRIVATE_CALLER_THOUGHT: all conditions hold." }, { kind: "data", address: correction, mediaType: "application/json" }, { kind: "data", address: evidence, mediaType: "application/json" }])
   caller = processor.step(processor.state(caller), ScriptedModel.call("acceptance", { task: reference(task), corrections: [reference(correction)], evidence: [reference(evidence)] }))
   const child = processor.state(caller).children[0]!.head
@@ -64,17 +70,30 @@ test("production Composition boots the complete shell seed and shared routine te
   try {
     const context = composition.world.compile()
     const source = readSource(new URL("../seed", import.meta.url).pathname)
-    const memory = volatileMemory()
-    const expected = importBundle(memory, compileSeed(source, "shell", seedOffer(source)))
-    const system = memory.get(readContextDescriptor(memory, expected).system)!
-    assert.equal(context.system, new TextDecoder().decode(system.data()))
-    assert.match(context.system, /# focused routines/)
-    for (const name of ["acceptance", "diagnose", "counterexample", "replan", "language", "workflow", "compact", "bash", "read_file", "write_file", "edit_file", "build"]) assert.ok(context.tools.some(tool => tool.name === name), name)
+    assert.match(context.system, /available skills/)
+    assert.doesNotMatch(context.system, /# focused routines/)
+    for (const name of ["language", "workflow", "compact", "build"]) assert.ok(context.tools.some(tool => tool.name === name), name)
+    for (const name of ["acceptance", "diagnose", "counterexample", "replan", "bash", "read_file", "write_file", "edit_file"]) assert.ok(!context.tools.some(tool => tool.name === name), `${name} is deferred`)
     const restored = volatileMemory()
     const head = importBundle(restored, composition.world.export())
     const origin = readEvent(restored, head)
     assert.ok(origin.kind === "origin")
     assert.equal(readContextDescriptor(restored, origin.target).name, "shell")
+    const system = restored.get(readContextDescriptor(restored, origin.target).system)!
+    assert.equal(system.edges.length, 4)
+    for (const address of system.edges) {
+      const descriptor = readContextDescriptor(restored, address)
+      assert.ok(source.has(descriptor.name))
+      assert.ok(context.system.includes(reference(address)))
+    }
+    const computer = system.edges.find(address => readContextDescriptor(restored, address).name === "computer-work")!
+    const exports = readContextDescriptor(restored, computer).tools
+    const bindings = exports.map(address => ({ definition: toolDefinition(decodeJson(restored.get(address)!.data()), "computer tool"), execute: async () => { throw new Error("fixture must not execute the host") } }))
+    const processor = new Processor(restored, { resultBytes: 16_384, tools: bindings })
+    const requested = processor.step(processor.state(head), ScriptedModel.call("load", { from: reference(computer) }))
+    const load = processor.state(requested).tools[0]!
+    const loaded = processor.result(requested, load.request, load.slot, await load.execute(restored, load))
+    for (const binding of bindings) assert.ok(processor.compile(loaded).tools.some(tool => tool.name === binding.definition.name), `${binding.definition.name} fits the production descriptor read budget`)
   } finally {
     await composition.shutdown()
     rmSync(directory, { recursive: true, force: true })

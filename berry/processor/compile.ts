@@ -9,7 +9,7 @@ import { FOLD_WORDS, decodeText, shownLines, textLines } from "./text.ts"
 import type { Context, ContextMessage, MessagePart, ToolDefinition } from "../model.ts"
 import { computationStart, contextInvocation, line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { decodeContent, contentEdges, eventReader, invocationAt, isInvocation, isOutputContent, requestId, type Content, type Event, type EventReader, type Invocation, answerOf, rejectionCause } from "./record.ts"
-import { readContextDescriptor, routinesOf } from "./context-descriptor.ts"
+import { contextDescriptorAt, readContextDescriptor, routinesOf } from "./context-descriptor.ts"
 import { callDefinition, encodeInvocation, encodeValue, invocationTargets, CALL_NAME, type ToolSet } from "./invocation.ts"
 import { standingReturn, statesLastGeneration } from "./execution.ts"
 import { reference, spokenReferences } from "./references.ts"
@@ -187,6 +187,37 @@ const describeValue = (block: Block, resultBytes: number, window?: Window): Read
   return { address: reference(block.address), ...(window?.name === undefined ? {} : { path: window.name }), ...(value === undefined ? { content: blockText(block, resultBytes, window) } : { value }) }
 }
 
+/** Reading a descriptor presents its instructions and direct callable interface.
+ * Only the displayed interface contributes bindings; bytes/ranges remain raw reads. */
+const descriptorView = (memory: Memory, address: Address, tools: ToolSet, resultBytes: number) => {
+  const descriptor = contextDescriptorAt(memory, address)
+  if (descriptor === undefined) return undefined
+  const exports = descriptor.tools.flatMap(address => {
+    const definition = tools.addressed(address)?.definition ?? contextDescriptorAt(memory, address)
+    return definition === undefined ? [] : [{ address, definition }]
+  })
+  const definitions = exports.map(({ address, definition }) => ({ address: reference(address), name: definition.name, description: definition.description, parameters: definition.parameters }))
+  const interfaceBytes = encodeUtf8(JSON.stringify(definitions)).length
+  const shown = interfaceBytes <= resultBytes
+  const instructions = describeValue(memory.get(descriptor.system)!, Math.max(1, resultBytes - (shown ? interfaceBytes : 0)))
+  const printed = JSON.stringify(instructions)
+  const systemEdges = memory.get(descriptor.system)!.edges.filter(edge => printed.includes(reference(edge)))
+  return {
+    exports: shown ? exports.map(binding => binding.address) : [],
+    addresses: [descriptor.system, ...systemEdges],
+    value: {
+      address: reference(address), name: descriptor.name, description: descriptor.description,
+      parameters: descriptor.parameters, instructions,
+      ...(shown ? { tools: definitions } : { toolsShown: false, notice: "The direct interface exceeds the result byte budget. Load individual tool references to inspect them; no additional named tools are offered by this read." }),
+    },
+  }
+}
+
+const routineDefinition = (definition: ToolDefinition): ToolDefinition => ({
+  name: definition.name, parameters: definition.parameters,
+  description: `${definition.description}\nStarts a child computation asynchronously. The tool response acknowledges its invocation as running. Its final result arrives in a separate machine event with the same invocation ID. Completion reports execution, not answer correctness. Do not repeat a running call to wait for it. Stop when you have no independent work; child completion resumes you. The child has its own argument and its words remain its output.`,
+})
+
 /** The echo is not shown twice: a result whose bytes are exactly a text the invocation's own argument supplied
  * (write_file text, stdin text) already stands in the window as the model's words; the receipt names the Block
  * and its size instead of repeating the text. */
@@ -242,7 +273,7 @@ const contextFrame = (memory: Memory, head: Address, read: EventReader) => {
   return frame
 }
 
-const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result" }>, terminal: Address | undefined, caller: string, resultBytes: number, read: EventReader, window?: Window, args?: Json, repeated?: string): Readonly<{ content: readonly MessagePart[]; addresses: readonly Address[] }> => {
+const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result" }>, terminal: Address | undefined, caller: string, resultBytes: number, read: EventReader, window?: Window, args?: Json, repeated?: string, loaded?: ReturnType<typeof descriptorView>): Readonly<{ content: readonly MessagePart[]; addresses: readonly Address[] }> => {
   const block = memory.get(result.value)
   if (block === undefined) throw new Error(`tool result does not stand: ${result.value}`)
   let returnedContent: readonly MessagePart[] | undefined
@@ -252,7 +283,7 @@ const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result
     const returned = standingReturn(memory, terminal, read)
     if (returned !== undefined && returned.value.equals(result.value)) returnedContent = contentParts(memory, decodeContent(block))
   }
-  const addresses = [...block.edges]
+  const addresses = [...block.edges, ...(loaded?.addresses ?? [])]
   // A completed child may hand off an artifact. An explicit read/write already
   // selects its value and must not also unfold that value's neighbors.
   let remaining = returnedContent === undefined ? 0 : Math.min(resultBytes, 4096)
@@ -279,13 +310,13 @@ const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result
   // with a stub naming its type and size, so an image-reading model sees what read_file or load returned.
   const image = terminal === undefined ? imageType(block.data()) : undefined
   const echoed = terminal === undefined && image === undefined && window === undefined && echoedArgument(block, args)
-  const description = image !== undefined ? { address: reference(block.address), mediaType: image, bytes: block.data().length, ...(block.data().length > MEDIA_BYTES ? { shown: false } : {}) }
+  const description = loaded?.value ?? (image !== undefined ? { address: reference(block.address), mediaType: image, bytes: block.data().length, ...(block.data().length > MEDIA_BYTES ? { shown: false } : {}) }
     : echoed ? { address: reference(block.address), bytes: block.data().length, content: "the exact text supplied in this call" }
     : returnedContent === undefined ? describeValue(block, resultBytes, window) : {
     address: reference(block.address),
     content: returnedContent.every(part => part.kind === "text") ? returnedContent.map(part => part.text).join("\n")
       : returnedContent.map(part => part.kind === "text" ? { text: part.text } : { address: `sha256:${part.address}`, mediaType: part.mediaType }),
-  }
+  })
   const evidence = {
     invocation: requestId(result.request, result.slot),
     request: reference(result.request),
@@ -330,7 +361,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   const names = new Set<string>()
   const contexts = routinesOf(memory, descriptor).map((address) => {
     const descriptor = readContextDescriptor(memory, address)
-    const definition = { ...descriptor, description: `${descriptor.description}\nStarts a child computation asynchronously. The tool response acknowledges its invocation as running. Its final result arrives in a separate machine event with the same invocation ID. Completion reports execution, not answer correctness. Do not repeat a running call to wait for it. Stop when you have no independent work; child completion resumes you. The child has its own argument and its words remain its output.` }
+    const definition = routineDefinition(descriptor)
     const name = definition.name
     if (name === CALL_NAME || tools.named(name) !== undefined) throw new Error(`context descriptor name collides with tool: ${name}`)
     if (names.has(name)) throw new Error(`duplicate tool name: ${name}`)
@@ -410,6 +441,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   // A connected-tool exchange must also retain complete native pairs.
   const pending = new Set<string>()
   const deferred: ContextMessage[] = []
+  const readExports = new Map<ContextMessage, readonly Address[]>()
   let generating = false
   let lastGeneration = false
   const coverage = new PresentationCoverage()
@@ -624,11 +656,16 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
         answers.set(call, { value: event.value, answer, times })
       } else answers.set(call, { value: event.value, times })
       const repeated = times === 1 ? undefined : `the same call with the same argument answered with this same value ${times} times in this run`
-      const projection = resultProjection(memory, event, terminal, invoked.request, resultBytes, read, window, args, repeated)
+      const loaded = terminal === undefined && binding?.definition.name === "load" && window === undefined
+        ? descriptorView(memory, event.value, tools, resultBytes) : undefined
+      const projection = resultProjection(memory, event, terminal, invoked.request, resultBytes, read, window, args, repeated, loaded)
       for (const address of projection.addresses) addresses.add(address.toString())
       const request = read(event.request)
-      if (terminal === undefined && !(request.kind === "output" && request.source === "machine")) receipt({ role: "tool", call: id, address: reference(event.value), content: projection.content })
-      else deliver({ role: "user", source: "machine", call: id, address: reference(event.value), content: projection.content })
+      if (terminal === undefined && !(request.kind === "output" && request.source === "machine")) {
+        const message = { role: "tool" as const, call: id, address: reference(event.value), content: projection.content }
+        if (loaded !== undefined) readExports.set(message, loaded.exports)
+        receipt(message)
+      } else deliver({ role: "user", source: "machine", call: id, address: reference(event.value), content: projection.content })
       selected.delete(id)
     }
     if (event.kind === "output" || event.kind === "return" || event.kind === "rejection") {
@@ -667,11 +704,21 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     }
     for (const address of addresses) if (!printed.has(address) && !kept.has(address)) addresses.delete(address)
   }
-  const offeredTools: Context["tools"] = [
-    ...contexts.map(binding => ({ ...binding.definition, address: reference(binding.address) })),
-    ...tools.bindings.filter(binding => PROCESSOR_TOOL_NAMES.has(binding.definition.name) || descriptor.tools.some(held => held.equals(binding.address))).map(binding => ({ ...binding.definition, address: reference(binding.address) })),
-    callDefinition,
-  ]
+  const bindings = new Map<string, Readonly<{ address: Address; definition: ToolDefinition }>>()
+  for (const binding of contexts) bindings.set(binding.address.toString(), binding)
+  for (const binding of tools.bindings) if (PROCESSOR_TOOL_NAMES.has(binding.definition.name) || descriptor.tools.some(held => held.equals(binding.address))) bindings.set(binding.address.toString(), binding)
+  for (const message of messages) for (const address of readExports.get(message) ?? []) {
+    const connected = tools.addressed(address)
+    bindings.set(address.toString(), connected ?? { address, definition: routineDefinition(readContextDescriptor(memory, address)) })
+  }
+  const byName = new Map<string, typeof contexts>()
+  for (const binding of bindings.values()) byName.set(binding.definition.name, [...(byName.get(binding.definition.name) ?? []), binding])
+  const conflicts = [...byName].filter(([name, candidates]) => candidates.length > 1 || name === CALL_NAME)
+  const ambiguous = new Set(conflicts.map(([name]) => name))
+  for (const [, candidates] of conflicts) for (const binding of candidates) addresses.add(binding.address.toString())
+  if (conflicts.length > 0) messages.push({ role: "user", source: "machine", content: [{ kind: "text", text: `Conflicting tool names are unavailable by name; use call with an exact visible target: ${JSON.stringify(conflicts.map(([name, candidates]) => ({ name, targets: candidates.map(binding => reference(binding.address)) })))}` }] })
+  const offered = [...bindings.values()].filter(binding => !ambiguous.has(binding.definition.name))
+  const offeredTools: Context["tools"] = [...offered.map(binding => ({ ...binding.definition, address: reference(binding.address) })), callDefinition]
   for (const tool of offeredTools) if (tool.address !== undefined) addresses.add(tool.address.slice(7))
   const visible = Object.freeze([...addresses].sort())
   // The window speaks short: every whole visible reference in the window's text is spelled by its unique short
@@ -692,14 +739,11 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     systemAddress: reference(systemAddress),
     argument: { address: argumentAddress, text: shortened(spellings, spelledArgument.slice(0, TASK_BYTES)), notice: shortened(spellings, argumentHeading.trimEnd()) },
     messages: Object.freeze(scrolled(messages, mediaBytes).map(spoken)),
-    // the tool list is fixed at birth: the same surface every generation of the frame, `call` included; the return
-    // cycle keeps the prefix: the frame's last generation declares the same tools and accepts no call, so its words
-    // are the return and the request's cached prefix stands (a tool-less last request read 3% of its window from
-    // cache on 2026-09-08). The tool list is the surface: the descriptor's routines, the world's tools it names, and
-    // the record's own load, store, history, diff, referrers and call; nothing unnamed (a summarizer holding bash once did the task instead).
+    // Additional bindings derive only from this frame's retained descriptor reads,
+    // never inherited quotations or the tool list's own printed declarations.
     tools: Object.freeze(offeredTools.map(tool => Object.freeze(tool))),
     ...(lastGeneration ? { toolChoice: "none" as const } : {}),
     addresses: visible,
   })
-  return Object.freeze({ target: invoked.target, context, contexts: Object.freeze(contexts), lastGeneration, ...(emptyArgument ? {} : { task: spelledArgument.slice(0, TASK_BYTES) }) })
+  return Object.freeze({ target: invoked.target, context, contexts: Object.freeze(offered.filter(binding => tools.addressed(binding.address) === undefined)), lastGeneration, ...(emptyArgument ? {} : { task: spelledArgument.slice(0, TASK_BYTES) }) })
 }

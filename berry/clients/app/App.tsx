@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons"
 import { StatusBar } from "expo-status-bar"
-import { createElement, useCallback, useEffect, useState } from "react"
+import { createElement, useCallback, useEffect, useRef, useState } from "react"
 import { Platform, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native"
 import { AuxDock, type DockContent } from "./src/aux-dock.tsx"
 import type { MediaEntry } from "./src/attachments.tsx"
@@ -31,6 +31,14 @@ export default function App() {
   const [dockContent, setDockContent] = useState<DockContent>({ kind: "state" })
   const server = ui.server || DEFAULT_URL
   const machine = useMachine(server)
+  const seenBrowsers = useRef(new Set<string>())
+  useEffect(() => {
+    const fresh = machine.browsers.some(browser => !seenBrowsers.current.has(`${server}/${browser.id}`))
+    for (const browser of machine.browsers) seenBrowsers.current.add(`${server}/${browser.id}`)
+    if (!fresh) return
+    setDockContent({ kind: "browser", server })
+    setUi(held => ({ ...held, dock: { ...held.dock, open: true } }))
+  }, [server, machine.browsers])
   const narrow = container > 0 && container < NARROW_BREAKPOINT
   const dockWidth = container > 0 ? settleWidth(ui.dock.width, container) : ui.dock.width
 
@@ -103,6 +111,18 @@ export default function App() {
             </View>
           </View>
           <View style={styles.actions}>
+            <Pressable role="button" accessibilityLabel="Open screens" onPress={() => {
+              setDockContent({ kind: "screens", server })
+              setUi(held => ({ ...held, dock: { ...held.dock, open: true } }))
+            }} hitSlop={8}>
+              <Ionicons name="desktop-outline" size={18} color={color.inkSecondary} />
+            </Pressable>
+            <Pressable role="button" accessibilityLabel="Open browser" onPress={() => {
+              setDockContent({ kind: "browser", server })
+              setUi(held => ({ ...held, dock: { ...held.dock, open: true } }))
+            }} hitSlop={8}>
+              <Ionicons name="globe-outline" size={18} color={color.inkSecondary} />
+            </Pressable>
             {!machine.busy && machine.status !== "terminal" && (
               <Pressable role="button" accessibilityLabel="Resume machine" onPress={() => void machine.resume()} hitSlop={8}>
                 <Ionicons name="play-outline" size={18} color={color.inkSecondary} />
@@ -130,7 +150,10 @@ export default function App() {
         />
       )}
       <View style={styles.row} onLayout={(event) => setContainer(event.nativeEvent.layout.width)}>
-        <View style={styles.center}><ChatPane machine={machine} onMedia={openMedia} /></View>
+        <View style={styles.center}><ChatPane machine={machine} onMedia={openMedia} onScreen={(address) => {
+          setDockContent({ kind: "screen", address, server })
+          setUi((held) => ({ ...held, dock: { ...held.dock, open: true } }))
+        }} /></View>
         {!narrow && ui.dock.open && (
           <Splitter
             width={dockWidth}

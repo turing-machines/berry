@@ -153,17 +153,16 @@ symbols. The linker knows only those blocks, dependency symbols, and one root
 symbol. Each relocatable Block contains byte parts, edge symbols, and optional
 relocations that emit the resolved 32-byte Address, its `u32be` index in the
 canonical edge set, or its textual `sha256:` reference spelling. In the
-Markdown frontend `[[name]]` inside a definition body is a reference to that
-definition's system Block, rendered as the name followed by the spelled
-reference: the linker spells it and the body's system Block carries it as an
-edge, so the skill it names is visible to the Model and `load`
-brings it into the frame. The transclusion: a line that is exactly `{{name}}`
-is that definition's body written here whole; a teaching whose trigger stands
-whenever the frame stands (an attached computer, a wall clock) is the frame's
-own words from birth, not a load the model must think of, and the seed
-transcludes computer-work and terminal-work into shell and workflow. Fenced
-code is left as written; a reference to an unknown definition, to the
-definition's own system, or an inclusion of itself or an ancestor is refused. The linker writes dependencies before referrers and
+Markdown frontend `[[name]]` inside a definition body references that definition's
+whole ContextDescriptor, rendered as its name, frontmatter description and spelled
+load address. The containing system Block carries the descriptor edge. The
+transclusion `{{name}}` on a line writes that definition's body here whole.
+Both forms accept whitespace inside their delimiters. Names identify definitions,
+never filenames. The seed defers routine-work, screen-work, computer-work and
+terminal-work through descriptor references; their specialized tools belong to
+their own descriptors. There is no runtime skill type, activation operation or
+source parser. Fenced code is left as written; an unknown reference, self-reference
+or recursive inclusion is refused. The linker writes dependencies before referrers and
 erases every symbol. A symbolic dependency
 cycle is rejected because a direct content-addressed cycle has no finite
 construction under the standing-parent law.
@@ -178,8 +177,13 @@ absent from Memory. `exportBundle` is the separate composition that serializes
 its closure.
 
 Berry's first source frontend reads one or more top-level Markdown definitions
-per source Block, each with `name`, `description`, `parameters`, `tools`, and a
-text body.
+per source Block, each with required `name` and `description`, optional
+`parameters` and `tools`, and a text body. Omitted `parameters` means
+`{type: "object", additionalProperties: false}`; omitted `tools` means `[]`.
+Only omission supplies defaults: explicit invalid values are refused. The
+normalized definition and its linked graph equal the explicitly written form.
+An omitted schema therefore declares a zero-parameter callable, whose invocation
+still carries the ordinary empty-object argument.
 The root name is supplied explicitly to the compiler. Boot supplies `shell`;
 the runtime `build` frontend always supplies `main`. `tools` names direct
 ContextDescriptor dependencies. Files and directories are merely source containers: no
@@ -303,7 +307,9 @@ Environment, Namespace, Gate, function table, or named edge in Memory.
 
 The program denoted by a root ContextDescriptor is exactly its graph closure. Sharing is
 ordinary DAG sharing. Lexical visibility is the finite direct tool set of the
-currently selected ContextDescriptor; a called descriptor sees only its own direct tools.
+currently selected ContextDescriptor. A called descriptor starts with its own
+direct tools; retained explicit descriptor reads can add direct bindings to its
+Context under the reading law below. Merely naming a descriptor does not offer its exports.
 The linker rejects cycles in these static descriptor dependencies. Runtime
 recursion needs no such cycle: an already-standing ContextDescriptor Address
 may be passed in an argument and invoked through raw `call` when visible.
@@ -919,20 +925,21 @@ anyway is rejected), so a frame at its step limit ends with words, the
 compactor's note or a child's answer, never with an invocation the Machine
 could not admit, and the request's cached prefix stands (the return cycle
 keeps the prefix). The tool list is the surface: a descriptor's edges beside
-its system are the tools a frame of it may call, routines (descriptors, text)
+its system are the tools a frame starts with, routines (descriptors, text)
 and the world's tools (definitions, code) alike, each by the address of its
 definition, one mechanism; the record's own `load`, `store`, `history`, `diff`,
 `referrers` and `call` come to
-every frame, and nothing else is granted unnamed. A tool's address is its
+every frame. Retained descriptor reads add their displayed direct interfaces;
+no handler is created by reading data. A tool's address is its
 definition's, the same bytes wherever they are appended, so the ToolSet binds
 by address what the seed compiler linked and a descriptor named; which kind an
 edge is decides who binds it, a descriptor opening a child frame, a definition
 the ToolSet holds running code. The source names both in one `tools` list; the
 compiler links a definition of the source as a routine and a name the
 composition offers as its definition Block, and refuses any other name at
-birth. The compactor names nothing, so a summarizer never holds `bash` (one
-once did the task instead and overwrote its caller's deliverable); the shell,
-the workflow and the language routines name the computer's tools one by one.
+birth. The compactor names nothing; inherited quoted reads do not import their
+tool interfaces. Shell, workflow and language refer to the computer instructions,
+whose own descriptor names its tools one by one.
 
 The parent continues while compaction runs. Stop, selection, join, failure and
 delivery use the same rules as other children. The summary is the exact ordinary
@@ -1096,11 +1103,11 @@ whole argument's address, so a model reads its own write as a write and not as
 an anonymous call. A rejection spells what it refused and prints nothing: no
 spelling in a rejection makes a reference visible, or the refusal would mint
 what it refused. The tool list is
-fixed at birth: the raw `call` tool is declared in every
+derived for the active window: the raw `call` tool is declared in every
 window of a frame's life, its target a plain `sha256:` reference validated at
 execution by visibility (a target that is not visible is a rejection naming
-it), never an enum of what happens to be visible, so the callable surface and
-the provider's cached prefix stay constant across generations. This is the
+it), never an enum of what happens to be visible. Its declaration stays constant;
+named exports may change when descriptor reads enter or leave the window. This is the
 domain of an operation, not a type of Address or a stored classification of
 Blocks. Every Block remains available under the other interpretations their
 operations permit. All visible addresses remain available to load, store and
@@ -1120,6 +1127,36 @@ and the frame is terminal, joined with that return. The answer is not its
 timing: the repeat count reads a receipt without its volatile `ms`, so a line
 that asks the computer the same question and gets the same answer is counted
 whatever the act took.
+
+### Descriptor reading and the named interface
+
+An ordinary unwindowed `load` of a valid ContextDescriptor returns the same Block
+Address and opens no frame. Context compilation presents its metadata, addressed
+system instructions and direct tool definitions, without parsing source syntax
+or recursively expanding descriptors. Only references actually printed from the
+system become visible. Explicit line or byte windows retain the raw Block view.
+Other values, including Markdown containing frontmatter, retain ordinary reading.
+
+The direct interface is shown within the composed result byte budget. If the
+complete interface exceeds that budget it is explicitly unshown, its individual
+edge addresses retain their ordinary read paths and that read contributes no
+named exports. Instructions use the remaining content budget and retain their
+source address and continuation when partial.
+
+The named interface is the union by Address of Processor tools, the current
+descriptor's direct bindings and the displayed direct exports of this frame's
+successful load receipts retained after base slicing. It is derived during every
+Context compilation, never registered as mutable runtime state. Catalog mentions,
+raw text, inherited quotations, summaries and the generated tool list itself do
+not activate exports. A later read can expose the same interface again. This
+changes presentation, never creates a host handler or a Memory kind.
+
+Distinct targets sharing a name are unavailable by that name; Context names the
+conflict and its exact callable addresses for raw call. Equal target addresses
+deduplicate. Call decoding uses the offered binding of that generation. A read's
+departure does not cancel previously recorded invocations, and child frames do
+not inherit a parent's additional named bindings. The final-admission law still
+refuses new invocations independently of what interfaces are displayed.
 
 ## 11. Invocation and tools
 
@@ -1769,6 +1806,65 @@ The public wire contains plain JSON and imports no runtime type. It exposes no
 source symbols, paths, namespace, payload type, process registry, or mutable
 copy of a register.
 
+### Screens and browser transport
+
+Screens are an application protocol over ordinary values, read by `Screens`
+in server/screen.ts. A descriptor is canonical JSON `{title, content, mediaType}`
+with content a reference carried by an edge, or `{title, url}` for a live HTTP(S)
+application. The ordinary store operation constructs it. An assistant link
+`screen:sha256:<descriptor>` publishes it; the selected root line's latest
+publication per title determines the Screens list, independently of Context base.
+Opening a historical link selects its exact version. History does not execute
+HTML. An invalid publication remains a separately inspectable list entry; it
+cannot hide valid screens. Memory, Processor and Machine acquire no display
+entity or operation.
+
+The server resolves the declared type once. Its separate frame projection adds
+bounded fault reporting and opt-in host appearance to HTML without rewriting the
+source. Executable source and projections carry a CSP sandbox without same-origin
+authority. Directory applications select the existing import_directory protocol
+with media type `application/vnd.berry.directory`; their confined relative asset
+paths read graph edges only. This read-only asset door admits opaque-origin module
+fetches; it grants no access to input, browser or machine control. Live application
+frames use their own origin, distinct from the API and Glass. They may retain
+that origin to communicate with their own backend. Desktop browser guests are
+separately sandboxed and isolated, without a preload or Node integration.
+
+ScreenSession owns a mounted page's cancellation, one in-flight report and at
+most eight distinct fault reports. The host accepts postMessage only from that
+frame's window. A report is at most 16 KiB and carries event or fault; the server
+attaches its real source Block as addressed input data, with explicit untrusted
+page attribution, through World.input. This is ordinary input, never a synthetic
+tool call. Inline choice/form card fences use the same report door and fold their
+answers from recorded input; React holds only a draft. The component vocabulary
+belongs to Glass alone. Unsupported specifications remain code.
+
+Browsers and Casts own ephemeral outside display connections, composed explicitly
+beside World. Their tokens, monotonic clock, timers and capacity are constructor
+dependencies. The connected browser tool follows ordinary invoke/result semantics;
+its receipt identifies a disposable browser session and CDP driver capability,
+not another computation. A session has one reserved client host and one driver.
+A driver rendezvous waits at most 15 seconds and holds at most 1 MiB; after host
+loss its driver disconnects rather than silently reaching a replacement host.
+Closing a session or composition invalidates its live capabilities. Desktop's
+bridge projects exactly one guest as a CDP page, preserves reply and descendant
+session IDs and refuses foreign target selection and host-global Browser/Target
+operations. Playwright connects with noDefaults to the existing page; it never
+owns the desktop browser context. Each command has a 60-second deadline and at
+most 32 commands may be outstanding. Real native input temporarily owns browser
+control; it is not machine history.
+
+A cast feeder renders its own images; the server relays bytes and never rasterizes.
+The feeder must connect within 15 seconds and its disconnection ends the session.
+One viewer owns geometry, each dimension within 1..4096; mismatched frames are
+refused, never scaled. The relay holds only its newest bounded image and each slow
+transport holds at most one replacement. Direct mouse/key input travels to the
+feeder outside Memory. One expiring Focus value arbitrates user/model control;
+presence only renews an existing user claim. Only acknowledgment of a frame newer
+than a guarded mutation establishes presented; available and pending remain
+different facts. The API, WebSocket and desktop adapters transport these owners'
+answers; they do not own duplicate display registers.
+
 ## 17. Evaluation boundary
 
 Task acceptance is application policy. Terminal work derives conditions from the
@@ -1784,7 +1880,7 @@ continuation's bounds, cost and final head even when the continuation faults;
 they do not turn the Model's return into an external success verdict.
 
 The seed's `acceptance` routine reconstructs this contract in an ordinary child
-frame. Shell, workflow and language offer it directly. Its argument carries the
+frame. Shell, workflow and language offer it through a read of routine-work. Its argument carries the
 original task reference, ordered operator corrections and optional evidence
 references; it receives no implicit caller history and no Computer tools.
 It reads the original task before candidate claims and returns ordinary JSON
@@ -1797,13 +1893,13 @@ approach; the scheduler has no special acceptance timer or hidden invocation.
 `diagnose`, `counterexample` and `replan` follow the same ordinary routine law.
 They answer distinct questions: a failure's competing causes and next experiment,
 concrete cases that could falsify a candidate, and a revised route preserving the
-original goal. Shell, workflow and language offer them directly. Their addressed
+original goal. Reading routine-work offers their direct interfaces. Their addressed
 inputs grant evidence, their frames have no implicit caller history or Computer,
 and their JSON reports carry no verdict authority. The caller selects a relevant
 routine and executes its proposed observation or action; neither repeated reviews
 nor model-generated explanations substitute for new evidence.
-The shared `routine-work` teaching is transcluded into shell, workflow and
-language. It owns the selection triggers, addressed handoff, wait discipline and
+The shared `routine-work` descriptor is referenced by shell, workflow and
+language and owns these four direct tool edges. Its text owns selection triggers, addressed handoff, wait discipline and
 the caller's duty to execute a report's proposed observation. Routines remain
 callable descriptors; the teaching adds no runtime state or scheduler policy.
 

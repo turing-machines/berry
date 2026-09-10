@@ -35,7 +35,7 @@ Memory → Processor → Machine → World
 - `compiler/source-format.ts` is one source frontend; `composition/source.ts`
   only reads its boot containers. Every
   Markdown source Block contains one or more definitions with `name`,
-  `description`, `parameters`, and `tools`; its body compiles to the model system Block. File names and
+  required `description` and optional `parameters` and `tools`; its body compiles to the model system Block. File names and
   directories are only source containers. The root ContextDescriptor is supplied
   explicitly to the compiler.
 
@@ -53,13 +53,29 @@ final message + provider stop -> addressed caller result
 runtime Bundle or program registry. Equal sources derive the same root Address;
 an edit derives a new closure, and both versions remain callable while reachable.
 The seed's `shell` keeps `language` as a callable ContextDescriptor, the
-on-demand guide for program development. `computer-work` and `terminal-work`
-are transcluded into shell and workflow from birth; their text does not require
-a separate load. A routine is callable when a definition lists it under `tools`.
-`routine-work` is transcluded into shell, workflow and language; it explains
-why to use each focused routine, when to call it and how to act on its report.
+on-demand guide for program development. Shell, workflow and language list
+`computer-work`, `screen-work`, `routine-work` and `terminal-work` by description
+and load address. These are ordinary compiled descriptors, not a runtime kind.
+Choose a relevant reading and load its listed address to see its instructions
+and direct tools in the same frame.
 
-Shell, workflow and language offer four focused routines. Their bodies become
+In source bodies, `{{name}}` on a line inlines a definition's body during build;
+`[[name]]` renders its name, description and whole descriptor address for deferred
+reading. Both forms allow internal whitespace and leave fenced code literal.
+Names select definitions, never files. Frontmatter requires only name and
+description; omitted parameters mean `{type: object, additionalProperties: false}`
+and omitted tools mean `[]`. Explicit defaults compile to the same graph.
+
+An unwindowed `load` of a descriptor exposes its direct callable interface while
+the read receipt remains in the current Context. A moved base removes those
+additional named bindings; load again when needed. Nested references require
+their own reads. Ordinary Markdown and explicit byte/line reads remain data.
+No source parsing, registration or host handler installation occurs during load.
+Equal tool addresses deduplicate; conflicting names require exact address calls.
+Recorded invocations survive a binding's departure, and children start with their
+own interfaces. Bundle replay restores this behavior from the same graph.
+
+Reading `routine-work` offers four focused routines. Their bodies become
 system text only in the separate frame opened by an invocation:
 
 | Routine | Addressed arguments | Report |
@@ -294,6 +310,56 @@ The complete provider request is bounded by `BERRY_MODEL_REQUEST_BYTES`
 requests fail locally before network I/O or retries, preserving the graph for
 inspection and resumption under a deliberately changed budget. This byte limit
 does not estimate a model's token window or automatically summarize history.
+
+## Screens and browser
+
+Glass has Screens and Browser panels. Screens display generated HTML, Markdown,
+plain text, JSON, media, PDFs, imported static applications and live HTTP(S)
+applications. Choice and form cards can appear inline in assistant messages.
+The authoring protocol and examples are in [seed/screen-work.md](seed/screen-work.md).
+
+Screen revisions are ordinary immutable graph values published with
+`screen:sha256:<descriptor>` links. The latest publication for each title appears
+in Screens; historical links open their exact revision. `Screens` validates
+descriptors and reads graph assets, `ScreenSession` owns mounted-page reports and
+cancellation, and Glass renders the public projection. Reports return through
+ordinary World input with their source Block attached. No display state is added
+to Memory, Processor or Machine.
+
+The previous implementation's display capabilities map to these owners:
+
+| Capability | Current owner |
+| --- | --- |
+| Generated pages, documents, source inspection, themes and fault reports | `server/screen.ts`, `clients/app/src/screen-pane.tsx`, `screen-session.ts` |
+| Named revisions and historical opening | `Screens.list` over the selected root trace |
+| Built static apps and directory browsing | `Screens.asset`, graph-only `/site/` assets |
+| Live web application frames | URL descriptors in `ScreenPane` |
+| Inline choices and forms | `card-spec.ts`, `cards.tsx`, recorded answer fold |
+| Desktop browser tabs and CDP automation | `world/browser.ts`, `BrowserHosts`, `PageProtocol`, `BrowserPane` |
+| Pixel frames, direct input, geometry, focus and presentation acknowledgment | `world/cast.ts`, `world/focus.ts`, `CastPane` |
+
+Desktop hosts the real browser. A `browser` tool receipt supplies its driver
+WebSocket URL. CDP clients operate the existing page; Playwright 1.60+ connects
+with `chromium.connectOverCDP(driver, {noDefaults:true})`, then selects
+`browser.contexts()[0].pages()[0]`. The adapter exposes only that guest and its
+descendants. Creating browser contexts or tabs and changing global download
+policy are outside this endpoint. The
+[Playwright noDefaults option](https://playwright.dev/docs/api/class-browsertype#browser-type-connect-over-cdp-option-no-defaults)
+preserves the user's browser defaults during attachment.
+
+Browser and cast connections are ephemeral capabilities assembled in composition,
+with injected tokens, clocks, timers and capacity. Casts use a bounded WebSocket
+frame relay; they do not require the previous WebRTC, resampling or machine-view
+registries. A cast has one viewer owning its geometry and ends with its feeder.
+Live URL screens require a client-reachable application backend; the descriptor
+does not own that backend process. Interactive page/cast rendering is available
+in Web and Desktop; native clients expose an external-opening fallback.
+
+New installations compile the screen teaching and browser binding from seed.
+An already restored Bundle keeps its existing source and tool graph: rebuilding
+Desktop does not rewrite it or reset runtime state. Migrate that graph deliberately
+through the ordinary compilation and invocation tools when upgrading an existing
+machine.
 
 ## Verification
 

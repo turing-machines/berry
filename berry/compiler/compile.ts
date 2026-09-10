@@ -8,12 +8,10 @@ const systemSymbol = (name: string): string => `${name}\u0000system`
 /** The symbol of a world tool's definition Block: linked once, named by every descriptor that holds the tool. */
 const toolSymbol = (name: string): string => `${name}\u0000tool`
 
-/** The skill reference: `[[name]]` in a definition body names another definition's system Block. It is rendered as
- * the name followed by the spelled reference (`name sha256:…`): the name is the handle the Model recalls, the
- * reference is its authority. The system Block carries the edge, so the skill is visible and `load` brings it into
- * the frame. Fenced code is left as written. */
+/** A deferred reading names the whole descriptor, including its direct interface.
+ * Compilation erases the source syntax; load never parses frontmatter. */
 const NAME = TOOL_NAME_PATTERN.replace(/^\^|\$$/g, "")
-const REFERENCE = new RegExp(`\\[\\[(${NAME})\\]\\]`, "g")
+const REFERENCE = new RegExp(`\\[\\[\\s*(${NAME})\\s*\\]\\]`, "g")
 
 type BodyPart = Uint8Array | Readonly<{ symbol: string; value: "reference" }>
 
@@ -21,7 +19,7 @@ type BodyPart = Uint8Array | Readonly<{ symbol: string; value: "reference" }>
  * whose trigger stands whenever this frame stands (an attached computer, a wall clock) is the frame's own words
  * from birth, not a load the model must think of; `[[name]]` stays for teachings only the model can see the need
  * of. Fenced code is left as written; an inclusion may include, never itself or an ancestor. */
-const INCLUSION = new RegExp(`^\\{\\{(${NAME})\\}\\}$`)
+const INCLUSION = new RegExp(`^\\{\\{\\s*(${NAME})\\s*\\}\\}$`)
 
 const fenced = (line: string, fence: Readonly<{ marker: string; length: number }> | undefined): Readonly<{ marker: string; length: number }> | undefined => {
   if (fence !== undefined) {
@@ -69,11 +67,13 @@ const bodyParts = (descriptor: ContextDescriptorSource, source: SourceSet): Read
     let at = 0
     for (const match of line.matchAll(REFERENCE)) {
       const name = match[1] as string
-      if (!source.has(name)) throw new Error(`${descriptor.name}: [[${name}]] names no definition`)
-      if (name === descriptor.name) throw new Error(`${descriptor.name}: a definition cannot reference its own system`)
-      text += `${line.slice(at, match.index)}${name} `
+      const referred = source.get(name)
+      if (referred === undefined) throw new Error(`${descriptor.name}: [[${name}]] names no definition`)
+      if (name === descriptor.name) throw new Error(`${descriptor.name}: a definition cannot reference itself`)
+      text += `${line.slice(at, match.index)}${name} — ${referred.description.replace(/\s+/g, " ")} (load: `
       flush()
-      parts.push(Object.freeze({ symbol: systemSymbol(name), value: "reference" as const }))
+      parts.push(Object.freeze({ symbol: name, value: "reference" as const }))
+      text += ")"
       if (!references.includes(name)) references.push(name)
       at = (match.index as number) + match[0].length
     }
@@ -102,7 +102,7 @@ const reachable = (source: SourceSet, root: string): ReadonlySet<string> => {
     found.add(name)
     for (const tool of descriptor.tools) if (source.has(tool)) visit(tool)
     const body = bodyParts(descriptor, source)
-    for (const skill of body.references) visit(skill)
+    for (const reference of body.references) visit(reference)
     for (const included of body.inclusions) visit(included)
   }
   visit(root)
@@ -130,7 +130,7 @@ export const compileSource = (source: SourceSet, root: string, offered: Readonly
   for (const name of held) blocks.set(toolSymbol(name), Object.freeze({ data: Object.freeze([toolDefinitionData(offered.get(name)!)]), edges: Object.freeze([]) }))
   for (const descriptor of source.values()) {
     const body = bodyParts(descriptor, source)
-    blocks.set(systemSymbol(descriptor.name), Object.freeze({ data: body.parts, edges: Object.freeze(body.references.map(systemSymbol)) }))
+    blocks.set(systemSymbol(descriptor.name), Object.freeze({ data: body.parts, edges: Object.freeze(body.references) }))
     blocks.set(descriptor.name, target(descriptor, source))
   }
   return Object.freeze({ root, blocks })

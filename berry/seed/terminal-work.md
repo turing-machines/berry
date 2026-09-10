@@ -1,10 +1,6 @@
 ---
 name: terminal-work
-description: The economy of a run under an external budget, a wall clock, a step limit or a waiting operator, standing in every frame such a run opens.
-parameters:
-  type: object
-  additionalProperties: true
-tools: []
+description: Load when planning extended work under a wall clock, step limit or external budget, and when approaching the return reserve.
 ---
 # terminal work
 

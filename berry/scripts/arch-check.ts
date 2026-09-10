@@ -39,7 +39,7 @@ permit("model.ts", pureUtility)
 permit("composition/governor.ts", specifier => ["../memory/address.ts", "../memory/memory.ts", "../model.ts", "../processor/record.ts", "../processor/registers.ts", "../processor/processor.ts"].includes(specifier) || pureUtility(specifier))
 if (/reasoningFloor|reasoning_floor|\.provider\.protocol/.test(source("composition/runtime.ts"))) violations.push("composition/runtime.ts lowers model effort to endpoint capabilities; this belongs to adapters")
 
-for (const file of ["machine.ts", "model.ts", "clients/desktop/main.cjs", ...["adapters", "compiler", "processor", "world", "server", "indexer", "composition", "infra", "scripts", "clients/app/src", "utils"].flatMap(files)].filter((file) => file !== "utils/parse-json.cjs")) {
+for (const file of ["machine.ts", "model.ts", "clients/desktop/main.cjs", "clients/desktop/browser-host.cjs", ...["adapters", "compiler", "processor", "world", "server", "indexer", "composition", "infra", "scripts", "clients/app/src", "utils"].flatMap(files)].filter((file) => file !== "utils/parse-json.cjs")) {
   if (/\bJSON\s*\.\s*parse\s*\(/.test(source(file)) || /\bresponse\s*\.\s*json\s*\(/.test(source(file))) violations.push(`${file} bypasses the shared JSON parser`)
   if (imports(file).some((specifier) => specifier === "jsonrepair" || specifier.startsWith("jsonrepair/"))) violations.push(`${file} bypasses the shared JSON repair owner`)
 }

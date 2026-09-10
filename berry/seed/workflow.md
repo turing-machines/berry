@@ -40,22 +40,7 @@ parameters:
         notes, read files and earlier reports; the part loads them instead of
         rediscovering them.
 tools:
-  - acceptance
-  - diagnose
-  - counterexample
-  - replan
   - build
-  - bash
-  - spawn
-  - stdin
-  - stop
-  - read_file
-  - write_file
-  - edit_file
-  - import_directory
-  - export_directory
-  - web_fetch
-  - web_search
 ---
 # workflow: one part of a larger work
 
@@ -107,8 +92,16 @@ returned. Do not announce an action without issuing it in the same response.
    else of this window reaches the whole except what stands on the computer and
    in memory by reference.
 
-{{computer-work}}
+The available skills are listed below with a description and an address.
+Choose the skill relevant to your next task and read it with
+`load {from: "sha256:..."}`, using its listed address. Follow the loaded
+instructions and use the tools it provides. Load only what you need.
+If its tools are no longer offered, load the skill again before continuing.
 
-{{routine-work}}
+[[computer-work]]
 
-{{terminal-work}}
+[[screen-work]]
+
+[[routine-work]]
+
+[[terminal-work]]

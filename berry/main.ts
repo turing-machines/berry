@@ -4,6 +4,8 @@ import { BerryServer } from "./server/server.ts"
 const composition = new Composition(process.env)
 const server = new BerryServer({
   world: composition.world,
+  browsers: composition.browsers,
+  casts: composition.casts,
   logger: composition.logger.channel("server"),
   origins: (composition.environment.get("BERRY_ORIGINS") ?? "").split(",").map((origin) => origin.trim()).filter((origin) => origin !== ""),
   models: {

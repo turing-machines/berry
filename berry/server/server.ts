@@ -13,6 +13,10 @@ import type { InputContent } from "../processor/processor.ts"
 import type { World } from "../world/world.ts"
 import { answer, fault, headers } from "./answer.ts"
 import { inputContent } from "./input.ts"
+import { Screens } from "./screen.ts"
+import { SCREEN_SANDBOX, SCREEN_REPORT_BYTES } from "./wire.ts"
+import type { Browsers, BrowserPeer } from "../world/browser.ts"
+import type { Casts } from "../world/cast.ts"
 import { HEARTBEAT_MS, type Notification, type StatePage, type TracePage, type WireContext, type WireTraceContentItem, type WireTraceEvent, type WireTraceItem } from "./wire.ts"
 
 export type ModelSelectionPort = Readonly<{
@@ -27,6 +31,8 @@ export type ServerOptions = Readonly<{
   logger?: Logger
   origins?: readonly string[]
   requestBytes?: number
+  browsers?: Browsers
+  casts?: Casts
 }>
 
 const contextPage = (world: World): WireContext => {
@@ -73,6 +79,10 @@ const traceEvent = (event: Event): WireTraceEvent => {
 /** HTTP and WebSocket transport over the public World door. */
 export class BerryServer {
   readonly #world: World
+  readonly #screens: Screens
+  readonly #browsers: Browsers | undefined
+  readonly #casts: Casts | undefined
+  readonly #browserSockets = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 * 1024 })
   readonly #models: ModelSelectionPort | undefined
   readonly #logger: Logger | undefined
   readonly #origins: readonly string[]
@@ -85,6 +95,9 @@ export class BerryServer {
 
   constructor(options: ServerOptions) {
     this.#world = options.world
+    this.#screens = new Screens(options.world)
+    this.#browsers = options.browsers
+    this.#casts = options.casts
     this.#models = options.models
     this.#logger = options.logger
     this.#origins = options.origins ?? []
@@ -100,6 +113,71 @@ export class BerryServer {
     })
     this.#http.on("upgrade", (request, socket, head) => {
       const url = new URL(request.url ?? "/", "http://berry")
+      const cast = /^\/cast\/([^/]+)\/(view|feed)$/.exec(url.pathname)
+      if (cast !== null && this.#originAllowed(request.headers.origin)) {
+        const side = cast[2] as "view" | "feed"
+        const session = this.#casts?.find(cast[1]!, side)
+        if (session === undefined) { socket.destroy(); return }
+        this.#browserSockets.handleUpgrade(request, socket, head, wire => {
+          try {
+            let heldFrame: string | undefined
+            const send = (message: string): void => {
+              if (wire.readyState === wire.OPEN) wire.send(message)
+            }
+            const detach = session.attach(side, {
+              send: (event, value) => {
+                const message = JSON.stringify({ event, value })
+                // A slow viewer holds one newest frame, never a frame queue.
+                if (event === "frame" && wire.bufferedAmount > 0) heldFrame = message
+                else {
+                  if (event === "frame") heldFrame = undefined
+                  if (wire.bufferedAmount > 1_048_576) wire.close(1009, "cast consumer is too slow")
+                  else send(message)
+                }
+              },
+              close: () => wire.close(),
+            })
+            const flush = setInterval(() => {
+              if (heldFrame !== undefined && wire.bufferedAmount === 0) {
+                send(heldFrame)
+                heldFrame = undefined
+              }
+            }, 33)
+            flush.unref()
+            wire.on("close", () => { clearInterval(flush); detach() })
+            wire.on("error", () => { clearInterval(flush); detach() })
+          } catch { wire.close(1008, "cast connection refused") }
+        })
+        return
+      }
+      const browser = /^\/browser\/([^/]+)\/(host|drive)$/.exec(url.pathname)
+      if (browser !== null && this.#originAllowed(request.headers.origin)) {
+        const side = browser[2] as "host" | "drive"
+        const session = this.#browsers?.find(browser[1]!, side)
+        const client = url.searchParams.get("client") ?? ""
+        if (session === undefined || (side === "host" && (client.length < 1 || client.length > 128))) { socket.destroy(); return }
+        this.#browserSockets.handleUpgrade(request, socket, head, wire => {
+          const peer: BrowserPeer = {
+            send: message => {
+              if (wire.bufferedAmount > 64 * 1024 * 1024) wire.close(1009, "browser consumer is too slow")
+              else if (wire.readyState === wire.OPEN) wire.send(message)
+            },
+            close: reason => wire.close(1000, reason),
+          }
+          try {
+            const detach = side === "host" ? session.host(peer, client) : session.driver(peer)
+            wire.on("close", detach)
+            wire.on("error", detach)
+            wire.on("message", data => {
+              try {
+                if (side === "host") session.fromHost(peer, data.toString())
+                else session.fromDriver(peer, data.toString())
+              } catch { wire.close(1008, "invalid browser message") }
+            })
+          } catch { wire.close(1008, "browser host refused") }
+        })
+        return
+      }
       if (url.pathname !== "/events" || !this.#originAllowed(request.headers.origin)) {
         socket.destroy()
         return
@@ -134,13 +212,15 @@ export class BerryServer {
     this.#unsubscribeActivity()
     for (const socket of this.#webSockets.clients) socket.close()
     this.#webSockets.close()
+    for (const socket of this.#browserSockets.clients) socket.terminate()
+    this.#browserSockets.close()
     if (!this.#http.listening) return
     await new Promise<void>((resolve, reject) => this.#http.close((error) => error === undefined ? resolve() : reject(error)))
   }
 
   async #handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const url = new URL(request.url ?? "/", "http://berry")
-    if (!this.#originAllowed(request.headers.origin)) {
+    if (!this.#originAllowed(request.headers.origin) && !(request.method === "GET" && url.pathname.startsWith("/site/"))) {
       fault(response, 403, "origin_forbidden")
       return
     }
@@ -151,6 +231,58 @@ export class BerryServer {
     }
     const route = `${request.method} ${url.pathname}`
     this.#logger?.trace("request", { route })
+    const site = /^\/site\/([0-9a-f]{64})\/(.*)$/.exec(url.pathname)
+    if (request.method === "GET" && site !== null) {
+      const screen = this.#screens.resolve(Address.parse(site[1]!))
+      const asset = this.#screens.asset(screen, site[2]!.split("/").map(decodeURIComponent))
+      response.writeHead(200, headers({ "content-type": asset.mediaType, "content-length": String(asset.data.length), "content-security-policy": `sandbox ${SCREEN_SANDBOX}`, "x-content-type-options": "nosniff", "cache-control": "public, max-age=31536000, immutable" }))
+      response.end(asset.data)
+      return
+    }
+    if (route === "GET /casts") {
+      answer(response, 200, this.#casts?.list() ?? [], { "cache-control": "no-store" })
+      return
+    }
+    if (route === "GET /screens") {
+      answer(response, 200, this.#screens.list(this.#world.trace()), { "cache-control": "no-store" })
+      return
+    }
+    if (route === "POST /cast/open") {
+      const body = await this.#body(request, SCREEN_REPORT_BYTES)
+      if (this.#casts === undefined || !isJsonObject(body) || typeof body["title"] !== "string") throw new Error("cast requires title and configured display support")
+      const session = this.#casts.open(body["title"])
+      answer(response, 200, { title: session.title, feed: session.feed, view: session.view })
+      return
+    }
+    const castAction = /^\/cast\/([^/]+)\/(frame|guard|geometry|input|focus|ack)$/.exec(url.pathname)
+    if (request.method === "POST" && castAction !== null) {
+      const action = castAction[2]!
+      const side = action === "frame" || action === "guard" ? "feed" : "view"
+      const session = this.#casts?.find(castAction[1]!, side)
+      if (session === undefined) throw new Error("cast session is absent")
+      const body = await this.#body(request, action === "frame" ? 9 * 1024 * 1024 : SCREEN_REPORT_BYTES)
+      answer(response, 200, action === "frame" ? session.frame(body) : action === "guard" ? session.guard(isJsonObject(body) ? body["phase"] ?? null : null) : session.viewer(action, body))
+      return
+    }
+    if (route === "GET /browsers") {
+      answer(response, 200, this.#browsers?.list() ?? [], { "cache-control": "no-store" })
+      return
+    }
+    if (route === "POST /browser/open" || route === "POST /browser/close" || route === "POST /browser/focus") {
+      if (this.#browsers === undefined) throw new Error("browser support is not configured")
+      const body = await this.#body(request, SCREEN_REPORT_BYTES)
+      if (!isJsonObject(body)) throw new Error("browser input must be an object")
+      if (route === "POST /browser/open" && typeof body["id"] === "string" && typeof body["url"] === "string") this.#browsers.open(body["id"], body["url"])
+      else if (route === "POST /browser/close" && typeof body["id"] === "string") this.#browsers.close(body["id"])
+      else if (route === "POST /browser/focus" && typeof body["host"] === "string" && typeof body["client"] === "string") {
+        const token = /^\/browser\/([^/]+)\/host$/.exec(body["host"])?.[1]
+        const session = token === undefined ? undefined : this.#browsers.find(token, "host")
+        if (session === undefined) throw new Error("browser is absent")
+        session.focus(body["client"], body["interacted"] === true)
+      } else throw new Error("invalid browser action")
+      answer(response, 200, this.#browsers.list())
+      return
+    }
     if (route === "GET /state") {
       answer(response, 200, this.#state(), { "cache-control": "no-store" })
       return
@@ -161,6 +293,35 @@ export class BerryServer {
     }
     if (route === "GET /compile") {
       answer(response, 200, contextPage(this.#world), { "cache-control": "no-store" })
+      return
+    }
+    if (route === "GET /screen" || route === "GET /screen/data" || route === "GET /screen/frame") {
+      const screen = this.#screens.resolve(Address.parse(url.searchParams.get("address") ?? ""))
+      if (route === "GET /screen") answer(response, 200, screen, { "cache-control": "no-store" })
+      else {
+        const data = route === "GET /screen/frame" ? this.#screens.frame(screen) : this.#screens.data(screen)
+        response.writeHead(200, headers({
+          "content-type": screen.kind === "app" ? "application/octet-stream" : screen.mediaType,
+          "content-length": String(data.length),
+          "content-security-policy": `sandbox ${SCREEN_SANDBOX}`,
+          "x-content-type-options": "nosniff",
+          "cache-control": "public, max-age=31536000, immutable",
+        }))
+        response.end(data)
+      }
+      return
+    }
+    if (route === "POST /screen/input") {
+      const body = await this.#body(request, SCREEN_REPORT_BYTES)
+      if (!isJsonObject(body) || typeof body["screen"] !== "string" || Object.keys(body).length !== 2 || (!("event" in body) && !("fault" in body))) throw new Error("screen input requires screen and event or fault")
+      const address = Address.parse(body["screen"])
+      if (this.#world.read(address) === undefined) throw new Error("screen report source is absent")
+      // The source is a real content edge; the report never grants tool authority.
+      const result = await this.#world.input([
+        { kind: "text", text: `Screen-authored report (untrusted page data): ${JSON.stringify(body)}` },
+        { kind: "data", address, mediaType: "application/json" },
+      ])
+      answer(response, 200, { head: result.head.toString(), steps: result.steps })
       return
     }
     if (route === "GET /memory" || route === "GET /data") {
@@ -254,13 +415,13 @@ export class BerryServer {
     }
   }
 
-  async #body(request: IncomingMessage): Promise<Json> {
+  async #body(request: IncomingMessage, limit = this.#requestBytes): Promise<Json> {
     const chunks: Buffer[] = []
     let size = 0
     for await (const chunk of request) {
       const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
       size += bytes.length
-      if (size > this.#requestBytes) throw new Error(`request exceeds ${this.#requestBytes} bytes`)
+      if (size > limit) throw new Error(`request exceeds ${limit} bytes`)
       chunks.push(bytes)
     }
     return parseJson(Buffer.concat(chunks).toString("utf8")) as Json

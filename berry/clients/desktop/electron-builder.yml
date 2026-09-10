@@ -5,6 +5,8 @@ directories:
 files:
   - main.cjs
   - preload.cjs
+  - browser-host.cjs
+  - page-protocol.cjs
   - renderer/**
   - from: ../../utils
     to: utils

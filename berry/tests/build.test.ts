@@ -6,6 +6,9 @@ import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { Build } from "../composition/build.ts"
+import { parseSourceBlock } from "../compiler/source-format.ts"
+import { compileSource } from "../compiler/compile.ts"
+import { link } from "../compiler/link.ts"
 import { compileSeed, seedOffer } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
 import { Machine } from "../machine.ts"
@@ -49,6 +52,25 @@ const system = (memory: Memory, target: Address): string => {
   assert.ok(block !== undefined)
   return decodeText(block)
 }
+
+test("omitted source parameters and tools link identically to an explicit zero-parameter definition", () => {
+  const header = "---\nname: main\ndescription: A callable teaching\n"
+  const read = (fields: string) => parseSourceBlock(`${header}${fields}---\nTeaching`, "source")[0]!
+  const short = read("")
+  const explicit = read("parameters: {type: object, additionalProperties: false}\ntools: []\n")
+  assert.deepEqual(short, explicit)
+  const memory = volatileMemory()
+  const compile = (definition: typeof short) => link(memory, compileSource(new Map([["main", definition]]), "main"))
+  const root = compile(short)
+  assert.ok(root.equals(compile(explicit)))
+  assert.deepEqual(readContextDescriptor(memory, root).parameters, { type: "object", additionalProperties: false })
+  assert.deepEqual(read("parameters: {type: object, additionalProperties: true}\n").tools, [])
+  assert.deepEqual(read("tools: [load]\n").parameters, explicit.parameters)
+  for (const fields of ["parameters: null\n", "parameters: []\n", "tools: null\n", "tools: false\n", "extra: true\n"]) {
+    assert.throws(() => read(fields), /parameters|tools|unknown frontmatter/)
+  }
+  assert.throws(() => parseSourceBlock("---\nname: main\n---\nTeaching", "source"), /missing frontmatter field description/)
+})
 
 test("build links visible source Blocks reproducibly and preserves prior versions", async () => {
   const memory = volatileMemory()
@@ -194,6 +216,11 @@ test("the seed language context receives the live development tools on demand", 
     generate: async (compiled) => {
       if (compiled.system.includes("You develop programs for the Berry language machine")) {
         const names = compiled.tools.map((tool) => tool.name)
+        if (!names.includes("read_file")) {
+          const address = /computer-work — [^\n]*\(load: (sha256:[0-9a-f]+)\)/.exec(compiled.system)?.[1]
+          assert.ok(address)
+          return ScriptedModel.call("load", { from: address })
+        }
         for (const name of ["build", "read_file", "write_file", "edit_file", "load", "store", "call"]) assert.ok(names.includes(name), `${name} is absent from language context`)
         return ScriptedModel.say("LANGUAGE_READY")
       }
@@ -211,7 +238,7 @@ test("the seed language context receives the live development tools on demand", 
   machine.start(((source) => compileSeed(source, "shell", seedOffer(source, [build, ...files.tools])))(readSource(new URL("../seed", import.meta.url).pathname)), memory.append(encodeJson({}), []))
   const result = await machine.run(8)
 
-  assert.equal(result.steps, 4)
+  assert.equal(result.steps, 5)
   assert.equal(machine.status, "terminal")
   assert.equal(messageText(machine.compile()), "SHELL_OK")
 })

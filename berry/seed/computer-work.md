@@ -1,10 +1,18 @@
 ---
 name: computer-work
-description: The discipline of the attached computer and its files, standing in every frame that runs commands, edits files or builds anything on the host.
-parameters:
-  type: object
-  additionalProperties: true
-tools: []
+description: Load before running commands, editing files, searching the web or building artifacts on the attached computer.
+tools:
+  - bash
+  - spawn
+  - stdin
+  - stop
+  - read_file
+  - write_file
+  - edit_file
+  - import_directory
+  - export_directory
+  - web_fetch
+  - web_search
 ---
 # computer work
 

@@ -6,12 +6,15 @@ import { Composer } from "./composer.tsx"
 import { FeedRow } from "./rows.tsx"
 import { color, layout } from "./theme.ts"
 import type { MachineHandle } from "./use-machine.ts"
+import type { WireJson } from "../../../server/wire.ts"
+import { screenReport } from "./screen-report.ts"
 
 const TAIL_GAP = 64
 
-export const ChatPane = ({ machine, onMedia }: Readonly<{
+export const ChatPane = ({ machine, onMedia, onScreen }: Readonly<{
   machine: MachineHandle
   onMedia(entries: readonly MediaEntry[], index: number): void
+  onScreen(address: string): void
 }>) => {
   const scroll = useRef<ScrollView>(null)
   const following = useRef(true)
@@ -21,6 +24,11 @@ export const ChatPane = ({ machine, onMedia }: Readonly<{
   // The first message is the invocation argument; machine observations ride the tail and rows hide them.
   const messages = machine.context?.messages.slice(1) ?? []
   const results = useMemo(() => new Map(messages.flatMap((message) => "call" in message ? [[message.call, message] as const] : [])), [messages])
+  const answers = new Map<string, WireJson[]>()
+  for (const message of messages) {
+    const report = screenReport(message)
+    if (report?.event !== undefined) answers.set(report.screen, [...(answers.get(report.screen) ?? []), report.event])
+  }
 
   const pin = useCallback(() => {
     if (following.current) scroll.current?.scrollToEnd({ animated: false })
@@ -39,6 +47,10 @@ export const ChatPane = ({ machine, onMedia }: Readonly<{
   }
 
   const status = machine.busy ? "working" : machine.status
+  const openScreen = (prefix: string): void => {
+    const addresses = machine.context?.addresses.filter(address => address.startsWith(prefix)) ?? []
+    if (addresses.length === 1) onScreen(addresses[0]!)
+  }
   return (
     <View style={styles.pane}>
       <ScrollView
@@ -51,7 +63,7 @@ export const ChatPane = ({ machine, onMedia }: Readonly<{
       >
         {machine.context === undefined && machine.error === undefined && <Text style={styles.empty}>Connecting to the machine…</Text>}
         {machine.context !== undefined && messages.length === 0 && <Text style={styles.empty}>The machine is ready.</Text>}
-        {messages.map((message, index) => <FeedRow key={index} message={message} results={results} source={machine.data} onMedia={onMedia} />)}
+        {messages.map((message, index) => <FeedRow key={index} message={message} results={results} source={machine.data} onMedia={onMedia} onScreen={openScreen} answers={answers.get(message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />)}
         {machine.error !== undefined && <Text selectable style={styles.error}>{machine.error}</Text>}
       </ScrollView>
       <View style={styles.status}>

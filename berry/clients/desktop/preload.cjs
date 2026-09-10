@@ -17,4 +17,5 @@ contextBridge.exposeInMainWorld("berryShell", {
   // webContents id — the shell attaches the guest's debugger and
   // bridges the driving protocol; the page never touches either.
   paneHost: (guestId, wireUrl) => ipcRenderer.invoke("pane:host", guestId, wireUrl),
+  paneRelease: (wireUrl) => ipcRenderer.invoke("pane:release", wireUrl),
 })

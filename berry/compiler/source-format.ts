@@ -5,8 +5,8 @@ import type { ToolDefinition } from "../model.ts"
 
 const TOOL_NAME = new RegExp(TOOL_NAME_PATTERN)
 
-/** The tool list is the surface: `tools` names everything a frame of this descriptor may call beyond the record's
- * own load, store, history, diff, referrers and call, routines of this source and tools of the world alike, and nothing is granted unnamed. */
+/** The direct interface names initial frame tools and exports presented by a
+ * descriptor read, routines of this source and offered world tools alike. */
 export type ContextDescriptorSource = ToolDefinition & Readonly<{
   tools: readonly string[]
   body: string
@@ -45,16 +45,17 @@ const definition = (text: string, origin: string): ContextDescriptorSource => {
   const end = text.indexOf("\n---\n", 4)
   if (end < 0) throw new Error(`${origin}: unterminated frontmatter`)
   const fields = mapping(parse(text.slice(4, end)), origin)
-  const required = ["name", "description", "parameters", "tools"]
-  const unknown = Object.keys(fields).find((field) => !required.includes(field))
+  const required = ["name", "description"]
+  const allowed = [...required, "parameters", "tools"]
+  const unknown = Object.keys(fields).find((field) => !allowed.includes(field))
   if (unknown !== undefined) throw new Error(`${origin}: unknown frontmatter field ${unknown}`)
   const missing = required.find((field) => fields[field] === undefined)
   if (missing !== undefined) throw new Error(`${origin}: missing frontmatter field ${missing}`)
 
   const name = fields["name"]
   const description = fields["description"]
-  const parameters = fields["parameters"]
-  const tools = fields["tools"]
+  const parameters = fields["parameters"] === undefined ? { type: "object", additionalProperties: false } : fields["parameters"]
+  const tools = fields["tools"] === undefined ? [] : fields["tools"]
   if (typeof name !== "string" || !TOOL_NAME.test(name)) throw new Error(`${origin}: invalid context descriptor name`)
   if (typeof description !== "string" || description.trim() === "") throw new Error(`${origin}: context descriptor description is empty`)
   if (!isJsonObject(parameters) || parameters["type"] !== "object") throw new Error(`${origin}: context descriptor parameters must be an object JSON Schema`)

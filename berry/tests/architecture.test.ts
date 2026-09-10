@@ -25,6 +25,7 @@ test("architecture rejects model, adapter and governor responsibility leaks", as
   copy("machine.ts")
   copy("model.ts")
   copy("clients/desktop/main.cjs")
+  copy("clients/desktop/browser-host.cjs")
   const check = () => spawnSync(process.execPath, [join(fixture, "scripts/arch-check.ts")], { encoding: "utf8", timeout: 10_000 })
   const baseline = check()
   assert.equal(baseline.status, 0, baseline.stderr)

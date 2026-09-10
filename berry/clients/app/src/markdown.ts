@@ -1,5 +1,6 @@
 import { externalHttpUrl } from "../../../utils/url.cjs"
 import MarkdownIt from "markdown-it"
+import { screenAddress } from "./screen-link.ts"
 
 export type FenceColorer = (source: string, language: string) => string
 
@@ -26,7 +27,12 @@ export const buildMarkdown = (color: FenceColorer) => {
         } else if (child.type === "link_open") {
           const rawHref = child.attrGet("href")
           const outside = externalHttpUrl(rawHref === null ? "" : String(rawHref)) !== undefined
-          closeTags.push(outside ? "a" : "span")
+          const screen = screenAddress(String(rawHref ?? ""))
+          closeTags.push(outside || screen !== undefined ? "a" : "span")
+          if (screen !== undefined) {
+            child.attrSet("href", "#screen")
+            child.attrSet("data-screen", screen)
+          } else
           if (outside) {
             child.attrSet("target", "_blank")
             child.attrSet("rel", "noopener")

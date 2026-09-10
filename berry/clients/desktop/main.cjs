@@ -15,7 +15,7 @@ const path = require("node:path")
 const { pathToFileURL } = require("node:url")
 const { externalHttpUrl } = require("./utils/url.cjs")
 const { parseJson } = require("./utils/parse-json.cjs")
-const { errorMessage } = require("./utils/errors.cjs")
+const { BrowserHosts } = require("./browser-host.cjs")
 
 // berry://app is an origin no web page can bear, so the server's endpoint can
 // grant it structurally instead of by list.
@@ -91,8 +91,11 @@ app.whenReady().then(() => {
 
   protocol.handle("berry", (request) => {
     const url = new URL(request.url)
+    if (url.hostname !== "app") return new Response("Not found", { status: 404 })
     const file = url.pathname === "/" || url.pathname === "" ? "/index.html" : decodeURIComponent(url.pathname)
-    return net.fetch(pathToFileURL(path.join(RENDERER, file)).toString())
+    const target = path.resolve(RENDERER, `.${file}`)
+    if (!target.startsWith(`${RENDERER}${path.sep}`)) return new Response("Not found", { status: 404 })
+    return net.fetch(pathToFileURL(target).toString())
   })
 
   const stored = readWindowState()
@@ -139,72 +142,10 @@ app.whenReady().then(() => {
     params.partition = "persist:attach"
   })
 
-  // The pane bridge: for each pane view the glass hosts, bind the
-  // machine's HOST wire to one guest webContents and bridge the driving
-  // protocol through the guest's own debugger (Chrome DevTools
-  // Protocol) — the driver gets exactly one pane, never the glass. The
-  // wire carries flat JSON: {id, method, params} down becomes one
-  // debugger command answered {id, result}/{id, error}; debugger events
-  // go up as {method, params}. Death disconnects both ways.
-  const paneBindings = new Map()
-  const hostPane = (guest, wireUrl) =>
-    new Promise((resolve) => {
-      paneBindings.get(wireUrl)?.()
-      // a pane never spawns windows: a popup would live outside the
-      // dock; target=_blank and window.open navigate the pane itself
-      guest.setWindowOpenHandler(({ url }) => {
-        if (/^https?:/.test(url)) void guest.loadURL(url)
-        return { action: "deny" }
-      })
-      try {
-        if (!guest.debugger.isAttached()) guest.debugger.attach("1.3")
-      } catch (error) {
-        resolve({ ok: false, error: `debugger attach failed: ${errorMessage(error)}` })
-        return
-      }
-      const wire = new WebSocket(wireUrl)
-      const send = (value) => {
-        if (wire.readyState === WebSocket.OPEN) wire.send(JSON.stringify(value))
-      }
-      const dispose = () => {
-        if (paneBindings.get(wireUrl) === dispose) paneBindings.delete(wireUrl)
-        try {
-          if (guest.isDestroyed() === false && guest.debugger.isAttached()) guest.debugger.detach()
-        } catch {}
-        try {
-          wire.close()
-        } catch {}
-      }
-      guest.debugger.on("message", (_event, method, params) => send({ method, params }))
-      guest.debugger.on("detach", dispose)
-      guest.once("destroyed", dispose)
-      wire.addEventListener("open", () => {
-        paneBindings.set(wireUrl, dispose)
-        resolve({ ok: true })
-      })
-      wire.addEventListener("error", () => {
-        dispose()
-        resolve({ ok: false, error: "the machine's pane wire refused the connection" })
-      })
-      wire.addEventListener("close", dispose)
-      wire.addEventListener("message", (event) => {
-        if (typeof event.data !== "string") return
-        let command
-        try {
-          command = parseJson(event.data)
-        } catch {
-          return
-        }
-        if (typeof command !== "object" || command === null || typeof command.method !== "string") return
-        const id = command.id
-        guest.debugger
-          .sendCommand(command.method, command.params ?? {})
-          .then((result) => send({ id, result }))
-          .catch((error) => send({ id, error: { message: errorMessage(error) } }))
-      })
-    })
+  const browserHosts = new BrowserHosts(WebSocket)
+  win.once("closed", () => browserHosts.close())
   ipcMain.handle("pane:host", (event, guestId, wireUrl) => {
-    if (event.sender !== win.webContents || typeof guestId !== "number" || typeof wireUrl !== "string" || !/^wss?:\/\//.test(wireUrl)) {
+    if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || typeof guestId !== "number" || typeof wireUrl !== "string" || !/^wss?:\/\/[^/]+\/browser\/[^/]+\/host\?client=/.test(wireUrl)) {
       return { ok: false, error: "refused" }
     }
     // the guest must be a <webview> of the app window itself — an id
@@ -213,7 +154,10 @@ app.whenReady().then(() => {
     if (guest === undefined || guest.isDestroyed() || guest.hostWebContents !== win.webContents) {
       return { ok: false, error: "the guest is not a pane of this window" }
     }
-    return hostPane(guest, wireUrl)
+    return browserHosts.bind(guest, wireUrl)
+  })
+  ipcMain.handle("pane:release", (event, wireUrl) => {
+    if (event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame && typeof wireUrl === "string") browserHosts.release(wireUrl)
   })
 
   // The client reports its RESOLVED appearance (the pinned theme, or the
@@ -221,7 +165,8 @@ app.whenReady().then(() => {
   // the window's native chrome never contradicts the page it frames.
   // macOS has no overlay to recolor (the traffic lights are the
   // system's) — hence the catch.
-  ipcMain.handle("chrome:theme", (_event, raw) => {
+  ipcMain.handle("chrome:theme", (event, raw) => {
+    if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return
     const appearance = chromeAppearanceOf(raw)
     if (appearance === undefined) return
     // The MODE pins Chromium's theme, never the resolved scheme:

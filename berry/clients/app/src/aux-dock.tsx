@@ -2,10 +2,13 @@ import { Ionicons } from "@expo/vector-icons"
 import { Pressable, StyleSheet, Text, View } from "react-native"
 import { MediaPane, type MediaEntry } from "./attachments.tsx"
 import { StatePanel } from "./state-panel.tsx"
+import { ScreenPane } from "./screen-pane.tsx"
+import { BrowserPane } from "./browser-pane.tsx"
+import { ScreensPane } from "./screens-pane.tsx"
 import { color } from "./theme.ts"
 import type { MachineHandle } from "./use-machine.ts"
 
-export type DockContent = Readonly<{ kind: "state" }> | Readonly<{ kind: "media"; entries: readonly MediaEntry[]; index: number }>
+export type DockContent = Readonly<{ kind: "state" }> | Readonly<{ kind: "screens"; server: string }> | Readonly<{ kind: "browser"; server: string }> | Readonly<{ kind: "screen"; address: string; server: string }> | Readonly<{ kind: "media"; entries: readonly MediaEntry[]; index: number }>
 
 export const AuxDock = ({ content, machine, onClose, onContent }: Readonly<{
   content: DockContent
@@ -17,13 +20,13 @@ export const AuxDock = ({ content, machine, onClose, onContent }: Readonly<{
     <View style={styles.tabs}>
       <View style={styles.tab}>
         <Ionicons name={content.kind === "state" ? "options-outline" : "document-outline"} size={13} color={color.inkSecondary} />
-        <Text numberOfLines={1} style={styles.tabText}>{content.kind === "state" ? "State" : content.entries[content.index]?.mediaType ?? "Data"}</Text>
+        <Text numberOfLines={1} style={styles.tabText}>{content.kind === "state" ? "State" : content.kind === "screen" || content.kind === "screens" ? "Screens" : content.kind === "browser" ? "Browser" : content.entries[content.index]?.mediaType ?? "Data"}</Text>
       </View>
       <Pressable accessibilityLabel="Close side dock" onPress={onClose} hitSlop={7} style={styles.close}>
         <Ionicons name="chevron-forward" size={16} color={color.inkSecondary} />
       </Pressable>
     </View>
-    {content.kind === "state" ? <StatePanel machine={machine} /> : (
+    {content.kind === "state" ? <StatePanel machine={machine} /> : content.kind === "screens" ? <ScreensPane server={content.server} head={machine.head} /> : content.kind === "browser" ? <BrowserPane server={content.server} /> : content.kind === "screen" ? <ScreenPane key={`${content.server}/${content.address}`} server={content.server} address={content.address} /> : (
       <View style={styles.media}>
         {content.entries[content.index] === undefined ? null : <MediaPane entry={content.entries[content.index]} />}
         {content.entries.length > 1 && (
