@@ -24,10 +24,22 @@ are not the HTML file's address. Do not publish a template that predates data
 insertion. Embed JSON without ending its script early; escape < in serialized
 JSON as \\u003c so page data cannot close a script element.
 
-Before reporting completion, open the published /screen/frame?address=<descriptor>
-URL in a browser and observe the actual rendered controls, chart or document.
+Before reporting completion, open Berry's
+`/screen/frame?address=sha256:<descriptor address>` URL in the Desktop
+browser and observe the actual rendered controls, chart or document. Use the
+Berry origin from the browser receipt's driver URL (ws becomes http, wss becomes
+https), not a guessed port. The query selects the descriptor returned by store;
+its content field selects the HTML bytes. The HTTP query also accepts the full
+hex without sha256:. Copy the visible sha256: reference into the tool argument;
+Berry expands a unique visible short reference before dispatch. HTTP itself
+requires the full address when used outside tools. A malformed URL does not require
+storing the same descriptor again or replacing it with its content address.
 For browser operation, load the browser instructions from the available catalogue.
-Inspect console errors and verify the expected data is drawn. A successful build,
+Inspect console errors and verify the expected data is drawn. Verify the published
+URL itself; a temporary file server does not exercise the screen's sandbox or
+publication path. Check that chart counts, units, weights and data coverage agree
+with its labels. Distinguish an observed distribution from a fitted curve and
+name the estimation method and excluded records. A successful build,
 file size, or substring such as "has data: True" proves neither script execution
 nor a usable preview. Repair failures and publish a new descriptor with the same
 title; historical addresses always retain their original content.

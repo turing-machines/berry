@@ -1831,6 +1831,13 @@ HTML. An invalid publication remains a separately inspectable list entry; it
 cannot hide valid screens. Memory, Processor and Machine acquire no display
 entity or operation.
 
+Address query parameters on screen and Memory HTTP reads accept the full 64-hex
+address with or without its sha256: reference prefix. Transport removes that
+prefix before Address validation; it never guesses or searches for a short
+prefix. Screen queries select a descriptor, not its content file. Both spellings
+serve the same immutable value and projection. Source teaching verifies that
+published URL under its actual sandbox, rather than a substitute file server.
+
 The server resolves the declared type once. An HTML screen whose content is a
 canonical JSON value is refused with an actionable publication error: a tool
 receipt is not its generated file. This does not follow receipt fields, infer

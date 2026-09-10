@@ -49,6 +49,7 @@ test("a browser command deadline ends the driver before queued commands dispatch
   assert.equal(replies[0]?.id, "slow")
   assert.equal(replies[0]?.indeterminate, true)
   assert.match(replies[0]?.error ?? "", /exceeded 5 ms/)
+  assert.match(replies[0]?.error ?? "", /stdin waitMs only waits for output/)
   assert.equal(title(), "first")
 })
 

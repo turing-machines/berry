@@ -9,6 +9,7 @@ Load the computer instructions before running the installed driver:
 
 The browser tool opens a real page in Berry Desktop:
 browser {action:"open",url:"https://example.com",title:"Research"}.
+Supply an HTTP(S) URL; about:blank and local filesystem paths are not accepted.
 Keep the receipt's id and driver WebSocket URL. The id identifies the browser
 session for browser {action:"close",session:"<id>"}; the driver URL connects an
 automation client. Neither is a CDP targetId or sessionId.
@@ -42,7 +43,11 @@ Use return for values to collect. For a screenshot, send code
 then read_file browser.png to see it. Save large datasets as files through code
 using `await import('node:fs/promises')`; replies are limited to 1 MiB.
 The driver limits each command to 20 seconds by default; timeoutMs may be set
-to 1..60000. A timeout or lost connection ends this driver rather than running
+to 1..60000 inside the JSON line alongside id and code. Computer's waitMs only
+controls how long stdin observes output; it does not extend the browser command.
+Prefer one scroll and one observation per command. If a longer operation is
+necessary, set its timeoutMs explicitly, allowing time for every awaited step.
+A timeout or lost connection ends this driver rather than running
 queued commands on uncertain state. Launch it again when needed. stop ends the
 process and disconnects automation; browser {action:"close",session:"<id>"}
 closes the actual Desktop page. Installation and driver code are already supplied;
@@ -52,6 +57,11 @@ Send task commands using observed page structure:
 - Navigate with page.goto(url,{waitUntil:"domcontentloaded"}).
 - Inspect await page.locator("body").ariaSnapshot() or innerText() to find
   controls, then use getByRole, getByLabel or a selector observed in the page.
+- A selector count of zero means only that this selector matched nothing. Before
+  scrolling again or claiming data is absent, inspect the current page text,
+  screenshot and DOM around visible entries. Derive the selector from that DOM;
+  familiar site-specific tags may no longer match. An explicit empty/disabled
+  state or bounded loading observations must support an absence claim.
 - Click with await page.getByRole("button",{name:"<observed name>"}).click();
   enter text with a locator's fill() and submit with press("Enter").
 - Scroll the document with await page.evaluate(() => window.scrollBy(0,700)).
@@ -60,9 +70,16 @@ Send task commands using observed page structure:
   content with a locator or waitForFunction using {polling:100,timeout:15000}
   before reading again; a scroll request alone does not establish new content.
 - Extract loaded entries with locator.evaluateAll(), deduplicate by their
-  observed identity, and save data to a file. Bound collection by a deadline,
+  observed identity, and save data directly from the driver using node:fs/promises.
+  Persist after each collection step and return its file path, collected count,
+  nonempty count and a small sample. Read that file for analysis; do not retype
+  the dataset through a model-authored write_file call. Inspect empty extracted
+  fields before treating them as neutral or counting them as analyzed records.
+  Bound collection by a deadline,
   maximum scroll count and consecutive rounds without new entries. Report the
   actual coverage; empty extraction is not evidence that a page has no entries.
+- When selecting by recency, read the publication time as well as title and
+  channel; search rank and view count do not establish which item is newest.
 - Capture screenshots and verify the visible consequence after an action.
 
 When the user asks to collect through the browser, use the displayed page and

@@ -53,7 +53,7 @@ export class BrowserDriver {
         new Promise<never>((_resolve, reject) => {
           timer = setTimeout(() => {
             this.#ended = true
-            reject(new Error(`Browser command exceeded ${call.timeoutMs} ms; the driver is ending. Inspect the page before retrying.`))
+            reject(new Error(`Browser command exceeded ${call.timeoutMs} ms; the driver is ending. Inspect the page before retrying. Use shorter steps or set timeoutMs (at most 60000) alongside id and code; stdin waitMs only waits for output.`))
           }, call.timeoutMs)
         }),
       ])

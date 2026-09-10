@@ -35,6 +35,14 @@ export type ServerOptions = Readonly<{
   casts?: Casts
 }>
 
+/** HTTP reads accept the graph reference spelling; identity stays a full Address. */
+const queryAddress = (value: string | null): Address => {
+  const text = value ?? ""
+  try { return Address.parse(text.startsWith("sha256:") ? text.slice(7) : text) } catch {
+    throw new Error("address requires all 64 lowercase hex digits, optionally prefixed with sha256:. Screen routes select the descriptor returned by store, not its content file.")
+  }
+}
+
 const contextPage = (world: World): WireContext => {
   const context = world.compile()
   return {
@@ -296,7 +304,7 @@ export class BerryServer {
       return
     }
     if (route === "GET /screen" || route === "GET /screen/data" || route === "GET /screen/frame") {
-      const screen = this.#screens.resolve(Address.parse(url.searchParams.get("address") ?? ""))
+      const screen = this.#screens.resolve(queryAddress(url.searchParams.get("address")))
       if (route === "GET /screen") answer(response, 200, screen, { "cache-control": "no-store" })
       else {
         const data = route === "GET /screen/frame" ? this.#screens.frame(screen) : this.#screens.data(screen)
@@ -326,8 +334,8 @@ export class BerryServer {
     }
     if (route === "GET /memory" || route === "GET /data") {
       let address: Address
-      try { address = Address.parse(url.searchParams.get("address") ?? "") } catch {
-        fault(response, 400, "invalid_address")
+      try { address = queryAddress(url.searchParams.get("address")) } catch (error) {
+        fault(response, 400, "invalid_address", errorMessage(error))
         return
       }
       const block = this.#world.read(address)

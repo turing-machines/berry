@@ -71,7 +71,9 @@ not become a value merely because it exists.
    stale `from` means the file changed: read it again. A file that will stand,
    a deliverable, a program the work will run again, is written with
    `write_file` in one gesture, never through a shell heredoc, so its content
-   is a Block the next edit names, and then run with `bash`; a file that
+   is a Block the next edit names, and then run with `bash`. Calls in one batch
+   may execute concurrently: wait for the write result before running that file,
+   and for a build result before reading or publishing its output. A file that
    stands is changed with `edit_file`, or replaced whole by `write_file`:
    outright when this machine wrote it last, otherwise only by naming its
    standing content in `replace`; the receipt's `outcome` says created,
