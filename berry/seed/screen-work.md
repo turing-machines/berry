@@ -15,6 +15,23 @@ conversation; opening a historical link reads that exact revision. History
 never executes a page. A new descriptor with the same title replaces the listed
 revision, never its immutable bytes.
 
+The content address must name the final file bytes. write_file and edit_file
+return a receipt whose file field names those bytes; the receipt's own address
+names metadata. read_file returns the file itself, even when only one line is
+shown. If bash builds or changes the HTML, read_file that final path before
+storing its content reference. A bash receipt, its stdout, and a workspace path
+are not the HTML file's address. Do not publish a template that predates data
+insertion. Embed JSON without ending its script early; escape < in serialized
+JSON as \\u003c so page data cannot close a script element.
+
+Before reporting completion, open the published /screen/frame?address=<descriptor>
+URL in a browser and observe the actual rendered controls, chart or document.
+For browser operation, load the browser instructions from the available catalogue.
+Inspect console errors and verify the expected data is drawn. A successful build,
+file size, or substring such as "has data: True" proves neither script execution
+nor a usable preview. Repair failures and publish a new descriptor with the same
+title; historical addresses always retain their original content.
+
 The same descriptor displays text/markdown, text/plain, application/json, images,
 audio, video and application/pdf. Source shows the original text. A multi-file
 static application uses import_directory on its built output, then stores that

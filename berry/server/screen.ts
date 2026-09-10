@@ -76,11 +76,16 @@ export class Screens {
     if (Object.keys(value).length !== 3 || typeof value["content"] !== "string" || !/^sha256:[0-9a-f]{64}$/.test(value["content"]) || typeof value["mediaType"] !== "string") throw new Error("screen requires title, content reference and mediaType, or title and url")
     const content = Address.parse(value["content"].slice(7))
     if (!block.edges.some(edge => edge.equals(content))) throw new Error("screen content must be a descriptor edge")
-    this.#block(content)
+    const bytes = this.#block(content).data()
     const type = mediaType(value["mediaType"])
     const kind = type === "application/vnd.berry.directory" ? "site" : type === "text/html" ? "page"
       : type.startsWith("text/") || type === "application/json" ? "text"
       : /^(image|audio|video)\//.test(type) || type === "application/pdf" ? "media" : "download"
+    if (kind === "page") {
+      let structured = false
+      try { decodeJson(bytes); structured = true } catch { /* HTML is not canonical JSON. */ }
+      if (structured) throw new Error("HTML screen content points to JSON instead of an HTML document. Publish the HTML file address returned by read_file or the file field of write_file; a command receipt is a separate value.")
+    }
     return { ...base, kind, content: content.toString(), mediaType: type }
   }
 

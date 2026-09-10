@@ -121,6 +121,19 @@ test("directory applications serve only graph assets with explicit media types",
   assert.throws(() => screens.asset(screen, ["missing.js"]), /asset is absent/)
 })
 
+test("HTML publication refuses a command receipt without guessing its generated file", () => {
+  const { memory, html, screens } = fixture()
+  const receipt = appendValue(memory, { exitCode: 0, files: { created: [{ path: "sentiment.html", bytes: 24313 }] }, stdout: "has data: True", file: `sha256:${html}` })
+  const bad = appendValue(memory, { title: "Chart", content: `sha256:${receipt}`, mediaType: "text/html" })
+  assert.throws(() => screens.resolve(bad), /HTML file address returned by read_file/)
+  const json = appendValue(memory, { title: "Receipt", content: `sha256:${receipt}`, mediaType: "application/json" })
+  assert.equal(screens.resolve(json).kind, "text")
+  assert.deepEqual(screens.data(screens.resolve(json)), memory.get(receipt)!.data())
+  const good = appendValue(memory, { title: "Chart", content: `sha256:${html}`, mediaType: "text/html" })
+  assert.match(decodeUtf8(screens.frame(screens.resolve(good))), /<button/)
+  assert.throws(() => screens.resolve(bad), /points to JSON/, "a new publication cannot rewrite the old address")
+})
+
 test("screen publications replace titles while malformed and historical values stay inspectable", async t => {
   const { memory, html, descriptor, screens } = fixture()
   const next = appendValue(memory, { title: "Demo", content: `sha256:${html}`, mediaType: "text/plain" })
@@ -215,6 +228,13 @@ test("HTTP screen reporting records the source edge and browser CDP is relayed",
   await server.listen(0)
   const base = `http://127.0.0.1:${server.address()!.port}`
   t.after(async () => { await server.close(); browsers.shutdown(); await world.shutdown() })
+  const receipt = appendValue(memory, { exitCode: 0, stdout: "has data: True" })
+  const bad = appendValue(memory, { title: "Bad HTML", content: `sha256:${receipt}`, mediaType: "text/html" })
+  for (const route of ["screen", "screen/frame"]) {
+    const response = await fetch(`${base}/${route}?address=${bad}`)
+    assert.equal(response.status, 400, `${route} refuses the same invalid publication`)
+    assert.match(await response.text(), /HTML file address returned by read_file/)
+  }
   const response = await fetch(`${base}/screen/frame?address=${descriptor}`)
   assert.equal(response.status, 200)
   assert.match(response.headers.get("content-security-policy")!, /sandbox allow-scripts/)

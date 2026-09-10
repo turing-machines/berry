@@ -1820,7 +1820,11 @@ HTML. An invalid publication remains a separately inspectable list entry; it
 cannot hide valid screens. Memory, Processor and Machine acquire no display
 entity or operation.
 
-The server resolves the declared type once. Its separate frame projection adds
+The server resolves the declared type once. An HTML screen whose content is a
+canonical JSON value is refused with an actionable publication error: a tool
+receipt is not its generated file. This does not follow receipt fields, infer
+workspace paths, rewrite historical descriptors or validate arbitrary HTML
+programs. JSON remains displayable under its own media type. Its separate frame projection adds
 bounded fault reporting and opt-in host appearance to HTML without rewriting the
 source. Executable source and projections carry a CSP sandbox without same-origin
 authority. Directory applications select the existing import_directory protocol
