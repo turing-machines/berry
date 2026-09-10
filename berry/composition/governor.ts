@@ -3,7 +3,7 @@ import type { Memory } from "../memory/memory.ts"
 import { readEvent } from "../processor/record.ts"
 import { REASONING_WALL_CAUSE, EMPTY_STOP_CAUSE } from "../model.ts"
 import { rejectionCause } from "../processor/record.ts"
-import { decodeJson, isJsonObject } from "../utils/json.ts"
+import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
 
 /** The wall governor: composition policy over the record, timeless in the processor. The effort switch after a
  * spiral is gone (2026-09-09): two benchmarked results put lower effort at more overthinking, not less, and a
@@ -11,7 +11,7 @@ import { decodeJson, isJsonObject } from "../utils/json.ts"
  * wall stands above the measured pace. */
 /** the gauge is read back: the median generation the observation at the head states, in milliseconds, when it
  * states one; the record is the one measure of this machine's pace. */
-export const pace = (memory: Memory, head: Address): number | undefined => {
+const sampledRun = (memory: Memory, head: Address): Readonly<Record<string, Json>> | undefined => {
   const event = readEvent(memory, head)
   if (event.kind !== "observation") return undefined
   const block = memory.get(event.value)
@@ -19,11 +19,19 @@ export const pace = (memory: Memory, head: Address): number | undefined => {
   try {
     const sample = decodeJson(block.data())
     const run = isJsonObject(sample) ? sample["run"] : undefined
-    const held = isJsonObject(run) ? run["pace"] : undefined
-    const median = isJsonObject(held) ? held["medianMs"] : undefined
-    return typeof median === "number" && Number.isFinite(median) ? median : undefined
+    return isJsonObject(run) ? run : undefined
   } catch { return undefined }
 }
+const sampledNumber = (run: Readonly<Record<string, Json>> | undefined, group: string, field: string): number | undefined => {
+  const held = run === undefined ? undefined : run[group]
+  const value = isJsonObject(held) ? held[field] : undefined
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined
+}
+export const pace = (memory: Memory, head: Address): number | undefined => sampledNumber(sampledRun(memory, head), "pace", "medianMs")
+/** The reserve is the machine's, read back from the same observation: one reserve for the gate, the waits and the
+ * generation wall (adaptive-rejection-sampler 2026-09-10: the governor reserved 23 s by the pace while the gate
+ * reserved 19 s by the return, and a generation admitted at 23 s was cut at 0.6 s). */
+export const reserveOf = (memory: Memory, head: Address): number | undefined => sampledNumber(sampledRun(memory, head), "wallClock", "reserveMilliseconds")
 
 /** The wall policy: the share of the remaining clock one generation may spend on hidden reasoning, its ceiling,
  * and the return's constant reserve, all in milliseconds. */
@@ -34,9 +42,9 @@ export type WallPolicy = Readonly<{ reasoningShare: number; reasoningCeilingMs: 
  * ordinary generation fells every generation as the clock runs down). The whole generation ends before the
  * reserve, the constant plus one generation at the measured pace, and the last generation, admitted within the
  * reserve, at the clock itself. */
-export const walls = (remainingMs: number, medianMs: number, policy: WallPolicy, wallsBefore = 0): Readonly<{ reasoningWallMs: number; generationWallMs: number; reasoningEffort?: "low" | "none" }> => {
+export const walls = (remainingMs: number, medianMs: number, reserveMs: number, policy: WallPolicy, wallsBefore = 0): Readonly<{ reasoningWallMs: number; generationWallMs: number; reasoningEffort?: "low" | "none" }> => {
   const afterWall = wallsBefore > 0
-  const reserve = policy.returnReserveMs + medianMs
+  const reserve = reserveMs
   // The wall after a wall stands at half the ceiling: the generation that follows a walled one recovers in 3.5 s
   // median and 59 s at the 90th percentile when it recovers, and spirals again in two of five cases (rounds g, h and
   // the failing set, 2026-09-09: 49 recoveries, 31 second spirals), so the second spiral is cut at half the cost.

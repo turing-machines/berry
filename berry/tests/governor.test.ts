@@ -29,14 +29,14 @@ test("the gauge is read back: the median generation the observation states is th
 
 test("the walls: hidden reasoning takes the share of what remains under the ceiling and never below the pace; the generation ends before the reserve", () => {
   const policy = { reasoningShare: 0.2, reasoningCeilingMs: 120_000, returnReserveMs: 15_000 }
-  assert.deepEqual(walls(3_600_000, 4_000, policy), { reasoningWallMs: 120_000, generationWallMs: 3_581_000 }, "an hour's share would be twelve minutes: the ceiling binds")
-  assert.deepEqual(walls(400_000, 4_000, policy), { reasoningWallMs: 80_000, generationWallMs: 381_000 }, "under the ceiling the share binds")
-  assert.deepEqual(walls(100_000, 54_000, policy), { reasoningWallMs: 54_000, generationWallMs: 31_000 }, "the wall stands above the pace")
-  assert.deepEqual(walls(10_000, 4_000, policy), { reasoningWallMs: 4_000, generationWallMs: 10_000 }, "within the reserve the last generation has the clock itself")
-  assert.deepEqual(walls(0, 0, policy), { reasoningWallMs: 1, generationWallMs: 1 }, "never zero: a zero wall is no wall to the adapter")
-  assert.deepEqual(walls(3_600_000, 4_000, policy, 1), { reasoningEffort: "low", reasoningWallMs: 60_000, generationWallMs: 3_581_000 }, "the wall after a wall stands at half the ceiling, and the generation is asked at low effort")
-  assert.deepEqual(walls(3_600_000, 4_000, policy, 2), { reasoningEffort: "none", reasoningWallMs: 60_000, generationWallMs: 3_581_000 }, "after two walls in a row the generation is asked at no reasoning effort")
-  assert.deepEqual(walls(100_000, 54_000, policy, 1), { reasoningEffort: "low", reasoningWallMs: 54_000, generationWallMs: 31_000 }, "and never below the pace")
+  assert.deepEqual(walls(3_600_000, 4_000, 19_000, policy), { reasoningWallMs: 120_000, generationWallMs: 3_581_000 }, "an hour's share would be twelve minutes: the ceiling binds")
+  assert.deepEqual(walls(400_000, 4_000, 19_000, policy), { reasoningWallMs: 80_000, generationWallMs: 381_000 }, "under the ceiling the share binds")
+  assert.deepEqual(walls(100_000, 54_000, 69_000, policy), { reasoningWallMs: 54_000, generationWallMs: 31_000 }, "the wall stands above the pace")
+  assert.deepEqual(walls(10_000, 4_000, 19_000, policy), { reasoningWallMs: 4_000, generationWallMs: 10_000 }, "within the reserve the last generation has the clock itself")
+  assert.deepEqual(walls(0, 0, 15_000, policy), { reasoningWallMs: 1, generationWallMs: 1 }, "never zero: a zero wall is no wall to the adapter")
+  assert.deepEqual(walls(3_600_000, 4_000, 19_000, policy, 1), { reasoningEffort: "low", reasoningWallMs: 60_000, generationWallMs: 3_581_000 }, "the wall after a wall stands at half the ceiling, and the generation is asked at low effort")
+  assert.deepEqual(walls(3_600_000, 4_000, 19_000, policy, 2), { reasoningEffort: "none", reasoningWallMs: 60_000, generationWallMs: 3_581_000 }, "after two walls in a row the generation is asked at no reasoning effort")
+  assert.deepEqual(walls(100_000, 54_000, 69_000, policy, 1), { reasoningEffort: "low", reasoningWallMs: 54_000, generationWallMs: 31_000 }, "and never below the pace")
 })
 
 test("the wall after a wall: the frame's last event being the wall's own rejection is what the governor reads", () => {
@@ -59,7 +59,8 @@ test("the wall after a wall: the frame's last event being the wall's own rejecti
   assert.equal(wallsInARow(memory, processor.observation(twice, appendValue(memory, { sample: 3 }))), 2, "two walls in a row are counted through the observations between them")
   const both = processor.compile(twice).messages.filter((message) => "rejection" in message && message.rejection === true).map((message) => message.content.map((part) => part.kind === "text" ? part.text : "").join("\n"))
   assert.equal(both.length, 2)
-  assert.match(both[0]!, /Its last lines, where it stood when the wall came:\nthe first half of a proof/, "the older wall steps back to its last lines")
+  assert.match(both[0]!, /^generation rejected: .*\(its hidden reasoning stands at sha256:[0-9a-f]{12}\)$/, "the older wall steps back to one line: its reason and where its reasoning rests")
+  assert.ok(!both[0]!.includes("the first half of a proof"), "the older chain no longer rides")
   assert.match(both[1]!, /The reasoning, whole, as it stood when the wall came:\nthe second half/, "the newest wall's reasoning rides whole: one chain in the window")
   const stopped = processor.step(processor.state(processor.observation(twice, appendValue(memory, { sample: 4 }))), { items: [], finishReason: "limit" })
   assert.equal(wallsInARow(memory, stopped), 3, "an empty stop after a wall is the wall's fact, nothing visible: the chain goes on")

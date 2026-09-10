@@ -34,7 +34,6 @@ const MEDIA = /^(image|video|audio)\//
  * had concluded the file's format rightly, the inlined tail was code, the next generation asserted the opposite and
  * kept it to the end; the named address was loaded in 1 of 8 walls); the last lines for an older wall, so the window
  * holds one chain at a time (circuit-fibsqrt 2026-09-09: seven walls in a row, the kept reasoning never loaded). */
-const REASONING_TAIL_CHARS = 1_500
 const reasoningRests = (memory: Memory, value: Address, whole: boolean): string => {
   const block = memory.get(value)
   if (block === undefined) return ""
@@ -42,8 +41,7 @@ const reasoningRests = (memory: Memory, value: Address, whole: boolean): string 
   try { text = decodeUtf8(block.data()) } catch { return "" }
   if (text.trim() === "") return ""
   if (whole) return ` The reasoning, whole, as it stood when the wall came:\n${text}`
-  const tail = text.length > REASONING_TAIL_CHARS ? `\u2026${text.slice(-REASONING_TAIL_CHARS)}` : text
-  return ` Its last lines, where it stood when the wall came:\n${tail}`
+  return ""
 }
 
 /** A window quoted as data: every message under its role, an assistant's calls spelled with their arguments, a
@@ -532,14 +530,18 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       if (event.value !== undefined) { addresses.add(event.value.toString()); kept.add(event.value.toString()) }
       const walled = event.value !== undefined && rejectionCause(event) === REASONING_WALL_CAUSE
       const rejected = (whole: boolean): ContextMessage => {
+        // An older rejection is one line: its reason and where its words rest; the road and the reasoning ride with
+        // the newest alone (compile-compcert 2026-09-10: 71 rejections whole, 29 percent of the window).
+        if (!whole) return { role: "user", source: "machine", rejection: true, content: [{ kind: "text", text: `generation rejected: ${event.reason}${event.value === undefined ? "" : ` (its ${walled ? "hidden reasoning" : "words"} stand${walled ? "s" : ""} at ${reference(event.value)})`}` }] }
         const rests = event.value === undefined ? "" : walled
-          ? ` The hidden reasoning of the rejected generation stands at ${reference(event.value)} as data: load reads it, and the next generation continues from what it holds instead of reasoning it again.${reasoningRests(memory, event.value, whole)}`
+          ? ` The hidden reasoning of the rejected generation stands at ${reference(event.value)} as data: load reads it, and the next generation continues from what it holds instead of reasoning it again.${reasoningRests(memory, event.value, true)}`
           : ` The words of the rejected generation stand at ${reference(event.value)} as data, not as a decision: load reads them.`
         return { role: "user", source: "machine", rejection: true, content: [{ kind: "text", text: `generation rejected: ${event.reason}\nThe whole generation was discarded; nothing of it was recorded but this reason${event.value === undefined ? "" : " and its words"}, and everything before it stands as recorded: the record, the files and the processes are as the last receipt left them.${rests} Produce the whole response again, corrected.` }] }
       }
-      // The newest wall's reasoning rides whole and the wall before it steps back to its last lines: one chain in the window.
-      if (walled) { if (newestWall !== undefined) messages[newestWall.index] = newestWall.older; newestWall = { index: messages.length, older: rejected(false) } }
-      messages.push(rejected(walled))
+      // The newest rejection rides whole and the one before it steps back to a line: one road, one chain in the window.
+      if (newestWall !== undefined) messages[newestWall.index] = newestWall.older
+      newestWall = { index: messages.length, older: rejected(false) }
+      messages.push(rejected(true))
     }
     if (event.kind === "output") {
       const words = event.items.filter(isOutputContent)

@@ -116,11 +116,14 @@ test("file tools admit exact bytes, compare edits, and round-trip directory grap
       edits: [{ old: "alpha", new: "ALPHA" }, { after: 2, new: "gamma\n" }],
     }, "edit_file arguments")
     const edited = await edit.execute(memory, invocation(memory, edit, editArgument))
-    const receipt = JSON.parse(text(memory.get(edited)!.data())) as { file: string; bytes: number; changed: string[] }
+    const receipt = JSON.parse(text(memory.get(edited)!.data())) as { file: string; bytes: number; changed: string[]; replaced?: string; note?: string }
     assert.equal(text(memory.get(parseReference(receipt.file, "file"))!.data()), "ALPHA\nbeta\ngamma\n")
-    assert.deepEqual(receipt, { bytes: 17, changed: ["1\tALPHA", "3\tgamma"], file: receipt.file }, "the receipt quotes each changed place as it now stands")
+    assert.deepEqual({ ...receipt, replaced: undefined, note: undefined }, { bytes: 17, changed: ["1\tALPHA", "3\tgamma"], file: receipt.file, replaced: undefined, note: undefined }, "the receipt quotes each changed place as it now stands")
+    assert.match(String(receipt.replaced), /^sha256:[0-9a-f]{64}$/, "an edit names what stood")
+    assert.match(String(receipt.note), /^what stood rests at sha256:[0-9a-f]{64}: write_file \{"path":"note\.txt","from":"sha256:[0-9a-f]{64}"\} puts it back$/, "and the road back")
     const replayed = JSON.parse(text(memory.get(await edit.execute(memory, invocation(memory, edit, editArgument)))!.data())) as Record<string, Json>
-    assert.deepEqual(replayed, { ...receipt, note: "every edit already stood; note.txt was not written" }, "a replay names the same file and says nothing changed")
+    const { replaced: _stood, note: _road, ...same } = receipt
+    assert.deepEqual(replayed, { ...same, note: "every edit already stood; note.txt was not written" }, "a replay names the same file and says nothing changed, and names nothing replaced")
 
     files.write("note.txt", file("concurrent"))
     const standing = reference(memory.append(bytes("concurrent"), []))
@@ -234,7 +237,7 @@ test("the tools read the intent where it is single: a write over bytes the machi
     // A stale from whose edits locate in the standing content lands there, and the receipt says so.
     const located = await call(edit, { path: "conf.txt", from: standing, edits: [{ old: "pinned", new: "edited" }] }, [parseReference(standing, "file")])
     assert.deepEqual(located["changed"], ["1\tedited"])
-    assert.match(String(located["note"]), /^from named an earlier version of conf\.txt; every edit located in the standing content sha256:[0-9a-f]{64} and was applied there$/)
+    assert.match(String(located["note"]), /^from named an earlier version of conf\.txt; every edit located in the standing content sha256:[0-9a-f]{64} and was applied there; what stood rests at sha256:[0-9a-f]{64}: write_file \{"path":"conf\.txt","from":"sha256:[0-9a-f]{64}"\} puts it back$/)
     assert.equal(readFileSync(join(root, "conf.txt"), "utf8"), "edited\n")
     // A stale from whose edit does not locate is refused with the standing reference, as before.
     await assert.rejects(call(edit, { path: "conf.txt", from: standing, edits: [{ old: "nowhere", new: "x" }] }, [parseReference(standing, "file")]), /edit_file refused: from does not name the standing content of conf\.txt/)
@@ -501,7 +504,9 @@ test("write_file creates: a standing file is changed by edit_file or replaced wh
   assert.equal(standing, "one\n", "a refused write leaves the file")
   assert.deepEqual(receiptOf(memory, await call({ path: "note.txt", text: "one\n" })), { bytes: 4, file: reference(one), outcome: "stood", path: "note.txt" }, "writing the standing content is the replay: outcome stood, nothing written")
   const two = memory.append(bytes("two\n"), [])
-  assert.deepEqual(receiptOf(memory, await call({ path: "note.txt", text: "two\n", replace: reference(one) }, [one])), { bytes: 4, file: reference(two), outcome: "replaced", path: "note.txt", replaced: reference(one) }, "a replaced receipt names what it replaced, the restore's from")
+  const replacedReceipt = receiptOf(memory, await call({ path: "note.txt", text: "two\n", replace: reference(one) }, [one])) as Record<string, unknown>
+  assert.deepEqual({ ...replacedReceipt, note: undefined }, { bytes: 4, file: reference(two), outcome: "replaced", path: "note.txt", replaced: reference(one), note: undefined }, "a replaced receipt names what it replaced, the restore's from")
+  assert.equal(replacedReceipt["note"], `what stood rests at ${reference(one)}: write_file {"path":"note.txt","from":"${reference(one)}"} puts it back`, "and the road back in the tool's own words")
   assert.equal(standing, "two\n")
   standing = "outside\n"
   const outside = memory.append(bytes("outside\n"), [])

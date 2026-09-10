@@ -574,7 +574,9 @@ export class FileTools {
         this.#written.set(path, source)
         this.#workspace?.saw(path, source)
         // A replaced receipt names what it replaced, so the earlier version is one write_file {from, replace} away.
-        return appendValue(memory, { file: reference(source), path, bytes: block.data().length, outcome, ...(outcome === "replaced" ? { replaced: reference(standing!) } : {}) }, `${name} receipt`)
+        // A write over standing bytes names what stood and the road back, as the files note of a line does
+        // (adaptive-rejection-sampler 2026-09-10: a passing version replaced by a broken one, never put back).
+        return appendValue(memory, { file: reference(source), path, bytes: block.data().length, outcome, ...(outcome === "replaced" ? { replaced: reference(standing!), note: `what stood rests at ${reference(standing!)}: write_file {"path":${JSON.stringify(path)},"from":"${reference(standing!)}"} puts it back` } : {}) }, `${name} receipt`)
       })
   }
 
@@ -640,7 +642,8 @@ export class FileTools {
         if (!unchanged) this.#files.write(path, fileValue(resultBytes))
         this.#written.set(path, result)
         this.#workspace?.saw(path, result)
-        return appendValue(memory, { file: reference(result), bytes: resultBytes.length, changed: applied.changed, ...(unchanged ? { note: `every edit already stood; ${path} was not written` } : located === undefined ? {} : { note: located }) }, `${name} receipt`)
+        const back = `what stood rests at ${reference(currentAddress)}: write_file {"path":${JSON.stringify(path)},"from":"${reference(currentAddress)}"} puts it back`
+        return appendValue(memory, { file: reference(result), bytes: resultBytes.length, changed: applied.changed, ...(unchanged ? { note: `every edit already stood; ${path} was not written` } : { replaced: reference(currentAddress), note: located === undefined ? back : `${located}; ${back}` }) }, `${name} receipt`)
       })
   }
 

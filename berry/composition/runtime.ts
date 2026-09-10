@@ -20,7 +20,7 @@ import { Workspace } from "../world/workspace.ts"
 import { FileTools } from "../world/files.ts"
 import { World } from "../world/world.ts"
 import { Build } from "./build.ts"
-import { pace, walls, wallsInARow } from "./governor.ts"
+import { pace, walls, wallsInARow, reserveOf } from "./governor.ts"
 import { Diagnostics } from "./diagnostics.ts"
 import { compileSeed, offeredBy } from "./seed.ts"
 import type { Tool } from "../processor/invocation.ts"
@@ -189,7 +189,7 @@ export class Composition {
         // above the pace).
         const wall = (): Readonly<{ reasoningWallMs?: number; generationWallMs?: number }> => {
           if (this.#deadlineAt === undefined) return {}
-          return walls(Math.max(0, this.#deadlineAt - performance.now()), pace(memory, registers.head) ?? 0, { reasoningShare: this.#reasoningShare, reasoningCeilingMs: this.#reasoningCeilingMs, returnReserveMs }, wallsInARow(memory, registers.head))
+          return walls(Math.max(0, this.#deadlineAt - performance.now()), pace(memory, registers.head) ?? 0, reserveOf(memory, registers.head) ?? returnReserveMs, { reasoningShare: this.#reasoningShare, reasoningCeilingMs: this.#reasoningCeilingMs, returnReserveMs }, wallsInARow(memory, registers.head))
         }
         return { generate: (context, signal) => model.generate(context, signal, wall()) }
       },
