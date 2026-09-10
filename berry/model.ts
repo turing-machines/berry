@@ -77,7 +77,10 @@ export const addressClosing = (format: AddressFormat): string => format === "xml
  * record spells the address itself. A label on its own line and a block tag anywhere are the notation; a reference
  * inside the prose is the model's own and stands to the visibility check. */
 const ECHOED_TAG = new RegExp(String.raw`<block address="${REFERENCE_PREFIX}[0-9a-f]{${SHORT_HEX},64}">[ \t]*\n?|[ \t]*\n?</block>`, "g")
-const ECHOED_LABEL = new RegExp(String.raw`^[ \t]*\[(?:address=)?${REFERENCE_PREFIX}[0-9a-f]{${SHORT_HEX},64}\][ \t]*(?:\n|$)`, "gm")
+// The label the window spells on its own line the model echoes at the head of a line, its words after it on the same
+// line as often as not (chess-best-move, round m: "[address=sha256:...] Stockfish didn't start"); the head of a line
+// is the notation, a bracketed reference later in the prose is the model's own.
+const ECHOED_LABEL = new RegExp(String.raw`^[ \t]*\[(?:address=)?${REFERENCE_PREFIX}[0-9a-f]{${SHORT_HEX},64}\][ \t]*\n?`, "gm")
 export const bareContent = (text: string): string => text.replace(ECHOED_TAG, "").replace(ECHOED_LABEL, "")
 export const renderBlock = (address: string, text: string, visible: readonly string[] = [], format: AddressFormat = "line"): string =>
   `${addressLabel(address, visible, format)}\n${text}${format === "xml" ? `\n${addressClosing(format)}` : ""}`

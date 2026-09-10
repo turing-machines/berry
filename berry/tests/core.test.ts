@@ -1408,6 +1408,7 @@ test("the window's notation is never the model's content: a block tag or a label
   assert.equal(said('<block address="sha256:0123456789abcdef">\nthe words\n</block>'), "the words", "the xml notation echoed with an invented address is stripped, not refused")
   assert.equal(said("[sha256:0123456789ab]\nthe words"), "the words", "the line notation echoed as a label on its own line is stripped")
   assert.equal(said("[address=sha256:0123456789ab]\nthe words"), "the words", "the keyed bracket echoed as a label on its own line is stripped")
+  assert.equal(said("[address=sha256:0123456789ab] the words on the same line"), "the words on the same line", "the label at the head of a line is the notation whatever follows it on the line")
   assert.match(said("see sha256:0123456789ab for the receipt"), /^rejected: content names no visible Block/, "a reference inside the prose is the model's own and stands to the visibility check")
   assert.match(said('<block address="sha256:0123456789ab"></block>'), /^rejected: the generation ended before any text or tool call/, "words that were nothing but notation are no words")
 })
