@@ -1,6 +1,6 @@
 import { systemOf } from "../scripts/eval-value.ts"
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync, realpathSync, mkdirSync, existsSync } from "node:fs"
+import { mkdtempSync, readFileSync, writeFileSync, rmSync, realpathSync, mkdirSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -312,6 +312,29 @@ test("classic computer execution remains an addressed world tool", async () => {
   }
 })
 
+test("isolated commands run with hidden state beneath host /tmp and retain workspace writes", { skip: !HostComputer.isolationAvailable(), timeout: 10_000 }, async () => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-isolated-state-"))
+  const lifetime = new AbortController()
+  try {
+    const state = join(directory, "state")
+    const workspace = join(state, "workspace")
+    mkdirSync(workspace, { recursive: true })
+    writeFileSync(join(state, "private"), "hidden fixture")
+    const computer = new HostComputer({ root: workspace, temporary: join(workspace, ".tmp"), hidden: [state], environment: {}, isolated: true })
+    const process = await computer.spawn({ request: "isolated", command: `test ! -e '${state}/private' && printf READY > /workspace/result && printf TEMP > /tmp/result && cat /workspace/result` }, lifetime.signal)
+    const events: ComputerEvent[] = []
+    for await (const event of process.events()) events.push(event)
+    assert.deepEqual(events.at(-1), { kind: "exit", code: 0, signal: null })
+    assert.equal(events.flatMap(event => event.kind === "stdout" ? [decoder.decode(event.bytes)] : []).join(""), "READY")
+    assert.equal(readFileSync(join(workspace, "result"), "utf8"), "READY")
+    assert.equal(readFileSync(join(workspace, ".tmp/result"), "utf8"), "TEMP")
+    assert.equal(readFileSync(join(state, "private"), "utf8"), "hidden fixture")
+  } finally {
+    lifetime.abort()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
 test("HostComputer exposes process input and ordered output", async () => {
   const root = mkdtempSync(join(tmpdir(), "berry-computer-"))
   const lifetime = new AbortController()
@@ -538,7 +561,7 @@ test("bash runs one line to termination and its receipt is data: exit code, stre
   const memory = volatileMemory()
   try {
     const receipt = await observe(tools, memory, "bash", { command: "printf CODE; echo diagnostic >&2; exit 3" })
-    assert.equal(receipt["ok"], true)
+    assert.equal(receipt["ok"], undefined, "exitCode and signal describe execution; there is no second success flag")
     assert.equal(receipt["exitCode"], 3)
     assert.equal(receipt["signal"], null)
     assert.equal(receipt["stdout"], "CODE")
@@ -548,9 +571,11 @@ test("bash runs one line to termination and its receipt is data: exit code, stre
     assert.equal(receipt["note"], undefined)
     const missing = await observe(tools, memory, "bash", { command: "no_such_program_xyz -ef 2>/dev/null | head -3" })
     assert.equal(missing["exitCode"], 127)
-    assert.equal(String(missing["note"]), "exit 127: a command on the line was not found", "a silenced stderr cannot hide a missing program: the receipt names it, and a program missing by name is no matter of cwd")
+    assert.equal(missing["exitCode"], 127)
+    assert.equal(missing["note"], undefined, "an exit code alone does not prove its cause")
     const relative = await observe(tools, memory, "bash", { command: "./no_such_dir/tool 2>/dev/null" })
-    assert.match(String(relative["note"]), /^exit 127: a command on the line was not found; the line started in .*, a relative path resolves from there, and every line starts in the workspace root$/, "a relative invocation names the directory it resolved from")
+    assert.equal(relative["exitCode"], 127)
+    assert.equal(relative["cwd"], workspace, "the observed directory remains explicit")
     // A stream that is mostly text with a few bytes no UTF-8 decodes is text, its words in view and the bytes replaced.
     const mixed = await observe(tools, memory, "bash", { command: "printf 'bad CRC \\xff\\xfe (should be b0725dc4)\\n'" })
     assert.match(String(mixed["stdout"]), /^bad CRC \uFFFD\uFFFD \(should be b0725dc4\)\n$/, "a mostly-text stream shows its words, never a hex dump")
@@ -624,14 +649,42 @@ test("the wall releases the line: past timeoutMs the wait ends and the line goes
   }
 })
 
-test("exit 141 names the skipped stages: under pipefail a pipeline ended by SIGPIPE stops the line, and the note says the stages after it did not run", async () => {
+test("shell receipts retain real exit semantics without wrapper-authored stderr", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-shell-status-"))
+  const tools = hostTools(workspace)
+  const memory = volatileMemory()
+  try {
+    for (const [command, code, stdout] of [
+      ["false && printf unreachable", 1, ""],
+      ["false; printf survived", 0, "survived"],
+      ["f() { return 7; }; f", 7, ""],
+      ["(exit 9)", 9, ""],
+      ["false | cat", 1, ""],
+      ["exit 124", 124, ""],
+      ["exit 126", 126, ""],
+      ["exit 127", 127, ""],
+      ["exit 139", 139, ""],
+    ] as const) {
+      const receipt = await observe(tools, memory, "bash", { command })
+      assert.equal(receipt["exitCode"], code, command)
+      assert.equal(receipt["stdout"], stdout, command)
+      assert.equal(receipt["stderr"], "", "the shell's own stderr is not overwritten by diagnostic prose")
+    }
+  } finally { await tools.shutdown(); rmSync(workspace, { recursive: true, force: true }) }
+})
+
+test("pipefail preserves the actual status without inferring which shell stages ran", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-bash-141-"))
   const tools = hostTools(workspace)
   const memory = volatileMemory()
   try {
     const receipt = await observe(tools, memory, "bash", { command: `yes | head -1 && touch ${workspace}/after` })
     assert.equal(receipt["exitCode"], 141)
-    assert.match(String(receipt["note"]), /any && stage after it on the line did not run/)
+    assert.equal(receipt["note"], undefined)
+    const handled = await observe(tools, memory, "bash", { command: "false || printf recovered; exit 141" })
+    assert.equal(handled["stdout"], "recovered")
+    assert.equal(handled["signal"], null)
+    assert.equal(handled["note"], undefined, "an explicit exit 141 is not evidence of SIGPIPE")
     assert.ok(!existsSync(join(workspace, "after")), "the stage after the pipeline did not run")
   } finally {
     await tools.shutdown()
@@ -713,7 +766,7 @@ test("diagnostics carry a receipt's numeric face and the process lifecycle, neve
     assert.equal(begin.facts["timeoutMs"], 5_000)
     assert.ok(begin.argumentBytes > 0)
     assert.equal(end.facts["exitCode"], 3)
-    assert.equal(end.facts["ok"], true)
+    assert.equal(end.facts["ok"], undefined)
     assert.equal(typeof end.facts["ms"], "number")
     assert.match(end.value, /^[0-9a-f]{64}$/)
     assert.ok(end.valueBytes > 0)
@@ -903,7 +956,7 @@ test("the receipt names the journal: every bash line's whole output rests on the
   }
 })
 
-test("a last stage that holds its input is named in a silent wall's receipt, and a signal that ends a line is spelled", async () => {
+test("silence is observed without guessing its cause, and actual process signals retain their names", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-muted-"))
   const tools = hostTools(workspace)
   const memory = volatileMemory()
@@ -914,13 +967,12 @@ test("a last stage that holds its input is named in a silent wall's receipt, and
     await observe(tools, memory, "stop", { process: String(spoken["process"]) })
     const walled = await observe(tools, memory, "bash", { command: "sleep 3 | tail -1", timeoutMs: 200 })
     assert.equal(walled["outcome"], "released")
-    assert.match(String(walled["note"]), /nothing reached the journal before the wall: the line ends in tail, which holds its input until the input ends; read the journal's out file later, run the filter as its own line, or put stdbuf -oL before the stage that buffers\./)
+    assert.match(String(walled["note"]), /nothing reached the journal before the wall; silence alone does not distinguish buffering, waiting and computation/)
     await observe(tools, memory, "stop", { process: String(walled["process"]) })
     const crashed = await observe(tools, memory, "bash", { command: "kill -SEGV $$" })
     assert.equal(crashed["signal"], "SIGSEGV")
-    assert.match(String(crashed["note"]), /^signal SIGSEGV ended the line, a segmentation fault: a program on the line crashed/)
+    assert.equal(crashed["note"], "signal SIGSEGV ended the line (segmentation fault signal)")
     assert.doesNotMatch(String(crashed["note"]), /kills by pattern/)
-    // A line that kills by pattern matches its own shell: the note says so, and names this machine among the reachable.
     // The shell holds no word of the line: a pattern that names only the line's own words finds nothing, and a
     // pattern that names a program the line runs finds that program and never the shell.
     const self = await observe(tools, memory, "bash", { command: "pkill -9 -f berry-self-pattern-7f3a; echo survived" })
@@ -931,7 +983,7 @@ test("a last stage that holds its input is named in a silent wall's receipt, and
     assert.match(String(child["stdout"]), /^done\n0\n$/, "the pattern found the program and not the shell, and pgrep counts no shell")
     const killed = await observe(tools, memory, "bash", { command: "pkill -9 -f berry-nothing-here; kill -9 $$" })
     assert.equal(killed["signal"], "SIGKILL")
-    assert.match(String(killed["note"]), /^signal SIGKILL ended the line, a kill -9, or the kernel's memory killer; this line kills by pattern: every process on the computer whose command line holds the pattern ends with it, this machine's processes among them/)
+    assert.equal(killed["note"], "signal SIGKILL ended the line (kill signal)")
   } finally {
     await tools.shutdown()
     rmSync(workspace, { recursive: true, force: true })

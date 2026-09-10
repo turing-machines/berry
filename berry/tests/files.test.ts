@@ -400,7 +400,7 @@ test("read_file shows a line window numbered as cat -n numbers and states the ne
   await assert.rejects(read.execute(memory, invocation(memory, read, materialize(memory, context(), { path: "big.txt", start_line: 40 }, "read_file arguments"))), /read_file\.start_line 40 is past the end of big\.txt \(12 lines\); start_line is a line number, at most 12$/)
 })
 
-test("one oversized file line is shown to its Kth byte with the road to the rest, never paged by bytes, with the same source address", async () => {
+test("one oversized file line supplies a byte continuation over the same whole-file address", async () => {
   const memory = volatileMemory()
   const body = "header\n" + "x".repeat(5000) + "\nend\n"
   const tools = new FileTools({ read: () => file(body), write: () => undefined }, limits)
@@ -419,8 +419,8 @@ test("one oversized file line is shown to its Kth byte with the road to the rest
   const result = (JSON.parse(message.content[0].text) as { result: { address: string; content: string } }).result
   assert.equal(whole(compiled, result.address).toString(), memory.append(bytes(body), []).toString())
   assert.equal(message.address, reference(memory.append(bytes(body), [])), "the value is the whole file however little of a line is shown")
-  assert.match(result.content, /3 lines · showing lines 2:2 · line 2 is 5000 bytes and is shown to its 128th byte; write_file \{path, from\} places the whole value on the computer to read there \(cut -c\); continue with read_file \{"path":"long\.txt","start_line":3,"end_line":3\}\n2\tx{128}$/, "the line is the unit: a line past the bound is cut at its Kth byte and said so; the next range is still lines")
-  assert.doesNotMatch(result.content, /offset|"length"|"limit"/, "no byte window is offered")
+  assert.match(result.content, /3 lines · showing lines 2:2 · line 2 is 5000 bytes and is shown to its 128th byte; continue with load \{"from":"sha256:[0-9a-f]{12,64}","start_byte":135,"end_byte":263\}\n2\tx{128}$/, "the byte offset includes the preceding line and its newline")
+  assert.doesNotMatch(result.content, /offset|"length"|"limit"/, "range operands name their unit explicitly")
 })
 
 test("an image a connected result returns reaches the window as an image part with a stub naming type and size", async () => {

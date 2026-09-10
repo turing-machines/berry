@@ -24,6 +24,21 @@ const descriptor = (memory: Memory, name: string, tools: readonly Address[] = []
   return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" } }, edges.findIndex(edge => edge.equals(system))), edges)
 }
 
+test("pinned system and empty argument labels remain addressable after the message base moves", () => {
+  const memory = volatileMemory()
+  const processor = new Processor(memory, { resultBytes: 4096 })
+  const argument = appendValue(memory, {})
+  const origin = processor.origin(descriptor(memory, "root"), argument)
+  const input = processor.input(origin, [{ kind: "text", text: "Continue here." }])
+  const head = processor.setBase(input, input)
+  const context = processor.compile(head)
+  assert.equal(context.argument!.address, reference(argument))
+  assert.ok(context.addresses.includes(argument.toString()))
+  assert.ok(context.addresses.includes(context.systemAddress!.slice(7)))
+  const returned = processor.step(processor.state(head), ScriptedModel.say(`The displayed blocks are ${context.argument!.address} and ${context.systemAddress!}.`))
+  assert.equal(readEvent(memory, returned).kind, "return")
+})
+
 test("message content stands once, independently of execution, and compilation writes nothing", () => {
   let writes = 0
   const memory = new Memory(new VolatileStorage(), event => { if (event.kind === "memory.append") writes++ })

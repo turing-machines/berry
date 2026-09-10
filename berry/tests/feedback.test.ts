@@ -107,7 +107,7 @@ test("running argument previews share a bound and preserve raw-call identity and
   const first = entries[0]!
   assert.equal(first["argumentAddress"], spelled(context, large))
   assert.equal(typeof first["argsPreview"], "string")
-  assert.match(first["argsPreview"] as string, /1 lines · showing lines 1:1 · line 1 is 1012 bytes and is shown to its 64th byte; write_file \{path, from\}/, "the line is the unit: a one-line argument past the allowance is shown to its Kth byte")
+  assert.match(first["argsPreview"] as string, /1 lines · showing lines 1:1 · line 1 is 1012 bytes and is shown to its 64th byte; continue with load .*"start_byte":64/, "a clipped argument supplies a continuation at its first unshown byte")
   assert.doesNotMatch(first["argsPreview"] as string, /x{100}/)
   assert.ok(entries.every(entry => !Object.hasOwn(entry, "args")), "a preview or omitted value is never an operand")
   assert.deepEqual(first["load"], { from: spelled(context, large) })
@@ -186,7 +186,7 @@ test("observations are addressed evidence for one decision and survive Bundle re
   // The data address stands last; the mute sample's projection rides before it.
   const preview = observation(clipped)?.content.at(-2)
   assert.ok(preview?.kind === "text")
-  assert.match(preview.text, /1 lines · showing lines 1:1 · line 1 is 26 bytes and is shown to its 16th byte; write_file \{path, from\}/, "the line is the unit: a clipped observation is one line shown to its Kth byte, with the road")
+  assert.match(preview.text, /1 lines · showing lines 1:1 · line 1 is 26 bytes and is shown to its 16th byte; continue with load .*"start_byte":16/, "a clipped observation remains fully readable through memory")
   assert.ok(clipped.addresses.includes(mute.toString()))
 })
 

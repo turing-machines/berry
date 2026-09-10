@@ -108,7 +108,7 @@ test("a tool call cut by the output limit is a limited generation whose rejectio
   const generation = responsesGeneration(identity, cut as never)
   assert.deepEqual(generation.items, [{ kind: "text", text: "Writing the file" }], "the words that streamed are kept; the cut call is dropped")
   assert.equal(generation.finishReason, "limit")
-  assert.match(generation.limit ?? "", /^the output limit cut this generation; the call to write_file at 27 characters of its argument was lost, its argument not delivered whole; make a call shorter, or write the content in parts: the head with write_file, the rest with edit_file after its last line$/)
+  assert.match(generation.limit ?? "", /^the output limit cut this generation; the call to write_file at 27 characters of its argument was not executed; its received argument text is retained as a bounded draft; reuse the retained draft where useful and make the next call shorter with the tools this frame holds$/)
   const memory = volatileMemory()
   const processor = new Processor(memory, options)
   const origin = processor.origin(descriptor(memory, "root"), appendValue(memory, {}))
@@ -116,7 +116,7 @@ test("a tool call cut by the output limit is a limited generation whose rejectio
   assert.equal(readEvent(memory, head).kind, "rejection")
   const last = processor.compile(head).messages.at(-1)
   assert.ok(last?.role === "user" && last.content[0]?.kind === "text")
-  assert.match(last.content[0].text, /generation rejected: the output limit cut this generation; the call to write_file at 27 characters of its argument was lost/)
+  assert.match(last.content[0].text, /generation rejected: the output limit cut this generation; the call to write_file at 27 characters of its argument was not executed/)
   // the cut rests: the words that streamed stand as data the rejection names
   assert.match(last.content[0].text, /The words of the rejected generation stand at sha256:[0-9a-f]{12,64} as data, not as a decision: load reads them\./)
   const rejection = readEvent(memory, head)

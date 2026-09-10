@@ -228,7 +228,9 @@ export class Processor {
     this.#observe?.({ kind: "processor.step.begin", head: before.head.toString(), tag: before.tag.toString(), ...(before.frame === undefined ? {} : { frame: before.frame.toString() }) })
     let items: OutputItem[]
     let continuation: Readonly<{ continuation?: Data }> = {}
+    const draft = generation.draft === undefined ? undefined : this.#memory.append(generation.draft, [])
     try {
+      if (draft !== undefined && (generation.limit === undefined || generation.finishReason === "stop")) throw new Error("incomplete draft requires a cut generation, never an accepted answer")
       items = generation.items.flatMap((item): OutputItem[] => {
         if (item.kind === "text") {
           // The window's notation the model echoed around its words is stripped: the words are the content, the
@@ -257,6 +259,7 @@ export class Processor {
         // names, so a return cycle may reuse them instead of generating them again (circuit-fibsqrt 2026-09-08:
         // 576 s of cut generations regenerated whole).
         const words = items.filter(isOutputContent)
+        if (draft !== undefined) words.push({ kind: "data", address: draft, mediaType: "application/json" })
         // At the reasoning wall the hidden reasoning that streamed is what stands: the next generation reads it by address.
         const kept = words.length > 0 ? appendContent(this.#memory, words) : generation.hidden === undefined || generation.hidden === "" ? undefined : this.#memory.append(encodeUtf8(generation.hidden), [])
         // The cause rides as data: the adapter's code, or for a model that spells the wall's words alone, the code they name.
@@ -280,7 +283,7 @@ export class Processor {
       const words = generation.items.filter((item): item is Readonly<{ kind: "text"; text: string }> => item.kind === "text")
       // Plain text, not content: a refusal may be about a reference these very words hold, so they are kept as they
       // were said and read as data, never resolved.
-      const record = error instanceof Rejected ? error.record : words.length === 0 ? {} : { value: this.#memory.append(encodeUtf8(words.map((item) => item.text).join("\n")), []), ...(generation.usage === undefined ? {} : { usage: generation.usage }) }
+      const record = error instanceof Rejected ? error.record : words.length === 0 ? (draft === undefined ? {} : { value: draft }) : { value: draft === undefined ? this.#memory.append(encodeUtf8(words.map((item) => item.text).join("\n")), []) : appendContent(this.#memory, [...words, { kind: "data", address: draft, mediaType: "application/json" }]), ...(generation.usage === undefined ? {} : { usage: generation.usage }) }
       const rejected = appendEvent(this.#memory, { kind: "rejection", predecessor: head, reason: why, ...record })
       this.#observe?.({ kind: "processor.rejection", before: before.head.toString(), after: rejected.toString(), reason: why })
       this.#observe?.({ kind: "processor.step.end", before: before.head.toString(), after: rejected.toString() })
@@ -299,13 +302,13 @@ export class Processor {
     }
 
     // A limit that ended the generation after complete calls: the calls are made and the loss rides the output.
-    const after = this.#output(head, items, continuation, undefined, generation.usage, generation.finishReason === "tool" ? generation.limit : undefined)
+    const after = this.#output(head, items, continuation, undefined, generation.usage, generation.finishReason === "tool" ? generation.limit : undefined, draft)
     this.#observe?.({ kind: "processor.step.end", before: before.head.toString(), after: after.toString() })
     return after
   }
 
-  #output(head: Address, items: readonly OutputItem[], continuation: Readonly<{ continuation?: Data }>, source?: "machine", usage?: Usage, limit?: string): Address {
-    const output = appendEvent(this.#memory, { kind: "output", predecessor: head, items, ...continuation, ...(source === undefined ? {} : { source }), ...(usage === undefined ? {} : { usage }), ...(limit === undefined ? {} : { limit }) })
+  #output(head: Address, items: readonly OutputItem[], continuation: Readonly<{ continuation?: Data }>, source?: "machine", usage?: Usage, limit?: string, draft?: Address): Address {
+    const output = appendEvent(this.#memory, { kind: "output", predecessor: head, items, ...continuation, ...(source === undefined ? {} : { source }), ...(usage === undefined ? {} : { usage }), ...(limit === undefined ? {} : { limit }), ...(draft === undefined ? {} : { draft }) })
     this.#observe?.({
       kind: "processor.output",
       address: output.toString(),

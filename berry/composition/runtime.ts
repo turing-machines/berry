@@ -77,6 +77,7 @@ export class Composition {
       maxAttempts: this.environment.integer("BERRY_MODEL_ATTEMPTS", deadlineS > 0 ? 60 : 12),
       maxRequestBytes: this.environment.integer("BERRY_MODEL_REQUEST_BYTES", 8 * 1024 * 1024),
       timeoutMs: this.environment.integer("BERRY_MODEL_TIMEOUT_MS", 600_000),
+      streamIdleMs: this.environment.integer("BERRY_MODEL_STREAM_IDLE_MS", 60_000),
       patienceMs: this.environment.integer("BERRY_MODEL_PATIENCE_MS", deadlineS > 0 ? deadlineS * 1000 : 300_000),
       maxConcurrency: this.environment.integer("BERRY_MODEL_CONCURRENCY", 64),
       fetch: globalThis.fetch,

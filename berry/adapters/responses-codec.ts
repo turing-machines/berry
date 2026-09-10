@@ -71,20 +71,21 @@ const whole = (source: string): boolean => {
   return opened && depth === 0 && quote === undefined
 }
 
-/** Whether a call's argument text arrived whole: a structure still open at the end was cut. */
-const delivered = (item: Readonly<Record<string, Json>>): boolean => {
-  const value = item["arguments"]
-  if (typeof value !== "string" || !whole(value)) return false
-  try { parsedArguments(value); return true } catch { return false }
-}
-
-const outputItems = (output: readonly Json[]): GenerationItem[] => output.flatMap((value): GenerationItem[] => {
+const outputItems = (output: readonly Json[], incomplete: Readonly<Record<string, Json>>[]): GenerationItem[] => output.flatMap((value): GenerationItem[] => {
   const item = jsonObject(value, "Responses output item")
   if (item["type"] === "reasoning") return []
   if (item["type"] === "function_call") {
+    let args: Json
+    try {
+      if (!whole(text(item["arguments"], "arguments"))) throw new Error("Responses argument structure is incomplete")
+      args = parsedArguments(item["arguments"])
+    } catch {
+      incomplete.push(item)
+      return []
+    }
     const tool = text(item["name"], "function name")
     if (tool === "" || text(item["call_id"], "call ID") === "") throw new Error("Responses function call has an empty name or ID")
-    return [{ kind: "call", tool, arguments: parsedArguments(item["arguments"]) }]
+    return [{ kind: "call", tool, arguments: args }]
   }
   if (item["type"] === "image_generation_call") {
     const result = text(item["result"], "image result")
@@ -109,7 +110,9 @@ const replay = (message: Extract<ContextMessage, { role: "assistant" }>, identit
   if (saved["model"] !== identity.model || saved["endpoint"] !== identity.endpoint || saved["provider"] !== identity.provider) return undefined
   const output = saved["output"]
   if (!Array.isArray(output)) throw new Error("Responses continuation output is invalid")
-  const projected = outputItems(output)
+  const incomplete: Readonly<Record<string, Json>>[] = []
+  const projected = outputItems(output, incomplete)
+  if (incomplete.length > 0) return undefined
   if (contentSignature(projected) !== contentSignature(message.content)) return undefined
   const calls = projected.filter(item => item.kind === "call")
   if (calls.length !== (message.calls?.length ?? 0) || calls.some((call, slot) => call.tool !== message.calls?.[slot]?.tool || jsonText(call.arguments) !== jsonText(message.calls[slot]!.args))) return undefined
@@ -181,9 +184,11 @@ export const responsesTool = (tool: Context["tools"][number], parameters: Readon
 
 /** The cut the adapter's own wall makes is spelled as the provider spells its own: an incomplete response with a reason. */
 export const GENERATION_WALL = "generation_wall"
+export const STREAM_IDLE = "stream_idle"
 const causes: Readonly<Record<string, string>> = {
   max_output_tokens: "the output limit cut this generation",
   [GENERATION_WALL]: "the clock's reserve cut this generation whole, hidden reasoning, words and arguments alike, so the return still fits before the deadline",
+  [STREAM_IDLE]: "the stream stopped making progress within its idle bound",
 }
 
 export const responsesGeneration = (identity: ResponsesIdentity, response: Response): Generation => {
@@ -201,8 +206,25 @@ export const responsesGeneration = (identity: ResponsesIdentity, response: Respo
   // The cut call: a call whose argument text did not arrive whole, whatever status the provider spells, delivers no
   // argument, since a cut argument repairs into a whole one that says something else; it is dropped and named. The
   // calls that arrived whole are made: an act the cut did not reach is an act (Codex keeps every completed item).
-  const lost = calls.filter(item => !delivered(item))
-  const made = outputItems(items.filter(item => item["type"] !== "function_call" || delivered(item)))
+  const lost: Readonly<Record<string, Json>>[] = []
+  const made = outputItems(items, lost)
+  // One shared byte allowance, including JSON escaping and metadata. The prefix remains exact UTF-8; it is
+  // deliberately not repaired into executable JSON. Omitted calls/bytes are named rather than silently lost.
+  const draftLimit = 256 * 1024
+  const drafts: Json[] = []
+  for (const item of lost) {
+    const argument = typeof item["arguments"] === "string" ? item["arguments"] : ""
+    const totalBytes = Buffer.byteLength(argument)
+    const entry = (end: number): Json => {
+      const text = argument.slice(0, end > 0 && /[\uD800-\uDBFF]/.test(argument[end - 1]!) ? end - 1 : end)
+      return { tool: String(item["name"] ?? "").slice(0, 256), totalBytes, keptBytes: Buffer.byteLength(text), text }
+    }
+    const pack = (candidate: Json) => encodeJson({ incomplete: true, totalCalls: lost.length, calls: [...drafts, candidate] })
+    if (pack(entry(0)).length > draftLimit) break
+    let low = 0, high = argument.length
+    while (low < high) { const mid = Math.ceil((low + high) / 2); if (pack(entry(mid)).length <= draftLimit) low = mid; else high = mid - 1 }
+    drafts.push(entry(low))
+  }
   const calling = made.filter(item => item.kind === "call").length
   const loss = lost.map(item => `${typeof item["name"] === "string" && item["name"] !== "" ? item["name"] : "a tool"} at ${(typeof item["arguments"] === "string" ? item["arguments"] : "").length} characters of its argument`).join(", ")
   // The cut names its channel: a cut that reached nothing visible was hidden reasoning to the limit, and the road
@@ -211,15 +233,16 @@ export const responsesGeneration = (identity: ResponsesIdentity, response: Respo
   const visible = made.some(item => item.kind !== "call")
   const outputTokens = response.usage?.output_tokens
   const reasoning = response.usage?.output_tokens_details?.reasoning_tokens
-  const channel = cause === undefined || visible || calling > 0 || lost.length > 0 ? ""
+  const channel = cut !== "max_output_tokens" || visible || calling > 0 || lost.length > 0 ? ""
     : `, all of it hidden reasoning${typeof outputTokens === "number" ? ` (${outputTokens} tokens)` : ""}, nothing visible said: decide in a few sentences, then act, the call or the words`
-  const road = channel !== "" ? "" : lost.length > 0 || calling > 0 ? "; make a call shorter, or write the content in parts: the head with write_file, the rest with edit_file after its last line" : `${typeof reasoning === "number" && reasoning > 0 ? ` after ${reasoning} tokens of hidden reasoning` : ""}; say less, or write the content in parts`
+  const road = channel !== "" ? "" : lost.length > 0 ? "; reuse the retained draft where useful and make the next call shorter with the tools this frame holds" : calling > 0 ? "; make a call shorter with the tools this frame holds" : `${typeof reasoning === "number" && reasoning > 0 ? ` after ${reasoning} tokens of hidden reasoning` : ""}; say less, or write the content in parts`
   const limit = cause === undefined && lost.length === 0 ? undefined
-    : `${cause ?? "a tool call's argument text did not arrive whole (status completed)"}${calling > 0 ? ` after ${calling} complete call${calling === 1 ? "" : "s"}, which ${calling === 1 ? "is" : "are"} made` : ""}${lost.length === 0 ? "" : `; the call to ${loss} was lost, its argument not delivered whole`}${channel}${road}`
+    : `${cause ?? "a tool call's argument text did not arrive whole (status completed)"}${calling > 0 ? ` after ${calling} complete call${calling === 1 ? "" : "s"}, which ${calling === 1 ? "is" : "are"} made` : ""}${lost.length === 0 ? "" : `; the call to ${loss} was not executed; its received argument text is retained as a bounded draft`}${channel}${road}`
   return Object.freeze({
     items: Object.freeze(made),
     finishReason: calling > 0 ? "tool" : limit !== undefined ? "limit" : "stop",
     ...(limit === undefined ? {} : { limit, cause: cut ?? "argument_cut" }),
+    ...(lost.length === 0 ? {} : { draft: encodeJson({ incomplete: true, totalCalls: lost.length, calls: drafts }) }),
     continuation,
   })
 }

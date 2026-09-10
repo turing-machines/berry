@@ -38,6 +38,8 @@ export type Generation = Readonly<{
    * so the next generation continues from what it holds instead of reasoning it again (2026-09-09: 74 walls in one
    * run discarded 8835 s of reasoning, 19 of them spiralling again on the same question). */
   hidden?: string
+  /** Bounded incomplete output bytes, for inspection only. They are never call operands or native replay. */
+  draft?: Uint8Array
 }>
 
 export type MessagePart =

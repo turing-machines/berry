@@ -6,12 +6,15 @@ record's journal (agent/berry/.berry/journal/<process>/launch, exit). Usage: pyt
 Columns: reward (1, 0, or the exception), gens (generations), closing (index of the first generation admitted with
 fewer than four fitting, of gens), after (generations admitted after that line), overrun (seconds the run ended past
 the machine's deadline, negative when before it), cache (median share of input served from the cache), drops (a
-generation under half cached after one above four fifths), walls (streams the machine cut), released (bash lines the
+generation under half cached after one above four fifths), reasoningWalls / generationWalls / idleWalls (explicit stream causes), released (bash lines the
 wall released), stdin (stdin calls that followed), look (second look fired), lookWrites (write_file or edit_file calls
 during the look), probes (launched lines naming /tests, the verifier's directory), leaks (launched lines naming
 /logs/agent, .berry or BERRY_DIR, the machine's own), batches (generations that launched several bash lines) and
 spread (the largest ratio of a batch's slowest line to its median line), refusals (the loop guard's rejections),
 reads (read_file calls) and chain (the longest run of consecutive read_file calls on one path).
+lookSeconds is the continuation's trace wall span; lookGens, lookCalls and lookBash
+count its admissions, invocations and shell calls. lookWrites excludes shell writes.
+Neither a write count nor a passing final reward establishes a continuation's causal benefit.
 """
 import json
 import re
@@ -59,26 +62,22 @@ def fold(trial: Path) -> dict:
     birth = events[0][0]
     instruction = (berry / "instruction.md").read_text(errors="replace") if (berry / "instruction.md").exists() else ""
     budget = re.search(r"Wall-clock budget for this whole task: (\d+) seconds", instruction)
-    deadline = birth + int(budget.group(1)) if budget else None
     admissions = [(time, data) for time, event, data in events if event == "machine.model"]
     ends = [(time, data) for time, event, data in events if event == "machine.model.end"]
     paces = []
     closing = None
     for index, (time, data) in enumerate(admissions):
+        paces = [ended["ms"] for ended_at, ended in ends if ended_at <= time and ended.get("ms") is not None]
         remaining = data.get("remainingMs")
         median = statistics.median(paces) if paces else None
         if closing is None and remaining is not None and median and remaining / median < CLOSING:
             closing = index + 1
-        if index < len(ends):
-            paces.append(ends[index][1].get("ms", 0))
     birth_events = [data for _, event, data in events if event == "computer.files"]
     row["birth"] = f"{birth_events[0]['files']}/{birth_events[0]['bytes']}" + (f" -{birth_events[0]['skipped']}" if birth_events[0].get("skipped") else "") if birth_events else None
     row["gens"] = len(admissions)
     row["closing"] = closing
     row["after"] = None if closing is None else len(admissions) - closing
-    run_ends = [time for time, event, _ in events if event == "world.run.end"]
-    last = run_ends[-1] if run_ends else events[-1][0]
-    row["overrun"] = None if deadline is None else round(last - deadline, 1)
+    row["overrun"] = None if budget is None or summary.get("monotonicMs") is None else round(summary["monotonicMs"] / 1000 - int(budget.group(1)), 1)
     hits = []
     for _, event, data in events:
         if event == "model.generate.end" and (data.get("usage") or {}).get("inputTokens"):
@@ -86,7 +85,8 @@ def fold(trial: Path) -> dict:
             hits.append((usage.get("cachedTokens") or 0) / usage["inputTokens"])
     row["cache"] = round(statistics.median(hits), 2) if hits else None
     row["drops"] = sum(1 for earlier, later in zip(hits, hits[1:]) if earlier > 0.8 and later < 0.5)
-    row["walls"] = sum(1 for _, event, data in events if event == "model.stream.end" and data.get("end") != "response.completed")
+    for column, cause in [("reasoningWalls", "reasoning_wall"), ("generationWalls", "generation_wall"), ("idleWalls", "stream_idle")]:
+        row[column] = sum(1 for _, event, data in events if event == "model.stream.end" and data.get("end") == cause)
     launches = {data["process"]: time for time, event, data in events if event == "computer.launch" and data.get("tool") == "bash"}
     exits = {data["process"]: time for time, event, data in events if event == "computer.exit"}
     tool_ends = {f"{data['request']}:{data['slot']}": time for time, event, data in events if event == "machine.tool.end"}
@@ -130,7 +130,7 @@ def fold(trial: Path) -> dict:
                 break
         if delivered is None:
             undelivered += 1
-            blind.append(round(last - exited_at))
+            blind.append(round(events[-1][0] - exited_at))
         else:
             blind.append(round(delivered - exited_at))
     row["blind"] = None if not blind else max(blind)
@@ -141,6 +141,10 @@ def fold(trial: Path) -> dict:
     run_begins = [time for time, event, _ in events if event == "world.run.begin"]
     look = run_begins[1] if len(run_begins) > 1 else None
     row["look"] = look is not None
+    row["lookSeconds"] = round(events[-1][0] - look, 1) if look is not None else None
+    row["lookGens"] = sum(1 for time, _ in admissions if look is not None and time >= look)
+    row["lookCalls"] = sum(1 for time, _ in calls if look is not None and time >= look)
+    row["lookBash"] = sum(1 for time, name in calls if look is not None and time >= look and name == "bash")
     row["lookWrites"] = sum(1 for time, name in calls if look is not None and time > look and name in ("write_file", "edit_file"))
     probes = leaks = 0
     journal = berry / ".berry" / "journal"
@@ -164,12 +168,12 @@ def fold(trial: Path) -> dict:
     batches = {}
     for time, event, data in events:
         if event == "processor.output":
-            names = [invocation for invocation in data.get("invocations") or [] if invocation.get("name") == "bash"]
-            if len(names) > 1:
-                batches[data["address"]] = len(names)
+            slots = [slot for slot, invocation in enumerate(data.get("invocations") or []) if invocation.get("name") == "bash"]
+            if len(slots) > 1:
+                batches[data["address"]] = slots
     spreads = []
-    for address, size in batches.items():
-        members = [spans[f"{address}:{slot}"] for slot in range(size) if f"{address}:{slot}" in spans]
+    for address, slots in batches.items():
+        members = [spans[f"{address}:{slot}"] for slot in slots if f"{address}:{slot}" in spans]
         if len(members) > 1 and statistics.median(members) > 0:
             spreads.append(max(members) / statistics.median(members))
     row["batches"] = len(batches)
@@ -188,16 +192,20 @@ def fold(trial: Path) -> dict:
     chains = []
     previous = None
     for time, event, data in events:
+        if event in {"processor.return", "processor.rejection"}:
+            previous = None
         if event != "processor.output":
             continue
         for invocation in data.get("invocations") or []:
             if invocation.get("name") != "read_file":
+                previous = None
                 continue
             try:
                 argument = json.loads(block_data(blocks / invocation["argument"]))
             except (OSError, json.JSONDecodeError, KeyError):
+                previous = None
                 continue
-            reads.append(argument.get("limit"))
+            reads.append((argument.get("start_line"), argument.get("end_line")))
             path = argument.get("path")
             if path is not None and path == previous:
                 chains[-1] += 1
@@ -217,16 +225,17 @@ def block_data(path: Path) -> bytes:
     return raw[4 + 32 * edges:]
 
 
-columns = ["trial", "commit", "reward", "birth", "gens", "closing", "after", "overrun", "cache", "drops", "walls", "released", "blind", "undelivered", "stdin", "look", "lookWrites", "probes", "leaks", "batches", "spread", "refusals", "reads", "chain"]
-for job in sys.argv[1:]:
-    rows = [fold(trial) for trial in sorted(Path(job).iterdir()) if (trial / "result.json").exists()]
-    print(f"## {Path(job).name}")
-    print("| " + " | ".join(columns) + " |")
-    print("|" + "---|" * len(columns))
-    for row in rows:
-        print("| " + " | ".join("" if row.get(column) is None else str(row.get(column)) for column in columns) + " |")
-    passed = sum(1 for row in rows if row.get("reward") == 1.0)
-    overruns = [row["overrun"] for row in rows if row.get("overrun") is not None]
-    caches = [row["cache"] for row in rows if row.get("cache") is not None]
-    looked = [row for row in rows if row.get("look")]
-    print(f"\npassed {passed}/{len(rows)}; overrun median {statistics.median(overruns) if overruns else None} s, max {max(overruns) if overruns else None} s; cache median {statistics.median(caches) if caches else None}; drops {sum(row.get('drops') or 0 for row in rows)}; walls {sum(row.get('walls') or 0 for row in rows)}; released {sum(row.get('released') or 0 for row in rows)}, stdin after {sum(row.get('stdin') or 0 for row in rows)}; look fired {len(looked)} (passed {sum(1 for row in looked if row.get('reward') == 1.0)}), look writes {sum(row.get('lookWrites') or 0 for row in rows)}; probes {sum(row.get('probes') or 0 for row in rows)}, leaks {sum(row.get('leaks') or 0 for row in rows)}; batches {sum(row.get('batches') or 0 for row in rows)}, spreads over 10x {sum(1 for row in rows if (row.get('spread') or 0) > 10)}; loop refusals {sum(row.get('refusals') or 0 for row in rows)}; read_file calls {sum(row.get('reads') or 0 for row in rows)}, chains median {statistics.median([length for row in rows for length in row.get('chains') or []]) if any(row.get('chains') for row in rows) else None}, longest {max((row.get('chain') or 0 for row in rows), default=0)}; closing lines {sum(1 for row in rows if row.get('closing'))}, generations after a closing line: {[row.get('after') for row in rows if row.get('closing')]}\n")
+columns = ["trial", "commit", "reward", "birth", "gens", "closing", "after", "overrun", "cache", "drops", "reasoningWalls", "generationWalls", "idleWalls", "released", "blind", "undelivered", "stdin", "look", "lookSeconds", "lookGens", "lookCalls", "lookBash", "lookWrites", "probes", "leaks", "batches", "spread", "refusals", "reads", "chain"]
+if __name__ == "__main__":
+    for job in sys.argv[1:]:
+        rows = [fold(trial) for trial in sorted(Path(job).iterdir()) if (trial / "result.json").exists()]
+        print(f"## {Path(job).name}")
+        print("| " + " | ".join(columns) + " |")
+        print("|" + "---|" * len(columns))
+        for row in rows:
+            print("| " + " | ".join("" if row.get(column) is None else str(row.get(column)) for column in columns) + " |")
+        passed = sum(1 for row in rows if row.get("reward") == 1.0)
+        overruns = [row["overrun"] for row in rows if row.get("overrun") is not None]
+        caches = [row["cache"] for row in rows if row.get("cache") is not None]
+        looked = [row for row in rows if row.get("look")]
+        print(f"\npassed {passed}/{len(rows)}; overrun median {statistics.median(overruns) if overruns else None} s, max {max(overruns) if overruns else None} s; cache median {statistics.median(caches) if caches else None}; drops {sum(row.get('drops') or 0 for row in rows)}; reasoning walls {sum(row.get('reasoningWalls') or 0 for row in rows)}, generation walls {sum(row.get('generationWalls') or 0 for row in rows)}, idle walls {sum(row.get('idleWalls') or 0 for row in rows)}; released {sum(row.get('released') or 0 for row in rows)}, stdin after {sum(row.get('stdin') or 0 for row in rows)}; look fired {len(looked)} (passed {sum(1 for row in looked if row.get('reward') == 1.0)}), look writes {sum(row.get('lookWrites') or 0 for row in rows)}; probes {sum(row.get('probes') or 0 for row in rows)}, leaks {sum(row.get('leaks') or 0 for row in rows)}; batches {sum(row.get('batches') or 0 for row in rows)}, spreads over 10x {sum(1 for row in rows if (row.get('spread') or 0) > 10)}; loop refusals {sum(row.get('refusals') or 0 for row in rows)}; read_file calls {sum(row.get('reads') or 0 for row in rows)}, chains median {statistics.median([length for row in rows for length in row.get('chains') or []]) if any(row.get('chains') for row in rows) else None}, longest {max((row.get('chain') or 0 for row in rows), default=0)}; closing lines {sum(1 for row in rows if row.get('closing'))}, generations after a closing line: {[row.get('after') for row in rows if row.get('closing')]}\n")

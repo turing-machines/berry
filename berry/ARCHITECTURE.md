@@ -470,7 +470,7 @@ for the model adapter. `line` uses `[sha256:<12 hex>]`, one newline, then conten
 `address` uses `[address=sha256:<12 hex>]`, one newline, then content.
 `xml` uses `<block address="sha256:<12 hex>">`, one newline, content, one newline
 and `</block>`. The default is `line`; the current catalog selects `line` for
-GPT-5-mini and `xml` for MiniMax-M3. One selected format renders system, argument,
+GPT-5-mini and `address` for MiniMax-M3. One selected format renders system, argument,
 messages, media sources and tool descriptions for the entire provider request.
 The common metadata instruction is added once to that request's instructions.
 Changing presentation writes no Blocks and does not change opaque continuation
@@ -721,9 +721,9 @@ No `previous_response_id` or provider-stored conversation owns execution state.
 Tool schemas explicitly retain `strict: false`: absent optional operands cannot
 be normalized into required null placeholders. Completed responses with function
 calls yield `tool`; otherwise they yield `stop`. Under a cut, the output limit's
-or the generation wall's, the calls whose argument text arrived whole are made
+or a stream wall's, the calls whose argument text arrived whole are made
 and the generation yields `tool` with the cut named as its limit; a call whose
-argument did not arrive whole is dropped and named, whatever status the
+argument did not arrive whole is refused and retained as a diagnostic draft, whatever status the
 provider spells on it, since a cut argument repairs into a whole one that says
 something else; a cut that made no call yields `limit`. Partial batches on the
 input side and unsupported statuses fail before Processor execution.
@@ -801,9 +801,17 @@ enter the window as one. The cut rests: they stand as a content Block the
 rejection names, with the usage the provider counted, so a return cycle may
 reuse them and a cut is a fact of the record, never a loss. Complete calls are
 made under a cut: a call whose argument arrived whole before the limit or the
-wall is an act and is executed; only the call in flight is lost, and the
-output event names the loss after the receipts, since a cut argument repairs
-into a whole one that says something else. One wall: under a clock the wall is the clock's share alone, never
+wall is an act and is executed. Incomplete arguments remain diagnostic bytes,
+never executable calls. The adapter retains their UTF-8 prefixes and explicit
+byte coverage in one JSON draft bounded to 256 KiB, including metadata; omitted
+calls are counted. Processor stores these bytes as an ordinary Block. A rejection
+retains it through its existing value; an output with complete calls holds a
+draft edge and projects its address after their receipts. Recovery text states
+that the call was not executed and names the retained draft; it does not suggest
+tools absent from the frame. The draft grants no
+authority and is never native continuation or an accepted answer. A cut argument
+must not be repaired into a whole one that says something else.
+One reasoning wall: under a clock the wall is the clock's share alone, never
 below this machine's median generation as the record measures it (the wall
 stands above the pace), and the character wall stands only where no clock
 does. The generation ends before the reserve: the whole generation, hidden
@@ -828,9 +836,16 @@ an unverified per-generation `none` request leaves the endpoint default. Protoco
 names never select a reasoning minimum in Machine, Processor or governor.
 The composition's reasoning wall bounds the spiral itself: under
 `BERRY_REASONING_CHARS` a generation streams, and hidden reasoning past the
-wall before any visible item ends it in flight as that same empty limited
+wall before any substantive visible output ends it in flight as that same empty limited
 generation, at the wall's cost rather than the output ceiling's; an endpoint
-that streams no hidden reasoning never reaches the wall. The wall in the
+that streams no hidden reasoning can still reach the time wall by silence. An
+empty item header is not visible progress. Independently, a streaming request
+has a silence bound (`BERRY_MODEL_STREAM_IDLE_MS`, default 60000): nonempty text,
+argument or reasoning deltas and completed items reset it, headers and empty
+deltas do not. This timer runs even when no event arrives. It aborts with
+`stream_idle`, preserving completed items and incomplete drafts through the same
+codec as other cuts. The generation deadline and caller cancellation still bind;
+continuous progress does not extend the total generation budget. The wall in the
 budget's unit: under a deadline the composition also passes each generation
 `reasoningWallMs`, `BERRY_REASONING_SHARE` (default 0.2) of the remaining wall
 clock under the ceiling `BERRY_REASONING_CEILING_MS` (default 120000) and
@@ -867,6 +882,11 @@ an ordinary JSON value `{error}` completed through that invocation. It never
 cancels sibling invocations. Cancellation and failures outside an executor
 boundary still abort the run.
 
+Pinned system and argument addresses remain visible after every base move,
+including an empty argument in an inherited frame. Their labels are emitted
+from Context metadata; pruning must not rely on finding their spellings in
+ordinary message text alone.
+
 Context compilation is not Memory and creates no Blocks. Recompiling the same head
 yields the same context.
 
@@ -888,7 +908,10 @@ it is not a later argument of the caller. These are message projections, not
 additional graph events or adapter-authored execution instructions.
 The compactor runs under its own instructions, existing tools, Model selection,
 shared run budget and cancellation. Its own steps are bounded by
-min(12, configured frameSteps) per run. It does not automatically compact itself.
+min(2, configured frameSteps) per run: return the supplied snapshot directly, or
+use one generation for missing evidence before the final note. It does not
+automatically compact itself. The note preserves the artifact and input version
+each check consumed and leaves unverified transformations explicit.
 The return cycle holds for every frame: the observation before a frame's last
 admitted generation says so, and the Processor compiles that window with the
 same tools declared and no call accepted (`toolChoice: none`; a call made
@@ -1008,7 +1031,16 @@ data preview obeys this same bound, including when its bytes are canonical JSON.
 A result Block no
 larger than that limit is rendered completely. For a larger Block the compiler
 renders its first `resultBytes`, its exact Address and total byte length, and a
-canonical `load {from, start_line, end_line}` continuation (the line is the unit: a window over text is a range of lines, 1-based and inclusive, the unit every coding agent and every shell line converged on, and its name carries the unit so no byte prior reads it; shown lines are numbered as `cat -n` numbers them, so a line seen is a line the model can name in an edit or the next range; words have no byte windows; a value that is not text is shown by its head as hexadecimal and placed on the computer with write_file {from} for the rest). Its complete bytes remain
+canonical `load` continuation. Ordinary text uses `start_line/end_line`, 1-based
+and inclusive, with displayed line numbers. A long line or binary value must
+remain completely readable in a frame with no computer: `start_byte/end_byte`
+select a 0-based, end-exclusive byte span of any Block. The two units cannot be
+mixed. Byte windows show valid UTF-8 or exact hexadecimal; their next range
+starts at the first byte not shown and is bounded by the same result allowance.
+They always return the original Block Address, never mint a slice Block.
+Text defaults to lines; a clipped line supplies its exact byte continuation.
+External file placement is an optional World operation, not a prerequisite for
+reading Memory. Its complete bytes remain
 unchanged in Memory. This law depends only on Block size, never on which Tool
 returned it; adapter-specific representations may improve semantics but cannot
 widen the Context boundary.
@@ -1073,12 +1105,15 @@ domain of an operation, not a type of Address or a stored classification of
 Blocks. Every Block remains available under the other interpretations their
 operations permit. All visible addresses remain available to load, store and
 mention in final speech. Named tools remain available through their existing
-direct bindings. The last word is asked again: a rejected generation decided nothing and does
-not count against the frame's limit (the run's budget and the clock still
-bound it), so a frame at its last generation whose words were refused is
-asked for its return once more instead of ending without one (a live
-compactor called a tool at its last generation, was refused, and died on its
-limit with no note). The return stands when children join: a frame that returned
+direct bindings. Final admission is monotonic within a computation's run: once
+admitted for final words, later admissions cannot reopen tool execution. A rejected
+final attempt gets at most one recovery, for roots at their deadline reserve and
+children at their frame limit alike. Both attempts count as actual admissions;
+the recovery may exceed the local frame limit by one but never the shared run
+budget or deadline. Further refusal leaves the root exhausted and resumable, or
+ends a limited child with an invocation failure. Resolving a run does not imply
+a return: external runners label only terminal state as returned. The return
+stands when children join: a frame that returned
 at its last admitted generation while children were open is not ended by its
 limit when they land; their results are recorded after the return as evidence
 and the frame is terminal, joined with that return. The answer is not its
@@ -1280,7 +1315,12 @@ participate in register restoration or execution semantics.
 Machine observations also delimit state folds, model generations, connected
 handlers, and runs. Composition assigns severity and measures diagnostic elapsed
 time with an explicitly supplied host clock. Diagnostic timing and counters are disposable
-projections, never graph facts or scheduling inputs. Model-visible measurements
+projections, never graph facts or scheduling inputs. Window prefixes and cycle
+intervals belong to one computation's drive, not a global last-window slot shared
+with concurrent children. Window diagnostics name their decision head, run and
+invocation. Folds join model completions by head and compactions through their
+recorded frame/request identities; missing attribution is unknown, never zero.
+A changed projection prefix is not lost Memory. Model-visible measurements
 are supplied through the separate recorded observation transition below, never
 by consuming diagnostic observer callbacks. Cancellation is a lifecycle
 outcome; rejected proposals and contained executor failures are warnings;
@@ -1541,9 +1581,13 @@ before and after it (`world/workspace.ts`, `Files.survey`, never entering
 a changed or removed file with the address its bytes stand at when the machine
 had seen them and the road back, `write_file {path, from}` (db-wal-recovery
 2026-09-09: an open unlinked the file the machine had listed, and eleven runs
-searched the record for a copy it never held); a silent wall names a last stage that
-holds its input (`| tail`, `| head`, `| sort`) as the reason nothing was said
-yet; a signal that ends a line is spelled with its meaning; and an event past
+searched the record for a copy it never held). Receipts report observed exit
+status, signal, streams and process liveness. They do not parse a shell command
+to infer which stages ran, why output is absent or which process sent a signal.
+A numeric exit code alone does not prove termination by a signal or utility.
+There is no independent `ok` flag on a shell receipt: exitCode, signal and any
+released process state are the observed outcome, not a task-success judgment.
+A signal actually observed at process exit is spelled with its meaning; an event past
 the inline bound rests as a Block the receipt names, like a bash stream, so a
 burst never hides the exit. Liveness rides the receipt of a process that goes
 on: the computer states the kernel's numbers on its process group, the CPU
@@ -1561,9 +1605,7 @@ is killed whether or not the shell has exited, so a child that ignores SIGTERM
 (apt-get, a daemon) does not outlive the stop; `left` names what escaped the
 group, sampled after the kill. The receipt fits its window: both streams share one inline bound, so
 a receipt is read whole and never as a partial view of itself, and a stream past
-the bound names the part shown beside its address and size. An exit by SIGPIPE
-(141) names the stages after the pipeline that did not run under pipefail, so
-a skipped act is said in the same sentence as the cut stream. A process is
+the bound names the part shown beside its address and size. A process is
 named by its request and slot, and the window speaks short for processes as
 for blocks: the request's first twelve characters and the slot resolve when one
 attached process carries them. A released line's stdin waits, by default, the
@@ -1600,7 +1642,13 @@ which no machine saw, says so (`unknown`). The bound of a journal: a process tha
 more than `BERRY_JOURNAL_BYTES` (64 MiB) is stopped, since nothing can read
 what nobody keeps, and its exit names the byte (`overflow`). The meter: a line
 repeated three times or more in a row is projected once and counted, so a
-poll's refrain costs the window one line. Receipt projection lives in
+poll's refrain costs the window one line. Every computer receipt uses one
+projection: its streams share a byte allowance, including Unicode previews,
+and every retained stream and explicitly referenced file version is an edge
+of the receipt. Bundle replay therefore retains the bytes its addresses name.
+Outside stream text stays literal, even when it resembles a reference; only
+the receipt producer's explicit links establish graph provenance.
+Receipt projection lives in
 world/receipt.ts; the tools, their grammar and the process table in
 world/computer-tools.ts; the host's journal, group and priority in
 adapters/host-computer.ts.
@@ -1617,11 +1665,11 @@ computer and reads them, never as pipes the machine holds, so letting a process
 go costs it nothing and a background child a shell line leaves behind does not
 hold the line. The isolated computer is a sandbox that ends with the machine,
 by its own declaration, and every process in it ends with the sandbox. `bash` runs one command line
-to termination: its receipt is data whatever the status (`ok`, `exitCode`,
+to termination: its receipt is data whatever the status (`exitCode`,
 `signal`, `ms`, both streams), a stream past the inline bound rests once as its
 own Block the receipt names with its head, and the foreground wall is data too:
-past `timeoutMs` the process is stopped and the receipt says so with everything
-it said, and no wait outlives the run: under a deadline every wait stands at
+past `timeoutMs` the wait ends and the process remains attached; the receipt
+names its identity and everything it said, and no wait outlives the run: under a deadline every wait stands at
 the lesser of what was asked and the run's remaining wall clock, which the
 machine hands each invocation as `remainingMs`. `spawn` starts a persistent process, `stdin` writes typed text or bytes
 from an argument edge and observes bounded output, and `stop` terminates it.
@@ -1646,6 +1694,9 @@ The filesystem port observes and reproduces the external value algebra
 `file(size, read-bytes) | directory(name -> value)` beneath one confined root. It knows
 nothing about Address or Block. The `/workspace` and `/tmp` spellings exist
 only under isolation, where the sandbox binds them identically for the shell;
+hidden host state is masked and made read-only before workspace bindings can
+cover its host path. Locating state beneath host `/tmp` must not prevent commands
+from starting or expose the hidden state through the sandbox's `/tmp`.
 without isolation neither the file port nor the shell translates a path, and
 the file port's confinement is the host's root, as the shell's is: a spoken path
 means one thing in both, and relative paths still resolve in the workspace. File tools alone translate that algebra to and
@@ -1705,7 +1756,52 @@ The public wire contains plain JSON and imports no runtime type. It exposes no
 source symbols, paths, namespace, payload type, process registry, or mutable
 copy of a register.
 
-## 17. Game evaluation boundary
+## 17. Evaluation boundary
+
+Task acceptance is application policy. Terminal work derives conditions from the
+original request and tests the current destination artifact through its required
+public use. Altering inputs, defaults or the check changes what is established;
+a receipt address adds no evidence beyond its actual observation. Completion
+checks seek a counterexample to the least supported condition. A failed or
+untested required condition is reported as incomplete. This teaching stands in
+one seed definition; runners supply continuation and remaining time, not another
+acceptance policy or paths inferred from prose. Artifact facts enter through the
+ordinary Computer tools. Benchmark summaries retain the first return and each
+continuation's bounds, cost and final head even when the continuation faults;
+they do not turn the Model's return into an external success verdict.
+
+The seed's `acceptance` routine reconstructs this contract in an ordinary child
+frame. Shell, workflow and language offer it directly. Its argument carries the
+original task reference, ordered operator corrections and optional evidence
+references; it receives no implicit caller history and no Computer tools.
+It reads the original task before candidate claims and returns ordinary JSON
+criteria, evidence gaps and a next check. This is advice, not a new verdict type,
+Memory operation or completion gate. The caller performs any missing observation
+and owns completion. Invocation follows request → fork → join under existing
+shared bounds. The seed teaches when to call after extended work or a change of
+approach; the scheduler has no special acceptance timer or hidden invocation.
+
+`diagnose`, `counterexample` and `replan` follow the same ordinary routine law.
+They answer distinct questions: a failure's competing causes and next experiment,
+concrete cases that could falsify a candidate, and a revised route preserving the
+original goal. Shell, workflow and language offer them directly. Their addressed
+inputs grant evidence, their frames have no implicit caller history or Computer,
+and their JSON reports carry no verdict authority. The caller selects a relevant
+routine and executes its proposed observation or action; neither repeated reviews
+nor model-generated explanations substitute for new evidence.
+The shared `routine-work` teaching is transcluded into shell, workflow and
+language. It owns the selection triggers, addressed handoff, wait discipline and
+the caller's duty to execute a report's proposed observation. Routines remain
+callable descriptors; the teaching adds no runtime state or scheduler policy.
+
+Task-level evaluations and Terminal-Bench boot the production Composition and
+complete seed rooted at shell. Fixtures, workspace, ordinary operator input and
+explicit deployment bounds may differ; Models, tool binding, prompt assembly and
+scheduling follow the production path. An evaluator must not silently replace
+shell with a teaching, remove routines or inject scripted generations and claim
+production task performance. Isolated mechanism witnesses remain explicitly
+separate. Evaluation artifacts preserve the graph closure identifying the actual
+program; focused task evaluations also export its Bundle and initial Context.
 
 Game acceptance is an application policy in scripts, not Processor termination.
 An evaluation return triggers independent verification: snapshot source bytes,

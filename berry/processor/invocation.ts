@@ -139,14 +139,12 @@ export const encodeInvocation = (invocation: Invocation): Readonly<{ tool: strin
  * batch is the number of invocations the same generation launched alongside, one when it launched this alone. */
 export type ToolInvocation = Pick<Invocation, "tool" | "argument"> & Readonly<{ request: Address; slot: number; remainingMs?: number; batch?: number }>
 
-/** The line is the unit: a window over a text value an invocation returns is a range of lines, 1-based and
- * inclusive; the projection shows it and states the next range in the spelling its tool supplies. Words have no
- * byte windows; a value that is not text is shown by its head and placed on the computer for the rest. */
+/** Lines are 1-based and inclusive; byte spans are 0-based and end-exclusive. The explicit unit is never inferred. */
 /** The window a tool's arguments ask of its value: the lines, and the name the value answers to (a path), so a receipt
  * in a batch names the argument it answers in its own value (financial-document-processor 2026-09-10: ten read_file
  * receipts of {address, content}, the path only in the call list, a count of ten slipped and a memo was filed with
  * another file's amounts). A window from line 1 without an end is the whole value's, shown as a whole value is. */
-export type Window = Readonly<{ kind: "lines"; start: number; end?: number; name?: string; continuation: (nextLine: number, span: number) => string }>
+export type Window = Readonly<{ kind: "lines" | "bytes"; start: number; end?: number; name?: string; continuation: (next: number, span: number) => string }>
 
 export interface Tool {
   readonly definition: ToolDefinition

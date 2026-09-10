@@ -61,7 +61,7 @@ let failed = false
 
 const suites = await Promise.allSettled(models.map(async name => {
   const logger = new Logger("eval", new LogConfig("debug"), new StderrSink(join(directory, `${encodeURIComponent(name)}.jsonl`)))
-  const factory = name === "scripted" ? undefined : new ModelFactory({ catalog, environment: process.env, maxConcurrency: 2, maxAttempts: 2, timeoutMs: limits.requestTimeoutMs, maxRequestBytes: 8 * 1024 * 1024, fetch: globalThis.fetch, log: logger.channel("model"), wire: WireDirectory.fromEnvironment(process.env) })
+  const factory = name === "scripted" ? undefined : new ModelFactory({ catalog, environment: process.env, maxConcurrency: 2, maxAttempts: 6, timeoutMs: limits.requestTimeoutMs, streamIdleMs: 60_000, maxRequestBytes: 8 * 1024 * 1024, fetch: globalThis.fetch, log: logger.channel("model"), wire: WireDirectory.fromEnvironment(process.env) })
   const providerModel = factory?.create(name, { maxOutput: limits.maxOutput })
   for (let run = 1; run <= runs; run += 1) for (const scenario of scenarios) {
     const prefix = join(directory, `${encodeURIComponent(name)}-${scenario}-${run}`)
@@ -147,7 +147,7 @@ const suites = await Promise.allSettled(models.map(async name => {
             readerContexts.push(context)
             const loaded = context.messages.some(message => message.role === "tool" && message.address === reference(prepared.artifact))
             generation = (scenario === "artifact" || scenario === "repeated") && !loaded
-              ? ScriptedModel.call("load", { from: reference(prepared.artifact), offset: 5000, length: 4096 })
+              ? ScriptedModel.call("load", { from: reference(prepared.artifact), start_byte: 5000, end_byte: 9096 })
               : ScriptedModel.say(JSON.stringify(prepared.expected))
           }
         } else {

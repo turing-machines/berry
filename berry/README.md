@@ -53,12 +53,30 @@ final message + provider stop -> addressed caller result
 runtime Bundle or program registry. Equal sources derive the same root Address;
 an edit derives a new closure, and both versions remain callable while reachable.
 The seed's `shell` keeps `language` as a callable ContextDescriptor, the
-on-demand guide for program development, and names its skills with `[[name]]`
-references: `computer-work` and `terminal-work` are teachings whose system
-Blocks the linker spells into the shell's system text and links as edges, so
-the model loads one into its frame with `load` when the shell's selection rule
-names its situation. A skill's callable form is not linked unless a definition
-lists it under `tools`.
+on-demand guide for program development. `computer-work` and `terminal-work`
+are transcluded into shell and workflow from birth; their text does not require
+a separate load. A routine is callable when a definition lists it under `tools`.
+`routine-work` is transcluded into shell, workflow and language; it explains
+why to use each focused routine, when to call it and how to act on its report.
+
+Shell, workflow and language offer four focused routines. Their bodies become
+system text only in the separate frame opened by an invocation:
+
+| Routine | Addressed arguments | Report |
+|---|---|---|
+| `acceptance` | `task`, optional ordered `corrections` and `evidence` | Original criteria, supporting observations, gaps and `next_check` |
+| `diagnose` | `task`, `failure`, optional ordered `corrections` and `attempts` | Facts, competing causes and a discriminating `next_check` |
+| `counterexample` | `task`, `candidate`, optional ordered `corrections` and `evidence` | Concrete adversarial cases, expected outcomes and `next_check` |
+| `replan` | `task`, `state`, optional ordered `corrections` | Reusable results, failed assumptions, short plan and `next_action` |
+
+Supply visible references to original task Blocks and actual observations, not
+rewritten success claims. These routines read Memory without an implicit copy of
+caller history or Computer tools. They return ordinary JSON; the caller performs
+the proposed check or action and owns completion. Seed policy teaches when to
+call the relevant routine, without automatic scheduler hooks or repeated calls
+on unchanged evidence. The existing shared step/time bounds still apply.
+Updated seed definitions are compiled on a fresh machine start; an existing
+head retains its immutable program closure and is not silently rewritten.
 At the Model boundary `sha256:<64 lowercase hex>` is a reference literal and
 must name a visible Block. The `sha256:` prefix is reserved: malformed references
 are errors when supplied as standalone operands. Complete reference tokens inside
@@ -255,9 +273,17 @@ Raw `call` is offered only when visible callable references exist, and its targe
 schema lists those references. Named tools retain their direct bindings.
 `BERRY_MAX_OUTPUT` caps one generation's output below the catalog ceiling.
 `BERRY_REASONING_CHARS` (32768) is the reasoning wall: under it a generation
-streams, and hidden reasoning past the wall before any visible item ends the
+streams, and hidden reasoning past the wall before substantive visible output ends the
 generation as an empty limited one, prompting the effort governor to reduce reasoning; 0
-removes the wall and the stream.
+removes that reasoning bound. `BERRY_MODEL_STREAM_IDLE_MS` (60000) separately
+bounds stream silence, including after visible output starts. Headers and empty
+deltas do not count as progress. The total generation deadline still applies.
+Incomplete tool arguments are retained as bounded diagnostic bytes with an
+address and byte coverage; they are never repaired into executable calls.
+`load` can read their complete contents without a computer: use line bounds for
+ordinary text, or `start_byte` / `end_byte` (0-based, end-exclusive) for long
+lines and binary Blocks. Do not mix line and byte bounds. Partial views supply
+the next range and retain the whole Block's address.
 One retry mechanism covers route, rate, server and connection failures with
 capped backoff: `BERRY_MODEL_ATTEMPTS` (12) bounds the count and
 `BERRY_MODEL_PATIENCE_MS` (300000) the wall; the provider SDK retries nothing
@@ -272,6 +298,32 @@ does not estimate a model's token window or automatically summarize history.
 ## Verification
 
 Requires Node 24 or newer.
+
+The acceptance-review eval uses paired sufficient/insufficient receipts outside
+the benchmark tasks. It measures evidence interpretation, not end-to-end task
+success. Run `node scripts/acceptance-eval.ts minimax-m3`; `EVAL_DIR` selects its
+artifact directory and `EVAL_BASELINE_POLICY` optionally selects another
+terminal-work definition for paired comparison. Both positive and negative
+cases must pass; blanket refusal is not success. Compaction fidelity is measured
+separately by `node scripts/compaction-eval.ts --runs 1 minimax-m3`.
+
+`node scripts/acceptance-action-eval.ts minimax-m3` measures executed repairs:
+each workspace starts with a passing but insufficient check and a false completion
+claim. The Model receives real Computer receipts and must inspect and repair the
+deliverable. Independent oracles run outside its conversation and workspace.
+It starts the same production `Composition` as Terminal-Bench, with the complete
+seed rooted at `shell`, real connected tools, normal scheduling and live Models
+for every frame. There is no reduced prompt, scripted first generation, forced
+fork, disabled routine or policy replacement. `EVAL_BASELINE_POLICY` is refused.
+`EVAL_DIR` and `EVAL_RUNS` select artifacts and repetitions; `EVAL_DEADLINE_S`
+(180) and `EVAL_STEPS` (64) bound each trial through ordinary runtime configuration.
+`EVAL_ROUTINES=natural` lets the Model select routines; `requested` adds an ordinary
+operator instruction asking for a named routine. `both` (default) pairs these two
+task variants under the identical full seed. Requested calls remain the Model's
+actions, not evaluator-injected events. Results include the actual root Address,
+initial Context, complete record Bundle, diagnostic trace, routine calls, report
+shape and independent artifact correctness. These small synthetic tasks are not
+a Terminal-Bench score or a comparison against a system without routines.
 
 ```sh
 npm run arch

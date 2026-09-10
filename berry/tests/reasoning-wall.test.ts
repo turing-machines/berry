@@ -13,6 +13,61 @@ const delta = (n: number): string => frame({ type: "response.reasoning_text.delt
 const modelOptions = (fetch: typeof globalThis.fetch, reasoningWall: number) =>
   ({ provider: "openrouter" as const, key: "fixture", model: "fixture-model", maxOutput: 4096, maxRequestBytes: 100_000, maxAttempts: 1, timeoutMs: 1000, reasoningWall, fetch })
 
+test("empty call headers cannot disarm the reasoning wall", async () => {
+  let sent = false
+  const fetch: typeof globalThis.fetch = async () => new Response(new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (sent) return new Promise(() => undefined)
+      sent = true
+      controller.enqueue(new TextEncoder().encode(created + frame({ type: "response.output_item.added", output_index: 0, item: { type: "function_call", call_id: "call", name: "store", arguments: "", status: "in_progress" } })))
+    },
+  }), { headers: { "content-type": "text/event-stream" } })
+  const generation = await new ResponsesModel({ ...modelOptions(fetch, 1000), streamIdleMs: 1000 }).generate(context, undefined, { reasoningWallMs: 60, generationWallMs: 500 })
+  assert.equal(generation.cause, "reasoning_wall")
+  assert.equal(generation.items.length, 0)
+})
+
+test("the idle wall retains partial arguments, while substantive progress resets it and cancellation wins", async () => {
+  for (const mode of ["stall", "progress", "cancel"] as const) {
+    let sequence = 0
+    let closed = false
+    const cancellation = new AbortController()
+    const call = { type: "function_call", call_id: "call", id: "fc", name: "store", arguments: "", status: "in_progress" }
+    const chunks = ['{"value":"', "a", "b", "c", '"}']
+    const fetch: typeof globalThis.fetch = async () => new Response(new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (closed) return
+        if (sequence === 0) {
+          sequence += 1
+          controller.enqueue(new TextEncoder().encode(created + frame({ type: "response.output_item.added", output_index: 0, item: call }) + frame({ type: "response.function_call_arguments.delta", output_index: 0, delta: chunks[0] })))
+          if (mode === "cancel") cancellation.abort(new Error("caller ended"))
+          return
+        }
+        if (mode !== "progress") return new Promise(() => undefined)
+        await new Promise(resolve => setTimeout(resolve, 30))
+        if (closed) return
+        const event = sequence < chunks.length
+          ? { type: "response.function_call_arguments.delta", output_index: 0, delta: chunks[sequence++] }
+          : { type: "response.completed", response: { status: "completed", output: [{ ...call, arguments: chunks.join(""), status: "completed" }] } }
+        controller.enqueue(new TextEncoder().encode(frame(event)))
+        if (sequence === chunks.length && event.type === "response.completed") controller.close()
+      },
+      cancel() { closed = true },
+    }), { headers: { "content-type": "text/event-stream" } })
+    const run = new ResponsesModel({ ...modelOptions(fetch, 1000), streamIdleMs: 100 }).generate(context, cancellation.signal, { reasoningWallMs: 500, generationWallMs: 1500 })
+    if (mode === "cancel") { await assert.rejects(run); continue }
+    const generation = await run
+    if (mode === "stall") {
+      assert.equal(generation.cause, "stream_idle")
+      assert.equal(generation.items.length, 0)
+      assert.ok(generation.draft !== undefined && new TextDecoder().decode(generation.draft).includes("keptBytes"))
+    } else {
+      assert.equal(generation.finishReason, "tool")
+      assert.deepEqual(generation.items, [{ kind: "call", tool: "store", arguments: { value: "abc" } }])
+    }
+  }
+})
+
 test("the reasoning wall ends a streamed spiral in flight: an empty limited generation, the request aborted", async () => {
   let signal: AbortSignal | null | undefined
   let cancelled = false

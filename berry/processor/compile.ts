@@ -108,16 +108,28 @@ const blockText = (block: Block, resultBytes: number, window?: Window): string =
   let data: string
   let position = ""
   let whole = false
-  if (text !== undefined) {
+  if (window?.kind === "bytes" || text === undefined) {
+    const start = window?.kind === "bytes" ? Math.min(window.start, bytes.length) : 0
+    let end = Math.min(bytes.length, window?.kind === "bytes" ? window.end ?? bytes.length : bytes.length, start + resultBytes)
+    let encoding = "UTF-8"
+    try { data = decodeUtf8(bytes.subarray(start, end)) } catch {
+      encoding = "hexadecimal"
+      end = Math.min(end, start + Math.max(1, Math.floor(resultBytes / 2)))
+      data = encodeHex(bytes.subarray(start, end))
+    }
+    whole = start === 0 && end === bytes.length
+    position = `value ${address} · ${bytes.length} bytes · showing bytes ${start}:${end} (0-based, end-exclusive), ${encoding}${end < bytes.length ? `; continue with load {"from":"${address}","start_byte":${end},"end_byte":${Math.min(bytes.length, end + resultBytes)}}` : " (end)"}`
+  } else {
     const lines = textLines(text)
     const span = shownLines(lines, resultBytes, window)
     const first = span.first
     let shown = lines.slice(first - 1, span.last)
     let cut = ""
     if (shown.length === 1 && Buffer.byteLength(shown[0]!) > resultBytes) {
-      // One line past the bound: its head, and the road to the rest on the computer.
+      // Line paging cannot reach the tail of a single long line. Its byte continuation needs no host capability.
       const head = Buffer.from(shown[0]!).subarray(0, resultBytes).toString("utf8").replace(/\uFFFD+$/, "")
-      cut = ` · line ${first} is ${Buffer.byteLength(shown[0]!)} bytes and is shown to its ${Buffer.byteLength(head)}th byte; write_file {path, from} places the whole value on the computer to read there (cut -c)`
+      const nextByte = Buffer.byteLength(lines.slice(0, first - 1).map(line => `${line}\n`).join("")) + Buffer.byteLength(head)
+      cut = ` · line ${first} is ${Buffer.byteLength(shown[0]!)} bytes and is shown to its ${Buffer.byteLength(head)}th byte; continue with load {"from":"${address}","start_byte":${nextByte},"end_byte":${Math.min(bytes.length, nextByte + resultBytes)}}`
       shown = [head]
     }
     // Lines are numbered as cat -n numbers them, so a line seen is a line the model can name in an edit or a range.
@@ -126,14 +138,9 @@ const blockText = (block: Block, resultBytes: number, window?: Window): string =
     const last = first - 1 + shown.length
     const pageSpan = window?.end === undefined ? shown.length : Math.max(1, window.end - (window.start ?? 1) + 1)
     whole = first === 1 && last >= lines.length && cut === ""
-    position = whole ? "" : last < lines.length
+    position = whole ? "" : cut !== "" ? `value ${address} · ${lines.length} lines · showing lines ${first}:${last}${cut}` : last < lines.length
       ? `value ${address} · ${lines.length} lines · showing lines ${first}:${last}${cut}; continue with ${(window?.continuation ?? ((next, count) => `load {"from":"${address}","start_line":${next},"end_line":${next + count - 1}}`))(last + 1, pageSpan)}`
       : `value ${address} · ${lines.length} lines · showing lines ${first}:${last}${cut} (end)`
-  } else {
-    const end = Math.min(bytes.length, Math.floor(resultBytes / 2))
-    data = encodeHex(bytes.slice(0, end))
-    whole = end === bytes.length
-    position = `value ${address} · ${bytes.length} bytes · not UTF-8 text, shown as hexadecimal${whole ? "" : ` to byte ${end}; write_file {path, from} places the whole value on the computer to read there (xxd, dd)`}`
   }
   const edges = block.edges.length === 0 ? "" : `edges {${block.edges.map((edge, index) => `${index}: ${reference(edge)}`).join(", ")}}`
   const notice = position === "" ? "" : whole ? position : `Partial view of this Block. Content outside the shown range has not been read in this response; absence from this excerpt is not absence from the Block. ${position}`
@@ -175,7 +182,7 @@ const sampleOf = (block: Block): Json => {
 }
 
 const describeValue = (block: Block, resultBytes: number, window?: Window): Readonly<Record<string, Json>> => {
-  const whole = window === undefined || (window.start === 1 && window.end === undefined)
+  const whole = window === undefined || (window.kind === "lines" && window.start === 1 && window.end === undefined)
   const value = whole && block.data().length <= resultBytes ? inlineValue(block) : undefined
   return { address: reference(block.address), ...(window?.name === undefined ? {} : { path: window.name }), ...(value === undefined ? { content: blockText(block, resultBytes, window) } : { value }) }
 }
@@ -537,7 +544,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
           // road to load them is one the model does not take (circuit-fibsqrt 2026-09-10: 23 refused generations over
           // 5 kB, 761 kB of working never loaded, the argument restarted each time; 0 loads in 111 generations).
           : ` The words of the rejected generation stand at ${reference(event.value)} as data, not as a decision: load reads them.${restsWhole(memory, event.value, "The words, whole, as they were said:")}`
-        return { role: "user", source: "machine", rejection: true, content: [{ kind: "text", text: `generation rejected: ${event.reason}\nThe whole generation was discarded; nothing of it was recorded but this reason${event.value === undefined ? "" : " and its words"}, and everything before it stands as recorded: the record, the files and the processes are as the last receipt left them.${rests} Produce the whole response again, corrected.` }] }
+        return { role: "user", source: "machine", rejection: true, content: [{ kind: "text", text: `generation rejected: ${event.reason}\nNo proposed call or answer was accepted. Everything before it stands as recorded: the record, the files and the processes are as the last receipt left them.${rests} Retained bytes are diagnostic data, never executable calls. Inspect and reuse useful evidence; correct the rejected proposal instead of repeating its work.` }] }
       }
       // The newest rejection rides whole and the one before it steps back to a line: one road, one chain in the window.
       if (newestWall !== undefined) messages[newestWall.index] = newestWall.older
@@ -565,7 +572,8 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       else messages.push({ role: "assistant", ...(words.length === 0 ? {} : { address: reference(event.contentAddress ?? address) }), content: contentParts(memory, words), ...(calls.length === 0 ? {} : { calls }), ...continuationProjection(memory, event) })
       // A cut that ended the generation after complete calls: the calls were made, and the loss is stated after their
       // receipts, where the deferred delivery lands it.
-      if (event.limit !== undefined) deliver({ role: "user", source: "machine", content: [{ kind: "text", text: `This generation was cut: ${event.limit}` }] })
+      if (event.draft !== undefined) { addresses.add(event.draft.toString()); kept.add(event.draft.toString()) }
+      if (event.limit !== undefined) deliver({ role: "user", source: "machine", content: [{ kind: "text", text: `This generation was cut: ${event.limit}${event.draft === undefined ? "" : ` Incomplete argument bytes stand at ${reference(event.draft)} as diagnostic data, never as an executable call. Load reads the captured prefix and its byte coverage; inspect it before completing a new call.`}` }] })
     }
     if (event.kind === "return") {
       const block = memory.get(event.value)!
@@ -634,7 +642,9 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   messages.splice(0, start)
   if (start > 0 || inherited) {
     // A spelling in the window, whole or short, prints every candidate address it names.
-    const printed = new Set<string>()
+    // Their labels are rendered from Context metadata by the adapter, after this pruning pass. Even an empty
+    // argument remains displayed and addressable; scanning only prose removed it from inherited frames.
+    const printed = new Set<string>([systemAddress.toString(), invoked.argument.toString()])
     const mark = (text: string): void => {
       for (const token of spokenReferences(text)) {
         const hex = token.slice(7)

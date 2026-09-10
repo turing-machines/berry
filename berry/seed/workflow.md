@@ -40,6 +40,10 @@ parameters:
         notes, read files and earlier reports; the part loads them instead of
         rediscovering them.
 tools:
+  - acceptance
+  - diagnose
+  - counterexample
+  - replan
   - build
   - bash
   - spawn
@@ -104,5 +108,7 @@ returned. Do not announce an action without issuing it in the same response.
    in memory by reference.
 
 {{computer-work}}
+
+{{routine-work}}
 
 {{terminal-work}}

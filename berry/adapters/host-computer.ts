@@ -98,11 +98,9 @@ const statusOf = (group: number): ProcessStatus | undefined => {
   })()
   return { cpuMs, writtenBytes, youngest: { command: youngest.command, state: youngest.fields[0] ?? "?", ...(wchan === undefined || wchan === "" || wchan === "0" ? {} : { wchan }), ...(stdin === undefined ? {} : { stdin }) } }
 }
-/** The shell's own command line: the option and the line come from the environment, by name. A non-zero exit names
- * the last command the line ran, on stderr as the line's own words, so a stage that stopped an && list is a fact and
- * not a reading of the code (compile-compcert 2026-09-10: `ls ccomp* clightgen* && make install` returned 2 from ls,
- * make install never ran, the model verified the compiler three times and returned with 900 s to spare). */
-const LINE_SHELL = 'trap \'BERRY_LAST=$BASH_COMMAND\' DEBUG; set -o "$BERRY_SHELLOPT"; eval "$BERRY_LINE"; rc=$?; if [ "$rc" -ne 0 ]; then printf "\\n[exit %s: the last command the line ran was: %s]\\n" "$rc" "$BERRY_LAST" >&2; fi; exit "$rc"'
+// The receipt carries the submitted line and its exit status. A DEBUG trap cannot attribute a compound line's
+// failure reliably: wrapper bookkeeping overwrote the command in 124 round-m receipts. Preserve shell semantics.
+const LINE_SHELL = 'set -o "$BERRY_SHELLOPT"; eval "$BERRY_LINE"'
 const READ_CHUNK = 256 * 1024
 
 export type HostComputerOptions = Readonly<{
@@ -289,9 +287,10 @@ export class HostComputer implements Computer {
       "--dev", "/dev",
       "--proc", "/proc",
       ...this.#hidden.flatMap((path) => hiddenDirectories.includes(path) ? ["--tmpfs", path] : ["--ro-bind", "/dev/null", path]),
+      // A later /tmp binding can cover hidden state mounted beneath it.
+      ...hiddenDirectories.flatMap((path) => ["--remount-ro", path]),
       "--bind", this.#root, SANDBOX_WORKSPACE,
       ...(this.#temporary === undefined ? ["--dir", "/tmp"] : ["--bind", this.#temporary, "/tmp"]),
-      ...hiddenDirectories.flatMap((path) => ["--remount-ro", path]),
       "--remount-ro", "/",
       "--chdir", join(SANDBOX_WORKSPACE, relative(this.#root, cwd)),
       "--unshare-pid",

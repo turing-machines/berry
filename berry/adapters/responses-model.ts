@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { isJsonObject, type Json } from "../utils/json.ts"
 import type { Logger, WireSink } from "../utils/log.ts"
 import { REASONING_EFFORTS, contextInstructions, type AddressFormat, type ReasoningEffort, type Context, type Generation, type Model, type GenerationOptions, REASONING_WALL_REASON, REASONING_WALL_CAUSE } from "../model.ts"
-import { assertRequestBytes, responsesGeneration, responsesInput, responsesTool, ResponsesError, type ResponsesIdentity, GENERATION_WALL } from "./responses-codec.ts"
+import { assertRequestBytes, responsesGeneration, responsesInput, responsesTool, ResponsesError, type ResponsesIdentity, GENERATION_WALL, STREAM_IDLE } from "./responses-codec.ts"
 import { observeGeneration } from "./model-diagnostics.ts"
 
 /** The wall's word: the rejection a wall-cut generation carries, spelled letter for letter as processor/processor.ts
@@ -30,6 +30,8 @@ export type ResponsesModelOptions = Readonly<{
    * is crossed first ends it. Absent both, the generation is one response. Endpoints that do not stream hidden
    * reasoning reach the time wall only by silence. */
   reasoningWall?: number
+  /** Maximum silence between substantive streamed deltas/items; headers do not reset it. Default 60 seconds. */
+  streamIdleMs?: number
   upstream?: readonly string[]
   maxAttempts: number
   timeoutMs: number
@@ -111,6 +113,7 @@ export class ResponsesModel implements Model {
   constructor(options: ResponsesModelOptions) {
     for (const key of ["maxOutput", "maxRequestBytes", "maxAttempts", "timeoutMs"] as const) if (!Number.isSafeInteger(options[key]) || options[key] <= 0) throw new Error(`${key} must be a positive integer`)
     if (options.reasoningWall !== undefined && (!Number.isSafeInteger(options.reasoningWall) || options.reasoningWall <= 0)) throw new Error("reasoningWall must be a positive integer")
+    if (options.streamIdleMs !== undefined && (!Number.isSafeInteger(options.streamIdleMs) || options.streamIdleMs <= 0)) throw new Error("streamIdleMs must be a positive integer")
     this.#options = options
     this.#identity = { provider: options.provider, model: options.model, endpoint: options.endpoint ?? (options.provider === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.openai.com/v1"), vision: options.vision ?? true }
     this.#client = new OpenAI({ apiKey: options.key, baseURL: this.#identity.endpoint, maxRetries: 0, timeout: options.timeoutMs, fetch: options.fetch, logLevel: "off" })
@@ -148,7 +151,7 @@ export class ResponsesModel implements Model {
           // clock does, since two walls fell every long thought at the shorter one whatever the budget held
           // (circuit-fibsqrt 2026-09-08: six character walls at 84 to 96 s while the clock allowed 152 to 358 s).
           const clocked = generation?.reasoningWallMs !== undefined || generation?.generationWallMs !== undefined
-          if (options.reasoningWall !== undefined || clocked) return await this.#walled(client, request, clocked ? { ms: generation?.reasoningWallMs, totalMs: generation?.generationWallMs } : { chars: options.reasoningWall }, log, signal, started)
+          if (options.reasoningWall !== undefined || options.streamIdleMs !== undefined || clocked) return await this.#walled(client, request, clocked ? { ms: generation?.reasoningWallMs, totalMs: generation?.generationWallMs } : { chars: options.reasoningWall }, log, signal, started)
           const completion = await client.responses.create(request, requestOptions)
           return { completion, generation: withUsage(responsesGeneration(this.#identity, completion), completion) }
         } catch (error) {
@@ -200,20 +203,23 @@ export class ResponsesModel implements Model {
       const completion = { id, status: "incomplete", incomplete_details: { reason: "reasoning_wall" }, output: [] } as unknown as Response
       return { completion, generation: { items: [], finishReason: "limit", limit: REASONING_WALL_REASON, cause: REASONING_WALL_CAUSE, ...(hiddenText === "" ? {} : { hidden: hiddenText }) } }
     }
-    const generationWalled = (): Readonly<{ completion: Response; generation: Generation }> => {
+    const generationWalled = (reason: string): Readonly<{ completion: Response; generation: Generation }> => {
       log.warn("model.generation.wall", { wallMs: wall.totalMs, hidden, visible, completed: done.length, spentMs: spent() })
-      streamEnd(GENERATION_WALL)
-      const completion = { id, status: "incomplete", incomplete_details: { reason: GENERATION_WALL }, output: [...done, ...inFlight.values()] } as unknown as Response
+      streamEnd(reason)
+      const completion = { id, status: "incomplete", incomplete_details: { reason }, output: [...done, ...inFlight.values()] } as unknown as Response
       return { completion, generation: responsesGeneration(this.#identity, completion) }
     }
     // The clocks: whichever wall falls first names itself and aborts the request, headers and body alike.
     const clock = new AbortController()
-    let fell: "reasoning" | "generation" | undefined
-    const fall = (which: "reasoning" | "generation"): void => { if (fell === undefined) { fell = which; clock.abort() } }
+    let fell: "reasoning" | "generation" | "idle" | undefined
+    const fall = (which: "reasoning" | "generation" | "idle"): void => { if (fell === undefined) { fell = which; clock.abort() } }
     // The clocks run from the generation's admission, so the attempts of one generation share them: a stream that
     // broke at 84 s of a 120 s wall leaves its retry 36 s (path-tracing-reverse 2026-09-10: 84 s, a break, 124 s more).
     const left = (ms: number): number => Math.max(0, ms - (performance.now() - admitted))
     const timers: NodeJS.Timeout[] = []
+    let idle: NodeJS.Timeout
+    const progress = (): void => { clearTimeout(idle); idle = setTimeout(() => fall("idle"), this.#options.streamIdleMs ?? 60_000) }
+    progress()
     if (wall.ms !== undefined) timers.push(setTimeout(() => { if (!visible) fall("reasoning") }, left(wall.ms)))
     if (wall.totalMs !== undefined) timers.push(setTimeout(() => fall("generation"), left(wall.totalMs)))
     try {
@@ -224,20 +230,33 @@ export class ResponsesModel implements Model {
         firstEventMs ??= at - began
         maxGapMs = Math.max(maxGapMs, at - lastEventAt)
         lastEventAt = at
-        if (event.type === "response.output_text.delta") visibleChars += event.delta.length
+        if (event.type === "response.output_text.delta" && event.delta.length > 0) {
+          visibleChars += event.delta.length
+          if (!visible) { visible = true; visibleMs = performance.now() - began }
+          progress()
+          const item = inFlight.get(event.output_index)
+          if (item !== undefined) {
+            const content = (item["content"] ?? []) as Array<Record<string, unknown>>
+            item["content"] = content
+            const part = content[event.content_index] ?? { type: "output_text", text: "", annotations: [] }
+            part["text"] = `${String(part["text"])}${event.delta}`
+            content[event.content_index] = part
+          }
+        }
         if (event.type === "response.created") id = event.response.id
-        else if (event.type === "response.reasoning_text.delta" || event.type === "response.reasoning_summary_text.delta") { hidden += event.delta.length; if (hiddenText.length < HIDDEN_KEPT) hiddenText += event.delta }
+        else if (event.type === "response.reasoning_text.delta" || event.type === "response.reasoning_summary_text.delta") { hidden += event.delta.length; if (hiddenText.length < HIDDEN_KEPT) hiddenText += event.delta.slice(0, HIDDEN_KEPT - hiddenText.length); if (event.delta.length > 0) progress() }
         else if (event.type === "response.output_item.added") {
           items += 1
-          if (!visible && event.item.type !== "reasoning") { visible = true; visibleMs = performance.now() - began }
           if (event.item.type === "function_call") inFlight.set(event.output_index, { ...event.item, arguments: "", status: "incomplete" })
+          if (event.item.type === "message") inFlight.set(event.output_index, { ...event.item, content: [], status: "incomplete" })
         }
         else if (event.type === "response.function_call_arguments.delta") {
           visibleChars += event.delta.length
+          if (event.delta.length > 0) { if (!visible) { visible = true; visibleMs = performance.now() - began }; progress() }
           const item = inFlight.get(event.output_index)
           if (item !== undefined) item["arguments"] = `${String(item["arguments"])}${event.delta}`
         }
-        else if (event.type === "response.output_item.done") { done.push(event.item); inFlight.delete(event.output_index) }
+        else if (event.type === "response.output_item.done") { done.push(event.item); inFlight.delete(event.output_index); progress(); if (!visible && event.item.type !== "reasoning") { visible = true; visibleMs = performance.now() - began } }
         else if (event.type === "response.completed" || event.type === "response.incomplete" || event.type === "response.failed") { final = event.response; streamEnd(event.type); break }
         if (!visible && wall.chars !== undefined && hidden > wall.chars) { stream.controller.abort(); return reasoningWalled() }
       }
@@ -250,10 +269,11 @@ export class ResponsesModel implements Model {
       }
     } finally {
       for (const timer of timers) clearTimeout(timer)
+      clearTimeout(idle!)
     }
     if (final !== undefined) return { completion: final, generation: withUsage(responsesGeneration(this.#identity, final), final) }
     if (fell === "reasoning") return reasoningWalled()
-    if (fell === "generation") return generationWalled()
+    if (fell === "generation" || fell === "idle") return generationWalled(fell === "idle" ? STREAM_IDLE : GENERATION_WALL)
     streamEnd("ended")
     throw new OpenAI.APIConnectionError({ message: `${this.#identity.model} stream ended before its final event` })
   }

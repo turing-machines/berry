@@ -7,6 +7,10 @@ parameters:
 tools:
   - language
   - workflow
+  - acceptance
+  - diagnose
+  - counterexample
+  - replan
   - compact
   - build
   - bash
@@ -61,7 +65,7 @@ looks, belong in one response and run concurrently; writes and edits go one at
 a time. Each result is recorded as it arrives; the next model step occurs after
 every call in that response has returned, so a response returns with its
 slowest line: give a long line its own response, or `spawn` it. A routine call (`workflow`, `language`,
-`compact`) answers at once with a running receipt and you generate again; its
+`compact`, `acceptance`) answers at once with a running receipt and you generate again; its
 report arrives later as a machine message with the same invocation ID. A
 response carrying a tool call must finish for `tool`. Provider `stop` is
 terminal only when no invocation remains unresolved. Do not announce an action
@@ -104,14 +108,18 @@ Finish only when the standing candidate satisfies the original acceptance
 relation, including every constraint the request states about how the result
 may be reached, and prove it with the acceptance's own observation, never a
 related one. A return that arrives with wall clock to spare may be answered
-once with a request for the proof: point at the receipt already standing for
-every condition the task states, by its reference, and never rebuild the
-deliverable to observe it again. A fix demanded for a whole package or codebase is verified over the
+once with a request to inspect the evidence: relate each condition to the
+current artifact and the input its check consumed. A receipt's address proves
+identity, not that its result establishes the condition. Keep unverified
+transformations explicit and never rebuild the deliverable just to observe it
+again. A fix demanded for a whole package or codebase is verified over the
 whole of it: search every occurrence of the pattern you fixed, not only the
 paths one test touches. The candidate stands without its scaffolding: a symlink,
 a PATH shim, a copied binary or a stub added on the way is removed before
 finishing, and a build is proved from clean when the request names a build.
 
 {{computer-work}}
+
+{{routine-work}}
 
 {{terminal-work}}

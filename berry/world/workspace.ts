@@ -28,8 +28,6 @@ export class Workspace {
   readonly #files: Files
   readonly #bounds: WorkspaceBounds
   readonly #seen = new Map<string, Seen>()
-  /** The last survey after a line, by path: what absorb reads the changed files' sizes and times from. */
-  #after: Map<string, FileStat> | undefined
 
   constructor(files: Files, bounds: WorkspaceBounds) {
     this.#files = files
@@ -74,31 +72,20 @@ export class Workspace {
 
   /** What a line did to the files: created, changed (size or time moved) and removed, each change and removal with
    * the address of what stood when the machine had seen it. */
-  changes(before: Readonly<{ files: readonly FileStat[]; partial: boolean }>, after: Readonly<{ files: readonly FileStat[]; partial: boolean }>): Changes {
+  absorb(memory: Memory, before: Readonly<{ files: readonly FileStat[]; partial: boolean }>, after: Readonly<{ files: readonly FileStat[]; partial: boolean }>): Changes {
     const was = new Map(before.files.map((stat) => [stat.path, stat] as const))
     const is = new Map(after.files.map((stat) => [stat.path, stat] as const))
-    const stood = (stat: FileStat): Readonly<{ stood?: Address; earlier?: Address }> => {
+    const version = (stat: FileStat): Readonly<{ stood?: Address; earlier?: Address }> => {
       const seen = this.#seen.get(stat.path)
       if (seen === undefined) return {}
       return seen.size === stat.size && seen.mtimeMs === stat.mtimeMs ? { stood: seen.address } : { earlier: seen.address }
     }
     const created = [...is.values()].filter((stat) => !was.has(stat.path)).sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0).map((stat) => ({ path: stat.path, size: stat.size }))
-    const removed = [...was.values()].filter((stat) => !is.has(stat.path)).map((stat) => ({ path: stat.path, size: stat.size, ...stood(stat) }))
-    this.#after = is
-    const changed = [...was.values()].filter((stat) => { const now = is.get(stat.path); return now !== undefined && (now.size !== stat.size || now.mtimeMs !== stat.mtimeMs) }).map((stat) => ({ path: stat.path, size: is.get(stat.path)!.size, ...stood(stat) }))
-    return { created, changed, removed, partial: before.partial || after.partial }
-  }
-
-  /** The bytes a line wrote are seen: the files it created or changed are appended within the line's bounds, the
-   * seen and the smallest first, so a later line that removes or changes them names the address of what stood
-   * (db-wal-recovery 2026-09-09: a WAL fixed by cp was consumed by the next open, and the receipt named only the
-   * obfuscated version the machine had seen). A changed file whose bytes are the seen bytes stood: its time moved,
-   * its content did not, and the receipt says so. Returns the changes with stood decided by content. */
-  absorb(memory: Memory, changes: Changes): Changes {
-    const after = this.#after
-    if (after === undefined) return changes
+    const removed = [...was.values()].filter((stat) => !is.has(stat.path)).map((stat) => ({ path: stat.path, size: stat.size, ...version(stat) }))
+    const changed = [...was.values()].filter((stat) => { const now = is.get(stat.path); return now !== undefined && (now.size !== stat.size || now.mtimeMs !== stat.mtimeMs) }).map((stat) => ({ path: stat.path, size: is.get(stat.path)!.size, ...version(stat) }))
+    const changes = { created, changed, removed, partial: before.partial || after.partial }
     const candidates = [...changes.changed.map((change) => ({ path: change.path, seen: change.stood !== undefined || change.earlier !== undefined })), ...changes.created.map((change) => ({ path: change.path, seen: false }))]
-      .map((candidate) => ({ ...candidate, stat: after.get(candidate.path) }))
+      .map((candidate) => ({ ...candidate, stat: is.get(candidate.path) }))
       .filter((candidate): candidate is { path: string; seen: boolean; stat: FileStat } => candidate.stat !== undefined && candidate.stat.size <= this.#bounds.fileBytes)
       .sort((left, right) => Number(right.seen) - Number(left.seen) || left.stat.size - right.stat.size)
     let bytes = 0

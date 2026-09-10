@@ -35,7 +35,7 @@ test("Responses statuses cannot turn provider failure or a partial batch into su
   const torn = response({ status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [message, { ...call, status: "in_progress", arguments: '{"value":"abc' }] })
   assert.equal(torn.finishReason, "limit")
   assert.deepEqual(torn.items, [{ kind: "text", text: "partial" }], "the words that streamed are kept; the cut call is not")
-  assert.match(torn.limit ?? "", new RegExp(`the call to ${call.name} at 13 characters of its argument was lost, its argument not delivered whole`))
+  assert.match(torn.limit ?? "", new RegExp(`the call to ${call.name} at 13 characters of its argument was not executed; its received argument text is retained as a bounded draft`))
   // The argument text is the fact and the item's status a label: a call the provider marks incomplete whose argument
   // is whole JSON is made; a call marked completed whose argument is cut is lost.
   const labelled = response({ status: "completed", output: [{ ...call, status: "incomplete" }] })

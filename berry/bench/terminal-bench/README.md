@@ -9,6 +9,20 @@ A Harbor agent adapter: the machine is installed in the task container (Node 24 
 
 `-m berry/<catalog name>` (catalog/models.yaml). Keys pass through from the host: OPENROUTER_API_KEY, OPENAI_API_KEY, SERPER_API_KEY; BERRY_CONTEXT_TOKENS names the working window (default 200000 tokens, measured 2026-09-08: generations above 200k input tokens cost twice those below 50k). Commit before you run: the container gets `git archive HEAD`. `BERRY_STEPS` bounds the model steps per run (default 256), `BERRY_MAX_OUTPUT` one generation's output (default 32768); the task's `agent.timeout_sec` reaches the machine as `BERRY_DEADLINE_S` and the model's instruction. `BERRY_REASONING_CHARS` (32768) is the reasoning wall on hidden reasoning before a generation's first visible item. The second look: a return that arrives with more than 90 s of wall clock to spare is answered once by the runner, as an operator would answer "let me write the file:" with "go on": one more input names the remaining time and asks for the acceptance's own proof, and the next return is final (`secondLook` in the summary line).
 
+Each attempt boots the production `Composition` with the complete seed rooted
+at `shell`, including its transcluded teachings and all offered routines. The
+runner supplies the task and deployment bounds through ordinary public inputs;
+it does not assemble a benchmark prompt or a reduced tool surface. Seed changes
+must be included in the archived revision to reach the container; an already
+running attempt retains its immutable program closure.
+
+The continuation uses the `terminal-work` seed policy; the runner does not infer
+artifact paths from prose. `firstReturn` preserves the first phase's head, status,
+steps and elapsed time. `secondLook` records remaining time, start, duration,
+head and status even if it faults. These phase measurements describe cost and
+state, not improvement: a causal benefit requires independent artifact judgments
+before and after the continuation.
+
 ## Long-Horizon Terminal-Bench (LHTB)
 
 [LHTB](https://github.com/zli12321/LHTB) (arXiv 2607.08964) is 46 tasks of tens of

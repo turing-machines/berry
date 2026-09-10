@@ -10,6 +10,7 @@ export type ModelFactoryOptions = Readonly<{
   maxAttempts: number
   maxRequestBytes: number
   timeoutMs: number
+  streamIdleMs?: number
   patienceMs?: number
   maxConcurrency?: number
   fetch: typeof globalThis.fetch
@@ -45,6 +46,7 @@ export class ModelFactory {
       maxAttempts: this.#options.maxAttempts,
       maxRequestBytes: this.#options.maxRequestBytes,
       timeoutMs: this.#options.timeoutMs,
+      ...(this.#options.streamIdleMs === undefined ? {} : { streamIdleMs: this.#options.streamIdleMs }),
       ...(this.#options.patienceMs === undefined ? {} : { patienceMs: this.#options.patienceMs }),
       fetch: this.#options.fetch,
       ...(this.#options.log === undefined ? {} : { log: this.#options.log }),

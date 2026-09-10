@@ -7,47 +7,27 @@ import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { ToolDefinition } from "../model.ts"
 import { requestId } from "../processor/record.ts"
-import { appendValue, argumentEdge, argumentObject, exactArguments, type Tool, type ToolInvocation, argumentOwners, type ArgumentOwners } from "../processor/invocation.ts"
+import { argumentEdge, argumentObject, exactArguments, type Tool, type ToolInvocation, argumentOwners, type ArgumentOwners } from "../processor/invocation.ts"
 import { REFERENCE_PATTERN } from "../utils/reference-text.ts"
 import type { Computer, ComputerLaunch } from "./computer.ts"
 import { Session, type Until } from "./session.ts"
 import { livenessWords, sizeWords } from "../processor/liveness.ts"
-import { INLINE_BYTES, concat, observed, streamJson, type Observation } from "./receipt.ts"
+import { INLINE_BYTES, concat, observed, appendReceipt, type Observation } from "./receipt.ts"
 
 /** Bounds for a wait the caller did not spell: typed input is expected to echo, a session to show its first words. */
 const SPAWN_WAIT_MS = 10_000
 const STDIN_WAIT_MS = 2_000
-/** The foreground wall: past it a bash command is stopped and the receipt says so with everything it said. */
+/** The foreground wall bounds waiting, never the lifetime of the process. */
 const BASH_WALL_MS = 120_000
 /** One archetype behind one door: any process expected to outlive one foreground wall runs under spawn. Nothing but a
  * child frame's result or operator input wakes this machine; a process is read by stdin. What the process outlives
  * is the computer's own law: the shared computer keeps it, the sandbox ends with the machine. */
 const spawnRoad = (persistent: boolean): string => `Any process expected to outlive one foreground wall, a server, a REPL, a watcher, a job whose end is awaited, runs under spawn: its output and its exit are read by stdin {process, waitMs}, which returns when the process exits, its output pauses, or waitMs elapses; nothing but a child frame's result or operator input wakes this machine. ${persistent ? "It stays after this machine stops, as long as the computer stands." : "It ends with this machine's sandbox."}`
-const RECEIPT_FIELDS = `The receipt: ok (the line ran, whatever it returned), exitCode and signal, ms, cwd (the directory the line started in), files (the workspace files the line created, changed or removed, a changed or removed file with the address its bytes stand at when the machine had seen them: write_file {path, from} puts them back; the survey does not enter .git, node_modules, .tmp or .berry), stdout and stderr (inline within ${INLINE_BYTES} bytes together, else the larger rests as its own Block the receipt names with its size, the part shown and the head, so a line never trims its output with head, tail or a redirect to spare this window: the receipt is bounded on its own, the journal keeps the whole, and trimming hides a program's own progress from the journal and the liveness), truncated (output past the bound was dropped), concurrent (how many calls the same generation launched alongside), left (processes alive in the line's group after the shell exited, "pid command" each), note (words on the exit code, the wall or the survivors), liveness (past the wall, the kernel's numbers on the line that goes on: CPU time it used and what its youngest process is doing), journal (the directory on the computer whose out and err files hold the line's whole stdout and stderr, kept after it ends: copy bytes from there, never retype an output); past the wall also outcome released, process and delivered.`
+const RECEIPT_FIELDS = `The receipt: exitCode and signal, ms, cwd (the directory the line started in), files (the workspace files the line created, changed or removed, a changed or removed file with the address its bytes stand at when the machine had seen them: write_file {path, from} puts them back; the survey does not enter .git, node_modules, .tmp or .berry), stdout and stderr (inline within ${INLINE_BYTES} bytes together, else the larger rests as its own Block the receipt names with its size, the part shown and the head, so a line never trims its output with head, tail or a redirect to spare this window: the receipt is bounded on its own, the journal keeps the whole, and trimming hides a program's own progress from the journal and the liveness), truncated (output past the bound was dropped), concurrent (how many calls the same generation launched alongside), left (processes alive in the line's group after the shell exited, "pid command" each), note (words on the exit code, the wall or the survivors), liveness (past the wall, the kernel's numbers on the line that goes on: CPU time it used and what its youngest process is doing), journal (the directory on the computer whose out and err files hold the line's whole stdout and stderr, kept after it ends: copy bytes from there, never retype an output); past the wall also outcome released, process and delivered.`
 const ENDED_REMEMBERED = 256
 /** The signals a line most often ends by, spelled so a silent stderr does not hide a crash. */
-const SIGNAL_WORDS: Readonly<Record<string, string>> = { SIGSEGV: ", a segmentation fault: a program on the line crashed", SIGABRT: ", an abort: an assertion or a runtime fault", SIGKILL: ", a kill -9, or the kernel's memory killer", SIGBUS: ", a bus error: a program on the line crashed", SIGFPE: ", an arithmetic fault" }
+const SIGNAL_WORDS: Readonly<Record<string, string>> = { SIGSEGV: " (segmentation fault signal)", SIGABRT: " (abort signal)", SIGKILL: " (kill signal)", SIGBUS: " (bus error signal)", SIGFPE: " (arithmetic fault signal)" }
 const PROCESS_FIELDS = "The receipt: process (the identity stdin and stop take), state (running or exited), events (ordered stdout, stderr and exit, each with its bytes or code; an exit names in left the processes it left alive and in overflow the bytes at which the journal's bound stopped it), delivered (the journal cursor: bytes of each stream delivered so far), liveness (while it runs, the kernel's numbers: CPU time since the last look, and its youngest process with its state, the function it waits in and its stdin), journal (the directory on the computer holding the process's out and err files, readable with bash at any time), cwd, truncated (output past the bound was dropped), note. until names what the wait is for: output (the default, the next pause in output) or exit."
-/** The shell's reserved exit statuses, spelled as the receipt spells a signal: a silenced stderr hides their words. */
-const EXIT_WORDS: Readonly<Record<number, string>> = { 124: "exit 124: the timeout utility on the line ended a command at the time limit the line gave it; the command did not fail on its own", 126: "exit 126: a command on the line was found but is not executable", 127: "exit 127: a command on the line was not found", 141: "exit 141: a writer in the pipeline was stopped by SIGPIPE when its reader, such as head, closed early; the output shown is what the reader took, and under pipefail the pipeline's status is 141, so any && stage after it on the line did not run" }
-/** The shell reports a stage ended by a signal as 128 plus its number; the receipt spells the signal by name. */
-const SIGNAL_NAMES: Readonly<Record<number, string>> = { 1: "SIGHUP", 2: "SIGINT", 3: "SIGQUIT", 6: "SIGABRT", 9: "SIGKILL", 11: "SIGSEGV", 13: "SIGPIPE", 15: "SIGTERM" }
-/** A line that kills by pattern reaches every process on the computer whose command line holds the pattern, this
- * machine's among them (caffe-cifar-10 2026-09-09: `pkill -9 -f "pip"` ended the machine's launcher, whose command
- * line held "pipefail"); the shell running the line holds no word of the line, so the line never ends itself by its
- * own words. The receipt names the fact; the verdict is the model's. */
-const killsByPattern = (command: string): string => /\b(pkill|killall)\b/.test(command) ? "; this line kills by pattern: every process on the computer whose command line holds the pattern ends with it, this machine's processes among them" : ""
-
-const exitWords = (code: number, cwd: string, command = ""): string | undefined => {
-  // A relative path that was there on the last line is not there on this one: the line started fresh in cwd
-  // (caffe 2026-09-09: one build tool run four times as ./build/tools/... from /app, each time exit 127); a program
-  // missing by name is no matter of cwd, and the clause stays off those lines (28 of 28 such notes said it).
-  if (code === 127) return /(^|[\s;&|(])\.{1,2}\//.test(command) ? `${EXIT_WORDS[127]}; the line started in ${cwd}, a relative path resolves from there, and every line starts in the workspace root` : EXIT_WORDS[127]
-  if (EXIT_WORDS[code] !== undefined) return EXIT_WORDS[code]
-  if (code <= 128 || code >= 160) return undefined
-  const name = SIGNAL_NAMES[code - 128]
-  return `exit ${code}: a stage on the line was ended by signal ${code - 128}${name === undefined ? "" : ` (${name})${SIGNAL_WORDS[name] ?? ""}`}`
-}
 const IDENTITY = /^[0-9a-f]{64}$/
 
 /** Process lifecycle observations: launch, exit, the machine letting a process go, and its shutdown. No command text. */
@@ -94,6 +74,8 @@ const filesJson = (changes: Changes): Json => ({
   ...(changes.partial ? { partial: "the survey stopped at its entries bound; files past it were not compared" } : {}),
 })
 const changeJson = (change: FileChange): Json => ({ path: change.path, bytes: change.size, ...(change.stood === undefined ? {} : { stood: reference(change.stood) }), ...(change.earlier === undefined ? {} : { earlier: reference(change.earlier) }) })
+const fileEdges = (changes: Changes | undefined): readonly Address[] => changes === undefined ? []
+  : [changes.created, changes.changed, changes.removed].flatMap(group => group.slice(0, NAMED_FILES).flatMap(change => change.stood === undefined ? change.earlier === undefined ? [] : [change.earlier] : [change.stood]))
 /** The note names what a removal took, since a removed file is the one act the model cannot see again, and counts
  * the rest: the paths and the addresses stand once, in the receipt's files field, and the road once in the note
  * (build tapes 2026-09-09: a note that re-narrated every path files listed doubled the receipt). */
@@ -314,15 +296,12 @@ export class ComputerTools {
           await session.write(input === undefined ? new Uint8Array() : encodeUtf8(input), true, signal)
           const run = await session.run(wall, signal)
           const after = before === undefined ? undefined : this.#workspace?.survey()
-          const changes = before !== undefined && after !== undefined ? this.#workspace!.absorb(memory, this.#workspace!.changes(before, after)) : undefined
+          const changes = before !== undefined && after !== undefined ? this.#workspace!.absorb(memory, before, after) : undefined
           // A line let go keeps writing: its stop names what it wrote from here on.
           session.survey = after
           const moved = changes !== undefined && changes.created.length + changes.changed.length + changes.removed.length > 0
           const exit = run.events.find((event) => event.kind === "exit")
-          const words = exit?.kind === "exit" && exit.code !== null ? exitWords(exit.code, session.cwd, launch.command) : exit?.kind === "exit" && exit.signal !== null ? `signal ${exit.signal} ended the line${SIGNAL_WORDS[exit.signal] ?? ""}${killsByPattern(launch.command)}` : undefined
-          // A last stage that holds its input says nothing until the input ends: the receipt names the stage, so a
-          // silent wall is read as the filter's silence and not as the line's (build-pmars, compile-compcert, caffe
-          // 2026-09-08: apt lines behind `| tail` walled with "nothing was said").
+          const words = exit?.kind === "exit" && exit.signal !== null ? `signal ${exit.signal} ended the line${SIGNAL_WORDS[exit.signal] ?? ""}` : undefined
           const stream = (kind: "stdout" | "stderr"): Uint8Array => {
             let held: Uint8Array = new Uint8Array()
             for (const event of run.events) if (event.kind === kind) held = concat(held, event.bytes)
@@ -331,11 +310,7 @@ export class ComputerTools {
           const left = exit?.kind === "exit" ? exit.left : undefined
           const out = stream("stdout")
           const err = stream("stderr")
-          // A silent wall says nothing reached the journal: a last stage that holds its input to the end (tail, sort,
-          // wc, tac) or the stdio buffering of any program writing to a file (4 to 8 KiB before its first write) keeps
-          // the words back; the note states the fact and the roads (build-pmars, compile-compcert, caffe 2026-09-08).
           const silent = run.timedOut && out.length + err.length === 0
-          const holding = /\|\s*(tail|sort|wc|tac)\b[^|]*$/.exec(launch.command)?.[1]
           // The receipt fits its window: both streams share one inline bound, so the receipt is read whole.
           const inline = out.length + err.length <= INLINE_BYTES ? INLINE_BYTES : Math.floor(INLINE_BYTES / 2)
           const road = spawnRoad(this.#persistent)
@@ -344,7 +319,7 @@ export class ComputerTools {
           if (run.timedOut) this.#sessions.set(id, session)
           const notes = [
             words,
-            ...(silent ? [`nothing reached the journal before the wall: ${holding === undefined ? "a program writing to a file buffers its output, 4 to 8 KiB before its first write, and a last stage may hold its input until the input ends" : `the line ends in ${holding}, which holds its input until the input ends`}; read the journal's out file later, run the filter as its own line, or put stdbuf -oL before the stage that buffers.`] : []),
+            ...(silent ? ["nothing reached the journal before the wall; silence alone does not distinguish buffering, waiting and computation. Read the process liveness and journal, or observe it with stdin."] : []),
             ...(run.timedOut ? [`the foreground wall stood at ${wall} ms${wall < asked ? ` (the run's remaining wall clock less the return's reserve, less than the ${asked} ms asked)` : ""}: the wait ended, the line did not; it continues on the computer as process ${id}${session.journal === undefined ? "" : ` (journal ${session.journal})`}, and its stdout and stderr so far hold ${out.length} and ${err.length} bytes${run.truncated ? ` of ${run.produced} produced before the ${this.#outputBytes}-byte bound` : ""}. stdin {process, until: "exit", waitMs} returns the rest of its output and its exit; stop ends it. ${road}`] : []),
             ...(left === undefined ? [] : [`left alive after the shell exited: ${left.join(", ")}; ${this.#persistent ? "they stay on the computer untracked, their output going where the line sent it" : "they end with the line's sandbox"}. ${road}`]),
             ...(run.truncated ? [`the line said more than the ${sizeWords(this.#outputBytes)} bound: the first ${sizeWords(this.#outputBytes)} of a stream stand at its address and the journal on the computer holds the whole`] : []),
@@ -352,15 +327,14 @@ export class ComputerTools {
             // (build-cython-ext 2026-09-10: a look-only grep's receipt charged with the sed beside it).
             ...(moved ? [`${invocation.batch !== undefined && invocation.batch > 1 ? `while ${invocation.batch} lines ran together, any of them the author, ` : ""}${filesWords(changes!)}`] : []),
           ].filter((note): note is string => note !== undefined)
-          return appendValue(memory, {
-            ok: true,
+          return appendReceipt(memory, stream => ({
             exitCode: exit?.kind === "exit" ? exit.code : null,
             signal: exit?.kind === "exit" ? exit.signal : null,
             ms: run.ms,
             cwd: session.cwd,
             ...(invocation.batch !== undefined && invocation.batch > 1 ? { concurrent: invocation.batch } : {}),
-            stdout: streamJson(memory, out, inline),
-            stderr: streamJson(memory, err, inline),
+            stdout: stream(out, inline),
+            stderr: stream(err, inline),
             ...(run.truncated ? { truncated: true } : {}),
             ...(left === undefined ? {} : { left }),
             ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
@@ -370,7 +344,7 @@ export class ComputerTools {
             ...(session.journal === undefined ? {} : { journal: session.journal }),
             ...(run.timedOut ? { outcome: "released", process: id, delivered: { stdout: out.length, stderr: err.length } } : {}),
             ...(moved ? { files: filesJson(changes!) } : {}),
-          }, "bash receipt")
+          }), fileEdges(changes))
         } finally {
           this.#foreground.delete(session)
         }
@@ -480,9 +454,9 @@ export class ComputerTools {
         this.#settle(id, "exited")
         // The stop's receipt names the files the process wrote since its launch or release, as a line's does.
         const after = this.#workspace?.survey()
-        const changes = session.survey !== undefined && after !== undefined ? this.#workspace!.absorb(memory, this.#workspace!.changes(session.survey, after)) : undefined
+        const changes = session.survey !== undefined && after !== undefined ? this.#workspace!.absorb(memory, session.survey, after) : undefined
         const moved = changes !== undefined && changes.created.length + changes.changed.length + changes.removed.length > 0
-        return observed(memory, id, observation, moved ? { files: filesJson(changes!), note: filesWords(changes!).replace(/^the line /, "the process ") } : {})
+        return observed(memory, id, observation, moved ? { files: filesJson(changes!), note: filesWords(changes!).replace(/^the line /, "the process ") } : {}, fileEdges(changes))
       }),
     }
   }

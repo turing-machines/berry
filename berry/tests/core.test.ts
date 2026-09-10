@@ -188,8 +188,8 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   const language = tools.find(tool => tool.name === "language")
   assert.ok(language !== undefined)
   assert.equal(shell.name, "shell")
-  assert.deepEqual(tools.map((tool) => tool.name).sort(), ["compact", "language", "workflow"], "seed routines are callable tools; physical edges have no semantic order")
-  assert.equal(routinesOf(memory, language).length, 0, "language calls no routine; its tools are the computer's definitions")
+  assert.deepEqual(tools.map((tool) => tool.name).sort(), ["acceptance", "compact", "counterexample", "diagnose", "language", "replan", "workflow"], "seed routines are callable tools; physical edges have no semantic order")
+  assert.deepEqual(routinesOf(memory, language).map(address => readContextDescriptor(memory, address).name).sort(), ["acceptance", "counterexample", "diagnose", "replan"])
   assert.deepEqual(language.parameters["required"], ["task"])
   const languageSystem = memory.get(language.system)
   assert.ok(languageSystem !== undefined)
@@ -202,12 +202,12 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   assert.deepEqual(system.edges, [], "a transcluded teaching is words, not an edge")
   assert.doesNotMatch(text, /\[\[|\{\{|frontmatter|SKILL\.md|Programs:/)
   assert.match(text, /# computer work[\s\S]*# terminal work/, "the transclusion: the teachings whose triggers always stand are the shell's own words from birth")
-  assert.equal(closure(memory, root).length, 20, "four routines with their systems and the twelve tool definitions the seed names; the transcluded teachings are no separate Blocks")
+  assert.equal(closure(memory, root).length, 28, "eight routines with their systems and twelve world-tool definitions; shared routines and transcluded teachings are not duplicated")
   const processor = new Processor(memory, processorOptions)
   const supplied = argument(memory)
   const origin = processor.origin(root, supplied)
   const context = processor.compile(origin)
-  assert.deepEqual(context.tools.map((tool) => tool.name), ["compact", "language", "workflow", "load", "store", "history", "diff", "referrers", "call"])
+  assert.deepEqual(context.tools.map((tool) => tool.name), ["acceptance", "compact", "counterexample", "diagnose", "language", "replan", "workflow", "load", "store", "history", "diff", "referrers", "call"])
   assert.equal(messageText(context.messages[0]), "Execute this invocation using your instructions. The argument is empty: the work is stated in the messages that follow.", "an empty argument pins nothing and names no address")
   assert.ok(context.addresses.includes(supplied.toString()), "the argument Block stays visible")
   const caller = processor.step(processor.state(origin), ScriptedModel.call("language", { task: "create a program" }))
@@ -551,7 +551,7 @@ test("result projection folds every large Block and load reads bounded spans", a
   head = await executeResult(processor, memory, head)
   const folded = messageText(processor.compile(head).messages.at(-1))
   assert.match(folded, /^Partial view of this Block\./)
-  assert.match(folded, /1 lines · showing lines 1:1 · line 1 is 10 bytes and is shown to its 4th byte; write_file \{path, from\} places the whole value on the computer to read there \(cut -c\) \(end\)\n"abc$/, "the line is the unit: one line past the bound is shown to its Kth byte with the road, never paged by bytes")
+  assert.match(folded, /1 lines · showing lines 1:1 · line 1 is 10 bytes and is shown to its 4th byte; continue with load \{"from":"sha256:[0-9a-f]{12,64}","start_byte":4,"end_byte":8\}\n"abc$/, "a long line has a byte continuation without requiring a computer")
   assert.ok(processor.compile(head).addresses.includes(stored.toString()))
   const wire = responsesInput(processor.compile(head)).at(-1)
   assert.ok(wire?.type === "function_call_output" && typeof wire.output === "string")
@@ -589,9 +589,41 @@ test("a load past the end names the source size and no window ever mints a Block
   head = processor.step(processor.state(head), ScriptedModel.call("load", { from: reference(stored), start_line: 40 }))
   await assert.rejects(executeResult(processor, memory, head), /load\.start_line 40 is past the end of sha256:[0-9a-f]{64} \(4 lines\); start_line is a line number, at most 4$/)
   const hex = await executeResult(processor, memory, processor.step(processor.state(origin), ScriptedModel.call("load", { from: reference(binary) })))
-  assert.match(messageText(processor.compile(hex).messages.at(-1)), /^Partial view of this Block\. [^\n]*value sha256:[0-9a-f]{12,64} · 4 bytes · not UTF-8 text, shown as hexadecimal to byte 2; write_file \{path, from\} places the whole value on the computer to read there \(xxd, dd\)\nfffe$/, "a value that is not text is shown as hexadecimal to half the bound, with the road to the rest")
+  assert.match(messageText(processor.compile(hex).messages.at(-1)), /^Partial view of this Block\. [^\n]*4 bytes · showing bytes 0:2 \(0-based, end-exclusive\), hexadecimal; continue with load \{"from":"sha256:[0-9a-f]{12,64}","start_byte":2,"end_byte":4\}\nfffe$/, "binary data has an exact memory-only continuation")
   const refused = processor.step(processor.state(origin), ScriptedModel.call("load", { from: reference(binary), start_line: 1 }))
   await assert.rejects(executeResult(processor, memory, refused), /takes no line window: the value is not text \(4 bytes, shown as hexadecimal\)/)
+})
+
+test("load byte spans reconstruct long Unicode and binary Blocks exactly without a computer or stored slices", async () => {
+  for (const original of [new TextEncoder().encode("prefix漢😀suffix"), new Uint8Array([255, 254, 0, 1, 2, 128, 200, 210, 250])]) {
+    const memory = volatileMemory()
+    const processor = new Processor(memory, { resultBytes: 4 })
+    const address = memory.append(original, [])
+    const root = descriptor(memory, "root", "ROOT")
+    const origin = processor.origin(root, appendValue(memory, { artifact: reference(address) }))
+    let head = origin
+    let at = 0
+    const parts: Buffer[] = []
+    while (at < original.length) {
+      head = processor.step(processor.state(head), ScriptedModel.call("load", { from: reference(address), start_byte: at }))
+      head = await executeResult(processor, memory, head)
+      const context = processor.compile(head)
+      const shown = messageText(context.messages.at(-1)).match(/showing bytes (\d+):(\d+) \(0-based, end-exclusive\), (UTF-8|hexadecimal)[^\n]*\n([\s\S]*)$/)
+      assert.ok(shown)
+      assert.equal(Number(shown[1]), at)
+      assert.ok(Number(shown[2]) > at, "every continuation makes progress")
+      const part = Buffer.from(shown[4]!, shown[3] === "hexadecimal" ? "hex" : "utf8")
+      assert.equal(part.length, Number(shown[2]) - at)
+      parts.push(part)
+      at = Number(shown[2])
+      assert.equal(context.messages.at(-1)!.address, reference(address))
+    }
+    assert.deepEqual(Buffer.concat(parts), Buffer.from(original))
+    for (const bounds of [{ start_line: 1, start_byte: 0 }, { start_byte: original.length + 1 }, { start_byte: 2, end_byte: 2 }]) {
+      const invalid = processor.step(processor.state(origin), ScriptedModel.call("load", { from: reference(address), ...bounds }))
+      await assert.rejects(executeResult(processor, memory, invalid), /load takes either|load.start_byte|load.end_byte/)
+    }
+  }
 })
 
 test("a generation that carried nothing is a rejection that teaches, not an empty turn", () => {

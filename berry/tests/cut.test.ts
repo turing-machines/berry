@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { ResponsesModel } from "../adapters/responses-model.ts"
-import { responsesGeneration } from "../adapters/responses-codec.ts"
+import { responsesGeneration, responsesInput } from "../adapters/responses-codec.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { edgeSet } from "../memory/block.ts"
 import type { Address } from "../memory/address.ts"
@@ -11,6 +11,8 @@ import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { Processor } from "../processor/processor.ts"
 import { readEvent } from "../processor/record.ts"
+import { exportBundle, importBundle } from "../memory/bundle.ts"
+import { decodeJson, jsonObject } from "../utils/json.ts"
 
 const options = { resultBytes: 4096 }
 const descriptor = (memory: Memory, name: string): Address => {
@@ -20,6 +22,59 @@ const descriptor = (memory: Memory, name: string): Address => {
 const identity = { provider: "openrouter" as const, model: "fixture", endpoint: "https://openrouter.ai/api/v1" }
 const text = (context: Context): string => context.messages.flatMap((message) => message.content).map((part) => part.kind === "text" ? part.text : "").join("\n")
 
+test("an incomplete argument remains inspectable after rejection or a complete sibling, including cold replay", () => {
+  for (const sibling of [false, true]) {
+    const memory = volatileMemory()
+    const processor = new Processor(memory, options)
+    const origin = processor.origin(descriptor(memory, "root"), appendValue(memory, {}))
+    const generation = responsesGeneration(identity, { id: "r", status: "completed", output: [
+      ...(sibling ? [{ type: "function_call", call_id: "one", name: "store", arguments: '{"value":1}', status: "completed" }] : []),
+      { type: "function_call", call_id: "two", name: "write_file", arguments: '{"text":"unfinished', status: "completed" },
+    ] } as never)
+    assert.ok(generation.draft !== undefined)
+    const captured = jsonObject(decodeJson(generation.draft), "draft")
+    assert.equal(captured["incomplete"], true)
+    assert.deepEqual(captured["calls"], [{ tool: "write_file", text: '{"text":"unfinished', keptBytes: 19, totalBytes: 19 }])
+    let head = processor.step(processor.state(origin), generation)
+    const event = readEvent(memory, head)
+    if (sibling) {
+      assert.ok(event.kind === "output" && event.draft !== undefined)
+      assert.deepEqual(memory.get(event.draft)!.data(), generation.draft)
+      const pending = processor.state(head)
+      assert.equal(pending.tools.length, 1)
+      const call = pending.tools[0]!
+      head = processor.result(head, call.request, call.slot, appendValue(memory, { ok: true }))
+      const context = processor.compile(head)
+      assert.ok(context.addresses.includes(event.draft.toString()))
+      assert.match(text(context), /Incomplete argument bytes stand at sha256:/)
+      assert.ok(!JSON.stringify(context.messages).includes('"tool":"write_file"'), "no fabricated historical call")
+      assert.ok(!JSON.stringify(responsesInput(context, identity)).includes('"name":"write_file"'), "the incomplete native call is never replayed")
+    } else {
+      assert.ok(event.kind === "rejection" && event.value !== undefined)
+      assert.equal(processor.state(head).tools.length, 0)
+    }
+    const restored = volatileMemory()
+    const replay = importBundle(restored, exportBundle(memory, head))
+    assert.deepEqual(new Processor(restored, options).compile(replay), processor.compile(head))
+  }
+})
+
+test("draft capture has one byte bound including escaping, with an exact Unicode prefix and explicit coverage", () => {
+  const argument = '{"text":"' + '漢😀\\"'.repeat(100_000)
+  const generation = responsesGeneration(identity, { status: "completed", output: [
+    { type: "function_call", call_id: "one", name: "write_file", arguments: argument, status: "incomplete" },
+  ] } as never)
+  assert.ok(generation.draft !== undefined && generation.draft.length <= 256 * 1024)
+  const value = jsonObject(decodeJson(generation.draft), "draft")
+  const calls = value["calls"] as Array<Record<string, unknown>>
+  const first = calls[0]!
+  assert.equal(first["totalBytes"], Buffer.byteLength(argument))
+  assert.equal(first["keptBytes"], Buffer.byteLength(String(first["text"])))
+  assert.ok(argument.startsWith(String(first["text"])))
+  assert.ok(Number(first["keptBytes"]) < Number(first["totalBytes"]))
+  assert.equal(generation.items.length, 0)
+})
+
 test("complete calls are made under a cut: the codec keeps the calls that arrived whole, drops the one in flight and names it", () => {
   const cut = { id: "r", status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [
     { id: "fc_1", call_id: "one", type: "function_call", name: "store", arguments: '{"value":1}', status: "completed" },
@@ -28,7 +83,7 @@ test("complete calls are made under a cut: the codec keeps the calls that arrive
   const generation = responsesGeneration(identity, cut as never)
   assert.equal(generation.finishReason, "tool", "a complete call is an act")
   assert.deepEqual(generation.items, [{ kind: "call", tool: "store", arguments: { value: 1 } }])
-  assert.equal(generation.limit, "the output limit cut this generation after 1 complete call, which is made; the call to write_file at 27 characters of its argument was lost, its argument not delivered whole; make a call shorter, or write the content in parts: the head with write_file, the rest with edit_file after its last line")
+  assert.equal(generation.limit, "the output limit cut this generation after 1 complete call, which is made; the call to write_file at 27 characters of its argument was not executed; its received argument text is retained as a bounded draft; reuse the retained draft where useful and make the next call shorter with the tools this frame holds")
   const whole = responsesGeneration(identity, { id: "r", status: "completed", output: [{ id: "fc_1", call_id: "one", type: "function_call", name: "store", arguments: '{"value":1}', status: "completed" }] } as never)
   assert.equal(whole.limit, undefined, "a whole generation names no cut")
 })
@@ -37,7 +92,7 @@ test("the output event carries the cut, and the window states it after the recei
   const memory = volatileMemory()
   const processor = new Processor(memory, options)
   const origin = processor.origin(descriptor(memory, "root"), appendValue(memory, {}))
-  const limit = "the output limit cut this generation after 1 complete call, which is made; the call to write_file at 27 characters of its argument was lost, its argument not delivered whole; make a call shorter, or write the content in parts: the head with write_file, the rest with edit_file after its last line"
+  const limit = "the output limit cut this generation after 1 complete call, which is made; the call to write_file at 27 characters of its argument was not executed; its received argument text is retained as a bounded draft; reuse the retained draft where useful and make the next call shorter with the tools this frame holds"
   const head = processor.step(processor.state(origin), { items: [{ kind: "call", tool: "store", arguments: { value: 1 } }], finishReason: "tool", limit })
   const output = readEvent(memory, head)
   assert.ok(output.kind === "output" && output.limit === limit, "the record keeps the cut on the output event")
@@ -88,7 +143,7 @@ test("the generation wall keeps the items that completed before it: a call done 
   const generation = await new ResponsesModel({ provider: "openrouter", key: "fixture", model: "fixture-model", maxOutput: 4096, maxRequestBytes: 100_000, maxAttempts: 1, timeoutMs: 1000, fetch }).generate(context, undefined, { reasoningWallMs: 10_000, generationWallMs: 120 })
   assert.equal(generation.finishReason, "tool")
   assert.deepEqual(generation.items, [{ kind: "call", tool: "store", arguments: { value: 1 } }], "the completed call rides")
-  assert.match(generation.limit ?? "", /^the clock's reserve cut this generation whole, hidden reasoning, words and arguments alike, so the return still fits before the deadline after 1 complete call, which is made; the call to write_file at \d+ characters of its argument was lost, its argument not delivered whole; make a call shorter, or write the content in parts: the head with write_file, the rest with edit_file after its last line$/)
+  assert.match(generation.limit ?? "", /^the clock's reserve cut this generation whole, hidden reasoning, words and arguments alike, so the return still fits before the deadline after 1 complete call, which is made; the call to write_file at \d+ characters of its argument was not executed; its received argument text is retained as a bounded draft; reuse the retained draft where useful and make the next call shorter with the tools this frame holds$/)
 })
 
 test("the cut names its channel: a cut that reached nothing visible was hidden reasoning to the limit, a cut after words names the reasoning and the road of parts", () => {

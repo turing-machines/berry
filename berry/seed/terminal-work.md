@@ -36,16 +36,19 @@ longer holds, so near the end write short and edit in place.
    smallest complete candidate stands at its destination, and the rest belongs
    to the measure-refine loop: run the acceptance observation, read its verdict,
    make the smallest causal change, run it again.
-3. The acceptance is a program before the first change. Write a check script
-   in the workspace that prints PASS or FAIL for each condition the request
-   states: the result and every constraint on the way (only these words, only
-   this file, keep every other line, the whole package). Each condition is the
-   observation that would prove it to a stranger: the exact file, the exact
-   command, the exact count; a related check is not the check. Run the script
-   after every candidate and read its output; return only on PASS. A fix
-   demanded for a whole package or codebase is verified over the whole of it:
-   search every occurrence of the pattern you fixed, not only the paths one
-   test touches.
+3. Derive acceptance from the request before fitting a check to the candidate.
+   Execute the required public behavior on the current destination artifact,
+   with the caller's stated inputs and environment. Extra search paths, altered
+   defaults, a different artifact or a repaired transcription change the claim
+   being tested. Fix the deliverable when its required use fails; making a
+   demonstration pass by changing that use leaves the failure unresolved.
+   Validate input transformations against the original independently of the
+   downstream solver. Make units, aggregation and quantifiers executable:
+   one example does not establish "all", and one solution does not establish
+   uniqueness. Keep a short note of evidence and remaining gaps: condition,
+   artifact/version, command, inputs, result and receipt address. Reuse valid
+   observations. A receipt identifies an observation; its address adds no
+   support to claims the observation did not test.
 4. Record a finding the moment it is confirmed. A decoded format, a working
    configuration, the cause of a failure: `store` it as a short note with the
    reference to its evidence. Notes survive in memory, unrecorded words do not;
@@ -54,9 +57,16 @@ longer holds, so near the end write short and edit in place.
 5. Keep one generation to one act: a long silent deliberation that hits the
    output limit delivers nothing; when the next step is unclear, observe
    something cheap and decide from it.
-6. Verify before stopping, then stop. Prove the deliverable with the same
-   observation the acceptance names and read its output; never end on an
-   intention. In the closing stretch the observation names, fewer than four
+6. Before stopping, try to falsify the least supported original condition.
+   Choose an observation that can fail even though existing checks passed,
+   then run it against the current deliverable. For a whole-package request,
+   execute untested public paths; imports alone do not exercise them. Preserve
+   the deliverable and valid evidence; repeat only missing or invalidated
+   checks. A failed or untested required condition means the work is incomplete.
+   State that plainly; do not headline "verified" and bury the failure in caveats.
+   The final answer is a concise result and unresolved work, not a checklist
+   copied from the evidence note.
+   In the closing stretch the observation names, fewer than four
    generations before the reserve, open no new road: the deliverable is a file
    at the path the request names; place the standing version there, run the
    one check that proves it, and return. A complete, placed, verified

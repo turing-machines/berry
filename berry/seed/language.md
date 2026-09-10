@@ -10,6 +10,10 @@ parameters:
       type: string
   additionalProperties: false
 tools:
+  - acceptance
+  - diagnose
+  - counterexample
+  - replan
   - build
   - bash
   - spawn
@@ -182,3 +186,5 @@ message. Normal completion delivers the message to the caller and carries its
 visible references as graph edges, making the built program address usable.
 Addresses are runtime identities; source paths are durable handles for a later
 iteration.
+
+{{routine-work}}

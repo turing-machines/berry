@@ -1,4 +1,4 @@
-import { decodeUtf8 } from "../utils/utf8.ts"
+import { decodeUtf8, encodeUtf8 } from "../utils/utf8.ts"
 import { encodeHex } from "../utils/hex.ts"
 import { encodeJson, type Json } from "../utils/json.ts"
 import type { Address } from "../memory/address.ts"
@@ -63,34 +63,46 @@ export const meterRepeats = (text: string): string => {
 
 /** An event's stream obeys the receipt's law: within the inline bound it rests in the receipt, past it as a Block
  * the receipt names, so a long burst of output never hides the exit behind a clipped view (build-pmars 2026-09-08). */
-export const eventJson = (memory: Memory, event: ComputerEvent, inline = INLINE_BYTES): Json => event.kind === "exit"
+const eventJson = (event: ComputerEvent, stream: (bytes: Uint8Array) => Json): Json => event.kind === "exit"
   ? { exit: { code: event.code, signal: event.signal, ...(event.left === undefined ? {} : { left: [...event.left] }), ...(event.overflow === undefined ? {} : { overflow: event.overflow }), ...(event.unknown === undefined ? {} : { unknown: true, note: "the process ended while no machine held it; its exit code was not seen, its output is the journal's" }) } }
-  : { [event.kind]: streamJson(memory, event.bytes, inline) }
+  : { [event.kind]: stream(event.bytes) }
 
 /** The observation road: a stream within the inline bound rests in the receipt; a longer one rests once as an
  * addressed Block the receipt names with its size, the part shown and the head, so the model pages it with load or
  * places it with write_file {from} without retyping a character. The part shown is named, never mistaken for the
  * whole (db-wal-recovery 2026-09-08: bytes past the head retyped from memory, 176 typed and 624 omitted). */
-export const streamJson = (memory: Memory, bytes: Uint8Array, inline = INLINE_BYTES): Json => {
-  if (bytes.length === 0) return ""
-  if (bytes.length <= inline) return textOrHex(bytes)
-  const address = reference(memory.append(bytes, []))
-  const text = mostlyText(bytes)
-  if (text === undefined) return { address, bytes: bytes.length, shown: `nothing: the bytes are not text; the whole stands at the address` }
-  // The part shown is the bound's worth, one bound for a stream within it and past it: a 9 kB dump showed 1 kB where an
-  // 8 kB one showed all (financial-document-processor 2026-09-10: four OCR dumps of 10 kB re-run three times, read by their 1 kB).
-  const head = text.slice(0, inline)
-  return { address, bytes: bytes.length, shown: `the first ${head.length} characters of ${bytes.length} bytes; the rest stands at the address: load reads it by line, write_file {from} places it whole`, head }
+export const appendReceipt = (memory: Memory, fields: (stream: (bytes: Uint8Array, inline?: number) => Json) => Json, references: readonly Address[] = []): Address => {
+  const edges = [...references]
+  let remaining = INLINE_BYTES
+  const value = fields((bytes, inline = remaining) => {
+    const allowance = Math.min(remaining, inline)
+    if (bytes.length <= allowance) { remaining -= bytes.length; return textOrHex(bytes) }
+    const address = memory.append(bytes, [])
+    edges.push(address)
+    const text = mostlyText(bytes)
+    if (text === undefined) return { address: reference(address), bytes: bytes.length, shown: "nothing: the bytes are not text; the whole stands at the address" }
+    let size = 0, end = 0
+    for (const char of text) {
+      const bytes = encodeUtf8(char).length
+      if (size + bytes > allowance) break
+      size += bytes
+      end += char.length
+    }
+    remaining -= size
+    return { address: reference(address), bytes: bytes.length, shown: `the first ${end} characters of ${bytes.length} bytes; the rest stands at the address: load reads it by line or byte, write_file {from} places it whole`, head: text.slice(0, end) }
+  })
+  // Outside output is literal data. Only references minted by this projection or supplied by its owner bind edges.
+  return memory.append(encodeJson(value), edges)
 }
 
 /** The receipt of a live process states what stands: the output so far, the cursor, and the road to the rest. */
-export const observed = (memory: Memory, process: string, observation: Observation, extra: Readonly<Record<string, Json>> = {}): Address => memory.append(encodeJson({
+export const observed = (memory: Memory, process: string, observation: Observation, extra: Readonly<Record<string, Json>> = {}, references: readonly Address[] = []): Address => appendReceipt(memory, stream => ({
   process,
   state: observation.state,
-  events: observation.events.map((event) => eventJson(memory, event)),
+  events: observation.events.map((event) => eventJson(event, stream)),
   delivered: { stdout: observation.delivered.stdout, stderr: observation.delivered.stderr },
   ...(observation.truncated ? { truncated: true } : {}),
   ...(observation.state === "running" ? { note: STILL_RUNNING } : {}),
   ...(observation.liveness === undefined ? {} : { liveness: livenessWords(observation.liveness) }),
   ...extra,
-}), [])
+}), references)

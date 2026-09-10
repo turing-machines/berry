@@ -4,7 +4,7 @@ and load paths of the five root generations before the compaction that recur in 
 a compaction at 121 s remaining folded away the file windows just read, 26 s of re-reads). One row per compaction,
 then the run's totals. Usage: compaction-folds.py <results dir>.
 """
-import glob, json, os, re, sys
+import glob, hashlib, json, os, re, sys
 from datetime import datetime
 
 BEFORE_AFTER = 5
@@ -13,12 +13,28 @@ def when(x):
     return datetime.fromisoformat(x["time"].replace("Z", "+00:00")).timestamp()
 
 def data(blocks, address):
-    try:
-        raw = open(os.path.join(blocks, address), "rb").read()
-        n = int.from_bytes(raw[:4], "big")
-        return raw[4 + 32 * n:]
-    except Exception:
-        return b""
+    return block(blocks, address)[1]
+
+def block(blocks, address):
+    with open(os.path.join(blocks, address), "rb") as stream:
+        raw = stream.read()
+    if hashlib.sha256(raw).hexdigest() != address:
+        raise ValueError(f"Block identity mismatch: {address}")
+    n = int.from_bytes(raw[:4], "big")
+    return [raw[4 + 32*i:36 + 32*i].hex() for i in range(n)], raw[4 + 32*n:]
+
+def child_identity(blocks, head):
+    # The launch head is a selection, not an invocation ID. Follow only the recorded selection/frame relation.
+    for _ in range(64):
+        edges, raw = block(blocks, head)
+        event = json.loads(raw)
+        if event["event"] == "frame":
+            request = edges[event["request"]]
+            return request, f"{request}:{event['slot']}"
+        if event["event"] != "selection":
+            return None, None
+        head = edges[event["head"]]
+    return None, None
 
 def paths_of(blocks, event):
     """The paths a root generation's calls read: read_file {path}, load {from} (an address is a path of the record)."""
@@ -48,24 +64,32 @@ def fold(trial):
     if not os.path.exists(log):
         return []
     events = []
-    for line in open(log, errors="replace"):
-        if not line.startswith("{"):
-            continue
-        try:
-            events.append(json.loads(line))
-        except Exception:
-            pass
+    with open(log, errors="replace") as stream:
+        for line in stream:
+            if not line.startswith("{"):
+                continue
+            try:
+                event = json.loads(line)
+                if event.get("event") in {"machine.model", "machine.model.end", "processor.step.begin", "processor.output", "machine.compaction.start", "machine.compaction"}:
+                    events.append(event)
+            except Exception:
+                pass
     root = None
     outputs = []  # (time, event) of root generations' outputs
     models = []  # (time, request, remainingMs)
+    admissions = {}
+    active = None
     for x in events:
         k = x.get("event")
         if k == "machine.model":
             d = x.get("data") or {}
             if root is None:
-                root = x.get("request")
-            models.append((when(x), x.get("request"), d.get("remainingMs")))
-        elif k == "processor.output" and x.get("request") == root:
+                root = d.get("request")
+            admissions[d["head"]] = d
+            models.append((when(x), d.get("request"), d.get("remainingMs")))
+        elif k == "processor.step.begin":
+            active = admissions.get((x.get("data") or {}).get("head"), {}).get("request")
+        elif k == "processor.output" and active == root:
             outputs.append((when(x), x.get("data") or {}))
     rows = []
     starts = [x for x in events if x.get("event") == "machine.compaction.start"]
@@ -73,12 +97,15 @@ def fold(trial):
     for i, start in enumerate(starts):
         t0 = when(start)
         d0 = start.get("data") or {}
-        compactor = d0.get("request")
-        end = ends[i] if i < len(ends) else None
+        try:
+            request, compactor = child_identity(blocks, d0["head"])
+        except (OSError, KeyError, ValueError):
+            request, compactor = None, None
+        end = next((x for x in ends if request is not None and (x.get("data") or {}).get("base") == request), None)
         t1 = when(end) if end else None
         remaining = next((r for (t, req, r) in reversed(models) if req == root and t <= t0), None)
-        gens = [x for x in events if x.get("event") == "machine.model.end" and compactor is not None and str(x.get("request", "")).startswith(str(compactor).split(":")[0])]
-        gen_ms = sum(((x.get("data") or {}).get("ms") or 0) for x in gens) / 1000
+        gens = [x for x in events if x.get("event") == "machine.model.end" and compactor is not None and admissions.get((x.get("data") or {}).get("head"), {}).get("request") == compactor]
+        gen_ms = None if compactor is None or any((x.get("data") or {}).get("ms") is None for x in gens) else sum(x["data"]["ms"] for x in gens) / 1000
         before = [e for (t, e) in outputs if t <= t0][-BEFORE_AFTER:]
         after = [e for (t, e) in outputs if t1 is not None and t > t1][:BEFORE_AFTER]
         read_before = set(p for e in before for p in paths_of(blocks, e))
@@ -88,8 +115,8 @@ def fold(trial):
             "task": os.path.basename(trial).split("__")[0],
             "remaining_s": None if remaining is None else round(remaining / 1000),
             "pressure": (d0.get("pressure") or {}).get("kind") if isinstance(d0.get("pressure"), dict) else d0.get("pressure"),
-            "compactor_gens": len(gens),
-            "compactor_s": round(gen_ms, 1),
+            "compactor_gens": None if compactor is None else len(gens),
+            "compactor_s": None if gen_ms is None else round(gen_ms, 3),
             "wall_s": None if t1 is None else round(t1 - t0, 1),
             "bytes": None if end is None else f"{(end.get('data') or {}).get('beforeBytes')}->{(end.get('data') or {}).get('afterBytes')}",
             "reads_before": len(read_before),
@@ -110,7 +137,8 @@ def main(results):
         print(f"| {r['task']} | {r['remaining_s']} | {r['pressure']} | {r['compactor_gens']} | {r['compactor_s']} | {r['wall_s']} | {r['bytes']} | {r['reads_before']} | {r['reads_after']} | {r['reread']} | {', '.join(r['reread_paths'])} |")
     if rows:
         closing = [r for r in rows if r["remaining_s"] is not None and r["remaining_s"] < 300]
-        print(f"\ncompactions {len(rows)}; in the closing stretch (under 300 s) {len(closing)}; with re-reads {sum(1 for r in rows if r['reread'] > 0)}; re-read paths total {sum(r['reread'] for r in rows)}; compactor seconds total {round(sum(r['compactor_s'] for r in rows))}; wall seconds total {round(sum((r['wall_s'] or 0) for r in rows))}")
+        known = [r['compactor_s'] for r in rows if r['compactor_s'] is not None]
+        print(f"\ncompactions {len(rows)}; in the closing stretch (under 300 s) {len(closing)}; with re-reads {sum(1 for r in rows if r['reread'] > 0)}; re-read paths total {sum(r['reread'] for r in rows)}; attributed compactor seconds {sum(known):.3f}; unknown costs {len(rows) - len(known)}; wall spans can overlap caller work")
 
 if __name__ == "__main__":
     main(sys.argv[1])
