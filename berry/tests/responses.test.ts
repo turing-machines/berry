@@ -11,6 +11,31 @@ const message = { type: "message", role: "assistant", status: "completed", conte
 const call = { type: "function_call", call_id: "native", status: "completed", name: "store", arguments: '{"value":1}' }
 const response = (value: unknown) => responsesGeneration(identity, value as Response)
 
+test("generation transport retries preserve an operation ID and explicit non-retryable errors stop", async () => {
+  const context: Context = { request: "identity", system: "program", messages: [], tools: [], addresses: [] }
+  for (const streaming of [false, true]) {
+    const keys: string[] = []
+    let refuse = false
+    const model = new ResponsesModel({ provider: "openrouter", key: "fixture", model: "fixture", maxOutput: 128,
+      maxRequestBytes: 100_000, maxAttempts: 3, timeoutMs: 5000, ...(streaming ? { streamIdleMs: 1000 } : {}),
+      fetch: async (_url, options) => {
+        keys.push(new Headers(options?.headers).get("idempotency-key")!)
+        if (refuse || keys.length === 1) return new Response(JSON.stringify({ error: { message: "refused", retryable: !refuse } }), { status: 503, headers: { "content-type": "application/json" } })
+        const result = { id: "result", status: "completed", output: [message] }
+        return new Response(streaming ? `data: ${JSON.stringify({ type: "response.completed", response: result })}\n\n` : JSON.stringify(result), { headers: { "content-type": streaming ? "text/event-stream" : "application/json" } })
+      },
+    })
+    assert.equal((await model.generate(context)).finishReason, "stop")
+    assert.equal(keys.length, 2)
+    assert.match(keys[0]!, /^[a-f0-9-]{36}$/)
+    assert.equal(keys[0], keys[1])
+    refuse = true
+    await assert.rejects(model.generate(context), /refused/)
+    assert.equal(keys.length, 3, "non-retryable 503 cannot enter a retry loop")
+    assert.notEqual(keys[1], keys[2], "a new logical generation gets a fresh operation")
+  }
+})
+
 test("Responses statuses cannot turn provider failure or a partial batch into successful execution", () => {
   assert.equal(response({ status: "completed", output: [call] }).finishReason, "tool")
   assert.equal(response({ status: "completed", output: [message] }).finishReason, "stop")

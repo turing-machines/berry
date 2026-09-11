@@ -1623,6 +1623,13 @@ nonstreaming requests. HTTP refusals retain their status and provider error:
 opening a rejected stream is not a broken connection. Permanent request errors
 are not retried. Transport failures and truncated stream JSON may be retried;
 local processing errors retain their identity and cannot become transport failures.
+Each logical generation sends a fresh HTTP `Idempotency-Key`, held constant
+across its streaming or nonstreaming transport retries. A configured intermediary
+may use it to replay a durable result without repeating upstream work. A typed
+HTTP error with `retryable: false` forbids automatic retry regardless of status.
+These are transport contracts, not billing or account concepts in the machine.
+The public `ModelFactory` composes the stock adapters for external hosts as well
+as the standalone runtime; hosts need not copy their codecs or continuation rules.
 One Responses Model adapter serves OpenAI
 and OpenRouter through the shared item codec. Endpoint parameters, router host
 selection, schema completion and routing retries remain adapter concerns.

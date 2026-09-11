@@ -170,6 +170,11 @@ that distribution and public documentation; internal module subpaths are not
 package exports. External hosts import `Composition`, `BerryServer` and the
 documented adapter/access interfaces from `berry-machine`.
 
+External hosts can also construct the stock provider adapters with the exported
+`ModelFactory`. Each generation sends a stable HTTP idempotency key across its
+transport retries; a response declaring `retryable: false` stops automatic
+retries. Neither contract adds account or billing state to the machine.
+
 `new Composition({ environment, argument?, catalog?, models?, computer? })`
 constructs one durable runtime. It reads only the supplied environment object;
 `main.ts` and `live.ts` explicitly load their CLI `.env` beforehand. Hosts can

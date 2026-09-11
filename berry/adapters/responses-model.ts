@@ -1,4 +1,5 @@
 import OpenAI from "openai"
+import { randomUUID } from "node:crypto"
 import type { Response, ResponseCreateParamsNonStreaming } from "openai/resources/responses/responses"
 import { setTimeout as delay } from "node:timers/promises"
 import { isJsonObject, type Json } from "../utils/json.ts"
@@ -93,6 +94,7 @@ const withUsage = (generation: Generation, completion: Response): Generation => 
 }
 
 const retryReason = (error: unknown, provider: ResponsesIdentity["provider"]): "route" | "rate" | "server" | "connection" | undefined => {
+  if (error instanceof OpenAI.APIError && isJsonObject(error.error) && error.error["retryable"] === false) return undefined
   if (brokenTransport(error)) return "connection"
   if (error instanceof ResponsesError) return error.code === "server_error" ? "server" : error.code === "rate_limit_exceeded" ? "rate" : undefined
   if (!(error instanceof OpenAI.APIError) || typeof error.status !== "number") return undefined
@@ -138,6 +140,8 @@ export class ResponsesModel implements Model {
 
   generate(context: Context, signal?: AbortSignal, generation?: GenerationOptions): Promise<Generation> {
     const options = this.#options
+    // One logical generation, including transport retries. No identity is reused by a new generation.
+    const operation = randomUUID()
     const requested = generation?.reasoningEffort ?? options.reasoningEffort
     // A protocol is not a capability. Unknown floors cannot establish that
     // disabling reasoning is legal; mandatory endpoints clamp to their floor.
@@ -163,12 +167,12 @@ export class ResponsesModel implements Model {
       for (let attempt = 1; ; attempt++) {
         try {
           const client = this.#client.withOptions({ fetch })
-          const requestOptions = signal === undefined ? undefined : { signal }
+          const requestOptions = { headers: { "Idempotency-Key": operation }, ...(signal === undefined ? {} : { signal }) }
           // one wall: under a clock the wall is the clock's share alone; the character wall stands only where no
           // clock does, since two walls fell every long thought at the shorter one whatever the budget held
           // (circuit-fibsqrt 2026-09-08: six character walls at 84 to 96 s while the clock allowed 152 to 358 s).
           const clocked = generation?.reasoningWallMs !== undefined || generation?.generationWallMs !== undefined
-          if (options.reasoningWall !== undefined || options.streamIdleMs !== undefined || clocked) return await this.#walled(client, request, clocked ? { ms: generation?.reasoningWallMs, totalMs: generation?.generationWallMs } : { chars: options.reasoningWall }, log, signal, started)
+          if (options.reasoningWall !== undefined || options.streamIdleMs !== undefined || clocked) return await this.#walled(client, request, clocked ? { ms: generation?.reasoningWallMs, totalMs: generation?.generationWallMs } : { chars: options.reasoningWall }, log, signal, started, operation)
           const completion = await client.responses.create(request, requestOptions)
           return { completion, generation: withUsage(responsesGeneration(this.#identity, completion), completion) }
         } catch (error) {
@@ -193,7 +197,7 @@ export class ResponsesModel implements Model {
    * the events that carry it. A body that ends before its final event is a broken connection the retry loop outlives,
    * whether it ends at an event boundary or inside an event, which the SDK, parsing each event as it arrives, surfaces
    * as a syntax error. */
-  async #walled(client: OpenAI, request: ResponseCreateParamsNonStreaming, wall: Readonly<{ chars?: number | undefined; ms?: number | undefined; totalMs?: number | undefined }>, log: Logger, signal: AbortSignal | undefined, admitted: number): Promise<Readonly<{ completion: Response; generation: Generation }>> {
+  async #walled(client: OpenAI, request: ResponseCreateParamsNonStreaming, wall: Readonly<{ chars?: number | undefined; ms?: number | undefined; totalMs?: number | undefined }>, log: Logger, signal: AbortSignal | undefined, admitted: number, operation: string): Promise<Readonly<{ completion: Response; generation: Generation }>> {
     const began = performance.now()
     let hidden = 0
     let visible = false
@@ -241,7 +245,7 @@ export class ResponsesModel implements Model {
     if (wall.totalMs !== undefined) timers.push(setTimeout(() => fall("generation"), left(wall.totalMs)))
     try {
       const active = signal === undefined ? clock.signal : AbortSignal.any([signal, clock.signal])
-      const stream = await client.responses.create({ ...request, stream: true }, { signal: active })
+      const stream = await client.responses.create({ ...request, stream: true }, { signal: active, headers: { "Idempotency-Key": operation } })
       for await (const event of responseEvents(stream, this.#identity.model, active)) {
         events += 1
         const at = performance.now()

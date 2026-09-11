@@ -38,7 +38,7 @@ for (const file of files("processor")) {
 }
 
 permit("model.ts", pureUtility)
-permit("public.ts", specifier => ["./composition/runtime.ts", "./server/server.ts", "./server/access.ts", "./adapters/model-catalog.ts", "./model.ts", "./world/computer.ts"].includes(specifier))
+permit("public.ts", specifier => ["./composition/runtime.ts", "./server/server.ts", "./server/access.ts", "./adapters/model-catalog.ts", "./adapters/model-factory.ts", "./model.ts", "./world/computer.ts"].includes(specifier))
 
 permit("composition/governor.ts", specifier => ["../memory/address.ts", "../memory/memory.ts", "../model.ts", "../processor/record.ts", "../processor/registers.ts", "../processor/processor.ts"].includes(specifier) || pureUtility(specifier))
 if (/reasoningFloor|reasoning_floor|\.provider\.protocol/.test(source("composition/runtime.ts"))) violations.push("composition/runtime.ts lowers model effort to endpoint capabilities; this belongs to adapters")
@@ -62,7 +62,7 @@ for (const name of modelAdapters) {
   permit(`adapters/${name}`, (specifier) => specifier.startsWith("./") && modelAdapters.has(specifier.slice(2))
     || specifier === "../model.ts" || (name === "model-factory.ts" && specifier === "./model-catalog.ts")
     || specifier.startsWith("../utils/") || specifier === "openai" || specifier.startsWith("openai/")
-    || (name === "responses-model.ts" && specifier === "node:timers/promises"))
+    || (name === "responses-model.ts" && ["node:timers/promises", "node:crypto"].includes(specifier)))
 }
 
 for (const file of files("world")) {
