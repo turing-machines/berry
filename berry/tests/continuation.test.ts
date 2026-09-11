@@ -15,9 +15,37 @@ import { parseJson } from "../utils/parse-json.cjs"
 import { addressLabel, type Context } from "../model.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Address } from "../memory/address.ts"
-import { responsesGeneration } from "../adapters/responses-codec.ts"
+import { responsesGeneration, responsesInput } from "../adapters/responses-codec.ts"
 
 const options = { resultBytes: 4096 }
+
+test("accepted source-label cleanup preserves reasoning and native calls through Bundle replay", () => {
+  const identity = { provider: "openrouter" as const, model: "thinking-model", endpoint: "https://provider.invalid/v1" }
+  const memory = volatileMemory()
+  const processor = new Processor(memory, options)
+  const origin = processor.origin(descriptor(memory, "root"), appendValue(memory, {}))
+  const referenceText = `sha256:${processor.compile(origin).addresses[0]!}`
+  const label = `sha256:${"f".repeat(12)}`
+  for (const wrapped of [`[${label}]\n\nChecking ${referenceText}`, `[address=${label}]\n\nChecking ${referenceText}`, `<block address="${label}">\n\nChecking ${referenceText}</block>`]) {
+    const reasoning = { type: "reasoning", id: "rs_fixture", encrypted_content: "opaque-signed-reasoning", summary: [] }
+    const native = { type: "function_call", id: "fc_fixture", call_id: "native_call", name: "store", arguments: JSON.stringify({ value: referenceText }) }
+    const output = [reasoning, { type: "message", role: "assistant", content: [{ type: "output_text", text: wrapped, annotations: [] }] }, native]
+    const generated = responsesGeneration(identity, { status: "completed", output } as never)
+    const requested = processor.step(processor.state(origin), generated)
+    const pending = processor.state(requested).tools[0]!
+    assert.ok(pending)
+    const head = processor.result(requested, pending.request, pending.slot, appendValue(memory, { saved: true }))
+    const restored = volatileMemory()
+    const replayHead = importBundle(restored, exportBundle(memory, head))
+    const context = new Processor(restored, options).compile(replayHead)
+    const wire = responsesInput(context, identity)
+    assert.deepEqual(wire.find(item => item.type === "reasoning"), reasoning)
+    assert.deepEqual(wire.find(item => item.type === "function_call"), native)
+    assert.equal(wire.find(item => item.type === "function_call_output")?.call_id, "native_call")
+    const changed: Context = { ...context, messages: context.messages.map(message => message.role === "assistant" ? { ...message, content: [{ kind: "text", text: "Different content" }] } : message) }
+    assert.ok(!responsesInput(changed, identity).some(item => item.type === "reasoning"))
+  }
+})
 const descriptor = (memory: Memory, name: string, tools: readonly Address[] = []) => {
   const system = memory.append(new TextEncoder().encode(name), [])
   const edges = edgeSet([system, ...tools])

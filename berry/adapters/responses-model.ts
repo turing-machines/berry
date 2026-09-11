@@ -105,6 +105,23 @@ const retryReason = (error: unknown, provider: ResponsesIdentity["provider"]): "
   return undefined
 }
 
+/** Only failures while obtaining the next stream event are transport failures.
+ * Consumer code executes outside this catch and retains its own error identity. */
+async function* responseEvents<T>(stream: AsyncIterable<T>, model: string, signal: AbortSignal): AsyncGenerator<T> {
+  const iterator = stream[Symbol.asyncIterator]()
+  try {
+    for (;;) {
+      let next: IteratorResult<T>
+      try { next = await iterator.next() } catch (error) {
+        if (error instanceof OpenAI.APIError || signal.aborted || brokenTransport(error)) throw error
+        throw new OpenAI.APIConnectionError({ message: `${model} stream broke before its final event`, ...(error instanceof Error ? { cause: error } : {}) })
+      }
+      if (next.done) return
+      yield next.value
+    }
+  } finally { await iterator.return?.() }
+}
+
 export class ResponsesModel implements Model {
   readonly #options: ResponsesModelOptions
   readonly #identity: ResponsesIdentity
@@ -223,8 +240,9 @@ export class ResponsesModel implements Model {
     if (wall.ms !== undefined) timers.push(setTimeout(() => { if (!visible) fall("reasoning") }, left(wall.ms)))
     if (wall.totalMs !== undefined) timers.push(setTimeout(() => fall("generation"), left(wall.totalMs)))
     try {
-      const stream = await client.responses.create({ ...request, stream: true }, { signal: signal === undefined ? clock.signal : AbortSignal.any([signal, clock.signal]) })
-      for await (const event of stream) {
+      const active = signal === undefined ? clock.signal : AbortSignal.any([signal, clock.signal])
+      const stream = await client.responses.create({ ...request, stream: true }, { signal: active })
+      for await (const event of responseEvents(stream, this.#identity.model, active)) {
         events += 1
         const at = performance.now()
         firstEventMs ??= at - began
@@ -263,9 +281,8 @@ export class ResponsesModel implements Model {
     } catch (error) {
       // The SDK ends a stream quietly at an abort of its own; one it did not see arrives here.
       if (fell === undefined) {
-        streamEnd("broken")
-        if (brokenTransport(error)) throw error
-        throw new OpenAI.APIConnectionError({ message: `${this.#identity.model} stream broke before its final event`, ...(error instanceof Error ? { cause: error } : {}) })
+        streamEnd("failed")
+        throw error
       }
     } finally {
       for (const timer of timers) clearTimeout(timer)

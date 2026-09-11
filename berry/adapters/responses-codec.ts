@@ -5,7 +5,8 @@ import { decodeUtf8 } from "../utils/utf8.ts"
 import { decodeJson, encodeJson, jsonObject, jsonText, type Json } from "../utils/json.ts"
 import { decodeBase64, encodeBase64 } from "../utils/base64.ts"
 import type { Context, ContextMessage, Generation, GenerationItem, MessagePart } from "../model.ts"
-import { addressLabel, addressClosing, contextContent, invocationMetadata, toolDescription, type AddressFormat } from "../model.ts"
+import { addressLabel, addressClosing, bareContent, contextContent, invocationMetadata, toolDescription, type AddressFormat } from "../model.ts"
+import { shortened, shortSpellings } from "../utils/reference-text.ts"
 
 export type ResponsesIdentity = Readonly<{ model: string; endpoint: string; provider: "openai" | "openrouter"; vision?: boolean }>
 
@@ -101,10 +102,14 @@ const outputItems = (output: readonly Json[], incomplete: Readonly<Record<string
   })
 })
 
-const contentSignature = (parts: readonly (MessagePart | GenerationItem)[]): string => jsonText(parts.flatMap((part): Json[] =>
-  part.kind === "call" ? [] : [part.kind === "text" ? part : { kind: "data", mediaType: part.mediaType, data: encodeBase64(part.data) }]))
+const contentSignature = (parts: readonly (MessagePart | GenerationItem)[], spelling: (text: string) => string): string => jsonText(parts.flatMap((part): Json[] => {
+  if (part.kind === "call") return []
+  if (part.kind === "data") return [{ kind: "data", mediaType: part.mediaType, data: encodeBase64(part.data) }]
+  const text = spelling(bareContent(part.text))
+  return text.trim() === "" ? [] : [{ kind: "text", text }]
+}))
 
-const replay = (message: Extract<ContextMessage, { role: "assistant" }>, identity: ResponsesIdentity | undefined): readonly Json[] | undefined => {
+const replay = (message: Extract<ContextMessage, { role: "assistant" }>, identity: ResponsesIdentity | undefined, visible: readonly string[]): readonly Json[] | undefined => {
   if (identity === undefined || message.continuation?.mediaType !== continuationMediaType) return undefined
   const saved = jsonObject(decodeJson(message.continuation.data), "Responses continuation")
   if (saved["model"] !== identity.model || saved["endpoint"] !== identity.endpoint || saved["provider"] !== identity.provider) return undefined
@@ -113,9 +118,13 @@ const replay = (message: Extract<ContextMessage, { role: "assistant" }>, identit
   const incomplete: Readonly<Record<string, Json>>[] = []
   const projected = outputItems(output, incomplete)
   if (incomplete.length > 0) return undefined
-  if (contentSignature(projected) !== contentSignature(message.content)) return undefined
+  // Source-label removal and visible reference spelling are presentation laws,
+  // not edits to the accepted generation. They must not discard its reasoning.
+  const spellings = shortSpellings(visible)
+  const spelling = (text: string): string => shortened(spellings, text)
+  if (contentSignature(projected, spelling) !== contentSignature(message.content, spelling)) return undefined
   const calls = projected.filter(item => item.kind === "call")
-  if (calls.length !== (message.calls?.length ?? 0) || calls.some((call, slot) => call.tool !== message.calls?.[slot]?.tool || jsonText(call.arguments) !== jsonText(message.calls[slot]!.args))) return undefined
+  if (calls.length !== (message.calls?.length ?? 0) || calls.some((call, slot) => call.tool !== message.calls?.[slot]?.tool || spelling(jsonText(call.arguments)) !== spelling(jsonText(message.calls[slot]!.args)))) return undefined
   return output
 }
 
@@ -173,7 +182,7 @@ export const responsesInput = (context: Context, identity?: ResponsesIdentity, f
       } else input.push({ type: "message", role: message.role, content } as ResponseInputItem)
       continue
     }
-    const continued = replay(message, identity)
+    const continued = replay(message, identity, context.addresses)
     const calls = continued?.map(item => jsonObject(item, "Responses continuation item")).filter(item => item["type"] === "function_call")
     if (continued !== undefined) input.push(...addressedReplay(continued, message, provider, vision, context.addresses, format) as unknown as ResponseInputItem[])
     else if (message.content.length > 0) input.push({ type: "message", role: "assistant", content: nativeContent(contextContent(message, context.addresses, format), provider, vision) } as ResponseInputItem)

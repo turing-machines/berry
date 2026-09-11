@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import OpenAI from "openai"
 import test from "node:test"
 import { ResponsesModel } from "../adapters/responses-model.ts"
 import type { Context } from "../model.ts"
@@ -12,6 +13,38 @@ const reasoningAdded = frame({ type: "response.output_item.added", output_index:
 const delta = (n: number): string => frame({ type: "response.reasoning_text.delta", output_index: 0, item_id: "rs_1", content_index: 0, sequence_number: n, delta: "x".repeat(100) })
 const modelOptions = (fetch: typeof globalThis.fetch, reasoningWall: number) =>
   ({ provider: "openrouter" as const, key: "fixture", model: "fixture-model", maxOutput: 4096, maxRequestBytes: 100_000, maxAttempts: 1, timeoutMs: 1000, reasoningWall, fetch })
+
+test("streaming preserves HTTP refusals and retries only transient statuses", async () => {
+  for (const status of [400, 401, 403, 422, 429, 503]) {
+    let attempts = 0
+    const fetch: typeof globalThis.fetch = async () => {
+      attempts += 1
+      return new Response(JSON.stringify({ error: { message: "Rejected request", code: "fixture_error", param: "input" } }), {
+        status, headers: { "content-type": "application/json", "x-request-id": "fixture-request" },
+      })
+    }
+    await assert.rejects(new ResponsesModel({ ...modelOptions(fetch, 1000), maxAttempts: 2 }).generate(context), error => {
+      assert.ok(error instanceof OpenAI.APIError)
+      assert.equal(error.status, status)
+      assert.equal(error.code, "fixture_error")
+      assert.equal(error.param, "input")
+      assert.equal(error.requestID, "fixture-request")
+      assert.match(error.message, /Rejected request/)
+      return true
+    })
+    assert.equal(attempts, status === 429 || status === 503 ? 2 : 1)
+  }
+})
+
+test("local stream processing failures are not converted into connection retries", async () => {
+  let attempts = 0
+  const fetch: typeof globalThis.fetch = async () => {
+    attempts += 1
+    return new Response(frame({ type: "response.output_text.delta", output_index: 0, content_index: 0, delta: null }), { headers: { "content-type": "text/event-stream" } })
+  }
+  await assert.rejects(new ResponsesModel({ ...modelOptions(fetch, 1000), maxAttempts: 3 }).generate(context), TypeError)
+  assert.equal(attempts, 1)
+})
 
 test("empty call headers cannot disarm the reasoning wall", async () => {
   let sent = false

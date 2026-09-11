@@ -721,7 +721,11 @@ endpoint identity. It replays them only for the same identity with unchanged
 projected content, call names and argument values, mapping results to those
 retained IDs. Source labels are inserted as separate visible text parts before
 native assistant content, with a separate closing part for XML, preserving its original parts, annotation coordinates,
-phase and opaque items. Multiple native messages are projections of the same
+phase and opaque items. Compatibility compares content after the standing
+source-label removal and unambiguous reference-spelling rules: those presentation
+changes do not invalidate reasoning or native call IDs. Actual content or argument
+changes still invalidate replay. Original native items remain byte-for-byte data.
+Multiple native messages are projections of the same
 Content Block. Invocation metadata travels inside its paired native tool receipt
 and identifies the request, argument and target; it adds no assistant message,
 native call or argument. A native generated-image act remains intact and its
@@ -1588,7 +1592,13 @@ policy for choosing which memories a task should retain. Diagnostic observers
 remain observational and do not enforce this limit.
 
 The vendor OpenAI SDK owns the Responses transport, timeout, cancellation,
-standard error decoding, and retries. One Responses Model adapter serves OpenAI
+and standard error decoding; its internal retries are disabled. The adapter's
+single bounded retry loop applies the same error classification to streaming and
+nonstreaming requests. HTTP refusals retain their status and provider error:
+opening a rejected stream is not a broken connection. Permanent request errors
+are not retried. Transport failures and truncated stream JSON may be retried;
+local processing errors retain their identity and cannot become transport failures.
+One Responses Model adapter serves OpenAI
 and OpenRouter through the shared item codec. Endpoint parameters, router host
 selection, schema completion and routing retries remain adapter concerns.
 An HTTP-200 response carrying an error or unsupported status is a failed
