@@ -1726,6 +1726,17 @@ is read by `stdin {process, waitMs}`. The computer's processes run below the
 machine's priority, so the record and the window are served at the machine's
 own speed whatever the workload.
 
+The optional DockerSandbox adapter owns one explicitly selected local Docker
+socket, a pinned image, resource bounds and sandbox lifecycle. It is public host
+infrastructure, usable without Cloud. Its opaque sandbox ID is not a machine,
+account, plan or placement identity. Its guardian requires deadline-bound renewals
+from its owner and ends execution when that permission or its control pipe ends.
+Runtime selection is explicit, with no silent fallback. Cloud composes its lease
+and stronger deployment policy above this adapter. DockerSandbox does not itself
+implement Computer or Files; adapting processes and filesystem operations inside
+it must reuse those ports and the standing tool semantics. The stock local
+HostComputer remains the default Computer implementation.
+
 The process journal. A computer that keeps one writes every process's output
 to `<journal>/<identity>/{out, err, pid, exit, launch}` at a known place
 (the recorded launch: `launch` spells the command, the directory and the

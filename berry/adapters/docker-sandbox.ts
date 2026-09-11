@@ -1,0 +1,133 @@
+import { request } from "node:http"
+import { isAbsolute } from "node:path"
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
+import { once } from "node:events"
+import { setTimeout } from "node:timers/promises"
+import { parseJson } from "../utils/parse-json.cjs"
+import { GUARDIAN } from "./docker-guardian.ts"
+
+
+export type SandboxResources = Readonly<{ memoryMiB: number; cpuMillis: number; pids: number; scratchMiB: number }>
+export function sandboxResources(value: SandboxResources): SandboxResources {
+  for (const amount of [value.memoryMiB, value.cpuMillis, value.pids, value.scratchMiB]) if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 2_000_000_000) throw new Error("invalid sandbox resources")
+  if (value.memoryMiB < 64 || value.pids < 16 || value.pids > 4096 || value.scratchMiB >= value.memoryMiB) throw new Error("invalid sandbox resources")
+  return Object.freeze({ ...value })
+}
+
+/** Fixed local control socket. Neither tenants nor persisted records choose Docker destinations. */
+export class DockerControl {
+  readonly socket: string
+  constructor(socket: string) {
+    if (!isAbsolute(socket)) throw new Error("Docker control requires an explicit absolute local socket")
+    this.socket = socket
+  }
+
+  async call(method: string, path: string, body?: unknown): Promise<Readonly<{ status: number; data: unknown }>> {
+    const bytes = body === undefined ? undefined : Buffer.from(JSON.stringify(body))
+    return new Promise((resolve, reject) => {
+      const call = request({ socketPath: this.socket, method, path, headers: { "content-type": "application/json", ...(bytes ? { "content-length": bytes.length } : {}) }, signal: AbortSignal.timeout(5000) }, response => {
+        const chunks: Buffer[] = []
+        let size = 0
+        response.on("data", chunk => {
+          size += chunk.length
+          if (size > 1_048_576) { response.destroy(new Error("Docker response exceeded its bound")); return }
+          chunks.push(chunk)
+        })
+        response.once("error", reject)
+        response.once("end", () => {
+          try { resolve({ status: response.statusCode ?? 503, data: chunks.length ? parseJson(Buffer.concat(chunks).toString("utf8")) : null }) }
+          catch { reject(new Error("invalid Docker response")) }
+        })
+      })
+      call.once("error", reject)
+      call.end(bytes)
+    })
+  }
+
+  async removed(name: string): Promise<boolean> {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const result = await this.call("DELETE", `/containers/${encodeURIComponent(name)}?force=true&v=true`)
+      if (![204, 404, 409].includes(result.status)) return false
+      if ((await this.call("GET", `/containers/${encodeURIComponent(name)}/json`)).status === 404) return true
+      await setTimeout(100)
+    }
+    return false
+  }
+}
+
+export type DockerSandboxOptions = Readonly<{ socket: string; image: string; command: readonly string[]; runtime: "runsc" | "runc" }>
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+export const sandboxName = (id: string): string => {
+  if (!uuid.test(id)) throw new Error("invalid sandbox identity")
+  return `berry-worker-${id}`
+}
+
+/** Resource-bounded execution capsule. No host mounts, control socket, provider secrets or ambient network. */
+export class DockerSandbox {
+  readonly control: DockerControl
+  readonly #options: DockerSandboxOptions
+  constructor(options: DockerSandboxOptions) {
+    this.control = new DockerControl(options.socket)
+    if (!/^sha256:[0-9a-f]{64}$/.test(options.image) || !options.command.length || options.command.some(part => typeof part !== "string" || part.includes("\0")) || options.command.join(" ").length > 8192 || !["runsc", "runc"].includes(options.runtime)) throw new Error("worker needs a pinned local image, bounded command and reviewed runtime")
+    this.#options = Object.freeze({ ...options, command: Object.freeze([...options.command]) })
+  }
+
+  async ready(): Promise<void> {
+    const info = await this.control.call("GET", "/info")
+    const data = info.data as { CgroupVersion?: string; MemoryLimit?: boolean; SwapLimit?: boolean; CpuCfsQuota?: boolean; PidsLimit?: boolean; Runtimes?: Record<string, unknown> }
+    const runtime = this.#options.runtime
+    if (info.status !== 200 || data.CgroupVersion !== "2" || !data.MemoryLimit || !data.SwapLimit || !data.CpuCfsQuota || !data.PidsLimit || !data.Runtimes?.[runtime]) throw new Error("worker host lacks the required isolation or resource controllers")
+    const image = await this.control.call("GET", `/images/${this.#options.image}/json`)
+    const config = image.data as { Config?: { Volumes?: Record<string, unknown> } }
+    if (image.status !== 200 || !config.Config || Object.keys(config.Config.Volumes ?? {}).length) throw new Error("worker image missing or declares unbounded volumes")
+  }
+
+  get runtime(): DockerSandboxOptions["runtime"] { return this.#options.runtime }
+
+  async create(id: string, requested: SandboxResources): Promise<void> {
+    const name = sandboxName(id)
+    const limit = sandboxResources(requested)
+    const result = await this.control.call("POST", `/containers/create?name=${name}`, {
+      Image: this.#options.image, Cmd: ["node", "--max-old-space-size=32", "-e", GUARDIAN, ...this.#options.command], Entrypoint: [], User: "0:0", WorkingDir: "/workspace",
+      OpenStdin: true, StdinOnce: true, AttachStdin: true, AttachStdout: true, AttachStderr: true,
+      Env: ["HOME=/workspace", "TMPDIR=/tmp", "PATH=/usr/local/bin:/usr/bin:/bin"],
+      Healthcheck: { Test: ["NONE"] },
+      Labels: { "berry.sandbox": id },
+      HostConfig: {
+        Runtime: this.#options.runtime, NetworkMode: "none", ReadonlyRootfs: true,
+        CapDrop: ["ALL"], CapAdd: ["SETUID", "SETGID"], SecurityOpt: ["no-new-privileges:true"], Init: true,
+        Memory: limit.memoryMiB * 1_048_576, MemorySwap: limit.memoryMiB * 1_048_576,
+        NanoCpus: limit.cpuMillis * 1_000_000, PidsLimit: limit.pids, RestartPolicy: { Name: "no" },
+        Tmpfs: { "/workspace": `rw,nosuid,nodev,size=${limit.scratchMiB}m,mode=1777`, "/tmp": "rw,nosuid,nodev,size=16m,mode=1777" },
+        LogConfig: { Type: "json-file", Config: { "max-size": "4m", "max-file": "1" } },
+      },
+    })
+    // Creation never adopts an existing container with an ambiguous execution history.
+    if (result.status !== 201) throw new Error("worker creation refused")
+  }
+
+  async start(id: string): Promise<ChildProcessWithoutNullStreams> {
+    const child = spawn("docker", ["--host", `unix://${this.control.socket}`, "start", "--attach", "--interactive", sandboxName(id)], { env: { PATH: "/usr/local/bin:/usr/bin:/bin" }, stdio: ["pipe", "pipe", "pipe"] })
+    child.stderr.resume()
+    child.stdin.on("error", () => {})
+    try {
+      const ready = await once(child.stdout, "data", { signal: AbortSignal.timeout(8000) })
+      if (!String(ready[0]).startsWith("berry-worker-ready\n")) throw new Error("worker guardian failed")
+      child.stdout.resume()
+      return child
+    } catch (error) { child.stdin.end(); child.kill("SIGTERM"); throw error }
+  }
+
+  async running(id: string): Promise<boolean> {
+    const result = await this.control.call("GET", `/containers/${sandboxName(id)}/json`)
+    if (result.status === 404) return false
+    if (result.status !== 200) throw new Error("worker status unavailable")
+    const data = result.data as { State: { Running: boolean }; Config: { Labels: Record<string, string> } }
+    if (data.Config.Labels["berry.sandbox"] !== id) throw new Error("worker identity differs")
+    return data.State.Running
+  }
+
+  async stop(id: string): Promise<void> {
+    if (!await this.control.removed(sandboxName(id))) throw new Error("worker stop unconfirmed")
+  }
+}

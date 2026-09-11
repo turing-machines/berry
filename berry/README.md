@@ -186,6 +186,30 @@ uses this one supplied port; no local filesystem adapter is created in that mode
 Omitting both selects the stock local pair. Assign independent state/workspace
 resources to independent machines.
 
+The optional public `DockerSandbox` adapter manages bounded execution containers
+without a Cloud dependency. `Computer` is the process port, `HostComputer` is its
+stock local implementation, and `DockerSandbox` is the lower-level container
+lifecycle mechanism. It does not yet implement the Computer/Files pair; selecting
+it is not yet a standalone runtime configuration switch. Desktop's default stays
+local and does not gain a Docker requirement.
+
+DockerSandbox takes an explicit local Unix socket, pinned local image ID,
+command and `runtime: "runc" | "runsc"`. It checks cgroup v2 and resource controllers,
+uses a read-only root, bounded tmpfs, no ambient network and an unprivileged
+command under a guardian. `create(id, limits)`, `start(id)`, `running(id)` and
+`stop(id)` manage one opaque sandbox identity. `start` returns the owner's control
+attachment: its stdin accepts `renew <absolute deadline in milliseconds>\n`, at
+most 20 seconds ahead. Closing it or missing the deadline ends the sandbox.
+The caller owns renewals, cancellation and confirmed cleanup. Cloud additionally
+requires reviewed `runsc` and derives renewals from its placement lease.
+
+`npm run test:docker` verifies standalone execution, resource walls and owner
+disconnect against a real local daemon, with no Cloud or PostgreSQL. It requires
+`node:24-slim` already present and resolves its immutable ID on the selected
+daemon; the adapter itself never pulls an image. These runc checks do not prove
+gVisor compatibility. Persistent volumes, network policy and the full Docker
+Computer/Files pair remain integration work.
+
 `BerryServer` accepts an `access` policy for all HTTP routes and WebSocket
 upgrades. The policy receives method, URL, headers and upgrade status, and
 returns admission or a 401/403 refusal. Identity backend failures/timeouts fail

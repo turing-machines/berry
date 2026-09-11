@@ -1,0 +1,21 @@
+/** Runs as the container's trusted parent. User work has another UID and no access to this stdin. */
+export const GUARDIAN = `
+const {spawn}=require('node:child_process');
+let timer, pending='', stopped=false;
+const stop=()=>{if(stopped)return;stopped=true;process.exit(0)};
+const renew=deadline=>{const left=deadline-Date.now();if(!Number.isSafeInteger(deadline)||left<=0||left>20000)return stop();clearTimeout(timer);timer=setTimeout(stop,left)};
+renew(Date.now()+20000);
+process.stdin.setEncoding('utf8');
+process.stdin.on('data',chunk=>{
+  pending+=chunk;if(pending.length>256)return stop();
+  let at;while((at=pending.indexOf('\\n'))>=0){
+    const line=pending.slice(0,at);pending=pending.slice(at+1);
+    if(!/^renew [0-9]{13,16}$/.test(line))return stop();renew(Number(line.slice(6)));
+  }
+});
+process.stdin.on('end',stop);process.stdin.on('error',stop);
+process.on('SIGTERM',stop);process.on('SIGINT',stop);
+const child=spawn(process.argv[1],process.argv.slice(2),{uid:65534,gid:65534,stdio:['ignore','inherit','inherit'],env:{HOME:'/workspace',TMPDIR:'/tmp',PATH:'/usr/local/bin:/usr/bin:/bin'}});
+child.on('error',stop);child.on('exit',stop);
+process.stdout.write('berry-worker-ready\\n');
+`

@@ -33,6 +33,7 @@ test("architecture rejects model, adapter and governor responsibility leaks", as
 
   const cases = [
     { file: "public.ts", code: 'import "./cloud/src/machines/host.ts"', forbidden: "./cloud/src/machines/host.ts" },
+    { file: "adapters/docker-sandbox.ts", code: 'import "../cloud/src/machines/placements.ts"', forbidden: "../cloud/src/machines/placements.ts" },
     { file: "seed/mcp/client.ts", code: 'import { Machine } from "../../machine.ts"', forbidden: "../../machine.ts" },
     { file: "model.ts", code: 'import type { Memory } from "./memory/memory.ts"', forbidden: "./memory/memory.ts" },
     { file: "model.ts", code: 'import "node:fs"', forbidden: "node:fs" },
