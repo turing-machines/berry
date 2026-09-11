@@ -6,6 +6,7 @@ import { AuxDock, type DockContent } from "./src/aux-dock.tsx"
 import type { MediaEntry } from "./src/attachments.tsx"
 import { ChatPane } from "./src/chat-pane.tsx"
 import { darkMedia, documentOf, useKeydown } from "./src/dom.ts"
+import { defaultEndpoint } from "./src/endpoint.ts"
 import { ModelBar } from "./src/model-bar.tsx"
 import { tokensOf } from "./src/palette.ts"
 import { PROSE_CSS } from "./src/prose.ts"
@@ -17,7 +18,8 @@ import { color, THEME_CSS } from "./src/theme.ts"
 import { DEFAULT_UI_STATE, uiStore, type UiState } from "./src/ui-state.ts"
 import { useMachine } from "./src/use-machine.ts"
 
-const DEFAULT_URL = "http://localhost:8787"
+const entryDocument = documentOf()
+const DEFAULT_URL = defaultEndpoint(entryDocument?.querySelector('meta[name="berry-server"]')?.getAttribute("content"), entryDocument?.baseURI)
 const NARROW_BREAKPOINT = 700
 const SHELL_CHROME_CSS = [
   `#berry-titlebar{-webkit-app-region:drag;app-region:drag;padding-left:env(titlebar-area-x,0px);padding-right:calc(100vw - env(titlebar-area-x,0px) - env(titlebar-area-width,100vw))}`,

@@ -4,6 +4,7 @@
 
 # dependencies and build output
 node_modules/
+/dist/
 clients/app/dist/
 clients/app/.expo/
 clients/desktop/renderer/

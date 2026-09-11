@@ -30,10 +30,35 @@ declarations, and entry-file conventions are possible source-language layers.
 None of them is a Memory or Processor concept.
 
 The boot source reader collects Markdown definitions. Adjacent TypeScript
-programs are installed Computer software, executed as ordinary processes rather
+programs and their compiled JavaScript distribution are installed Computer software, executed as ordinary processes rather
 than descriptor bodies. They have no machine-layer imports or graph authority.
 Their dependencies are installation dependencies pinned by the lockfile, and
 composition supplies their installed paths explicitly in the Computer environment.
+
+Hosted integrations consume the versioned `berry-machine` package through
+`public.ts`; package exports do not expose internal module subpaths. Its emitted
+JavaScript, declarations and installed seed/catalog assets form one distribution.
+Public machine code never imports a private hosted composition.
+
+Composition receives an explicit environment and optional model/catalog/Computer
+dependencies. It never discovers or loads a host `.env`; CLI entrypoints own that
+choice. Each composition owns one durable machine's lifecycle and directories.
+
+Transport access is a host-supplied policy over HTTP requests and WebSocket
+upgrades, before route resolution or side effects. Graph addresses, CORS and
+browser session paths do not replace that policy. Policy failure is closed;
+admission has a bounded wait. An admitted socket lives only while its access
+grant does. Anonymous standalone mode is loopback-only. Access grant observers
+are released when the response or socket closes, including
+admission that completes after cancellation. Account sessions, tenant
+membership, subscriptions and monetary grants remain outside the machine.
+
+Desktop and hosted web use the same Glass application in `clients/app`. A host
+may supply its default machine URL through the `berry-server` HTML meta element;
+without it Glass retains its standalone loopback default. Browser requests keep
+same-origin credentials, including browser-managed cookies on media and sockets.
+Identity providers and subscription UI remain hosted composition concerns, not
+an alternate chat, screen or attachment renderer.
 
 ## 2. Address
 

@@ -5,7 +5,9 @@ import { decodeUtf8 } from "../utils/utf8.ts"
 import { isJsonObject, type Json } from "../utils/json.ts"
 import { createServer } from "node:http"
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from "node:http"
-import { WebSocketServer } from "ws"
+import { WebSocketServer, type WebSocket } from "ws"
+import type { Duplex } from "node:stream"
+import type { AccessPolicy, AccessDecision } from "./access.ts"
 import type { Logger } from "../utils/log.ts"
 import { Address } from "../memory/address.ts"
 import type { ContentItem, Event, OutputItem } from "../processor/record.ts"
@@ -27,6 +29,7 @@ export type ModelSelectionPort = Readonly<{
 }>
 
 export type ServerOptions = Readonly<{
+  access?: AccessPolicy
   world: World
   models?: ModelSelectionPort
   logger?: Logger
@@ -94,6 +97,7 @@ const traceEvent = (event: Event): WireTraceEvent => {
 
 /** HTTP and WebSocket transport over the public World door. */
 export class BerryServer {
+  readonly #accessPolicy: AccessPolicy | undefined
   readonly #world: World
   readonly #screens: Screens
   readonly #browsers: Browsers | undefined
@@ -110,6 +114,7 @@ export class BerryServer {
   readonly #heartbeat: ReturnType<typeof setInterval>
 
   constructor(options: ServerOptions) {
+    this.#accessPolicy = options.access
     this.#world = options.world
     this.#screens = new Screens(options.world)
     this.#browsers = options.browsers
@@ -128,77 +133,7 @@ export class BerryServer {
       })
     })
     this.#http.on("upgrade", (request, socket, head) => {
-      const url = new URL(request.url ?? "/", "http://berry")
-      const cast = /^\/cast\/([^/]+)\/(view|feed)$/.exec(url.pathname)
-      if (cast !== null && this.#originAllowed(request.headers.origin)) {
-        const side = cast[2] as "view" | "feed"
-        const session = this.#casts?.find(cast[1]!, side)
-        if (session === undefined) { socket.destroy(); return }
-        this.#browserSockets.handleUpgrade(request, socket, head, wire => {
-          try {
-            let heldFrame: string | undefined
-            const send = (message: string): void => {
-              if (wire.readyState === wire.OPEN) wire.send(message)
-            }
-            const detach = session.attach(side, {
-              send: (event, value) => {
-                const message = JSON.stringify({ event, value })
-                // A slow viewer holds one newest frame, never a frame queue.
-                if (event === "frame" && wire.bufferedAmount > 0) heldFrame = message
-                else {
-                  if (event === "frame") heldFrame = undefined
-                  if (wire.bufferedAmount > 1_048_576) wire.close(1009, "cast consumer is too slow")
-                  else send(message)
-                }
-              },
-              close: () => wire.close(),
-            })
-            const flush = setInterval(() => {
-              if (heldFrame !== undefined && wire.bufferedAmount === 0) {
-                send(heldFrame)
-                heldFrame = undefined
-              }
-            }, 33)
-            flush.unref()
-            wire.on("close", () => { clearInterval(flush); detach() })
-            wire.on("error", () => { clearInterval(flush); detach() })
-          } catch { wire.close(1008, "cast connection refused") }
-        })
-        return
-      }
-      const browser = /^\/browser\/([^/]+)\/(host|drive)$/.exec(url.pathname)
-      if (browser !== null && this.#originAllowed(request.headers.origin)) {
-        const side = browser[2] as "host" | "drive"
-        const session = this.#browsers?.find(browser[1]!, side)
-        const client = url.searchParams.get("client") ?? ""
-        if (session === undefined || (side === "host" && (client.length < 1 || client.length > 128))) { socket.destroy(); return }
-        this.#browserSockets.handleUpgrade(request, socket, head, wire => {
-          const peer: BrowserPeer = {
-            send: message => {
-              if (wire.bufferedAmount > 64 * 1024 * 1024) wire.close(1009, "browser consumer is too slow")
-              else if (wire.readyState === wire.OPEN) wire.send(message)
-            },
-            close: reason => wire.close(1000, reason),
-          }
-          try {
-            const detach = side === "host" ? session.host(peer, client) : session.driver(peer)
-            wire.on("close", detach)
-            wire.on("error", detach)
-            wire.on("message", data => {
-              try {
-                if (side === "host") session.fromHost(peer, data.toString())
-                else session.fromDriver(peer, data.toString())
-              } catch { wire.close(1008, "invalid browser message") }
-            })
-          } catch { wire.close(1008, "browser host refused") }
-        })
-        return
-      }
-      if (url.pathname !== "/events" || !this.#originAllowed(request.headers.origin)) {
-        socket.destroy()
-        return
-      }
-      this.#webSockets.handleUpgrade(request, socket, head, (webSocket) => webSocket.send(JSON.stringify(this.#state())))
+      void this.#upgrade(request, socket, head).catch(() => socket.destroy())
     })
     this.#unsubscribeHead = this.#world.subscribe((head) => this.#broadcast({ kind: "head", head: head.toString() }))
     this.#unsubscribeActivity = this.#world.subscribeActivity((busy) => this.#broadcast({ kind: "activity", busy }))
@@ -206,7 +141,133 @@ export class BerryServer {
     this.#heartbeat.unref()
   }
 
+
+  async #authorize(request: IncomingMessage, upgrade: boolean): Promise<AccessDecision | Readonly<{ allowed: false; status: 503 }>> {
+    if (this.#accessPolicy === undefined) return { allowed: true }
+    const controller = new AbortController()
+    const disconnect = (): void => controller.abort()
+    request.socket.once("close", disconnect)
+    const timeout = setTimeout(() => controller.abort(), 5_000)
+    timeout.unref()
+    try {
+      return await Promise.race([
+        Promise.resolve(this.#accessPolicy.authorize({
+          method: request.method ?? "GET",
+          url: request.url ?? "/",
+          headers: request.headers,
+          upgrade,
+        }, controller.signal)).then(decision => {
+          if (controller.signal.aborted && decision.allowed) decision.release?.()
+          return decision
+        }),
+        new Promise<never>((_, reject) => controller.signal.addEventListener("abort", () => reject(new Error("access timeout")), { once: true })),
+      ])
+    } catch {
+      return { allowed: false, status: 503 }
+    } finally {
+      clearTimeout(timeout)
+      request.socket.removeListener("close", disconnect)
+    }
+  }
+
+  #guard(wire: WebSocket, access: Extract<AccessDecision, { allowed: true }>): boolean {
+    const lifetime = access.lifetime
+    const revoke = (): void => { wire.terminate() }
+    if (lifetime?.aborted) { revoke(); return false }
+    lifetime?.addEventListener("abort", revoke, { once: true })
+    wire.once("close", () => lifetime?.removeEventListener("abort", revoke))
+    return true
+  }
+
+  async #upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
+    const access = await this.#authorize(request, true)
+    if (access.allowed) {
+      if (socket.destroyed) { access.release?.(); return }
+      socket.once("close", () => access.release?.())
+    }
+    if (!access.allowed || access.lifetime?.aborted) {
+      const status = access.allowed ? 401 : access.status
+      socket.end(`HTTP/1.1 ${status} Access refused\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
+      return
+    }
+    const url = new URL(request.url ?? "/", "http://berry")
+    const cast = /^\/cast\/([^/]+)\/(view|feed)$/.exec(url.pathname)
+    if (cast !== null && this.#originAllowed(request.headers.origin)) {
+      const side = cast[2] as "view" | "feed"
+      const session = this.#casts?.find(cast[1]!, side)
+      if (session === undefined) { socket.destroy(); return }
+      this.#browserSockets.handleUpgrade(request, socket, head, wire => {
+        if (!this.#guard(wire, access)) return
+        try {
+          let heldFrame: string | undefined
+          const send = (message: string): void => {
+            if (wire.readyState === wire.OPEN) wire.send(message)
+          }
+          const detach = session.attach(side, {
+            send: (event, value) => {
+              const message = JSON.stringify({ event, value })
+              // A slow viewer holds one newest frame, never a frame queue.
+              if (event === "frame" && wire.bufferedAmount > 0) heldFrame = message
+              else {
+                if (event === "frame") heldFrame = undefined
+                if (wire.bufferedAmount > 1_048_576) wire.close(1009, "cast consumer is too slow")
+                else send(message)
+              }
+            },
+            close: () => wire.close(),
+          })
+          const flush = setInterval(() => {
+            if (heldFrame !== undefined && wire.bufferedAmount === 0) {
+              send(heldFrame)
+              heldFrame = undefined
+            }
+          }, 33)
+          flush.unref()
+          wire.on("close", () => { clearInterval(flush); detach() })
+          wire.on("error", () => { clearInterval(flush); detach() })
+        } catch { wire.close(1008, "cast connection refused") }
+      })
+      return
+    }
+    const browser = /^\/browser\/([^/]+)\/(host|drive)$/.exec(url.pathname)
+    if (browser !== null && this.#originAllowed(request.headers.origin)) {
+      const side = browser[2] as "host" | "drive"
+      const session = this.#browsers?.find(browser[1]!, side)
+      const client = url.searchParams.get("client") ?? ""
+      if (session === undefined || (side === "host" && (client.length < 1 || client.length > 128))) { socket.destroy(); return }
+      this.#browserSockets.handleUpgrade(request, socket, head, wire => {
+        if (!this.#guard(wire, access)) return
+        const peer: BrowserPeer = {
+          send: message => {
+            if (wire.bufferedAmount > 64 * 1024 * 1024) wire.close(1009, "browser consumer is too slow")
+            else if (wire.readyState === wire.OPEN) wire.send(message)
+          },
+          close: reason => wire.close(1000, reason),
+        }
+        try {
+          const detach = side === "host" ? session.host(peer, client) : session.driver(peer)
+          wire.on("close", detach)
+          wire.on("error", detach)
+          wire.on("message", data => {
+            try {
+              if (side === "host") session.fromHost(peer, data.toString())
+              else session.fromDriver(peer, data.toString())
+            } catch { wire.close(1008, "invalid browser message") }
+          })
+        } catch { wire.close(1008, "browser host refused") }
+      })
+      return
+    }
+    if (url.pathname !== "/events" || !this.#originAllowed(request.headers.origin)) {
+      socket.destroy()
+      return
+    }
+    this.#webSockets.handleUpgrade(request, socket, head, (webSocket) => { if (this.#guard(webSocket, access)) webSocket.send(JSON.stringify(this.#state())) })
+
+  }
+
   listen(port: number, host = "127.0.0.1"): Promise<void> {
+    if (this.#accessPolicy === undefined && !["127.0.0.1", "::1", "localhost"].includes(host)) return Promise.reject(new Error("non-loopback listeners require an access policy"))
     return new Promise((resolve, reject) => {
       const failed = (error: Error): void => reject(error)
       this.#http.once("error", failed)
@@ -226,7 +287,7 @@ export class BerryServer {
     clearInterval(this.#heartbeat)
     this.#unsubscribeHead()
     this.#unsubscribeActivity()
-    for (const socket of this.#webSockets.clients) socket.close()
+    for (const socket of this.#webSockets.clients) socket.terminate()
     this.#webSockets.close()
     for (const socket of this.#browserSockets.clients) socket.terminate()
     this.#browserSockets.close()
@@ -235,13 +296,29 @@ export class BerryServer {
   }
 
   async #handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const access = await this.#authorize(request, false)
+    if (access.allowed) {
+      if (response.destroyed) { access.release?.(); return }
+      response.once("close", () => access.release?.())
+    }
+    if (!access.allowed || access.lifetime?.aborted) {
+      const status = access.allowed ? 401 : access.status
+      fault(response, status, status === 503 ? "access_unavailable" : status === 403 ? "access_forbidden" : "authentication_required")
+      return
+    }
+    const revoke = (): void => {
+      request.destroy()
+      response.destroy()
+    }
+    access.lifetime?.addEventListener("abort", revoke, { once: true })
+    response.once("close", () => access.lifetime?.removeEventListener("abort", revoke))
     const url = new URL(request.url ?? "/", "http://berry")
     if (!this.#originAllowed(request.headers.origin) && !(request.method === "GET" && url.pathname.startsWith("/site/"))) {
       fault(response, 403, "origin_forbidden")
       return
     }
     if (request.method === "OPTIONS") {
-      response.writeHead(204, headers({ "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "content-type" }))
+      response.writeHead(204, headers({ "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "content-type, authorization" }))
       response.end()
       return
     }
@@ -251,7 +328,7 @@ export class BerryServer {
     if (request.method === "GET" && site !== null) {
       const screen = this.#screens.resolve(Address.parse(site[1]!))
       const asset = this.#screens.asset(screen, site[2]!.split("/").map(decodeURIComponent))
-      response.writeHead(200, headers({ "content-type": asset.mediaType, "content-length": String(asset.data.length), "content-security-policy": `sandbox ${SCREEN_SANDBOX}`, "x-content-type-options": "nosniff", "cache-control": "public, max-age=31536000, immutable" }))
+      response.writeHead(200, headers({ "content-type": asset.mediaType, "content-length": String(asset.data.length), "content-security-policy": `sandbox ${SCREEN_SANDBOX}`, "x-content-type-options": "nosniff", "cache-control": this.#accessPolicy === undefined ? "public, max-age=31536000, immutable" : "private, no-store" }))
       response.end(asset.data)
       return
     }
@@ -321,7 +398,7 @@ export class BerryServer {
           "content-length": String(data.length),
           "content-security-policy": `sandbox ${SCREEN_SANDBOX}`,
           "x-content-type-options": "nosniff",
-          "cache-control": "public, max-age=31536000, immutable",
+          "cache-control": this.#accessPolicy === undefined ? "public, max-age=31536000, immutable" : "private, no-store",
         }))
         response.end(data)
       }
@@ -352,7 +429,7 @@ export class BerryServer {
         return
       }
       const data = block.data()
-      const caching = { "cache-control": "public, max-age=31536000, immutable" }
+      const caching = { "cache-control": this.#accessPolicy === undefined ? "public, max-age=31536000, immutable" : "private, no-store" }
       if (route === "GET /memory") answer(response, 200, { address: address.toString(), data: encodeHex(data), edges: block.edges.map(String) }, caching)
       else {
         const filename = url.searchParams.get("filename")

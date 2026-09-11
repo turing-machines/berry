@@ -14,7 +14,7 @@ export const readSource = (directory: string): SourceSet => {
           if (descriptors.has(descriptor.name)) throw new Error(`${path}: duplicate context descriptor name ${descriptor.name}`)
           descriptors.set(descriptor.name, Object.freeze({ ...descriptor, sourcePath: relative(directory, path).split(sep).join("/") }))
         }
-      } else if (!entry.isFile() || !entry.name.endsWith(".ts")) throw new Error(`${path}: source containers must be directories, .md definitions or .ts Computer programs`)
+      } else if (!entry.isFile() || !/\.(ts|js)$/.test(entry.name)) throw new Error(`${path}: source containers must be directories, .md definitions or .ts/.js Computer programs`)
     }
   }
   visit(directory)

@@ -1,11 +1,18 @@
 {
   "name": "berry-machine",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
+  "exports": {
+    ".": { "types": "./dist/public.d.ts", "import": "./dist/public.js" }
+  },
+  "files": ["dist", "README.md", "ARCHITECTURE.md"],
   "engines": {
     "node": ">=24"
   },
   "scripts": {
+    "build": "node scripts/build.ts",
+    "prepack": "npm run build",
     "start": "node main.ts",
     "console": "node scripts/console.ts",
     "indexer": "node indexer/main.ts",
@@ -42,6 +49,9 @@
     "yaml": "^2.9.0"
   },
   "devDependencies": {
-    "@types/html-to-text": "^9.0.4"
+    "@types/html-to-text": "^9.0.4",
+    "@types/node": "24.13.3",
+    "@types/ws": "8.18.1",
+    "typescript": "5.9.3"
   }
 }

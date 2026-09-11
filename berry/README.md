@@ -151,8 +151,36 @@ rewrite Memory. The Desktop package includes the same parser source.
 
 Reusable operations live in [`utils/`](utils/README.md): JSON, bytes, hex,
 base64, UTF-8, media/URL notation, collections, error rendering, observation,
-HTTP bounds, CLI, environment, and logging. Import concrete modules directly.
+HTTP bounds, CLI, environment, and logging. Inside this repository, import concrete modules directly.
 These modules do not import Memory, Processor, Machine, World, or clients.
+
+## Host integration
+
+`npm run build` emits the supported `berry-machine` package API from `public.ts`,
+including declarations and runtime seed/catalog assets. `npm pack` includes only
+that distribution and public documentation; internal module subpaths are not
+package exports. External hosts import `Composition`, `BerryServer` and the
+documented adapter/access interfaces from `berry-machine`.
+
+`new Composition({ environment, argument?, catalog?, models?, computer? })`
+constructs one durable runtime. It reads only the supplied environment object;
+`main.ts` and `live.ts` explicitly load their CLI `.env` beforehand. Hosts can
+supply their model factory and Computer without changing the processor. Always
+assign independent state/workspace directories to independent machines.
+
+`BerryServer` accepts an `access` policy for all HTTP routes and WebSocket
+upgrades. The policy receives method, URL, headers and upgrade status, and
+returns admission or a 401/403 refusal. Identity backend failures/timeouts fail
+closed with 503. An admitted socket is terminated when its grant's optional
+`lifetime` signal aborts. The host owns session verification and membership;
+the machine does not define accounts or subscriptions.
+
+Without an access policy, listeners are restricted to loopback. Setting
+`BERRY_BIND=0.0.0.0` alone no longer exposes an anonymous machine. A network
+deployment must compose an access policy; CORS is not authentication. The
+standalone CLI remains available locally with direct provider keys and no
+account service. Web/native sign-in UI and a production identity provider are
+separate integration work; this API does not install them automatically.
 
 ## Execution
 

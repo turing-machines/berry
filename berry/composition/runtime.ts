@@ -1,6 +1,7 @@
 import { Environment } from "../utils/env.ts"
 import { LogConfig, Logger, StderrSink, WireDirectory } from "../utils/log.ts"
-import { join, resolve } from "node:path"
+import { dirname, extname, join, resolve } from "node:path"
+import { createRequire } from "node:module"
 import { randomUUID } from "node:crypto"
 import { Browsers } from "../world/browser.ts"
 import { Casts } from "../world/cast.ts"
@@ -29,8 +30,17 @@ import { compileSeed, offeredBy } from "./seed.ts"
 import type { Tool } from "../processor/invocation.ts"
 import type { ToolDefinition } from "../model.ts"
 import { readSource } from "./source.ts"
+import type { Computer } from "../world/computer.ts"
 
 const ROOT = join(import.meta.dirname, "..")
+
+export type CompositionOptions = Readonly<{
+  environment: Readonly<Record<string, string | undefined>>
+  argument?: Json
+  catalog?: ModelCatalog
+  models?: Pick<ModelFactory, "create">
+  computer?: Computer
+}>
 
 const doorHost = (bind: string): string =>
   bind === "0.0.0.0" ? "127.0.0.1" : bind === "::" ? "[::1]" : bind.includes(":") && !bind.startsWith("[") ? `[${bind}]` : bind
@@ -46,7 +56,7 @@ export class Composition {
   readonly browsers: Browsers
   readonly casts: Casts
   readonly modelNames: readonly string[]
-  readonly #factory: ModelFactory
+  readonly #factory: Pick<ModelFactory, "create">
   readonly #computerTools: ComputerTools
   #modelName: string
   readonly #overrides: Readonly<{ maxOutput?: number; reasoningWall?: number; reasoningEffort?: ReasoningEffort }>
@@ -58,9 +68,8 @@ export class Composition {
   readonly #reasoningCeilingMs: number
   #model: Model
 
-  constructor(values: Readonly<Record<string, string | undefined>>, argument?: Json) {
-    this.environment = new Environment(values)
-    this.environment.load(join(ROOT, "..", ".env"))
+  constructor(options: CompositionOptions) {
+    this.environment = new Environment(options.environment)
     this.logger = new Logger("berry", new LogConfig(this.environment.get("LOG")), new StderrSink(this.environment.get("LOG_FILE")))
     this.bind = this.environment.get("BERRY_BIND") ?? "127.0.0.1"
     this.port = this.environment.integer("BERRY_PORT", 8787)
@@ -82,13 +91,13 @@ export class Composition {
     const workspace = resolve(this.environment.get("BERRY_WORKSPACE") ?? join(directory, "workspace"))
     const diagnostics = new Diagnostics(this.logger, () => performance.now())
     const memory = new Memory(new FileStorage(join(directory, "blocks")), diagnostics.observe)
-    const catalog = ModelCatalog.fromFile(join(ROOT, "catalog", "models.yaml"))
+    const catalog = options.catalog ?? ModelCatalog.fromFile(join(ROOT, "catalog", "models.yaml"))
     this.modelNames = catalog.names()
     // Under a deadline the road is retried while the run has clock: a provider's outage is waited out rather than
     // faulted on with time to spare (caffe-cifar-10 2026-09-09: five server errors in 300 s, the run faulted with
     // 1100 s left); without a deadline the patience is five minutes.
     const deadlineS = this.environment.integer("BERRY_DEADLINE_S", 0)
-    this.#factory = new ModelFactory({
+    this.#factory = options.models ?? new ModelFactory({
       catalog,
       environment: this.environment.snapshot(),
       maxAttempts: this.environment.integer("BERRY_MODEL_ATTEMPTS", deadlineS > 0 ? 60 : 12),
@@ -141,7 +150,7 @@ export class Composition {
     })
     // The process journal: every process's output rests under the record's own directory, kept after it ends, so a
     // machine born later attaches to what still runs and a shell line reads what any process said.
-    const computer = new HostComputer({
+    const computer = options.computer ?? new HostComputer({
       root: workspace,
       ...(isolated ? { temporary } : {}),
       hidden: [directory, join(ROOT, "..", ".env")],
@@ -149,8 +158,8 @@ export class Composition {
       journal: this.environment.get("BERRY_JOURNAL_DIR") ?? join(directory, "journal"),
       journalBytes: this.environment.integer("BERRY_JOURNAL_BYTES", 64 * 1024 * 1024),
       environment: {
-        BERRY_MCP_CLIENT: join(ROOT, "seed", "mcp", "client.ts"),
-        BERRY_BROWSER_SERVER: join(ROOT, "node_modules", "@playwright", "mcp", "cli.js"),
+        BERRY_MCP_CLIENT: join(ROOT, "seed", "mcp", `client${extname(import.meta.filename)}`),
+        BERRY_BROWSER_SERVER: join(dirname(createRequire(import.meta.url).resolve("@playwright/mcp/package.json")), "cli.js"),
         HOME: workspace,
         ...(isolated ? { TMPDIR: temporary } : {}),
         PATH: this.environment.get("PATH"),
@@ -242,7 +251,7 @@ export class Composition {
       live: () => this.#computerTools.ledger(),
     })
     if (bundle === undefined) machine.start()
-    else machine.start(bundle, appendValue(memory, argument === undefined ? {} : argument, "origin argument"))
+    else machine.start(bundle, appendValue(memory, options.argument === undefined ? {} : options.argument, "origin argument"))
     this.world = new World(machine, {
       maxSteps: this.environment.integer("BERRY_STEPS", 256),
       observe: diagnostics.observe,

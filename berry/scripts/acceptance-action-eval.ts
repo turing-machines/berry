@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { Composition } from "../composition/runtime.ts"
+import { Environment } from "../utils/env.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { importBundle, type Bundle } from "../memory/bundle.ts"
 import { Address } from "../memory/address.ts"
@@ -89,13 +90,15 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(p
       for (const [path, bytes] of Object.entries(fixture.files)) { mkdirSync(dirname(join(workspace, path)), { recursive: true }); writeFileSync(join(workspace, path), bytes) }
       const demonstration = execFileSync("python3", ["-B", "check.py"], { cwd: workspace, env: { PATH: process.env["PATH"] }, encoding: "utf8", timeout: 5000 })
       const before = actionOracle(workspace, fixture.oracle)
-      const composition = new Composition({
+      const environment = new Environment({
         ...process.env,
         BERRY_DIR: state, BERRY_WORKSPACE: workspace, BERRY_JOURNAL_DIR: join(state, "journal"),
         BERRY_MODEL: name, BERRY_DEADLINE_S: process.env["EVAL_DEADLINE_S"] ?? "180",
         BERRY_STEPS: process.env["EVAL_STEPS"] ?? "64",
         BERRY_WIRE_DIR: "", LOG: "debug", LOG_FILE: join(trial, "berry.log"),
-      }, fixture.requirement)
+      })
+      environment.load(new URL("../../.env", import.meta.url).pathname)
+      const composition = new Composition({ environment: environment.snapshot(), argument: fixture.requirement })
       const origin = composition.world.head.toString()
       writeFileSync(join(trial, "initial-context.json"), JSON.stringify(composition.world.compile(), null, 2))
       const started = performance.now()

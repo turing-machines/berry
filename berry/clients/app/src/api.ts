@@ -44,7 +44,7 @@ export class Api {
 
   async #request(path: string, body?: unknown, cancellation?: AbortSignal): Promise<unknown> {
     const signal = cancellation ?? AbortSignal.timeout(300_000)
-    const response = await fetch(`${this.#base}${path}`, { ...(body === undefined
+    const response = await fetch(`${this.#base}${path}`, { credentials: "same-origin", ...(body === undefined
       ? { cache: "no-store" }
       : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), signal } as RequestInit)
     const value = parseJson(await response.text())

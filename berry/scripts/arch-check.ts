@@ -38,6 +38,7 @@ for (const file of files("processor")) {
 }
 
 permit("model.ts", pureUtility)
+permit("public.ts", specifier => ["./composition/runtime.ts", "./server/server.ts", "./server/access.ts", "./adapters/model-catalog.ts", "./model.ts", "./world/computer.ts"].includes(specifier))
 
 permit("composition/governor.ts", specifier => ["../memory/address.ts", "../memory/memory.ts", "../model.ts", "../processor/record.ts", "../processor/registers.ts", "../processor/processor.ts"].includes(specifier) || pureUtility(specifier))
 if (/reasoningFloor|reasoning_floor|\.provider\.protocol/.test(source("composition/runtime.ts"))) violations.push("composition/runtime.ts lowers model effort to endpoint capabilities; this belongs to adapters")
@@ -111,6 +112,7 @@ if (existsSync(resolve(root, "spec"))) violations.push("spec is retired")
 
 // The runtime never reads the bench, the research or the results: the eval oracle cannot reach a live decision.
 for (const file of ["machine.ts", "model.ts", ...["memory", "processor", "world", "composition", "adapters", "compiler", "server"].flatMap(files)]) {
+  if (imports(file).some(specifier => /(^|\/)(cloud|berry-cloud)(\/|$)/.test(specifier))) violations.push(`${file} imports private hosting code`)
   if (imports(file).some((specifier) => /(^|\/)(bench|research|results)(\/|$)/.test(specifier))) violations.push(`${file} imports the bench, the research or the results`)
 }
 // A provider adapter carries the wire, never a machine observation or a frame's decision.

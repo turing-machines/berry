@@ -10,7 +10,7 @@ const file = at === -1 ? undefined : process.argv[at + 1]
 if (file === undefined) throw new Error("usage: node scripts/task.ts --file <instruction.md>")
 const text = readFileSync(resolve(file), "utf8")
 const SECOND_LOOK_FLOOR_MS = 90_000
-const composition = new Composition(process.env, text)
+const composition = new Composition({ environment: process.env, argument: text })
 const started = Date.now()
 const startedMonotonic = performance.now()
 const elapsed = () => Math.round(performance.now() - startedMonotonic)

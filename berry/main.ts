@@ -1,7 +1,11 @@
 import { Composition } from "./composition/runtime.ts"
 import { BerryServer } from "./server/server.ts"
+import { Environment } from "./utils/env.ts"
+import { fileURLToPath } from "node:url"
 
-const composition = new Composition(process.env)
+const environment = new Environment(process.env)
+environment.load(fileURLToPath(new URL("../.env", import.meta.url)))
+const composition = new Composition({ environment: environment.snapshot() })
 const server = new BerryServer({
   world: composition.world,
   browsers: composition.browsers,
