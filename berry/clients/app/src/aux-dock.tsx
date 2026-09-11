@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons"
-import { Pressable, StyleSheet, Text, View } from "react-native"
-import { MediaPane, type MediaEntry } from "./attachments.tsx"
+import { Linking, Pressable, StyleSheet, Text, View } from "react-native"
+import { downloadUri, MediaPane, type MediaEntry } from "./attachments.tsx"
 import { StatePanel } from "./state-panel.tsx"
 import { ScreenPane } from "./screen-pane.tsx"
 import { BrowserPane } from "./browser-pane.tsx"
@@ -20,8 +20,11 @@ export const AuxDock = ({ content, machine, onClose, onContent }: Readonly<{
     <View style={styles.tabs}>
       <View style={styles.tab}>
         <Ionicons name={content.kind === "state" ? "options-outline" : "document-outline"} size={13} color={color.inkSecondary} />
-        <Text numberOfLines={1} style={styles.tabText}>{content.kind === "state" ? "State" : content.kind === "screen" || content.kind === "screens" ? "Screens" : content.kind === "browser" ? "Browser" : content.entries[content.index]?.mediaType ?? "Data"}</Text>
+        <Text numberOfLines={1} style={styles.tabText}>{content.kind === "state" ? "State" : content.kind === "screen" || content.kind === "screens" ? "Screens" : content.kind === "browser" ? "Browser" : content.entries[content.index]?.name ?? content.entries[content.index]?.mediaType ?? "Data"}</Text>
       </View>
+      {content.kind === "media" && content.entries[content.index] !== undefined && <Pressable accessibilityLabel="Download file" onPress={() => { const entry = content.entries[content.index]; if (entry !== undefined) void Linking.openURL(downloadUri(entry)) }} hitSlop={7} style={styles.close}>
+        <Ionicons name="download-outline" size={16} color={color.inkSecondary} />
+      </Pressable>}
       <Pressable accessibilityLabel="Close side dock" onPress={onClose} hitSlop={7} style={styles.close}>
         <Ionicons name="chevron-forward" size={16} color={color.inkSecondary} />
       </Pressable>

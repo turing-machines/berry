@@ -252,8 +252,8 @@ test("Machine records shared admissions and local frame measurements before ever
     const native = responsesInput(context)
     assert.equal(native.filter(message => JSON.stringify(message).includes("Machine observation for invocation")).length, 1)
     const tail = native.at(-1)
-    assert.ok(tail?.type === "message" && tail.role === "user", "the observation is the tail: nothing mutable precedes the conversation")
-    assert.equal(native.at(-2)?.type, context.messages.at(-2)?.role === "tool" ? "function_call_output" : "message")
+    assert.ok(tail?.type === "function_call_output" || (tail?.type === "message" && tail.role === "user"), "the observation annotates the tail without interrupting native tool continuation")
+    if (context.messages.at(-2)?.role === "tool") assert.equal(tail?.type, "function_call_output")
   }
   assert.equal(machine.trace().events.filter(({ event }) => event.kind === "observation").length, contexts.length)
   assert.equal(observation(machine.compile()), undefined)
@@ -272,8 +272,8 @@ test("each compiled window extends the previous one minus its observation: nothi
     assert.ok(isObservation(context.messages.at(-1)!), "the observation is the last message")
     assert.equal(native.filter(item => JSON.stringify(item).includes("Machine observation for invocation")).length, 1)
     if (index === 0) continue
-    const previous = responsesInput(model.contexts[index - 1]!)
-    const prefix = previous.slice(0, -1)
+    const previous = model.contexts[index - 1]!
+    const prefix = responsesInput({ ...previous, messages: previous.messages.filter(message => !isObservation(message)) })
     assert.deepEqual(native.slice(0, prefix.length), prefix, `window ${index} keeps window ${index - 1} as its byte-identical prefix`)
   }
 })
@@ -336,27 +336,52 @@ test("resuming after an interrupted generation retains the sample and resets run
   assert.equal(restored.trace().events.filter(({ event }) => event.kind === "observation").length, 2)
 })
 
-test("the machine observation is the tail of the conversation and counts toward request admission", () => {
+test("the machine observation annotates the final receipt and counts toward request admission", () => {
   const context: Context = {
     request: "invocation", system: "program", tools: [], addresses: [],
     messages: [
       { role: "user", content: [{ kind: "text", text: "argument" }] },
       { role: "assistant", content: [], calls: [{ id: "c1", tool: "read", args: {} }] },
       { role: "tool", call: "c1", address: "result", content: [{ kind: "text", text: "read evidence" }] },
-      { role: "user", source: "machine", content: [{ kind: "text", text: "observed state" }] },
+      { role: "user", source: "machine", observation: true, content: [{ kind: "text", text: "observed state" }] },
     ],
   }
   const messages = responsesInput(context)
-  assert.deepEqual(messages.map(message => message.type), ["message", "function_call", "function_call_output", "message"])
+  assert.deepEqual(messages.map(message => message.type), ["message", "function_call", "function_call_output"])
   const observed = messages.at(-1)
-  assert.ok(observed?.type === "message")
-  assert.equal(observed.content, "observed state", "the adapter adds no Machine policy or wording")
+  assert.ok(observed?.type === "function_call_output")
+  assert.equal(observed.output, "[result]\nread evidence\n\nobserved state", "the adapter adds no Machine policy or wording")
   assert.throws(() => responsesInput({ ...context, messages: context.messages.filter(message => message.role !== "tool") }), /tool-call batch/)
   const without = { ...context, messages: context.messages.slice(0, -1) }
   const baseline = { model: "model", input: responsesInput(without) }
   const bound = Buffer.byteLength(JSON.stringify(baseline))
   assertRequestBytes(baseline, bound)
   assert.throws(() => assertRequestBytes({ ...baseline, input: messages }, bound), /request exceeds/)
+})
+
+test("only a sampling marker annotates receipts; machine events retain their own turn and media stay intact", () => {
+  const context: Context = {
+    request: "invocation", system: "program", tools: [], addresses: [],
+    messages: [
+      { role: "user", content: [{ kind: "text", text: "task" }] },
+      { role: "assistant", content: [], calls: [{ id: "c1", tool: "capture", args: {} }] },
+      { role: "tool", call: "c1", address: "receipt", content: [{ kind: "data", address: "picture", mediaType: "image/png", data: new Uint8Array([1, 2, 3]) }] },
+      { role: "user", source: "machine", address: "sample", observation: true, content: [{ kind: "text", text: "Machine observation" }] },
+    ],
+  }
+  const original = JSON.stringify(context)
+  const wire = responsesInput(context)
+  const receipt = wire.at(-1)
+  assert.ok(receipt?.type === "function_call_output")
+  assert.equal(receipt.call_id, "call_0")
+  assert.ok(Array.isArray(receipt.output))
+  assert.ok(receipt.output.some(part => part.type === "input_image" && part.image_url === "data:image/png;base64,AQID"))
+  assert.deepEqual(receipt.output.at(-1), { type: "input_text", text: "[sample]\nMachine observation" })
+  assert.equal(JSON.stringify(context), original, "encoding never mutates the portable window")
+  const event = responsesInput({ ...context, messages: [...context.messages.slice(0, -1), { role: "user", source: "machine", content: [{ kind: "text", text: "Child started" }] }] }).at(-1)
+  assert.ok(event?.type === "message" && event.role === "user", "real asynchronous machine events are not samples")
+  const initial = responsesInput({ ...context, messages: [context.messages[0]!, context.messages.at(-1)!] })
+  assert.equal(initial.length, 1, "the sample does not create an extra user turn before the first decision either")
 })
 
 test("invalid clocks fail without dispatch and do not hold Machine lifecycle", async () => {

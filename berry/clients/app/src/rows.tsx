@@ -9,18 +9,21 @@ import { color, font } from "./theme.ts"
 import { readCards, foldAnswers } from "./card-spec.ts"
 import { CardFaceView } from "./cards.tsx"
 import { screenReport } from "./screen-report.ts"
+import { displayParts, resolveFile } from "./message-parts.ts"
 
 const breakable: TextStyle & Readonly<{ overflowWrap?: "anywhere"; wordBreak?: "break-word" }> = Platform.OS === "web"
   ? { overflowWrap: "anywhere", wordBreak: "break-word" }
   : {}
 
-const TextPart = ({ part, assistant, onScreen }: Readonly<{ part: Extract<WirePart, { kind: "text" }>; assistant: boolean; onScreen(address: string): void }>) => {
+const TextPart = ({ part, assistant, html, onScreen, onAttachment }: Readonly<{ part: Extract<WirePart, { kind: "text" }>; assistant: boolean; html?: string; onScreen(address: string): void; onAttachment(address: string): void }>) => {
   if (part.text === "") return null
   if (assistant && Platform.OS === "web") return createElement("div", { className: "doc", onClick: (event: React.MouseEvent) => {
-    const link = (event.target as HTMLElement).closest?.("[data-screen]")
+    const link = (event.target as HTMLElement).closest?.("[data-screen], [data-media]")
     const address = link?.getAttribute("data-screen")
     if (address) { event.preventDefault(); onScreen(address) }
-  }, dangerouslySetInnerHTML: { __html: renderMarkdown(part.text) } })
+    const media = link?.getAttribute("data-media")
+    if (media) { event.preventDefault(); onAttachment(media) }
+  }, dangerouslySetInnerHTML: { __html: html ?? renderMarkdown(part.text) } })
   return <Text selectable style={[assistant ? styles.assistantText : styles.userText, breakable]}>{part.text}</Text>
 }
 
@@ -38,8 +41,9 @@ const Disclosure = ({ label, detail, pending = false }: Readonly<{ label: string
   )
 }
 
-const Content = ({ parts, assistant, source, onMedia, onScreen, address, answers, onReport }: Readonly<{
+const Content = ({ parts, files = [], assistant, source, onMedia, onScreen, address, answers, onReport }: Readonly<{
   parts: readonly WirePart[]
+  files?: readonly WirePart[]
   assistant: boolean
   source(address: string): string
   onMedia(entries: readonly MediaEntry[], index: number): void
@@ -48,20 +52,29 @@ const Content = ({ parts, assistant, source, onMedia, onScreen, address, answers
   answers: readonly WireJson[]
   onReport(address: string, event: WireJson): void
 }>) => {
-  const entries = dataEntries(parts, source)
-  let mediaIndex = 0
-  return parts.map((part, index) => {
-    if (part.kind === "text") {
-      if (!assistant || address === undefined) return <TextPart key={index} part={part} assistant={assistant} onScreen={onScreen} />
-      return readCards(part.text).map((segment, at) => segment.kind === "words"
-        ? <TextPart key={`${index}:${at}`} part={{ kind: "text", text: segment.text }} assistant onScreen={onScreen} />
-        : <CardFaceView key={`${index}:${at}`} face={{ block: address, spec: segment.spec, answers: foldAnswers(answers) }} onAct={onReport} />)
-    }
-    const at = mediaIndex
-    mediaIndex += 1
-    const entry = entries[at]
-    return entry === undefined ? null : <Gallery key={index} entries={[entry]} onOpen={() => onMedia(entries, at)} />
+  const native = dataEntries(parts, source)
+  const candidates = [...dataEntries(files, source), ...native]
+  const unique = new Map<string, MediaEntry>()
+  for (const entry of candidates) if (!unique.has(entry.address)) unique.set(entry.address, entry)
+  const entries = [...unique.values()]
+  const media = { resolve: (target: string) => resolveFile(target, candidates), inline: new Set<string>(), linked: new Set<string>(), names: new Map<string, string>() }
+  const openAttachment = (address: string): void => {
+    const index = published.findIndex(entry => entry.address === address)
+    if (index >= 0) onMedia(published, index)
+  }
+  const words = parts.flatMap((part, index) => {
+    if (part.kind !== "text") return []
+    return (assistant ? readCards(part.text) : [{ kind: "words" as const, text: part.text }]).map((segment, at) => {
+      if (segment.kind === "card" && address !== undefined) return <CardFaceView key={`${index}:${at}`} face={{ block: address, spec: segment.spec, answers: foldAnswers(answers) }} onAct={onReport} />
+      if (segment.kind !== "words") return null
+      const html = assistant ? renderMarkdown(segment.text, media) : undefined
+      return <TextPart key={`${index}:${at}`} part={{ kind: "text", text: segment.text }} assistant={assistant} {...(html === undefined ? {} : { html })} onScreen={onScreen} onAttachment={openAttachment} />
+    })
   })
+  const published = entries.filter(entry => native.some(part => part.address === entry.address) || media.linked.has(entry.address) || media.inline.has(entry.address))
+    .map(entry => entry.name !== undefined || !media.names.has(entry.address) ? entry : { ...entry, name: media.names.get(entry.address)! })
+  const shown = published.filter(entry => Platform.OS !== "web" || !media.inline.has(entry.address))
+  return <>{words}<Gallery entries={shown} onOpen={index => { const entry = shown[index]; if (entry !== undefined) openAttachment(entry.address) }} /></>
 }
 
 export const FeedRow = ({ message, results, source, onMedia, onScreen, answers, onReport }: Readonly<{
@@ -78,13 +91,13 @@ export const FeedRow = ({ message, results, source, onMedia, onScreen, answers, 
   if (report !== undefined) return <Disclosure label={report.fault === undefined ? "Screen interaction" : "Screen error"} detail={JSON.stringify(report.event ?? report.fault, null, 2)} />
   if (message.role === "user") return (
     <View style={styles.userStack}>
-      <Content parts={message.content} assistant={false} source={source} onMedia={onMedia} onScreen={onScreen} answers={answers} onReport={onReport} />
+      <Content parts={displayParts(message)} assistant={false} source={source} onMedia={onMedia} onScreen={onScreen} answers={answers} onReport={onReport} />
     </View>
   )
   if (message.role === "tool") return null
   return (
     <View style={styles.assistantStack}>
-      <Content parts={message.content} assistant source={source} onMedia={onMedia} onScreen={onScreen} {...(message.address === undefined ? {} : { address: message.address })} answers={answers} onReport={onReport} />
+      <Content parts={displayParts(message)} files={message.files} assistant source={source} onMedia={onMedia} onScreen={onScreen} {...(message.address === undefined ? {} : { address: message.address })} answers={answers} onReport={onReport} />
       {(message.calls ?? []).map((call) => {
         const result = results.get(call.id)
         const returned = result === undefined ? [] : [result.address, ...result.content.map((part) => part.text ?? (part.kind === "data" ? `${part.mediaType} ${part.address}` : ""))]

@@ -6,7 +6,17 @@ import { responsesInput } from "../adapters/responses-codec.ts"
 import { ResponsesModel } from "../adapters/responses-model.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
-import { edgeSet } from "../memory/block.ts"
+import { Block, edgeSet } from "../memory/block.ts"
+import { VolatileHead } from "../adapters/volatile-head.ts"
+import { Machine } from "../machine.ts"
+import { World } from "../world/world.ts"
+import { BerryServer } from "../server/server.ts"
+import { mediaParts, MessageMedia } from "../server/media.ts"
+import type { WireContext, WireMessage } from "../server/wire.ts"
+import { displayParts, resolveFile } from "../clients/app/src/message-parts.ts"
+import { buildMarkdown } from "../clients/app/src/markdown.ts"
+import { appendContent, appendEvent } from "../processor/record.ts"
+import { appendValue } from "../processor/invocation.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Context } from "../model.ts"
 import { Processor } from "../processor/processor.ts"
@@ -234,4 +244,103 @@ test("server boundary decodes attachment base64 only at ingress", () => {
     { kind: "data", data: bytes(0, 1, 2, 255), mediaType: "image/png" },
   ])
   assert.throws(() => inputContent([{ kind: "data", data: "A", mediaType: "image/png" }]), /canonical base64/)
+})
+
+test("Glass receives all standing attachments without widening the model's media window", async t => {
+  const memory = volatileMemory()
+  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10000,
+    model: () => ({ generate: async () => ({ items: [{ kind: "text", text: "done" }], finishReason: "stop" }) }) })
+  machine.start(exportBundle(memory, descriptor(memory, "root", "SYSTEM")), argument(memory))
+  machine.input([1, 2, 3].map(value => ({ kind: "data" as const, data: bytes(value), mediaType: "image/png" })))
+  const world = new World(machine, { maxSteps: 4 })
+  const server = new BerryServer({ world })
+  t.after(async () => { await server.close(); await world.shutdown() })
+  await server.listen(0)
+  const base = `http://127.0.0.1:${server.address()!.port}`
+  const before = world.compile()
+  assert.equal(before.messages.flatMap(message => message.content).filter(part => part.kind === "data").length, 2)
+  const response = await fetch(`${base}/compile`)
+  assert.equal(response.status, 200)
+  const context = await response.json() as WireContext
+  const message = context.messages[1]!
+  assert.equal(message.media?.length, 3)
+  assert.equal(message.content.filter(part => part.kind === "data").length, 2)
+  const shown = displayParts(message).filter(part => part.kind === "data")
+  assert.equal(shown.length, 3, "native parts and display metadata must not duplicate an attachment")
+  for (const part of shown) {
+    const data = await fetch(`${base}/data?address=${part.address}`)
+    assert.equal(data.status, 200)
+    assert.equal((await data.arrayBuffer()).byteLength, 1)
+  }
+  const download = await fetch(`${base}/data?address=${shown[0]!.address}&filename=${encodeURIComponent("résultats.csv")}`)
+  assert.equal(download.status, 200)
+  assert.equal(download.headers.get("content-disposition"), "attachment; filename*=UTF-8''r%C3%A9sultats.csv")
+  assert.equal((await download.arrayBuffer()).byteLength, 1)
+  for (const name of ["../bad", "bad\r\nHeader:value", ""]) assert.equal((await fetch(`${base}/data?address=${shown[0]!.address}&filename=${encodeURIComponent(name)}`)).status, 400)
+  assert.deepEqual(world.compile(), before, "display must neither mutate history nor change the model context")
+})
+
+test("message file publication binds observed versions, never future files or live paths", () => {
+  const memory = volatileMemory()
+  const file1 = memory.append(new TextEncoder().encode("first version"), [])
+  const file2 = memory.append(new TextEncoder().encode("second version"), [])
+  const args = appendValue(memory, { path: "/workspace/report.csv" })
+  const written = appendValue(memory, { file: `sha256:${file1}`, path: "/workspace/report.csv", bytes: 13 })
+  const message = (text: string): WireMessage => ({ role: "assistant", address: appendContent(memory, [{ kind: "text", text }]).toString(), content: [{ kind: "text", text }] })
+  const requests = new Map<string, string>()
+  const invoke = (name: string, tool: string): WireMessage => {
+    const target = appendValue(memory, { name: tool })
+    const request = appendEvent(memory, { kind: "output", predecessor: file1, items: [{ kind: "invoke", tool: target, argument: args }] })
+    const id = `${request}:0`
+    requests.set(name, id)
+    return { role: "assistant", content: [], calls: [{ id, tool, args: { path: "wrong-window-path" }, argument: `sha256:${args.toString().slice(0, 12)}` }] }
+  }
+  const result = (id: string, address: string): WireMessage => ({ role: "tool", call: requests.get(id)!, address, content: [] })
+  const messages = [message("`/workspace/report.csv`"), invoke("write", "write_file"), result("write", written.toString()), message("[report.csv](report.csv)"), invoke("read", "read_file"), result("read", file2.toString()), message("`/workspace/report.csv`"), message(`[old.csv](sha256:${file1})`)]
+  const reader = new MessageMedia({ read: address => memory.get(address) })
+  const projected = reader.project(messages)
+  assert.equal(projected[0]?.files, undefined, "a future file cannot attach to earlier speech")
+  assert.equal(projected[3]?.files?.[0]?.address, file1.toString())
+  assert.equal(projected[6]?.files?.[0]?.address, file2.toString())
+  assert.equal(projected[7]?.files?.[0]?.address, file1.toString(), "an explicit graph edge survives replacement of the path")
+  assert.equal(projected[3]?.files?.[0]?.name, "report.csv")
+  assert.equal(projected[3]?.files?.[0]?.mediaType, "text/csv")
+  assert.equal(projected[3]?.media, undefined, "available files are not native message attachments")
+  assert.deepEqual(reader.project(messages), projected, "replay is derived and repeatable")
+  assert.ok(messages.every(message => message.files === undefined), "wire input is not mutated")
+})
+
+test("Markdown publishes addressed images inline and links files once without external image fetches", () => {
+  const image = { address: "a".repeat(64), mediaType: "image/png", path: "/workspace/plot.png", name: "plot.png", uri: "https://berry.test/data?address=" + "a".repeat(64) }
+  const file = { address: "b".repeat(64), mediaType: "text/csv", path: "/workspace/scores.csv", name: "scores.csv", uri: "https://berry.test/data?address=" + "b".repeat(64) }
+  const files = [image, file]
+  const markdown = buildMarkdown(() => "")
+  const media = { resolve: (target: string) => resolveFile(target, files), inline: new Set<string>(), linked: new Set<string>(), names: new Map<string, string>() }
+  const html = markdown.render(`Before\n\n![Plot](sha256:${image.address.slice(0, 12)})\n\nAfter\n\n[plot.png](plot.png)\n\n\`/workspace/scores.csv\`\n\n[scores.csv](sha256:${file.address})\n\n![remote](https://tracker.invalid/a.png)\n\n![missing](attachment://other.png)\n\n\`not-a-file\``, media)
+  assert.equal((html.match(/<img /g) ?? []).length, 1)
+  assert.ok(html.indexOf("Before") < html.indexOf("<img") && html.indexOf("<img") < html.indexOf("After"))
+  assert.deepEqual([...media.inline], [image.address])
+  assert.deepEqual([...media.linked].filter(address => !media.inline.has(address)), [file.address])
+  assert.doesNotMatch(html, /src="https:\/\/tracker|src="attachment:/)
+  assert.match(html, /data-media="b{64}"/)
+  assert.equal(media.names.get(file.address), "scores.csv")
+  const code = { ...media, inline: new Set<string>(), linked: new Set<string>() }
+  markdown.render('```md\n![plot](plot.png)\n```', code)
+  assert.equal(code.inline.size, 0, "code fences cannot publish images")
+  const other = { ...image, address: "c".repeat(64), path: "/archive/plot.png" }
+  assert.equal(resolveFile("plot.png", [image, other]), undefined)
+  assert.equal(resolveFile("/workspace/plot.png", [image, other]), image)
+  for (const path of ["../plot.png", "file:///workspace/plot.png", "attachment://plot.png", "%zz"]) assert.equal(resolveFile(path, files), undefined)
+})
+
+test("tool image display reads bytes even above model limits; paths and prose grant no attachment", () => {
+  const png = new Uint8Array(6 * 1024 * 1024)
+  png.set([137, 80, 78, 71, 13, 10, 26, 10])
+  const block = new Block(png, [])
+  assert.deepEqual(mediaParts(block), [{ kind: "data", address: block.address.toString(), mediaType: "image/png" }])
+  for (const text of [
+    "![plot](attachment://plot.png)",
+    JSON.stringify({ files: { created: [{ path: "plot.png" }] }, mediaType: "image/png" }),
+    JSON.stringify([{ data: 0, mediaType: "image/png" }]),
+  ]) assert.deepEqual(mediaParts(new Block(new TextEncoder().encode(text), [])), [], "only bytes or canonical Content with actual edges authorize display")
 })

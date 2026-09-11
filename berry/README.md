@@ -344,10 +344,24 @@ The previous implementation's display capabilities map to these owners:
 
 Desktop hosts the real browser. Load `browser-work` for the `browser` tool and
 the process instructions in [seed/browser/browser-work.md](seed/browser/browser-work.md).
-The adjacent driver and its pinned Playwright dependency are supplied with the
-installation. Composition exposes its path as `BERRY_BROWSER_DRIVER` on Computer;
-`spawn` starts it, `stdin` sends JSON-line commands using the existing Playwright
-page, and `stop` disconnects it. The agent does not install or write driver code.
+The generic [stdio MCP client](seed/mcp/client.ts) and pinned
+`@playwright/mcp@0.0.79` server are supplied with the installation. Composition
+exposes their executable paths as `BERRY_MCP_CLIENT` and `BERRY_BROWSER_SERVER`
+on Computer. `spawn` runs `node "$BERRY_MCP_CLIENT" node "$BERRY_BROWSER_SERVER"
+--cdp-endpoint '<driver URL>' --output-dir .`. `stdin` sends catalog, describe and tool-call
+requests to that persistent process; `stop` disconnects it. The MCP client writes
+image/audio content and every result to ordinary workspace files for `read_file`;
+only results up to 4 KiB also appear inline. For datasets, `browser_evaluate`
+with `filename` writes plain JSON directly. `browser_snapshot` with `filename`
+writes a readable snapshot instead of wrapping it inside JSON text.
+MCP is a user-space program, not a Machine operation or tool registry. The agent
+does not install or write driver code.
+
+File reads are tool evidence. Publish deliverables in the answer with
+`![caption](sha256:<image file address>)` or `[filename](sha256:<file address>)`.
+Glass places images inline and other files in tiles below the message, without
+duplicating images. A path can resolve only to an already observed file version;
+files merely created by a shell command need `read_file` before publication.
 `screen-work` covers application publication and carries no browser tool.
 A `browser` tool receipt supplies its driver
 WebSocket URL. CDP clients operate the existing page; Playwright 1.60+ connects

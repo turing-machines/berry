@@ -1,103 +1,117 @@
 ---
 name: browser-work
-description: "Operate the user's Desktop browser: navigate, click, scroll, read pages and capture evidence."
+description: "Operate the user's Desktop browser through Playwright MCP: navigate, click, scroll, read pages and capture evidence."
 tools:
   - browser
 ---
-Load the computer instructions before running the installed driver:
+Load the computer instructions before starting a process:
 [[../computer-work]]. This reading and its direct tools stay in the current frame.
 
-The browser tool opens a real page in Berry Desktop:
+Open the page the user will see with
 browser {action:"open",url:"https://example.com",title:"Research"}.
-Supply an HTTP(S) URL; about:blank and local filesystem paths are not accepted.
-Keep the receipt's id and driver WebSocket URL. The id identifies the browser
-session for browser {action:"close",session:"<id>"}; the driver URL connects an
-automation client. Neither is a CDP targetId or sessionId.
+Keep the receipt's id and driver WebSocket URL. The id selects the session for
+browser {action:"close",session:"<id>"}; the driver URL connects automation.
+Neither is a CDP targetId or sessionId. Keep the Browser panel open while working.
+connected:true in browser {action:"list"} establishes the Desktop host connection.
+The initial connected:false can precede Desktop mounting the page; it does not
+describe MCP readiness. A driver waits at most 15 seconds for the host. Report
+an absent Desktop if connection fails. One session accepts one driver at a time.
 
-Desktop hosts the page the user sees. Opening requests presentation;
-connected:true in browser {action:"list"} establishes its host connection.
-A driver waits at most 15 seconds for that host. If Desktop is absent, report
-the missing connection. Keep the Browser panel open while working. There is one
-driver per browser session: finish or disconnect it before starting another.
-After host loss, reconnect explicitly to a connected host.
-
-The Computer supplies the ready driver and its pinned Playwright dependency.
-Start it once with spawn:
+The installation supplies a generic MCP client and the pinned Playwright MCP
+server. Start the persistent session once through spawn:
 ```json
-{"command":"node \"$BERRY_BROWSER_DRIVER\" '<driver URL from receipt>'"}
+{"command":"node \"$BERRY_MCP_CLIENT\" node \"$BERRY_BROWSER_SERVER\" --cdp-endpoint '<driver URL from receipt>' --output-dir ."}
 ```
-The process emits {ready:true,url,title} after attaching to the existing page.
-Keep its process handle. Send one JSON line per command through stdin; each
-command has an id and an async JavaScript function body with page supplied:
+No package installation, driver script or additional browser launch is needed.
+The ready line lists available MCP tool names. It proves protocol readiness;
+call browser_snapshot with filename:"page.md", then read_file that saved snapshot
+to inspect the actual page before claiming it is usable.
+
+For extraction, browser_evaluate accepts filename. Use it to write the returned
+object or array directly as JSON, without the MCP prose wrapper:
 ```json
-{"process":"<spawn process>","text":"{\"id\":1,\"code\":\"return await page.locator('body').ariaSnapshot()\"}\n","waitMs":20000}
+{"id":2,"tool":"browser_evaluate","args":{"function":"() => ({title: document.title, url: location.href})","filename":"page-data.json"}}
 ```
-A reply is {id,ok:true,result} or {id,ok:false,error}. Inspect ok, not just the
-Computer receipt's exitCode. A command that was dispatched and then failed is
-marked indeterminate: inspect the page before repeating a possible mutation.
-If the stdin wait returns before the reply, read that same process again without
-resending the command. Commands execute serially and share the same attached page.
+For a dataset, return the collected rows and name a fresh dataset file. Analyze
+that JSON file directly with ordinary file tools and scripts. Do not parse JSON
+out of the MCP transcript, copy its preview, or rewrite collected rows yourself.
+For a small diagnostic such as scroll position or a count, omit filename and read
+the inline result. Do not create and reread a file for every small observation.
 
-Use return for values to collect. For a screenshot, send code
-`await page.screenshot({path:'browser.png'}); return {path:'browser.png'}`,
-then read_file browser.png to see it. Save large datasets as files through code
-using `await import('node:fs/promises')`; replies are limited to 1 MiB.
-The driver limits each command to 20 seconds by default; timeoutMs may be set
-to 1..60000 inside the JSON line alongside id and code. Computer's waitMs only
-controls how long stdin observes output; it does not extend the browser command.
-Prefer one scroll and one observation per command. If a longer operation is
-necessary, set its timeoutMs explicitly, allowing time for every awaited step.
-A timeout or lost connection ends this driver rather than running
-queued commands on uncertain state. Launch it again when needed. stop ends the
-process and disconnects automation; browser {action:"close",session:"<id>"}
-closes the actual Desktop page. Installation and driver code are already supplied;
-use the process directly.
+Keep the returned process handle. Send one JSON line per request through stdin:
+```json
+{"process":"<process>","text":"{\"id\":1,\"tool\":\"browser_snapshot\",\"args\":{}}\n","waitMs":20000}
+```
+The client accepts these requests:
+- {id} lists tool names and descriptions. Follow nextCursor with {id,cursor}.
+- {id,describe:"browser_click"} returns the exact foreign tool schema.
+- {id,tool:"browser_click",args:{...}} invokes that tool on the same session.
+Use the advertised schema; MCP arguments are not shell arguments or machine tools.
+Foreign browser tools are called through this process, not as new native tools.
 
-Send task commands using observed page structure:
-- Navigate with page.goto(url,{waitUntil:"domcontentloaded"}).
-- Inspect await page.locator("body").ariaSnapshot() or innerText() to find
-  controls, then use getByRole, getByLabel or a selector observed in the page.
-- A selector count of zero means only that this selector matched nothing. Before
-  scrolling again or claiming data is absent, inspect the current page text,
-  screenshot and DOM around visible entries. Derive the selector from that DOM;
-  familiar site-specific tags may no longer match. An explicit empty/disabled
-  state or bounded loading observations must support an absence claim.
-- Click with await page.getByRole("button",{name:"<observed name>"}).click();
-  enter text with a locator's fill() and submit with press("Enter").
-- Scroll the document with await page.evaluate(() => window.scrollBy(0,700)).
-  For an inner scroll container, use its observed locator's
-  evaluate(element => element.scrollBy(0,700)). Wait for the expected new
-  content with a locator or waitForFunction using {polling:100,timeout:15000}
-  before reading again; a scroll request alone does not establish new content.
-- Extract loaded entries with locator.evaluateAll(), deduplicate by their
-  observed identity, and save data directly from the driver using node:fs/promises.
-  Persist after each collection step and return its file path, collected count,
-  nonempty count and a small sample. Read that file for analysis; do not retype
-  the dataset through a model-authored write_file call. Inspect empty extracted
-  fields before treating them as neutral or counting them as analyzed records.
-  Bound collection by a deadline,
-  maximum scroll count and consecutive rounds without new entries. Report the
-  actual coverage; empty extraction is not evidence that a page has no entries.
-- When selecting by recency, read the publication time as well as title and
-  channel; search rank and view count do not establish which item is newest.
-- Capture screenshots and verify the visible consequence after an action.
+A reply carries the matching id, ok and result or error. Inspect ok and any
+result.isError; process liveness or exitCode alone does not establish success.
+If stdin returns before the reply, read the same process again without resending.
+Requests run serially. A request's timeoutMs defaults to 50000 and may be set to
+1..300000; stdin waitMs only controls how long Computer waits for output.
+A timeout or unanswered dispatch is indeterminate: the action may have happened.
+The client ends that session before queued commands execute. Start it again and
+inspect the actual page before repeating a mutation. stop ends the client and
+its MCP server; browser {action:"close",session:"<id>"} closes the Desktop page.
+At task completion, disconnect automation with stop and leave the user's page
+open for inspection unless they asked to close it.
 
-When the user asks to collect through the browser, use the displayed page and
-its scrolling or pagination. A search result, direct HTTP download or separate
-scraper does not establish what was observed in this browser. Do not invent
-selectors, continuation tokens or page contents. Read failures before retrying.
+Use the browser's ready operations:
+- browser_snapshot reads the accessible page structure and element references.
+  Read the saved snapshot when the reply is only a preview. Use fresh references
+  from this page; navigation and DOM changes can invalidate them.
+- browser_navigate, browser_click, browser_type and browser_press_key perform
+  ordinary interaction. Read their returned page observations before acting again.
+- browser_take_screenshot captures evidence. Describe its schema before supplying
+  optional fields. Desktop captures the current viewport in PNG or JPEG; scroll
+  to inspect another region instead of requesting fullPage.
+- browser_evaluate or browser_run_code_unsafe handle extraction and operations such as
+  scrolling when the ordinary tools do not suffice. Describe the tool first;
+  these are MCP calls, not a separate JavaScript command protocol.
 
-The endpoint exposes one existing page and its descendants. The driver attaches
-with noDefaults:true and supplies that page. Creating contexts or tabs,
-closing the host application and changing global download policy are unavailable.
-Recent real user input temporarily refuses driver commands. Let the user finish,
-then inspect the page before retrying an action whose effect is uncertain.
+Every call reply names path and bytes for its complete JSON result, including
+small replies. Analyze that file directly: content entries retain their exact
+text; image/audio entries name separate files with path, mimeType and bytes.
+Use read_file on an image path to inspect it; publish final files as described by
+computer-work. Large
+replies include only a preview; read the saved result before using page references
+or treating it as complete. MCP may itself return artifact paths in text.
+Keep source text unchanged; derived scores and normalized fields belong beside
+it. Persist and check the extracted row count before analysis.
 
-If raw CDP is necessary, send Target.getTargets on the root connection, select
-its page target, then send Target.attachToTarget with
-{targetId:"<returned targetId>",flatten:true} and NO sessionId on that request.
-Use the attach reply's result.sessionId on later page commands. A targetId is
-never a sessionId. Match replies by id and fail on every reply.error; for
-Runtime.evaluate also check result.exceptionDetails before reading
-result.result.value. Ignoring protocol errors previously made failed reads
-look like successful collection of zero entries.
+Inspect actual elements before selecting entries. A zero selector count is not
+evidence of absent content, virtualization or shadow DOM. After a scroll that
+does not advance, inspect a fresh screenshot or snapshot with boxes:true before
+retrying. Match a visible element, not the first hidden copy. Measure the actual
+scrolling element (document.scrollingElement or a visible scroll container), its
+position and viewport; bring the last visible entry or continuation into view.
+Wait for a changed count or visible loading completion with a finite timeout.
+Collect bounded batches and save each one. Reset the no-growth counter when a
+batch adds entries; compare against the previous batch, not the initial count.
+Deduplicate by stable item ID or permalink; if absent, use the full author and
+text together and disclose that approximation. Never truncate identity keys.
+Empty text and duplicate identity are different exclusions. Return collected,
+empty and duplicate counts plus the stopping reason; inspect a small sample
+instead of printing the entire dataset. A stable count or chosen scroll limit
+does not prove the page is exhausted. Preserve the selected sort and report coverage.
+
+Select recent material by observed publication time, not rank or view count.
+For analysis, use the computer-work verification rules. State the scoring method
+and its limits; a fitted curve proves neither normality nor representativeness.
+Only cite tests actually run and read. Distinguish text tone from attitude toward
+the subject, and do not generalize a convenience sample to an audience.
+
+When the user requests collection through the browser, use the displayed page
+and its pagination. Direct HTTP downloads or another scraper do not establish
+what was observed here. Do not invent selectors, tokens or page contents.
+
+The MCP server attaches to one existing Desktop page and its descendants with
+noDefaults:true. Do not request a separate browser, isolated context or new tab.
+The Desktop owns page lifetime: use browser to open/close sessions, not MCP's
+browser_close or tab-creation commands. Recent real user input temporarily owns
+control; let the user finish and inspect the page before retrying.

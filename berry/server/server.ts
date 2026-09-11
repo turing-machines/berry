@@ -13,6 +13,7 @@ import type { InputContent } from "../processor/processor.ts"
 import type { World } from "../world/world.ts"
 import { answer, fault, headers } from "./answer.ts"
 import { inputContent } from "./input.ts"
+import { mediaParts, MessageMedia } from "./media.ts"
 import { Screens } from "./screen.ts"
 import { SCREEN_SANDBOX, SCREEN_REPORT_BYTES } from "./wire.ts"
 import type { Browsers, BrowserPeer } from "../world/browser.ts"
@@ -45,18 +46,25 @@ const queryAddress = (value: string | null): Address => {
 
 const contextPage = (world: World): WireContext => {
   const context = world.compile()
+  const media = (address: string | undefined) => {
+    if (address === undefined) return {}
+    const block = world.read(queryAddress(address))
+    const parts = block === undefined ? [] : mediaParts(block)
+    return parts.length === 0 ? {} : { media: parts }
+  }
   return {
     system: context.system,
     ...(context.systemAddress === undefined ? {} : { systemAddress: context.systemAddress }),
     ...(context.argument === undefined ? {} : { argument: context.argument }),
-    messages: context.messages.map((message) => ({
+    messages: new MessageMedia(world).project(context.messages.map((message) => ({
       ...message,
+      ...media(message.address),
       ...(message.role === "assistant" && message.continuation !== undefined ? { continuation: { address: message.continuation.address, mediaType: message.continuation.mediaType } } : {}),
       content: message.content.map((part) => part.kind === "text" ? part : {
         kind: "data" as const, address: part.address, mediaType: part.mediaType,
         ...(part.mediaType === "text/plain" || part.mediaType === "application/json" ? { text: decodeUtf8(part.data) } : {}),
       }),
-    })),
+    }))),
     tools: context.tools,
     addresses: context.addresses,
   }
@@ -347,7 +355,10 @@ export class BerryServer {
       const caching = { "cache-control": "public, max-age=31536000, immutable" }
       if (route === "GET /memory") answer(response, 200, { address: address.toString(), data: encodeHex(data), edges: block.edges.map(String) }, caching)
       else {
-        response.writeHead(200, headers({ "content-type": "application/octet-stream", "content-length": String(data.length), ...caching }))
+        const filename = url.searchParams.get("filename")
+        if (filename !== null && (filename.length < 1 || filename.length > 200 || /[\x00-\x1f\x7f/\\]/.test(filename))) { fault(response, 400, "invalid_filename"); return }
+        const disposition = filename === null ? {} : { "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(filename).replace(/['()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)}` }
+        response.writeHead(200, headers({ "content-type": "application/octet-stream", "content-length": String(data.length), "x-content-type-options": "nosniff", ...disposition, ...caching }))
         response.end(data)
       }
       return

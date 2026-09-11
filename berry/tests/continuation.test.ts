@@ -72,8 +72,9 @@ test("Responses output items and native batch IDs survive fresh adapter and Bund
   assert.ok(wire[5].output.includes(`"invocation":"${output}:1"`), "metadata follows its own receipt even when results arrive out of slot order")
   assert.deepEqual(wire.filter((item: any) => item.type === "function_call_output").map((item: any) => item.call_id), ["native_2", "native_1"])
   assert.equal(wire.at(-2).type, "function_call_output")
-  assert.equal(wire.at(-1).role, "user", "the machine observation is the tail of the window")
-  assert.equal(wire.filter((message: any) => message.role === "user").length, 2)
+  assert.equal(wire.at(-1).type, "function_call_output", "the observation preserves native tool continuation")
+  assert.match(JSON.stringify(wire.at(-1).output), /Machine observation/)
+  assert.equal(wire.filter((message: any) => message.role === "user").length, 1)
 
   for (const changed of [{ model: "another-model" }, { endpoint: "https://another-provider.invalid/v1" }]) {
     await new ResponsesModel({ ...modelOptions, ...changed }).generate(context)

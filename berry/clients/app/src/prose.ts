@@ -1,5 +1,5 @@
 import hljs from "highlight.js/lib/common"
-import { buildMarkdown } from "./markdown.ts"
+import { buildMarkdown, type MarkdownMedia } from "./markdown.ts"
 import { escapeHtml } from "../../../utils/html.ts"
 import { MONO_STACK, varTokens } from "./palette.ts"
 
@@ -8,7 +8,7 @@ const markdown = buildMarkdown((source, language): string => {
   return escapeHtml(source)
 })
 
-export const renderMarkdown = (text: string): string => markdown.render(text)
+export const renderMarkdown = (text: string, media?: MarkdownMedia): string => markdown.render(text, media)
 
 const color = varTokens()
 export const PROSE_CSS = `
@@ -17,6 +17,7 @@ export const PROSE_CSS = `
 .doc h1{font-size:1.6em}.doc h2{font-size:1.35em}.doc h3{font-size:1.15em}
 .doc p,.doc ul,.doc ol{margin:.5em 0}.doc ul,.doc ol{padding-left:1.5em}
 .doc a{color:${color.accent};text-decoration:underline;text-underline-offset:2px}
+.doc img{display:block;max-width:100%;height:auto;border-radius:10px;margin:10px 0}
 .doc blockquote{margin:.6em 0;padding:.1em 1em;border-left:3px solid ${color.border};color:${color.inkSecondary}}
 .doc code{font-family:${MONO_STACK};font-size:.9em;background:${color.codeFill};border-radius:4px;padding:.1em .35em}
 .doc pre{background:${color.codeFill};border-radius:10px;padding:12px;overflow-x:auto}

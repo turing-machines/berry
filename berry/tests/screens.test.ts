@@ -25,10 +25,10 @@ const { PageProtocol } = createRequire(import.meta.url)("../clients/desktop/page
 test("desktop CDP projects only its guest and routes page and descendant sessions", async () => {
   const events: unknown[] = []
   const commands: unknown[] = []
-  const protocol = new PageProtocol({ sendCommand: async (method: string, params?: unknown, sessionId?: string) => {
+  const protocol = new PageProtocol({ debugger: { sendCommand: async (method: string, params?: unknown, sessionId?: string) => {
     commands.push({ method, params, sessionId })
     return method === "Target.getTargetInfo" ? { targetInfo: { targetId: "guest", type: "webview", url: "https://example.com" } } : {}
-  } }, (event: unknown) => events.push(event))
+  } } }, (event: unknown) => events.push(event))
   const targets = await protocol.command({ method: "Target.getTargets" })
   assert.deepEqual(targets.targetInfos.map((info: { targetId: string }) => info.targetId), ["guest"])
   await protocol.command({ method: "Target.setAutoAttach", params: { autoAttach: true } })
@@ -43,18 +43,19 @@ test("desktop CDP projects only its guest and routes page and descendant session
   protocol.event("Target.detachedFromTarget", { sessionId: "child" })
   for (const command of [
     { method: "Browser.close" },
+    { method: "Page.close", sessionId: "berry-page" },
     { method: "Browser.setDownloadBehavior" },
     { method: "Target.createTarget" },
     { method: "Target.getTargetInfo", params: { targetId: "glass" } },
     { method: "Runtime.enable", sessionId: "child" },
     { method: "Target.detachFromTarget", params: { sessionId: "glass" } },
-  ]) await assert.rejects(protocol.command(command), /Foreign|one browser page/)
+  ]) await assert.rejects(protocol.command(command), /Foreign|one browser page|owns this page/)
 })
 
 test("a new desktop CDP driver receives the standing page's execution contexts", async () => {
   const events: unknown[] = []
   let enabled = false
-  const protocol = new PageProtocol({ sendCommand: async (method: string) => {
+  const protocol = new PageProtocol({ debugger: { sendCommand: async (method: string) => {
     if (method === "Target.getTargetInfo") return { targetInfo: { targetId: "guest", type: "webview" } }
     if (method === "Runtime.disable") enabled = false
     if (method === "Runtime.enable" && !enabled) {
@@ -62,7 +63,7 @@ test("a new desktop CDP driver receives the standing page's execution contexts",
       protocol.event("Runtime.executionContextCreated", { context: { id: 7, auxData: { isDefault: true } } })
     }
     return {}
-  } }, (event: unknown) => events.push(event))
+  } } }, (event: unknown) => events.push(event))
   for (let driver = 0; driver < 2; driver += 1) {
     events.length = 0
     await protocol.command({ method: "Browser.getVersion" })
@@ -71,6 +72,62 @@ test("a new desktop CDP driver receives the standing page's execution contexts",
     assert.deepEqual(events.at(-1), { method: "Runtime.executionContextCreated", params: { context: { id: 7, auxData: { isDefault: true } } }, sessionId: "berry-page" }, `driver ${driver} can evaluate in the existing page's main world`)
     assert.equal(events.length, 2, "attachment and main context both reach this driver")
   }
+})
+
+test("reconnecting a desktop driver renews existing iframe sessions and revokes the old ones", async () => {
+  const events: any[] = []
+  let attached = false, session = 0
+  const protocol = new PageProtocol({ debugger: { sendCommand: async (method: string, params: any) => {
+    if (method === "Target.getTargetInfo") return { targetInfo: { targetId: "guest", type: "webview" } }
+    if (method === "Target.setAutoAttach") {
+      if (params.autoAttach && !attached) {
+        session += 1
+        protocol.event("Target.attachedToTarget", { sessionId: `iframe-${session}`, targetInfo: { type: "iframe", targetId: "ad" } })
+      }
+      attached = params.autoAttach
+    }
+    return {}
+  } } }, (event: unknown) => events.push(event))
+  for (let driver = 1; driver <= 2; driver += 1) {
+    events.length = 0
+    await protocol.command({ method: "Browser.getVersion" })
+    await protocol.command({ method: "Target.setAutoAttach", params: { autoAttach: true } })
+    await protocol.command({ method: "Target.setAutoAttach", params: { autoAttach: true, flatten: true }, sessionId: "berry-page" })
+    assert.equal(events.at(-1).params.sessionId, `iframe-${driver}`)
+    await protocol.command({ method: "Runtime.enable", sessionId: `iframe-${driver}` })
+  }
+  await assert.rejects(protocol.command({ method: "Runtime.enable", sessionId: "iframe-1" }), /Foreign/)
+})
+
+test("desktop screenshots capture the guest's scrolled viewport without a hanging CDP capture", async () => {
+  const captures: unknown[] = []
+  const crops: unknown[] = []
+  const image = {
+    isEmpty: () => false,
+    getSize: () => ({ width: 1200, height: 750 }),
+    crop: (rect: unknown) => { crops.push(rect); return image },
+    toPNG: () => Buffer.from("png"),
+    toJPEG: (quality: number) => Buffer.from(`jpeg:${quality}`),
+  }
+  const protocol = new PageProtocol({
+    debugger: { sendCommand: async (method: string) => {
+      assert.equal(method, "Page.getLayoutMetrics", "captureScreenshot never reaches the hanging embedded CDP implementation")
+      return { cssVisualViewport: { pageX: 100, pageY: 600, clientWidth: 800, clientHeight: 500 } }
+    } },
+    getZoomFactor: () => 1.5,
+    capturePage: async (rect: unknown, options: unknown) => { captures.push({ rect, options }); return image },
+  }, () => {})
+  const clip = { x: 150, y: 700, width: 200, height: 100, scale: 1 }
+  assert.deepEqual(await protocol.command({ method: "Page.captureScreenshot", sessionId: "berry-page", params: { clip } }), { data: Buffer.from("png").toString("base64") })
+  assert.deepEqual(captures[0], { rect: undefined, options: { stayHidden: true, stayAwake: true } })
+  assert.deepEqual(crops[0], { x: 75, y: 150, width: 300, height: 150 })
+  assert.deepEqual(await protocol.command({ method: "Page.captureScreenshot", params: { format: "jpeg", quality: 95 } }), { data: Buffer.from("jpeg:95").toString("base64") })
+  assert.deepEqual(captures[1], { rect: undefined, options: { stayHidden: true, stayAwake: true } })
+  await assert.rejects(protocol.command({ method: "Page.captureScreenshot", params: { clip: { ...clip, height: 1000 }, captureBeyondViewport: true } }), /current viewport/)
+  await assert.rejects(protocol.command({ method: "Page.captureScreenshot", params: { clip: { ...clip, width: NaN } } }), /finite/)
+  await assert.rejects(protocol.command({ method: "Page.captureScreenshot", sessionId: "foreign" }), /Foreign/)
+  assert.equal(captures.length, 3)
+  assert.equal(crops.length, 1, "invalid or out-of-view captures fail before returning a misleading image")
 })
 
 const fixture = () => {

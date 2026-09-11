@@ -659,8 +659,11 @@ conversation: each compiled window extends the previous window minus its
 observation byte for byte, so the provider prefix stays cacheable. It explicitly
 names the current decision as its sampling time; this is
 not a historical message moved to an earlier event time. The chronological
-event line remains unchanged. It must not add a new user turn after a tool
-result or interrupt a native tool-call continuation. Earlier measurements remain in the graph and
+event line remains unchanged. On the provider wire its addressed content appends
+to the final native tool receipt or user message when present, without changing
+the stored value or its call identity. Otherwise it remains a machine-attributed
+message. It must not add a new user turn after a tool result or interrupt a native
+tool-call continuation. Earlier measurements remain in the graph and
 never build up in the conversational history or become a current reading. Compilation is
 pure: it never samples a clock or reads live scheduling counters.
 The same preamble projects `runningInvocations` from this computation's selected
@@ -1144,12 +1147,16 @@ whatever the act took.
 
 An ordinary unwindowed `load` of a valid ContextDescriptor returns the same Block
 Address and opens no frame. Context compilation presents its metadata, addressed
-system instructions and direct tool definitions, without parsing source syntax
+system instructions and direct tool names and addresses, without parsing source syntax
 or recursively expanding descriptors. Only references actually printed from the
 system become visible. Explicit line or byte windows retain the raw Block view.
 Other values, including Markdown containing frontmatter, retain ordinary reading.
 
-The direct interface is shown within the composed result byte budget. If the
+Tool descriptions and parameter schemas belong to the native Context tool list;
+the receipt does not repeat them and consume the instructions' allowance. An
+individual tool definition remains readable at its address, including when name
+conflicts prevent its native offering.
+The direct name/address interface is shown within the composed result byte budget. If the
 complete interface exceeds that budget it is explicitly unshown, its individual
 edge addresses retain their ordinary read paths and that read contributes no
 named exports. Instructions use the remaining content budget and retain their
@@ -1815,8 +1822,31 @@ selection edges; event operands remain exact Addresses and Blocks remain
 available separately by Address.
 
 The public wire contains plain JSON and imports no runtime type. It exposes no
-source symbols, paths, namespace, payload type, process registry, or mutable
-copy of a register.
+source symbols, internal source paths, namespace, payload type, process registry,
+or mutable copy of a register. Observed workspace file names are display metadata.
+
+Reading a file is evidence, not publication to the operator. Tool results stay
+in their disclosures. Glass publishes assistant images at their Markdown position
+with `![caption](sha256:<file>)`, and other files with `[filename](sha256:<file>)`.
+Those references must resolve to the message's bound graph edges or observed
+file versions. A filename in a Markdown link or inline-code file mention may
+also select a prior successful file read or write in this line; ambiguous names
+do not resolve. The server derives this disposable reading from canonical call
+arguments and their landed file values, never live workspace reads or a path
+registry. Later file versions cannot reinterpret earlier answers. Unobserved
+workspace files remain text, and invented attachment URLs grant no authority.
+The client uses one Markdown parse to identify publication, displays images inline,
+and appends one tile per remaining published address. An inline image is not also
+a tile, including when the file is linked again later in the same message. Native
+data parts use the same attachment reader. No display entity enters Memory.
+The Context wire keeps the model's content unchanged and adds display-only media
+references derived from each standing message value: image bytes or canonical
+Content with bound data edges. The model's image count and byte limits cannot hide
+those attachments from Glass. Named file candidates are separate from native media;
+mere availability never publishes them. The client never parses a scrolled-image
+prose stub. File tiles open a bounded text/media preview and an explicit download
+through the immutable data door; the download filename affects Content-Disposition
+only, never the selected bytes. HTML files do not execute in the attachment reader.
 
 ### Screens and browser transport
 
@@ -1867,28 +1897,52 @@ beside World. Their tokens, monotonic clock, timers and capacity are constructor
 dependencies. The connected browser tool follows ordinary invoke/result semantics;
 its receipt identifies a disposable browser session and CDP driver capability,
 not another computation. A session has one reserved client host and one driver.
+Glass keeps inactive browser tabs laid out at the pane's dimensions; selecting a
+tab changes visibility and input ownership, never collapses its guest viewport.
 A driver rendezvous waits at most 15 seconds and holds at most 1 MiB; after host
 loss its driver disconnects rather than silently reaching a replacement host.
 Closing a session or composition invalidates its live capabilities. Desktop's
 bridge projects exactly one guest as a CDP page, preserves reply and descendant
 session IDs and refuses foreign target selection and host-global Browser/Target
-operations. Playwright connects with noDefaults to the existing page; it never
+operations. Page.close is refused too: automation may disconnect, but only the
+browser session owner can destroy the pane. Playwright connects with noDefaults to the existing page; it never
 owns the desktop browser context. Attaching a fresh projected page session resets
-Runtime notifications so the next enable supplies its existing execution contexts
-to that driver, even though the guest debugger outlives driver connections.
+descendant auto-attachment and Runtime notifications so the next enable supplies
+its existing iframe sessions and execution contexts to that driver, even though
+the guest debugger outlives driver connections. Previous descendant sessions no
+longer grant command authority.
+Desktop maps viewport PNG/JPEG screenshots to its guest's native capture API;
+CDP capture can stall on embedded compositor surfaces. Document clip coordinates
+are translated through the current scroll and zoom. Capture preserves tab
+visibility and rejects regions outside the viewport explicitly; it never silently
+returns a partial full-page image or changes page layout to obtain one.
 Each command has a 60-second deadline and at
 most 32 commands may be outstanding. Real native input temporarily owns browser
 control; it is not machine history. The browser-work source owns browser
 operation instructions and the direct browser tool edge; screen-work owns
-application publication and interaction teaching. The ready browser driver lives
-beside its teaching in seed/browser; composition supplies BERRY_BROWSER_DRIVER
-to Computer. Its pinned Playwright connection owns one existing page. Ordinary
-spawn, stdin and stop launch, drive and end that process; loading the descriptor
-does not start it or install software. JSON-line commands run serially, return
-values or explicit failures and have bounded input, output and time. A dispatched
-failure may have changed the page; a timeout ends the driver before queued commands
-can run. Host loss ends it too. There is no runtime skill mechanism, browser
-process registry in the core or additional processor operation.
+application publication and interaction teaching. Browser automation uses the
+pinned Playwright MCP server over a generic stdio client program in seed/mcp.
+Composition supplies only executable paths BERRY_MCP_CLIENT and BERRY_BROWSER_SERVER
+to Computer. Ordinary spawn, stdin and stop launch, drive and end that process;
+loading the descriptor does not start it or install software. The client discovers
+the foreign catalog, describes schemas and dispatches serial MCP calls in one
+persistent session. Foreign tools never become machine bindings. The client's
+JSON-line interface replaces the legacy gateway's extra local socket: stdin is
+already an owned, journaled process channel. Image/audio payloads become ordinary
+workspace files. Every call result, including a small one, is saved as complete
+JSON with exact text and binary file references; its reply carries the path and
+byte count separately from the foreign result. Oversized results project only
+a preview. Analysis reads saved bytes instead of having the model transcribe
+an observed dataset. These files do not enter Memory until an ordinary file read.
+Inline MCP output is limited to 4 KiB, leaving room for the enclosing Computer
+receipt. Browser source uses Playwright's native filename option for snapshots
+and evaluation results: extraction writes plain JSON directly, without parsing
+vendor prose sections or reconstructing data from the model window.
+Requests, responses, catalog traversal and shutdown have finite bounds. A timeout
+after dispatch is indeterminate and ends the session before queued commands run.
+An MCP isError response remains an operation error, not a process crash. No MCP
+protocol implementation, skill mechanism or browser process registry enters
+Memory, Processor or Machine.
 
 A cast feeder renders its own images; the server relays bytes and never rasterizes.
 The feeder must connect within 15 seconds and its disconnection ends the session.

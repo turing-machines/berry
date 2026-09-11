@@ -58,7 +58,7 @@ class BrowserHosts {
           wire.close()
         } catch {}
       }
-      const protocol = new PageProtocol(guest.debugger, send)
+      const protocol = new PageProtocol(guest, send)
       const onMessage = (_event, method, params, sessionId) => protocol.event(method, params, sessionId)
       const onInput = () => { if (commands === 0) send({ berryFocus: true }) }
       const onMouse = (_event, input) => {

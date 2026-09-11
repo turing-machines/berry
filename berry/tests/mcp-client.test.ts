@@ -1,0 +1,117 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { McpClient, lines } from "../seed/mcp/client.ts"
+import { jsonObject, type Json } from "../utils/json.ts"
+import { parseJson } from "../utils/parse-json.cjs"
+import { HostComputer } from "../adapters/host-computer.ts"
+
+const fixture = async (t: { after(fn: () => Promise<void>): void }) => {
+  const root = await mkdtemp(join(tmpdir(), "berry-mcp-"))
+  const client = new McpClient(process.execPath, [join(import.meta.dirname, "fixtures/mcp-server.mjs")], root)
+  t.after(async () => { await client.close(); await rm(root, { recursive: true, force: true }) })
+  const ready = jsonObject(await client.start(), "ready")
+  const call = async (value: Json) => jsonObject(await client.execute(JSON.stringify(value)), "reply")
+  return { root, client, ready, call }
+}
+
+test("ordinary MCP process negotiates once, traverses the catalog and retains exact foreign arguments", async t => {
+  const { ready, call, root } = await fixture(t)
+  assert.equal(ready["operational"], false)
+  assert.equal(ready["toolCount"], 6)
+  const description = jsonObject((await call({ id: 1, describe: "echo" }))["result"], "description")
+  assert.deepEqual(description["inputSchema"], { type: "object" })
+  assert.equal((await call({ id: 2, tool: "missing", args: {} }))["ok"], false)
+  assert.equal((await call({ id: 3, args: {} }))["ok"], false)
+  const args = { text: "中文 🚀\r\n  It's someone’s text\t", number: 1, flag: false, nested: [null, "1"] }
+  const echoed = await call({ id: 4, tool: "echo", args })
+  assert.equal(echoed["ok"], true)
+  const saved = await readFile(String(echoed["path"]))
+  assert.equal(saved.length, echoed["bytes"])
+  assert.deepEqual(JSON.parse(saved.toString()), echoed["result"], "even a small result can be analyzed without model transcription")
+  assert.deepEqual(JSON.parse(JSON.parse(saved.toString()).content[0].text), args)
+  assert.equal((await readFile(join(root, "calls.jsonl"), "utf8")).trim(), JSON.stringify({ name: "echo", args }))
+  assert.equal((await call({ id: 5, tool: "error" }))["ok"], false)
+  assert.equal((await call({ id: 6, tool: "echo" }))["ok"], true, "isError does not destroy the persistent session")
+})
+
+test("MCP images and oversized results become complete ordinary files", async t => {
+  const { call } = await fixture(t)
+  const image = jsonObject((await call({ id: "image", tool: "image" }))["result"], "result")
+  const part = jsonObject((image["content"] as Json[])[0], "image")
+  assert.equal(part["data"], undefined)
+  assert.deepEqual(await readFile(String(part["path"])), Buffer.from([1, 2, 3]))
+  const large = await call({ id: "large", tool: "large" })
+  assert.ok(JSON.stringify(large).length < 2000)
+  const saved = await readFile(String(large["path"]), "utf8")
+  assert.equal(saved, JSON.stringify({ content: [{ type: "text", text: "x".repeat(30000) }] }))
+})
+
+test("MCP bounds nested receipt output before Computer has to hide the saved-file path", async t => {
+  const { call } = await fixture(t)
+  const args = { rows: Array.from({ length: 103 }, (_, index) => ({ index, text: '中文\n"quoted"  '.repeat(12) })) }
+  const reply = await call({ id: "dataset", tool: "echo", args })
+  assert.equal(reply["ok"], true)
+  assert.ok(Buffer.byteLength(JSON.stringify({ events: [{ stdout: JSON.stringify(reply) }] })) < 8000)
+  const result = JSON.parse(await readFile(String(reply["path"]), "utf8"))
+  assert.deepEqual(JSON.parse(result.content[0].text), args)
+})
+
+test("an unanswered MCP dispatch is indeterminate and ends the session before another effect", async t => {
+  const { call, client, root } = await fixture(t)
+  const timedOut = await call({ id: 1, tool: "slow", timeoutMs: 100 })
+  assert.equal(timedOut["ok"], false)
+  assert.equal(timedOut["indeterminate"], true)
+  assert.equal(client.ended, true)
+  const refused = await call({ id: 2, tool: "echo" })
+  assert.equal(refused["ok"], false)
+  assert.equal(refused["indeterminate"], undefined, "no second dispatch occurs on a lost session")
+  await client.close()
+  assert.equal((await readFile(join(root, "calls.jsonl"), "utf8")).trim(), JSON.stringify({ name: "slow", args: {} }))
+})
+
+test("MCP server death settles a pending call without hiding uncertainty", async t => {
+  const { call, client } = await fixture(t)
+  const result = await call({ id: 1, tool: "die" })
+  assert.equal(result["indeterminate"], true)
+  assert.equal(client.ended, true)
+})
+
+test("stdio framing preserves split UTF-8 and rejects unterminated or oversized lines", async () => {
+  const text = Buffer.from('你好\nnext\n')
+  const read = async (chunks: Buffer[], limit: number) => {
+    const result: string[] = []
+    for await (const line of lines((async function* () { yield* chunks })(), limit)) result.push(line)
+    return result
+  }
+  assert.deepEqual(await read([text.subarray(0, 1), text.subarray(1)], 8), ["你好", "next"])
+  await assert.rejects(read([Buffer.from("abcdef")], 5), /exceeds/)
+  await assert.rejects(read([Buffer.from("abc")], 5), /newline/)
+})
+
+test("Computer spawn and stdin drive MCP without adding a machine operation", async t => {
+  const root = await mkdtemp(join(tmpdir(), "berry-mcp-computer-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const computer = new HostComputer({ root, isolated: true, environment: {
+    PATH: process.env["PATH"], HOME: root,
+    BERRY_MCP_CLIENT: join(import.meta.dirname, "../seed/mcp/client.ts"),
+    BERRY_MCP_SERVER: join(import.meta.dirname, "fixtures/mcp-server.mjs"),
+  } })
+  const processHandle = await computer.spawn({ request: "mcp-atoms", command: 'node "$BERRY_MCP_CLIENT" node "$BERRY_MCP_SERVER"' }, AbortSignal.timeout(15_000))
+  t.after(() => processHandle.stop())
+  await processHandle.write(Buffer.from('{"id":1,"tool":"echo","args":{"value":42}}\n{"id":2,"tool":"image"}\n'))
+  await processHandle.close()
+  let stdout = "", stderr = "", exit: number | null = null
+  for await (const event of processHandle.events()) {
+    if (event.kind === "stdout") stdout += Buffer.from(event.bytes).toString("utf8")
+    if (event.kind === "stderr") stderr += Buffer.from(event.bytes).toString("utf8")
+    if (event.kind === "exit") exit = event.code
+  }
+  assert.equal(exit, 0, stderr)
+  const replies = stdout.trim().split("\n").map(line => jsonObject(parseJson(line), "MCP stdout"))
+  assert.equal(replies[0]?.["ready"], true)
+  assert.deepEqual(replies.slice(1).map(value => [value["id"], value["ok"]]), [[1, true], [2, true]])
+  assert.match(await readFile(join(root, "calls.jsonl"), "utf8"), /"value":42/)
+})

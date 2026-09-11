@@ -163,3 +163,32 @@ test("name collisions preserve exact targets and refuse ambiguous named dispatch
   const requested = processor.step(processor.state(loaded), ScriptedModel.call("call", { tool: reference(other), argument: {} }))
   assert.equal(processor.state(requested).children.length, 1)
 })
+
+test("large native schemas do not displace loaded instructions or repeat in receipts", async () => {
+  const memory = volatileMemory()
+  const tool: Tool = {
+    definition: { name: "large_schema", description: "Native description", parameters: {
+      type: "object", properties: { value: { type: "string", description: "Schema detail ".repeat(2000) } },
+    } },
+    execute: async held => appendValue(held, { observed: true }),
+  }
+  const target = toolDefinitionAddress(memory, tool.definition)
+  const instructions = Array.from({ length: 85 }, (_, i) => `Instruction ${i + 1}: preserve source data and publish verified files.`).join("\n")
+  const module = descriptor(memory, "instructions", instructions, [target])
+  const root = descriptor(memory, "root", "Load the referenced instructions")
+  const processor = new Processor(memory, { resultBytes: 16_384, tools: [tool] })
+  const origin = processor.origin(root, appendValue(memory, { module: reference(module) }))
+  const requested = processor.step(processor.state(origin), ScriptedModel.call("load", { from: reference(module) }))
+  const pending = processor.state(requested).tools[0]!
+  const loaded = processor.result(requested, pending.request, pending.slot, await pending.execute(memory, pending))
+  const context = processor.compile(loaded)
+  const receipt = JSON.parse(context.messages.at(-1)!.content.flatMap(part => part.kind === "text" ? [part.text] : []).join(""))
+  assert.match(receipt.result.instructions.content, /Instruction 85:/)
+  assert.doesNotMatch(receipt.result.instructions.content, /Partial view/)
+  assert.deepEqual(receipt.result.tools, [{ address: `sha256:${String(target).slice(0, 12)}`, name: tool.definition.name }])
+  assert.doesNotMatch(text(context), /Schema detail/)
+  assert.deepEqual(context.tools.find(held => held.name === tool.definition.name)?.parameters, tool.definition.parameters)
+  const replay = volatileMemory()
+  const head = importBundle(replay, exportBundle(memory, loaded))
+  assert.deepEqual(new Processor(replay, { resultBytes: 16_384, tools: [tool] }).compile(head), context)
+})

@@ -149,7 +149,8 @@ export class Composition {
       journal: this.environment.get("BERRY_JOURNAL_DIR") ?? join(directory, "journal"),
       journalBytes: this.environment.integer("BERRY_JOURNAL_BYTES", 64 * 1024 * 1024),
       environment: {
-        BERRY_BROWSER_DRIVER: join(ROOT, "seed", "browser", "driver.ts"),
+        BERRY_MCP_CLIENT: join(ROOT, "seed", "mcp", "client.ts"),
+        BERRY_BROWSER_SERVER: join(ROOT, "node_modules", "@playwright", "mcp", "cli.js"),
         HOME: workspace,
         ...(isolated ? { TMPDIR: temporary } : {}),
         PATH: this.environment.get("PATH"),

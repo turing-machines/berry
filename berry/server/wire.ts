@@ -11,7 +11,7 @@ export type WireTool = Readonly<{
 
 export type WirePart =
   | Readonly<{ kind: "text"; text: string }>
-  | Readonly<{ kind: "data"; address: string; mediaType: string; text?: string }>
+  | Readonly<{ kind: "data"; address: string; mediaType: string; text?: string; name?: string; path?: string; bytes?: number }>
 
 export type WireInputPart =
   | Readonly<{ kind: "text"; text: string }>
@@ -28,7 +28,13 @@ export type WireMessage = (
       calls?: readonly Readonly<{ id: string; tool: string; args: WireJson; request?: string; argument?: string; target?: string }>[]
     }>
   | Readonly<{ role: "tool"; call: string; address: string; content: readonly WirePart[] }>
-) & Readonly<{ address?: string }>
+) & Readonly<{
+  address?: string
+  /** Display references from the standing message value, outside model media limits. */
+  media?: readonly Extract<WirePart, { kind: "data" }>[]
+  /** Observed file versions available to explicit links in this message. */
+  files?: readonly Extract<WirePart, { kind: "data" }>[]
+}>
 
 export type WireContext = Readonly<{
   system: string

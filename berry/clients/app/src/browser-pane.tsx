@@ -109,14 +109,19 @@ export const BrowserPane = ({ server }: Readonly<{ server: string }>) => {
     </View>)}</View>
     {error !== undefined && <Text style={styles.error}>{error}</Text>}
     {browsers.length === 0 && <Text style={styles.note}>Open a browser here or ask Berry to open one.</Text>}
-    {browsers.map(browser => <View key={browser.id} style={[styles.guest, browser.id !== selected && styles.hidden]}><BrowserGuest browser={browser} api={api} /></View>)}
+    <View style={styles.pages}>
+      {browsers.map(browser => <View key={browser.id} pointerEvents={browser.id === selected ? "auto" : "none"} style={[styles.page, browser.id !== selected && styles.hidden]}><BrowserGuest browser={browser} api={api} /></View>)}
+    </View>
   </View>
 }
 
 const styles = StyleSheet.create({
   pane: { flex: 1, minHeight: 0, backgroundColor: color.surface },
   guest: { flex: 1, minHeight: 0 },
-  hidden: { display: "none" },
+  pages: { flex: 1, minHeight: 0, overflow: "hidden" },
+  page: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
+  // Inactive guests still need a viewport for lazy loading and CDP capture.
+  hidden: { opacity: 0 },
   toolbar: { flexDirection: "row", gap: 10, padding: 8, alignItems: "center", borderBottomWidth: 1, borderBottomColor: color.border },
   tabs: { flexDirection: "row", flexWrap: "wrap", gap: 8, padding: 8 },
   tab: { flexDirection: "row", gap: 10, alignItems: "center" },

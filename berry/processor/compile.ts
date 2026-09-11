@@ -196,7 +196,9 @@ const descriptorView = (memory: Memory, address: Address, tools: ToolSet, result
     const definition = tools.addressed(address)?.definition ?? contextDescriptorAt(memory, address)
     return definition === undefined ? [] : [{ address, definition }]
   })
-  const definitions = exports.map(({ address, definition }) => ({ address: reference(address), name: definition.name, description: definition.description, parameters: definition.parameters }))
+  // Schemas already stand in Context.tools. Repeating them here used up the
+  // read budget before the model could see the descriptor's instructions.
+  const definitions = exports.map(({ address, definition }) => ({ address: reference(address), name: definition.name }))
   const interfaceBytes = encodeUtf8(JSON.stringify(definitions)).length
   const shown = interfaceBytes <= resultBytes
   const instructions = describeValue(memory.get(descriptor.system)!, Math.max(1, resultBytes - (shown ? interfaceBytes : 0)))

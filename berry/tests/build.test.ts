@@ -83,7 +83,7 @@ test("source paths resolve from their own container and erase to the same graph 
   writeFileSync(join(directory, "browser/intro.md"), source("intro", "[[./browser-work.md]]\n```\n[[./missing]]\n```"))
   writeFileSync(join(directory, "browser/browser-work.md"), source("browser-work", "[[../computer.md]]"))
   writeFileSync(join(directory, "computer.md"), source("computer", "Computer instructions"))
-  writeFileSync(join(directory, "browser/driver.ts"), "throw new Error('source reading must not execute installed programs')")
+  writeFileSync(join(directory, "browser/program.ts"), "throw new Error('source reading must not execute installed programs')")
   const paths = readSource(directory)
   const named = new Map([...paths].map(([name, descriptor]) => [name, { ...descriptor,
     body: descriptor.body.replace("{{browser/intro.md}}", "{{intro}}")

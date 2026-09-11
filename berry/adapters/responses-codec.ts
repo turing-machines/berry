@@ -157,7 +157,20 @@ export const responsesInput = (context: Context, identity?: ResponsesIdentity, f
     }
     if (pending.size > 0) throw new Error(`${message.role} message precedes completion of a provider tool-call batch`)
     if (message.role !== "assistant") {
-      input.push({ type: "message", role: message.role, content: nativeContent(contextContent(message, context.addresses, format), provider, vision) } as ResponseInputItem)
+      const content = nativeContent(contextContent(message, context.addresses, format), provider, vision)
+      const tail = input.at(-1)
+      // A fresh sample annotates this decision, not a new operator turn. Keep
+      // native tool continuation intact and never change the standing receipt.
+      if (message.role === "user" && "observation" in message && message.observation === true && tail !== undefined &&
+        (tail.type === "function_call_output" || (tail.type === "message" && tail.role === "user"))) {
+        const field = tail.type === "function_call_output" ? "output" : "content"
+        const previous = tail.type === "function_call_output" ? tail.output : tail.content
+        const joined = typeof previous === "string" && typeof content === "string"
+          ? `${previous}\n\n${content}`
+          : [...(typeof previous === "string" ? [{ type: "input_text", text: previous }] : previous),
+            ...(typeof content === "string" ? [{ type: "input_text", text: content }] : content)]
+        input[input.length - 1] = { ...tail, [field]: joined } as ResponseInputItem
+      } else input.push({ type: "message", role: message.role, content } as ResponseInputItem)
       continue
     }
     const continued = replay(message, identity)

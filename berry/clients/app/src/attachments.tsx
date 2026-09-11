@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons"
-import { createElement, useCallback } from "react"
+import { createElement, useCallback, useEffect, useState } from "react"
 import { Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import type { WirePart } from "../../../server/wire.ts"
 import { useKeydown } from "./dom.ts"
@@ -11,7 +11,16 @@ export type MediaEntry = Readonly<{
   address: string
   mediaType: string
   uri: string
+  name?: string
+  path?: string
+  bytes?: number
 }>
+
+export const downloadUri = (entry: MediaEntry): string => {
+  const url = new URL(entry.uri)
+  url.searchParams.set("filename", (entry.name ?? entry.address).replace(/[\x00-\x1f\x7f/\\]/g, "_").slice(0, 200) || entry.address)
+  return url.toString()
+}
 
 const family = (mediaType: string): string => mediaType.split("/")[0] ?? ""
 const glyph = (mediaType: string): keyof typeof Ionicons.glyphMap => {
@@ -22,7 +31,7 @@ const glyph = (mediaType: string): keyof typeof Ionicons.glyphMap => {
 }
 
 export const dataEntries = (parts: readonly WirePart[], source: (address: string) => string): readonly MediaEntry[] =>
-  parts.flatMap((part) => part.kind === "data" ? [{ address: part.address, mediaType: part.mediaType, uri: source(part.address) }] : [])
+  parts.flatMap((part) => part.kind === "data" ? [{ address: part.address, mediaType: part.mediaType, uri: source(part.address), ...(part.name === undefined ? {} : { name: part.name }), ...(part.path === undefined ? {} : { path: part.path }), ...(part.bytes === undefined ? {} : { bytes: part.bytes }) }] : [])
 
 const Tile = ({ entry, large = false, tone = "panel" }: Readonly<{ entry: MediaEntry; large?: boolean; tone?: "panel" | "overlay" }>) => {
   if (entry.mediaType.startsWith("image/")) return <Image source={{ uri: entry.uri }} resizeMode="contain" style={styles.image} accessibilityLabel={entry.mediaType} />
@@ -30,7 +39,9 @@ const Tile = ({ entry, large = false, tone = "panel" }: Readonly<{ entry: MediaE
   return (
     <View style={[styles.identity, large && styles.identityLarge]}>
       <Ionicons name={glyph(entry.mediaType)} size={large ? 42 : 22} color={overlay ? color.overlayMuted : color.inkMuted} />
+      {entry.name !== undefined && <Text style={overlay ? styles.viewerType : styles.type} numberOfLines={2}>{entry.name}</Text>}
       <Text style={overlay ? styles.viewerType : styles.type} numberOfLines={1}>{entry.mediaType}</Text>
+      {entry.bytes !== undefined && <Text style={overlay ? styles.viewerType : styles.type}>{entry.bytes < 1024 ? `${entry.bytes} B` : `${(entry.bytes / 1024).toFixed(1)} KB`}</Text>}
     </View>
   )
 }
@@ -40,7 +51,7 @@ export const Gallery = ({ entries, onOpen }: Readonly<{ entries: readonly MediaE
   return (
     <View style={entries.length === 1 ? styles.single : styles.grid}>
       {entries.map((entry, index) => (
-        <Pressable key={`${entry.address}:${index}`} accessibilityLabel={`Open ${entry.mediaType}`} onPress={() => onOpen(index)} style={entries.length === 1 ? styles.singleTile : styles.gridTile}>
+        <Pressable key={`${entry.address}:${index}`} accessibilityLabel={`Open ${entry.name ?? entry.mediaType}`} onPress={() => onOpen(index)} style={entries.length === 1 ? styles.singleTile : styles.gridTile}>
           <Tile entry={entry} />
         </Pressable>
       ))}
@@ -59,9 +70,40 @@ const WebMedia = ({ entry }: Readonly<{ entry: MediaEntry }>) => {
   })
 }
 
+const TextMedia = ({ entry }: Readonly<{ entry: MediaEntry }>) => {
+  const [text, setText] = useState("Loading…")
+  useEffect(() => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => { setText("Preview timed out; download the file to read it"); controller.abort() }, 15_000)
+    setText("Loading…")
+    void (async () => {
+      const response = await fetch(entry.uri, { signal: controller.signal })
+      if (!response.ok) throw new Error(`File request failed (${response.status})`)
+      const reader = response.body?.getReader()
+      if (reader === undefined) throw new Error("Preview is unavailable; download the file to read it")
+      const limit = 256 * 1024
+      const decoder = new TextDecoder()
+      let size = 0, result = ""
+      try {
+        while (size < limit) {
+          const chunk = await reader.read()
+          if (chunk.done) { result += decoder.decode(); if (!controller.signal.aborted) setText(result); return }
+          const shown = chunk.value.subarray(0, limit - size)
+          size += shown.length
+          result += decoder.decode(shown, { stream: true })
+        }
+        if (!controller.signal.aborted) setText(`${result}\n\nPreview limited to 256 KB. Download the complete file.`)
+      } finally { await reader.cancel() }
+    })().catch(error => { if (!controller.signal.aborted) setText(String(error)) }).finally(() => clearTimeout(timer))
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [entry.uri])
+  return <ScrollView style={styles.textReader}><Text selectable style={styles.fileText}>{text}</Text></ScrollView>
+}
+
 export const MediaPane = ({ entry, tone = "panel" }: Readonly<{ entry: MediaEntry; tone?: "panel" | "overlay" }>) => {
   const mediaFamily = family(entry.mediaType)
   if (entry.mediaType.startsWith("image/")) return <Image source={{ uri: entry.uri }} resizeMode="contain" style={styles.viewerImage} />
+  if (Platform.OS === "web" && (mediaFamily === "text" || entry.mediaType === "application/json")) return <TextMedia key={entry.uri} entry={entry} />
   if (Platform.OS === "web" && (mediaFamily === "audio" || mediaFamily === "video")) return <WebMedia entry={entry} />
   return <Tile entry={entry} large tone={tone} />
 }
@@ -88,7 +130,7 @@ export const Viewer = ({ entries, index, onIndex, onClose }: Readonly<{
             <Text style={styles.viewerName} numberOfLines={1}>{entry.mediaType}</Text>
             <Text selectable style={styles.viewerAddress} numberOfLines={1}>{entry.address}</Text>
           </View>
-          <Pressable accessibilityLabel="Open data" onPress={() => void Linking.openURL(entry.uri)} hitSlop={8}>
+          <Pressable accessibilityLabel="Download file" onPress={() => void Linking.openURL(downloadUri(entry))} hitSlop={8}>
             <Ionicons name="open-outline" size={18} color={color.overlayInk} />
           </Pressable>
           <Pressable accessibilityLabel="Close viewer" onPress={onClose} hitSlop={8}>
@@ -147,6 +189,8 @@ const styles = StyleSheet.create({
   viewerAddress: { color: color.overlayMuted, fontFamily: font.mono, fontSize: 10 },
   viewerBody: { flex: 1, minHeight: 0, alignItems: "center", justifyContent: "center", padding: 20 },
   viewerImage: { width: "100%", height: "100%" },
+  textReader: { alignSelf: "stretch", flex: 1 },
+  fileText: { color: color.ink, fontFamily: font.mono, fontSize: 12, lineHeight: 18 },
   pager: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 18, padding: 14 },
   pagerText: { color: color.overlayMuted, fontSize: 12 },
   strip: { gap: 8, paddingHorizontal: 2 },
