@@ -7,6 +7,7 @@ const { contextBridge, ipcRenderer } = require("electron")
 
 contextBridge.exposeInMainWorld("berryShell", {
   shell: "berry-desktop",
+  devConnect: () => ipcRenderer.invoke("dev:connect"),
   // The client HANDS its resolved appearance so the native window
   // chrome — the caption buttons on the hidden title bar — wears the
   // same color scheme as the page. Fire-and-forget.

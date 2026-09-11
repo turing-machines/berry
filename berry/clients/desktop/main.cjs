@@ -9,13 +9,16 @@
 // know: the client hands its resolved appearance (scheme + chrome colors
 // from the one palette) and the shell paints verbatim — until the first
 // report it wears its two BOOT literals, guessed by the system.
-const { app, BrowserWindow, ipcMain, nativeTheme, net, protocol, screen, session, shell, webContents } = require("electron")
+const { app, BrowserWindow, Menu, ipcMain, nativeTheme, net, protocol, screen, session, shell, webContents } = require("electron")
 const fs = require("node:fs")
 const path = require("node:path")
 const { pathToFileURL } = require("node:url")
 const { externalHttpUrl } = require("./utils/url.cjs")
 const { parseJson } = require("./utils/parse-json.cjs")
 const { BrowserHosts } = require("./browser-host.cjs")
+const { devTargets } = require("./dev-target.cjs")
+const DEV = devTargets(process.argv)
+const DEV_CLOUD = DEV?.cloud
 
 // berry://app is an origin no web page can bear, so the server's endpoint can
 // grant it structurally instead of by list.
@@ -89,12 +92,14 @@ app.whenReady().then(() => {
   session.fromPartition("persist:attach").setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
   session.fromPartition("persist:attach").setPermissionCheckHandler(() => false)
 
-  protocol.handle("berry", (request) => {
+  const appSession = DEV ? session.fromPartition("persist:berry-cloud-dev") : session.defaultSession
+  appSession.protocol.handle("berry", (request) => {
     const url = new URL(request.url)
     if (url.hostname !== "app") return new Response("Not found", { status: 404 })
     const file = url.pathname === "/" || url.pathname === "" ? "/index.html" : decodeURIComponent(url.pathname)
     const target = path.resolve(RENDERER, `.${file}`)
     if (!target.startsWith(`${RENDERER}${path.sep}`)) return new Response("Not found", { status: 404 })
+    if (DEV && file === "/index.html") return new Response(fs.readFileSync(target, "utf8").replace("<head>", `<head><meta name="berry-server" content="${DEV.machine}">`), { headers: { "content-type": "text/html; charset=utf-8" } })
     return net.fetch(pathToFileURL(target).toString())
   })
 
@@ -111,11 +116,11 @@ app.whenReady().then(() => {
     width,
     height,
     ...(x === undefined || y === undefined ? {} : { x, y }),
-    title: "Berry",
+    title: DEV_CLOUD ? "Berry — Cloud development" : "Berry",
     backgroundColor: boot.background,
-    autoHideMenuBar: true,
-    titleBarStyle: "hidden",
-    ...(process.platform === "darwin" ? {} : { titleBarOverlay: overlayColors(boot) }),
+    autoHideMenuBar: !DEV_CLOUD,
+    titleBarStyle: DEV_CLOUD ? "default" : "hidden",
+    ...(DEV_CLOUD || process.platform === "darwin" ? {} : { titleBarOverlay: overlayColors(boot) }),
     webPreferences: {
       contextIsolation: true,
       sandbox: true,
@@ -126,9 +131,25 @@ app.whenReady().then(() => {
       // will-attach-webview hook below forces every guest's shape.
       webviewTag: true,
       preload: path.join(__dirname, "preload.cjs"),
+      ...(DEV_CLOUD ? { partition: "persist:berry-cloud-dev" } : {}),
     },
   })
   if (stored.maximized) win.maximize()
+  if (DEV_CLOUD) {
+    const menu = Menu.buildFromTemplate([{ label: "Development", submenu: [
+      { label: "Plans and usage", accelerator: "CommandOrControl+Shift+D", click: () => { void win.loadURL(`${DEV_CLOUD}/__dev`) } },
+      { role: "reload" }, { role: "toggleDevTools" },
+    ] }])
+    Menu.setApplicationMenu(menu)
+    const shortcut = (event, input) => {
+      if (input.type === "keyDown" && input.shift && (input.control || input.meta) && input.code === "KeyD") {
+        event.preventDefault()
+        void win.loadURL(`${DEV_CLOUD}/__dev`)
+      }
+    }
+    win.webContents.on("before-input-event", shortcut)
+    win.webContents.on("did-attach-webview", (_event, guest) => { guest.on("before-input-event", shortcut) })
+  }
 
   // Security canon at the guest door: whatever attributes the page
   // wrote on a <webview>, every guest attaches sandboxed, isolated,
@@ -154,7 +175,23 @@ app.whenReady().then(() => {
     if (guest === undefined || guest.isDestroyed() || guest.hostWebContents !== win.webContents) {
       return { ok: false, error: "the guest is not a pane of this window" }
     }
+    if (DEV) {
+      const target = new URL(wireUrl.replace(/^ws/, "http"))
+      if (target.origin !== DEV.machine || !event.senderFrame.url.startsWith("berry://app/")) return { ok: false, error: "refused" }
+    }
     return browserHosts.bind(guest, wireUrl)
+  })
+  ipcMain.handle("dev:connect", async event => {
+    if (!DEV || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || new URL(event.senderFrame.url).origin !== DEV.cloud) return { ok: false, error: "refused" }
+    try {
+      const cookies = await win.webContents.session.cookies.get({ url: DEV.cloud })
+      const response = await fetch(`${DEV.cloud}/__dev/desktop`, { method: "POST", headers: { origin: DEV.cloud,
+        cookie: cookies.map(cookie => `${cookie.name}=${cookie.value}`).join("; "), "content-type": "application/json" }, body: "{}", signal: AbortSignal.timeout(60_000) })
+      if (!response.ok) throw new Error(`Local Desktop activation failed (${response.status})`)
+      await response.body?.cancel()
+      void win.loadURL("berry://app/index.html")
+      return { ok: true }
+    } catch (error) { return { ok: false, error: error.message } }
   })
   ipcMain.handle("pane:release", (event, wireUrl) => {
     if (event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame && typeof wireUrl === "string") browserHosts.release(wireUrl)
@@ -189,7 +226,7 @@ app.whenReady().then(() => {
   for (const event of ["close", "resized", "moved", "maximize", "unmaximize"]) {
     win.on(event, () => saveWindowState(win))
   }
-  void win.loadURL("berry://app/index.html")
+  void win.loadURL(DEV_CLOUD ? `${DEV_CLOUD}/__dev` : "berry://app/index.html")
 })
 
 app.on("window-all-closed", () => app.quit())

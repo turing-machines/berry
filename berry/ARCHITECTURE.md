@@ -60,6 +60,14 @@ same-origin credentials, including browser-managed cookies on media and sockets.
 Identity providers and subscription UI remain hosted composition concerns, not
 an alternate chat, screen or attachment renderer.
 
+Desktop retains its local machine, including when paid inference uses Cloud.
+An explicit development launch supplies distinct loopback account-service and
+local-machine origins. Its account page may request local installation pairing;
+the native shell then loads its packaged Glass at `berry://app` with the local
+machine endpoint. Human credentials never accompany browser-host sockets or
+local machine requests. A paid plan's identity and budget belong to the account;
+neither location nor credential issuance creates a second budget or merges machines.
+
 ## 2. Address
 
 An `Address` is exactly 32 bytes:
@@ -1982,8 +1990,11 @@ belongs to Glass alone. Unsupported specifications remain code.
 Browsers and Casts own ephemeral outside display connections, composed explicitly
 beside World. Their tokens, monotonic clock, timers and capacity are constructor
 dependencies. The connected browser tool follows ordinary invoke/result semantics;
-its receipt identifies a disposable browser session and CDP driver capability,
-not another computation. A session has one reserved client host and one driver.
+its receipt identifies a disposable browser session and CDP driver capability.
+Its base URL may be explicitly composed with `BERRY_BROWSER_DOOR` when the
+driver uses a different network path from Glass. That URL changes transport
+location only; it never changes the session's authority or exposes its host token.
+A session has one reserved client host and one driver.
 Glass keeps inactive browser tabs laid out at the pane's dimensions; selecting a
 tab changes visibility and input ownership, never collapses its guest viewport.
 A driver rendezvous waits at most 15 seconds and holds at most 1 MiB; after host

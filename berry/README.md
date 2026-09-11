@@ -164,6 +164,20 @@ Authorized Cloud contributors can initialize it from the repository root with
 installing Cloud dependencies. Hosted web uses the same `clients/app` Expo export
 as Desktop, with a deployment-supplied default endpoint.
 
+With this private checkout installed, `npm run dev` builds and starts local Cloud
+(PostgreSQL, hosted machines, metered inference and account controls) at
+`http://127.0.0.1:8788/__dev`, and launches the packaged Desktop. After sign-in,
+Desktop uses a local runtime at `http://127.0.0.1:8789`; its graph, files and
+processes remain local. Web opens a separate hosted machine. Both spend the
+account's shared inference allowance through scoped credentials.
+Choose a Trial, $19, $49 or $99 test account there. No subscription is charged;
+configured providers still charge real token usage. `CLOUD_DEV_MODEL=fixture`
+explicitly selects responses without provider calls. `npm run dev:fresh` resets
+only the selected Cloud development instance; normal restarts preserve its data.
+`npm run dev:local` keeps standalone development against `.berry`; without the
+private submodule `npm run dev` also remains standalone. See the private
+`cloud/docs/development.md` for host requirements and configuration.
+
 `npm run build` emits the supported `berry-machine` package API from `public.ts`,
 including declarations and runtime seed/catalog assets. `npm pack` includes only
 that distribution and public documentation; internal module subpaths are not
@@ -468,6 +482,9 @@ The previous implementation's display capabilities map to these owners:
 
 Desktop hosts the real browser. Load `browser-work` for the `browser` tool and
 the process instructions in [seed/browser/browser-work.md](seed/browser/browser-work.md).
+Hosts with separate guest and Glass network paths can supply `BERRY_BROWSER_DOOR`
+as the HTTP(S) base URL for driver receipts. It must have no credentials, query
+or fragment. Session capability checks still apply at the destination.
 The generic [stdio MCP client](seed/mcp/client.ts) and pinned
 `@playwright/mcp@0.0.79` server are supplied with the installation. Composition
 exposes their executable paths as `BERRY_MCP_CLIENT` and `BERRY_BROWSER_SERVER`

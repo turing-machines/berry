@@ -4,6 +4,7 @@ directories:
   output: release
 files:
   - main.cjs
+  - dev-target.cjs
   - preload.cjs
   - browser-host.cjs
   - page-protocol.cjs

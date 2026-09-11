@@ -84,7 +84,9 @@ export class Composition {
       },
       limit: this.environment.integer("BERRY_BROWSER_SESSIONS", 8),
     }
-    this.browsers = new Browsers({ ...displayOptions, door: this.door })
+    const browserDoor = new URL(this.environment.get("BERRY_BROWSER_DOOR") ?? this.door)
+    if (!["http:", "https:"].includes(browserDoor.protocol) || browserDoor.username || browserDoor.password || browserDoor.search || browserDoor.hash) throw new Error("browser door must be an HTTP(S) base URL without credentials")
+    this.browsers = new Browsers({ ...displayOptions, door: browserDoor.href.replace(/\/$/, "") })
     this.casts = new Casts(displayOptions)
 
     const directory = resolve(this.environment.get("BERRY_DIR") ?? join(ROOT, ".berry"))

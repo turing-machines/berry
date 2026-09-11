@@ -6,6 +6,8 @@ import { join } from "node:path"
 import { once } from "node:events"
 import { WebSocket } from "ws"
 import { Composition, BerryServer, ModelCatalog, FileSystem, type AccessPolicy, type Model, type Computer, type CompositionOptions } from "../public.ts"
+import { volatileMemory } from "../adapters/volatile-storage.ts"
+import { appendValue } from "../processor/invocation.ts"
 
 const catalog = ModelCatalog.fromText(`providers:
   fixture:
@@ -18,9 +20,9 @@ models:
     max_output: 128
 `)
 
-const fixture = (t: { after(fn: () => Promise<void>): void }, access?: AccessPolicy) => {
+const fixture = (t: { after(fn: () => Promise<void>): void }, access?: AccessPolicy, configured: Record<string, string> = {}) => {
   const directory = mkdtempSync(join(tmpdir(), "berry-host-"))
-  const environment = { BERRY_DIR: join(directory, "state"), BERRY_WORKSPACE: join(directory, "workspace"), BERRY_MODEL: "fixture", LOG: "off" }
+  const environment = { BERRY_DIR: join(directory, "state"), BERRY_WORKSPACE: join(directory, "workspace"), BERRY_MODEL: "fixture", LOG: "off", ...configured }
   const model: Model = { generate: async () => ({ items: [{ kind: "text", text: "fixture complete" }], finishReason: "stop" }) }
   const runtime = new Composition({ environment, catalog, models: { create: () => model },
     files: new FileSystem({ root: environment.BERRY_WORKSPACE, create: true }),
@@ -29,6 +31,19 @@ const fixture = (t: { after(fn: () => Promise<void>): void }, access?: AccessPol
   t.after(async () => { await runtime.world.interrupt(); await server.close(); await runtime.shutdown(); rmSync(directory, { recursive: true, force: true }) })
   return { runtime, server, environment }
 }
+
+test("a hosted browser receipt uses its composed driver door without exposing the host capability", async t => {
+  const { runtime } = fixture(t, undefined, { BERRY_BROWSER_DOOR: "https://driver.example/machine/fixture/" })
+  const memory = volatileMemory()
+  const argument = appendValue(memory, { action: "open", url: "https://example.com" })
+  const result = await runtime.browsers.execute(memory, { request: argument, tool: argument, argument, slot: 0 })
+  const value = JSON.parse(new TextDecoder().decode(memory.get(result)!.data()))
+  const token = /^wss:\/\/driver\.example\/machine\/fixture\/browser\/([^/]+)\/drive$/.exec(value.driver)?.[1]
+  assert.ok(token)
+  assert.ok(runtime.browsers.find(token, "drive"))
+  assert.equal(runtime.browsers.find(token, "host"), undefined)
+  assert.equal(value.host, undefined)
+})
 
 test("host composition uses only supplied environment and isolates two durable machines", async t => {
   const a = fixture(t)
