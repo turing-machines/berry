@@ -156,6 +156,14 @@ These modules do not import Memory, Processor, Machine, World, or clients.
 
 ## Host integration
 
+The optional `cloud/` directory is a Git submodule backed by the private
+`turing-machines/berry-cloud` repository. The public checkout records only its
+commit reference. Open-source builds and local BYOK do not need the submodule.
+Authorized Cloud contributors can initialize it from the repository root with
+`git submodule update --init berry/cloud`, then build the public package before
+installing Cloud dependencies. Hosted web uses the same `clients/app` Expo export
+as Desktop, with a deployment-supplied default endpoint.
+
 `npm run build` emits the supported `berry-machine` package API from `public.ts`,
 including declarations and runtime seed/catalog assets. `npm pack` includes only
 that distribution and public documentation; internal module subpaths are not

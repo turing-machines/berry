@@ -1,0 +1,3 @@
+[submodule "berry/cloud"]
+	path = berry/cloud
+	url = https://github.com/turing-machines/berry-cloud.git

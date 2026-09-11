@@ -15,7 +15,6 @@ clients/desktop/release/
 
 # private research stays local
 /research/
-/cloud/
 __pycache__/
 
 # benchmark run artifacts are local; keep only the reproducible harness
