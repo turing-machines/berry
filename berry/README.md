@@ -175,11 +175,16 @@ External hosts can also construct the stock provider adapters with the exported
 transport retries; a response declaring `retryable: false` stops automatic
 retries. Neither contract adds account or billing state to the machine.
 
-`new Composition({ environment, argument?, catalog?, models?, computer? })`
+`new Composition({ environment, argument?, catalog?, models?, computer?, files? })`
 constructs one durable runtime. It reads only the supplied environment object;
 `main.ts` and `live.ts` explicitly load their CLI `.env` beforehand. Hosts can
-supply their model factory and Computer without changing the processor. Always
-assign independent state/workspace directories to independent machines.
+supply their model factory and resource adapters without changing the processor.
+Custom `computer` and `files` must be supplied together and describe the same
+workspace and path spellings. `Files`, its value types and the local `FileSystem`
+adapter are public exports. Every file tool, workspace observation and download
+uses this one supplied port; no local filesystem adapter is created in that mode.
+Omitting both selects the stock local pair. Assign independent state/workspace
+resources to independent machines.
 
 `BerryServer` accepts an `access` policy for all HTTP routes and WebSocket
 upgrades. The policy receives method, URL, headers and upgrade status, and

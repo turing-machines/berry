@@ -21,7 +21,7 @@ import type { Json } from "../utils/json.ts"
 import { REASONING_EFFORTS, type ReasoningEffort, type Model } from "../model.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 import { Workspace } from "../world/workspace.ts"
-import { FileTools } from "../world/files.ts"
+import { FileTools, type Files } from "../world/files.ts"
 import { World } from "../world/world.ts"
 import { Build } from "./build.ts"
 import { pace, walls, wallsInARow, reserveOf } from "./governor.ts"
@@ -39,8 +39,7 @@ export type CompositionOptions = Readonly<{
   argument?: Json
   catalog?: ModelCatalog
   models?: Pick<ModelFactory, "create">
-  computer?: Computer
-}>
+}> & (Readonly<{ computer?: never; files?: never }> | Readonly<{ computer: Computer; files: Files }>)
 
 const doorHost = (bind: string): string =>
   bind === "0.0.0.0" ? "127.0.0.1" : bind === "::" ? "[::1]" : bind.includes(":") && !bind.startsWith("[") ? `[${bind}]` : bind
@@ -69,6 +68,7 @@ export class Composition {
   #model: Model
 
   constructor(options: CompositionOptions) {
+    if ((options.computer === undefined) !== (options.files === undefined)) throw new Error("custom Computer and Files must be supplied together for one workspace")
     this.environment = new Environment(options.environment)
     this.logger = new Logger("berry", new LogConfig(this.environment.get("LOG")), new StderrSink(this.environment.get("LOG_FILE")))
     this.bind = this.environment.get("BERRY_BIND") ?? "127.0.0.1"
@@ -143,7 +143,7 @@ export class Composition {
     // /workspace and /tmp spellings exist only where the sandbox binds them.
     const isolated = this.environment.get("BERRY_COMPUTER_UNSAFE") !== "1"
     const temporary = join(workspace, ".tmp")
-    const files = new FileSystem({
+    const files = options.files ?? new FileSystem({
       root: workspace,
       create: true,
       ...(isolated ? { spellings: { "/workspace": workspace, "/tmp": temporary } } : { confinement: "/" }),

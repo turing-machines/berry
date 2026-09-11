@@ -1,11 +1,11 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { once } from "node:events"
 import { WebSocket } from "ws"
-import { Composition, BerryServer, ModelCatalog, type AccessPolicy, type Model } from "../public.ts"
+import { Composition, BerryServer, ModelCatalog, FileSystem, type AccessPolicy, type Model, type Computer, type CompositionOptions } from "../public.ts"
 
 const catalog = ModelCatalog.fromText(`providers:
   fixture:
@@ -23,6 +23,7 @@ const fixture = (t: { after(fn: () => Promise<void>): void }, access?: AccessPol
   const environment = { BERRY_DIR: join(directory, "state"), BERRY_WORKSPACE: join(directory, "workspace"), BERRY_MODEL: "fixture", LOG: "off" }
   const model: Model = { generate: async () => ({ items: [{ kind: "text", text: "fixture complete" }], finishReason: "stop" }) }
   const runtime = new Composition({ environment, catalog, models: { create: () => model },
+    files: new FileSystem({ root: environment.BERRY_WORKSPACE, create: true }),
     computer: { spawn: async () => { throw new Error("fixture cannot execute commands") } } })
   const server = new BerryServer({ world: runtime.world, ...(access === undefined ? {} : { access }) })
   t.after(async () => { await runtime.world.interrupt(); await server.close(); await runtime.shutdown(); rmSync(directory, { recursive: true, force: true }) })
@@ -121,4 +122,69 @@ test("anonymous standalone mode cannot accidentally bind a public interface", as
   await assert.rejects(f.server.listen(0,"0.0.0.0"),/access policy/)
   await f.server.listen(0)
   assert.equal((await fetch(`http://127.0.0.1:${f.server.address()!.port}/state`)).status,200)
+})
+
+test("custom resource ports share one durable workspace across tools, commands and runtime restarts", async t => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-resource-pair-"))
+  const attached = join(directory, "attached-workspace")
+  const unused = join(directory, "must-not-be-created")
+  const environment = { BERRY_DIR: join(directory, "state"), BERRY_WORKSPACE: unused, BERRY_MODEL: "fixture", LOG: "off" }
+  const files = new FileSystem({ root: attached, create: true, spellings: { "/workspace": attached } })
+  const computers: Computer = { spawn: async launch => {
+    assert.equal(launch.command, "fixture-append")
+    const file = files.read("/workspace/report.txt")
+    assert.ok(file?.kind === "file")
+    assert.equal(new TextDecoder().decode(file.read()), "written by the file tool")
+    const bytes = new TextEncoder().encode("updated on the attached computer")
+    files.write("/workspace/report.txt", { kind: "file", size: bytes.length, read: () => bytes })
+    return { cwd: "/workspace", write: async () => 0, close: async () => {}, stop: async () => {}, release: () => {},
+      events: async function* () { yield { kind: "exit" as const, code: 0, signal: null } } }
+  } }
+  let step = 0
+  const model: Model = { generate: async context => {
+    const call = (tool: string, args: { [key: string]: string }) => ({ items: [{ kind: "call" as const, tool, arguments: args }], finishReason: "tool" as const })
+    switch (step++) {
+      case 0: {
+        const address = /computer-work[^\n]*?(sha256:[a-f0-9]+)/.exec(context.system)?.[1]
+        assert.ok(address, "the descriptor is discovered from the normal seed")
+        return call("load", { from: address })
+      }
+      case 1: return call("write_file", { path: "/workspace/report.txt", text: "written by the file tool" })
+      case 2: return call("bash", { command: "fixture-append" })
+      case 3: return call("read_file", { path: "/workspace/report.txt" })
+      default:
+        assert.match(JSON.stringify(context.messages), /updated on the attached computer/)
+        return { items: [{ kind: "text", text: "resource pair verified" }], finishReason: "stop" }
+    }
+  } }
+  let runtime = new Composition({ environment, catalog, models: { create: () => model }, computer: computers, files })
+  t.after(async () => { await runtime.shutdown(); rmSync(directory, { recursive: true, force: true }) })
+  await runtime.world.input([{ kind: "text", text: "Write, change and read the same workspace file" }])
+  assert.equal(step, 5)
+  assert.match(JSON.stringify(runtime.world.compile()), /resource pair verified/)
+  assert.equal(existsSync(unused), false, "a custom port must not create a second local workspace")
+  const head = runtime.world.head.toString()
+  await runtime.shutdown()
+  runtime = new Composition({ environment, catalog, models: { create: () => ({ generate: async () => ({ items: [], finishReason: "stop" }) }) },
+    computer: computers, files: new FileSystem({ root: attached, spellings: { "/workspace": attached } }) })
+  assert.equal(runtime.world.head.toString(), head)
+  assert.match(JSON.stringify(runtime.world.compile()), /updated on the attached computer/)
+  const stored = files.read("/workspace/report.txt")
+  assert.ok(stored?.kind === "file")
+  assert.equal(new TextDecoder().decode(stored.read()), "updated on the attached computer")
+  assert.equal(existsSync(unused), false)
+})
+
+test("partial custom resource pairs fail before creating durable state", () => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-refused-pair-"))
+  const state = join(directory, "state")
+  const environment = { BERRY_DIR: state }
+  const computer: Computer = { spawn: async () => { throw new Error("must not execute") } }
+  const files = { read: () => undefined, write: () => {} }
+  try {
+    for (const partial of [{ computer }, { files }]) {
+      assert.throws(() => new Composition({ environment, ...partial } as CompositionOptions), /supplied together/)
+      assert.equal(existsSync(state), false)
+    }
+  } finally { rmSync(directory, { recursive: true, force: true }) }
 })

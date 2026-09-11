@@ -1799,6 +1799,15 @@ stopping an already exited process completes immediately. Closing stdin also
 completes when the process exits, even if its destroyed pipe omits an end callback.
 
 The filesystem port observes and reproduces the external value algebra
+through one explicitly composed Files instance. A custom Computer is supplied
+together with its Files port; file tools, workspace observations and web downloads
+all use that same instance. The host owns their common path interpretation and
+resource location. Supplying only one custom port is refused before runtime state
+is created. Standalone composition constructs the local pair when neither is
+supplied. These are alternate adapters for the same machine, not another set of
+cloud file tools or a mirrored workspace.
+
+The filesystem's external value algebra is
 `file(size, read-bytes) | directory(name -> value)` beneath one confined root. It knows
 nothing about Address or Block. The `/workspace` and `/tmp` spellings exist
 only under isolation, where the sandbox binds them identically for the shell;
