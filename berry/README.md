@@ -203,6 +203,21 @@ most 20 seconds ahead. Closing it or missing the deadline ends the sandbox.
 The caller owns renewals, cancellation and confirmed cleanup. Cloud additionally
 requires reviewed `runsc` and derives renewals from its placement lease.
 
+An optional third argument to `create(id, limits, workspace)` supplies a
+`new DockerWorkspace(volumeId, maxBytes?)`. Provision the local Docker volume
+`berry-workspace-<volumeId>` with label `berry.workspace=<volumeId>` first.
+Execution never creates an absent volume or deletes it on stop. With this option,
+`/workspace` is persistent and `scratchMiB` bounds `/tmp`; without it the existing
+tmpfs workspace is unchanged. Only this named data volume is mounted.
+
+A capacity claim requires a local volume backed by a dedicated ext4/XFS block
+device (`type=ext4|xfs`, `device=/dev/...`, no bind option). The guardian checks
+`statfs` capacity against `maxBytes` before permitting execution. Provision each
+workspace on its own device/filesystem; aliases of one device are not isolation.
+Standalone hosts can omit `maxBytes` for a regular named volume, accepting its
+unbounded disk usage. Cloud refuses that mode outside explicit fixtures. The host
+owns provisioning, exclusive attachment, storage retention and verified backups.
+
 After starting and renewing a capsule, a trusted host can compose:
 
 ```ts
@@ -229,8 +244,9 @@ guest limit and a 7-second caller limit. Process startup/control waits have a
 Each process journal has a 4 MiB bound within the sandbox's aggregate tmpfs limits.
 The synchronous Files/status ports block the runtime thread during queries. Run
 the runtime and lease supervisor in separate OS processes; this adapter is not
-an in-process multi-tenant scheduler. Automatic hosted bootstrap, durable volumes
-and controlled network access remain deployment work.
+an in-process multi-tenant scheduler. Cloud's private supervisor now composes that
+separate process and persistent data volume. Controlled network access, production
+storage provisioning and backup/restore remain deployment work.
 
 `npm run test:docker` builds the package and verifies standalone execution,
 resource walls, owner disconnect, process recovery and the stock machine's file

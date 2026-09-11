@@ -1736,8 +1736,9 @@ and stronger deployment policy above this adapter. DockerResources adapts that
 sandbox to Computer and its paired Files port. Its image-resident, unprivileged
 bridge runs the existing HostComputer and FileSystem inside the container; it
 does not implement another shell, file tool or process journal. Shell paths and
-file paths belong to the same container namespace. No host filesystem mount or
-control-plane environment crosses this boundary. The stock local HostComputer
+file paths belong to the same container namespace. Only an explicitly supplied
+DockerWorkspace may mount persistent data at /workspace; arbitrary host paths and
+the control-plane environment do not cross this boundary. The stock local HostComputer
 remains the default Computer implementation.
 
 Docker attachments have bounded framing, output queues and control waits. Release
@@ -1749,8 +1750,13 @@ capsule while its claims/journals stand, not durable exactly-once execution acro
 container replacement or tenant modification of those files. Files transfer
 observed byte snapshots with entry/depth/byte bounds. Since Files and process
 observations are synchronous ports, their bounded Docker calls block the runtime
-thread; the lease supervisor must run in a separate OS process. Neither this
-bridge nor the ephemeral sandbox supplies persistent volumes or internet egress.
+thread; the lease supervisor must run in a separate OS process. DockerWorkspace
+names a preprovisioned, labelled local volume independently of execution identity.
+Container removal never removes this data. A requested disk capacity requires a
+dedicated ext4/XFS block filesystem; the guardian verifies its actual capacity
+before launching tenant work. Shared-directory volumes may be used without a
+capacity claim by standalone hosts. Provisioning, exclusive-writer policy,
+backups and internet egress remain the embedding host's responsibilities.
 
 The process journal. A computer that keeps one writes every process's output
 to `<journal>/<identity>/{out, err, pid, exit, launch}` at a known place

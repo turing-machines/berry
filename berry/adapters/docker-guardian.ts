@@ -1,6 +1,12 @@
 /** Runs as the container's trusted parent. User work has another UID and no access to this stdin. */
 export const GUARDIAN = `
 const {spawn}=require('node:child_process');
+const fs=require('node:fs');
+if(process.env.BERRY_WORKSPACE_BYTES){
+  const limit=BigInt(process.env.BERRY_WORKSPACE_BYTES), stat=fs.statfsSync('/workspace',{bigint:true});
+  if(limit<=0n||stat.blocks*stat.bsize>limit||![0xef53n,0x58465342n].includes(stat.type))throw new Error('workspace filesystem exceeds its bound or has an unreviewed type');
+}
+fs.chmodSync('/workspace',0o1777);
 let timer, pending='', stopped=false;
 const stop=()=>{if(stopped)return;stopped=true;process.exit(0)};
 const renew=deadline=>{const left=deadline-Date.now();if(!Number.isSafeInteger(deadline)||left<=0||left>20000)return stop();clearTimeout(timer);timer=setTimeout(stop,left)};

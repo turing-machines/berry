@@ -5,6 +5,7 @@ import { once } from "node:events"
 import { setTimeout } from "node:timers/promises"
 import { parseJson } from "../utils/parse-json.cjs"
 import { GUARDIAN } from "./docker-guardian.ts"
+import { DockerWorkspace } from "./docker-workspace.ts"
 
 
 export type SandboxResources = Readonly<{ memoryMiB: number; cpuMillis: number; pids: number; scratchMiB: number }>
@@ -46,7 +47,7 @@ export class DockerControl {
 
   async removed(name: string): Promise<boolean> {
     for (let attempt = 0; attempt < 5; attempt++) {
-      const result = await this.call("DELETE", `/containers/${encodeURIComponent(name)}?force=true&v=true`)
+      const result = await this.call("DELETE", `/containers/${encodeURIComponent(name)}?force=true&v=false`)
       if (![204, 404, 409].includes(result.status)) return false
       if ((await this.call("GET", `/containers/${encodeURIComponent(name)}/json`)).status === 404) return true
       await setTimeout(100)
@@ -62,7 +63,7 @@ export const sandboxName = (id: string): string => {
   return `berry-worker-${id}`
 }
 
-/** Resource-bounded execution capsule. No host mounts, control socket, provider secrets or ambient network. */
+/** Resource-bounded execution with only explicit workspace data, no host binds or control-plane secrets. */
 export class DockerSandbox {
   readonly control: DockerControl
   readonly #options: DockerSandboxOptions
@@ -83,14 +84,16 @@ export class DockerSandbox {
   }
 
   get runtime(): DockerSandboxOptions["runtime"] { return this.#options.runtime }
+  get options(): DockerSandboxOptions { return this.#options }
 
-  async create(id: string, requested: SandboxResources): Promise<void> {
+  async create(id: string, requested: SandboxResources, workspace?: DockerWorkspace): Promise<void> {
     const name = sandboxName(id)
     const limit = sandboxResources(requested)
+    await workspace?.check(this.control)
     const result = await this.control.call("POST", `/containers/create?name=${name}`, {
       Image: this.#options.image, Cmd: ["node", "--max-old-space-size=32", "-e", GUARDIAN, ...this.#options.command], Entrypoint: [], User: "0:0", WorkingDir: "/workspace",
       OpenStdin: true, StdinOnce: true, AttachStdin: true, AttachStdout: true, AttachStderr: true,
-      Env: ["HOME=/workspace", "TMPDIR=/tmp", "PATH=/usr/local/bin:/usr/bin:/bin"],
+      Env: ["HOME=/workspace", "TMPDIR=/tmp", "PATH=/usr/local/bin:/usr/bin:/bin", ...(workspace?.maxBytes === undefined ? [] : [`BERRY_WORKSPACE_BYTES=${workspace.maxBytes}`])],
       Healthcheck: { Test: ["NONE"] },
       Labels: { "berry.sandbox": id },
       HostConfig: {
@@ -98,7 +101,8 @@ export class DockerSandbox {
         CapDrop: ["ALL"], CapAdd: ["SETUID", "SETGID"], SecurityOpt: ["no-new-privileges:true"], Init: true,
         Memory: limit.memoryMiB * 1_048_576, MemorySwap: limit.memoryMiB * 1_048_576,
         NanoCpus: limit.cpuMillis * 1_000_000, PidsLimit: limit.pids, RestartPolicy: { Name: "no" },
-        Tmpfs: { "/workspace": `rw,nosuid,nodev,size=${limit.scratchMiB}m,mode=1777`, "/tmp": "rw,nosuid,nodev,size=16m,mode=1777" },
+        Tmpfs: { ...(workspace ? {} : { "/workspace": `rw,nosuid,nodev,size=${limit.scratchMiB}m,mode=1777` }), "/tmp": `rw,nosuid,nodev,size=${workspace ? limit.scratchMiB : 16}m,mode=1777` },
+        ...(workspace ? { Mounts: [{ Type: "volume", Source: workspace.name, Target: "/workspace", ReadOnly: false, VolumeOptions: { NoCopy: true } }] } : {}),
         LogConfig: { Type: "json-file", Config: { "max-size": "4m", "max-file": "1" } },
       },
     })
