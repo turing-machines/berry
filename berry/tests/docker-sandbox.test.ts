@@ -70,3 +70,42 @@ test("guardian verifies real filesystem capacity before permitting user executio
     assert.equal(launched, allowed)
   }
 })
+
+test("networked sandboxes consume only an explicit existing bridge and fixed DNS", async t => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-network-controls-"))
+  const socket = join(directory, "docker.sock")
+  const id = "b".repeat(64)
+  let network: Record<string, unknown> = { Id: id, Driver: "bridge", Scope: "local" }
+  let created: { HostConfig: { NetworkMode: string; Dns: string[]; CapAdd: string[] } } | undefined
+  const server = createServer(async (request, response) => {
+    response.setHeader("content-type", "application/json")
+    if (request.method === "GET") response.end(JSON.stringify(network))
+    else {
+      const parts: Buffer[] = []
+      for await (const part of request) parts.push(part)
+      created = JSON.parse(Buffer.concat(parts).toString())
+      response.statusCode = 201
+      response.end("{}")
+    }
+  })
+  server.listen(socket)
+  await once(server, "listening")
+  t.after(async () => { await new Promise<void>(resolve => server.close(() => resolve())); rmSync(directory, { recursive: true, force: true }) })
+  const options = { socket, image: `sha256:${"a".repeat(64)}`, command: ["node"], runtime: "runc" as const, network: { id, dns: ["1.1.1.1"] } }
+  const sandbox = new DockerSandbox(options)
+  options.network.dns[0] = "127.0.0.1"
+  const limits = { memoryMiB: 256, cpuMillis: 500, pids: 32, scratchMiB: 32 }
+  await sandbox.create(randomUUID(), limits)
+  assert.equal(created!.HostConfig.NetworkMode, id)
+  assert.deepEqual(created!.HostConfig.Dns, ["1.1.1.1"])
+  assert.deepEqual(created!.HostConfig.CapAdd, ["SETUID", "SETGID"])
+  for (const change of [{ Driver: "host" }, { Id: "c".repeat(64) }, { Scope: "swarm" }]) {
+    network = { Id: id, Driver: "bridge", Scope: "local", ...change }
+    created = undefined
+    await assert.rejects(sandbox.create(randomUUID(), limits), /bridge/)
+    assert.equal(created, undefined)
+  }
+  for (const invalid of [{ id: "host", dns: ["1.1.1.1"] }, { id, dns: [] }, { id, dns: ["resolver.example"] }]) {
+    assert.throws(() => new DockerSandbox({ ...options, network: invalid }), /network/)
+  }
+})

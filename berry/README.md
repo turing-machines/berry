@@ -203,6 +203,13 @@ most 20 seconds ahead. Closing it or missing the deadline ends the sandbox.
 The caller owns renewals, cancellation and confirmed cleanup. Cloud additionally
 requires reviewed `runsc` and derives renewals from its placement lease.
 
+To attach a provisioned local bridge, pass `network: { id, dns: ["1.1.1.1"] }`
+in DockerSandbox options. `id` must be the full Docker network ID; network names,
+host mode and implicit DNS selection are refused. This grants connectivity to
+that bridge, not an internet-isolation guarantee. The embedding host owns its
+firewall policy. Cloud supplies its private WorkerNetwork boundary before
+starting networked capsules; standalone operators choose their own policy.
+
 An optional third argument to `create(id, limits, workspace)` supplies a
 `new DockerWorkspace(volumeId, maxBytes?)`. Provision the local Docker volume
 `berry-workspace-<volumeId>` with label `berry.workspace=<volumeId>` first.
@@ -245,8 +252,9 @@ Each process journal has a 4 MiB bound within the sandbox's aggregate tmpfs limi
 The synchronous Files/status ports block the runtime thread during queries. Run
 the runtime and lease supervisor in separate OS processes; this adapter is not
 an in-process multi-tenant scheduler. Cloud's private supervisor now composes that
-separate process and persistent data volume. Controlled network access, production
-storage provisioning and backup/restore remain deployment work.
+separate process and persistent data volume. Its optional network policy permits
+public IPv4 traffic while isolating infrastructure and peer containers. Production
+storage provisioning, network deployment validation and backup/restore remain work.
 
 `npm run test:docker` builds the package and verifies standalone execution,
 resource walls, owner disconnect, process recovery and the stock machine's file

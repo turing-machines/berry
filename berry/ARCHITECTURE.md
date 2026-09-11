@@ -1732,7 +1732,11 @@ infrastructure, usable without Cloud. Its opaque sandbox ID is not a machine,
 account, plan or placement identity. Its guardian requires deadline-bound renewals
 from its owner and ends execution when that permission or its control pipe ends.
 Runtime selection is explicit, with no silent fallback. Cloud composes its lease
-and stronger deployment policy above this adapter. DockerResources adapts that
+and stronger deployment policy above this adapter. Networking is absent unless
+composition supplies an existing local bridge by immutable Docker network ID and
+explicit DNS addresses. The adapter does not create network policy, select DNS,
+publish ports or give tenant processes network administration capabilities.
+The embedding host owns packet filtering and network lifecycle. DockerResources adapts that
 sandbox to Computer and its paired Files port. Its image-resident, unprivileged
 bridge runs the existing HostComputer and FileSystem inside the container; it
 does not implement another shell, file tool or process journal. Shell paths and

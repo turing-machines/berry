@@ -1,5 +1,6 @@
 import { request } from "node:http"
 import { isAbsolute } from "node:path"
+import { isIP } from "node:net"
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { once } from "node:events"
 import { setTimeout } from "node:timers/promises"
@@ -56,7 +57,10 @@ export class DockerControl {
   }
 }
 
-export type DockerSandboxOptions = Readonly<{ socket: string; image: string; command: readonly string[]; runtime: "runsc" | "runc" }>
+export type DockerSandboxOptions = Readonly<{
+  socket: string; image: string; command: readonly string[]; runtime: "runsc" | "runc"
+  network?: Readonly<{ id: string; dns: readonly string[] }>
+}>
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export const sandboxName = (id: string): string => {
   if (!uuid.test(id)) throw new Error("invalid sandbox identity")
@@ -70,7 +74,10 @@ export class DockerSandbox {
   constructor(options: DockerSandboxOptions) {
     this.control = new DockerControl(options.socket)
     if (!/^sha256:[0-9a-f]{64}$/.test(options.image) || !options.command.length || options.command.some(part => typeof part !== "string" || part.includes("\0")) || options.command.join(" ").length > 8192 || !["runsc", "runc"].includes(options.runtime)) throw new Error("worker needs a pinned local image, bounded command and reviewed runtime")
-    this.#options = Object.freeze({ ...options, command: Object.freeze([...options.command]) })
+    const network = options.network
+    if (network && (!/^[0-9a-f]{64}$/.test(network.id) || !network.dns.length || network.dns.length > 3 || network.dns.some(address => !isIP(address)))) throw new Error("sandbox network needs a fixed Docker ID and explicit DNS addresses")
+    this.#options = Object.freeze({ ...options, command: Object.freeze([...options.command]),
+      ...(network ? { network: Object.freeze({ ...network, dns: Object.freeze([...network.dns]) }) } : {}) })
   }
 
   async ready(): Promise<void> {
@@ -81,6 +88,7 @@ export class DockerSandbox {
     const image = await this.control.call("GET", `/images/${this.#options.image}/json`)
     const config = image.data as { Config?: { Volumes?: Record<string, unknown> } }
     if (image.status !== 200 || !config.Config || Object.keys(config.Config.Volumes ?? {}).length) throw new Error("worker image missing or declares unbounded volumes")
+    await this.#network()
   }
 
   get runtime(): DockerSandboxOptions["runtime"] { return this.#options.runtime }
@@ -90,6 +98,7 @@ export class DockerSandbox {
     const name = sandboxName(id)
     const limit = sandboxResources(requested)
     await workspace?.check(this.control)
+    await this.#network()
     const result = await this.control.call("POST", `/containers/create?name=${name}`, {
       Image: this.#options.image, Cmd: ["node", "--max-old-space-size=32", "-e", GUARDIAN, ...this.#options.command], Entrypoint: [], User: "0:0", WorkingDir: "/workspace",
       OpenStdin: true, StdinOnce: true, AttachStdin: true, AttachStdout: true, AttachStderr: true,
@@ -97,7 +106,8 @@ export class DockerSandbox {
       Healthcheck: { Test: ["NONE"] },
       Labels: { "berry.sandbox": id },
       HostConfig: {
-        Runtime: this.#options.runtime, NetworkMode: "none", ReadonlyRootfs: true,
+        Runtime: this.#options.runtime, NetworkMode: this.#options.network?.id ?? "none", ReadonlyRootfs: true,
+        ...(this.#options.network ? { Dns: this.#options.network.dns } : {}),
         CapDrop: ["ALL"], CapAdd: ["SETUID", "SETGID"], SecurityOpt: ["no-new-privileges:true"], Init: true,
         Memory: limit.memoryMiB * 1_048_576, MemorySwap: limit.memoryMiB * 1_048_576,
         NanoCpus: limit.cpuMillis * 1_000_000, PidsLimit: limit.pids, RestartPolicy: { Name: "no" },
@@ -120,6 +130,14 @@ export class DockerSandbox {
       child.stdout.resume()
       return child
     } catch (error) { child.stdin.end(); child.kill("SIGTERM"); throw error }
+  }
+
+  async #network(): Promise<void> {
+    const network = this.#options.network
+    if (!network) return
+    const result = await this.control.call("GET", `/networks/${network.id}`)
+    const value = result.data as { Id?: string; Driver?: string; Scope?: string }
+    if (result.status !== 200 || value?.Id !== network.id || value.Driver !== "bridge" || value.Scope !== "local") throw new Error("sandbox network must be an existing local bridge")
   }
 
   async running(id: string): Promise<boolean> {
