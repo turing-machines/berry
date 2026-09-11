@@ -9,3 +9,4 @@ export type { Computer, ComputerProcess, ComputerLaunch, ComputerEvent } from ".
 export type { Files, FileValue, FileStat } from "./world/files.ts"
 export { FileSystem, type FileSystemOptions } from "./adapters/file-system.ts"
 export { DockerSandbox, DockerControl, sandboxName, sandboxResources, type DockerSandboxOptions, type SandboxResources } from "./adapters/docker-sandbox.ts"
+export { DockerResources } from "./adapters/docker-resources.ts"

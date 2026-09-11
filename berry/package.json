@@ -32,7 +32,7 @@
     "dev": "bash scripts/dev.sh",
     "dev:fresh": "bash scripts/dev.sh --fresh",
     "test": "LOG=off node --test tests/*.test.ts",
-    "test:docker": "node --test --test-timeout=30000 tests/docker-sandbox.integration.ts",
+    "test:docker": "npm run build && node --test --test-timeout=90000 tests/docker-sandbox.integration.ts",
     "typecheck": "tsc -p tsconfig.json && tsc -p clients/app --noEmit",
     "check": "npm run typecheck && npm test",
     "desktop": "npm --prefix clients/desktop run win",

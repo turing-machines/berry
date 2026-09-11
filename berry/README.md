@@ -189,9 +189,9 @@ resources to independent machines.
 The optional public `DockerSandbox` adapter manages bounded execution containers
 without a Cloud dependency. `Computer` is the process port, `HostComputer` is its
 stock local implementation, and `DockerSandbox` is the lower-level container
-lifecycle mechanism. It does not yet implement the Computer/Files pair; selecting
-it is not yet a standalone runtime configuration switch. Desktop's default stays
-local and does not gain a Docker requirement.
+lifecycle mechanism. `DockerResources` implements Computer and supplies its paired
+`files` port inside an existing sandbox. Desktop's default stays local and does
+not gain a Docker requirement.
 
 DockerSandbox takes an explicit local Unix socket, pinned local image ID,
 command and `runtime: "runc" | "runsc"`. It checks cgroup v2 and resource controllers,
@@ -203,12 +203,42 @@ most 20 seconds ahead. Closing it or missing the deadline ends the sandbox.
 The caller owns renewals, cancellation and confirmed cleanup. Cloud additionally
 requires reviewed `runsc` and derives renewals from its placement lease.
 
-`npm run test:docker` verifies standalone execution, resource walls and owner
-disconnect against a real local daemon, with no Cloud or PostgreSQL. It requires
+After starting and renewing a capsule, a trusted host can compose:
+
+```ts
+const computer = await DockerResources.open(sandbox, id,
+  "/opt/berry/dist/adapters/docker-bridge.js", lifetime)
+const machine = new Composition({ environment, computer, files: computer.files })
+```
+
+The image must contain the built Berry package and its dependencies at that path,
+Node at `/usr/local/bin/node`, bash and `/usr/bin/timeout` (a Node 24 Debian image
+supplies these). The bridge uses the existing HostComputer and FileSystem as UID
+65534, with `/workspace` as their shared root. No host mounts are needed. Secrets
+belong to the trusted runtime, outside the capsule; only explicitly supplied
+command environment values enter the guest. `attached`, `attach`, process status,
+stdin, output, cancellation and release use the existing journal semantics.
+Repeated dispatch reconnects while its matching claim/journal exists; uncertainty
+or changed launch arguments refuses a rerun. Claims are tenant-local execution
+evidence, not durable receipts surviving capsule replacement or tenant tampering.
+
+Files return byte snapshots; one transfer admits at most 16 MiB, 10,000 values and
+64 directory levels, with a 24 MiB wire bound. File/status queries have a 5-second
+guest limit and a 7-second caller limit. Process startup/control waits have a
+10-second limit, and failed termination control attempts stop the whole capsule.
+Each process journal has a 4 MiB bound within the sandbox's aggregate tmpfs limits.
+The synchronous Files/status ports block the runtime thread during queries. Run
+the runtime and lease supervisor in separate OS processes; this adapter is not
+an in-process multi-tenant scheduler. Automatic hosted bootstrap, durable volumes
+and controlled network access remain deployment work.
+
+`npm run test:docker` builds the package and verifies standalone execution,
+resource walls, owner disconnect, process recovery and the stock machine's file
+tools against a real local daemon, with no Cloud or PostgreSQL. It requires
 `node:24-slim` already present and resolves its immutable ID on the selected
 daemon; the adapter itself never pulls an image. These runc checks do not prove
-gVisor compatibility. Persistent volumes, network policy and the full Docker
-Computer/Files pair remain integration work.
+gVisor compatibility. The test image contains only the compiled bridge and its
+dependencies; no workspace secrets or host volumes are copied into it.
 
 `BerryServer` accepts an `access` policy for all HTTP routes and WebSocket
 upgrades. The policy receives method, URL, headers and upgrade status, and

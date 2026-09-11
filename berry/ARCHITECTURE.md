@@ -1732,10 +1732,25 @@ infrastructure, usable without Cloud. Its opaque sandbox ID is not a machine,
 account, plan or placement identity. Its guardian requires deadline-bound renewals
 from its owner and ends execution when that permission or its control pipe ends.
 Runtime selection is explicit, with no silent fallback. Cloud composes its lease
-and stronger deployment policy above this adapter. DockerSandbox does not itself
-implement Computer or Files; adapting processes and filesystem operations inside
-it must reuse those ports and the standing tool semantics. The stock local
-HostComputer remains the default Computer implementation.
+and stronger deployment policy above this adapter. DockerResources adapts that
+sandbox to Computer and its paired Files port. Its image-resident, unprivileged
+bridge runs the existing HostComputer and FileSystem inside the container; it
+does not implement another shell, file tool or process journal. Shell paths and
+file paths belong to the same container namespace. No host filesystem mount or
+control-plane environment crosses this boundary. The stock local HostComputer
+remains the default Computer implementation.
+
+Docker attachments have bounded framing, output queues and control waits. Release
+closes the attachment while its command and journal remain in the sandbox;
+attachment and liveness observation use the existing journal adapter. A launch
+claim precedes dispatch: equal request and launch values reconnect, conflicting
+values or uncertain dispatch refuse to rerun. This is recovery within the same
+capsule while its claims/journals stand, not durable exactly-once execution across
+container replacement or tenant modification of those files. Files transfer
+observed byte snapshots with entry/depth/byte bounds. Since Files and process
+observations are synchronous ports, their bounded Docker calls block the runtime
+thread; the lease supervisor must run in a separate OS process. Neither this
+bridge nor the ephemeral sandbox supplies persistent volumes or internet egress.
 
 The process journal. A computer that keeps one writes every process's output
 to `<journal>/<identity>/{out, err, pid, exit, launch}` at a known place
