@@ -4,6 +4,7 @@ import { dirname, extname, join, resolve } from "node:path"
 import { createRequire } from "node:module"
 import { randomUUID } from "node:crypto"
 import { Browsers } from "../world/browser.ts"
+import { ProcessBrowserHost } from "../adapters/process-browser.ts"
 import { Casts } from "../world/cast.ts"
 import { FileHead, FileStorage } from "../adapters/file-storage.ts"
 import { FileSystem } from "../adapters/file-system.ts"
@@ -43,6 +44,8 @@ export type CompositionOptions = Readonly<{
   computerHidden?: readonly string[]
   /** Free filesystem capacity retained for head selection and recovery; the host owns hard disk limits. */
   storageReserve?: Readonly<{ bytes: number; inodes: number }>
+  /** Explicit page host in the same resource namespace as Computer; omitted for Desktop-hosted guests. */
+  browserCommand?: readonly string[]
 }> & (Readonly<{ computer?: never; files?: never }> | Readonly<{ computer: Computer; files: Files }>)
 
 const doorHost = (bind: string): string =>
@@ -58,6 +61,7 @@ export class Composition {
   readonly world: World
   readonly browsers: Browsers
   readonly casts: Casts
+  readonly #browserHost: ProcessBrowserHost | undefined
   readonly modelNames: readonly string[]
   readonly #factory: Pick<ModelFactory, "create">
   readonly #computerTools: ComputerTools
@@ -90,8 +94,10 @@ export class Composition {
     }
     const browserDoor = new URL(this.environment.get("BERRY_BROWSER_DOOR") ?? this.door)
     if (!["http:", "https:"].includes(browserDoor.protocol) || browserDoor.username || browserDoor.password || browserDoor.search || browserDoor.hash) throw new Error("browser door must be an HTTP(S) base URL without credentials")
-    this.browsers = new Browsers({ ...displayOptions, door: browserDoor.href.replace(/\/$/, "") })
     this.casts = new Casts(displayOptions)
+    this.#browserHost = options.browserCommand === undefined ? undefined : new ProcessBrowserHost(options.browserCommand, this.casts)
+    this.browsers = new Browsers({ ...displayOptions, door: browserDoor.href.replace(/\/$/, ""),
+      ...(this.#browserHost === undefined ? {} : { open: (session) => this.#browserHost!.open(session) }) })
 
     const directory = resolve(this.environment.get("BERRY_DIR") ?? join(ROOT, ".berry"))
     const workspace = resolve(this.environment.get("BERRY_WORKSPACE") ?? join(directory, "workspace"))
@@ -277,6 +283,7 @@ export class Composition {
 
   async shutdown(): Promise<void> {
     this.browsers.shutdown()
+    await this.#browserHost?.close()
     this.casts.shutdown()
     await this.world.shutdown()
     await this.#computerTools.shutdown()

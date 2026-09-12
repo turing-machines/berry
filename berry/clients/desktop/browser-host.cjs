@@ -2,6 +2,7 @@ const { parseJson } = require("./utils/parse-json.cjs")
 const { errorMessage } = require("./utils/errors.cjs")
 
 const { PageProtocol } = require("./page-protocol.cjs")
+const { capturePage } = require("./page-capture.cjs")
 
 /** Owns guest debugger attachments and their bounded host wires. */
 class BrowserHosts {
@@ -58,7 +59,7 @@ class BrowserHosts {
           wire.close()
         } catch {}
       }
-      const protocol = new PageProtocol(guest, send)
+      const protocol = new PageProtocol({ debugger: guest.debugger, captureScreenshot: params => capturePage(guest, params) }, send)
       const onMessage = (_event, method, params, sessionId) => protocol.event(method, params, sessionId)
       const onInput = () => { if (commands === 0) send({ berryFocus: true }) }
       const onMouse = (_event, input) => {

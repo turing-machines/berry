@@ -3,6 +3,7 @@ import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-na
 import type { WireBrowser } from "../../../server/wire.ts"
 import { errorMessage } from "../../../utils/errors.cjs"
 import { Api } from "./api.ts"
+import { CastPane } from "./cast-pane.tsx"
 import { CoalescedStore } from "./coalesced-store.ts"
 import { shellOf } from "./shell.ts"
 import { color } from "./theme.ts"
@@ -110,7 +111,11 @@ export const BrowserPane = ({ server }: Readonly<{ server: string }>) => {
     {error !== undefined && <Text style={styles.error}>{error}</Text>}
     {browsers.length === 0 && <Text style={styles.note}>Open a browser here or ask Berry to open one.</Text>}
     <View style={styles.pages}>
-      {browsers.map(browser => <View key={browser.id} pointerEvents={browser.id === selected ? "auto" : "none"} style={[styles.page, browser.id !== selected && styles.hidden]}><BrowserGuest browser={browser} api={api} /></View>)}
+      {browsers.map(browser => <View key={browser.id} pointerEvents={browser.id === selected ? "auto" : "none"} style={[styles.page, browser.id !== selected && styles.hidden]}>
+        {browser.error ? <Text style={styles.error}>{browser.error}</Text> : browser.view
+          ? browser.id === selected && <CastPane server={server} token={browser.view} />
+          : <BrowserGuest browser={browser} api={api} />}
+      </View>)}
     </View>
   </View>
 }

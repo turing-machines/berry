@@ -20,7 +20,8 @@ import { Casts } from "../world/cast.ts"
 import { readCards, foldAnswers } from "../clients/app/src/card-spec.ts"
 import { buildMarkdown } from "../clients/app/src/markdown.ts"
 
-const { PageProtocol } = createRequire(import.meta.url)("../clients/desktop/page-protocol.cjs")
+const { PageProtocol } = createRequire(import.meta.url)("../adapters/page-protocol.cjs")
+const { capturePage } = createRequire(import.meta.url)("../clients/desktop/page-capture.cjs")
 
 test("desktop CDP projects only its guest and routes page and descendant sessions", async () => {
   const events: unknown[] = []
@@ -109,14 +110,15 @@ test("desktop screenshots capture the guest's scrolled viewport without a hangin
     toPNG: () => Buffer.from("png"),
     toJPEG: (quality: number) => Buffer.from(`jpeg:${quality}`),
   }
-  const protocol = new PageProtocol({
+  const guest = {
     debugger: { sendCommand: async (method: string) => {
       assert.equal(method, "Page.getLayoutMetrics", "captureScreenshot never reaches the hanging embedded CDP implementation")
       return { cssVisualViewport: { pageX: 100, pageY: 600, clientWidth: 800, clientHeight: 500 } }
     } },
     getZoomFactor: () => 1.5,
     capturePage: async (rect: unknown, options: unknown) => { captures.push({ rect, options }); return image },
-  }, () => {})
+  }
+  const protocol = new PageProtocol({ debugger: guest.debugger, captureScreenshot: (params: unknown) => capturePage(guest, params) }, () => {})
   const clip = { x: 150, y: 700, width: 200, height: 100, scale: 1 }
   assert.deepEqual(await protocol.command({ method: "Page.captureScreenshot", sessionId: "berry-page", params: { clip } }), { data: Buffer.from("png").toString("base64") })
   assert.deepEqual(captures[0], { rect: undefined, options: { stayHidden: true, stayAwake: true } })
@@ -238,6 +240,22 @@ test("browser rendezvous, tenancy, focus and host death have bounded ownership",
   assert.equal(browsers.find(session.driveToken, "drive"), undefined)
 })
 
+test("browser replies cannot cross a replaced driver even when CDP ids are reused", () => {
+  const session = new Browsers(clock().options).open("one", "https://example.com")
+  const host = peer(), first = peer(), second = peer()
+  session.host(host.wire, "desktop")
+  session.driver(first.wire)
+  session.fromDriver(first.wire, '{"id":7,"method":"Runtime.evaluate"}')
+  session.driver(second.wire)
+  session.fromDriver(second.wire, '{"id":7,"method":"Runtime.evaluate","sessionId":"berry-page"}')
+  assert.deepEqual(host.messages.map(message => (parseJson(message) as { id: number }).id), [1, 2])
+  session.fromHost(host.wire, '{"id":1,"result":{"old":true}}')
+  assert.deepEqual(second.messages, [])
+  session.fromHost(host.wire, '{"id":2,"result":{"fresh":true}}')
+  assert.deepEqual(parseJson(second.messages[0]!), { id: 7, sessionId: "berry-page", result: { fresh: true } })
+  session.close()
+})
+
 test("casts reject geometry drift, distinguish available from presented, and die with the feeder", () => {
   const time = clock()
   const casts = new Casts(time.options)
@@ -321,8 +339,8 @@ test("HTTP screen reporting records the source edge and browser CDP is relayed",
   await Promise.all([once(host, "open"), once(driver, "open")])
   const received = once(host, "message")
   driver.send('{"id":7,"method":"Page.enable"}')
-  assert.equal(String((await received)[0]), '{"id":7,"method":"Page.enable"}')
+  assert.equal(String((await received)[0]), '{"id":1,"method":"Page.enable"}')
   const answered = once(driver, "message")
-  host.send('{"id":7,"result":{}}')
+  host.send('{"id":1,"result":{}}')
   assert.deepEqual(parseJson(String((await answered)[0])), { id: 7, result: {} })
 })

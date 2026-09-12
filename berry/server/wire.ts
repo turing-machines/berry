@@ -113,4 +113,4 @@ export type WireScreen = Readonly<{
 export const SCREEN_SANDBOX = "allow-scripts allow-forms allow-modals allow-downloads allow-pointer-lock"
 export const SCREEN_REPORT_BYTES = 16_384
 
-export type WireBrowser = Readonly<{ id: string; title: string; url: string; connected: boolean; driving: boolean; userUntil: number; host: string }>
+export type WireBrowser = Readonly<{ id: string; title: string; url: string; connected: boolean; driving: boolean; userUntil: number; host: string; view?: string; error?: string }>

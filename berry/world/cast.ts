@@ -11,6 +11,7 @@ export class CastSession {
   readonly title: string
   readonly view: string
   readonly feed: string
+  readonly embedded: boolean
   readonly #focus: Focus
   readonly #end: () => void
   readonly #cancelStart: () => void
@@ -23,8 +24,9 @@ export class CastSession {
   #feeder: Sink | undefined
   #closed = false
 
-  constructor(title: string, options: CastOptions, end: () => void) {
+  constructor(title: string, options: CastOptions, end: () => void, embedded = false) {
     this.title = title
+    this.embedded = embedded
     this.view = options.token()
     this.feed = options.token()
     if (this.view === this.feed) throw new Error("cast capabilities must be distinct")
@@ -132,13 +134,13 @@ export class Casts {
     this.#options = options
   }
 
-  open(title: string): CastSession {
+  open(title: string, embedded = false): CastSession {
     if (title.trim() === "" || title.length > 200) throw new Error("cast title must have 1 to 200 characters")
     if (this.#sessions.size >= this.#options.limit) throw new Error("cast session limit reached")
     const session = new CastSession(title, this.#options, () => {
       this.#sessions.delete(session)
       session.close()
-    })
+    }, embedded)
     for (const held of this.#sessions) if ([held.view, held.feed].some(token => token === session.view || token === session.feed)) {
       session.close()
       throw new Error("cast capability collision")
@@ -147,7 +149,8 @@ export class Casts {
     return session
   }
 
-  list() { return [...this.#sessions].map(session => ({ title: session.title, view: session.view })) }
+  list() { return [...this.#sessions].filter(session => !session.embedded).map(session => ({ title: session.title, view: session.view })) }
+  close(session: CastSession): void { if (this.#sessions.delete(session)) session.close() }
   find(token: string, side: "view" | "feed"): CastSession | undefined { return [...this.#sessions].find(session => session[side] === token) }
   shutdown(): void { for (const session of this.#sessions) session.close(); this.#sessions.clear() }
 }

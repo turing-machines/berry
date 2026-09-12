@@ -1,6 +1,6 @@
 ---
 name: browser-work
-description: "Operate the user's Desktop browser through Playwright MCP: navigate, click, scroll, read pages and capture evidence."
+description: "Operate this machine's visible browser through Playwright MCP: navigate, click, scroll, read pages and capture evidence."
 tools:
   - browser
 ---
@@ -11,11 +11,12 @@ Open the page the user will see with
 browser {action:"open",url:"https://example.com",title:"Research"}.
 Keep the receipt's id and driver WebSocket URL. The id selects the session for
 browser {action:"close",session:"<id>"}; the driver URL connects automation.
-Neither is a CDP targetId or sessionId. Keep the Browser panel open while working.
-connected:true in browser {action:"list"} establishes the Desktop host connection.
-The initial connected:false can precede Desktop mounting the page; it does not
-describe MCP readiness. A driver waits at most 15 seconds for the host. Report
-an absent Desktop if connection fails. One session accepts one driver at a time.
+Neither is a CDP targetId or sessionId. The Browser panel shows the live page.
+connected:true in browser {action:"list"} establishes the browser host connection.
+The initial connected:false can precede host startup; it does not describe MCP
+readiness. A driver waits at most 15 seconds for the host. Cloud starts the browser
+on its worker; Desktop mounts its local page when the panel is open. Inspect the
+session's error if connection fails. One session accepts one driver at a time.
 
 The installation supplies a generic MCP client and the pinned Playwright MCP
 server. Start the persistent session once through spawn:
@@ -110,8 +111,8 @@ When the user requests collection through the browser, use the displayed page
 and its pagination. Direct HTTP downloads or another scraper do not establish
 what was observed here. Do not invent selectors, tokens or page contents.
 
-The MCP server attaches to one existing Desktop page and its descendants with
+The MCP server attaches to one existing page and its descendants with
 noDefaults:true. Do not request a separate browser, isolated context or new tab.
-The Desktop owns page lifetime: use browser to open/close sessions, not MCP's
+The machine's browser host owns page lifetime: use browser to open/close sessions, not MCP's
 browser_close or tab-creation commands. Recent real user input temporarily owns
 control; let the user finish and inspect the page before retrying.

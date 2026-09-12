@@ -7,5 +7,5 @@
     "rootDir": ".",
     "outDir": "dist"
   },
-  "include": ["public.ts", "seed/mcp/**/*.ts", "adapters/docker-bridge.ts"]
+  "include": ["public.ts", "seed/mcp/**/*.ts", "adapters/docker-bridge.ts", "adapters/chromium-host.ts"]
 }

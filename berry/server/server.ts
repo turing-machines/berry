@@ -225,6 +225,16 @@ export class BerryServer {
           flush.unref()
           wire.on("close", () => { clearInterval(flush); detach() })
           wire.on("error", () => { clearInterval(flush); detach() })
+          if (side === "view") wire.on("message", data => {
+            try {
+              const text = data.toString()
+              if (Buffer.byteLength(text) > 16_384) throw new Error("cast input exceeds its bound")
+              const value = parseJson(text)
+              if (!isJsonObject(value) || typeof value["action"] !== "string") throw new Error("invalid cast viewer message")
+              const result = session.viewer(value["action"], value["value"] ?? null)
+              if (isJsonObject(result) && result["accepted"] === false) send(JSON.stringify({ event: "refused", value: result }))
+            } catch { wire.close(1008, "invalid cast input") }
+          })
         } catch { wire.close(1008, "cast connection refused") }
       })
       return
@@ -234,7 +244,7 @@ export class BerryServer {
       const side = browser[2] as "host" | "drive"
       const session = this.#browsers?.find(browser[1]!, side)
       const client = url.searchParams.get("client") ?? ""
-      if (session === undefined || (side === "host" && (client.length < 1 || client.length > 128))) { socket.destroy(); return }
+      if (session === undefined || (side === "host" && (session.managed || client.length < 1 || client.length > 128))) { socket.destroy(); return }
       this.#browserSockets.handleUpgrade(request, socket, head, wire => {
         if (!this.#guard(wire, access)) return
         const peer: BrowserPeer = {

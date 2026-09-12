@@ -12,7 +12,11 @@ files:
   - account-browser.ps1
   - preload.cjs
   - browser-host.cjs
-  - page-protocol.cjs
+  - page-capture.cjs
+  - from: ../../adapters
+    to: .
+    filter:
+      - page-protocol.cjs
   - renderer/**
   - from: ../../utils
     to: utils

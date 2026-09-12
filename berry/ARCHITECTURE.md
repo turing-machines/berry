@@ -2065,21 +2065,46 @@ its receipt identifies a disposable browser session and CDP driver capability.
 Its base URL may be explicitly composed with `BERRY_BROWSER_DOOR` when the
 driver uses a different network path from Glass. That URL changes transport
 location only; it never changes the session's authority or exposes its host token.
-A session has one reserved client host and one driver.
-Glass keeps inactive browser tabs laid out at the pane's dimensions; selecting a
+A session has one reserved host and one driver. It remaps command IDs at that
+boundary and retires pending replies when the driver changes; a late reply
+cannot satisfy a new driver's reuse of the same native ID.
+Glass keeps inactive Desktop browser tabs laid out at the pane's dimensions; selecting a
 tab changes visibility and input ownership, never collapses its guest viewport.
 A driver rendezvous waits at most 15 seconds and holds at most 1 MiB; after host
 loss its driver disconnects rather than silently reaching a replacement host.
-Closing a session or composition invalidates its live capabilities. Desktop's
-bridge projects exactly one guest as a CDP page, preserves reply and descendant
+Closing a session or composition invalidates its live capabilities. The shared
+PageProtocol adapter projects exactly one guest as a CDP page, preserves reply and descendant
 session IDs and refuses foreign target selection and host-global Browser/Target
 operations. Page.close is refused too: automation may disconnect, but only the
 browser session owner can destroy the pane. Playwright connects with noDefaults to the existing page; it never
-owns the desktop browser context. Attaching a fresh projected page session resets
+owns the host browser context. Attaching a fresh projected page session resets
 descendant auto-attachment and Runtime notifications so the next enable supplies
 its existing iframe sessions and execution contexts to that driver, even though
 the guest debugger outlives driver connections. Previous descendant sessions no
 longer grant command authority.
+Composition may supply an explicit browser process command in the same resource
+namespace as Computer. ProcessBrowserHost attaches that process directly to the
+standing browser session and embeds one CastSession in its Glass browser tab.
+These display bytes bypass process journals and Memory. The installed Chromium
+host uses the same PageProtocol as Desktop, with Chromium's screenshot operation
+instead of Electron's native compositor capture. Its private CDP pipe is never
+a public browser-control port. Browser host sockets cannot replace a composed
+process host. MCP remains an ordinary Computer process using the existing drive
+capability; neither a viewer token nor account metadata becomes that capability.
+
+The Chromium host creates one page and a fresh temporary profile per session.
+Popups navigate that page and extra page targets are closed. Closing ends that
+profile; login persistence across browser sessions is not promised. Glass owns
+geometry; automation cannot override it. Only an attached viewer produces periodic
+frames, with one capture in flight, a 250 ms interval and bounded output buffers.
+An inactive web tab disconnects its viewer while its browser viewport remains
+standing. The existing cast Focus arbitrates human input and dispatched CDP
+commands, and one ordered viewer WebSocket carries geometry, mouse, keyboard and
+frame acknowledgments. Embedded casts are not also listed as Screens.
+Command queues and frames have explicit byte/count limits. Startup and producer
+heartbeat leases last at most 15 seconds; a lost parent ends Chromium rather
+than leaving an unattended process. Host startup/exit errors remain visible on
+the browser projection. Composition shutdown awaits its process attachments.
 Desktop maps viewport PNG/JPEG screenshots to its guest's native capture API;
 CDP capture can stall on embedded compositor surfaces. Document clip coordinates
 are translated through the current scroll and zoom. Capture preserves tab

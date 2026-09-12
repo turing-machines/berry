@@ -13,6 +13,7 @@ export type BrowserOptions = Readonly<{
   later(callback: () => void, ms: number): () => void
   door: string
   limit: number
+  open?: (session: BrowserSession) => void
 }>
 
 /** A browser target owns one host, one driver and one expiring human claim. */
@@ -31,6 +32,10 @@ export class BrowserSession {
   #holder: string | undefined
   #userUntil = 0
   #ended = false
+  #view: string | undefined
+  #error: string | undefined
+  #serial = 0
+  readonly #requests = new Map<number, Readonly<{ id: Json; sessionId?: string }>>()
 
   constructor(id: string, title: string, url: string, options: BrowserOptions) {
     this.id = id
@@ -43,8 +48,16 @@ export class BrowserSession {
   }
 
   snapshot() {
-    return { id: this.id, title: this.title, url: this.url, connected: this.#host !== undefined, driving: this.#driver !== undefined, userUntil: this.#userUntil > this.#options.clock() ? this.#userUntil : 0 }
+    return { id: this.id, title: this.title, url: this.url, connected: this.#host !== undefined, driving: this.#driver !== undefined, userUntil: this.#userUntil > this.#options.clock() ? this.#userUntil : 0,
+      ...(this.#view === undefined ? {} : { view: this.#view }), ...(this.#error === undefined ? {} : { error: this.#error }) }
   }
+
+  get managed(): boolean { return this.#options.open !== undefined }
+  display(view: string): void {
+    if (this.#view !== undefined || this.#ended) throw new Error("browser display is already selected or ended")
+    this.#view = view
+  }
+  fail(message: string): void { this.#error = message.slice(0, 500); this.close() }
 
   host(peer: BrowserPeer, client: string): () => void {
     if (this.#ended || (this.#holder !== undefined && this.#holder !== client)) throw new Error("browser is reserved for another client or ended")
@@ -61,6 +74,7 @@ export class BrowserSession {
       this.#host = undefined
       this.#driver?.close("browser host disconnected")
       this.#driver = undefined
+      this.#requests.clear()
     }
   }
 
@@ -68,6 +82,7 @@ export class BrowserSession {
     if (this.#ended) throw new Error("browser ended")
     this.#driver?.close("driver replaced")
     this.#driver = peer
+    this.#requests.clear()
     this.#waiting = []
     this.#waitingBytes = 0
     this.#cancelWait?.()
@@ -75,12 +90,14 @@ export class BrowserSession {
       if (this.#driver !== peer || this.#host !== undefined) return
       peer.close("browser host did not connect within 15000 ms")
       this.#driver = undefined
+      this.#requests.clear()
       this.#waiting = []
       this.#waitingBytes = 0
     }, 15_000)
     return () => {
       if (this.#driver !== peer) return
       this.#driver = undefined
+      this.#requests.clear()
       this.#waiting = []
       this.#waitingBytes = 0
       this.#cancelWait?.()
@@ -90,16 +107,23 @@ export class BrowserSession {
   fromDriver(peer: BrowserPeer, message: string): void {
     if (this.#driver !== peer || this.#ended) return
     const value = parseJson(message)
-    if (!isJsonObject(value) || typeof value["method"] !== "string") throw new Error("browser driver requires a CDP command")
+    if (!isJsonObject(value) || typeof value["method"] !== "string" || !Number.isSafeInteger(value["id"])) throw new Error("browser driver requires a CDP command with an integer id")
     if (this.#userUntil > this.#options.clock()) {
       peer.send(JSON.stringify({ id: value["id"], ...(typeof value["sessionId"] === "string" ? { sessionId: value["sessionId"] } : {}), error: { code: -32000, message: "The user is controlling this browser; retry after they release it" } }))
       return
     }
-    if (this.#host !== undefined) this.#host.send(message)
+    if (this.#requests.size >= 32) {
+      peer.send(JSON.stringify({ id: value["id"], ...(typeof value["sessionId"] === "string" ? { sessionId: value["sessionId"] } : {}), error: { code: -32000, message: "Browser command limit reached" } }))
+      return
+    }
+    const id = ++this.#serial
+    this.#requests.set(id, { id: value["id"]!, ...(typeof value["sessionId"] === "string" ? { sessionId: value["sessionId"] } : {}) })
+    const command = JSON.stringify({ ...value, id })
+    if (this.#host !== undefined) this.#host.send(command)
     else {
-      this.#waitingBytes += new TextEncoder().encode(message).length
+      this.#waitingBytes += new TextEncoder().encode(command).length
       if (this.#waitingBytes > 1_048_576) throw new Error("browser rendezvous exceeds 1048576 bytes")
-      this.#waiting.push(message)
+      this.#waiting.push(command)
     }
   }
 
@@ -110,7 +134,12 @@ export class BrowserSession {
       this.#userUntil = value["berryFocus"] === true ? this.#options.clock() + 2000 : 0
       return
     }
-    this.#driver?.send(message)
+    if (isJsonObject(value) && "id" in value) {
+      const held = this.#requests.get(Number(value["id"]))
+      if (held === undefined) return
+      this.#requests.delete(Number(value["id"]))
+      this.#driver?.send(JSON.stringify({ ...value, ...held }))
+    } else this.#driver?.send(message)
   }
 
   focus(client: string, interacted: boolean): void {
@@ -119,6 +148,7 @@ export class BrowserSession {
   }
 
   close(): void {
+    if (this.#ended) return
     this.#ended = true
     this.#cancelWait?.()
     this.#host?.close("browser ended")
@@ -127,6 +157,7 @@ export class BrowserSession {
     this.#driver = undefined
     this.#waiting = []
     this.#waitingBytes = 0
+    this.#requests.clear()
   }
 }
 
@@ -136,7 +167,7 @@ export class Browsers implements Tool {
   readonly #sessions = new Map<string, BrowserSession>()
   readonly definition = {
     name: "browser",
-    description: "Open, list or close a browser in Berry Desktop. Open returns a CDP WebSocket URL: drive the visible page with a CDP client or Playwright 1.60+ chromium.connectOverCDP(driver, {noDefaults:true}) through bash. Use the existing context and page; host-global browser operations are unavailable. The host must connect within 15 seconds of the driver. Browser input is live outside interaction; record observations through ordinary tools. Sessions end on close or machine shutdown, and a disconnected driver must reconnect explicitly.",
+    description: "Open, list or close a browser on this machine. Glass shows its live page. Open returns a CDP WebSocket URL: drive the visible page with a CDP client or Playwright 1.60+ chromium.connectOverCDP(driver, {noDefaults:true}) through bash. Use the existing context and page; host-global browser operations are unavailable. The host must connect within 15 seconds of the driver. Browser input is live outside interaction; record observations through ordinary tools. Sessions end on close or machine shutdown, and a disconnected driver must reconnect explicitly.",
     parameters: { type: "object", properties: { action: { enum: ["open", "list", "close"] }, url: { type: "string" }, title: { type: "string" }, session: { type: "string" } }, required: ["action"], additionalProperties: false },
   } as const
 
@@ -158,6 +189,8 @@ export class Browsers implements Tool {
     const session = new BrowserSession(id, title, normalized, this.#options)
     for (const held of this.#sessions.values()) if ([held.hostToken, held.driveToken].some(token => token === session.hostToken || token === session.driveToken)) throw new Error("browser capability collision")
     this.#sessions.set(id, session)
+    try { this.#options.open?.(session) }
+    catch (error) { this.close(id); throw error }
     return session
   }
 
