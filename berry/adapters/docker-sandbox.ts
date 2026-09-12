@@ -103,7 +103,7 @@ export class DockerSandbox {
     const result = await this.control.call("POST", `/containers/create?name=${name}`, {
       Image: this.#options.image, Cmd: ["node", "--max-old-space-size=32", "-e", GUARDIAN, ...this.#options.command], Entrypoint: [], User: "0:0", WorkingDir: "/workspace",
       OpenStdin: true, StdinOnce: true, AttachStdin: true, AttachStdout: true, AttachStderr: true,
-      Env: ["HOME=/workspace", "TMPDIR=/tmp", "PATH=/usr/local/bin:/usr/bin:/bin", ...(workspace?.maxBytes === undefined ? [] : [`BERRY_WORKSPACE_BYTES=${workspace.maxBytes}`])],
+      Env: ["HOME=/workspace", "TMPDIR=/tmp", "PATH=/usr/local/bin:/usr/bin:/bin", ...(workspace?.maxBytes === undefined ? [] : [`BERRY_WORKSPACE_BYTES=${workspace.maxBytes}`, `BERRY_SANDBOX_RUNTIME=${this.#options.runtime}`])],
       Healthcheck: { Test: ["NONE"] },
       Labels: { "berry.sandbox": id },
       HostConfig: {

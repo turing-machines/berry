@@ -1861,7 +1861,11 @@ selected instead of its root; the same directory reaches both Computer and Files
 An expected block device, when supplied, must match the local volume's backing
 device. A requested disk capacity requires a
 dedicated ext4/XFS block filesystem; the guardian verifies its actual capacity
-before launching tenant work. Shared-directory volumes may be used without a
+before launching tenant work. The host validates the backing filesystem; the
+guardian checks the guest's filesystem view for the explicitly selected runtime.
+runsc presents that volume as gofer/9p while preserving its capacity, rather than
+exposing the host's ext4/XFS type. Unknown or zero capacity still refuses launch.
+Shared-directory volumes may be used without a
 capacity claim by standalone hosts. Provisioning, exclusive-writer policy,
 backups and internet egress remain the embedding host's responsibilities.
 

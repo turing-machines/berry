@@ -4,7 +4,9 @@ const {spawn}=require('node:child_process');
 const fs=require('node:fs');
 if(process.env.BERRY_WORKSPACE_BYTES){
   const limit=BigInt(process.env.BERRY_WORKSPACE_BYTES), stat=fs.statfsSync('/workspace',{bigint:true});
-  if(limit<=0n||stat.blocks*stat.bsize>limit||![0xef53n,0x58465342n].includes(stat.type))throw new Error('workspace filesystem exceeds its bound or has an unreviewed type');
+  // runsc exposes its gofer (9p) type while preserving the backing filesystem's capacity.
+  const types=process.env.BERRY_SANDBOX_RUNTIME==='runsc'?[0x1021997n]:[0xef53n,0x58465342n];
+  if(limit<=0n||stat.blocks<=0n||stat.bsize<=0n||stat.blocks*stat.bsize>limit||!types.includes(stat.type))throw new Error('workspace filesystem exceeds its bound or has an unreviewed type');
 }
 fs.chmodSync('/workspace',0o1777);
 let timer, pending='', stopped=false;

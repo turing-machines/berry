@@ -56,13 +56,17 @@ test("persistent workspace admission checks identity and refuses shared-director
 })
 
 test("guardian verifies real filesystem capacity before permitting user execution", () => {
-  for (const [blocks, type, allowed] of [[256n, 0xef53n, true], [257n, 0xef53n, false], [256n, 0x1021994n, false]] as const) {
+  for (const [runtime, blocks, type, allowed] of [
+    ["runc", 256n, 0xef53n, true], ["runc", 257n, 0xef53n, false], ["runc", 256n, 0x1021994n, false],
+    ["runc", 256n, 0x1021997n, false], ["runsc", 256n, 0x1021997n, true],
+    ["runsc", 257n, 0x1021997n, false], ["runsc", 0n, 0x1021997n, false], ["runsc", 256n, 0x1021994n, false],
+  ] as const) {
     let launched = false
     const run = () => runInNewContext(GUARDIAN, {
       require: (name: string) => name === "node:fs" ? { statfsSync: () => ({ blocks, bsize: 4096n, type }), chmodSync: () => {} } : {
-        spawn: (_: string, __: string[], options: { env: Record<string, string> }) => { launched = true; assert.equal(options.env.BERRY_WORKSPACE_BYTES, undefined); return { on: () => {} } },
+        spawn: (_: string, __: string[], options: { env: Record<string, string> }) => { launched = true; assert.equal(options.env.BERRY_WORKSPACE_BYTES, undefined); assert.equal(options.env.BERRY_SANDBOX_RUNTIME, undefined); return { on: () => {} } },
       },
-      process: { env: { BERRY_WORKSPACE_BYTES: "1048576" }, argv: ["node", "command"], stdin: { setEncoding: () => {}, on: () => {} }, stdout: { write: () => {} }, on: () => {} },
+      process: { env: { BERRY_WORKSPACE_BYTES: "1048576", BERRY_SANDBOX_RUNTIME: runtime }, argv: ["node", "command"], stdin: { setEncoding: () => {}, on: () => {} }, stdout: { write: () => {} }, on: () => {} },
       setTimeout: () => 1, clearTimeout: () => {},
     })
     if (allowed) run()
