@@ -267,6 +267,27 @@ Account plans, lifecycle policy and backups remain the embedding application's
 responsibility. `DOCKER_HOST=unix:///path/to/docker.sock npm run test:disk` tests
 actual exhaustion and recovery on an explicitly privileged disposable Linux pool.
 
+`MachineCheckpoint` provides optional stopped-machine export and recovery without
+Cloud. Stop both runtime and workspace processes before calling it. A checkpoint
+contains the selected graph closure plus workspace files, modes and symlink values;
+service configuration outside those data roots is excluded.
+
+```ts
+const checkpoint = new MachineCheckpoint({ bytes: 2 * 1024 ** 3, entries: 100_000 })
+const receipt = await checkpoint.capture(stateDirectory, workspaceDirectory,
+  "/private/backups/new-copy", AbortSignal.timeout(270_000))
+await checkpoint.restore("/private/backups/new-copy", receipt.manifestHash,
+  "/private/recovery/new-machine", AbortSignal.timeout(270_000))
+```
+
+Parents must already exist and be trusted; destinations must be new. Restore
+creates `state/` and `workspace/`, verifies payload hashes and graph closure and
+selects the saved head. Use those paths with the usual runtime composition after
+reviewing compatibility and credentials. It never overwrites an existing machine
+or supplies account authority. The manifest format is versioned separately from
+the existing canonical Block and Bundle formats. Retention, encryption and remote
+backup storage belong to the host application.
+
 After starting and renewing a capsule, a trusted host can compose:
 
 ```ts

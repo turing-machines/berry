@@ -1823,6 +1823,24 @@ a new selection only after writing and syncing its complete address; ENOSPC cann
 replace the previously selected head with a partial address. Local defaults impose
 no Cloud quota and do not require privileged provisioning.
 
+MachineCheckpoint is an optional filesystem transport adapter for a stopped
+machine. The embedding host must quiesce the runtime and every workspace writer;
+a head comparison alone is not a filesystem snapshot. Capture walks the selected
+head's reachable closure through Memory and records workspace files, directories,
+symlink values and ordinary permission bits. It does not copy runtime configuration,
+installation credentials, disposable indexes, open processes or unselected graph
+blocks. This is a filesystem checkpoint, not a new Memory primitive or Bundle
+encoding. Existing Block bytes, addresses and FileHead remain authoritative.
+
+A versioned manifest names payloads and SHA-256 digests; payloads in the transport
+directory are regular files. The manifest is written and synced last. Explicit
+byte, entry and time bounds terminate capture and restore. Receipt possession
+establishes content identity, never account authority. Restore requires a fresh
+destination, validates names, sizes, digests and the complete selected graph before
+publishing its head, and never extracts a file through a symlink. Existing machines
+are not overwritten. The caller owns lifecycle exclusion, trusted archive storage,
+backup retention, encryption and the authority to activate recovered data.
+
 The process journal. A computer that keeps one writes every process's output
 to `<journal>/<identity>/{out, err, pid, exit, launch}` at a known place
 (the recorded launch: `launch` spells the command, the directory and the

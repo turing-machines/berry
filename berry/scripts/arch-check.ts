@@ -38,7 +38,8 @@ for (const file of files("processor")) {
 }
 
 permit("model.ts", pureUtility)
-permit("public.ts", specifier => ["./composition/runtime.ts", "./server/server.ts", "./server/access.ts", "./adapters/model-catalog.ts", "./adapters/model-factory.ts", "./adapters/file-system.ts", "./adapters/docker-sandbox.ts", "./adapters/docker-resources.ts", "./adapters/docker-workspace.ts", "./adapters/linux-disk.ts", "./model.ts", "./world/computer.ts", "./world/files.ts"].includes(specifier))
+permit("public.ts", specifier => ["./composition/runtime.ts", "./server/server.ts", "./server/access.ts", "./adapters/model-catalog.ts", "./adapters/model-factory.ts", "./adapters/file-system.ts", "./adapters/docker-sandbox.ts", "./adapters/docker-resources.ts", "./adapters/docker-workspace.ts", "./adapters/linux-disk.ts", "./adapters/machine-checkpoint.ts", "./model.ts", "./world/computer.ts", "./world/files.ts"].includes(specifier))
+permit("adapters/machine-checkpoint.ts", specifier => specifier.startsWith("node:") || specifier.startsWith("../memory/") || specifier === "./file-storage.ts" || specifier === "../utils/parse-json.cjs")
 permit("adapters/linux-disk.ts", specifier => specifier.startsWith("node:") || specifier === "../utils/parse-json.cjs")
 for (const file of ["adapters/docker-sandbox.ts", "adapters/docker-guardian.ts", "adapters/docker-workspace.ts"]) {
   permit(file, specifier => specifier.startsWith("node:") || specifier === "../utils/parse-json.cjs" || ["./docker-guardian.ts", "./docker-workspace.ts", "./docker-sandbox.ts"].includes(specifier))

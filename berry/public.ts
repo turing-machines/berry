@@ -12,3 +12,4 @@ export { DockerSandbox, DockerControl, sandboxName, sandboxResources, type Docke
 export { DockerResources } from "./adapters/docker-resources.ts"
 export { DockerWorkspace, workspaceName } from "./adapters/docker-workspace.ts"
 export { LinuxDiskPool, type DiskVolume } from "./adapters/linux-disk.ts"
+export { MachineCheckpoint, type CheckpointReceipt } from "./adapters/machine-checkpoint.ts"
