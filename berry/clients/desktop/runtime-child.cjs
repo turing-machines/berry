@@ -33,7 +33,8 @@ async function boot(configuration) {
   await new Promise((resolve, reject) => reservation.close(error => error ? reject(error) : resolve()))
   runtime = new Composition({ catalog, models, processLifetime: "machine", environment: {
     BERRY_DIR: join(configuration.directory, "state"), BERRY_WORKSPACE: join(configuration.directory, "workspace"),
-    BERRY_MODEL: configuration.model, BERRY_PORT: String(port), BERRY_WEB: "off", BERRY_COMPUTER_UNSAFE: "1", LOG: "off",
+    BERRY_MODEL: configuration.model, BERRY_PORT: String(port), BERRY_WEB: "off", BERRY_COMPUTER_UNSAFE: "1",
+    LOG: "info", LOG_FILE: join(configuration.directory, "runtime.log"),
     BERRY_NODE: configuration.executable,
     PATH: `${dirname(configuration.executable)}${delimiter}${process.env.PATH ?? ""}`, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP, LANG: process.env.LANG,
   } })

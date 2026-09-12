@@ -17,6 +17,8 @@ import { Machine } from "../machine.ts"
 import { Memory } from "../memory/memory.ts"
 import { ModelCatalog } from "../adapters/model-catalog.ts"
 import { appendValue } from "../processor/invocation.ts"
+import { ProgramBindings } from "./program-bindings.ts"
+import { readEvent } from "../processor/record.ts"
 import { readContextDescriptor, routinesOf } from "../processor/context-descriptor.ts"
 import type { Json } from "../utils/json.ts"
 import { REASONING_EFFORTS, type ReasoningEffort, type Model } from "../model.ts"
@@ -272,6 +274,13 @@ export class Composition {
     })
     if (bundle === undefined) machine.start()
     else machine.start(bundle, appendValue(memory, options.argument === undefined ? {} : options.argument, "origin argument"))
+    const origin = readEvent(memory, machine.registers.tag)
+    if (origin.kind !== "origin") throw new Error("machine tag is not an origin")
+    try { new ProgramBindings(memory, offered.values()).validate(origin.target) }
+    catch (error) {
+      void this.#computerTools.revived.then(() => this.#computerTools.shutdown()).catch(() => undefined)
+      throw error
+    }
     this.world = new World(machine, {
       maxSteps: this.environment.integer("BERRY_STEPS", 256),
       observe: diagnostics.observe,

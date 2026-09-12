@@ -196,6 +196,7 @@ const descriptorView = (memory: Memory, address: Address, tools: ToolSet, result
     const definition = tools.addressed(address)?.definition ?? contextDescriptorAt(memory, address)
     return definition === undefined ? [] : [{ address, definition }]
   })
+  const unavailable = descriptor.tools.filter(address => !exports.some(binding => binding.address.equals(address))).map(address => reference(address))
   // Schemas already stand in Context.tools. Repeating them here used up the
   // read budget before the model could see the descriptor's instructions.
   const definitions = exports.map(({ address, definition }) => ({ address: reference(address), name: definition.name }))
@@ -210,6 +211,7 @@ const descriptorView = (memory: Memory, address: Address, tools: ToolSet, result
     value: {
       address: reference(address), name: descriptor.name, description: descriptor.description,
       parameters: descriptor.parameters, instructions,
+      ...(unavailable.length === 0 ? {} : { unavailableTools: unavailable, notice: "These referenced tools are not connected to this runtime. Reloading this descriptor cannot connect them; the host must supply the matching interfaces." }),
       ...(shown ? { tools: definitions } : { toolsShown: false, notice: "The direct interface exceeds the result byte budget. Load individual tool references to inspect them; no additional named tools are offered by this read." }),
     },
   }

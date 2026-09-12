@@ -116,6 +116,22 @@ basic_text backend; when protected storage is unavailable keys live for this
 application session only. Account pairing and paid credential renewal remain
 separate Cloud-client responsibilities, not machine operations.
 
+At composition admission, every external tool definition in the saved boot
+program must still match the offered host interface by its exact Address.
+Unavailable optional capabilities may remain declared when their definition is
+still offered by policy. An incompatible saved program is refused before any
+model generation; it is never silently rebound by name or rewritten. Descriptor
+reads explicitly report unavailable tool addresses rather than implying that
+repeated reads can connect missing host code.
+
+Glass conversation history follows the root predecessor chain from the selected
+machine head. Model base movement, context truncation and selected child frames
+do not remove user-visible messages. The server projects this history from the
+standing graph through /conversation; /compile remains the current model window
+for inspection. Event Addresses identify rows, while content Addresses identify
+their files and attachments. Automatic machine invocations and their reports
+remain in the trace without becoming conversation messages.
+
 ## 2. Address
 
 An `Address` is exactly 32 bytes:

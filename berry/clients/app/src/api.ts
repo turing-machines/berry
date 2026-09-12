@@ -1,5 +1,5 @@
 import { parseJson } from "../../../utils/parse-json.cjs"
-import type { StatePage, WireContext, WireFault, WireInputPart, WireScreen, WireJson } from "../../../server/wire.ts"
+import type { StatePage, WireContext, WireConversation, WireFault, WireInputPart, WireScreen, WireJson } from "../../../server/wire.ts"
 import type { WireBrowser } from "../../../server/wire.ts"
 
 export class Api {
@@ -62,6 +62,10 @@ export class Api {
 
   compile(): Promise<WireContext> {
     return this.#request("/compile") as Promise<WireContext>
+  }
+
+  conversation(): Promise<WireConversation> {
+    return this.#request("/conversation") as Promise<WireConversation>
   }
 
   async send(content: readonly WireInputPart[]): Promise<void> {

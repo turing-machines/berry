@@ -1,8 +1,9 @@
 import { errorMessage } from "../../../utils/errors.cjs"
 import { parseJson } from "../../../utils/parse-json.cjs"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import type { Notification, StatePage, WireContext, WireInputPart, WireJson, WireBrowser } from "../../../server/wire.ts"
+import type { Notification, StatePage, WireContext, WireConversation, WireInputPart, WireJson, WireBrowser } from "../../../server/wire.ts"
 import { Api } from "./api.ts"
+import { HEARTBEAT_TIMEOUT_MS } from "../../../server/wire.ts"
 
 export type MachineHandle = Readonly<{
   live: boolean
@@ -12,6 +13,7 @@ export type MachineHandle = Readonly<{
   currentModel: string | null
   models: readonly string[]
   context: WireContext | undefined
+  conversation: WireConversation | undefined
   browsers: readonly WireBrowser[]
   error: string | undefined
   data(address: string): string
@@ -28,6 +30,7 @@ export const useMachine = (url: string): MachineHandle => {
   const api = useMemo(() => new Api(url), [url])
   const [state, setState] = useState<StatePage>(empty)
   const [context, setContext] = useState<WireContext>()
+  const [conversation, setConversation] = useState<WireConversation>()
   const [browsers, setBrowsers] = useState<readonly WireBrowser[]>([])
   const [live, setLive] = useState(false)
   const [error, setError] = useState<string>()
@@ -38,13 +41,15 @@ export const useMachine = (url: string): MachineHandle => {
     try {
       const before = await api.state()
       const nextContext = await api.compile()
+      const nextConversation = await api.conversation()
       const nextState = await api.state()
       const nextBrowsers = await api.browsers()
       if (number !== refreshNumber.current) return
-      if (before.head !== nextState.head) return
+      if (before.head !== nextState.head || nextConversation.head !== nextState.head) return
       setState(nextState)
       setBrowsers(nextBrowsers)
       setContext(nextContext)
+      setConversation(nextConversation)
       setError(undefined)
     } catch (fault) {
       if (number === refreshNumber.current) setError(errorMessage(fault))
@@ -52,26 +57,56 @@ export const useMachine = (url: string): MachineHandle => {
   }, [api])
 
   useEffect(() => {
+    let disposed = false
+    let retry = 250
+    let reconnect: ReturnType<typeof setTimeout> | undefined
+    let heartbeat: ReturnType<typeof setTimeout> | undefined
+    let socket: WebSocket | undefined
     void refresh()
     const Socket = globalThis.WebSocket
     if (Socket === undefined) return
-    const socket = new Socket(api.events())
-    socket.onopen = () => {
-      setLive(true)
-      void refresh()
-    }
-    socket.onmessage = (event) => {
-      try {
-        const notification = parseJson(String(event.data)) as Notification | StatePage
-        if ("kind" in notification && notification.kind === "activity") setState((held) => ({ ...held, busy: notification.busy }))
-        void refresh()
-      } catch {
+    const connect = (): void => {
+      if (disposed) return
+      const current = new Socket(api.events())
+      socket = current
+      const alive = (): void => {
+        clearTimeout(heartbeat)
+        heartbeat = setTimeout(() => current.close(), HEARTBEAT_TIMEOUT_MS)
+      }
+      alive()
+      current.onopen = () => {
+        if (disposed) return
+        retry = 250
+        alive()
+        setLive(true)
         void refresh()
       }
+      current.onmessage = (event) => {
+        if (disposed) return
+        alive()
+        try {
+          const notification = parseJson(String(event.data)) as Notification | StatePage
+          if ("kind" in notification && notification.kind === "activity") setState((held) => ({ ...held, busy: notification.busy }))
+        } catch { /* A subsequent snapshot is authoritative. */ }
+        void refresh()
+      }
+      current.onerror = () => { if (!disposed) setLive(false); current.close() }
+      current.onclose = () => {
+        clearTimeout(heartbeat)
+        if (disposed) return
+        setLive(false)
+        reconnect = setTimeout(connect, retry)
+        retry = Math.min(retry * 2, 5000)
+      }
     }
-    socket.onerror = () => setLive(false)
-    socket.onclose = () => setLive(false)
-    return () => socket.close()
+    connect()
+    return () => {
+      disposed = true
+      refreshNumber.current++
+      clearTimeout(reconnect)
+      clearTimeout(heartbeat)
+      socket?.close()
+    }
   }, [api, refresh])
 
   const perform = useCallback(async (operation: () => Promise<void>): Promise<boolean> => {
@@ -95,6 +130,7 @@ export const useMachine = (url: string): MachineHandle => {
     currentModel: state.model,
     models: state.models,
     context,
+    conversation,
     browsers,
     error,
     data: (address) => api.data(address),

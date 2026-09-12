@@ -1,0 +1,60 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { volatileMemory } from "../adapters/volatile-storage.ts"
+import { appendContent, appendEvent } from "../processor/record.ts"
+import { appendValue } from "../processor/invocation.ts"
+import { toolDefinitionAddress } from "../processor/context-descriptor.ts"
+import { exportBundle, importBundle } from "../memory/bundle.ts"
+import { Conversation } from "../server/conversation.ts"
+
+test("conversation survives base movement and child selection, replays and identifies repeated messages by event", () => {
+  const memory = volatileMemory()
+  const target = appendValue(memory, {})
+  const origin = appendEvent(memory, { kind: "origin", target, argument: target })
+  const user = appendContent(memory, [{ kind: "text", text: "Open the browser" }])
+  const input = appendEvent(memory, { kind: "input", predecessor: origin, content: [{ kind: "text", text: "Open the browser" }], contentAddress: user })
+  const answer = appendContent(memory, [{ kind: "text", text: "Opening it." }])
+  const returned = appendEvent(memory, { kind: "return", predecessor: input, value: answer })
+  const read = (address: Parameters<typeof memory.get>[0]) => memory.get(address)
+  const before = new Conversation({ head: returned, read }).page()
+  const automatic = appendEvent(memory, { kind: "output", predecessor: returned, source: "machine", items: [{ kind: "invoke", tool: target, argument: target }] })
+  const frame = appendEvent(memory, { kind: "frame", request: automatic, slot: 0 })
+  const summary = appendContent(memory, [{ kind: "text", text: "INTERNAL SUMMARY" }])
+  const child = appendEvent(memory, { kind: "return", predecessor: frame, value: summary })
+  const selected = appendEvent(memory, { kind: "selection", predecessor: automatic, head: child })
+  assert.deepEqual(new Conversation({ head: selected, read }).page().messages, before.messages)
+  const joined = appendEvent(memory, { kind: "result", predecessor: selected, request: automatic, slot: 0, value: summary })
+  const moved = appendEvent(memory, { kind: "base", predecessor: joined, value: automatic })
+  assert.deepEqual(new Conversation({ head: moved, read }).page().messages, before.messages)
+  const repeated = appendEvent(memory, { kind: "input", predecessor: moved, content: [{ kind: "text", text: "Open the browser" }], contentAddress: user })
+  const page = new Conversation({ head: repeated, read }).page()
+  assert.equal(page.messages.length, 3)
+  assert.equal(page.messages[0]!.address, page.messages[2]!.address)
+  assert.notEqual(page.messages[0]!.id, page.messages[2]!.id)
+  const replay = volatileMemory()
+  const head = importBundle(replay, exportBundle(memory, repeated))
+  assert.deepEqual(new Conversation({ head, read: address => replay.get(address) }).page(), page)
+  assert.ok(!JSON.stringify(page).includes("INTERNAL SUMMARY"))
+})
+
+test("conversation retains tool result pairing and observed file attachments beyond a model base", () => {
+  const memory = volatileMemory()
+  const empty = appendValue(memory, {})
+  const origin = appendEvent(memory, { kind: "origin", target: empty, argument: empty })
+  const tool = toolDefinitionAddress(memory, { name: "read_file", description: "Read bytes", parameters: { type: "object" } })
+  const argument = appendValue(memory, { path: "/workspace/report.csv" })
+  const request = appendEvent(memory, { kind: "output", predecessor: origin, items: [{ kind: "invoke", tool, argument }] })
+  const file = memory.append(new TextEncoder().encode("x,y\n1,2\n"), [])
+  const result = appendEvent(memory, { kind: "result", predecessor: request, request, slot: 0, value: file })
+  const base = appendEvent(memory, { kind: "base", predecessor: result, value: result })
+  const words = appendContent(memory, [{ kind: "text", text: "Download [report](report.csv)." }])
+  const head = appendEvent(memory, { kind: "return", predecessor: base, value: words })
+  const page = new Conversation({ head, read: address => memory.get(address) }).page()
+  assert.equal(page.messages[0]!.role, "assistant")
+  assert.equal(page.messages[1]!.role, "tool")
+  assert.equal(page.messages[2]!.files?.[0]?.address, file.toString())
+  assert.equal(page.messages[2]!.files?.[0]?.name, "report.csv")
+  const binary = memory.append(new Uint8Array([0xff, 0xfe, 0x80]), [])
+  const binaryResult = appendEvent(memory, { kind: "result", predecessor: head, request, slot: 0, value: binary })
+  assert.doesNotThrow(() => new Conversation({ head: binaryResult, read: address => memory.get(address) }).page(), "arbitrary binary receipts cannot break the conversation endpoint")
+})

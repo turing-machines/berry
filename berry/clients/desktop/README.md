@@ -55,6 +55,9 @@ verifies the pinned Node archive against the vendor's SHA-256 manifest. Packagin
 refuses an OS/architecture mismatch. Windows emits NSIS, macOS DMG/ZIP and Linux
 AppImage/DEB. Windows installer creation on Linux requires build-host Wine;
 native Windows builds do not. This is not an end-user dependency.
+On this WSL development host, unpacked builds deploy under `C:\Berry\dev`;
+completed NSIS installers are copied into the existing `C:\Berry` directory.
+Deployment only stops its own unpacked executable, preserving installed apps.
 
 To build a specific architecture, prepare the matching runtime, export Glass,
 and pass the same architecture to electron-builder:

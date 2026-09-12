@@ -30,6 +30,7 @@ files:
       - '*.cjs'
 beforePack: ./before-pack.cjs
 afterSign: ./after-pack.cjs
+artifactBuildCompleted: ./after-artifact.cjs
 extraResources:
   - from: runtime
     to: runtime

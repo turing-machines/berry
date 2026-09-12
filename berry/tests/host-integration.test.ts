@@ -67,7 +67,7 @@ test("access policy runs before every data/control route and WebSocket upgrade",
   await f.server.listen(0)
   const base = `http://127.0.0.1:${f.server.address()!.port}`
   const before = f.runtime.world.head.toString()
-  for (const path of ["/state", "/trace", "/compile", "/data?address=bad", "/site/invalid/index.html", "/screen/frame?address=bad", "/browsers", "/casts"]) {
+  for (const path of ["/state", "/trace", "/compile", "/conversation", "/data?address=bad", "/site/invalid/index.html", "/screen/frame?address=bad", "/browsers", "/casts"]) {
     assert.equal((await fetch(base+path)).status, 401, path)
   }
   for (const path of ["/send", "/resume", "/interrupt", "/browser/open", "/cast/open", "/screen/input", "/model"]) {

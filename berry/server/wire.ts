@@ -51,6 +51,12 @@ export type WireBlock = Readonly<{
   edges: readonly string[]
 }>
 
+export type WireConversation = Readonly<{
+  head: string
+  messages: readonly (WireMessage & Readonly<{ id: string }>)[]
+  addresses: readonly string[]
+}>
+
 export type StatePage = Readonly<{
   head: string
   busy: boolean

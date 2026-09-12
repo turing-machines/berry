@@ -21,8 +21,7 @@ export const ChatPane = ({ machine, onMedia, onScreen }: Readonly<{
   const lastOffset = useRef(0)
   const [atTail, setAtTail] = useState(true)
   const [composerHeight, setComposerHeight] = useState(76)
-  // The first message is the invocation argument; machine observations ride the tail and rows hide them.
-  const messages = machine.context?.messages.slice(1) ?? []
+  const messages = machine.conversation?.messages ?? []
   const results = useMemo(() => new Map(messages.flatMap((message) => "call" in message ? [[message.call, message] as const] : [])), [messages])
   const answers = new Map<string, WireJson[]>()
   for (const message of messages) {
@@ -48,7 +47,7 @@ export const ChatPane = ({ machine, onMedia, onScreen }: Readonly<{
 
   const status = machine.busy ? "working" : machine.status
   const openScreen = (prefix: string): void => {
-    const addresses = machine.context?.addresses.filter(address => address.startsWith(prefix)) ?? []
+    const addresses = machine.conversation?.addresses.filter(address => address.startsWith(prefix)) ?? []
     if (addresses.length === 1) onScreen(addresses[0]!)
   }
   return (
@@ -61,9 +60,9 @@ export const ChatPane = ({ machine, onMedia, onScreen }: Readonly<{
         onScroll={onScroll}
         scrollEventThrottle={32}
       >
-        {machine.context === undefined && machine.error === undefined && <Text style={styles.empty}>Connecting to the machine…</Text>}
-        {machine.context !== undefined && messages.length === 0 && <Text style={styles.empty}>The machine is ready.</Text>}
-        {messages.map((message, index) => <FeedRow key={index} message={message} results={results} source={machine.data} onMedia={onMedia} onScreen={openScreen} answers={answers.get(message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />)}
+        {machine.conversation === undefined && machine.error === undefined && <Text style={styles.empty}>Connecting to the machine…</Text>}
+        {machine.conversation !== undefined && messages.length === 0 && <Text style={styles.empty}>The machine is ready.</Text>}
+        {messages.map(message => <FeedRow key={message.id} message={message} results={results} source={machine.data} onMedia={onMedia} onScreen={openScreen} answers={answers.get(message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />)}
         {machine.error !== undefined && <Text selectable style={styles.error}>{machine.error}</Text>}
       </ScrollView>
       <View style={styles.status}>

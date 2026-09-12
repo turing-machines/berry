@@ -17,6 +17,7 @@ import { answer, fault, headers } from "./answer.ts"
 import { inputContent } from "./input.ts"
 import { mediaParts, MessageMedia } from "./media.ts"
 import { Screens } from "./screen.ts"
+import { Conversation } from "./conversation.ts"
 import { SCREEN_SANDBOX, SCREEN_REPORT_BYTES } from "./wire.ts"
 import type { Browsers, BrowserPeer } from "../world/browser.ts"
 import type { Casts } from "../world/cast.ts"
@@ -396,6 +397,10 @@ export class BerryServer {
     }
     if (route === "GET /compile") {
       answer(response, 200, contextPage(this.#world), { "cache-control": "no-store" })
+      return
+    }
+    if (route === "GET /conversation") {
+      answer(response, 200, new Conversation(this.#world).page(), { "cache-control": "no-store" })
       return
     }
     if (route === "GET /screen" || route === "GET /screen/data" || route === "GET /screen/frame") {
