@@ -20,6 +20,7 @@ import { useMachine } from "./src/use-machine.ts"
 
 const entryDocument = documentOf()
 const DEFAULT_URL = defaultEndpoint(entryDocument?.querySelector('meta[name="berry-server"]')?.getAttribute("content"), entryDocument?.baseURI)
+const PROFILE = entryDocument?.querySelector('meta[name="berry-profile"]')?.getAttribute("content")
 const NARROW_BREAKPOINT = 700
 const SHELL_CHROME_CSS = [
   `#berry-titlebar{-webkit-app-region:drag;app-region:drag;padding-left:env(titlebar-area-x,0px);padding-right:calc(100vw - env(titlebar-area-x,0px) - env(titlebar-area-width,100vw))}`,
@@ -113,6 +114,13 @@ export default function App() {
             </View>
           </View>
           <View style={styles.actions}>
+            {PROFILE && <Pressable role="button" accessibilityLabel="Open profile" onPress={() => {
+              const shell = shellOf()
+              if (shell?.openProfile) void shell.openProfile()
+              else if (PROFILE === "/profile") globalThis.location.assign(PROFILE)
+            }} hitSlop={8}>
+              <Ionicons name="person-circle-outline" size={22} color={color.inkSecondary} />
+            </Pressable>}
             <Pressable role="button" accessibilityLabel="Open screens" onPress={() => {
               setDockContent({ kind: "screens", server })
               setUi(held => ({ ...held, dock: { ...held.dock, open: true } }))

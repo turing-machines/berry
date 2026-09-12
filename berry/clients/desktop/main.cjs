@@ -99,7 +99,7 @@ app.whenReady().then(() => {
     const file = url.pathname === "/" || url.pathname === "" ? "/index.html" : decodeURIComponent(url.pathname)
     const target = path.resolve(RENDERER, `.${file}`)
     if (!target.startsWith(`${RENDERER}${path.sep}`)) return new Response("Not found", { status: 404 })
-    if (DEV && file === "/index.html") return new Response(fs.readFileSync(target, "utf8").replace("<head>", `<head><meta name="berry-server" content="${DEV.machine}">`), { headers: { "content-type": "text/html; charset=utf-8" } })
+    if (DEV && file === "/index.html") return new Response(fs.readFileSync(target, "utf8").replace("<head>", `<head><meta name="berry-server" content="${DEV.machine}"><meta name="berry-profile" content="/profile">`), { headers: { "content-type": "text/html; charset=utf-8" } })
     return net.fetch(pathToFileURL(target).toString())
   })
 
@@ -137,7 +137,7 @@ app.whenReady().then(() => {
   if (stored.maximized) win.maximize()
   if (DEV_CLOUD) {
     const menu = Menu.buildFromTemplate([{ label: "Development", submenu: [
-      { label: "Plans and usage", accelerator: "CommandOrControl+Shift+D", click: () => { void win.loadURL(`${DEV_CLOUD}/__dev`) } },
+      { label: "Test accounts and diagnostics", accelerator: "CommandOrControl+Shift+D", click: () => { void win.loadURL(`${DEV_CLOUD}/__dev`) } },
       { role: "reload" }, { role: "toggleDevTools" },
     ] }])
     Menu.setApplicationMenu(menu)
@@ -180,6 +180,11 @@ app.whenReady().then(() => {
       if (target.origin !== DEV.machine || !event.senderFrame.url.startsWith("berry://app/")) return { ok: false, error: "refused" }
     }
     return browserHosts.bind(guest, wireUrl)
+  })
+  ipcMain.handle("account:open", async event => {
+    if (!DEV || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || !event.senderFrame.url.startsWith("berry://app/")) return { ok: false, error: "refused" }
+    await win.loadURL(`${DEV.cloud}/profile`)
+    return { ok: true }
   })
   ipcMain.handle("dev:connect", async event => {
     if (!DEV || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || new URL(event.senderFrame.url).origin !== DEV.cloud) return { ok: false, error: "refused" }
@@ -226,7 +231,7 @@ app.whenReady().then(() => {
   for (const event of ["close", "resized", "moved", "maximize", "unmaximize"]) {
     win.on(event, () => saveWindowState(win))
   }
-  void win.loadURL(DEV_CLOUD ? `${DEV_CLOUD}/__dev` : "berry://app/index.html")
+  void win.loadURL(DEV_CLOUD ? `${DEV_CLOUD}/account` : "berry://app/index.html")
 })
 
 app.on("window-all-closed", () => app.quit())

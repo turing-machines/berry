@@ -166,11 +166,13 @@ as Desktop, with a deployment-supplied default endpoint.
 
 With this private checkout installed, `npm run dev` builds and starts local Cloud
 (PostgreSQL, hosted machines, metered inference and account controls) at
-`http://127.0.0.1:8788/__dev`, and launches the packaged Desktop. After sign-in,
+`http://127.0.0.1:8788/account`, and launches the packaged Desktop. After sign-in,
 Desktop uses a local runtime at `http://127.0.0.1:8789`; its graph, files and
 processes remain local. Web opens a separate hosted machine. Both spend the
 account's shared inference allowance through scoped credentials.
-Choose a Trial, $19, $49 or $99 test account there. No subscription is charged;
+Profile contains account settings, plans/usage and security. Development test
+accounts (Trial, $19, $49 or $99) and the mailbox are isolated at `/__dev`, also
+accessible from the Desktop Development menu. No subscription is charged;
 configured providers still charge real token usage. `CLOUD_DEV_MODEL=fixture`
 explicitly selects responses without provider calls. `npm run dev:fresh` resets
 only the selected Cloud development instance; normal restarts preserve its data.

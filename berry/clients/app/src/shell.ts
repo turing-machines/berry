@@ -1,5 +1,6 @@
 export type BerryShellApi = Readonly<{
   shell: string
+  openProfile?: () => Promise<Readonly<{ ok: boolean; error?: string }>>
   paneHost?: (guest: number, wire: string) => Promise<Readonly<{ ok: boolean; error?: string }>>
   paneRelease?: (wire: string) => Promise<void>
   theme?: (appearance: Readonly<{

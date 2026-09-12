@@ -59,6 +59,12 @@ without it Glass retains its standalone loopback default. Browser requests keep
 same-origin credentials, including browser-managed cookies on media and sockets.
 Identity providers and subscription UI remain hosted composition concerns, not
 an alternate chat, screen or attachment renderer.
+The host may advertise `/profile` through `berry-profile` metadata. Glass only
+offers navigation; the hosted account surface owns profile categories, account
+edits, plan presentation and installation revocation. Native navigation is fixed
+by the shell's configured account origin and callable only by its own Glass.
+Normal hosted entry uses sign-in/registration, never developer account selectors.
+Opening profile is read-only: it neither provisions a machine nor issues credit.
 
 Desktop retains its local machine, including when paid inference uses Cloud.
 An explicit development launch supplies distinct loopback account-service and
