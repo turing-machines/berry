@@ -288,4 +288,8 @@ export class Composition {
     await this.world.shutdown()
     await this.#computerTools.shutdown()
   }
+
+  get activity(): Readonly<{ busy: boolean; processes: number; browsers: number; casts: number }> {
+    return { busy: this.world.busy, processes: this.#computerTools.running, browsers: this.browsers.list().length, casts: this.casts.list().length }
+  }
 }

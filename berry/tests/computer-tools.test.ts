@@ -596,12 +596,14 @@ test("a process that ends unasked is delivered once by the ledger: the observati
   try {
     const started = await observe(tools, memory, "spawn", { command: "sleep 0.3; echo bye; exit 2", waitMs: 50 })
     assert.equal(started["state"], "running")
+    assert.equal(tools.running, 1)
     const living = tools.ledger() as readonly Readonly<Record<string, unknown>>[]
     assert.equal(living.length, 1)
     assert.equal(living[0]!["state"], "running")
     assert.equal(living[0]!["command"], "sleep 0.3; echo bye; exit 2", "the ledger names the line the process runs")
     assert.ok(typeof living[0]!["liveness"] === "object" && living[0]!["liveness"] !== null, "a live entry carries its liveness since the last look")
     await new Promise((resolve) => setTimeout(resolve, 900))
+    assert.equal(tools.running, 0, "activity counting must leave the pending exit observation intact")
     const ended = tools.ledger() as readonly Readonly<Record<string, unknown>>[]
     assert.equal(ended.length, 1, "the end is delivered by the observation that follows it, unasked")
     assert.equal(ended[0]!["state"], "exited")

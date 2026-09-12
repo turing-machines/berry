@@ -183,6 +183,11 @@ export class ComputerTools {
     this.#foreground.clear()
   }
 
+  /** A read-only count; unlike the model ledger it consumes no exit observations. */
+  get running(): number {
+    return [...new Set([...this.#sessions.values(), ...this.#foreground])].filter(session => !session.exited).length
+  }
+
   #once(invocation: ToolInvocation, effect: () => Promise<Address>): Promise<Address> {
     const id = requestId(invocation.request, invocation.slot)
     const standing = this.#effects.get(id)

@@ -1681,6 +1681,13 @@ the running computation tree. Concurrent `resume` calls share that run's promise
 there is no queue of superseding runs. `resume` drives standing open work without
 fabricating an input event.
 
+Composition exposes a read-only activity summary derived from World busy state,
+live attached/foreground processes, browser sessions and published casts. Reading
+it never consumes the model's process-exit ledger or inspects graph contents. It
+is not a census of untracked OS descendants. An embedding host owns any idle
+policy and must atomically close admission when quiescing; local composition
+does not acquire an implicit parking timer or hosted scheduling policy.
+
 World may expose read-only context, Block, Bundle, head, and activity
 projections. It does not interpret Block data, mutate registers, choose Models,
 link source symbols, or maintain a second head. Host capabilities such as a
