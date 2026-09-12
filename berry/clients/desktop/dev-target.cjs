@@ -1,3 +1,6 @@
+const fs = require("node:fs")
+const path = require("node:path")
+
 /** An explicit loopback-only development target; ordinary distributions remain local. */
 function devTargets(args) {
   const read = flag => {
@@ -13,4 +16,28 @@ function devTargets(args) {
   if (!cloud || !machine || cloud === machine) throw new Error("Development requires distinct Cloud account and local machine origins")
   return { cloud, machine }
 }
-module.exports = { devTargets }
+
+// The shell owns its launch configuration. A taskbar/OS relaunch has no development
+// arguments; it must retain the same account partition and local machine endpoint.
+function desktopTarget(args, file) {
+  const supplied = devTargets(args)
+  if (args.includes("--berry-standalone")) {
+    if (supplied) throw new Error("Standalone and Cloud development targets cannot be combined")
+    fs.rmSync(file, { force: true })
+    return undefined
+  }
+  if (supplied) {
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(`${file}.next`, JSON.stringify(supplied), { mode: 0o600 })
+    fs.renameSync(`${file}.next`, file)
+    return supplied
+  }
+  let stored
+  try { stored = fs.readFileSync(file, "utf8") }
+  catch (error) { if (error.code === "ENOENT") return undefined; throw error }
+  const target = JSON.parse(stored)
+  if (!target || typeof target.cloud !== "string" || typeof target.machine !== "string" || Object.keys(target).length !== 2) throw new Error("Invalid saved Desktop development target")
+  return devTargets([`--berry-dev-cloud=${target.cloud}`, `--berry-dev-machine=${target.machine}`])
+}
+
+module.exports = { devTargets, desktopTarget }

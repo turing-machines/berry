@@ -84,6 +84,11 @@ the native shell then loads its packaged Glass at `berry://app` with the local
 machine endpoint. Human credentials never accompany browser-host sockets or
 local machine requests. A paid plan's identity and budget belong to the account;
 neither location nor credential issuance creates a second budget or merges machines.
+The shell retains an explicitly selected development target in its native user
+configuration. Relaunching its executable without arguments restores the same
+account origin, session partition and local machine endpoint. A fresh installation
+remains standalone; an explicit standalone launch clears the saved target. This
+configuration carries no credentials and does not discover or choose a machine.
 
 ## 2. Address
 

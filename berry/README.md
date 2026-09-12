@@ -178,7 +178,10 @@ explicitly selects responses without provider calls. `npm run dev:fresh` resets
 only machine data and test usage in the selected Cloud development instance;
 accounts, linked sign-in methods and sessions survive. Normal restarts preserve all data.
 `npm run dev:local` keeps standalone development against `.berry`; without the
-private submodule `npm run dev` also remains standalone. See the private
+private submodule `npm run dev` also remains standalone. Desktop remembers the
+explicit development endpoints so reopening it from the taskbar keeps the same
+account session and local machine. Launch `Berry.exe --berry-standalone` to clear
+that selection and return to the standalone endpoint. See the private
 `cloud/docs/development.md` for host requirements and configuration.
 
 `npm run build` emits the supported `berry-machine` package API from `public.ts`,

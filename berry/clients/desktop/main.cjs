@@ -16,10 +16,10 @@ const { pathToFileURL } = require("node:url")
 const { externalHttpUrl } = require("./utils/url.cjs")
 const { parseJson } = require("./utils/parse-json.cjs")
 const { BrowserHosts } = require("./browser-host.cjs")
-const { devTargets } = require("./dev-target.cjs")
+const { desktopTarget } = require("./dev-target.cjs")
 const { AccountLogin } = require("./account-login.cjs")
 const { openAccountBrowser } = require("./account-browser.cjs")
-const DEV = devTargets(process.argv)
+const DEV = desktopTarget(process.argv, path.join(app.getPath("userData"), "development-target.json"))
 const DEV_CLOUD = DEV?.cloud
 
 // berry://app is an origin no web page can bear, so the server's endpoint can
