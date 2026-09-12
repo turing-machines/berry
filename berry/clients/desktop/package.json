@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "description": "A local Berry machine and workspace",
+  "homepage": "https://github.com/turing-machines/berry",
   "author": "Turing Machines",
   "main": "main.cjs",
   "scripts": {

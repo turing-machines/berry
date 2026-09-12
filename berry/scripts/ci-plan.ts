@@ -16,8 +16,10 @@ const find = async (name: string): Promise<string> => {
   for (const artifact of data.artifacts) {
     if (artifact.name !== name || artifact.expired || artifact.workflow_run?.head_branch !== "main"
       || String(artifact.workflow_run?.head_repository_id) !== process.env["GITHUB_REPOSITORY_ID"]) continue
-    const run = await api<{ conclusion: string; event: string }>(`actions/runs/${artifact.workflow_run.id}`)
-    if (run.conclusion === "success" && run.event === "push") return String(artifact.id)
+    const run = await api<{ event: string; path: string }>(`actions/runs/${artifact.workflow_run.id}`)
+    // Publication follows verification/build in this trusted main workflow.
+    // A different platform's failure cannot invalidate this completed artifact.
+    if (run.event === "push" && run.path === ".github/workflows/desktop.yml") return String(artifact.id)
   }
   return ""
 }
