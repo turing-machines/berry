@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld("berryShell", {
   devConnect: () => ipcRenderer.invoke("dev:connect"),
   openProfile: () => ipcRenderer.invoke("account:open"),
   socialSignIn: provider => ipcRenderer.invoke("account:social", provider),
+  cancelSocialSignIn: () => ipcRenderer.invoke("account:social-cancel"),
   // The client HANDS its resolved appearance so the native window
   // chrome — the caption buttons on the hidden title bar — wears the
   // same color scheme as the page. Fire-and-forget.

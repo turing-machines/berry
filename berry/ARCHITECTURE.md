@@ -71,6 +71,11 @@ the identity database and signing secret are not machine runtime state.
 Desktop social sign-in uses an external browser and a bounded, unpredictable
 loopback callback. The hosted account service exchanges a single-use credential
 into the shell's account session; it never forwards that session to the machine.
+The shell requests a separate window of installed Chrome with its existing profile.
+On Windows it sizes and observes that new native window; closing it cancels the
+attempt. Browser sign-in never locks out email. Cancellation retires the callback
+before admitting another attempt, and late results cannot navigate or overwrite
+the UI after the user switches methods. No provider page inherits shell privileges.
 
 Desktop retains its local machine, including when paid inference uses Cloud.
 An explicit development launch supplies distinct loopback account-service and

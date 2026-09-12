@@ -18,6 +18,7 @@ const { parseJson } = require("./utils/parse-json.cjs")
 const { BrowserHosts } = require("./browser-host.cjs")
 const { devTargets } = require("./dev-target.cjs")
 const { AccountLogin } = require("./account-login.cjs")
+const { openAccountBrowser } = require("./account-browser.cjs")
 const DEV = devTargets(process.argv)
 const DEV_CLOUD = DEV?.cloud
 
@@ -165,7 +166,7 @@ app.whenReady().then(() => {
   })
 
   const browserHosts = new BrowserHosts(WebSocket)
-  const accountLogin = DEV ? new AccountLogin({ origin: DEV.cloud, open: url => shell.openExternal(url), redeem: async (token, signal) => {
+  const accountLogin = DEV ? new AccountLogin({ origin: DEV.cloud, open: openAccountBrowser, redeem: async (token, signal) => {
     const response = await win.webContents.session.fetch(`${DEV.cloud}/api/auth/one-time-token/verify`, {
       method: "POST", headers: { origin: DEV.cloud, "content-type": "application/json" },
       body: JSON.stringify({ token }), credentials: "include", signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
@@ -178,9 +179,13 @@ app.whenReady().then(() => {
     if (!DEV || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || new URL(event.senderFrame.url).origin !== DEV.cloud) return { ok: false, error: "refused" }
     try {
       await accountLogin.run(provider)
-      void win.loadURL(`${DEV.cloud}/account`)
       return { ok: true }
     } catch (error) { return { ok: false, error: error.message } }
+  })
+  ipcMain.handle("account:social-cancel", async event => {
+    if (!DEV || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || new URL(event.senderFrame.url).origin !== DEV.cloud) return { ok: false, error: "refused" }
+    await accountLogin.cancel()
+    return { ok: true }
   })
   win.once("closed", () => browserHosts.close())
   ipcMain.handle("pane:host", (event, guestId, wireUrl) => {

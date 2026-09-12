@@ -1,11 +1,15 @@
 appId: dev.berry.machine
 productName: Berry
+asarUnpack:
+  - account-browser.ps1
 directories:
   output: release
 files:
   - main.cjs
   - dev-target.cjs
   - account-login.cjs
+  - account-browser.cjs
+  - account-browser.ps1
   - preload.cjs
   - browser-host.cjs
   - page-protocol.cjs
