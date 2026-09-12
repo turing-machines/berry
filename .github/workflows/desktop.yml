@@ -2,9 +2,9 @@ name: Berry builds
 on:
   push:
     branches: [main]
-    paths: [berry/**, .github/workflows/desktop.yml]
+    paths: [berry/**, '!berry/cloud', '!berry/cloud/**', .github/workflows/desktop.yml]
   pull_request:
-    paths: [berry/**, .github/workflows/desktop.yml]
+    paths: [berry/**, '!berry/cloud', '!berry/cloud/**', .github/workflows/desktop.yml]
   workflow_dispatch:
 permissions:
   contents: read
