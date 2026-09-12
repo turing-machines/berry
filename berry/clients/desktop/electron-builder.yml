@@ -5,6 +5,7 @@ directories:
 files:
   - main.cjs
   - dev-target.cjs
+  - account-login.cjs
   - preload.cjs
   - browser-host.cjs
   - page-protocol.cjs

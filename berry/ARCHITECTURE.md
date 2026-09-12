@@ -65,6 +65,12 @@ edits, plan presentation and installation revocation. Native navigation is fixed
 by the shell's configured account origin and callable only by its own Glass.
 Normal hosted entry uses sign-in/registration, never developer account selectors.
 Opening profile is read-only: it neither provisions a machine nor issues credit.
+Development data reset preserves account identity and linked authentication
+methods. Machine graphs/files, placement and test usage may be reset independently;
+the identity database and signing secret are not machine runtime state.
+Desktop social sign-in uses an external browser and a bounded, unpredictable
+loopback callback. The hosted account service exchanges a single-use credential
+into the shell's account session; it never forwards that session to the machine.
 
 Desktop retains its local machine, including when paid inference uses Cloud.
 An explicit development launch supplies distinct loopback account-service and

@@ -17,6 +17,7 @@ const { externalHttpUrl } = require("./utils/url.cjs")
 const { parseJson } = require("./utils/parse-json.cjs")
 const { BrowserHosts } = require("./browser-host.cjs")
 const { devTargets } = require("./dev-target.cjs")
+const { AccountLogin } = require("./account-login.cjs")
 const DEV = devTargets(process.argv)
 const DEV_CLOUD = DEV?.cloud
 
@@ -164,6 +165,23 @@ app.whenReady().then(() => {
   })
 
   const browserHosts = new BrowserHosts(WebSocket)
+  const accountLogin = DEV ? new AccountLogin({ origin: DEV.cloud, open: url => shell.openExternal(url), redeem: async (token, signal) => {
+    const response = await win.webContents.session.fetch(`${DEV.cloud}/api/auth/one-time-token/verify`, {
+      method: "POST", headers: { origin: DEV.cloud, "content-type": "application/json" },
+      body: JSON.stringify({ token }), credentials: "include", signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+    })
+    await response.body?.cancel()
+    if (!response.ok) throw new Error("Sign-in exchange failed")
+  } }) : undefined
+  win.once("closed", () => accountLogin?.close())
+  ipcMain.handle("account:social", async (event, provider) => {
+    if (!DEV || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || new URL(event.senderFrame.url).origin !== DEV.cloud) return { ok: false, error: "refused" }
+    try {
+      await accountLogin.run(provider)
+      void win.loadURL(`${DEV.cloud}/account`)
+      return { ok: true }
+    } catch (error) { return { ok: false, error: error.message } }
+  })
   win.once("closed", () => browserHosts.close())
   ipcMain.handle("pane:host", (event, guestId, wireUrl) => {
     if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || typeof guestId !== "number" || typeof wireUrl !== "string" || !/^wss?:\/\/[^/]+\/browser\/[^/]+\/host\?client=/.test(wireUrl)) {

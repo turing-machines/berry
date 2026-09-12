@@ -175,7 +175,8 @@ accounts (Trial, $19, $49 or $99) and the mailbox are isolated at `/__dev`, also
 accessible from the Desktop Development menu. No subscription is charged;
 configured providers still charge real token usage. `CLOUD_DEV_MODEL=fixture`
 explicitly selects responses without provider calls. `npm run dev:fresh` resets
-only the selected Cloud development instance; normal restarts preserve its data.
+only machine data and test usage in the selected Cloud development instance;
+accounts, linked sign-in methods and sessions survive. Normal restarts preserve all data.
 `npm run dev:local` keeps standalone development against `.berry`; without the
 private submodule `npm run dev` also remains standalone. See the private
 `cloud/docs/development.md` for host requirements and configuration.
