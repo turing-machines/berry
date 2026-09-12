@@ -170,6 +170,9 @@ With this private checkout installed, `npm run dev` builds and starts local Clou
 Desktop uses a local runtime at `http://127.0.0.1:8789`; its graph, files and
 processes remain local. Web opens a separate hosted machine. Both spend the
 account's shared inference allowance through scoped credentials.
+`npm run dev:cloud` starts this local stack without opening Desktop. Open
+`http://127.0.0.1:8788/account` yourself or connect the installed Desktop.
+Use `npm run dev:cloud -- --fresh` for an explicit machine-data reset.
 Profile contains account settings, plans/usage and security. Development test
 accounts (Trial, $19, $49 or $99) and the mailbox are isolated at `/__dev`, also
 accessible from the Desktop Development menu. No subscription is charged;
