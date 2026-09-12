@@ -155,7 +155,7 @@ test("file tools admit exact bytes, compare edits, and round-trip directory grap
     const nestedFile = nested?.kind === "directory" ? nested.entries[0]?.value : undefined
     assert.equal(nestedFile?.kind === "file" ? text(nestedFile.read()) : undefined, "B")
     files.write("copy/extra.txt", file("extra"))
-    await assert.rejects(exportDirectory.execute(memory, invocation(memory, exportDirectory, copyArgument)), /export_directory refused: copy already stands with different content; remove it with bash \(rm -r\) or export to another path/)
+    await assert.rejects(exportDirectory.execute(memory, invocation(memory, exportDirectory, copyArgument)), /export_directory refused: copy already stands with different content; remove it with exec using the attached shell or export to another path/)
     const fileAsGraph = materialize(memory, context([observed]), { path: "elsewhere", from: reference(observed) }, "export_directory arguments")
     await assert.rejects(exportDirectory.execute(memory, invocation(memory, exportDirectory, fileAsGraph)), new RegExp(`export_directory\\.from must name a directory graph as import_directory returned it; ${reference(observed)} is not one \\(11 bytes, 0 edges\\)`))
     const fileAsDestination = materialize(memory, context([graph]), { path: "note.txt", from: reference(graph) }, "export_directory arguments")
@@ -176,7 +176,7 @@ test("import_directory admits the whole tree before its first Block and names th
   const overBytes = selected(small, "import_directory")
   const bytesInvocation = invocation(memory, overBytes, argument)
   const beforeBytes = appends
-  await assert.rejects(overBytes.execute(memory, bytesInvocation), /^Error: import_directory copies every file under tree into memory and its files exceed the 32-byte limit at tree\/nested\/big\.bin\. To see what a directory holds, list it with bash/, "the refusal opens with the tool's name and names the entry that crossed the limit")
+  await assert.rejects(overBytes.execute(memory, bytesInvocation), /^Error: import_directory copies every file under tree into memory and its files exceed the 32-byte limit at tree\/nested\/big\.bin\. To see what a directory holds, list it with exec/, "the refusal opens with the tool's name and names the entry that crossed the limit")
   assert.equal(appends, beforeBytes)
 
   const overEntries = selected(new FileTools(files, { bytes: 1_000_000, entries: 2, depth: 32 }), "import_directory")
@@ -192,10 +192,10 @@ test("import_directory admits the whole tree before its first Block and names th
   await assert.rejects(admitted.execute(memory, invocation(memory, admitted, materialize(memory, context(), { path: "tree/smal.txt" }, "import_directory arguments"))), /filesystem value does not stand: tree\/smal\.txt; tree holds small\.txt, nested/, "an absent import path names what stands nearest, as read_file does")
 
   const read = selected(new FileTools(files, limits), "read_file")
-  await assert.rejects(read.execute(memory, invocation(memory, read, argument)), /read_file reads one file and tree is a directory\. To see what a directory holds, list it with bash/)
+  await assert.rejects(read.execute(memory, invocation(memory, read, argument)), /read_file reads one file and tree is a directory\. To see what a directory holds, list it with exec/)
   const bigFiles: Files = { read: (path) => path === "tree/nested/big.bin" ? file("x".repeat(64)) : undefined, write: () => undefined }
   const smallRead = selected(new FileTools(bigFiles, { bytes: 32, entries: 1_000, depth: 32 }), "read_file")
-  await assert.rejects(smallRead.execute(memory, invocation(memory, smallRead, materialize(memory, context(), { path: "tree/nested/big.bin" }, "read_file arguments"))), /tree\/nested\/big\.bin is 64 bytes, past read_file's 32-byte limit; read a part of it with bash \(head -c, sed -n\)/)
+  await assert.rejects(smallRead.execute(memory, invocation(memory, smallRead, materialize(memory, context(), { path: "tree/nested/big.bin" }, "read_file arguments"))), /tree\/nested\/big\.bin is 64 bytes, past read_file's 32-byte limit; read a part of it with exec using the attached shell/)
 })
 
 /** The tool list is the surface: the descriptor holds the file tools by the addresses of their definitions. */
@@ -589,9 +589,9 @@ test("from names content: a write receipt or a call argument given as from is re
   await assert.rejects(call({ path: "note.txt", from: reference(receipt) }, [receipt]), new RegExp(`write_file\\.from names a write receipt, not content: the file it names stands at ${reference(content)}; pass that reference as from`))
   const argument = memory.append(encodeJson({ path: "note.txt", text: "hello\n" }), [])
   await assert.rejects(call({ path: "note.txt", from: reference(argument) }, [argument]), /write_file\.from names a call argument, not content: its text is the content, pass it as text/)
-  // A receipt of any tool says what an act did; it is never the bytes of a file (a bash receipt was written over a WAL).
-  const bash = memory.append(encodeJson({ exitCode: 0, ms: 3, cwd: "/app", stdout: "hello\n", stderr: "", journal: "/logs/j/abc:0" }), [])
-  await assert.rejects(call({ path: "note.txt", from: reference(bash) }, [bash]), /write_file\.from names a tool receipt, not content: a receipt says what an act did; a file's bytes stand at the address the receipt's files field names \(stood or earlier\), a stream that rested as its own Block at the address its stdout or stderr names, and text shown inline is passed as text/)
+  // A receipt of any tool says what an act did; it is never the bytes of a file (a exec receipt was written over a WAL).
+  const exec = memory.append(encodeJson({ exitCode: 0, ms: 3, cwd: "/app", stdout: "hello\n", stderr: "", journal: "/logs/j/abc:0" }), [])
+  await assert.rejects(call({ path: "note.txt", from: reference(exec) }, [exec]), /write_file\.from names a tool receipt, not content: a receipt says what an act did; a file's bytes stand at the address the receipt's files field names \(stood or earlier\), a stream that rested as its own Block at the address its stdout or stderr names, and text shown inline is passed as text/)
   const process = memory.append(encodeJson({ process: "request:0", state: "exited", events: [{ exit: { code: 0, signal: null } }], delivered: { stdout: 0, stderr: 0 } }), [])
   await assert.rejects(call({ path: "note.txt", from: reference(process) }, [process]), /from names a tool receipt, not content/)
   assert.equal(standing, "", "nothing was written")

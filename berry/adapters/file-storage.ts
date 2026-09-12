@@ -6,6 +6,9 @@ import { Address } from "../memory/address.ts"
 import type { ByteStorage } from "../memory/memory.ts"
 
 const synchronize = (directory: string): void => {
+  // Win32 does not expose POSIX directory fsync through Node. File bytes are
+  // flushed before the atomic hard-link publication on every platform.
+  if (process.platform === "win32") return
   const descriptor = openSync(directory, "r")
   try {
     fsyncSync(descriptor)

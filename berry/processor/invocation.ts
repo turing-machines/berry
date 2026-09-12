@@ -106,7 +106,7 @@ const canonicalValue = (context: Context, value: Json): Json =>
 export const materialize = (memory: Memory, context: Context, value: Json, name: string): Address => {
   // The window's fold marker is a reference to text the window did not show, never text: an argument that carries it
   // would write the notation as bytes.
-  if (JSON.stringify(value).includes(FOLD_WORDS)) throw new Error(`${name} carries the window's fold marker ("[N ${FOLD_WORDS} sha256:...]"), the window's notation for text it did not show, not text: send the whole text${name.startsWith("bash") ? "; a line that long goes to the computer as a file, write_file {path, from} naming the Block that holds it whole, and one short line runs it" : ", or name the Block that holds it whole with from"}`)
+  if (JSON.stringify(value).includes(FOLD_WORDS)) throw new Error(`${name} carries the window's fold marker ("[N ${FOLD_WORDS} sha256:...]"), the window's notation for text it did not show, not text: read the referenced value and supply complete arguments following this tool's schema`)
   return appendValue(memory, canonicalValue(context, value), name, (reference, path) => { visibleAddress(context, reference, path, (address) => memory.get(address) !== undefined) })
 }
 

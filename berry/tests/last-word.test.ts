@@ -27,7 +27,7 @@ test("the last word is asked again: a rejected generation does not count against
   const workerModel: Model = { generate: async (context: Context) => {
     workerTurns += 1
     if (workerTurns === 1) return ScriptedModel.call("store", { value: "first" })
-    if (workerTurns === 2) return { items: [{ kind: "call", tool: "bash", arguments: { command: "echo" } }], finishReason: "tool" }
+    if (workerTurns === 2) return { items: [{ kind: "call", tool: "exec", arguments: { command: "echo" } }], finishReason: "tool" }
     assert.equal(context.toolChoice, "none", "the frame's last generation accepts no call")
     return ScriptedModel.say("the worker's return")
   } }

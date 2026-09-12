@@ -1,6 +1,6 @@
 import { compareText } from "../utils/text.ts"
 import { closeSync, constants, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeSync } from "node:fs"
-import { dirname, isAbsolute, relative, resolve, sep, join } from "node:path"
+import { dirname, isAbsolute, relative, resolve, sep, join, parse } from "node:path"
 import type { Files, FileStat, FileValue } from "../world/files.ts"
 
 export type FileSystemOptions = Readonly<{
@@ -9,7 +9,7 @@ export type FileSystemOptions = Readonly<{
   create?: boolean
   spellings?: Readonly<Record<string, string>>
   /** The directory no path may leave; the root itself unless the host is the sandbox, when it is the host's root. */
-  confinement?: string
+  confinement?: string | false
 }>
 
 
@@ -21,7 +21,7 @@ const UNSURVEYED: ReadonlySet<string> = new Set([".git", "node_modules", ".tmp",
 
 export class FileSystem implements Files {
   readonly #root: string
-  readonly #confinement: string
+  readonly #confinement: string | false
   readonly #spellings: readonly (readonly [string, string])[]
   #temporary = 0
 
@@ -31,8 +31,8 @@ export class FileSystem implements Files {
     const stat = lstatSync(root)
     if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error("filesystem root must be a directory")
     this.#root = realpathSync(root)
-    const confinement = options.confinement === undefined ? this.#root : realpathSync(resolve(options.confinement))
-    if (!inside(confinement, this.#root)) throw new Error("filesystem root must lie within its confinement")
+    const confinement = options.confinement === false ? false : options.confinement === undefined ? this.#root : realpathSync(resolve(options.confinement))
+    if (confinement !== false && !inside(confinement, this.#root)) throw new Error("filesystem root must lie within its confinement")
     this.#confinement = confinement
     this.#spellings = Object.freeze(Object.entries(options.spellings ?? {}).map(([spoken, host]) => {
       const target = resolve(host)
@@ -197,12 +197,15 @@ export class FileSystem implements Files {
   }
 
   #confined(target: string, spoken: string): void {
-    if (!inside(this.#confinement, target)) throw new Error(`filesystem path escapes its root: ${spoken}`)
+    if (this.#confinement !== false && !inside(this.#confinement, target)) throw new Error(`filesystem path escapes its root: ${spoken}`)
+    // Alternate streams and Win32 device names are not regular file values.
+    if (process.platform === "win32") for (const part of target.slice(parse(target).root.length).split(sep)) this.#segment(part)
   }
 
   #ancestors(target: string, spoken: string): void {
-    const trail = relative(this.#confinement, target).split(sep).filter((part) => part !== "")
-    let cursor = this.#confinement
+    const root = this.#confinement === false ? parse(target).root : this.#confinement
+    const trail = relative(root, target).split(sep).filter((part) => part !== "")
+    let cursor = root
     for (const part of trail.slice(0, -1)) {
       cursor = resolve(cursor, part)
       const stat = lstatSync(cursor)
@@ -211,8 +214,9 @@ export class FileSystem implements Files {
   }
 
   #parents(target: string, spoken: string): void {
-    const trail = relative(this.#confinement, target).split(sep).filter((part) => part !== "")
-    let cursor = this.#confinement
+    const root = this.#confinement === false ? parse(target).root : this.#confinement
+    const trail = relative(root, target).split(sep).filter((part) => part !== "")
+    let cursor = root
     for (const part of trail) {
       this.#segment(part)
       cursor = resolve(cursor, part)
@@ -224,6 +228,7 @@ export class FileSystem implements Files {
 
   #segment(name: string): void {
     if (name === "" || name === "." || name === ".." || name.includes("/") || name.includes("\\") || name.includes("\0")) throw new Error(`filesystem name is not one segment: ${name}`)
+    if (process.platform === "win32" && (/[<>:"|?*\u0000-\u001f]/.test(name) || /[. ]$/.test(name) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name))) throw new Error(`filesystem name is not a regular Windows file: ${name}`)
   }
 
   static #missing(error: unknown): boolean {

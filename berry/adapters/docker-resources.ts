@@ -8,6 +8,7 @@ import type { Files, FileStat } from "../world/files.ts"
 
 /** One container namespace supplies both existing public resource ports. */
 export class DockerResources implements Computer {
+  readonly description = "Bash with pipefail inside the Linux container. Use $NAME for environment variables and Bash syntax."
   readonly files: Files
   readonly #sandbox: DockerSandbox
   readonly #id: string

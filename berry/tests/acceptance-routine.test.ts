@@ -48,7 +48,7 @@ test("acceptance is shared seed source; its clean frame reads addressed inputs a
   assert.doesNotMatch(JSON.stringify(context), /PRIVATE_CALLER_THOUGHT/)
   assert.deepEqual(context.tools.map(tool => tool.name), ["load", "store", "history", "diff", "referrers", "call"])
   for (const address of [task, correction, evidence]) assert.ok(context.addresses.includes(address.toString()))
-  const refused = processor.step(processor.state(child), ScriptedModel.call("bash", { command: "true" }))
+  const refused = processor.step(processor.state(child), ScriptedModel.call("exec", { command: "true" }))
   assert.equal(readEvent(memory, refused).kind, "rejection", "the review has no implicit computer capability")
   const review = { task: reference(task), criteria: [{ condition: "Each order uses its own crates of capacity 12", check: "Round each order before summing", evidence: [reference(evidence)], status: "unverified", gap: "Aggregate rounding does not test separate orders" }], next_check: "Use two orders smaller than a crate whose sum exceeds a crate" }
   const returned = processor.step(processor.state(child), ScriptedModel.say(JSON.stringify(review)))
@@ -73,7 +73,7 @@ test("production Composition boots the complete shell seed and shared routine te
     assert.match(context.system, /available skills/)
     assert.doesNotMatch(context.system, /# focused routines/)
     for (const name of ["language", "workflow", "compact", "build"]) assert.ok(context.tools.some(tool => tool.name === name), name)
-    for (const name of ["acceptance", "diagnose", "counterexample", "replan", "bash", "read_file", "write_file", "edit_file"]) assert.ok(!context.tools.some(tool => tool.name === name), `${name} is deferred`)
+    for (const name of ["acceptance", "diagnose", "counterexample", "replan", "exec", "read_file", "write_file", "edit_file"]) assert.ok(!context.tools.some(tool => tool.name === name), `${name} is deferred`)
     const restored = volatileMemory()
     const head = importBundle(restored, composition.world.export())
     const origin = readEvent(restored, head)

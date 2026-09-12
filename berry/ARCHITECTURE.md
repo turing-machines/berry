@@ -94,6 +94,28 @@ account origin, session partition and local machine endpoint. A fresh installati
 remains standalone; an explicit standalone launch clears the saved target. This
 configuration carries no credentials and does not discover or choose a machine.
 
+An independently installed Desktop owns its local backend through LocalDesktop
+and LocalRuntime. The distribution carries the public compiled package, its
+locked production dependencies, and a checksum-verified vendor Node executable
+for its target OS/architecture. Neither a private repository nor an external
+development server, WSL, Docker or a preinstalled Node is a boot dependency.
+The native shell owns single-instance admission, encrypted provider settings,
+bounded backend startup/shutdown and the child IPC lease. Boot credentials cross
+only that IPC into ModelFactory; they are not process arguments, tool environment
+or graph values. Losing the native parent ends the backend. A crash returns to
+setup; restarting opens the selected graph without replaying operator input.
+The backend publishes its loopback origin only after owning the listener; it
+never trusts a saved port as proof that the expected machine occupies it.
+Desktop explicitly composes processLifetime: machine: orderly shutdown stops
+all attached sessions and foreground work through ComputerTools. A shared host
+may instead keep sessions on its computer. This lifecycle policy does not imply
+OS containment or termination of descendants which escaped their attachment.
+Local BYOK setup and restored graphs require no account or online startup check.
+The OS credential adapter refuses plaintext persistence, including Electron's
+basic_text backend; when protected storage is unavailable keys live for this
+application session only. Account pairing and paid credential renewal remain
+separate Cloud-client responsibilities, not machine operations.
+
 ## 2. Address
 
 An `Address` is exactly 32 bytes:
@@ -1364,7 +1386,7 @@ File bytes become ordinary
 Blocks; directory structure uses the application graph protocol in section 7.
 A directory import is admitted whole, against the byte, entry and depth limits,
 before its first Block: a refused tree leaves no trace, and the refusal names
-the listing road (bash) and the single-file road (`read_file`).
+the listing road (exec) and the single-file road (`read_file`).
 `web_search` and `web_fetch` are connected adapter tools over HTTP. Search
 results and finite HTTP observations are canonical JSON leaf Blocks; every
 successful GET admits the exact response bytes as an ordinary leaf Block.
@@ -1698,7 +1720,7 @@ computer spells it, byte writes, stdin close, ordered output events, an exit
 that names the processes the line left alive in its group where the computer
 can see them, termination, and release. `ComputerTools` alone owns the live
 process table and projects that port as four atomic tools. The receipt names
-the shell's facts: a bash receipt carries the directory the line started in,
+the shell's facts: an exec receipt carries the directory the line started in,
 the calls launched alongside it by the same generation (`concurrent`), the
 survivors it left (`left`, with the words that they are the computer's and
 untracked), and on the wall that the line's process group was ended with the
@@ -1716,7 +1738,7 @@ irreversible from the record: the world at birth appends the workspace's
 regular files within `BERRY_WORLD_BYTES` (64 MiB in all, `BERRY_FILE_BYTES`
 each) at every power-on, content-addressed so an unchanged file costs nothing;
 a file read_file, write_file or edit_file touched is seen at the address of
-its bytes; and every bash line's receipt names, from a survey of the workspace
+its bytes; and every exec line's receipt names, from a survey of the workspace
 before and after it (`world/workspace.ts`, `Files.survey`, never entering
 .git, node_modules, .tmp or .berry), the files it created, changed or removed.
 Absence proves creation only with a complete before survey, and removal only
@@ -1737,7 +1759,7 @@ File tools recognize process receipts by these emitted fields, never by an
 obsolete success flag; passing a receipt as file content names the road to its
 actual file or stream bytes instead of writing the receipt over an artifact.
 A signal actually observed at process exit is spelled with its meaning; an event past
-the inline bound rests as a Block the receipt names, like a bash stream, so a
+the inline bound rests as a Block the receipt names, like an exec stream, so a
 burst never hides the exit. Liveness rides the receipt of a process that goes
 on: the computer states the kernel's numbers on its process group, the CPU
 time used and the bytes written to files since the previous look (since the
@@ -1785,6 +1807,23 @@ file paths belong to the same container namespace. Only an explicitly supplied
 DockerWorkspace may mount persistent data at /workspace; arbitrary host paths and
 the control-plane environment do not cross this boundary. The stock local HostComputer
 remains the default Computer implementation.
+
+HostComputer owns the shared journal, byte streams, process attachments and
+workspace paths. An explicit HostPlatform supplies the command language, launch
+flags, optional OS observations and process termination. LinuxPlatform reads
+/proc; PosixPlatform supplies macOS Bash and process-group termination;
+WindowsPlatform uses native Windows PowerShell with a supplied SystemRoot,
+PATHEXT and ComSpec, UTF-8 output and bounded taskkill tree termination.
+Unavailable process metrics are absent, never fabricated Linux measurements.
+The connected foreground tool is exec, with the attached Computer's description;
+spawn uses that same command language. Source instructions defer to the offered
+language. Neither Processor nor argument decoding branches on tool names or OS.
+The former bash tool name is not an alias; an older development seed must be
+replaced by explicitly starting a fresh machine, not by rewriting its graph.
+Native local execution has the user's OS permissions and is not a sandbox.
+Windows tree termination observes descendants of the living root; it is not
+Job Object containment and cannot promise capture of detached descendants.
+Isolated Linux and Docker execution retain their distinct explicit host policy.
 
 Docker attachments have bounded framing, output queues and control waits. Release
 closes the attachment while its command and journal remain in the sandbox;
@@ -1894,7 +1933,7 @@ process. The host computer gives every launch its output as files on the
 computer and reads them, never as pipes the machine holds, so letting a process
 go costs it nothing and a background child a shell line leaves behind does not
 hold the line. The isolated computer is a sandbox that ends with the machine,
-by its own declaration, and every process in it ends with the sandbox. `bash` runs one command line
+by its own declaration, and every process in it ends with the sandbox. `exec` runs one command line
 to termination: its receipt is data whatever the status (`exitCode`,
 `signal`, `ms`, both streams), a stream past the inline bound rests once as its
 own Block the receipt names with its head, and the foreground wall is data too:
@@ -1937,11 +1976,15 @@ hidden host state is masked and made read-only before workspace bindings can
 cover its host path. Locating state beneath host `/tmp` must not prevent commands
 from starting or expose the hidden state through the sandbox's `/tmp`.
 without isolation neither the file port nor the shell translates a path, and
-the file port's confinement is the host's root, as the shell's is: a spoken path
+the file port explicitly admits native host paths (including Windows volumes), as the shell does: a spoken path
 means one thing in both, and relative paths still resolve in the workspace. File tools alone translate that algebra to and
 from ordinary graph values, enforce explicit byte, entry, and depth limits,
 and reject symbolic-link escape. Whole-file replacement and a new directory
-write use an adapter-side atomic rename. `edit_file` requires the Address of a
+write use an adapter-side atomic rename. Windows alternate streams and device
+names are refused as non-file values. Immutable graph bytes and head candidates
+are flushed before hard-link publication on every OS. Directory fsync additionally
+orders POSIX metadata; Node exposes no equivalent directory flush on Windows,
+so power-loss durability there must be validated on the target filesystem. `edit_file` requires the Address of a
 prior file observation as its compare value, refuses a different value observed
 before replacement, and recognizes the already written result on replay; its
 receipt names the new content Block, the next compare value, and quotes only the

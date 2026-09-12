@@ -19,9 +19,14 @@ on its worker; Desktop mounts its local page when the panel is open. Inspect the
 session's error if connection fails. One session accepts one driver at a time.
 
 The installation supplies a generic MCP client and the pinned Playwright MCP
-server. Start the persistent session once through spawn:
+server and BERRY_NODE, its executable. Start the persistent session once through
+spawn, using the shell named by the command tools. On macOS/Linux:
 ```json
-{"command":"node \"$BERRY_MCP_CLIENT\" node \"$BERRY_BROWSER_SERVER\" --cdp-endpoint '<driver URL from receipt>' --output-dir ."}
+{"command":"\"$BERRY_NODE\" \"$BERRY_MCP_CLIENT\" \"$BERRY_NODE\" \"$BERRY_BROWSER_SERVER\" --cdp-endpoint '<driver URL from receipt>' --output-dir ."}
+```
+On native Windows (PowerShell):
+```json
+{"command":"& $env:BERRY_NODE $env:BERRY_MCP_CLIENT $env:BERRY_NODE $env:BERRY_BROWSER_SERVER --cdp-endpoint '<driver URL from receipt>' --output-dir ."}
 ```
 No package installation, driver script or additional browser launch is needed.
 The ready line lists available MCP tool names. It proves protocol readiness;

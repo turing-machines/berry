@@ -1,11 +1,13 @@
 import { encodeUtf8 } from "../utils/utf8.ts"
 import { spawn, spawnSync, type ChildProcessByStdio } from "node:child_process"
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { open, type FileHandle } from "node:fs/promises"
 import { setPriority, tmpdir } from "node:os"
-import { join, relative, resolve } from "node:path"
+import { join, relative, resolve, sep } from "node:path"
 import type { Writable } from "node:stream"
 import type { Computer, ComputerEvent, ComputerLaunch, ComputerProcess, ProcessStatus } from "../world/computer.ts"
+
+import { hostPlatform, type HostPlatform } from "./host-platform.ts"
 
 const ISOLATOR = "bwrap"
 const ISOLATOR_ARGS_FD = 3
@@ -19,92 +21,11 @@ const POLL_MS = 50
 const WORKLOAD_NICENESS = 10
 const LEFT_NAMED = 10
 
-/** One line of /proc/<pid>/stat: the command between the parentheses and the fields after them, so that field n of
- * the kernel's numbering is fields[n - 4]. */
-type ProcStat = Readonly<{ pid: number; command: string; fields: readonly string[] }>
-
-/** The processes alive in a process group as /proc shows them; empty where /proc is not readable. */
-/** The processes of a line: those in its process group and those descended from its shell by parent, since a
- * program that starts its own group (apt runs dpkg so) is the line's work all the same (caffe-cifar-10 2026-09-09:
- * "nothing written to files; the youngest process, tail" during a 300 MB install). */
-/** Every process /proc shows at this instant, with its parent and group; empty where /proc is not readable. */
-const processTable = (): (ProcStat & { ppid: number; pgid: number })[] => {
-  const all: (ProcStat & { ppid: number; pgid: number })[] = []
-  let names: string[]
-  try { names = readdirSync("/proc") } catch { return [] }
-  for (const name of names) {
-    const pid = Number(name)
-    if (!Number.isInteger(pid)) continue
-    try {
-      const stat = readFileSync(`/proc/${name}/stat`, "utf8")
-      const close = stat.lastIndexOf(")")
-      const fields = stat.slice(close + 2).split(" ")
-      all.push({ pid, command: stat.slice(stat.indexOf("(") + 1, close), fields, ppid: Number(fields[1]), pgid: Number(fields[2]) })
-    } catch { /* gone between the listing and the read */ }
-  }
-  return all
-}
-
-/** The processes born while a line ran and alive after it, outside its group and outside every group that stood
- * before the line: a daemon that made its own session (qemu -daemonize, setsid) is the line's work all the same,
- * and the receipt names it (install-windows-3.11 2026-09-10: a daemonized guest invisible to the ledger, polled by
- * hand for 2697 s of sleeps; feal 2026-09-10: nohup children found by scanning /proc). */
-const strays = (before: ReadonlyMap<number, number>, group: number, mark: string): readonly string[] => {
-  const groups = new Set(before.values())
-  const owned = new Set(groupProcesses(group).map(({ pid }) => pid))
-  // The line's own mark decides: every process born of the line carries BERRY_REQUEST in its environment, and a
-  // process another line or session started at the same time does not (the survey never guesses by time alone).
-  const marked = (pid: number): boolean => { try { return readFileSync(`/proc/${pid}/environ`).includes(`BERRY_REQUEST=${mark}\0`) } catch { return false } }
-  return processTable().filter(({ pid, pgid }) => !before.has(pid) && pid !== group && !owned.has(pid) && !groups.has(pgid) && marked(pid)).map(({ pid, command }) => `${pid} ${command}`)
-}
-
-const groupProcesses = (group: number): ProcStat[] => {
-  const all = processTable()
-  const mine = new Set<number>([group])
-  let grew = true
-  while (grew) {
-    grew = false
-    for (const stat of all) if (!mine.has(stat.pid) && (stat.pgid === group || mine.has(stat.ppid))) { mine.add(stat.pid); grew = true }
-  }
-  return all.filter((stat) => mine.has(stat.pid)).map(({ pid, command, fields }) => ({ pid, command, fields }))
-}
-
-/** The processes still alive in a process group, "pid command" each. */
-const survivors = (group: number, except: number): readonly string[] => groupProcesses(group).filter(({ pid }) => pid !== except).map(({ pid, command }) => `${pid} ${command}`)
-
-/** The clock ticks /proc/<pid>/stat counts CPU time in: USER_HZ, 100 on every Linux the kernel's interface is defined for. */
-const USER_HZ = 100
-/** The status of a process group at this instant: its CPU time summed over the live processes (their own and their
- * reaped children's), and the youngest process by start time, with its state, the kernel function it waits in and
- * its stdin as the kernel names them; absent when nothing of the group is alive or /proc is not readable. */
-const statusOf = (group: number): ProcessStatus | undefined => {
-  const processes = groupProcesses(group)
-  if (processes.length === 0) return undefined
-  const ticks = (stat: ProcStat, ...indices: number[]): number => indices.reduce((sum, index) => sum + Number(stat.fields[index]), 0)
-  const cpuMs = Math.round(processes.reduce((sum, stat) => sum + ticks(stat, 11, 12, 13, 14), 0) * (1000 / USER_HZ))
-  // The bytes the group wrote to storage, as /proc/<pid>/io counts them: a silent process that writes is not idle.
-  const writtenBytes = processes.reduce((sum, stat) => {
-    try { return sum + Number(/^write_bytes: (\d+)/m.exec(readFileSync(`/proc/${stat.pid}/io`, "utf8"))?.[1] ?? 0) } catch { return sum }
-  }, 0)
-  // Start times are USER_HZ ticks: a shell and the child it forks share one tick, so ties go by pid.
-  const younger = (a: ProcStat, b: ProcStat): boolean => Number(a.fields[19]) > Number(b.fields[19]) || (Number(a.fields[19]) === Number(b.fields[19]) && a.pid > b.pid)
-  const youngest = processes.reduce((oldest, stat) => younger(stat, oldest) ? stat : oldest)
-  const wchan = ((): string | undefined => { try { return readFileSync(`/proc/${youngest.pid}/wchan`, "utf8").trim() } catch { return undefined } })()
-  // What its stdin is, in words: an inode number was read as a pid and killed (circuit-fibsqrt 2026-09-09).
-  const stdin = ((): string | undefined => {
-    let link: string
-    try { link = readlinkSync(`/proc/${youngest.pid}/fd/0`) } catch { return undefined }
-    return link.startsWith("socket:") ? "a socket" : link.startsWith("pipe:") ? "a pipe" : /^\/dev\/(pts\/|tty)/.test(link) ? "a terminal" : link
-  })()
-  return { cpuMs, writtenBytes, youngest: { command: youngest.command, state: youngest.fields[0] ?? "?", ...(wchan === undefined || wchan === "" || wchan === "0" ? {} : { wchan }), ...(stdin === undefined ? {} : { stdin }) } }
-}
-// The receipt carries the submitted line and its exit status. A DEBUG trap cannot attribute a compound line's
-// failure reliably: wrapper bookkeeping overwrote the command in 124 round-m receipts. Preserve shell semantics.
-const LINE_SHELL = 'set -o "$BERRY_SHELLOPT"; eval "$BERRY_LINE"'
 const READ_CHUNK = 256 * 1024
 
 export type HostComputerOptions = Readonly<{
   root: string
+  platform?: HostPlatform
   temporary?: string
   environment: Readonly<Record<string, string | undefined>>
   hidden?: readonly string[]
@@ -119,6 +40,12 @@ export type HostComputerOptions = Readonly<{
 
 /** What a journal directory holds. */
 const JOURNAL = { out: "out", err: "err", pid: "pid", exit: "exit", launch: "launch" } as const
+// A request is an identity, never a path. Windows additionally forbids colon.
+const journalName = (identity: string): string => {
+  if (!identity || identity === "." || identity === "..") throw new Error("invalid process identity")
+  const encoded = encodeURIComponent(identity)
+  return process.platform === "win32" ? encoded : encoded.replace(/%3A/g, ":")
+}
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
 const readPid = (directory: string): number | undefined => {
   try { const pid = Number(readFileSync(join(directory, JOURNAL.pid), "utf8").trim()); return Number.isInteger(pid) && pid > 0 ? pid : undefined } catch { return undefined }
@@ -132,6 +59,8 @@ const readPid = (directory: string): number | undefined => {
  * machine, by its own declaration. */
 export class HostComputer implements Computer {
   readonly #root: string
+  readonly #platform: HostPlatform
+  get description(): string { return this.#platform.description }
   readonly #temporary: string | undefined
   readonly #environment: Readonly<Record<string, string | undefined>>
   readonly #hidden: readonly string[]
@@ -141,6 +70,7 @@ export class HostComputer implements Computer {
   readonly #journalBytes: number
 
   constructor(options: HostComputerOptions) {
+    this.#platform = options.platform ?? hostPlatform(process.platform, options.environment)
     this.#journalBytes = options.journalBytes ?? 64 * 1024 * 1024
     if (!Number.isSafeInteger(this.#journalBytes) || this.#journalBytes <= 0) throw new Error("journalBytes must be a positive integer")
     if (options.journal !== undefined) {
@@ -167,6 +97,7 @@ export class HostComputer implements Computer {
   }
 
   static isolationAvailable(): boolean {
+    if (process.platform !== "linux") return false
     try {
       return spawnSync(ISOLATOR, ["--ro-bind", "/", "/", "--", "/bin/true"], { stdio: "ignore", timeout: 5_000 }).status === 0
     } catch {
@@ -175,19 +106,21 @@ export class HostComputer implements Computer {
   }
 
   async spawn(launch: ComputerLaunch, lifetime: AbortSignal): Promise<ComputerProcess> {
+    lifetime.throwIfAborted()
     const cwd = this.#cwd(launch.cwd)
     // The line is not in the shell's command line: it rides the environment and the shell evaluates it, so a pattern
     // that names the line's own words (pkill -f, pgrep -f) finds the programs the line runs and never the shell that
     // runs the line (caffe-cifar-10 2026-09-09: pkill -f pip ended its own shell sixteen times and a while pgrep loop
     // counted itself for 300 s); pipefail rides the same way, so the option's name is not in the command line either.
-    const argv = ["/bin/bash", "-lc", LINE_SHELL]
-    const line = { BERRY_REQUEST: launch.request, BERRY_LINE: launch.command, BERRY_SHELLOPT: "pipefail" }
+    const shell = this.#platform.shell(launch.command)
+    const argv = shell.argv
+    const line = { ...shell.environment, BERRY_REQUEST: launch.request }
     const isolated = this.#isolated ? this.#isolate(cwd, argv) : undefined
-    const output = this.#journal === undefined ? mkdtempSync(join(tmpdir(), "berry-process-")) : join(this.#journal, launch.request)
+    const output = this.#journal === undefined ? mkdtempSync(join(tmpdir(), "berry-process-")) : join(this.#journal, journalName(launch.request))
     if (this.#journal !== undefined) { rmSync(output, { recursive: true, force: true }); mkdirSync(output, { recursive: true }) }
     const sinks = [openSync(join(output, JOURNAL.out), "w"), openSync(join(output, JOURNAL.err), "w")]
     // The processes standing before the line, by group: what is born during it and outlives it is the line's.
-    const before = new Map(processTable().map(({ pid, pgid }) => [pid, pgid] as const))
+    const before = this.#platform.snapshot()
     let child: ChildProcessByStdio<Writable, null, null>
     try {
       child = spawn(isolated === undefined ? argv[0] as string : ISOLATOR, isolated === undefined ? argv.slice(1) : ["--args", String(ISOLATOR_ARGS_FD), "--", ...isolated.command], {
@@ -195,7 +128,8 @@ export class HostComputer implements Computer {
         env: this.#isolated
           ? { ...this.#environment, HOME: SANDBOX_WORKSPACE, ...(this.#temporary === undefined ? {} : { TMPDIR: "/tmp" }), ...launch.environment, ...line }
           : { ...this.#environment, ...launch.environment, ...line },
-        detached: true,
+        detached: this.#platform.detached,
+        windowsHide: true,
         stdio: isolated === undefined ? ["pipe", sinks[0]!, sinks[1]!] : ["pipe", sinks[0]!, sinks[1]!, "pipe"],
       }) as ChildProcessByStdio<Writable, null, null>
     } catch (error) {
@@ -213,7 +147,7 @@ export class HostComputer implements Computer {
     }
     // The listener stands before the first yield: the process owns its child from the instant of the spawn, so an
     // exit that arrives while anything else is awaited, the output files opening among it, is never lost.
-    const process = new HostProcess(child, output, this.#grace, lifetime, isolated === undefined ? cwd : join(SANDBOX_WORKSPACE, relative(this.#root, cwd)), isolated === undefined, this.#journal !== undefined, this.#journalBytes, before, launch.request)
+    const process = new HostProcess(child, output, this.#grace, lifetime, isolated === undefined ? cwd : join(SANDBOX_WORKSPACE, relative(this.#root, cwd)), isolated === undefined, this.#journal !== undefined, this.#journalBytes, before, launch.request, this.#platform)
     if (isolated !== undefined) {
       const options = child.stdio[ISOLATOR_ARGS_FD] as Writable
       options.on("error", () => undefined)
@@ -228,7 +162,7 @@ export class HostComputer implements Computer {
     if (this.#journal === undefined) return []
     let names: string[]
     try { names = readdirSync(this.#journal) } catch { return [] }
-    return names.filter((name) => { const pid = readPid(join(this.#journal!, name)); return pid !== undefined && !existsSync(join(this.#journal!, name, JOURNAL.exit)) && alive(pid) })
+    return names.filter((name) => { const pid = readPid(join(this.#journal!, name)); return pid !== undefined && !existsSync(join(this.#journal!, name, JOURNAL.exit)) && alive(pid) }).map(name => decodeURIComponent(name))
   }
 
   /** The attachment survives through the journal: a reader over a standing journal, from its first byte, that ends
@@ -236,11 +170,11 @@ export class HostComputer implements Computer {
    * the process's group, release lets it be. */
   async attach(identity: string, lifetime: AbortSignal): Promise<ComputerProcess | undefined> {
     if (this.#journal === undefined) return undefined
-    const directory = join(this.#journal, identity)
+    const directory = join(this.#journal, journalName(identity))
     const pid = readPid(directory)
     if (pid === undefined || !existsSync(join(directory, JOURNAL.out))) return undefined
     // A journal whose process is gone is still read: its output, and an exit the machine that held it never saw.
-    return new AttachedProcess(directory, pid, this.#grace, lifetime, this.#journalBytes)
+    return new AttachedProcess(directory, pid, this.#grace, lifetime, this.#journalBytes, this.#platform)
   }
 
   /** Without isolation the host is the sandbox: any existing directory may be the working directory, as in the shell. */
@@ -270,7 +204,7 @@ export class HostComputer implements Computer {
   }
 
   #inside(path: string): boolean {
-    return path === this.#root || path.startsWith(`${this.#root}/`)
+    return path === this.#root || path.startsWith(`${this.#root}${sep}`)
   }
 
   #spellings(): Readonly<Record<string, string>> {
@@ -306,6 +240,7 @@ class HostProcess implements ComputerProcess {
   readonly cwd: string
   readonly journal: string | undefined
   readonly #child: ChildProcessByStdio<Writable, null, null>
+  readonly #platform: HostPlatform
   readonly #output: string
   readonly #bound: number
   #overflow: number | undefined
@@ -329,7 +264,8 @@ class HostProcess implements ComputerProcess {
   #ended: Promise<void> | undefined
   #stdinClosed = false
 
-  constructor(child: ChildProcessByStdio<Writable, null, null>, output: string, grace: number, lifetime: AbortSignal, cwd: string, groupOutlives: boolean, journaled: boolean, bound: number, before: ReadonlyMap<number, number>, mark: string) {
+  constructor(child: ChildProcessByStdio<Writable, null, null>, output: string, grace: number, lifetime: AbortSignal, cwd: string, groupOutlives: boolean, journaled: boolean, bound: number, before: ReadonlyMap<number, number>, mark: string, platform: HostPlatform) {
+    this.#platform = platform
     this.cwd = cwd
     this.journal = journaled ? output : undefined
     this.#bound = bound
@@ -354,7 +290,7 @@ class HostProcess implements ComputerProcess {
       // The wall ends the group: under termination the exit is delivered once the grace has run and the group was
       // killed, so the survivors named are the ones that escaped the group, not the ones about to die.
       const settle = (): void => {
-        const left = this.#groupOutlives && child.pid !== undefined ? [...survivors(child.pid, child.pid), ...strays(before, child.pid, mark)] : []
+        const left = this.#groupOutlives && child.pid !== undefined ? this.#platform.left(before, child.pid, mark) : []
         this.#exit = { kind: "exit", code, signal, ...(left.length === 0 ? {} : { left: left.slice(0, LEFT_NAMED) }), ...(this.#overflow === undefined ? {} : { overflow: this.#overflow }) }
         if (this.journal !== undefined) try { writeFileSync(join(this.journal, JOURNAL.exit), `${code ?? ""} ${signal ?? ""}\n`) } catch { /* the journal's directory is gone */ }
         this.#wake?.()
@@ -405,7 +341,7 @@ class HostProcess implements ComputerProcess {
 
   /** The group's status as /proc shows it: the child leads its own group, so the group is its pid. */
   status(): ProcessStatus | undefined {
-    return this.#done || this.#child.pid === undefined ? undefined : statusOf(this.#child.pid)
+    return this.#done || this.#child.pid === undefined ? undefined : this.#platform.status(this.#child.pid)
   }
 
   async stop(): Promise<void> {
@@ -434,7 +370,7 @@ class HostProcess implements ComputerProcess {
     this.#ended = new Promise<void>((resolve) => {
       const timer = setTimeout(() => {
         const pid = this.#child.pid
-        if (!this.#done || (this.#groupOutlives && pid !== undefined && survivors(pid, pid).length > 0)) this.#signal("SIGKILL")
+        if (!this.#done || (this.#groupOutlives && pid !== undefined && this.#platform.survivors(pid, pid).length > 0)) this.#signal("SIGKILL")
         resolve()
       }, this.#grace)
       timer.unref()
@@ -502,7 +438,7 @@ class HostProcess implements ComputerProcess {
   #signal(signal: NodeJS.Signals): void {
     try {
       if (this.#child.pid === undefined) throw new Error("child has no process id")
-      process.kill(-this.#child.pid, signal)
+      this.#platform.signal(this.#child.pid, signal)
     } catch {
       this.#child.kill(signal)
     }
@@ -516,6 +452,7 @@ class AttachedProcess implements ComputerProcess {
   readonly journal: string
   readonly attached = true as const
   readonly #pid: number
+  readonly #platform: HostPlatform
   readonly #grace: number
   readonly #bound: number
   readonly #queue: ComputerEvent[] = []
@@ -527,7 +464,8 @@ class AttachedProcess implements ComputerProcess {
   #terminating = false
   readonly #closed: Promise<void>
 
-  constructor(journal: string, pid: number, grace: number, lifetime: AbortSignal, bound: number) {
+  constructor(journal: string, pid: number, grace: number, lifetime: AbortSignal, bound: number, platform: HostPlatform) {
+    this.#platform = platform
     this.journal = journal
     this.#pid = pid
     this.#grace = grace
@@ -559,7 +497,7 @@ class AttachedProcess implements ComputerProcess {
   }
 
   status(): ProcessStatus | undefined {
-    return this.#done ? undefined : statusOf(this.#pid)
+    return this.#done ? undefined : this.#platform.status(this.#pid)
   }
 
   async stop(): Promise<void> {
@@ -576,8 +514,8 @@ class AttachedProcess implements ComputerProcess {
   terminate(): void {
     if (this.#done || this.#released || this.#terminating) return
     this.#terminating = true
-    try { process.kill(-this.#pid, "SIGTERM") } catch { try { process.kill(this.#pid, "SIGTERM") } catch { /* gone */ } }
-    const timer = setTimeout(() => { if (alive(this.#pid)) try { process.kill(-this.#pid, "SIGKILL") } catch { try { process.kill(this.#pid, "SIGKILL") } catch { /* gone */ } } }, this.#grace)
+    this.#platform.signal(this.#pid, "SIGTERM")
+    const timer = setTimeout(() => { if (alive(this.#pid)) this.#platform.signal(this.#pid, "SIGKILL") }, this.#grace)
     timer.unref()
   }
 

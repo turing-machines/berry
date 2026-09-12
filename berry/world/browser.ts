@@ -167,7 +167,7 @@ export class Browsers implements Tool {
   readonly #sessions = new Map<string, BrowserSession>()
   readonly definition = {
     name: "browser",
-    description: "Open, list or close a browser on this machine. Glass shows its live page. Open returns a CDP WebSocket URL: drive the visible page with a CDP client or Playwright 1.60+ chromium.connectOverCDP(driver, {noDefaults:true}) through bash. Use the existing context and page; host-global browser operations are unavailable. The host must connect within 15 seconds of the driver. Browser input is live outside interaction; record observations through ordinary tools. Sessions end on close or machine shutdown, and a disconnected driver must reconnect explicitly.",
+    description: "Open, list or close a browser on this machine. Glass shows its live page. Open returns a CDP WebSocket URL: drive the visible page with a CDP client or Playwright 1.60+ chromium.connectOverCDP(driver, {noDefaults:true}) through exec. Use the existing context and page; host-global browser operations are unavailable. The host must connect within 15 seconds of the driver. Browser input is live outside interaction; record observations through ordinary tools. Sessions end on close or machine shutdown, and a disconnected driver must reconnect explicitly.",
     parameters: { type: "object", properties: { action: { enum: ["open", "list", "close"] }, url: { type: "string" }, title: { type: "string" }, session: { type: "string" } }, required: ["action"], additionalProperties: false },
   } as const
 

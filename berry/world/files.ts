@@ -58,7 +58,7 @@ const index = (edges: readonly Address[], address: Address): number => {
   return at
 }
 
-const LISTING_ROAD = "To see what a directory holds, list it with bash (ls, find); to read one file, use read_file."
+const LISTING_ROAD = "To see what a directory holds, list it with exec using the attached shell; to read one file, use read_file."
 /** Lines a read_file window shows when limit is not spelled. */
 const READ_FILE_LINES = 200
 
@@ -496,7 +496,7 @@ export class FileTools {
         const value = this.#files.read(path)
         if (value === undefined) throw new Error(absent(this.#files, path))
         if (value.kind !== "file") throw new Error(`${name} reads one file and ${path} is a directory. ${LISTING_ROAD}`)
-        if (value.size > this.#limits.bytes) throw new Error(past(path, value.size, name, this.#limits.bytes, "read a part of it with bash (head -c, sed -n)"))
+        if (value.size > this.#limits.bytes) throw new Error(past(path, value.size, name, this.#limits.bytes, "read a part of it with exec using the attached shell"))
         const bytes = fileBytes(value)
         const window = lineWindow(args)
         if (window !== undefined && window.start > 1) {
@@ -529,7 +529,7 @@ export class FileTools {
         // already seen. Writing the standing content again is the replay, not a change.
         const current = this.#files.read(path)
         if (current !== undefined && current.kind !== "file") throw new Error(`${name} writes one file and ${path} is a directory; name a file under it`)
-        if (current !== undefined && current.size > this.#limits.bytes) throw new Error(past(path, current.size, name, this.#limits.bytes, "change it with bash (sed -i)"))
+        if (current !== undefined && current.size > this.#limits.bytes) throw new Error(past(path, current.size, name, this.#limits.bytes, "change it with exec using the attached shell"))
         const standing = current === undefined ? undefined : memory.append(fileBytes(current), [])
         // The standing content is seen when this tool put it there, when read_file returned it, or when a line's
         // survey absorbed it: its bytes stand in the record and the replaced receipt names them, so nothing is lost
@@ -556,7 +556,7 @@ export class FileTools {
           const named = ((): Json | undefined => { try { return decodeJson(block.data()) } catch { return undefined } })()
           if (isJsonObject(named)) {
             if (typeof named["file"] === "string" && named["file"].startsWith("sha256:") && typeof named["path"] === "string") throw new Error(`${name}.from names a write receipt, not content: the file it names stands at ${named["file"]}; pass that reference as from`)
-            // A receipt of any tool is words about an act, never the bytes of a file (db-wal-recovery 2026-09-09: a bash
+            // A receipt of any tool is words about an act, never the bytes of a file (db-wal-recovery 2026-09-09: a exec
             // receipt of 1483 bytes was written over the WAL).
             if (((typeof named["exitCode"] === "number" || named["exitCode"] === null) && "stdout" in named && "stderr" in named)
               || (typeof named["process"] === "string" && typeof named["state"] === "string" && Array.isArray(named["events"]))) throw new Error(`${name}.from names a tool receipt, not content: a receipt says what an act did; a file's bytes stand at the address the receipt's files field names (stood or earlier), a stream that rested as its own Block at the address its stdout or stderr names, and text shown inline is passed as text`)
@@ -567,7 +567,7 @@ export class FileTools {
         }
         const block = memory.get(source)
         if (block === undefined) throw new Error(`${name} source does not stand: ${source}`)
-        if (block.data().length > this.#limits.bytes) throw new Error(past("the content to write", block.data().length, name, this.#limits.bytes, "assemble it on the computer with bash"))
+        if (block.data().length > this.#limits.bytes) throw new Error(past("the content to write", block.data().length, name, this.#limits.bytes, "assemble it on the computer with exec"))
         let outcome: "created" | "replaced" | "stood" = "created"
         if (standing !== undefined) {
           outcome = standing.equals(source) ? "stood" : "replaced"
@@ -619,7 +619,7 @@ export class FileTools {
         const current = this.#files.read(path)
         if (current === undefined) throw new Error(absent(this.#files, path))
         if (current.kind !== "file") throw new Error(`${name} changes one file and ${path} is a directory; name a file under it`)
-        if (current.size > this.#limits.bytes) throw new Error(past(path, current.size, name, this.#limits.bytes, "change it with bash (sed -i)"))
+        if (current.size > this.#limits.bytes) throw new Error(past(path, current.size, name, this.#limits.bytes, "change it with exec using the attached shell"))
         const currentAddress = memory.append(fileBytes(current), [])
         // The refusal names the cause: an old text absent from a from that is not the standing content is a stale
         // compare value, not a copying error, and only a replay of an edit already made passes such a from. The
@@ -637,7 +637,7 @@ export class FileTools {
           located = `from named an earlier version of ${path}; every edit located in the standing content ${reference(currentAddress)} and was applied there`
         }
         const resultBytes = encodeUtf8(applied.text)
-        if (resultBytes.length > this.#limits.bytes) throw new Error(past(`the edited ${path}`, resultBytes.length, name, this.#limits.bytes, "change it with bash (sed -i)"))
+        if (resultBytes.length > this.#limits.bytes) throw new Error(past(`the edited ${path}`, resultBytes.length, name, this.#limits.bytes, "change it with exec using the attached shell"))
         const result = memory.append(resultBytes, [])
         // The changed lines are the receipt: the new content stands as its own Block the receipt names, and only the
         // places that changed are quoted, so a one-line edit of a long file costs the window one line, not the file.
@@ -655,7 +655,7 @@ export class FileTools {
     const name = "import_directory"
     const definition: ToolDefinition = {
       name,
-      description: "Import one complete workspace directory into an immutable directory graph: every file's bytes enter memory, within the host byte, entry and depth limits. Use it to capture or hand off a tree, not to look around: list with bash (ls, find) and read one file with read_file. Each directory Block contains canonical JSON entries [{name,kind,edge}], whose edge integers index that Block's canonical edge set. Use load on a visible child Address to descend.",
+      description: "Import one complete workspace directory into an immutable directory graph: every file's bytes enter memory, within the host byte, entry and depth limits. Use it to capture or hand off a tree, not to look around: list with exec using the attached shell and read one file with read_file. Each directory Block contains canonical JSON entries [{name,kind,edge}], whose edge integers index that Block's canonical edge set. Use load on a visible child Address to descend.",
       parameters: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" } } },
     }
     return fileTool(definition,
@@ -690,7 +690,7 @@ export class FileTools {
           if (standing.kind !== "directory") throw new Error(`${name} destination ${path} is a file; name an absent path or a directory`)
           admit(standing, this.#limits, `${name} compares the standing tree at ${path}`, path)
           if (manifest(standing, memory).equals(source)) return source
-          throw new Error(`${name} refused: ${path} already stands with different content; remove it with bash (rm -r) or export to another path`)
+          throw new Error(`${name} refused: ${path} already stands with different content; remove it with exec using the attached shell or export to another path`)
         }
         this.#files.write(path, value)
         return source

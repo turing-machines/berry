@@ -55,7 +55,7 @@ test("Docker resource pair reuses local adapters for files, stdin, exit, reattac
   const tag = `berry-bridge-test:${randomUUID()}`
   t.after(() => { rmSync(directory, { recursive: true, force: true }); docker(["image", "rm", "--force", tag]) })
   mkdirSync(join(directory, "app", "adapters"), { recursive: true })
-  for (const file of ["host-computer.js", "file-system.js", "docker-bridge.js", "docker-file-value.js"]) cpSync(new URL(`../dist/adapters/${file}`, import.meta.url), join(directory, "app", "adapters", file))
+  cpSync(new URL("../dist/adapters", import.meta.url), join(directory, "app", "adapters"), { recursive: true })
   cpSync(new URL("../dist/utils", import.meta.url), join(directory, "app", "utils"), { recursive: true })
   cpSync(new URL("../node_modules/jsonrepair", import.meta.url), join(directory, "app", "node_modules", "jsonrepair"), { recursive: true })
   writeFileSync(join(directory, "app", "package.json"), '{"type":"module"}')
@@ -145,7 +145,7 @@ test("Docker resource pair reuses local adapters for files, stdin, exit, reattac
         return call("load", { from: address })
       }
       case 1: return call("write_file", { path: "/workspace/report.txt", text: "tool content" })
-      case 2: return call("bash", { command: "printf ' changed inside Docker' >> /workspace/report.txt" })
+      case 2: return call("exec", { command: "printf ' changed inside Docker' >> /workspace/report.txt" })
       case 3: return call("read_file", { path: "/workspace/report.txt" })
       default:
         assert.match(JSON.stringify(context.messages), /tool content changed inside Docker/)

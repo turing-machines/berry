@@ -144,7 +144,7 @@ export class WebFetch implements Tool {
       await response.body?.cancel().catch(() => undefined)
       return memory.append(encodeJson({ status: response.status, mediaType, ...redirected, ...(declared === undefined ? {} : { declaredSize: declared }), ...(head === undefined || head.length === 0 ? {} : { bodyHead: decodeUtf8(head, false) }) }), [])
     }
-    const over = (): Error => new Error(`web_fetch: ${args.url.href} answers with more than ${this.#maxBytes} bytes${declared === undefined ? "" : ` (${declared} declared)`}; fetch it with bash (curl -o file) and read the part you need`)
+    const over = (): Error => new Error(`web_fetch: ${args.url.href} answers with more than ${this.#maxBytes} bytes${declared === undefined ? "" : ` (${declared} declared)`}; fetch it with exec (curl -o file) and read the part you need`)
     if (declared !== undefined && declared > this.#maxBytes) {
       await response.body?.cancel().catch(() => undefined)
       throw over()

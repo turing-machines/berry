@@ -111,7 +111,7 @@ test("the world at birth and the file receipt: a line that removes or changes a 
     const tools = new ComputerTools(computer, 1_048_576, undefined, true, workspace)
     const fileTools = new FileTools(files, { bytes: 16 * 1024 * 1024, entries: 1_000, depth: 32 }, workspace)
     try {
-      const receipt = await run(named(tools.tools, "bash"), memory, { command: "rm a.txt && echo new > c.txt && printf x >> sub/b.txt && printf y >> big.bin && printf z >> .git/index && printf q >> __pycache__/m.pyc" })
+      const receipt = await run(named(tools.tools, "exec"), memory, { command: "rm a.txt && echo new > c.txt && printf x >> sub/b.txt && printf y >> big.bin && printf z >> .git/index && printf q >> __pycache__/m.pyc" })
       assert.equal(receipt["exitCode"], 0)
       const changes = receipt["files"] as Readonly<Record<string, Json>>
       assert.deepEqual(changes["created"], [{ path: "c.txt", bytes: 4 }], "a created file is named with its size")
@@ -136,22 +136,22 @@ test("the world at birth and the file receipt: a line that removes or changes a 
       // A file read_file saw is seen at its bytes: the next line that changes it names what stood.
       const read = named(fileTools.tools, "read_file")
       await read.execute(memory, { request: memory.append(new TextEncoder().encode("read"), []), slot: 0, tool: memory.append(encodeJson(read.definition), []), argument: materialize(memory, context(), { path: "c.txt" }, "read_file arguments") })
-      const again = await run(named(tools.tools, "bash"), memory, { command: "printf more >> c.txt" })
+      const again = await run(named(tools.tools, "exec"), memory, { command: "printf more >> c.txt" })
       const moved = (again["files"] as Readonly<Record<string, Json>>)["changed"] as readonly Readonly<Record<string, Json>>[]
       assert.equal(moved[0]!["path"], "c.txt")
       assert.match(String(moved[0]!["stood"]), /^sha256:/, "read_file made the file seen")
-      const quiet = await run(named(tools.tools, "bash"), memory, { command: "true" })
+      const quiet = await run(named(tools.tools, "exec"), memory, { command: "true" })
       assert.equal(quiet["files"], undefined, "a line that moves nothing says nothing of files")
       // The bytes a line wrote are seen: a file cp made is absorbed, so the next line that removes it names what stood.
-      await run(named(tools.tools, "bash"), memory, { command: "printf fixed > d.bin && cp d.bin e.bin" })
-      const gone = await run(named(tools.tools, "bash"), memory, { command: "rm e.bin" })
+      await run(named(tools.tools, "exec"), memory, { command: "printf fixed > d.bin && cp d.bin e.bin" })
+      const gone = await run(named(tools.tools, "exec"), memory, { command: "rm e.bin" })
       const removedE = ((gone["files"] as Readonly<Record<string, Json>>)["removed"] as readonly Readonly<Record<string, Json>>[])[0]!
       assert.equal(removedE["path"], "e.bin")
       assert.match(String(removedE["stood"]), /^sha256:/, "a file a line created stands at the address of its bytes")
       assert.equal(memory.get(parseReference(removedE["stood"], "stood"))!.data().length, 5)
       assert.match(String(gone["note"]), /^the line removed e\.bin: write_file \{"path":"e\.bin","from":"sha256:[0-9a-f]{64}"\} puts its bytes as last seen back\.$/)
       // A time that moved over the same bytes is not a change of content: the file stood.
-      const touched = await run(named(tools.tools, "bash"), memory, { command: "touch -d '2001-01-01' d.bin" })
+      const touched = await run(named(tools.tools, "exec"), memory, { command: "touch -d '2001-01-01' d.bin" })
       const touchedD = ((touched["files"] as Readonly<Record<string, Json>>)["changed"] as readonly Readonly<Record<string, Json>>[])[0]!
       assert.equal(touchedD["path"], "d.bin")
       assert.match(String(touchedD["stood"]), /^sha256:/, "the same bytes stood: stood is decided by content, not by time")
@@ -176,10 +176,10 @@ test("a text parameter takes the address of a text Block in place of the text, f
     const fileTools = new FileTools(files, { bytes: 16 * 1024 * 1024, entries: 1_000, depth: 32 }, workspace)
     try {
       const line = memory.append(new TextEncoder().encode("printf through-the-address"), [])
-      const ran = await run(named(tools.tools, "bash"), memory, { command: `sha256:${line}` }, [line])
-      assert.equal(ran["stdout"], "through-the-address", "bash ran the Block's text as its line")
+      const ran = await run(named(tools.tools, "exec"), memory, { command: `sha256:${line}` }, [line])
+      assert.equal(ran["stdout"], "through-the-address", "exec ran the Block's text as its line")
       const receipt = memory.append(encodeJson(ran), [])
-      await assert.rejects(run(named(fileTools.tools, "write_file"), memory, { path: "receipt.txt", from: `sha256:${receipt}` }, [receipt]), /from names a tool receipt, not content/, "a real current bash receipt cannot masquerade as the stream's bytes")
+      await assert.rejects(run(named(fileTools.tools, "write_file"), memory, { path: "receipt.txt", from: `sha256:${receipt}` }, [receipt]), /from names a tool receipt, not content/, "a real current exec receipt cannot masquerade as the stream's bytes")
       assert.equal(files.read("receipt.txt"), undefined)
       const text = memory.append(new TextEncoder().encode("alpha\nbeta\n"), [])
       const written = await run(named(fileTools.tools, "write_file"), memory, { path: "a.txt", text: `sha256:${text}` }, [text])

@@ -9,6 +9,8 @@ clients/app/dist/
 clients/app/.expo/
 clients/desktop/renderer/
 clients/desktop/release/
+clients/desktop/runtime/
+clients/desktop/.cache/
 
 # keys live in the environment, never in the record
 .env

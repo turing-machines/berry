@@ -1,0 +1,60 @@
+name: Desktop native acceptance
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - berry/**
+      - .github/workflows/desktop.yml
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win32
+            target: win
+            arch: x64
+          - os: ubuntu-latest
+            platform: linux
+            target: linux
+            arch: x64
+          - os: macos-latest
+            platform: darwin
+            target: mac
+            arch: arm64
+          - os: macos-latest
+            platform: darwin
+            target: mac
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: berry
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.13.1
+      - run: npm ci --ignore-scripts
+      - run: npm --prefix clients/app ci --ignore-scripts
+      - run: npm --prefix clients/desktop ci
+      - run: npm run typecheck
+      - run: npm --prefix clients/desktop run runtime -- ${{ matrix.platform }} ${{ matrix.arch }}
+      - run: node scripts/desktop-test.ts
+      - run: npm --prefix clients/desktop run renderer
+      - run: npm exec -- electron-builder --${{ matrix.target }} --${{ matrix.arch }} --publish never
+        working-directory: berry/clients/desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: berry-${{ matrix.platform }}-${{ matrix.arch }}-unsigned
+          path: |
+            berry/clients/desktop/release/*.exe
+            berry/clients/desktop/release/*.dmg
+            berry/clients/desktop/release/*.zip
+            berry/clients/desktop/release/*.AppImage
+            berry/clients/desktop/release/*.deb
+          if-no-files-found: error

@@ -9,7 +9,7 @@
 // know: the client hands its resolved appearance (scheme + chrome colors
 // from the one palette) and the shell paints verbatim — until the first
 // report it wears its two BOOT literals, guessed by the system.
-const { app, BrowserWindow, Menu, ipcMain, nativeTheme, net, protocol, screen, session, shell, webContents } = require("electron")
+const { app, BrowserWindow, Menu, ipcMain, nativeTheme, net, protocol, screen, session, shell, webContents, safeStorage, dialog } = require("electron")
 const fs = require("node:fs")
 const path = require("node:path")
 const { pathToFileURL } = require("node:url")
@@ -19,8 +19,27 @@ const { BrowserHosts } = require("./browser-host.cjs")
 const { desktopTarget } = require("./dev-target.cjs")
 const { AccountLogin } = require("./account-login.cjs")
 const { openAccountBrowser } = require("./account-browser.cjs")
+const { LocalDesktop } = require("./local-desktop.cjs")
+// Honor an explicit native profile directory before selecting credentials,
+// instance ownership or runtime state (also permits isolated acceptance runs).
+const dataDirectory = app.commandLine.getSwitchValue("user-data-dir")
+if (dataDirectory) {
+  if (!path.isAbsolute(dataDirectory)) throw new Error("user-data-dir must be absolute")
+  fs.mkdirSync(dataDirectory, { recursive: true })
+  app.setPath("userData", dataDirectory)
+}
 const DEV = desktopTarget(process.argv, path.join(app.getPath("userData"), "development-target.json"))
 const DEV_CLOUD = DEV?.cloud
+const SINGLE = app.requestSingleInstanceLock()
+if (!SINGLE) app.quit()
+let localRuntime
+let quitting = false
+app.on("before-quit", event => {
+  if (!localRuntime || quitting) return
+  event.preventDefault()
+  quitting = true
+  void localRuntime.stop().finally(() => app.quit())
+})
 
 // berry://app is an origin no web page can bear, so the server's endpoint can
 // grant it structurally instead of by list.
@@ -89,6 +108,7 @@ const saveWindowState = (window) => {
 }
 
 app.whenReady().then(() => {
+  if (!SINGLE) return
   // The pane guests' persistent partition hosts FOREIGN content — the
   // full permission deny stands, checks included.
   session.fromPartition("persist:attach").setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
@@ -99,9 +119,13 @@ app.whenReady().then(() => {
     const url = new URL(request.url)
     if (url.hostname !== "app") return new Response("Not found", { status: 404 })
     const file = url.pathname === "/" || url.pathname === "" ? "/index.html" : decodeURIComponent(url.pathname)
-    const target = path.resolve(RENDERER, `.${file}`)
-    if (!target.startsWith(`${RENDERER}${path.sep}`)) return new Response("Not found", { status: 404 })
-    if (DEV && file === "/index.html") return new Response(fs.readFileSync(target, "utf8").replace("<head>", `<head><meta name="berry-server" content="${DEV.machine}"><meta name="berry-profile" content="/profile">`), { headers: { "content-type": "text/html; charset=utf-8" } })
+    const setup = ["/setup.html", "/setup.cjs", "/setup.css"].includes(file)
+    const root = setup ? __dirname : RENDERER
+    const target = path.resolve(root, `.${file}`)
+    if (!target.startsWith(`${root}${path.sep}`)) return new Response("Not found", { status: 404 })
+    const machine = DEV?.machine ?? localRuntime?.origin
+    if (file === "/setup.cjs") return new Response(fs.readFileSync(target), { headers: { "content-type": "text/javascript; charset=utf-8" } })
+    if (file === "/index.html" && machine) return new Response(fs.readFileSync(target, "utf8").replace("<head>", `<head><meta name="berry-server" content="${machine}"><meta name="berry-profile" content="/profile">`), { headers: { "content-type": "text/html; charset=utf-8" } })
     return net.fetch(pathToFileURL(target).toString())
   })
 
@@ -137,6 +161,10 @@ app.whenReady().then(() => {
     },
   })
   if (stored.maximized) win.maximize()
+  app.on("second-instance", () => { if (win.isMinimized()) win.restore(); win.show(); win.focus() })
+  if (!DEV) localRuntime = new LocalDesktop({ window: win, directory: app.getPath("userData"), resources: process.resourcesPath,
+    environment: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP, LANG: process.env.LANG },
+    storage: safeStorage, ipc: ipcMain })
   if (DEV_CLOUD) {
     const menu = Menu.buildFromTemplate([{ label: "Development", submenu: [
       { label: "Test accounts and diagnostics", accelerator: "CommandOrControl+Shift+D", click: () => { void win.loadURL(`${DEV_CLOUD}/__dev`) } },
@@ -198,15 +226,15 @@ app.whenReady().then(() => {
     if (guest === undefined || guest.isDestroyed() || guest.hostWebContents !== win.webContents) {
       return { ok: false, error: "the guest is not a pane of this window" }
     }
-    if (DEV) {
+    if (DEV || localRuntime) {
       const target = new URL(wireUrl.replace(/^ws/, "http"))
-      if (target.origin !== DEV.machine || !event.senderFrame.url.startsWith("berry://app/")) return { ok: false, error: "refused" }
+      if (target.origin !== (DEV?.machine ?? localRuntime?.origin) || !event.senderFrame.url.startsWith("berry://app/")) return { ok: false, error: "refused" }
     }
     return browserHosts.bind(guest, wireUrl)
   })
   ipcMain.handle("account:open", async event => {
-    if (!DEV || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || !event.senderFrame.url.startsWith("berry://app/")) return { ok: false, error: "refused" }
-    await win.loadURL(`${DEV.cloud}/profile`)
+    if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || !event.senderFrame.url.startsWith("berry://app/")) return { ok: false, error: "refused" }
+    await win.loadURL(DEV ? `${DEV.cloud}/profile` : "berry://app/setup.html")
     return { ok: true }
   })
   ipcMain.handle("dev:connect", async event => {
@@ -254,7 +282,11 @@ app.whenReady().then(() => {
   for (const event of ["close", "resized", "moved", "maximize", "unmaximize"]) {
     win.on(event, () => saveWindowState(win))
   }
-  void win.loadURL(DEV_CLOUD ? `${DEV_CLOUD}/account` : "berry://app/index.html")
+  if (DEV_CLOUD) void win.loadURL(`${DEV_CLOUD}/account`)
+  else void localRuntime.restore()
+}).catch(error => {
+  dialog.showErrorBox("Berry could not start", error instanceof Error ? error.message : "Desktop startup failed")
+  app.quit()
 })
 
 app.on("window-all-closed", () => app.quit())

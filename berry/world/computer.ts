@@ -41,6 +41,8 @@ export interface ComputerProcess {
  * name the identities whose processes still live and hand a reader back to them: the attachment survives the
  * machine that made it, through the journal. */
 export interface Computer {
+  /** The attached command language and environment, projected by the connected tools. */
+  readonly description?: string
   spawn(launch: ComputerLaunch, lifetime: AbortSignal): Promise<ComputerProcess>
   attached?(): readonly string[]
   attach?(identity: string, lifetime: AbortSignal): Promise<ComputerProcess | undefined>

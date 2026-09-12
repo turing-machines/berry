@@ -166,7 +166,7 @@ test("custom resource ports share one durable workspace across tools, commands a
         return call("load", { from: address })
       }
       case 1: return call("write_file", { path: "/workspace/report.txt", text: "written by the file tool" })
-      case 2: return call("bash", { command: "fixture-append" })
+      case 2: return call("exec", { command: "fixture-append" })
       case 3: return call("read_file", { path: "/workspace/report.txt" })
       default:
         assert.match(JSON.stringify(context.messages), /updated on the attached computer/)
@@ -218,7 +218,7 @@ test("host-composed secret paths stay hidden from the default local Computer", {
       assert.ok(address)
       return { items: [{ kind: "call", tool: "load", arguments: { from: address } }], finishReason: "tool" }
     }
-    if (step === 2) return { items: [{ kind: "call", tool: "bash", arguments: {
+    if (step === 2) return { items: [{ kind: "call", tool: "exec", arguments: {
       command: `test -s '${directory}/visible' && test ! -s '${secret}' && test -z "$HOST_SERVICE_SECRET" && echo isolation-verified`,
     } }], finishReason: "tool" }
     const messages = JSON.stringify(context.messages)

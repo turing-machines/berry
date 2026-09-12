@@ -499,6 +499,23 @@ test("an observation returns when output settles, long before its bound", async 
 
 const hostTools = (workspace: string): ComputerTools => new ComputerTools(new HostComputer({ root: workspace, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 200 }), 1_048_576)
 
+test("machine-owned sessions stop at shutdown while shared computer sessions may persist", async () => {
+  class OwnedProcess extends ChunkedProcess {
+    stopped = 0
+    released = 0
+    override stop(): Promise<void> { this.stopped++; return super.stop() }
+    override release(): void { this.released++; super.release() }
+  }
+  for (const persistent of [false, true]) {
+    const process = new OwnedProcess()
+    const tools = new ComputerTools({ spawn: async () => process }, 1024, undefined, persistent)
+    await observe(tools, volatileMemory(), "spawn", { command: "worker", waitMs: 1 })
+    await tools.shutdown()
+    assert.equal(process.stopped, persistent ? 0 : 1)
+    assert.equal(process.released, persistent ? 1 : 0)
+  }
+})
+
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -521,7 +538,7 @@ test("the process is the computer's: a spawned process outlives a cancelled run 
     run.abort(new DOMException("interrupted", "AbortError"))
     await pause(150)
     assert.ok(alive(spawned), "a cancelled run cancels the observation, never the process")
-    const line = observe(tools, memory, "bash", { command: `echo $$ > ${workspace}/line.pid; exec sleep 30`, timeoutMs: 20_000 })
+    const line = observe(tools, memory, "exec", { command: `echo $$ > ${workspace}/line.pid; exec sleep 30`, timeoutMs: 20_000 })
     await pause(300)
     const foreground = Number(readFileSync(join(workspace, "line.pid"), "utf8").trim())
     assert.ok(alive(foreground))
@@ -538,13 +555,13 @@ test("the process is the computer's: a spawned process outlives a cancelled run 
   }
 })
 
-test("a background child does not hold a bash line: the line returns when the shell exits", async () => {
-  const workspace = mkdtempSync(join(tmpdir(), "berry-bash-background-"))
+test("a background child does not hold a exec line: the line returns when the shell exits", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-exec-background-"))
   const tools = hostTools(workspace)
   const memory = volatileMemory()
   try {
     const before = performance.now()
-    const receipt = await observe(tools, memory, "bash", { command: "sleep 2 & echo started" })
+    const receipt = await observe(tools, memory, "exec", { command: "sleep 2 & echo started" })
     assert.ok(performance.now() - before < 1_500, "the line returned before its background child ended")
     assert.equal(receipt["exitCode"], 0)
     assert.equal(receipt["stdout"], "started\n")
@@ -555,12 +572,12 @@ test("a background child does not hold a bash line: the line returns when the sh
   }
 })
 
-test("bash runs one line to termination and its receipt is data: exit code, streams as text, ms", async () => {
-  const workspace = mkdtempSync(join(tmpdir(), "berry-bash-"))
+test("exec runs one line to termination and its receipt is data: exit code, streams as text, ms", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-exec-"))
   const tools = hostTools(workspace)
   const memory = volatileMemory()
   try {
-    const receipt = await observe(tools, memory, "bash", { command: "printf CODE; echo diagnostic >&2; exit 3" })
+    const receipt = await observe(tools, memory, "exec", { command: "printf CODE; echo diagnostic >&2; exit 3" })
     assert.equal(receipt["ok"], undefined, "exitCode and signal describe execution; there is no second success flag")
     assert.equal(receipt["exitCode"], 3)
     assert.equal(receipt["signal"], null)
@@ -569,19 +586,19 @@ test("bash runs one line to termination and its receipt is data: exit code, stre
     assert.equal(typeof receipt["ms"], "number")
     assert.equal(receipt["outcome"], undefined)
     assert.equal(receipt["note"], undefined)
-    const missing = await observe(tools, memory, "bash", { command: "no_such_program_xyz -ef 2>/dev/null | head -3" })
+    const missing = await observe(tools, memory, "exec", { command: "no_such_program_xyz -ef 2>/dev/null | head -3" })
     assert.equal(missing["exitCode"], 127)
     assert.equal(missing["exitCode"], 127)
     assert.equal(missing["note"], undefined, "an exit code alone does not prove its cause")
-    const relative = await observe(tools, memory, "bash", { command: "./no_such_dir/tool 2>/dev/null" })
+    const relative = await observe(tools, memory, "exec", { command: "./no_such_dir/tool 2>/dev/null" })
     assert.equal(relative["exitCode"], 127)
     assert.equal(relative["cwd"], workspace, "the observed directory remains explicit")
     // A stream that is mostly text with a few bytes no UTF-8 decodes is text, its words in view and the bytes replaced.
-    const mixed = await observe(tools, memory, "bash", { command: "printf 'bad CRC \\xff\\xfe (should be b0725dc4)\\n'" })
+    const mixed = await observe(tools, memory, "exec", { command: "printf 'bad CRC \\xff\\xfe (should be b0725dc4)\\n'" })
     assert.match(String(mixed["stdout"]), /^bad CRC \uFFFD\uFFFD \(should be b0725dc4\)\n$/, "a mostly-text stream shows its words, never a hex dump")
-    const piped = await observe(tools, memory, "bash", { command: "cat | tr a-z A-Z", input: "typed input" })
+    const piped = await observe(tools, memory, "exec", { command: "cat | tr a-z A-Z", input: "typed input" })
     assert.equal(piped["stdout"], "TYPED INPUT", "input is written whole before EOF")
-    const closed = await observe(tools, memory, "bash", { command: "cat; echo done" })
+    const closed = await observe(tools, memory, "exec", { command: "cat; echo done" })
     assert.equal(closed["stdout"], "done\n", "without input, stdin starts closed and cat returns at once")
   } finally {
     await tools.shutdown()
@@ -620,12 +637,12 @@ test("a process that ends unasked is delivered once by the ledger: the observati
 })
 
 test("the wall releases the line: past timeoutMs the wait ends and the line goes on as a process the receipt names; stdin reads on to its exit", { timeout: 15000 }, async () => {
-  const workspace = mkdtempSync(join(tmpdir(), "berry-bash-wall-"))
+  const workspace = mkdtempSync(join(tmpdir(), "berry-exec-wall-"))
   const tools = hostTools(workspace)
   const memory = volatileMemory()
   try {
     const before = performance.now()
-    const receipt = await observe(tools, memory, "bash", { command: "echo early; sleep 1; echo late", timeoutMs: 300 })
+    const receipt = await observe(tools, memory, "exec", { command: "echo early; sleep 1; echo late", timeoutMs: 300 })
     assert.ok(performance.now() - before < 10_000)
     assert.equal(receipt["outcome"], "released")
     assert.equal(receipt["stdout"], "early\n")
@@ -667,7 +684,7 @@ test("shell receipts retain real exit semantics without wrapper-authored stderr"
       ["exit 127", 127, ""],
       ["exit 139", 139, ""],
     ] as const) {
-      const receipt = await observe(tools, memory, "bash", { command })
+      const receipt = await observe(tools, memory, "exec", { command })
       assert.equal(receipt["exitCode"], code, command)
       assert.equal(receipt["stdout"], stdout, command)
       assert.equal(receipt["stderr"], "", "the shell's own stderr is not overwritten by diagnostic prose")
@@ -676,14 +693,14 @@ test("shell receipts retain real exit semantics without wrapper-authored stderr"
 })
 
 test("pipefail preserves the actual status without inferring which shell stages ran", async () => {
-  const workspace = mkdtempSync(join(tmpdir(), "berry-bash-141-"))
+  const workspace = mkdtempSync(join(tmpdir(), "berry-exec-141-"))
   const tools = hostTools(workspace)
   const memory = volatileMemory()
   try {
-    const receipt = await observe(tools, memory, "bash", { command: `yes | head -1 && touch ${workspace}/after` })
+    const receipt = await observe(tools, memory, "exec", { command: `yes | head -1 && touch ${workspace}/after` })
     assert.equal(receipt["exitCode"], 141)
     assert.equal(receipt["note"], undefined)
-    const handled = await observe(tools, memory, "bash", { command: "false || printf recovered; exit 141" })
+    const handled = await observe(tools, memory, "exec", { command: "false || printf recovered; exit 141" })
     assert.equal(handled["stdout"], "recovered")
     assert.equal(handled["signal"], null)
     assert.equal(handled["note"], undefined, "an explicit exit 141 is not evidence of SIGPIPE")
@@ -695,11 +712,11 @@ test("pipefail preserves the actual status without inferring which shell stages 
 })
 
 test("a refusal of an unknown argument names the tool refusing and the tool the argument belongs to", async () => {
-  const workspace = mkdtempSync(join(tmpdir(), "berry-bash-owner-"))
+  const workspace = mkdtempSync(join(tmpdir(), "berry-exec-owner-"))
   const tools = hostTools(workspace)
   const memory = volatileMemory()
   try {
-    await assert.rejects(observe(tools, memory, "bash", { command: "true", until: "exit", waitMs: 10 }), /bash refused: unknown argument: until \(until is an argument of spawn and stdin\); unknown argument: waitMs \(waitMs is an argument of spawn and stdin\)\. Required fields: \["command"\]/)
+    await assert.rejects(observe(tools, memory, "exec", { command: "true", until: "exit", waitMs: 10 }), /exec refused: unknown argument: until \(until is an argument of spawn and stdin\); unknown argument: waitMs \(waitMs is an argument of spawn and stdin\)\. Required fields: \["command"\]/)
   } finally {
     await tools.shutdown()
     rmSync(workspace, { recursive: true, force: true })
@@ -707,11 +724,11 @@ test("a refusal of an unknown argument names the tool refusing and the tool the 
 })
 
 test("a long stream rests as its own Block the receipt names with size and head", async () => {
-  const workspace = mkdtempSync(join(tmpdir(), "berry-bash-stream-"))
+  const workspace = mkdtempSync(join(tmpdir(), "berry-exec-stream-"))
   const tools = hostTools(workspace)
   const memory = volatileMemory()
   try {
-    const receipt = await observe(tools, memory, "bash", { command: "head -c 20000 /dev/zero | tr '\\0' a" })
+    const receipt = await observe(tools, memory, "exec", { command: "head -c 20000 /dev/zero | tr '\\0' a" })
     const stdout = receipt["stdout"] as Record<string, unknown>
     assert.equal(stdout["bytes"], 20000)
     assert.match(String(stdout["address"]), /^sha256:[0-9a-f]{64}$/)
@@ -757,7 +774,7 @@ test("diagnostics carry a receipt's numeric face and the process lifecycle, neve
     const model: Model = {
       generate: async (context) => context.messages.some((message) => message.role === "tool")
         ? ScriptedModel.say("DONE")
-        : ScriptedModel.call("bash", { command: "printf SECRETWORD; exit 3", timeoutMs: 5_000 }),
+        : ScriptedModel.call("exec", { command: "printf SECRETWORD; exit 3", timeoutMs: 5_000 }),
     }
     const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes, model: () => model, tools: tools.tools, observe })
     machine.start(exportBundle(source, root), memory.append(encodeJson({}), []))
@@ -791,7 +808,7 @@ test("a wait never outlives the run: the foreground wall stands at the run's rem
   const tools = hostTools(workspace)
   const memory = volatileMemory()
   try {
-    const tool = tools.tools.find((held) => held.definition.name === "bash")!
+    const tool = tools.tools.find((held) => held.definition.name === "exec")!
     const started = performance.now()
     const value = await tool.execute(memory, { request: memory.append(encoder.encode("wall"), []), slot: 0, tool: memory.append(encodeJson(tool.definition), []), argument: memory.append(encodeJson({ command: "sleep 5", timeoutMs: 60_000 }), []), remainingMs: 300 })
     const receipt = JSON.parse(decoder.decode(memory.get(value)!.data())) as Record<string, unknown>
@@ -810,31 +827,31 @@ test("the receipt names the shell's facts: the directory the line started in, th
   const tools = hostTools(workspace)
   const memory = volatileMemory()
   try {
-    const plain = await observe(tools, memory, "bash", { command: "pwd" })
+    const plain = await observe(tools, memory, "exec", { command: "pwd" })
     assert.equal(plain["cwd"], realpathSync(workspace))
     assert.equal(plain["left"], undefined)
     assert.equal(plain["concurrent"], undefined)
-    const below = await observe(tools, memory, "bash", { command: "pwd", cwd: "sub" })
+    const below = await observe(tools, memory, "exec", { command: "pwd", cwd: "sub" })
     assert.equal(below["cwd"], realpathSync(join(workspace, "sub")))
-    const orphaned = await observe(tools, memory, "bash", { command: "sleep 2 & echo started" })
+    const orphaned = await observe(tools, memory, "exec", { command: "sleep 2 & echo started" })
     assert.equal(orphaned["exitCode"], 0)
     assert.equal(orphaned["stdout"], "started\n")
     const left = orphaned["left"]
     assert.ok(Array.isArray(left) && left.length === 1 && /^\d+ sleep$/.test(String(left[0])), `the survivor is named: ${JSON.stringify(left)}`)
     assert.match(String(orphaned["note"]), /left alive after the shell exited: \d+ sleep; they stay on the computer untracked, their output going where the line sent it\. Any process expected to outlive one foreground wall.*runs under spawn/)
     // A daemon that made its own session is the line's work all the same: born during the line, alive after it, named.
-    const detached = await observe(tools, memory, "bash", { command: "setsid sleep 30 >/dev/null 2>&1 </dev/null & echo detached" })
+    const detached = await observe(tools, memory, "exec", { command: "setsid sleep 30 >/dev/null 2>&1 </dev/null & echo detached" })
     const stray = detached["left"]
     assert.ok(Array.isArray(stray) && stray.length >= 1 && stray.every((name) => /^\d+ (sleep|setsid)$/.test(String(name))), `the stray in its own session is named: ${JSON.stringify(stray)}`)
     for (const name of stray) try { process.kill(Number(String(name).split(" ")[0]), "SIGKILL") } catch { /* already gone */ }
-    const walled = await observe(tools, memory, "bash", { command: "echo early; sleep 30", timeoutMs: 300 })
+    const walled = await observe(tools, memory, "exec", { command: "echo early; sleep 30", timeoutMs: 300 })
     assert.equal(walled["outcome"], "released")
     assert.match(String(walled["note"]), /the foreground wall stood at 300 ms: the wait ended, the line did not; it continues on the computer as process [0-9a-f]{64}:0.*stdout and stderr so far hold 6 and 0 bytes/)
     await observe(tools, memory, "stop", { process: String(walled["process"]) })
-    const silent = await observe(tools, memory, "bash", { command: "sleep 30", timeoutMs: 300 })
+    const silent = await observe(tools, memory, "exec", { command: "sleep 30", timeoutMs: 300 })
     assert.match(String(silent["note"]), /stdout and stderr so far hold 0 and 0 bytes/)
     await observe(tools, memory, "stop", { process: String(silent["process"]) })
-    const batched = await observe(tools, memory, "bash", { command: "true" }, { batch: 3 })
+    const batched = await observe(tools, memory, "exec", { command: "true" }, { batch: 3 })
     assert.equal(batched["concurrent"], 3, "a call launched alongside siblings names the batch")
   } finally {
     await tools.shutdown()
@@ -848,7 +865,7 @@ test("the stop ends the group: a released line's child that ignores SIGTERM does
   const tools = hostTools(workspace)
   const memory = volatileMemory()
   try {
-    const stubborn = await observe(tools, memory, "bash", { command: "sh -c 'trap \"\" TERM; echo $$ > pid; sleep 30' & sleep 30", timeoutMs: 300 })
+    const stubborn = await observe(tools, memory, "exec", { command: "sh -c 'trap \"\" TERM; echo $$ > pid; sleep 30' & sleep 30", timeoutMs: 300 })
     assert.equal(stubborn["outcome"], "released")
     const pid = Number(readFileSync(join(workspace, "pid"), "utf8").trim())
     assert.equal(alive(pid), true, "the wall lets the line live")
@@ -876,7 +893,7 @@ test("stdin to a process that has exited writes nothing and delivers the exit; t
     assert.equal(late["written"], 0)
     assert.equal(late["state"], "exited")
     assert.match(String(late["note"]), /the process had exited before this input; nothing was written, and its exit is delivered here/)
-    const wide = await observe(tools, memory, "bash", { command: "head -c 6000 /dev/zero | tr '\\0' a; head -c 6000 /dev/zero | tr '\\0' b >&2" })
+    const wide = await observe(tools, memory, "exec", { command: "head -c 6000 /dev/zero | tr '\\0' a; head -c 6000 /dev/zero | tr '\\0' b >&2" })
     const out = wide["stdout"]; const err = wide["stderr"]
     assert.ok(typeof out === "object" || typeof err === "object", "past the shared bound the larger stream rests as a Block")
     assert.ok(JSON.stringify(wide).length < 16384, "the receipt fits the result window")
@@ -939,14 +956,14 @@ test("the process journal: output rests under a known directory with pid and exi
   }
 })
 
-test("the receipt names the journal: every bash line's whole output rests on the computer where cp reads it", async () => {
-  const root = mkdtempSync(join(tmpdir(), "berry-bash-journal-"))
+test("the receipt names the journal: every exec line's whole output rests on the computer where cp reads it", async () => {
+  const root = mkdtempSync(join(tmpdir(), "berry-exec-journal-"))
   const journal = join(root, "journal")
   const computer = new HostComputer({ root, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 200, journal, journalBytes: 100_000 })
   const tools = new ComputerTools(computer, 1_000_000)
   const memory = volatileMemory()
   try {
-    const receipt = await observe(tools, memory, "bash", { command: "printf 'de ad be ef'; echo oops >&2" })
+    const receipt = await observe(tools, memory, "exec", { command: "printf 'de ad be ef'; echo oops >&2" })
     assert.equal(receipt["stdout"], "de ad be ef")
     const directory = String(receipt["journal"])
     assert.ok(directory.startsWith(journal), "the receipt names the journal directory")
@@ -963,27 +980,27 @@ test("silence is observed without guessing its cause, and actual process signals
   const tools = hostTools(workspace)
   const memory = volatileMemory()
   try {
-    const spoken = await observe(tools, memory, "bash", { command: "echo early; sleep 3 | tail -1", timeoutMs: 200 })
+    const spoken = await observe(tools, memory, "exec", { command: "echo early; sleep 3 | tail -1", timeoutMs: 200 })
     assert.equal(spoken["outcome"], "released")
     assert.doesNotMatch(String(spoken["note"]), /nothing reached the journal/, "a wall that heard words is not silent")
     await observe(tools, memory, "stop", { process: String(spoken["process"]) })
-    const walled = await observe(tools, memory, "bash", { command: "sleep 3 | tail -1", timeoutMs: 200 })
+    const walled = await observe(tools, memory, "exec", { command: "sleep 3 | tail -1", timeoutMs: 200 })
     assert.equal(walled["outcome"], "released")
     assert.match(String(walled["note"]), /nothing reached the journal before the wall; silence alone does not distinguish buffering, waiting and computation/)
     await observe(tools, memory, "stop", { process: String(walled["process"]) })
-    const crashed = await observe(tools, memory, "bash", { command: "kill -SEGV $$" })
+    const crashed = await observe(tools, memory, "exec", { command: "kill -SEGV $$" })
     assert.equal(crashed["signal"], "SIGSEGV")
     assert.equal(crashed["note"], "signal SIGSEGV ended the line (segmentation fault signal)")
     assert.doesNotMatch(String(crashed["note"]), /kills by pattern/)
     // The shell holds no word of the line: a pattern that names only the line's own words finds nothing, and a
     // pattern that names a program the line runs finds that program and never the shell.
-    const self = await observe(tools, memory, "bash", { command: "pkill -9 -f berry-self-pattern-7f3a; echo survived" })
+    const self = await observe(tools, memory, "exec", { command: "pkill -9 -f berry-self-pattern-7f3a; echo survived" })
     assert.equal(self["exitCode"], 0)
     assert.equal(self["stdout"], "survived\n", "the line's own words are not in its shell's command line")
-    const child = await observe(tools, memory, "bash", { command: "sleep 30 & pkill -9 -f 'sleep 30'; wait; echo done; pgrep -fc 'sleep 30' || true" })
+    const child = await observe(tools, memory, "exec", { command: "sleep 30 & pkill -9 -f 'sleep 30'; wait; echo done; pgrep -fc 'sleep 30' || true" })
     assert.equal(child["exitCode"], 0)
     assert.match(String(child["stdout"]), /^done\n0\n$/, "the pattern found the program and not the shell, and pgrep counts no shell")
-    const killed = await observe(tools, memory, "bash", { command: "pkill -9 -f berry-nothing-here; kill -9 $$" })
+    const killed = await observe(tools, memory, "exec", { command: "pkill -9 -f berry-nothing-here; kill -9 $$" })
     assert.equal(killed["signal"], "SIGKILL")
     assert.equal(killed["note"], "signal SIGKILL ended the line (kill signal)")
   } finally {
@@ -1015,7 +1032,7 @@ test("a released line is read to its end by default: stdin without until or wait
   const tools = hostTools(workspace)
   const memory = volatileMemory()
   try {
-    const released = await observe(tools, memory, "bash", { command: "sleep 0.5; echo done", timeoutMs: 100 })
+    const released = await observe(tools, memory, "exec", { command: "sleep 0.5; echo done", timeoutMs: 100 })
     assert.equal(released["outcome"], "released")
     const read = await observe(tools, memory, "stdin", { process: String(released["process"]) })
     assert.equal(read["state"], "exited", "one call reads the released line to its exit")

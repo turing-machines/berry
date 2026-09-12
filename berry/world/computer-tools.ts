@@ -18,22 +18,22 @@ import { INLINE_BYTES, concat, observed, appendReceipt, type Observation } from 
 const SPAWN_WAIT_MS = 10_000
 const STDIN_WAIT_MS = 2_000
 /** The foreground wall bounds waiting, never the lifetime of the process. */
-const BASH_WALL_MS = 120_000
+const COMMAND_WALL_MS = 120_000
 /** One archetype behind one door: any process expected to outlive one foreground wall runs under spawn. Nothing but a
  * child frame's result or operator input wakes this machine; a process is read by stdin. What the process outlives
  * is the computer's own law: the shared computer keeps it, the sandbox ends with the machine. */
-const spawnRoad = (persistent: boolean): string => `Any process expected to outlive one foreground wall, a server, a REPL, a watcher, a job whose end is awaited, runs under spawn: its output and its exit are read by stdin {process, waitMs}, which returns when the process exits, its output pauses, or waitMs elapses; nothing but a child frame's result or operator input wakes this machine. ${persistent ? "It stays after this machine stops, as long as the computer stands." : "It ends with this machine's sandbox."}`
+const spawnRoad = (persistent: boolean): string => `Any process expected to outlive one foreground wall, a server, a REPL, a watcher, a job whose end is awaited, runs under spawn: its output and its exit are read by stdin {process, waitMs}, which returns when the process exits, its output pauses, or waitMs elapses; nothing but a child frame's result or operator input wakes this machine. ${persistent ? "It stays after this machine stops, as long as the computer stands." : "It ends when this machine shuts down."}`
 const RECEIPT_FIELDS = `The receipt: exitCode and signal, ms, cwd (the directory the line started in), files (the workspace files the line created, changed or removed, a changed or removed file with the address its bytes stand at when the machine had seen them: write_file {path, from} puts them back; the survey does not enter .git, node_modules, .tmp or .berry), stdout and stderr (inline within ${INLINE_BYTES} bytes together, else the larger rests as its own Block the receipt names with its size, the part shown and the head, so a line never trims its output with head, tail or a redirect to spare this window: the receipt is bounded on its own, the journal keeps the whole, and trimming hides a program's own progress from the journal and the liveness), truncated (output past the bound was dropped), concurrent (how many calls the same generation launched alongside), left (processes alive in the line's group after the shell exited, "pid command" each), note (words on the exit code, the wall or the survivors), liveness (past the wall, the kernel's numbers on the line that goes on: CPU time it used and what its youngest process is doing), journal (the directory on the computer whose out and err files hold the line's whole stdout and stderr, kept after it ends: copy bytes from there, never retype an output); past the wall also outcome released, process and delivered.`
 const ENDED_REMEMBERED = 256
 /** The signals a line most often ends by, spelled so a silent stderr does not hide a crash. */
 const SIGNAL_WORDS: Readonly<Record<string, string>> = { SIGSEGV: " (segmentation fault signal)", SIGABRT: " (abort signal)", SIGKILL: " (kill signal)", SIGBUS: " (bus error signal)", SIGFPE: " (arithmetic fault signal)" }
-const PROCESS_FIELDS = "The receipt: process (the identity stdin and stop take), state (running or exited), events (ordered stdout, stderr and exit, each with its bytes or code; an exit names in left the processes it left alive and in overflow the bytes at which the journal's bound stopped it), delivered (the journal cursor: bytes of each stream delivered so far), liveness (while it runs, the kernel's numbers: CPU time since the last look, and its youngest process with its state, the function it waits in and its stdin), journal (the directory on the computer holding the process's out and err files, readable with bash at any time), cwd, truncated (output past the bound was dropped), note. until names what the wait is for: output (the default, the next pause in output) or exit."
+const PROCESS_FIELDS = "The receipt: process (the identity stdin and stop take), state (running or exited), events (ordered stdout, stderr and exit, each with its bytes or code; an exit names in left the processes it left alive and in overflow the bytes at which the journal's bound stopped it), delivered (the journal cursor: bytes of each stream delivered so far), liveness (while it runs, the kernel's numbers: CPU time since the last look, and its youngest process with its state, the function it waits in and its stdin), journal (the directory on the computer holding the process's out and err files, readable with exec at any time), cwd, truncated (output past the bound was dropped), note. until names what the wait is for: output (the default, the next pause in output) or exit."
 const IDENTITY = /^[0-9a-f]{64}$/
 
 /** Process lifecycle observations: launch, exit, the machine letting a process go, and its shutdown. No command text. */
 export type ComputerTrace =
   | Readonly<{ kind: "computer.files"; files: number; bytes: number; skipped: number; partial: boolean }>
-  | Readonly<{ kind: "computer.launch"; process: string; tool: "bash" | "spawn" }>
+  | Readonly<{ kind: "computer.launch"; process: string; tool: "exec" | "spawn" }>
   | Readonly<{ kind: "computer.exit"; process: string; code: number | null; signal: string | null; outputBytes: number; truncated: boolean }>
   | Readonly<{ kind: "computer.release"; process: string; outputBytes: number }>
   | Readonly<{ kind: "computer.shutdown"; sessions: number; foreground: number }>
@@ -147,7 +147,7 @@ export class ComputerTools {
     this.#computer = computer
     this.#outputBytes = outputBytes
     this.#observe = observeSafely(observe)
-    this.tools = Object.freeze([this.#bash(), this.#spawn(), this.#stdin(), this.#stop()])
+    this.tools = Object.freeze([this.#exec(), this.#spawn(), this.#stdin(), this.#stop()])
     this.#owners = argumentOwners(this.tools.map((tool) => tool.definition))
     this.#revived = this.#revive()
   }
@@ -177,8 +177,9 @@ export class ComputerTools {
    * spawned process stays as the computer keeps it, like a file the machine wrote. */
   async shutdown(): Promise<void> {
     this.#observe?.({ kind: "computer.shutdown", sessions: this.#sessions.size, foreground: this.#foreground.size })
-    for (const session of this.#sessions.values()) session.release()
-    await Promise.all([...this.#foreground].map((session) => session.stop()))
+    if (this.#persistent) for (const session of this.#sessions.values()) session.release()
+    const ending = new Set([...this.#foreground, ...(this.#persistent ? [] : this.#sessions.values())])
+    await Promise.all([...ending].map((session) => session.stop()))
     this.#sessions.clear()
     this.#foreground.clear()
   }
@@ -197,9 +198,9 @@ export class ComputerTools {
     return pending
   }
 
-  async #launch(id: string, tool: "bash" | "spawn", launch: Omit<ComputerLaunch, "request">, signal?: AbortSignal, survey = this.#workspace?.survey()): Promise<Session> {
+  async #launch(id: string, tool: "exec" | "spawn", launch: Omit<ComputerLaunch, "request">, signal?: AbortSignal, survey = this.#workspace?.survey()): Promise<Session> {
     const process = await this.#computer.spawn({ request: id, ...launch }, signal ?? new AbortController().signal)
-    const session = new Session(process, this.#outputBytes, tool === "bash", launch.command)
+    const session = new Session(process, this.#outputBytes, tool === "exec", launch.command)
     session.survey = survey
     if (this.#observe !== undefined) {
       const observe = this.#observe
@@ -265,10 +266,10 @@ export class ComputerTools {
     if (this.#ended.size > ENDED_REMEMBERED) this.#ended.delete(this.#ended.values().next().value as string)
   }
 
-  #bash(): Tool {
+  #exec(): Tool {
     const definition: ToolDefinition = {
-      name: "bash",
-      description: `Run one shell line to termination under a login bash with pipefail (a pipeline fails when any stage fails), the line evaluated by the shell and not in its command line, starting in the workspace root, or in cwd when given. Pipes, redirects, heredocs and cd work as typed within the line, and the line's directory and variables end with it: the next line starts fresh. Do not wrap the line in bash -c or quote it again. A line is an argument this generation writes: past the generation's output limit it is lost whole, so a long heredoc goes through write_file in parts and one short line runs it. input is complete stdin, written whole before EOF; absent, stdin starts closed. Past timeoutMs (default ${BASH_WALL_MS}) the wait ends and the line does not: the receipt says so with everything it said so far and names the line as a process (outcome released, process, journal, delivered) that stdin {process, until: "exit", waitMs} reads on and stop ends; a wall never outlives the run's remaining wall clock. The line returns when the shell exits: a child it leaves in the background, cmd &, is named in the receipt's left field${this.#persistent ? " and stays on the computer untracked, its output going where the line sent it" : " and ends with the line's sandbox"}. ${RECEIPT_FIELDS} ${spawnRoad(this.#persistent)}`,
+      name: "exec",
+      description: `Run one shell line to termination using the attached command environment (${this.#computer.description ?? "the host-supplied shell"}), starting in the workspace root, or in cwd when given. Use that shell's syntax, and the line's directory and variables end with it: the next line starts fresh. Do not add another shell wrapper or quote the complete line again. A line is an argument this generation writes: past the generation's output limit it is lost whole, so a long heredoc goes through write_file in parts and one short line runs it. input is complete stdin, written whole before EOF; absent, stdin starts closed. Past timeoutMs (default ${COMMAND_WALL_MS}) the wait ends and the line does not: the receipt says so with everything it said so far and names the line as a process (outcome released, process, journal, delivered) that stdin {process, until: "exit", waitMs} reads on and stop ends; a wall never outlives the run's remaining wall clock. The line returns when the shell exits: background descendants are named in the receipt's left field when the host can observe them${this.#persistent ? " and stays on the computer untracked, its output going where the line sent it" : "; its lifetime follows the host's process policy"}. ${RECEIPT_FIELDS} ${spawnRoad(this.#persistent)}`,
       parameters: {
         type: "object",
         required: ["command"],
@@ -286,16 +287,16 @@ export class ComputerTools {
       definition,
       execute: (memory, invocation, signal) => this.#once(invocation, async () => {
         const args = argumentObject(memory, invocation.argument, definition)
-        const launch = launchArguments("bash", args, ["input", "timeoutMs"], this.#owners)
+        const launch = launchArguments("exec", args, ["input", "timeoutMs"], this.#owners)
         const input = args["input"]
-        if (input !== undefined && typeof input !== "string") throw new Error("bash.input must be a string")
-        const asked = bound("bash.timeoutMs", args["timeoutMs"], BASH_WALL_MS)
+        if (input !== undefined && typeof input !== "string") throw new Error("exec.input must be a string")
+        const asked = bound("exec.timeoutMs", args["timeoutMs"], COMMAND_WALL_MS)
         const wall = withinRun(asked, invocation)
         const id = requestId(invocation.request, invocation.slot)
         // The world's files are observed at the boundary: a survey before and after the line, so the receipt names
         // what the line created, changed or removed, with the address of what stood when the machine had seen it.
         const before = this.#workspace?.survey()
-        const session = await this.#launch(id, "bash", launch, signal, before)
+        const session = await this.#launch(id, "exec", launch, signal, before)
         this.#foreground.add(session)
         try {
           await session.write(input === undefined ? new Uint8Array() : encodeUtf8(input), true, signal)
@@ -360,7 +361,7 @@ export class ComputerTools {
   #spawn(): Tool {
     const definition: ToolDefinition = {
       name: "spawn",
-      description: `Start one persistent process from one shell line under bash -lc, in the workspace root or in cwd: any process expected to outlive one foreground wall, a server, a REPL, a watcher, a job whose end is awaited. Its output rests in a journal on the computer the receipt names: a file, never a terminal, so a program's C stdio holds up to 4 KiB (a prompt, a last line) until it flushes, exits or writes more, and the receipt shows what reached the file. The process belongs to the computer, like a file this machine writes: ${this.#persistent ? "it stays after this machine stops, as long as the computer stands, until it exits or stop ends it" : "it runs until it exits, stop ends it, or this machine's sandbox ends"}. For a command that runs and finishes within one wall, use bash. ${PROCESS_FIELDS} The response carries the output so far and returns when the process exits, when its output pauses, or after waitMs (default ${SPAWN_WAIT_MS}); the returned process identity works with stdin and stop until the process exits.`,
+      description: `Start one persistent process from one shell line using the attached command environment (${this.#computer.description ?? "the host-supplied shell"}), in the workspace root or in cwd: any process expected to outlive one foreground wall, a server, a REPL, a watcher, a job whose end is awaited. Its output rests in a journal on the computer the receipt names: a file, never a terminal, so a program's C stdio holds up to 4 KiB (a prompt, a last line) until it flushes, exits or writes more, and the receipt shows what reached the file. The process belongs to the computer, like a file this machine writes: ${this.#persistent ? "it stays after this machine stops, as long as the computer stands, until it exits or stop ends it" : "it runs until it exits, stop ends it, or this machine shuts down"}. For a command that runs and finishes within one wall, use exec. ${PROCESS_FIELDS} The response carries the output so far and returns when the process exits, when its output pauses, or after waitMs (default ${SPAWN_WAIT_MS}); the returned process identity works with stdin and stop until the process exits.`,
       parameters: {
         type: "object",
         required: ["command"],
@@ -396,7 +397,7 @@ export class ComputerTools {
   #stdin(): Tool {
     const definition: ToolDefinition = {
       name: "stdin",
-      description: `Write to a running process and observe one bounded response. text is typed input: unless end closes stdin, a missing final newline is appended so a line-reading program receives a complete line. from sends one visible Block's exact bytes. end closes stdin after the write. The response returns when the process exits, its output pauses, or waitMs elapses (default ${STDIN_WAIT_MS} for a spawned process); for a line the wall released, until defaults to exit and waitMs to the run's remaining wall clock less the return's reserve (${BASH_WALL_MS} without a clock), so one call reads it to its end. process is the identity a receipt names, <request>:<slot>; its first 12 characters and the slot suffice. stdin with neither text nor from only observes.`,
+      description: `Write to a running process and observe one bounded response. text is typed input: unless end closes stdin, a missing final newline is appended so a line-reading program receives a complete line. from sends one visible Block's exact bytes. end closes stdin after the write. The response returns when the process exits, its output pauses, or waitMs elapses (default ${STDIN_WAIT_MS} for a spawned process); for a line the wall released, until defaults to exit and waitMs to the run's remaining wall clock less the return's reserve (${COMMAND_WALL_MS} without a clock), so one call reads it to its end. process is the identity a receipt names, <request>:<slot>; its first 12 characters and the slot suffice. stdin with neither text nor from only observes.`,
       parameters: {
         type: "object",
         required: ["process"],
@@ -434,7 +435,7 @@ export class ComputerTools {
         // A released line is a job whose end is wanted: read it to its exit by default, within the foreground wall.
         // A wait to the exit waits the run's clock by default, for a released line and a spawned process alike: one
         // call reads a job to its end (caffe-cifar-10 2026-09-09: 48 ls and ps probes after one stdin returned running).
-        const observation = await session.observe(withinRun(args.waitMs ?? (session.line || args.until === "exit" ? invocation.remainingMs ?? BASH_WALL_MS : STDIN_WAIT_MS), invocation), signal, args.until ?? (session.line ? "exit" : "output"))
+        const observation = await session.observe(withinRun(args.waitMs ?? (session.line || args.until === "exit" ? invocation.remainingMs ?? COMMAND_WALL_MS : STDIN_WAIT_MS), invocation), signal, args.until ?? (session.line ? "exit" : "output"))
         this.#settle(id, observation.state)
         return observed(memory, id, observation, { written, ...(newlineAppended && written > 0 ? { newlineAppended: true } : {}), ...(exited && bytes.length > 0 ? { note: "the process had exited before this input; nothing was written, and its exit is delivered here" } : {}) })
       }),

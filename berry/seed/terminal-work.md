@@ -20,7 +20,7 @@ longer holds, so near the end write short and edit in place.
 
 1. Tempo is a resource. Many small observed operations beat one long
    deliberation. When a cheap observation can settle a question, run it with
-   `bash` and read the answer instead of deriving it at length; the next
+   `exec` and read the answer instead of deriving it at length; the next
    question comes from the previous answer. A cycle the work repeats, build,
    run, check, is one program in the workspace run as one line, never one call
    per step: the whole cycle then costs one trip.

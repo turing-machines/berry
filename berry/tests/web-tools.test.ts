@@ -98,9 +98,9 @@ test("web_fetch bounds bodies and records unreachable doors as data", async () =
   const memory = volatileMemory()
   const large = new WebFetch({ files, fetch: async () => new Response(bytes("large")), timeoutMs: 1_000, maxBytes: 2 })
   const largeArgument = argumentsFor(memory, { url: "https://example.test/large" })
-  await assert.rejects(large.execute(memory, invocation(memory, large, largeArgument)), /^Error: web_fetch: https:\/\/example\.test\/large answers with more than 2 bytes; fetch it with bash \(curl -o file\) and read the part you need$/, "the bound refusal names the tool, the door and the road")
+  await assert.rejects(large.execute(memory, invocation(memory, large, largeArgument)), /^Error: web_fetch: https:\/\/example\.test\/large answers with more than 2 bytes; fetch it with exec \(curl -o file\) and read the part you need$/, "the bound refusal names the tool, the door and the road")
   const declared = new WebFetch({ files, fetch: async () => new Response(bytes("large"), { headers: { "content-length": "5" } }), timeoutMs: 1_000, maxBytes: 2 })
-  await assert.rejects(declared.execute(memory, invocation(memory, declared, largeArgument)), /answers with more than 2 bytes \(5 declared\); fetch it with bash/)
+  await assert.rejects(declared.execute(memory, invocation(memory, declared, largeArgument)), /answers with more than 2 bytes \(5 declared\); fetch it with exec/)
 
   const unreachable = new WebFetch({ files, fetch: async () => { throw new Error("offline") }, timeoutMs: 1_000, maxBytes: 100 })
   const unreachableArgument = argumentsFor(memory, { url: "https://example.test/offline" })

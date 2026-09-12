@@ -4,7 +4,7 @@ const fs = require("node:fs")
 const { execFileSync } = require("node:child_process")
 
 exports.default = async (context) => {
-  if (process.platform !== "linux") return
+  if (process.platform !== "linux" || context.electronPlatformName !== "win32") return
   const target = "/mnt/c/Berry"
   if (!fs.existsSync("/mnt/c")) {
     console.log("[deploy] no /mnt/c mount — deploy skipped")
@@ -15,7 +15,7 @@ exports.default = async (context) => {
   // interop). Not-running is taskkill's error and the good case; a lock
   // that still survives fails the copy with its diagnostic below.
   try {
-    execFileSync("/mnt/c/Windows/System32/taskkill.exe", ["/IM", "Berry.exe", "/F"], { stdio: "ignore" })
+    execFileSync("/mnt/c/Windows/System32/taskkill.exe", ["/IM", "Berry.exe", "/T", "/F"], { stdio: "ignore" })
     console.log("[deploy] Berry.exe was running — killed for the deploy")
     await new Promise((wake) => setTimeout(wake, 500)) // the dying process releases its locks
   } catch {

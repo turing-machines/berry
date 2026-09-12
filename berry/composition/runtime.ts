@@ -46,6 +46,8 @@ export type CompositionOptions = Readonly<{
   storageReserve?: Readonly<{ bytes: number; inodes: number }>
   /** Explicit page host in the same resource namespace as Computer; omitted for Desktop-hosted guests. */
   browserCommand?: readonly string[]
+  /** Whether attached sessions stay on the computer or stop at orderly machine shutdown. */
+  processLifetime?: "computer" | "machine"
 }> & (Readonly<{ computer?: never; files?: never }> | Readonly<{ computer: Computer; files: Files }>)
 
 const doorHost = (bind: string): string =>
@@ -158,7 +160,7 @@ export class Composition {
     const files = options.files ?? new FileSystem({
       root: workspace,
       create: true,
-      ...(isolated ? { spellings: { "/workspace": workspace, "/tmp": temporary } } : { confinement: "/" }),
+      ...(isolated ? { spellings: { "/workspace": workspace, "/tmp": temporary } } : { confinement: false }),
     })
     // The process journal: every process's output rests under the record's own directory, kept after it ends, so a
     // machine born later attaches to what still runs and a shell line reads what any process said.
@@ -170,6 +172,8 @@ export class Composition {
       journal: this.environment.get("BERRY_JOURNAL_DIR") ?? join(directory, "journal"),
       journalBytes: this.environment.integer("BERRY_JOURNAL_BYTES", 64 * 1024 * 1024),
       environment: {
+        BERRY_NODE: this.environment.get("BERRY_NODE") ?? process.execPath,
+        ELECTRON_RUN_AS_NODE: this.environment.get("ELECTRON_RUN_AS_NODE"),
         BERRY_MCP_CLIENT: join(ROOT, "seed", "mcp", `client${extname(import.meta.filename)}`),
         BERRY_BROWSER_SERVER: join(dirname(createRequire(import.meta.url).resolve("@playwright/mcp/package.json")), "cli.js"),
         HOME: workspace,
@@ -177,17 +181,21 @@ export class Composition {
         PATH: this.environment.get("PATH"),
         LANG: this.environment.get("LANG"),
         LC_ALL: this.environment.get("LC_ALL"),
+        SystemRoot: this.environment.get("SystemRoot"),
+        TEMP: this.environment.get("TEMP"),
+        TMP: this.environment.get("TMP"),
+        USERPROFILE: workspace,
       },
     })
     const computerOutputBytes = this.environment.integer("BERRY_COMPUTER_OUTPUT_BYTES", 1_048_576)
     const fileBytes = this.environment.integer("BERRY_FILE_BYTES", 16 * 1024 * 1024)
     const fileEntries = this.environment.integer("BERRY_FILE_ENTRIES", 10_000)
     // The world at birth: the workspace's files within the bounds are appended to the record at every power-on
-    // (content-addressed, so an unchanged file costs nothing), and every bash line's receipt names what it created,
+    // (content-addressed, so an unchanged file costs nothing), and every exec line's receipt names what it created,
     // changed or removed with the address of what stood, so no act on the files is irreversible from the record.
     const worldFiles = new Workspace(files, { bytes: this.environment.integer("BERRY_WORLD_BYTES", 64 * 1024 * 1024), fileBytes, entries: fileEntries })
     diagnostics.observe({ kind: "computer.files", ...worldFiles.retain(memory) })
-    this.#computerTools = new ComputerTools(computer, computerOutputBytes, diagnostics.observe, !isolated, worldFiles)
+    this.#computerTools = new ComputerTools(computer, computerOutputBytes, diagnostics.observe, options.processLifetime === undefined ? !isolated : options.processLifetime === "computer", worldFiles)
     const fileTools = new FileTools(files, {
       bytes: fileBytes,
       entries: fileEntries,

@@ -1,0 +1,93 @@
+# Native Desktop
+
+Desktop embeds the stock Glass and starts its own local machine. Graph blocks,
+the selected head, process journals and workspace files live under the native
+application data directory. Closing and reopening the app preserves that data.
+There is no machine selector or file synchronization with hosted web machines.
+
+The initial standalone flow supports BYOK without a Cloud account. The model
+adapter calls the selected provider directly. Settings use Electron safeStorage;
+an unavailable OS key store or Linux basic_text backend permits only in-session
+keys, never plaintext persistence. The setup page reports this distinction.
+Paid standalone account pairing and installation credential renewal remain in
+the commercial release plan; the explicit existing Cloud development target
+still uses its development orchestrator.
+
+## Responsibilities
+
+| Owner | Responsibility |
+| --- | --- |
+| LocalDesktop | Native setup, credential settings, one local backend and navigation |
+| LocalRuntime | Child startup, IPC liveness, bounded stop and failure notification |
+| Composition / ComputerTools | Shared machine and process-attachment lifecycle |
+| HostComputer | Journals, streams, attachment/recovery and command workspace |
+| HostPlatform | Shell, OS launch flags, termination and available OS observations |
+| FileSystem / FileStorage | Native file values and immutable graph storage |
+| Cloud | Accounts, installation credentials, subscriptions and inference accounting |
+
+The command tool is `exec` on every platform. Its definition states the attached
+language: Windows PowerShell 5.1 or POSIX Bash with pipefail. `spawn` uses the same
+language. `stdin`, `stop`, file tools and browser automation retain their common
+interfaces. `BERRY_NODE` names the bundled executable; browser-work includes the
+correct invocation for each shell. WSL, Docker and a user-installed Node are not
+required. Python and domain-specific programs are additional tool dependencies,
+not silently claimed as installed.
+
+Native execution has the user's filesystem and process permissions. It is not
+container isolation. Desktop stops attached work at orderly shutdown. Windows
+taskkill stops the current tree of a live root; containment of detached processes
+across a runtime crash requires stronger OS support and is not claimed here.
+Linux keeps its /proc observations. Missing Windows/macOS metrics remain absent.
+
+## Build and validation
+
+Install the locked dependencies in the repository, clients/app and
+clients/desktop. Then, on the appropriate build host:
+
+```sh
+npm --prefix clients/desktop run dist:win
+npm --prefix clients/desktop run dist:mac
+npm --prefix clients/desktop run dist:linux
+```
+
+Preparation builds the public package, installs its production dependencies and
+verifies the pinned Node archive against the vendor's SHA-256 manifest. Packaging
+refuses an OS/architecture mismatch. Windows emits NSIS, macOS DMG/ZIP and Linux
+AppImage/DEB. Windows installer creation on Linux requires build-host Wine;
+native Windows builds do not. This is not an end-user dependency.
+
+To build a specific architecture, prepare the matching runtime, export Glass,
+and pass the same architecture to electron-builder:
+
+```sh
+npm --prefix clients/desktop run runtime -- darwin x64
+npm --prefix clients/desktop run renderer
+cd clients/desktop
+npm exec -- electron-builder --mac --x64 --publish never
+```
+
+The native acceptance workflow builds unsigned artifacts and runs platform
+checks with the bundled target Node executable. Signing identities, macOS
+notarization and a reviewed update/rollback
+channel are required before public commercial distribution. Building an archive
+alone does not establish acceptance on that OS.
+
+```sh
+npm run check
+node --test tests/native-computer.test.ts tests/desktop-settings.test.ts
+# After preparing runtime assets for the current operating system:
+node scripts/desktop-test.ts
+```
+
+The installed-runtime witness uses a local scripted provider, executes a file
+task through the real machine, checks that the provider key does not enter tool
+processes and verifies restart without request replay. It spends no live tokens.
+An explicit `--user-data-dir=<absolute path>` gives acceptance runs independent
+native settings, credentials and machine state.
+
+Changing from the old `bash` seed requires an explicitly fresh development
+machine. Historical graph values are not migrated or rewritten. Existing
+accounts and unrelated machine directories need not be deleted.
+
+Vendor references: [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage),
+[Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects).

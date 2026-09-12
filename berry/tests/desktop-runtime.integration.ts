@@ -1,0 +1,63 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { createRequire } from "node:module"
+import { createServer } from "node:http"
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+
+const { LocalRuntime } = createRequire(import.meta.url)("../clients/desktop/local-runtime.cjs")
+const quote = (word: string): string => `'${word.replace(/'/g, process.platform === "win32" ? "''" : `'"'"'`)}'`
+
+// Run after preparing the actual installed assets with npm run desktop.
+test("installed runtime performs a native file task, isolates provider credentials and restores without replay", { timeout: 45000 }, async () => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-installed-"))
+  const executable = process.env["BERRY_NODE"] ?? process.execPath
+  let calls = 0
+  const provider = createServer(async (request, response) => {
+    const chunks = []
+    for await (const chunk of request) chunks.push(chunk)
+    const body = JSON.parse(Buffer.concat(chunks).toString())
+    assert.equal(request.headers.authorization, "Bearer fixture-provider-key")
+    let output
+    if (++calls === 1) {
+      const match = /computer-work.{0,600}?load: sha256:([a-f0-9]{12,64})/.exec(JSON.stringify(body))
+      assert.ok(match, "the installed seed publishes the computer descriptor")
+      output = [{ type: "function_call", name: "load", call_id: "load_computer", arguments: JSON.stringify({ from: `sha256:${match[1]}` }) }]
+    } else if (calls === 2) {
+      assert.ok(body.tools.some((tool: { name: string }) => tool.name === "exec"))
+      output = [{ type: "function_call", name: "exec", call_id: "run_native", arguments: JSON.stringify({ command: `${process.platform === "win32" ? "& " : ""}${quote(executable)} ${quote(join(directory, "workspace", "task.cjs"))}` }) }]
+    } else output = [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "Completed the local file task." }] }]
+    const result = { id: `response_${calls}`, status: "completed", output, usage: { input_tokens: 10, output_tokens: 10, total_tokens: 20 } }
+    response.writeHead(200, { "content-type": "text/event-stream" })
+    response.end(`data: ${JSON.stringify({ type: "response.completed", response: result })}\n\n`)
+  })
+  await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve))
+  const address = provider.address() as { port: number }
+  const runtime = new LocalRuntime({ directory, executable,
+    module: process.env["BERRY_TEST_RUNTIME"] ?? resolve("clients/desktop/runtime/runtime-child.cjs"),
+    environment: { PATH: process.env["PATH"], SystemRoot: process.env["SystemRoot"], TEMP: process.env["TEMP"], TMP: process.env["TMP"] },
+  })
+  mkdirSync(join(directory, "workspace"))
+  writeFileSync(join(directory, "workspace", "task.cjs"), 'require("node:fs").writeFileSync("report.txt", "native task: "+(process.env.FIXTURE_KEY ?? "no provider credential")); console.log("saved report.txt")')
+  const configuration = { directory, executable, model: "fixture", credentials: { FIXTURE_KEY: "fixture-provider-key" },
+    catalog: JSON.stringify({ providers: { fixture: { protocol: "openrouter", auth_env: "FIXTURE_KEY", base_url: `http://127.0.0.1:${address.port}` } }, models: { fixture: { provider: "fixture", wire: "fixture/test", max_output: 4096, context: 128000 } } }) }
+  try {
+    const [origin, same] = await Promise.all([runtime.start(configuration), runtime.start(configuration)])
+    assert.equal(origin, same, "concurrent startup owns one backend")
+    const response = await fetch(`${origin}/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content: [{ kind: "text", text: "Create the local report using the attached computer." }] }), signal: AbortSignal.timeout(20000) })
+    assert.equal(response.status, 200, await response.text())
+    assert.equal(readFileSync(join(directory, "workspace", "report.txt"), "utf8"), "native task: no provider credential")
+    const head = (await (await fetch(`${origin}/state`)).json() as { head: string }).head
+    await runtime.stop()
+    await assert.rejects(fetch(`${origin}/state`))
+    const restarted = await runtime.start(configuration)
+    assert.equal((await (await fetch(`${restarted}/state`)).json() as { head: string }).head, head)
+    assert.equal(calls, 3, "restart does not replay the user's request or call the provider")
+    assert.equal(readFileSync(join(directory, "workspace", "report.txt"), "utf8"), "native task: no provider credential")
+  } finally {
+    await runtime.stop()
+    await new Promise<void>(resolve => provider.close(() => resolve()))
+    rmSync(directory, { recursive: true, force: true })
+  }
+})

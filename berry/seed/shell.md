@@ -66,7 +66,7 @@ evidence: reference}}`; keep the returned note reachable in a later root or
 handoff. The original Block is unchanged, so its own closure cannot contain
 a later note. Load discovered notes and their evidence before adopting them.
 
-Independent reads, `load`, `read_file`, `web_search`, a `bash` line that only
+Independent reads, `load`, `read_file`, `web_search`, a `exec` line that only
 looks, belong in one response and run concurrently; writes and edits go one at
 a time. Each result is recorded as it arrives; the next model step occurs after
 every call in that response has returned, so a response returns with its

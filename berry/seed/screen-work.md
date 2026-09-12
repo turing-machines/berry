@@ -18,8 +18,8 @@ revision, never its immutable bytes.
 The content address must name the final file bytes. write_file and edit_file
 return a receipt whose file field names those bytes; the receipt's own address
 names metadata. read_file returns the file itself, even when only one line is
-shown. If bash builds or changes the HTML, read_file that final path before
-storing its content reference. A bash receipt, its stdout, and a workspace path
+shown. If exec builds or changes the HTML, read_file that final path before
+storing its content reference. A exec receipt, its stdout, and a workspace path
 are not the HTML file's address. Do not publish a template that predates data
 insertion. Embed JSON without ending its script early; escape < in serialized
 JSON as \\u003c so page data cannot close a script element.

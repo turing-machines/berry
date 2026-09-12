@@ -183,7 +183,8 @@ survive fresh resets as well. Normal restarts preserve all data.
 private submodule `npm run dev` also remains standalone. Desktop remembers the
 explicit development endpoints so reopening it from the taskbar keeps the same
 account session and local machine. Launch `Berry.exe --berry-standalone` to clear
-that selection and return to the standalone endpoint. See the private
+that selection and start the packaged local backend with BYOK setup. See
+[Native Desktop](clients/desktop/README.md) for platform support and installers, and the private
 `cloud/docs/development.md` for host requirements and configuration.
 
 `npm run build` emits the supported `berry-machine` package API from `public.ts`,
@@ -397,9 +398,9 @@ cached prefix stands; the compactor starts only while the remaining clock
 covers the reserve and one more generation, so no summary lands after the run;
 a descriptor holds exactly the tools its `tools` list names beside the
 record's own, so the compactor, naming none, never holds the computer; a picture rides whole for two generations, then by
-reference; every bash receipt names its journal directory on the computer.
+reference; every exec receipt names its journal directory on the computer.
 The world at birth: the workspace's files within `BERRY_WORLD_BYTES` (64 MiB)
-are appended to the record at power-on, and every bash line's receipt names
+are appended to the record at power-on, and every exec line's receipt names
 the files it created, changed or removed with the address of what stood, so
 `write_file {path, from}` puts a removed file back.
 Every process the machine starts writes its output to a journal under

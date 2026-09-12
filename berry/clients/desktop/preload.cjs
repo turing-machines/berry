@@ -7,6 +7,9 @@ const { contextBridge, ipcRenderer } = require("electron")
 
 contextBridge.exposeInMainWorld("berryShell", {
   shell: "berry-desktop",
+  localStatus: () => ipcRenderer.invoke("local:status"),
+  localConfigure: configuration => ipcRenderer.invoke("local:configure", configuration),
+  localStart: () => ipcRenderer.invoke("local:start"),
   devConnect: () => ipcRenderer.invoke("dev:connect"),
   openProfile: () => ipcRenderer.invoke("account:open"),
   socialSignIn: provider => ipcRenderer.invoke("account:social", provider),

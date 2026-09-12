@@ -135,7 +135,7 @@ not definitions in the source set. Do not list `write_file`, `build`, `load`,
 Use this development loop:
 
 1. Write one or more complete source Blocks under the workspace root
-   (`/workspace` in the sandbox; the bash receipt's `cwd` names it) with
+   (`/workspace` in the sandbox; the exec receipt's `cwd` names it) with
    `write_file`. Independent writes may be issued in one response. Each
    receipt's `file` is the exact immutable Source reference for that file's bytes.
 2. Invoke `build` with `sources` containing every `sha256:<Source Address>`

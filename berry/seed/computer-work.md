@@ -2,7 +2,7 @@
 name: computer-work
 description: Load before running commands, editing files, searching the web or building artifacts on the attached computer.
 tools:
-  - bash
+  - exec
   - spawn
   - stdin
   - stop
@@ -16,7 +16,7 @@ tools:
 ---
 # computer work
 
-The attached computer is an outside device reached through `bash`, `spawn`,
+The attached computer is an outside device reached through `exec`, `spawn`,
 `stdin`, `stop` and the file tools. Its workspace is mutable host state, not
 memory: a tool receipt is the observation that enters the record, a file does
 not become a value merely because it exists.
@@ -29,12 +29,11 @@ not become a value merely because it exists.
    fails, report the limitation before changing the method.
    A running artifact answers about itself cheaper than its text: probe it
    rather than derive its behaviour by reading.
-2. One `bash` call is one shell line, run to termination under `bash -o
-   pipefail -lc` (a pipeline fails when any stage fails), starting in the
-   workspace root or in `cwd`. Pipes, redirects, heredocs and `cd` work as
-   typed within the line, and a `cd` lasts for its line only: name paths from
-   the workspace, or begin each line with its `cd`; do not wrap the line in
-   `bash -c`. The receipt is data whatever happened: read `exitCode`, `stdout`
+2. One `exec` call is one command in the shell named by its tool description:
+   Bash on macOS/Linux, PowerShell on native Windows. Use that shell's syntax
+   and environment-variable notation. Relative paths start in the workspace or
+   `cwd`; each call starts fresh. Do not add another shell wrapper. The receipt
+   is data whatever happened: read `exitCode`, `stdout`
    and `stderr` together; a nonzero exit is not success even when useful text
    was printed. Leave `stderr` visible: `2>/dev/null` hides a missing program,
    which the shell reports as exit 127 and the receipt names in words. A
@@ -82,7 +81,7 @@ not become a value merely because it exists.
    stale `from` means the file changed: read it again. A file that will stand,
    a deliverable, a program the work will run again, is written with
    `write_file` in one gesture, never through a shell heredoc, so its content
-   is a Block the next edit names, and then run with `bash`. Calls in one batch
+   is a Block the next edit names, and then run with `exec`. Calls in one batch
    may execute concurrently: wait for the write result before running that file,
    and for a build result before reading or publishing its output. A file that
    stands is changed with `edit_file`, or replaced whole by `write_file`:
@@ -92,9 +91,9 @@ not become a value merely because it exists.
    version fails a check an earlier one passed, put the earlier one back with
    `write_file {"path", "from": <its file>, "replace": <the standing one>}`
    and edit from there. A probe run once to answer one question is no file:
-   run it inline in its `bash` line (a heredoc to the interpreter), so the
+   run it inline in its `exec` line (a heredoc to the interpreter), so the
    question and its answer cost one generation and leave nothing behind.
-5. A directory is browsed with `bash`; `import_directory` copies a whole tree
+5. A directory is browsed with `exec`; `import_directory` copies a whole tree
    into memory and is for handing a tree on, not for looking around.
 6. Keep artifacts as files at their requested paths and learned facts in
    memory with `store`. Never print secrets or host environment values into a

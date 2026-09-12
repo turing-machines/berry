@@ -2,10 +2,16 @@
   "name": "berry-desktop",
   "private": true,
   "version": "0.1.0",
+  "description": "A local Berry machine and workspace",
+  "author": "Turing Machines",
   "main": "main.cjs",
   "scripts": {
+    "runtime": "node ../../scripts/desktop-runtime.ts",
     "renderer": "cd ../app && npx expo export -p web --output-dir ../desktop/renderer",
-    "win": "npm run renderer && electron-builder --win --dir"
+    "win": "npm run runtime -- win32 x64 && npm run renderer && electron-builder --win --x64 --dir",
+    "dist:win": "npm run runtime -- win32 x64 && npm run renderer && electron-builder --win --x64",
+    "dist:mac": "npm run runtime -- darwin && npm run renderer && electron-builder --mac",
+    "dist:linux": "npm run runtime -- linux && npm run renderer && electron-builder --linux"
   },
   "devDependencies": {
     "electron": "^44.0.0",
