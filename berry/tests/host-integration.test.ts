@@ -1,13 +1,14 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { existsSync, mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { once } from "node:events"
 import { WebSocket } from "ws"
 import { Composition, BerryServer, ModelCatalog, FileSystem, type AccessPolicy, type Model, type Computer, type CompositionOptions } from "../public.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { appendValue } from "../processor/invocation.ts"
+import { HostComputer } from "../adapters/host-computer.ts"
 
 const catalog = ModelCatalog.fromText(`providers:
   fixture:
@@ -202,4 +203,37 @@ test("partial custom resource pairs fail before creating durable state", () => {
       assert.equal(existsSync(state), false)
     }
   } finally { rmSync(directory, { recursive: true, force: true }) }
+})
+
+test("host-composed secret paths stay hidden from the default local Computer", { skip: !HostComputer.isolationAvailable(), timeout: 10_000 }, async t => {
+  // /tmp is independently remounted; a home fixture proves explicit masking.
+  const directory = mkdtempSync(join(homedir(), ".berry-secret-test-"))
+  const secret = join(directory, "service.env")
+  writeFileSync(secret, "HOST_SERVICE_SECRET=fixture-secret")
+  writeFileSync(join(directory, "visible"), "visible")
+  let step = 0
+  const model: Model = { generate: async context => {
+    if (step++ === 0) {
+      const address = /computer-work[^\n]*?(sha256:[a-f0-9]+)/.exec(context.system)?.[1]
+      assert.ok(address)
+      return { items: [{ kind: "call", tool: "load", arguments: { from: address } }], finishReason: "tool" }
+    }
+    if (step === 2) return { items: [{ kind: "call", tool: "bash", arguments: {
+      command: `test -s '${directory}/visible' && test ! -s '${secret}' && test -z "$HOST_SERVICE_SECRET" && echo isolation-verified`,
+    } }], finishReason: "tool" }
+    const messages = JSON.stringify(context.messages)
+    const last = context.messages.findLast(item => item.role === "tool")!
+    const text = last.content.find(item => item.kind === "text")
+    assert.ok(text?.kind === "text")
+    const receipt = JSON.parse(text.text).result.value
+    assert.equal(receipt.exitCode, 0)
+    assert.equal(receipt.stdout, "isolation-verified\n")
+    assert.doesNotMatch(messages, /fixture-secret/)
+    return { items: [{ kind: "text", text: "verified" }], finishReason: "stop" }
+  } }
+  const runtime = new Composition({ catalog, models: { create: () => model }, computerHidden: [secret],
+    environment: { BERRY_DIR: join(directory, "state"), BERRY_WORKSPACE: join(directory, "workspace"), BERRY_MODEL: "fixture", LOG: "off", HOST_SERVICE_SECRET: "fixture-secret" } })
+  t.after(async () => { await runtime.shutdown(); rmSync(directory, { recursive: true, force: true }) })
+  await runtime.world.input([{ kind: "text", text: "Verify host secret isolation" }])
+  assert.equal(step, 3)
 })

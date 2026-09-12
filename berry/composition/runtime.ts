@@ -39,6 +39,8 @@ export type CompositionOptions = Readonly<{
   argument?: Json
   catalog?: ModelCatalog
   models?: Pick<ModelFactory, "create">
+  /** Host-owned secrets excluded from the default local Computer's filesystem view. */
+  computerHidden?: readonly string[]
 }> & (Readonly<{ computer?: never; files?: never }> | Readonly<{ computer: Computer; files: Files }>)
 
 const doorHost = (bind: string): string =>
@@ -155,7 +157,7 @@ export class Composition {
     const computer = options.computer ?? new HostComputer({
       root: workspace,
       ...(isolated ? { temporary } : {}),
-      hidden: [directory, join(ROOT, "..", ".env")],
+      hidden: [directory, join(ROOT, "..", ".env"), ...(options.computerHidden ?? [])],
       isolated,
       journal: this.environment.get("BERRY_JOURNAL_DIR") ?? join(directory, "journal"),
       journalBytes: this.environment.integer("BERRY_JOURNAL_BYTES", 64 * 1024 * 1024),

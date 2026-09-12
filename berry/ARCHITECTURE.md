@@ -84,6 +84,10 @@ the native shell then loads its packaged Glass at `berry://app` with the local
 machine endpoint. Human credentials never accompany browser-host sockets or
 local machine requests. A paid plan's identity and budget belong to the account;
 neither location nor credential issuance creates a second budget or merges machines.
+When a development host composes account services beside a local machine, it
+explicitly excludes its service-secret paths from the default Computer through
+`computerHidden`. This host policy is independent of package layout; service keys
+also remain absent from the Computer's explicitly composed process environment.
 The shell retains an explicitly selected development target in its native user
 configuration. Relaunching its executable without arguments restores the same
 account origin, session partition and local machine endpoint. A fresh installation
