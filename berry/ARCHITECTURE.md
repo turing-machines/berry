@@ -1813,7 +1813,11 @@ from its owner and ends execution when that permission or its control pipe ends.
 Runtime selection is explicit, with no silent fallback. Cloud composes its lease
 and stronger deployment policy above this adapter. Networking is absent unless
 composition supplies an existing local bridge by immutable Docker network ID and
-explicit DNS addresses. The adapter does not create network policy, select DNS,
+explicit DNS addresses with their immutable DockerResolver artifact. The adapter
+verifies its exact public configuration bytes before mounting that sole file
+read-only at /etc/resolv.conf. All container processes use this same resolver;
+Docker's embedded loopback resolver is not reachable from gVisor's network stack.
+The adapter does not create network policy, select DNS,
 publish ports or give tenant processes network administration capabilities.
 The embedding host owns packet filtering and network lifecycle. DockerResources adapts that
 sandbox to Computer and its paired Files port. Its image-resident, unprivileged

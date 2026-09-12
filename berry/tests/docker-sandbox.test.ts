@@ -1,13 +1,13 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { createServer } from "node:http"
-import { mkdtempSync, rmSync } from "node:fs"
+import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { once } from "node:events"
 import { runInNewContext } from "node:vm"
 import { randomUUID } from "node:crypto"
-import { DockerSandbox, DockerWorkspace, sandboxResources } from "../public.ts"
+import { DockerResolver, DockerSandbox, DockerWorkspace, sandboxResources } from "../public.ts"
 import { GUARDIAN } from "../adapters/docker-guardian.ts"
 
 test("worker admission refuses missing resource walls, weaker runtimes and implicit image volumes", async t => {
@@ -76,7 +76,7 @@ test("networked sandboxes consume only an explicit existing bridge and fixed DNS
   const socket = join(directory, "docker.sock")
   const id = "b".repeat(64)
   let network: Record<string, unknown> = { Id: id, Driver: "bridge", Scope: "local" }
-  let created: { HostConfig: { NetworkMode: string; Dns: string[]; CapAdd: string[] } } | undefined
+  let created: { HostConfig: { NetworkMode: string; Dns: string[]; CapAdd: string[]; Mounts: unknown[] } } | undefined
   const server = createServer(async (request, response) => {
     response.setHeader("content-type", "application/json")
     if (request.method === "GET") response.end(JSON.stringify(network))
@@ -91,7 +91,9 @@ test("networked sandboxes consume only an explicit existing bridge and fixed DNS
   server.listen(socket)
   await once(server, "listening")
   t.after(async () => { await new Promise<void>(resolve => server.close(() => resolve())); rmSync(directory, { recursive: true, force: true }) })
-  const options = { socket, image: `sha256:${"a".repeat(64)}`, command: ["node"], runtime: "runc" as const, network: { id, dns: ["1.1.1.1"] } }
+  const resolver = new DockerResolver(directory, ["1.1.1.1"])
+  await resolver.prepare()
+  const options = { socket, image: `sha256:${"a".repeat(64)}`, command: ["node"], runtime: "runc" as const, network: { id, dns: ["1.1.1.1"], resolver: resolver.path } }
   const sandbox = new DockerSandbox(options)
   options.network.dns[0] = "127.0.0.1"
   const limits = { memoryMiB: 256, cpuMillis: 500, pids: 32, scratchMiB: 32 }
@@ -99,6 +101,7 @@ test("networked sandboxes consume only an explicit existing bridge and fixed DNS
   assert.equal(created!.HostConfig.NetworkMode, id)
   assert.deepEqual(created!.HostConfig.Dns, ["1.1.1.1"])
   assert.deepEqual(created!.HostConfig.CapAdd, ["SETUID", "SETGID"])
+  assert.deepEqual(created!.HostConfig.Mounts, [{ Type: "bind", Source: resolver.path, Target: "/etc/resolv.conf", ReadOnly: true }])
   for (const change of [{ Driver: "host" }, { Id: "c".repeat(64) }, { Scope: "swarm" }]) {
     network = { Id: id, Driver: "bridge", Scope: "local", ...change }
     created = undefined
@@ -106,6 +109,32 @@ test("networked sandboxes consume only an explicit existing bridge and fixed DNS
     assert.equal(created, undefined)
   }
   for (const invalid of [{ id: "host", dns: ["1.1.1.1"] }, { id, dns: [] }, { id, dns: ["resolver.example"] }]) {
-    assert.throws(() => new DockerSandbox({ ...options, network: invalid }), /network/)
+    assert.throws(() => new DockerSandbox({ ...options, network: { ...invalid, resolver: resolver.path } }), /network/)
   }
+  network = { Id: id, Driver: "bridge", Scope: "local" }
+  chmodSync(resolver.path, 0o644)
+  writeFileSync(resolver.path, "nameserver 8.8.8.8\noptions timeout:2 attempts:2\n")
+  chmodSync(resolver.path, 0o444)
+  await assert.rejects(sandbox.create(randomUUID(), limits), /resolver/)
+  assert.equal(created, undefined, "changed resolver is rejected before Docker creation")
+})
+
+test("resolver artifacts publish atomically, reject corruption and never mount symlinks or writable files", async t => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-resolver-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const dns = ["1.1.1.1", "1.0.0.1"]
+  const resolver = new DockerResolver(directory, dns)
+  await Promise.all([resolver.prepare(), resolver.prepare()])
+  assert.equal(readFileSync(resolver.path, "utf8"), "nameserver 1.1.1.1\nnameserver 1.0.0.1\noptions timeout:2 attempts:2\n")
+  const alias = join(directory, "alias")
+  symlinkSync(resolver.path, alias)
+  await assert.rejects(DockerResolver.verify(alias, dns), /canonical/)
+  chmodSync(resolver.path, 0o644)
+  await assert.rejects(DockerResolver.verify(resolver.path, dns), /immutable/)
+  writeFileSync(resolver.path, "unrelated host data")
+  chmodSync(resolver.path, 0o444)
+  await assert.rejects(resolver.prepare(), /resolver/)
+  assert.equal(readFileSync(resolver.path, "utf8"), "unrelated host data", "existing content is never overwritten")
+  assert.throws(() => new DockerResolver("relative", dns))
+  assert.throws(() => new DockerResolver(directory, ["1.1.1.1\nsearch private"]))
 })

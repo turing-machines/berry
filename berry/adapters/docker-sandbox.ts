@@ -7,6 +7,7 @@ import { setTimeout } from "node:timers/promises"
 import { parseJson } from "../utils/parse-json.cjs"
 import { GUARDIAN } from "./docker-guardian.ts"
 import { DockerWorkspace } from "./docker-workspace.ts"
+import { DockerResolver } from "./docker-resolver.ts"
 
 
 export type SandboxResources = Readonly<{ memoryMiB: number; cpuMillis: number; pids: number; scratchMiB: number }>
@@ -59,7 +60,7 @@ export class DockerControl {
 
 export type DockerSandboxOptions = Readonly<{
   socket: string; image: string; command: readonly string[]; runtime: "runsc" | "runc"
-  network?: Readonly<{ id: string; dns: readonly string[] }>
+  network?: Readonly<{ id: string; dns: readonly string[]; resolver: string }>
 }>
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export const sandboxName = (id: string): string => {
@@ -67,7 +68,7 @@ export const sandboxName = (id: string): string => {
   return `berry-worker-${id}`
 }
 
-/** Resource-bounded execution with only explicit workspace data, no host binds or control-plane secrets. */
+/** Resource-bounded execution with explicit workspace data and verified public DNS configuration. */
 export class DockerSandbox {
   readonly control: DockerControl
   readonly #options: DockerSandboxOptions
@@ -75,7 +76,7 @@ export class DockerSandbox {
     this.control = new DockerControl(options.socket)
     if (!/^sha256:[0-9a-f]{64}$/.test(options.image) || !options.command.length || options.command.some(part => typeof part !== "string" || part.includes("\0")) || options.command.join(" ").length > 8192 || !["runsc", "runc"].includes(options.runtime)) throw new Error("worker needs a pinned local image, bounded command and reviewed runtime")
     const network = options.network
-    if (network && (!/^[0-9a-f]{64}$/.test(network.id) || !network.dns.length || network.dns.length > 3 || network.dns.some(address => !isIP(address)))) throw new Error("sandbox network needs a fixed Docker ID and explicit DNS addresses")
+    if (network && (!/^[0-9a-f]{64}$/.test(network.id) || !network.dns.length || network.dns.length > 3 || network.dns.some(address => !isIP(address)) || typeof network.resolver !== "string" || !isAbsolute(network.resolver))) throw new Error("sandbox network needs a fixed Docker ID, explicit DNS addresses and resolver file")
     this.#options = Object.freeze({ ...options, command: Object.freeze([...options.command]),
       ...(network ? { network: Object.freeze({ ...network, dns: Object.freeze([...network.dns]) }) } : {}) })
   }
@@ -112,7 +113,10 @@ export class DockerSandbox {
         Memory: limit.memoryMiB * 1_048_576, MemorySwap: limit.memoryMiB * 1_048_576,
         NanoCpus: limit.cpuMillis * 1_000_000, PidsLimit: limit.pids, RestartPolicy: { Name: "no" },
         Tmpfs: { ...(workspace ? {} : { "/workspace": `rw,nosuid,nodev,size=${limit.scratchMiB}m,mode=1777` }), "/tmp": `rw,nosuid,nodev,size=${workspace ? limit.scratchMiB : 16}m,mode=1777` },
-        ...(workspace ? { Mounts: [{ Type: "volume", Source: workspace.name, Target: "/workspace", ReadOnly: false, VolumeOptions: { NoCopy: true, ...(workspace.subpath ? { Subpath: workspace.subpath } : {}) } }] } : {}),
+        Mounts: [
+          ...(workspace ? [{ Type: "volume", Source: workspace.name, Target: "/workspace", ReadOnly: false, VolumeOptions: { NoCopy: true, ...(workspace.subpath ? { Subpath: workspace.subpath } : {}) } }] : []),
+          ...(this.#options.network ? [{ Type: "bind", Source: this.#options.network.resolver, Target: "/etc/resolv.conf", ReadOnly: true }] : []),
+        ],
         LogConfig: { Type: "json-file", Config: { "max-size": "4m", "max-file": "1" } },
       },
     })
@@ -141,6 +145,7 @@ export class DockerSandbox {
   async #network(): Promise<void> {
     const network = this.#options.network
     if (!network) return
+    await DockerResolver.verify(network.resolver, network.dns)
     const result = await this.control.call("GET", `/networks/${network.id}`)
     const value = result.data as { Id?: string; Driver?: string; Scope?: string }
     if (result.status !== 200 || value?.Id !== network.id || value.Driver !== "bridge" || value.Scope !== "local") throw new Error("sandbox network must be an existing local bridge")
