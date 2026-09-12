@@ -112,7 +112,7 @@ export class DockerSandbox {
         Memory: limit.memoryMiB * 1_048_576, MemorySwap: limit.memoryMiB * 1_048_576,
         NanoCpus: limit.cpuMillis * 1_000_000, PidsLimit: limit.pids, RestartPolicy: { Name: "no" },
         Tmpfs: { ...(workspace ? {} : { "/workspace": `rw,nosuid,nodev,size=${limit.scratchMiB}m,mode=1777` }), "/tmp": `rw,nosuid,nodev,size=${workspace ? limit.scratchMiB : 16}m,mode=1777` },
-        ...(workspace ? { Mounts: [{ Type: "volume", Source: workspace.name, Target: "/workspace", ReadOnly: false, VolumeOptions: { NoCopy: true } }] } : {}),
+        ...(workspace ? { Mounts: [{ Type: "volume", Source: workspace.name, Target: "/workspace", ReadOnly: false, VolumeOptions: { NoCopy: true, ...(workspace.subpath ? { Subpath: workspace.subpath } : {}) } }] } : {}),
         LogConfig: { Type: "json-file", Config: { "max-size": "4m", "max-file": "1" } },
       },
     })
@@ -124,12 +124,18 @@ export class DockerSandbox {
     const child = spawn("docker", ["--host", `unix://${this.control.socket}`, "start", "--attach", "--interactive", sandboxName(id)], { env: { PATH: "/usr/local/bin:/usr/bin:/bin" }, stdio: ["pipe", "pipe", "pipe"] })
     child.stderr.resume()
     child.stdin.on("error", () => {})
+    const waiting = new AbortController()
+    const timer = globalThis.setTimeout(() => waiting.abort(), 8000)
     try {
-      const ready = await once(child.stdout, "data", { signal: AbortSignal.timeout(8000) })
+      const ready = await Promise.race([
+        once(child.stdout, "data", { signal: waiting.signal }),
+        once(child, "exit", { signal: waiting.signal }).then((): never => { throw new Error("worker exited before readiness") }),
+      ])
       if (!String(ready[0]).startsWith("berry-worker-ready\n")) throw new Error("worker guardian failed")
       child.stdout.resume()
       return child
     } catch (error) { child.stdin.end(); child.kill("SIGTERM"); throw error }
+    finally { globalThis.clearTimeout(timer); waiting.abort() }
   }
 
   async #network(): Promise<void> {

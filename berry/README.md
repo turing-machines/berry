@@ -233,7 +233,7 @@ firewall policy. Cloud supplies its private WorkerNetwork boundary before
 starting networked capsules; standalone operators choose their own policy.
 
 An optional third argument to `create(id, limits, workspace)` supplies a
-`new DockerWorkspace(volumeId, maxBytes?)`. Provision the local Docker volume
+`new DockerWorkspace(volumeId, maxBytes?, subpath?, expectedDevice?)`. Provision the local Docker volume
 `berry-workspace-<volumeId>` with label `berry.workspace=<volumeId>` first.
 Execution never creates an absent volume or deletes it on stop. With this option,
 `/workspace` is persistent and `scratchMiB` bounds `/tmp`; without it the existing
@@ -246,6 +246,26 @@ workspace on its own device/filesystem; aliases of one device are not isolation.
 Standalone hosts can omit `maxBytes` for a regular named volume, accepting its
 unbounded disk usage. Cloud refuses that mode outside explicit fixtures. The host
 owns provisioning, exclusive attachment, storage retention and verified backups.
+
+For a Linux host that needs bounded state and workspace together, optional
+`LinuxDiskPool(root, privilegedCommand, runtimeUid, guestUid)` supplies ext4 image
+provisioning. `prepare(machineUuid, bytes)` returns verified `mount`, `state`,
+`workspace` and `device` paths. Capacity must be whole MiB, 64 MiB–1 TiB. The
+operator supplies a root runner that appends and executes the packaged Python
+helper in the host mount namespace. Python 3, loop devices and ext4 user quotas
+are required. Guest processes never receive that runner.
+
+Back the labelled Docker volume with the receipt's ext4 device and options
+`rw,nosuid,nodev,usrquota`; select its `workspace` subpath (Docker 26+) and pass
+the same receipt's `state` to Composition's persistent directory. Both share
+the hard capacity; reserved blocks and inodes leave room for trusted state.
+`storageReserve: { bytes: 1048576, inodes: 128 }` optionally preserves additional
+FileStorage headroom. Preparation preallocates real host space, verifies existing
+identity and only grows stopped filesystems. `detach(machineUuid)` requires
+stopped execution and removed Docker mounts; it unmounts without deleting data.
+Account plans, lifecycle policy and backups remain the embedding application's
+responsibility. `DOCKER_HOST=unix:///path/to/docker.sock npm run test:disk` tests
+actual exhaustion and recovery on an explicitly privileged disposable Linux pool.
 
 After starting and renewing a capsule, a trusted host can compose:
 

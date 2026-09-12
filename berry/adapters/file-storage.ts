@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
+import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, statfsSync, unlinkSync, writeFileSync } from "node:fs"
 import { randomBytes } from "node:crypto"
 import { join } from "node:path"
 import type { HeadStorage } from "../machine.ts"
@@ -19,9 +19,12 @@ const temporary = (directory: string): string => join(directory, `.writing-${pro
 /** Durable immutable bytes keyed only by their Address. */
 export class FileStorage implements ByteStorage {
   readonly #directory: string
+  readonly #reserve: Readonly<{ bytes: number; inodes: number }> | undefined
 
-  constructor(directory: string) {
+  constructor(directory: string, reserve?: Readonly<{ bytes: number; inodes: number }>) {
+    if (reserve && ![reserve.bytes, reserve.inodes].every(value => Number.isSafeInteger(value) && value >= 0)) throw new Error("invalid filesystem reserve")
     this.#directory = directory
+    this.#reserve = reserve && Object.freeze({ ...reserve })
     mkdirSync(directory, { recursive: true })
   }
 
@@ -34,15 +37,22 @@ export class FileStorage implements ByteStorage {
   write(address: Address, bytes: Uint8Array): void {
     const path = join(this.#directory, address.toString())
     if (existsSync(path)) return
+    if (this.#reserve) {
+      const space = statfsSync(this.#directory, { bigint: true })
+      if (space.bfree * space.bsize < BigInt(bytes.byteLength + this.#reserve.bytes) || space.ffree <= BigInt(this.#reserve.inodes)) {
+        throw Object.assign(new Error("storage_capacity_exhausted"), { code: "ENOSPC" })
+      }
+    }
     const staging = temporary(this.#directory)
-    writeFileSync(staging, bytes, { flag: "wx", flush: true })
+    const descriptor = openSync(staging, "wx")
     try {
-      linkSync(staging, path)
-      synchronize(this.#directory)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+      writeFileSync(descriptor, bytes)
+      fsyncSync(descriptor)
+      try { linkSync(staging, path); synchronize(this.#directory) }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error }
     } finally {
-      unlinkSync(staging)
+      closeSync(descriptor)
+      if (existsSync(staging)) unlinkSync(staging)
     }
   }
 }
@@ -79,16 +89,21 @@ export class FileHead implements HeadStorage {
     if (!equal) return false
     if (current?.equals(replacement) === true) return true
     const staging = temporary(this.#directory)
-    writeFileSync(staging, replacement.toString(), { flag: "wx", flush: true })
+    const descriptor = openSync(staging, "wx")
     try {
-      linkSync(staging, join(this.#directory, expected?.toString() ?? "empty"))
-      synchronize(this.#directory)
-      this.#current = replacement
-      return true
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false
-      throw error
+      writeFileSync(descriptor, replacement.toString())
+      fsyncSync(descriptor)
+      try {
+        linkSync(staging, join(this.#directory, expected?.toString() ?? "empty"))
+        synchronize(this.#directory)
+        this.#current = replacement
+        return true
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") return false
+        throw error
+      }
     } finally {
+      closeSync(descriptor)
       if (existsSync(staging)) unlinkSync(staging)
     }
   }

@@ -11,6 +11,7 @@ if (result.error !== undefined) throw result.error
 if (result.status !== 0) process.exit(result.status ?? 1)
 // Runtime assets keep their relative paths in source and in the installed package.
 cpSync(join(root, "catalog"), join(output, "catalog"), { recursive: true })
+cpSync(join(root, "adapters", "linux-disk.py"), join(output, "adapters", "linux-disk.py"))
 cpSync(join(root, "seed"), join(output, "seed"), { recursive: true, filter: source => !source.endsWith(".ts") })
 mkdirSync(join(output, "utils"), { recursive: true })
 for (const file of readdirSync(join(root, "utils"))) {

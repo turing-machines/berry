@@ -41,6 +41,8 @@ export type CompositionOptions = Readonly<{
   models?: Pick<ModelFactory, "create">
   /** Host-owned secrets excluded from the default local Computer's filesystem view. */
   computerHidden?: readonly string[]
+  /** Free filesystem capacity retained for head selection and recovery; the host owns hard disk limits. */
+  storageReserve?: Readonly<{ bytes: number; inodes: number }>
 }> & (Readonly<{ computer?: never; files?: never }> | Readonly<{ computer: Computer; files: Files }>)
 
 const doorHost = (bind: string): string =>
@@ -94,7 +96,7 @@ export class Composition {
     const directory = resolve(this.environment.get("BERRY_DIR") ?? join(ROOT, ".berry"))
     const workspace = resolve(this.environment.get("BERRY_WORKSPACE") ?? join(directory, "workspace"))
     const diagnostics = new Diagnostics(this.logger, () => performance.now())
-    const memory = new Memory(new FileStorage(join(directory, "blocks")), diagnostics.observe)
+    const memory = new Memory(new FileStorage(join(directory, "blocks"), options.storageReserve), diagnostics.observe)
     const catalog = options.catalog ?? ModelCatalog.fromFile(join(ROOT, "catalog", "models.yaml"))
     this.modelNames = catalog.names()
     // Under a deadline the road is retried while the run has clock: a provider's outage is waited out rather than

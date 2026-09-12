@@ -1790,11 +1790,38 @@ observed byte snapshots with entry/depth/byte bounds. Since Files and process
 observations are synchronous ports, their bounded Docker calls block the runtime
 thread; the lease supervisor must run in a separate OS process. DockerWorkspace
 names a preprovisioned, labelled local volume independently of execution identity.
-Container removal never removes this data. A requested disk capacity requires a
+Container removal never removes this data. A literal volume subdirectory may be
+selected instead of its root; the same directory reaches both Computer and Files.
+An expected block device, when supplied, must match the local volume's backing
+device. A requested disk capacity requires a
 dedicated ext4/XFS block filesystem; the guardian verifies its actual capacity
 before launching tenant work. Shared-directory volumes may be used without a
 capacity claim by standalone hosts. Provisioning, exclusive-writer policy,
 backups and internet egress remain the embedding host's responsibilities.
+
+The optional LinuxDiskPool adapter provisions a dedicated ext4 filesystem with
+an explicit privileged local command, absolute pool root and distinct owner/guest
+UIDs. This is host infrastructure, usable without Cloud. It preallocates real
+backing bytes before formatting a new UUID-identified image; existing images are
+never reformatted or shrunk. A per-volume OS lock serializes preparation, and the
+runtime's state lock excludes resizing a live graph. A helper timeout leaves an
+uncertain preparation for verification/retry, not permission to discard it.
+Detach unmounts the owned filesystem and releases its loop mapping without deleting
+data. Provisioning refuses redirected paths, another filesystem identity or an
+unsupported kernel quota facility. Python 3 and standard Linux filesystem tools
+are explicit installation dependencies of this optional adapter.
+
+One filesystem can contain private state and a guest workspace. The guest receives
+only the workspace subdirectory. Its inode hard limit leaves headroom for the
+trusted owner, and ext4 reserved blocks are assigned to that owner. These are
+recovery reserves inside the shared capacity, not another customer allowance.
+Composition may supply a free-byte/inode reserve to FileStorage. This only admits
+new block writes while leaving room for head selection; it is not a substitute for
+the kernel's hard limit. Existing blocks remain readable and duplicate writes are
+read-only. Failed staged writes remove their temporary files. FileHead publishes
+a new selection only after writing and syncing its complete address; ENOSPC cannot
+replace the previously selected head with a partial address. Local defaults impose
+no Cloud quota and do not require privileged provisioning.
 
 The process journal. A computer that keeps one writes every process's output
 to `<journal>/<identity>/{out, err, pid, exit, launch}` at a known place
