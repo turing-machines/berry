@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { createServer } from "node:http"
-import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { once } from "node:events"
@@ -124,7 +124,10 @@ test("resolver artifacts publish atomically, reject corruption and never mount s
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const dns = ["1.1.1.1", "1.0.0.1"]
   const resolver = new DockerResolver(directory, dns)
-  await Promise.all([resolver.prepare(), resolver.prepare()])
+  const umask = process.umask(0o077)
+  try { await Promise.all([resolver.prepare(), resolver.prepare()]) }
+  finally { process.umask(umask) }
+  assert.equal(statSync(resolver.path).mode & 0o777, 0o444, "the capsule UID can read public configuration despite the host umask")
   assert.equal(readFileSync(resolver.path, "utf8"), "nameserver 1.1.1.1\nnameserver 1.0.0.1\noptions timeout:2 attempts:2\n")
   const alias = join(directory, "alias")
   symlinkSync(resolver.path, alias)
