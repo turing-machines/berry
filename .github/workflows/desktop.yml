@@ -1,56 +1,135 @@
-name: Desktop native acceptance
+name: Berry builds
 on:
-  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [berry/**, .github/workflows/desktop.yml]
   pull_request:
-    paths:
-      - berry/**
-      - .github/workflows/desktop.yml
+    paths: [berry/**, .github/workflows/desktop.yml]
+  workflow_dispatch:
 permissions:
   contents: read
+  actions: read
+concurrency:
+  group: berry-build-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      runtime: ${{ steps.plan.outputs.runtime }}
+      glass: ${{ steps.plan.outputs.glass }}
+      runtime-id: ${{ steps.plan.outputs.runtime-id }}
+      glass-id: ${{ steps.plan.outputs.glass-id }}
+      native: ${{ steps.plan.outputs.native }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24.13.1 }
+      - run: npm --prefix berry ci --ignore-scripts --no-audit --no-fund
+      - id: plan
+        # The common JSON parser is also used by build tooling.
+        name: Plan exact build inputs
+        run: node berry/scripts/ci-plan.ts
+        env: { GH_TOKEN: '${{ github.token }}' }
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run: { working-directory: berry }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.13.1
+          cache: npm
+          cache-dependency-path: berry/package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm --prefix clients/app ci --ignore-scripts --no-audit --no-fund
+      - run: npm run check
+  shared:
+    needs: [plan, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      runtime-id: ${{ steps.runtime.outputs.artifact-id || needs.plan.outputs.runtime-id }}
+      glass-id: ${{ steps.glass.outputs.artifact-id || needs.plan.outputs.glass-id }}
+    defaults:
+      run: { working-directory: berry }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24.13.1 }
+      - if: needs.plan.outputs.runtime-id == ''
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+          tar -czf runtime.tgz package.json package-lock.json dist
+      - id: runtime
+        if: needs.plan.outputs.runtime-id == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: berry-runtime-${{ needs.plan.outputs.runtime }}
+          path: berry/runtime.tgz
+          retention-days: 90
+          compression-level: 0
+      - if: needs.plan.outputs.glass-id == ''
+        run: |
+          npm --prefix clients/app ci --ignore-scripts --no-audit --no-fund
+          cd clients/app
+          npx expo export -p web --output-dir ../../web-export
+          cd ../..
+          tar -czf glass.tgz -C web-export .
+      - id: glass
+        if: needs.plan.outputs.glass-id == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: berry-glass-${{ needs.plan.outputs.glass }}
+          path: berry/glass.tgz
+          retention-days: 90
+          compression-level: 0
   native:
+    needs: [plan, shared]
+    if: needs.plan.outputs.native == 'true'
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            platform: win32
-            target: win
-            arch: x64
-          - os: ubuntu-latest
-            platform: linux
-            target: linux
-            arch: x64
-          - os: macos-latest
-            platform: darwin
-            target: mac
-            arch: arm64
-          - os: macos-latest
-            platform: darwin
-            target: mac
-            arch: x64
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
       run:
         working-directory: berry
+        shell: bash
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }
       - uses: actions/setup-node@v4
-        with:
-          node-version: 24.13.1
-      - run: npm ci --ignore-scripts
-      - run: npm --prefix clients/app ci --ignore-scripts
-      - run: npm --prefix clients/desktop ci
-      - run: npm run typecheck
-      - run: npm --prefix clients/desktop run runtime -- ${{ matrix.platform }} ${{ matrix.arch }}
+        with: { node-version: 24.13.1 }
+      - name: Restore the exact shared packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNTIME_ID: ${{ needs.shared.outputs.runtime-id }}
+          GLASS_ID: ${{ needs.shared.outputs.glass-id }}
+        run: |
+          mkdir -p .ci/runtime clients/desktop/renderer
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$RUNTIME_ID/zip" > .ci/runtime.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$GLASS_ID/zip" > .ci/glass.zip
+          python -m zipfile -e .ci/runtime.zip .ci
+          python -m zipfile -e .ci/glass.zip .ci
+          tar -xzf .ci/runtime.tgz -C .ci/runtime
+          tar -xzf .ci/glass.tgz -C clients/desktop/renderer
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm --prefix clients/desktop ci --no-audit --no-fund
+      - run: BERRY_RUNTIME_PACKAGE="$PWD/.ci/runtime" npm --prefix clients/desktop run runtime -- ${{ matrix.platform }} ${{ matrix.arch }}
       - run: node scripts/desktop-test.ts
-      - run: npm --prefix clients/desktop run renderer
       - run: npm exec -- electron-builder --${{ matrix.target }} --${{ matrix.arch }} --publish never
         working-directory: berry/clients/desktop
       - uses: actions/upload-artifact@v4
         with:
-          name: berry-${{ matrix.platform }}-${{ matrix.arch }}-unsigned
+          name: berry-desktop-${{ matrix.key }}-${{ matrix.hash }}
           path: |
             berry/clients/desktop/release/*.exe
             berry/clients/desktop/release/*.dmg
@@ -58,3 +137,5 @@ jobs:
             berry/clients/desktop/release/*.AppImage
             berry/clients/desktop/release/*.deb
           if-no-files-found: error
+          retention-days: 90
+          compression-level: 0

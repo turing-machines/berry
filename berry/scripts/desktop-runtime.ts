@@ -3,6 +3,7 @@ import { join } from "node:path"
 import { spawnSync } from "node:child_process"
 import { createRequire } from "node:module"
 import { createHash } from "node:crypto"
+import { parseJson } from "../utils/parse-json.cjs"
 
 const root = join(import.meta.dirname, "..")
 const platform = process.argv[2] ?? process.platform
@@ -13,11 +14,16 @@ const run = (executable: string, args: string[], cwd: string): void => {
   if (result.error) throw result.error
   if (result.status !== 0) throw new Error("Desktop runtime preparation failed")
 }
-run(process.execPath, [join(root, "scripts", "build.ts")], root)
+const prepared = process.env["BERRY_RUNTIME_PACKAGE"]
+const source = prepared ?? root
+if (prepared) {
+  const package_ = parseJson(readFileSync(join(prepared, "package.json"), "utf8")) as { name?: string }
+  if (package_.name !== "berry-machine" || !existsSync(join(prepared, "dist", "public.js"))) throw new Error("Prepared runtime is not a built Berry package")
+} else run(process.execPath, [join(root, "scripts", "build.ts")], root)
 const runtime = join(root, "clients", "desktop", "runtime")
 rmSync(runtime, { recursive: true, force: true })
 mkdirSync(runtime, { recursive: true })
-for (const file of ["package.json", "package-lock.json", "dist"]) cpSync(join(root, file), join(runtime, file), { recursive: true })
+for (const file of ["package.json", "package-lock.json", "dist"]) cpSync(join(source, file), join(runtime, file), { recursive: true })
 cpSync(join(root, "clients", "desktop", "runtime-child.cjs"), join(runtime, "runtime-child.cjs"))
 const require = createRequire(import.meta.url)
 const npm = process.env["npm_execpath"] ?? require.resolve("npm/bin/npm-cli.js")

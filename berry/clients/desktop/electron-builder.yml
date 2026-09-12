@@ -15,7 +15,6 @@ files:
   - dev-target.cjs
   - account-login.cjs
   - account-browser.cjs
-  - account-browser.ps1
   - preload.cjs
   - browser-host.cjs
   - page-capture.cjs
@@ -42,6 +41,8 @@ extraResources:
       - '**/*'
 win:
   target: nsis
+  files:
+    - account-browser.ps1
 nsis:
   oneClick: false
   perMachine: false
