@@ -48,6 +48,11 @@ jobs:
           cache-dependency-path: berry/package-lock.json
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm --prefix clients/app ci --ignore-scripts --no-audit --no-fund
+      - name: Prepare Linux isolation for the real host adapter tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: npm run check
   shared:
     needs: [plan, verify]

@@ -840,7 +840,7 @@ test("the receipt names the shell's facts: the directory the line started in, th
     assert.ok(Array.isArray(left) && left.length === 1 && /^\d+ sleep$/.test(String(left[0])), `the survivor is named: ${JSON.stringify(left)}`)
     assert.match(String(orphaned["note"]), /left alive after the shell exited: \d+ sleep; they stay on the computer untracked, their output going where the line sent it\. Any process expected to outlive one foreground wall.*runs under spawn/)
     // A daemon that made its own session is the line's work all the same: born during the line, alive after it, named.
-    const detached = await observe(tools, memory, "exec", { command: "setsid sleep 30 >/dev/null 2>&1 </dev/null & echo detached" })
+    const detached = await observe(tools, memory, "exec", { command: 'setsid sleep 30 >/dev/null 2>&1 </dev/null & child=$!; for attempt in {1..200}; do [ "$(cat /proc/$child/comm 2>/dev/null)" = sleep ] && { echo detached; exit 0; }; sleep 0.01; done; kill "$child"; exit 1' })
     const stray = detached["left"]
     assert.ok(Array.isArray(stray) && stray.length >= 1 && stray.every((name) => /^\d+ (sleep|setsid)$/.test(String(name))), `the stray in its own session is named: ${JSON.stringify(stray)}`)
     for (const name of stray) try { process.kill(Number(String(name).split(" ")[0]), "SIGKILL") } catch { /* already gone */ }
