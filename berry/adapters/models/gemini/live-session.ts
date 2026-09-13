@@ -46,6 +46,8 @@ export class GeminiLiveSession implements LiveSession {
   #outputText = ""
   #bytes = 0
   #usage: Usage | undefined
+  #usageEvent: Extract<LiveEvent, { kind: "usage" }> | undefined
+  #usageTurn = 0
   #turn = 0
   #backlog: Uint8Array[] = []
   #backlogBytes = 0
@@ -148,6 +150,8 @@ export class GeminiLiveSession implements LiveSession {
   async #connect(context: Context): Promise<void> {
     const epoch = randomUUID()
     this.#epoch = epoch
+    this.#usageEvent = undefined
+    this.#usageTurn = 0
     this.#wire?.close()
     this.#wire = undefined
     this.#heard.clear()
@@ -177,6 +181,14 @@ export class GeminiLiveSession implements LiveSession {
       this.#cancelled.add(id)
     }
     const content = event.serverContent
+    if (content?.turnComplete) {
+      // A tool batch settles a Processor generation before the provider turn
+      // ends. Only the native boundary closes its financial usage snapshot.
+      if (this.#usageEvent) this.#emit(this.#usageEvent)
+      this.#usageEvent = undefined
+      this.#usageTurn++
+      if (this.#ended) return
+    }
     if (content?.interrupted) {
       this.#interrupted = true
       this.#emit({ kind: "cut" })
@@ -267,7 +279,7 @@ export class GeminiLiveSession implements LiveSession {
     this.#usage = { input: usage.promptTokenCount, output: usage.responseTokenCount,
       ...(usage.cachedContentTokenCount === undefined ? {} : { cached: usage.cachedContentTokenCount }),
       ...(usage.thoughtsTokenCount === undefined ? {} : { reasoning: usage.thoughtsTokenCount }) }
-    this.#emit({ kind: "usage", source: "response", total: this.#usage, input: details(usage.promptTokensDetails), output: details(usage.responseTokensDetails), cached: details(usage.cacheTokensDetails) })
+    this.#usageEvent = { kind: "usage", id: `${this.#epoch}:${this.#usageTurn}`, source: "response", total: this.#usage, input: details(usage.promptTokensDetails), output: details(usage.responseTokensDetails), cached: details(usage.cacheTokensDetails) }
   }
 
   #assertOpen(): void { if (this.#ended) throw this.#ended }

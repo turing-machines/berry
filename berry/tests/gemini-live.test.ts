@@ -108,6 +108,28 @@ test("official Gemini SDK generates speech through the shared Model contract", {
   assert.equal(audio.event.realtimeInput.audio.mimeType, "audio/pcm;rate=16000")
 })
 
+test("Gemini usage publishes one final snapshot per response with distinct occurrence identities", { timeout: 7000 }, async t => {
+  const c = context([input("first", "Hello")])
+  const f = await fixture(t, c)
+  const session = await f.opening
+  const first = session.generate(c)
+  await f.next("clientContent")
+  f.send({ usageMetadata: { promptTokenCount: 10, responseTokenCount: 2 } })
+  await new Promise(resolve => setTimeout(resolve, 30))
+  assert.equal(f.events.filter(event => event.kind === "usage").length, 0)
+  f.finish("Hello")
+  await first
+  const second = session.generate(context([...c.messages, input("second", "Again")]))
+  await f.next("clientContent")
+  f.finish("Hello")
+  await second
+  const usage = f.events.filter(event => event.kind === "usage")
+  assert.equal(usage.length, 2)
+  assert.deepEqual(usage[0]!.total, usage[1]!.total)
+  assert.notEqual(usage[0]!.id, usage[1]!.id, "equal token counts are two distinct responses")
+  assert.equal(usage[0]!.total.output, 6, "intermediate snapshots are replaced, never summed")
+})
+
 test("automatic native speech is persisted once and never echoed back as a new user utterance", { timeout: 7000 }, async t => {
   const f = await fixture(t)
   const session = await f.opening
@@ -155,9 +177,11 @@ test("function result retains the SDK's native id and calls remain Processor ope
   const session = await f.opening
   const first = session.generate(initial)
   await f.next("clientContent")
-  f.send({ toolCall: { functionCalls: [{ id: "native-id", name: "send", args: { to: "caller", value: "task" } }] } })
+  f.send({ toolCall: { functionCalls: [{ id: "native-id", name: "send", args: { to: "caller", value: "task" } }] },
+    usageMetadata: { promptTokenCount: 10, responseTokenCount: 2 } })
   const result = await first
   assert.equal(result.finishReason, "tool")
+  assert.equal(f.events.filter(event => event.kind === "usage").length, 0, "a tool batch is not the provider's final usage boundary")
   assert.ok(result.continuation)
   const messages: Context["messages"] = [...initial.messages,
     { role: "assistant", address: "request", content: [], calls: [{ id: "berry:0", tool: "send", args: { to: "caller", value: "task" } }], continuation: { ...result.continuation, address: "continuation" } },
@@ -169,6 +193,9 @@ test("function result retains the SDK's native id and calls remain Processor ope
   assert.equal(response.event.toolResponse.functionResponses[0].id, "native-id")
   f.finish("Sent")
   assert.equal((await second).finishReason, "yield")
+  const usage = f.events.filter(event => event.kind === "usage")
+  assert.equal(usage.length, 1)
+  assert.equal(usage[0]!.total.output, 6)
   assert.equal(f.peers.length, 1)
 })
 

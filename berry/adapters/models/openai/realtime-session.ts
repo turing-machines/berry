@@ -155,8 +155,8 @@ export class OpenAIRealtimeSession implements LiveSession {
         const input = this.#inputs.get(event.item_id)
         if (!input || input.text !== undefined) break
         input.text = event.transcript
-        if (event.usage?.type === "duration") this.#emit({ kind: "transcriptionUsage", seconds: event.usage.seconds })
-        else if (event.usage?.type === "tokens") this.#emit({ kind: "usage", source: "transcription",
+        if (event.usage?.type === "duration") this.#emit({ kind: "transcriptionUsage", id: event.item_id, seconds: event.usage.seconds })
+        else if (event.usage?.type === "tokens") this.#emit({ kind: "usage", id: event.item_id, source: "transcription",
           total: { input: event.usage.input_tokens, output: event.usage.output_tokens },
           input: tokenDetails(event.usage.input_token_details), output: { text: event.usage.output_tokens }, cached: {} })
         // Transcription completion may arrive out of order; ingress follows the
@@ -207,7 +207,7 @@ export class OpenAIRealtimeSession implements LiveSession {
       }
       case "response.done": {
         const pending = this.#response(event.response.id)
-        this.#usage(event.response.usage)
+        this.#usage(pending.id!, event.response.usage)
         const generation = realtimeGeneration(event.response, pending.interrupted)
         if (this.#ended) break
         this.#pending = undefined
@@ -218,10 +218,10 @@ export class OpenAIRealtimeSession implements LiveSession {
     }
   }
 
-  #usage(usage: RealtimeResponseUsage | undefined): void {
+  #usage(id: string, usage: RealtimeResponseUsage | undefined): void {
     if (usage?.input_tokens === undefined || usage.output_tokens === undefined) return
     const cached = usage.input_token_details?.cached_tokens
-    this.#emit({ kind: "usage", source: "response",
+    this.#emit({ kind: "usage", id, source: "response",
       total: { input: usage.input_tokens, output: usage.output_tokens, ...(cached === undefined ? {} : { cached }) },
       input: tokenDetails(usage.input_token_details), output: tokenDetails(usage.output_token_details),
       cached: tokenDetails(usage.input_token_details?.cached_tokens_details) })

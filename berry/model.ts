@@ -184,9 +184,9 @@ export type ModelInteraction = "request" | "live"
 export type LiveEvent =
   | Readonly<{ kind: "audio"; item: string; data: Uint8Array }>
   | Readonly<{ kind: "cut" }>
-  | Readonly<{ kind: "usage"; source: "response" | "transcription"; total: Usage;
+  | Readonly<{ kind: "usage"; id: string; source: "response" | "transcription"; total: Usage;
       input: Partial<Record<Modality, number>>; output: Partial<Record<Modality, number>>; cached: Partial<Record<Modality, number>> }>
-  | Readonly<{ kind: "transcriptionUsage"; seconds: number }>
+  | Readonly<{ kind: "transcriptionUsage"; id: string; seconds: number }>
   | Readonly<{ kind: "end"; error?: Error }>
 
 export type LiveOptions = Readonly<{

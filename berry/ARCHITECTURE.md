@@ -816,6 +816,14 @@ Gemini speech settles at `turnComplete`, including trailing usage, rather than
 An explicitly completed silent response also releases a pending generation;
 absence of audio does not invalidate the provider's completion boundary.
 Usage events also preserve text/audio/image token details for hosted reconciliation.
+Usage reports carry an occurrence identity: OpenAI response/item IDs and Gemini
+connection-epoch/response ordinals. Equal counts never imply equal occurrences.
+Gemini metadata updates replace the current response snapshot; its final snapshot
+is published once at native `turnComplete`, not charged once per metadata update
+or intermediate Processor tool batch.
+These identities describe observations, not money or proof of a fully settled
+session. Closing media does not prove that every billable provider effect has
+reported usage. Incomplete reports remain incomplete rather than guessed zeros.
 Provider shutdown or GoAway is explicit; an old graph cannot silently redial.
 Composition binds one ephemeral call resource to its Processor-minted frame.
 It selects the voice model once, passes the frame's cancellation scope into the

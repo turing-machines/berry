@@ -130,6 +130,8 @@ test("SDK connection stays open across yields; audio and billing retain their mo
   assert.deepEqual(result.items, [{ kind: "text", text: "Hi!" }])
   assert.ok(f.output.some(event => event.kind === "audio" && event.data.byteLength === 4))
   assert.ok(f.output.some(event => event.kind === "usage" && event.source === "response" && event.cached.audio === 5 && event.output.audio === 8))
+  assert.ok(f.output.some(event => event.kind === "usage" && event.source === "response" && event.id === turn.id))
+  assert.ok(f.output.some(event => event.kind === "usage" && event.source === "transcription" && event.id === "mic-1"))
   const again = session.generate(context())
   assert.equal((await f.next("conversation.item.delete")).item_id, "mic-1", "removed context releases native microphone storage")
   const second = await f.begin()
