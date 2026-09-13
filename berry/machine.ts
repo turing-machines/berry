@@ -480,7 +480,9 @@ export class Machine {
           const observed = this.#processor.observation(scope.head(), value)
           state = this.#processor.state(observed)
           if (state.status !== "ready") throw new Error("observation changed computation readiness")
-          const size = contextBytes(state.compiled.context)
+          // Media has its own viewport and transport bounds; both text pressure
+          // and hard admission must measure the same text/continuation window.
+          const size = contextBytes(state.compiled.context) - mediaBytes(state.compiled.context)
           if (size > limitBytes) {
             if (state.children.some(child => this.#compactionTarget?.equals(child.tool))) { await wait(); continue }
             if (this.#compact(scope, true)) continue

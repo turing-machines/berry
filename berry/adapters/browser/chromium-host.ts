@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join, isAbsolute } from "node:path"
 import { createRequire } from "node:module"
 import type { Readable, Writable } from "node:stream"
-import { parseJson } from "../utils/parse-json.cjs"
+import { parseJson } from "../../utils/parse-json.cjs"
 import { BrowserControls } from "./browser-controls.ts"
 
 const { PageProtocol } = createRequire(import.meta.url)("./page-protocol.cjs")

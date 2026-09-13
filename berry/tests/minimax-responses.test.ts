@@ -1,0 +1,89 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { MiniMaxResponsesDialect } from "../adapters/models/minimax/minimax-responses.ts"
+import { ModelCatalog } from "../adapters/models/model-catalog.ts"
+import { ModelFactory } from "../adapters/models/model-factory.ts"
+import { responsesGeneration, responsesInput } from "../adapters/models/responses/responses-codec.ts"
+import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
+import { Processor } from "../processor/processor.ts"
+import { contextDescriptorData } from "../processor/context-descriptor.ts"
+import { appendValue } from "../processor/invocation.ts"
+import { decodeJson, type Json } from "../utils/json.ts"
+import type { Context } from "../model.ts"
+
+const identity = { provider: "openrouter" as const, model: "minimax/minimax-m3", endpoint: "https://provider.invalid/v1" }
+const dialect = new MiniMaxResponsesDialect()
+const message = (...text: string[]) => ({ type: "message", role: "assistant", content: text.map(text => ({ type: "output_text", text })) })
+const call = { type: "function_call", call_id: "native", name: "store", arguments: '{"value":1}' }
+const reasoning = { type: "reasoning", format: "unknown", content: [{ type: "reasoning_text", text: "I need to" }] }
+const generation = (output: Json[]) => responsesGeneration(identity, { status: "completed", output } as never, dialect)
+
+test("MiniMax envelopes remain opaque across message, part and call boundaries", () => {
+  const cases: Json[][] = [
+    [reasoning, message("know how to run commands."), call, message("</think>")],
+    [reasoning, message("</think>"), call],
+    [message("<think>Now let me execute the extraction script."), call, message("</think>")],
+    [message("<mm:think>Inspecting the document."), call, message("</mm:think>")],
+    [message("<thi", "nk>hidden"), call, message("</thi", "nk>")],
+    [message("<think>unfinished"), call],
+    [message("[sha256:ffffffffffff]\n<think>hidden</think>"), call],
+  ]
+  for (const output of cases) {
+    const result = generation(output)
+    assert.deepEqual(result.items, [{ kind: "call", tool: "store", arguments: { value: 1 } }])
+    assert.deepEqual(decodeJson(result.continuation!.data), { ...identity, output })
+    assert.equal(result.finishReason, "tool")
+  }
+  assert.deepEqual(generation([message("<think>private</think>\nVisible answer")]).items, [{ kind: "text", text: "\nVisible answer" }])
+  assert.deepEqual(generation([message("</think>")]).items, [])
+  assert.deepEqual(generation([message("<think>never finished")]).items, [])
+})
+
+test("the default protocol and MiniMax prose do not reinterpret quoted delimiters", () => {
+  for (const text of ['Use </think> here', '`<think>example</think>`', '```xml\n<think>example</think>\n```', 'A <think> marker in prose']) {
+    assert.deepEqual(generation([reasoning, message(text), call]).items[0], { kind: "text", text })
+  }
+  const output = [message("<think>literal</think>"), call]
+  assert.equal(responsesGeneration(identity, { status: "completed", output } as never).items[0]?.kind, "text", "vendor selection belongs to the factory, not the shared codec")
+})
+
+test("native thinking and call IDs survive graph replay without labels inside hidden messages", async () => {
+  const memory = volatileMemory()
+  const system = memory.append(Buffer.from("Store a value."), [])
+  const root = memory.append(contextDescriptorData({ name: "root", description: "root", parameters: { type: "object" } }, 0), [system])
+  const processor = new Processor(memory, { resultBytes: 4096 })
+  const origin = processor.origin(root, appendValue(memory, {}))
+  const output = [message("<think>private"), call, message("</think>"), message("Value saved.")]
+  const requested = processor.step(processor.state(origin), generation(output))
+  const pending = processor.state(requested).tools[0]!
+  const head = processor.result(requested, pending.request, pending.slot, await pending.execute(memory, pending))
+  const context = processor.compile(head)
+  assert.doesNotMatch(JSON.stringify(context.messages.map(message => message.content)), /private|<think>/)
+  const replay = responsesInput(context, identity, "line", new MiniMaxResponsesDialect())
+  assert.deepEqual(replay.filter(item => item.type === "message" && item.role === "assistant").slice(0, 2), [output[0], output[2]])
+  assert.deepEqual(replay.find(item => item.type === "function_call"), call)
+  assert.equal(replay.find(item => item.type === "function_call_output")?.call_id, "native")
+  assert.match(JSON.stringify(replay), /Value saved/)
+})
+
+test("factory dialect selection works through streaming and nonstreaming account routes", async () => {
+  const catalog = ModelCatalog.fromText(`providers:
+  account: {protocol: openrouter, auth_env: K, base_url: "https://account.invalid/api/inference"}
+models:
+  minimax: {provider: account, wire: minimax/minimax-m3, max_output: 128}
+  plain: {provider: account, wire: other/model, max_output: 128}
+`)
+  const context: Context = { request: "fixture", system: "fixture", messages: [], tools: [], addresses: [] }
+  for (const streaming of [false, true]) {
+    const output = [message("<think>private"), call, message("</think>")]
+    const factory = new ModelFactory({ catalog, environment: { K: "fixture" }, maxAttempts: 1, timeoutMs: 1000, maxRequestBytes: 100_000,
+      ...(streaming ? { streamIdleMs: 1000 } : {}),
+      fetch: async () => {
+        const response = { id: "fixture", status: "completed", output }
+        return new Response(streaming ? `data: ${JSON.stringify({ type: "response.completed", response })}\n\n` : JSON.stringify(response),
+          { headers: { "content-type": streaming ? "text/event-stream" : "application/json" } })
+      } })
+    assert.deepEqual((await factory.create("minimax").generate(context)).items, generation(output).items)
+    assert.equal((await factory.create("plain").generate(context)).items.length, 3)
+  }
+})

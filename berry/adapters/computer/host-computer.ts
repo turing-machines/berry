@@ -1,13 +1,13 @@
-import { encodeUtf8 } from "../utils/utf8.ts"
+import { encodeUtf8 } from "../../utils/utf8.ts"
 import { createHash } from "node:crypto"
-import { eraseDirectory } from "./erase-directory.ts"
+import { eraseDirectory } from "../storage/erase-directory.ts"
 import { spawn, spawnSync, type ChildProcessByStdio } from "node:child_process"
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { open, type FileHandle } from "node:fs/promises"
 import { setPriority, tmpdir } from "node:os"
 import { join, relative, resolve, sep } from "node:path"
 import type { Writable } from "node:stream"
-import type { Computer, ComputerEvent, ComputerLaunch, ComputerProcess, ProcessStatus } from "../world/computer.ts"
+import type { Computer, ComputerEvent, ComputerLaunch, ComputerProcess, ProcessStatus } from "../../world/computer.ts"
 
 import { hostPlatform, type HostPlatform } from "./host-platform.ts"
 

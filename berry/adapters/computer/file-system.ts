@@ -1,7 +1,7 @@
-import { compareText } from "../utils/text.ts"
+import { compareText } from "../../utils/text.ts"
 import { closeSync, constants, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeSync } from "node:fs"
 import { dirname, isAbsolute, relative, resolve, sep, join, parse } from "node:path"
-import type { Files, FileStat, FileValue } from "../world/files.ts"
+import type { Files, FileStat, FileValue } from "../../world/files.ts"
 
 export type FileSystemOptions = Readonly<{
   /** Where relative paths resolve: the workspace. */

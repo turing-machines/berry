@@ -8,8 +8,8 @@ import { dirname, join } from "node:path"
 import { tmpdir } from "node:os"
 import { Composition } from "../composition/runtime.ts"
 import { BerryServer } from "../server/server.ts"
-import { ModelCatalog } from "../adapters/model-catalog.ts"
-import { FileSystem } from "../adapters/file-system.ts"
+import { ModelCatalog } from "../adapters/models/model-catalog.ts"
+import { FileSystem } from "../adapters/computer/file-system.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import WebSocket from "ws"
 import { once } from "node:events"
@@ -40,7 +40,7 @@ test("a process browser serves the same CDP page and cast without Desktop", { sk
     files: new FileSystem({ root: join(root, "workspace"), create: true }),
     models: { create: () => ({ generate: async () => ({ items: [], finishReason: "stop" }) }) },
     catalog: ModelCatalog.fromText("providers:\n  fixture:\n    protocol: openai\n    auth_env: UNUSED\nmodels:\n  fixture:\n    provider: fixture\n    wire: fixture\n    max_output: 128\n"),
-    browserCommand: [process.execPath, join(import.meta.dirname, "../adapters/chromium-host.ts"), executable, "--no-sandbox"],
+    browserCommand: [process.execPath, join(import.meta.dirname, "../adapters/browser/chromium-host.ts"), executable, "--no-sandbox"],
   })
   const server = new BerryServer({ world: runtime.world, browsers: runtime.browsers, casts: runtime.casts })
   await server.listen(0)
@@ -137,7 +137,7 @@ test("a process browser serves the same CDP page and cast without Desktop", { sk
 })
 
 test("a missing browser executable reports a bounded failure and retires its display", { timeout: 20_000 }, async () => {
-  const { ProcessBrowserHost } = await import("../adapters/process-browser.ts")
+  const { ProcessBrowserHost } = await import("../adapters/browser/process-browser.ts")
   const { Casts } = await import("../world/cast.ts")
   const { Browsers } = await import("../world/browser.ts")
   const options = { token: randomUUID, clock: () => performance.now(), later: (callback: () => void, ms: number) => { const timer = setTimeout(callback, ms); return () => clearTimeout(timer) }, limit: 2 }

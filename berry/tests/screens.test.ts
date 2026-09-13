@@ -3,8 +3,8 @@ import test from "node:test"
 import { once } from "node:events"
 import { createRequire } from "node:module"
 import WebSocket from "ws"
-import { volatileMemory } from "../adapters/volatile-storage.ts"
-import { VolatileHead } from "../adapters/volatile-head.ts"
+import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
+import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { Machine } from "../machine.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
@@ -21,7 +21,7 @@ import { readCards, foldAnswers } from "../clients/app/src/card-spec.ts"
 import { buildMarkdown } from "../clients/app/src/markdown.ts"
 import { framePoint } from "../clients/app/src/cast-geometry.ts"
 
-const { PageProtocol } = createRequire(import.meta.url)("../adapters/page-protocol.cjs")
+const { PageProtocol } = createRequire(import.meta.url)("../adapters/browser/page-protocol.cjs")
 const { capturePage } = createRequire(import.meta.url)("../clients/desktop/page-capture.cjs")
 
 test("desktop CDP projects only its guest and routes page and descendant sessions", async () => {

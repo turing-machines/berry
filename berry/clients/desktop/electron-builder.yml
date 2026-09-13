@@ -17,7 +17,7 @@ files:
   - preload.cjs
   - browser-host.cjs
   - page-capture.cjs
-  - from: ../../adapters
+  - from: ../../adapters/browser
     to: .
     filter:
       - page-protocol.cjs

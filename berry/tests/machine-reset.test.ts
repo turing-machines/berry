@@ -5,8 +5,8 @@ import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { request } from "node:http"
 import { Composition, BerryServer, ModelCatalog, FileSystem, type Model } from "../public.ts"
-import { eraseDirectory } from "../adapters/erase-directory.ts"
-import { HostComputer } from "../adapters/host-computer.ts"
+import { eraseDirectory } from "../adapters/storage/erase-directory.ts"
+import { HostComputer } from "../adapters/computer/host-computer.ts"
 
 const catalog = ModelCatalog.fromText(`providers:
   test: { protocol: openai, auth_env: UNUSED }

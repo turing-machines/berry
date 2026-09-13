@@ -876,11 +876,14 @@ phase and opaque items. Compatibility compares content after the standing
 source-label removal and unambiguous reference-spelling rules: those presentation
 changes do not invalidate reasoning or native call IDs. Actual content or argument
 changes still invalidate replay. Original native items remain byte-for-byte data.
-The adapter recognizes MiniMax/OpenRouter's complete split reasoning/tool envelope:
-native unknown-format reasoning, text tails, calls, then a standalone closing
-thinking delimiter. Its text tails stay opaque, its calls execute normally, and
-its entire original continuation remains exact. Delimiters inside ordinary prose
-or outside that vendor envelope have no special meaning in Memory or Glass.
+The factory injects a vendor text dialect into the shared Responses transport
+and codec. MiniMax's dialect recognizes leading thinking envelopes, including
+delimiters split across parts and messages around native calls, and text tails
+whose opening was already separated into native reasoning by the router. An
+unfinished envelope stays opaque. Calls execute normally and the entire original
+continuation remains exact. Ordinary prose and quoted examples stay visible.
+The same dialect projects generation and replay; hidden-only messages never gain
+visible source labels. Memory and Glass do not interpret vendor delimiters.
 Multiple native messages are projections of the same
 Content Block. Invocation metadata travels inside its paired native tool receipt
 and identifies the request, argument and target; it adds no assistant message,
@@ -1165,7 +1168,10 @@ A model whose length the catalog does not name, or a generation the provider
 did not count, is measured by the projection's bytes instead: compaction starts
 at half of `BERRY_CONTEXT_BYTES`. That byte bound is the Machine's own
 admission wall over what it can see before sending, system, tools, message
-metadata, binary parts and opaque continuation included; it defaults to four
+metadata and opaque continuation included. Binary media uses its separate bounded
+viewport and is excluded from both text pressure and hard text admission; the
+adapter still bounds the complete serialized request including media. The text
+bound defaults to four
 bytes per context token when the length is known, else to 262144, and is not a
 token count or provider wire size.
 With a pending compactor, the parent may keep
@@ -1721,13 +1727,22 @@ the proposed invocation under their ordinary laws.
 contracts. It depends only on pure utilities, never on Memory, Processor, Machine,
 host configuration or providers. Processor constructs and interprets execution
 messages, including observation identity; adapters encode the supplied messages.
-The provider catalog lives in `adapters/model-catalog.ts`: endpoint URLs, wire
+The provider catalog lives in `adapters/models/model-catalog.ts`: endpoint URLs, wire
 names, credentials' environment-variable names and supported effort floors are
 adapter configuration. Composition selects configured Models and supplies policy;
 the governor reads standing execution facts and requests portable effort. Neither
 governor nor runtime translates effort to provider capabilities. Model adapters
 cannot import execution layers, and among them only the factory reads the catalog.
 These ownership boundaries are enforced by `scripts/arch-check.ts`.
+
+Concrete adapters are grouped by resource ownership: `storage`, `computer`
+(including its optional `docker` transport), `browser`, `resources`, `web`,
+`scheduling`, and `models`. The shared Responses protocol lives under
+`models/responses`; vendor dialects live alongside it in vendor directories.
+Only the factory selects concrete dialects. Common protocol code cannot import
+vendor dialects or the catalog. Recursive architecture checks cover every adapter
+and require an explicit dependency law. Public exports remain in `public.ts`;
+local and hosted compositions use the same implementation and packaged assets.
 
 Provider chat protocols do not define Processor history. The Processor compiles
 its event line to model messages; a provider adapter forwards those messages
@@ -2010,7 +2025,7 @@ the receipt producer's explicit links establish graph provenance.
 Receipt projection lives in
 world/receipt.ts; the tools, their grammar and the process table in
 world/computer-tools.ts; the host's journal, group and priority in
-adapters/host-computer.ts.
+adapters/computer/host-computer.ts.
 
 The process is the computer's. A process the machine starts belongs to the
 computer it runs on, as a file the machine writes does; a session is the

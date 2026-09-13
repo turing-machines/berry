@@ -8,7 +8,7 @@ import { once } from "node:events"
 import { runInNewContext } from "node:vm"
 import { randomUUID } from "node:crypto"
 import { DockerResolver, DockerSandbox, DockerWorkspace, sandboxResources } from "../public.ts"
-import { GUARDIAN } from "../adapters/docker-guardian.ts"
+import { GUARDIAN } from "../adapters/computer/docker/docker-guardian.ts"
 
 test("worker admission refuses missing resource walls, weaker runtimes and implicit image volumes", async t => {
   const directory = mkdtempSync(join(tmpdir(), "berry-worker-controls-"))

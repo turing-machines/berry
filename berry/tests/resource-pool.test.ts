@@ -3,7 +3,7 @@ import test from "node:test"
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { LinuxResourcePool } from "../adapters/linux-resource-pool.ts"
+import { LinuxResourcePool } from "../adapters/resources/linux-resource-pool.ts"
 
 test("resource pool observations require finite kernel bounds, not a configured container ceiling", t => {
   const path = mkdtempSync(join(tmpdir(), "berry-resource-pool-"))

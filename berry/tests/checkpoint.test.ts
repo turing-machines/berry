@@ -5,13 +5,13 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readlinkSync, lsta
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { symlinkSync } from "node:fs"
-import { MachineCheckpoint } from "../adapters/machine-checkpoint.ts"
-import { FileStorage, FileHead } from "../adapters/file-storage.ts"
+import { MachineCheckpoint } from "../adapters/storage/machine-checkpoint.ts"
+import { FileStorage, FileHead } from "../adapters/storage/file-storage.ts"
 import { Memory } from "../memory/memory.ts"
 import { Machine } from "../machine.ts"
 import { exportBundle } from "../memory/bundle.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
-import { ScriptedModel } from "../adapters/scripted-model.ts"
+import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 
 const setup = (t: test.TestContext) => {
   const root = mkdtempSync(join(tmpdir(), "berry-checkpoint-"))

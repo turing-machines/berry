@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import OpenAI from "openai"
 import test from "node:test"
-import { ResponsesModel } from "../adapters/responses-model.ts"
+import { ResponsesModel } from "../adapters/models/responses/responses-model.ts"
 import type { Context } from "../model.ts"
 import { REASONING_WALL_REASON, REASONING_WALL_CAUSE } from "../model.ts"
 import { LogConfig, Logger } from "../utils/log.ts"

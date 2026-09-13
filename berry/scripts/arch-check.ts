@@ -1,13 +1,13 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs"
-import { dirname, resolve } from "node:path"
+import { dirname, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const violations: string[] = []
 
 const files = (directory: string): readonly string[] => readdirSync(resolve(root, directory), { withFileTypes: true })
-  .filter((entry) => entry.isFile() && /\.(ts|tsx|cjs)$/.test(entry.name))
-  .map((entry) => `${directory}/${entry.name}`)
+  .flatMap(entry => entry.isDirectory() ? files(`${directory}/${entry.name}`)
+    : entry.isFile() && /\.(ts|tsx|cjs)$/.test(entry.name) ? [`${directory}/${entry.name}`] : [])
   .sort()
 
 const source = (file: string): string => readFileSync(resolve(root, file), "utf8")
@@ -38,19 +38,50 @@ for (const file of files("processor")) {
 }
 
 permit("model.ts", pureUtility)
-permit("public.ts", specifier => ["./composition/runtime.ts", "./server/server.ts", "./server/access.ts", "./adapters/model-catalog.ts", "./adapters/model-factory.ts", "./adapters/file-system.ts", "./adapters/docker-sandbox.ts", "./adapters/docker-resources.ts", "./adapters/docker-resolver.ts", "./adapters/docker-workspace.ts", "./adapters/linux-disk.ts", "./adapters/linux-resource-pool.ts", "./adapters/machine-checkpoint.ts", "./model.ts", "./world/computer.ts", "./world/files.ts"].includes(specifier))
-permit("adapters/machine-checkpoint.ts", specifier => specifier.startsWith("node:") || specifier.startsWith("../memory/") || specifier === "./file-storage.ts" || specifier === "../utils/parse-json.cjs")
-permit("adapters/linux-disk.ts", specifier => specifier.startsWith("node:") || specifier === "../utils/parse-json.cjs")
-permit("adapters/linux-resource-pool.ts", specifier => specifier.startsWith("node:"))
-permit("adapters/process-browser.ts", specifier => specifier.startsWith("node:") || pureUtility(specifier) || ["../world/browser.ts", "../world/cast.ts"].includes(specifier))
-permit("adapters/chromium-host.ts", specifier => specifier.startsWith("node:") || specifier === "../utils/parse-json.cjs" || specifier === "./browser-controls.ts")
-permit("adapters/browser-controls.ts", () => false)
-permit("adapters/page-protocol.cjs", () => false)
-for (const file of ["adapters/docker-sandbox.ts", "adapters/docker-guardian.ts", "adapters/docker-workspace.ts", "adapters/docker-resolver.ts"]) {
-  permit(file, specifier => specifier.startsWith("node:") || specifier === "../utils/parse-json.cjs" || ["./docker-guardian.ts", "./docker-workspace.ts", "./docker-sandbox.ts", "./docker-resolver.ts"].includes(specifier))
+permit("public.ts", specifier => ["./composition/runtime.ts", "./server/server.ts", "./server/access.ts", "./adapters/models/model-catalog.ts", "./adapters/models/model-factory.ts", "./adapters/computer/file-system.ts", "./adapters/computer/docker/docker-sandbox.ts", "./adapters/computer/docker/docker-resources.ts", "./adapters/computer/docker/docker-resolver.ts", "./adapters/computer/docker/docker-workspace.ts", "./adapters/resources/linux-disk.ts", "./adapters/resources/linux-resource-pool.ts", "./adapters/storage/machine-checkpoint.ts", "./model.ts", "./world/computer.ts", "./world/files.ts"].includes(specifier))
+// Resolve adapter grants by target, independent of directory depth. Every
+// concrete adapter must have a law; moving a file cannot hide it from review.
+const checkedAdapters = new Set<string>()
+const adapter = (file: string, allowed: (target: string) => boolean): void => {
+  checkedAdapters.add(file)
+  permit(file, specifier => allowed(specifier.startsWith(".")
+    ? relative(root, resolve(root, dirname(file), specifier)).replaceAll("\\", "/") : specifier))
 }
-for (const file of ["adapters/docker-resources.ts", "adapters/docker-bridge.ts", "adapters/docker-file-value.ts", "adapters/docker-reset.ts"]) {
-  permit(file, specifier => specifier.startsWith("node:") || ["./docker-sandbox.ts", "./docker-file-value.ts", "./docker-reset.ts", "./erase-directory.ts", "./host-computer.ts", "./file-system.ts", "../utils/parse-json.cjs", "../world/files.ts", "../world/computer.ts"].includes(specifier))
+const node = (target: string): boolean => target.startsWith("node:")
+const utility = (target: string): boolean => target.startsWith("utils/") && !hostUtilities.has(target.slice(6))
+const storage = "adapters/storage/"
+const computer = "adapters/computer/"
+const docker = `${computer}docker/`
+const browser = "adapters/browser/"
+adapter(`${storage}machine-checkpoint.ts`, target => node(target) || target.startsWith("memory/") || [ `${storage}file-storage.ts`, "utils/parse-json.cjs" ].includes(target))
+for (const name of ["file-storage.ts", "volatile-storage.ts", "volatile-head.ts"]) {
+  adapter(`${storage}${name}`, target => node(target) || target.startsWith("memory/") || target === "machine.ts")
+}
+adapter(`${storage}erase-directory.ts`, node)
+adapter("adapters/resources/linux-disk.ts", target => node(target) || target === "utils/parse-json.cjs")
+adapter("adapters/resources/linux-resource-pool.ts", node)
+adapter(`${browser}process-browser.ts`, target => node(target) || utility(target) || ["world/browser.ts", "world/cast.ts"].includes(target))
+adapter(`${browser}chromium-host.ts`, target => node(target) || ["utils/parse-json.cjs", `${browser}browser-controls.ts`, `${browser}page-protocol.cjs`].includes(target))
+adapter(`${browser}browser-controls.ts`, () => false)
+adapter(`${browser}page-protocol.cjs`, () => false)
+for (const name of ["docker-sandbox.ts", "docker-guardian.ts", "docker-workspace.ts", "docker-resolver.ts"]) {
+  adapter(`${docker}${name}`, target => node(target) || target === "utils/parse-json.cjs"
+    || ["docker-guardian.ts", "docker-workspace.ts", "docker-sandbox.ts", "docker-resolver.ts"].some(name => target === `${docker}${name}`))
+}
+for (const name of ["docker-resources.ts", "docker-bridge.ts", "docker-file-value.ts", "docker-reset.ts"]) {
+  adapter(`${docker}${name}`, target => node(target)
+    || ["docker-sandbox.ts", "docker-file-value.ts", "docker-reset.ts"].some(name => target === `${docker}${name}`)
+    || [`${storage}erase-directory.ts`, `${computer}host-computer.ts`, `${computer}file-system.ts`, "utils/parse-json.cjs", "world/files.ts", "world/computer.ts"].includes(target))
+}
+adapter(`${computer}host-computer.ts`, target => node(target) || utility(target)
+  || ["world/computer.ts", `${computer}host-platform.ts`, `${storage}erase-directory.ts`].includes(target))
+adapter(`${computer}host-platform.ts`, target => node(target) || ["world/computer.ts", `${computer}linux-processes.ts`].includes(target))
+adapter(`${computer}linux-processes.ts`, target => node(target) || target === "world/computer.ts")
+adapter(`${computer}file-system.ts`, target => node(target) || utility(target) || target === "world/files.ts")
+adapter("adapters/scheduling/host-yield.ts", node)
+for (const file of files("adapters/web")) {
+  adapter(file, target => utility(target) || target.startsWith("memory/") || target.startsWith("processor/")
+    || ["model.ts", "world/files.ts", "html-to-text"].includes(target))
 }
 
 permit("composition/governor.ts", specifier => ["../memory/address.ts", "../memory/memory.ts", "../model.ts", "../processor/record.ts", "../processor/registers.ts", "../processor/processor.ts"].includes(specifier) || pureUtility(specifier))
@@ -69,13 +100,22 @@ for (const file of files("compiler")) {
 }
 permit("machine.ts", (specifier) => specifier.startsWith("./memory/") || specifier.startsWith("./processor/") || specifier === "./model.ts" || pureUtility(specifier))
 
-const modelAdapters = new Set(["scripted-model.ts", "responses-codec.ts", "responses-model.ts", "model-diagnostics.ts", "model-scheduler.ts", "model-factory.ts"])
-permit("adapters/model-catalog.ts", specifier => specifier === "../model.ts" || specifier === "node:fs" || specifier === "yaml")
-for (const name of modelAdapters) {
-  permit(`adapters/${name}`, (specifier) => specifier.startsWith("./") && modelAdapters.has(specifier.slice(2))
-    || specifier === "../model.ts" || (name === "model-factory.ts" && specifier === "./model-catalog.ts")
-    || specifier.startsWith("../utils/") || specifier === "openai" || specifier.startsWith("openai/")
-    || (name === "responses-model.ts" && ["node:timers/promises", "node:crypto"].includes(specifier)))
+const models = "adapters/models/"
+const modelAdapters = files("adapters/models").filter(file => file !== `${models}model-catalog.ts`)
+adapter(`${models}model-catalog.ts`, target => ["model.ts", "node:fs", "yaml"].includes(target))
+for (const file of modelAdapters) {
+  adapter(file, target => {
+    if (target === "model.ts" || target.startsWith("utils/")) return true
+    if (file === `${models}model-factory.ts`) return modelAdapters.includes(target) || target === `${models}model-catalog.ts`
+    if (file.startsWith(`${models}responses/`)) return target.startsWith(`${models}responses/`)
+      || target === `${models}model-diagnostics.ts` || target === "openai" || target.startsWith("openai/")
+      || (file.endsWith("responses-model.ts") && ["node:timers/promises", "node:crypto"].includes(target))
+    if (file === `${models}minimax/minimax-responses.ts`) return target === `${models}responses/responses-dialect.ts`
+    return file === `${models}model-diagnostics.ts` && target.startsWith("openai/")
+  })
+}
+for (const file of files("adapters")) {
+  if (!checkedAdapters.has(file)) violations.push(`${file} has no adapter import law`)
 }
 
 for (const file of files("world")) {
@@ -129,8 +169,8 @@ for (const file of ["machine.ts", "model.ts", ...["memory", "processor", "world"
   if (imports(file).some((specifier) => /(^|\/)(bench|research|results)(\/|$)/.test(specifier))) violations.push(`${file} imports the bench, the research or the results`)
 }
 // A provider adapter carries the wire, never a machine observation or a frame's decision.
-for (const name of modelAdapters) {
-  if (/source:\s*"machine"|Machine observation|lastGeneration\s*:/.test(source(`adapters/${name}`))) violations.push(`adapters/${name} constructs a machine observation or a frame's decision`)
+for (const file of modelAdapters) {
+  if (/source:\s*"machine"|Machine observation|lastGeneration\s*:/.test(source(file))) violations.push(`${file} constructs a machine observation or a frame's decision`)
 }
 // Compilation is pure: it reads the record, never the clock, the processes or the files of the host.
 if (/performance\.now|Date\.now|process\.(env|cwd|pid|hrtime)|readFileSync|readdirSync/.test(source("processor/compile.ts"))) violations.push("processor/compile.ts samples host state")

@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { McpClient, lines } from "../seed/mcp/client.ts"
 import { jsonObject, type Json } from "../utils/json.ts"
 import { parseJson } from "../utils/parse-json.cjs"
-import { HostComputer } from "../adapters/host-computer.ts"
+import { HostComputer } from "../adapters/computer/host-computer.ts"
 
 const fixture = async (t: { after(fn: () => Promise<void>): void }) => {
   const root = await mkdtemp(join(tmpdir(), "berry-mcp-"))

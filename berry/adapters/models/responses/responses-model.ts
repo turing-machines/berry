@@ -2,11 +2,12 @@ import OpenAI from "openai"
 import { randomUUID } from "node:crypto"
 import type { Response, ResponseCreateParamsNonStreaming } from "openai/resources/responses/responses"
 import { setTimeout as delay } from "node:timers/promises"
-import { isJsonObject, type Json } from "../utils/json.ts"
-import type { Logger, WireSink } from "../utils/log.ts"
-import { REASONING_EFFORTS, contextInstructions, type AddressFormat, type ReasoningEffort, type Context, type Generation, type Model, type GenerationOptions, REASONING_WALL_REASON, REASONING_WALL_CAUSE } from "../model.ts"
+import { isJsonObject, type Json } from "../../../utils/json.ts"
+import type { Logger, WireSink } from "../../../utils/log.ts"
+import { REASONING_EFFORTS, contextInstructions, type AddressFormat, type ReasoningEffort, type Context, type Generation, type Model, type GenerationOptions, REASONING_WALL_REASON, REASONING_WALL_CAUSE } from "../../../model.ts"
 import { assertRequestBytes, responsesGeneration, responsesInput, responsesTool, ResponsesError, type ResponsesIdentity, GENERATION_WALL, STREAM_IDLE } from "./responses-codec.ts"
-import { observeGeneration } from "./model-diagnostics.ts"
+import { observeGeneration } from "../model-diagnostics.ts"
+import { ResponsesDialect } from "./responses-dialect.ts"
 
 /** The wall's word: the rejection a wall-cut generation carries, spelled letter for letter as processor/processor.ts
  * names REASONING_WALL_REASON from the model contract; the processor counts it as a spiral. */
@@ -21,6 +22,7 @@ export type ResponsesModelOptions = Readonly<{
   /** Whether the model takes image input; default true. */
   vision?: boolean
   pdf?: boolean
+  dialect?: ResponsesDialect
   addressFormat?: AddressFormat
   reasoningEffort?: ReasoningEffort
   reasoningFloor?: ReasoningEffort
@@ -128,6 +130,7 @@ async function* responseEvents<T>(stream: AsyncIterable<T>, model: string, signa
 export class ResponsesModel implements Model {
   readonly #options: ResponsesModelOptions
   readonly #identity: ResponsesIdentity
+  readonly #dialect: ResponsesDialect
   readonly #client: OpenAI
 
   constructor(options: ResponsesModelOptions) {
@@ -135,6 +138,7 @@ export class ResponsesModel implements Model {
     if (options.reasoningWall !== undefined && (!Number.isSafeInteger(options.reasoningWall) || options.reasoningWall <= 0)) throw new Error("reasoningWall must be a positive integer")
     if (options.streamIdleMs !== undefined && (!Number.isSafeInteger(options.streamIdleMs) || options.streamIdleMs <= 0)) throw new Error("streamIdleMs must be a positive integer")
     this.#options = options
+    this.#dialect = options.dialect ?? new ResponsesDialect()
     this.#identity = { provider: options.provider, model: options.model, endpoint: options.endpoint ?? (options.provider === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.openai.com/v1"), vision: options.vision ?? true, pdf: options.pdf ?? false }
     this.#client = new OpenAI({ apiKey: options.key, baseURL: this.#identity.endpoint, maxRetries: 0, timeout: options.timeoutMs, fetch: options.fetch, logLevel: "off" })
   }
@@ -152,7 +156,7 @@ export class ResponsesModel implements Model {
     return observeGeneration({ ...options, context, ...(signal === undefined ? {} : { signal }) }, async (fetch, log) => {
       log.debug("model.reasoning.effort", { requested: requested ?? "default", applied: reasoningEffort ?? "default", floor: options.reasoningFloor ?? "unknown" })
       const request: ResponseCreateParamsNonStreaming & Readonly<{ provider?: Readonly<{ order: readonly string[]; allow_fallbacks: false }> }> = {
-        model: options.model, instructions: contextInstructions(context, options.addressFormat), input: responsesInput(context, this.#identity, options.addressFormat),
+        model: options.model, instructions: contextInstructions(context, options.addressFormat), input: responsesInput(context, this.#identity, options.addressFormat, this.#dialect),
         tools: context.tools.map(tool => responsesTool(tool, options.provider === "openrouter" ? explicitSchema(tool.parameters) as Readonly<Record<string, Json>> : tool.parameters, context.addresses, options.addressFormat)),
         store: false, truncation: "disabled", include: ["reasoning.encrypted_content"], max_output_tokens: options.maxOutput,
         ...(context.toolChoice === undefined ? {} : { tool_choice: context.toolChoice }),
@@ -178,7 +182,7 @@ export class ResponsesModel implements Model {
           const clocked = generation?.reasoningWallMs !== undefined || generation?.generationWallMs !== undefined
           if (options.reasoningWall !== undefined || options.streamIdleMs !== undefined || clocked) return await this.#walled(client, request, clocked ? { ms: generation?.reasoningWallMs, totalMs: generation?.generationWallMs } : { chars: options.reasoningWall }, log, signal, started, operation)
           const completion = await client.responses.create(request, requestOptions)
-          return { completion, generation: withUsage(responsesGeneration(this.#identity, completion), completion) }
+          return { completion, generation: withUsage(responsesGeneration(this.#identity, completion, this.#dialect), completion) }
         } catch (error) {
           const reason = retryReason(error, options.provider)
           const waitMs = Math.min(500 * 2 ** (attempt - 1), BACKOFF_CAP_MS)
@@ -232,7 +236,7 @@ export class ResponsesModel implements Model {
       log.warn("model.generation.wall", { wallMs: wall.totalMs, hidden, visible, completed: done.length, spentMs: spent() })
       streamEnd(reason)
       const completion = { id, status: "incomplete", incomplete_details: { reason }, output: [...done, ...inFlight.values()] } as unknown as Response
-      return { completion, generation: responsesGeneration(this.#identity, completion) }
+      return { completion, generation: responsesGeneration(this.#identity, completion, this.#dialect) }
     }
     // The clocks: whichever wall falls first names itself and aborts the request, headers and body alike.
     const clock = new AbortController()
@@ -296,7 +300,7 @@ export class ResponsesModel implements Model {
       for (const timer of timers) clearTimeout(timer)
       clearTimeout(idle!)
     }
-    if (final !== undefined) return { completion: final, generation: withUsage(responsesGeneration(this.#identity, final), final) }
+    if (final !== undefined) return { completion: final, generation: withUsage(responsesGeneration(this.#identity, final, this.#dialect), final) }
     if (fell === "reasoning") return reasoningWalled()
     if (fell === "generation" || fell === "idle") return generationWalled(fell === "idle" ? STREAM_IDLE : GENERATION_WALL)
     streamEnd("ended")

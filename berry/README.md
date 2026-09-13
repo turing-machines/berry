@@ -23,9 +23,9 @@ Memory → Processor → Machine → World
   later as correlated machine events; connected tools keep native result pairs.
 - `world/` is the serialized outside door for operator input, cancellation,
   observation, selected-head Bundle export, and explicitly connected host tools.
-- `adapters/responses-codec.ts` owns the shared Responses item codec;
-  `responses-model.ts` owns OpenAI and OpenRouter endpoints, parameters,
-  and provider-specific behavior.
+- `adapters/models/responses/responses-codec.ts` owns the shared Responses item codec;
+  `responses-model.ts` owns Responses transport. The model factory injects vendor
+  dialects from their own directories. See [adapter ownership](adapters/README.md).
 - `load`, `store`, `build`, `spawn`, `stdin`, `stop`, the five filesystem tools, and the
   configured Web tools are descriptor-addressed handlers,
   not Models. ContextDescriptor calls use the same invocation record and add a
@@ -297,7 +297,7 @@ After starting and renewing a capsule, a trusted host can compose:
 
 ```ts
 const computer = await DockerResources.open(sandbox, id,
-  "/opt/berry/dist/adapters/docker-bridge.js", lifetime)
+  "/opt/berry/dist/adapters/computer/docker/docker-bridge.js", lifetime)
 const machine = new Composition({ environment, computer, files: computer.files })
 ```
 

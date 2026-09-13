@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { parse } from "yaml"
-import { REASONING_EFFORTS, ADDRESS_FORMATS, type AddressFormat, type ReasoningEffort } from "../model.ts"
+import { REASONING_EFFORTS, ADDRESS_FORMATS, type AddressFormat, type ReasoningEffort } from "../../model.ts"
 
 /**
  * The model catalog: the machine's parts list for its compute organ. A

@@ -1,12 +1,13 @@
 import type { FunctionTool, Response, ResponseInputItem } from "openai/resources/responses/responses"
-import { dataUrl, extension } from "../utils/media.ts"
-import { parseJson } from "../utils/parse-json.cjs"
-import { decodeUtf8 } from "../utils/utf8.ts"
-import { decodeJson, encodeJson, jsonObject, jsonText, type Json } from "../utils/json.ts"
-import { decodeBase64, encodeBase64 } from "../utils/base64.ts"
-import type { Context, ContextMessage, Generation, GenerationItem, MessagePart } from "../model.ts"
-import { addressLabel, addressClosing, bareContent, contextContent, invocationMetadata, toolDescription, type AddressFormat } from "../model.ts"
-import { shortened, shortSpellings } from "../utils/reference-text.ts"
+import { ResponsesDialect } from "./responses-dialect.ts"
+import { dataUrl, extension } from "../../../utils/media.ts"
+import { parseJson } from "../../../utils/parse-json.cjs"
+import { decodeUtf8 } from "../../../utils/utf8.ts"
+import { decodeJson, encodeJson, jsonObject, jsonText, type Json } from "../../../utils/json.ts"
+import { decodeBase64, encodeBase64 } from "../../../utils/base64.ts"
+import type { Context, ContextMessage, Generation, GenerationItem, MessagePart } from "../../../model.ts"
+import { addressLabel, addressClosing, bareContent, contextContent, invocationMetadata, toolDescription, type AddressFormat } from "../../../model.ts"
+import { shortened, shortSpellings } from "../../../utils/reference-text.ts"
 
 export type ResponsesIdentity = Readonly<{ model: string; endpoint: string; provider: "openai" | "openrouter"; vision?: boolean; pdf?: boolean }>
 
@@ -35,7 +36,7 @@ const nativeContent = (parts: readonly MessagePart[], provider: ResponsesIdentit
     if (part.mediaType === "application/pdf" && !pdf) return [{ type: "input_text", text: `${label.text} (${part.data.length} bytes; this model endpoint does not accept native PDF input. The complete file is stored at the address above, but its contents are not shown. Use file tools to materialize its bytes and choose a suitable document parser.)` }]
     // a text-only model gets the label alone: the bytes stand in Memory, the router would refuse the request
     if (!vision && (part.mediaType.startsWith("image/") || part.mediaType.startsWith("video/"))) return [{ type: "input_text", text: `${label.text} (${part.data.length} bytes; this model takes no image input, so the bytes are not shown)` }]
-    // no detail field: the MiniMax host behind the router answers an image part carrying detail with an empty response (measured 2026-09-07)
+    // Omit optional detail: the endpoint owns its default visual resolution.
     if (part.mediaType.startsWith("image/")) return [label, { type: "input_image", image_url: dataUrl(part) }]
     if (provider === "openrouter" && part.mediaType.startsWith("audio/")) return [label, { type: "input_audio", input_audio: { data: encodeBase64(part.data), format: extension(part.mediaType) } }]
     if (provider === "openrouter" && part.mediaType.startsWith("video/")) return [label, { type: "input_video", video_url: dataUrl(part) }]
@@ -73,59 +74,40 @@ const whole = (source: string): boolean => {
   return opened && depth === 0 && quote === undefined
 }
 
-// MiniMax's router can split the end of a reasoning/tool turn into output_text
-// messages followed by a standalone closing delimiter (staging, 2026-09-13).
-// Recognize only that complete native envelope; never strip markers from prose.
-const reasoningEnvelope = (output: readonly Json[], identity: ResponsesIdentity): boolean => {
-  if (identity.provider !== "openrouter" || !identity.model.startsWith("minimax/")) return false
-  const items = output.map(value => jsonObject(value, "Responses output item"))
-  const first = items[0], last = items.at(-1)
-  if (first?.["type"] !== "reasoning" || first["format"] !== "unknown" || !Array.isArray(first["content"]) ||
-    !first["content"].some(value => jsonObject(value, "reasoning content")["type"] === "reasoning_text")) return false
-  if (last?.["type"] !== "message" || last["role"] !== "assistant" || !Array.isArray(last["content"]) || last["content"].length !== 1) return false
-  const closing = jsonObject(last["content"][0]!, "reasoning delimiter")
-  if (closing["type"] !== "output_text" || closing["text"] !== "</think>") return false
-  let calling = false
-  for (const item of items.slice(1, -1)) {
-    if (item["type"] === "function_call") calling = true
-    else if (calling || item["type"] !== "message" || item["role"] !== "assistant" || !Array.isArray(item["content"]) ||
-      !item["content"].every(value => jsonObject(value, "reasoning tail")["type"] === "output_text")) return false
-  }
-  return calling
-}
-
-const outputItems = (output: readonly Json[], incomplete: Readonly<Record<string, Json>>[], identity: ResponsesIdentity): GenerationItem[] => {
-  const hidden = reasoningEnvelope(output, identity)
+const outputItems = (output: readonly Json[], incomplete: Readonly<Record<string, Json>>[], dialect: ResponsesDialect): GenerationItem[] => {
+  const shown = dialect.text(output)
   return output.flatMap((value): GenerationItem[] => {
-  const item = jsonObject(value, "Responses output item")
-  if (item["type"] === "reasoning") return []
-  if (hidden && item["type"] === "message") return []
-  if (item["type"] === "function_call") {
-    let args: Json
-    try {
-      if (!whole(text(item["arguments"], "arguments"))) throw new Error("Responses argument structure is incomplete")
-      args = parsedArguments(item["arguments"])
-    } catch {
-      incomplete.push(item)
-      return []
+    const item = jsonObject(value, "Responses output item")
+    if (item["type"] === "reasoning") return []
+    if (item["type"] === "function_call") {
+      let args: Json
+      try {
+        if (!whole(text(item["arguments"], "arguments"))) throw new Error("Responses argument structure is incomplete")
+        args = parsedArguments(item["arguments"])
+      } catch {
+        incomplete.push(item)
+        return []
+      }
+      const tool = text(item["name"], "function name")
+      if (tool === "" || text(item["call_id"], "call ID") === "") throw new Error("Responses function call has an empty name or ID")
+      return [{ kind: "call", tool, arguments: args }]
     }
-    const tool = text(item["name"], "function name")
-    if (tool === "" || text(item["call_id"], "call ID") === "") throw new Error("Responses function call has an empty name or ID")
-    return [{ kind: "call", tool, arguments: args }]
-  }
-  if (item["type"] === "image_generation_call") {
-    const result = text(item["result"], "image result")
-    const match = /^data:([^;,]+);base64,(.*)$/.exec(result)
-    return [{ kind: "data", mediaType: match?.[1] ?? `image/${typeof item["output_format"] === "string" ? item["output_format"] : "png"}`, data: decodeBase64(match?.[2] ?? result) }]
-  }
-  if (item["type"] !== "message" || item["role"] !== "assistant" || !Array.isArray(item["content"])) throw new Error(`unsupported Responses output item: ${item["type"]}`)
-  return item["content"].map(part => {
-    const content = jsonObject(part, "Responses message content")
-    if (content["type"] === "output_text") return { kind: "text", text: text(content["text"], "output text") }
-    if (content["type"] === "refusal") return { kind: "text", text: text(content["refusal"], "refusal") }
-    throw new Error(`unsupported Responses output content: ${content["type"]}`)
+    if (item["type"] === "image_generation_call") {
+      const result = text(item["result"], "image result")
+      const match = /^data:([^;,]+);base64,(.*)$/.exec(result)
+      return [{ kind: "data", mediaType: match?.[1] ?? `image/${typeof item["output_format"] === "string" ? item["output_format"] : "png"}`, data: decodeBase64(match?.[2] ?? result) }]
+    }
+    if (item["type"] !== "message" || item["role"] !== "assistant" || !Array.isArray(item["content"])) throw new Error(`unsupported Responses output item: ${item["type"]}`)
+    return item["content"].flatMap((part): GenerationItem[] => {
+      const content = jsonObject(part, "Responses message content")
+      if (content["type"] === "output_text") {
+        const word = shown.get(content)!
+        return word.trim() === "" ? [] : [{ kind: "text", text: word }]
+      }
+      if (content["type"] === "refusal") return [{ kind: "text", text: text(content["refusal"], "refusal") }]
+      throw new Error(`unsupported Responses output content: ${content["type"]}`)
+    })
   })
-})
 }
 
 const contentSignature = (parts: readonly (MessagePart | GenerationItem)[], spelling: (text: string) => string): string => jsonText(parts.flatMap((part): Json[] => {
@@ -135,14 +117,14 @@ const contentSignature = (parts: readonly (MessagePart | GenerationItem)[], spel
   return text.trim() === "" ? [] : [{ kind: "text", text }]
 }))
 
-const replay = (message: Extract<ContextMessage, { role: "assistant" }>, identity: ResponsesIdentity | undefined, visible: readonly string[]): readonly Json[] | undefined => {
+const replay = (message: Extract<ContextMessage, { role: "assistant" }>, identity: ResponsesIdentity | undefined, visible: readonly string[], dialect: ResponsesDialect): readonly Json[] | undefined => {
   if (identity === undefined || message.continuation?.mediaType !== continuationMediaType) return undefined
   const saved = jsonObject(decodeJson(message.continuation.data), "Responses continuation")
   if (saved["model"] !== identity.model || saved["endpoint"] !== identity.endpoint || saved["provider"] !== identity.provider) return undefined
   const output = saved["output"]
   if (!Array.isArray(output)) throw new Error("Responses continuation output is invalid")
   const incomplete: Readonly<Record<string, Json>>[] = []
-  const projected = outputItems(output, incomplete, identity)
+  const projected = outputItems(output, incomplete, dialect)
   if (incomplete.length > 0) return undefined
   // Source-label removal and visible reference spelling are presentation laws,
   // not edits to the accepted generation. They must not discard its reasoning.
@@ -156,24 +138,30 @@ const replay = (message: Extract<ContextMessage, { role: "assistant" }>, identit
 
 /** Prefix visible native content with a separate part: original text, citation offsets,
  * phases and opaque reasoning remain untouched. Several native messages are views of one value. */
-const addressedReplay = (output: readonly Json[], message: Extract<ContextMessage, { role: "assistant" }>, provider: ResponsesIdentity["provider"], vision: boolean, pdf: boolean, visible: readonly string[], format: AddressFormat): readonly Json[] => {
+const addressedReplay = (output: readonly Json[], message: Extract<ContextMessage, { role: "assistant" }>, identity: ResponsesIdentity, visible: readonly string[], format: AddressFormat, dialect: ResponsesDialect): readonly Json[] => {
   if (message.address === undefined) return output
+  const shown = dialect.text(output)
   let at = 0
   return output.flatMap((value): Json[] => {
     const item = jsonObject(value, "Responses item")
     if (item["type"] === "image_generation_call") {
       // Retain the provider act; present its generated bytes through the same addressed media path as other content.
       const part = message.content[at++]!
-      return [item, { type: "message", role: "assistant", content: nativeContent(contextContent({ role: "assistant", address: message.address!, content: [part] }, visible, format), provider, vision, pdf) }]
+      return [item, { type: "message", role: "assistant", content: nativeContent(contextContent({ role: "assistant", address: message.address!, content: [part] }, visible, format), identity.provider, identity.vision ?? true, identity.pdf ?? false) }]
     }
     if (item["type"] !== "message" || !Array.isArray(item["content"])) return [item]
-    at += item["content"].length
+    const count = item["content"].filter(value => {
+      const part = jsonObject(value, "Responses message content")
+      return part["type"] === "refusal" || (shown.get(part)?.trim() ?? "") !== ""
+    }).length
+    at += count
+    if (count === 0) return [item] // Never inject source labels into hidden protocol text.
     const part = (text: string): Json => ({ type: "output_text", text, annotations: [] })
     return [{ ...item, content: [part(`${addressLabel(message.address!, visible, format)}\n`), ...item["content"], ...(format === "xml" ? [part(`\n${addressClosing(format)}`)] : [])] }]
   })
 }
 
-export const responsesInput = (context: Context, identity?: ResponsesIdentity, format: AddressFormat = "line"): ResponseInputItem[] => {
+export const responsesInput = (context: Context, identity?: ResponsesIdentity, format: AddressFormat = "line", dialect: ResponsesDialect = new ResponsesDialect()): ResponseInputItem[] => {
   const input: ResponseInputItem[] = []
   const provider = identity?.provider ?? "openai"
   const vision = identity?.vision ?? true
@@ -209,9 +197,9 @@ export const responsesInput = (context: Context, identity?: ResponsesIdentity, f
       } else input.push({ type: "message", role: message.role, content } as ResponseInputItem)
       continue
     }
-    const continued = replay(message, identity, context.addresses)
+    const continued = replay(message, identity, context.addresses, dialect)
     const calls = continued?.map(item => jsonObject(item, "Responses continuation item")).filter(item => item["type"] === "function_call")
-    if (continued !== undefined) input.push(...addressedReplay(continued, message, provider, vision, pdf, context.addresses, format) as unknown as ResponseInputItem[])
+    if (continued !== undefined) input.push(...addressedReplay(continued, message, identity!, context.addresses, format, dialect) as unknown as ResponseInputItem[])
     else if (message.content.length > 0) input.push({ type: "message", role: "assistant", content: nativeContent(contextContent(message, context.addresses, format), provider, vision, pdf) } as ResponseInputItem)
     for (const [slot, call] of (message.calls ?? []).entries()) {
       let id = calls === undefined ? `call_${nextCall}` : text(calls[slot]?.["call_id"], "call ID")
@@ -240,7 +228,7 @@ const causes: Readonly<Record<string, string>> = {
   [STREAM_IDLE]: "the stream stopped making progress within its idle bound",
 }
 
-export const responsesGeneration = (identity: ResponsesIdentity, response: Response): Generation => {
+export const responsesGeneration = (identity: ResponsesIdentity, response: Response, dialect: ResponsesDialect = new ResponsesDialect()): Generation => {
   if (response.error != null) throw new ResponsesError(identity.model, String(response.error.code))
   if (!Array.isArray(response.output)) throw new Error(`${identity.model} returned no Responses output`)
   const cut = response.status === "incomplete" ? response.incomplete_details?.reason : undefined
@@ -256,7 +244,7 @@ export const responsesGeneration = (identity: ResponsesIdentity, response: Respo
   // argument, since a cut argument repairs into a whole one that says something else; it is dropped and named. The
   // calls that arrived whole are made: an act the cut did not reach is an act (Codex keeps every completed item).
   const lost: Readonly<Record<string, Json>>[] = []
-  const made = outputItems(items, lost, identity)
+  const made = outputItems(items, lost, dialect)
   // One shared byte allowance, including JSON escaping and metadata. The prefix remains exact UTF-8; it is
   // deliberately not repaired into executable JSON. Omitted calls/bytes are named rather than silently lost.
   const draftLimit = 256 * 1024

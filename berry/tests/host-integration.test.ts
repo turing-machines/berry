@@ -6,9 +6,9 @@ import { join } from "node:path"
 import { once } from "node:events"
 import { WebSocket } from "ws"
 import { Composition, BerryServer, ModelCatalog, FileSystem, type AccessPolicy, type Model, type Computer, type CompositionOptions } from "../public.ts"
-import { volatileMemory } from "../adapters/volatile-storage.ts"
+import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { appendValue } from "../processor/invocation.ts"
-import { HostComputer } from "../adapters/host-computer.ts"
+import { HostComputer } from "../adapters/computer/host-computer.ts"
 
 const catalog = ModelCatalog.fromText(`providers:
   fixture:

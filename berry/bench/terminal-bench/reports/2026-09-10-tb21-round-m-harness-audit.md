@@ -48,7 +48,7 @@ Second look fired in 17 trials: 12 passed and 5 failed. There is no verifier mea
 
 **124 receipts across 17 trials** report that the last command was the harness's own `printf`. For example, DB log L538 reports the result of the command at L516.
 
-In [`LINE_SHELL`](../../../adapters/host-computer.ts), the DEBUG trap keeps assigning `BERRY_LAST` while the wrapper captures the status and prints the diagnostic. The diagnostic overwrites the evidence it intends to expose. A safe reproduction using the current wrapper and `false && printf unreachable` exits 1 and says:
+In [`LINE_SHELL`](../../../adapters/computer/host-computer.ts), the DEBUG trap keeps assigning `BERRY_LAST` while the wrapper captures the status and prints the diagnostic. The diagnostic overwrites the evidence it intends to expose. A safe reproduction using the current wrapper and `false && printf unreachable` exits 1 and says:
 
 ```text
 [exit 1: the last command the line ran was: printf "\n[exit %s: the last command the line ran was: %s]\n" "$rc" "$BERRY_LAST" 1>&2]
@@ -87,9 +87,9 @@ An experiment can additionally remove callable schemas on the recovery attempt, 
 
 The three generations consume **661.85 model-seconds**. This is not all recoverable overhead: the first two include substantial active output. The last stream is a clearer liveness problem: L366115 reports `response.completed`, 20,473 visible characters, and **234.672 seconds as its longest gap between events**. Provider completion status does not guarantee a complete usable tool call.
 
-The current [Responses adapter](../../../adapters/responses-model.ts) measures the gap but has no separate silence/progress deadline after visible output starts. A non-reasoning item header, even an empty function-call header, disables the reasoning timer. The overall generation deadline remains the fallback.
+The current [Responses adapter](../../../adapters/models/responses/responses-model.ts) measures the gap but has no separate silence/progress deadline after visible output starts. A non-reasoning item header, even an empty function-call header, disables the reasoning timer. The overall generation deadline remains the fallback.
 
-The [codec](../../../adapters/responses-codec.ts) correctly refuses unclosed arguments. However, the rejected model-visible evidence does not retain those incomplete argument bytes as a recoverable draft: its limit describes the call and length while the incomplete call is omitted from accepted generation items. Provider continuation data is not a general addressable draft available to the next decision.
+The [codec](../../../adapters/models/responses/responses-codec.ts) correctly refuses unclosed arguments. However, the rejected model-visible evidence does not retain those incomplete argument bytes as a recoverable draft: its limit describes the call and length while the incomplete call is omitted from accepted generation items. Provider continuation data is not a general addressable draft available to the next decision.
 
 **Changes to design and evaluate:**
 

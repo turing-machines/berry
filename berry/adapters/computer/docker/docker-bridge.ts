@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { HostComputer } from "./host-computer.ts"
+import { HostComputer } from "../host-computer.ts"
 import { resetContainerResources } from "./docker-reset.ts"
-import { FileSystem } from "./file-system.ts"
+import { FileSystem } from "../file-system.ts"
 import { DOCKER_WIRE_BYTES, packFile, unpackFile } from "./docker-file-value.ts"
-import { parseJson } from "../utils/parse-json.cjs"
-import type { ComputerLaunch, ComputerProcess } from "../world/computer.ts"
+import { parseJson } from "../../../utils/parse-json.cjs"
+import type { ComputerLaunch, ComputerProcess } from "../../../world/computer.ts"
 
 /** Image entrypoint, executed only inside the sandbox as its unprivileged user. */
 async function* lines(): AsyncGenerator<string> {

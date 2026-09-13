@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { packFile, unpackFile } from "../adapters/docker-file-value.ts"
+import { packFile, unpackFile } from "../adapters/computer/docker/docker-file-value.ts"
 import type { FileValue } from "../world/files.ts"
 
 test("Docker transfers binary trees as independent bounded snapshots", () => {

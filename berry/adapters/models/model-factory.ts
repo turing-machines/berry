@@ -1,8 +1,9 @@
-import type { Logger, WireSink } from "../utils/log.ts"
+import type { Logger, WireSink } from "../../utils/log.ts"
 import type { ModelCatalog } from "./model-catalog.ts"
-import type { Model, ReasoningEffort } from "../model.ts"
-import { ResponsesModel } from "./responses-model.ts"
+import type { Model, ReasoningEffort } from "../../model.ts"
+import { ResponsesModel } from "./responses/responses-model.ts"
 import { ModelScheduler } from "./model-scheduler.ts"
+import { MiniMaxResponsesDialect } from "./minimax/minimax-responses.ts"
 
 export type ModelFactoryOptions = Readonly<{
   catalog: ModelCatalog
@@ -53,7 +54,9 @@ export class ModelFactory {
       ...(this.#options.log === undefined ? {} : { log: this.#options.log }),
       ...(this.#options.wire === undefined ? {} : { wire: this.#options.wire }),
     }
-    const model = new ResponsesModel({ ...options, provider: entry.provider.protocol })
+    const model = new ResponsesModel({ ...options, provider: entry.provider.protocol,
+      ...(entry.provider.protocol === "openrouter" && entry.wire.startsWith("minimax/") ? { dialect: new MiniMaxResponsesDialect() } : {}),
+    })
     const scheduler = this.#scheduler
     return scheduler === undefined ? model : { generate: (context, signal, options) => scheduler.generate(model, context, signal, options) }
   }

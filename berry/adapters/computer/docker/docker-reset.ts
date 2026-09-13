@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs"
-import { eraseDirectory } from "./erase-directory.ts"
+import { eraseDirectory } from "../../storage/erase-directory.ts"
 
 /** Runs only inside the dedicated container, as its unprivileged tenant UID.
  * Preserve the root guardian, its service and our own control ancestors. */

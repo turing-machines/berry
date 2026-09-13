@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { ResponsesModel } from "../adapters/responses-model.ts"
-import { ScriptedModel } from "../adapters/scripted-model.ts"
-import { volatileMemory } from "../adapters/volatile-storage.ts"
+import { ResponsesModel } from "../adapters/models/responses/responses-model.ts"
+import { ScriptedModel } from "../adapters/models/scripted-model.ts"
+import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import { edgeSet } from "../memory/block.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
@@ -15,7 +15,7 @@ import { parseJson } from "../utils/parse-json.cjs"
 import { addressLabel, type Context } from "../model.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Address } from "../memory/address.ts"
-import { responsesGeneration, responsesInput } from "../adapters/responses-codec.ts"
+import { responsesGeneration, responsesInput } from "../adapters/models/responses/responses-codec.ts"
 
 const options = { resultBytes: 4096 }
 

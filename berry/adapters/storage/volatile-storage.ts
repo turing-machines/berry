@@ -1,5 +1,5 @@
-import type { Address } from "../memory/address.ts"
-import { Memory, type ByteStorage } from "../memory/memory.ts"
+import type { Address } from "../../memory/address.ts"
+import { Memory, type ByteStorage } from "../../memory/memory.ts"
 
 /** In-process ByteStorage. Copies preserve the same distrust boundary as a
  * durable or remote adapter. */

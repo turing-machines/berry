@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { BrowserControls } from "../adapters/browser-controls.ts"
+import { BrowserControls } from "../adapters/browser/browser-controls.ts"
 
 const deferred = () => {
   let resolve!: () => void

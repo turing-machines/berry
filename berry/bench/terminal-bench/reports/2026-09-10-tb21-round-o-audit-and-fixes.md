@@ -169,7 +169,7 @@ review before repairing its consumer. All six are now implemented:
 | Atomic edit teaching | `world/files.ts` tool schema and overlap refusal | Conflicting batch writes nothing; consolidated edit writes once; all existing anchor/replay witnesses pass. |
 | Compaction attribution | `folds/compaction-folds.py` | Automatic failure plus explicit retry, interleaved siblings, two slots in one batch, and missing completion witnesses. Re-folded all 20 archived trials. |
 | Pinned installation | `src/berry_terminal_bench/agent.py` | Temporary Git projects at root and in a subdirectory; mutable host runner excluded; mismatched host lock refused; exactly three installation uploads. |
-| Workspace observations | `world/workspace.ts`, `adapters/file-system.ts` | Four combinations of survey completeness; lookup/read races; grown bytes; retention after an oversized candidate; inaccessible root; Memory failures propagate. |
+| Workspace observations | `world/workspace.ts`, `adapters/computer/file-system.ts` | Four combinations of survey completeness; lookup/read races; grown bytes; retention after an oversized candidate; inaccessible root; Memory failures propagate. |
 | One acceptance policy | `seed/shell.md`, `seed/terminal-work.md` | Production seed/Composition witnesses in the complete suite; shared teaching remains included. |
 | Current receipt recognition | `world/files.ts` | Real bash receipt from ComputerTools cannot be written as file bytes; process observation refusal; original content remains writable. |
 

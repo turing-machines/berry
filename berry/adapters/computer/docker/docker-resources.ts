@@ -2,9 +2,9 @@ import { execFile, execFileSync, spawn, type ChildProcessWithoutNullStreams } fr
 import { isAbsolute } from "node:path"
 import { DockerSandbox, sandboxName } from "./docker-sandbox.ts"
 import { DOCKER_WIRE_BYTES, packFile, unpackFile } from "./docker-file-value.ts"
-import { parseJson } from "../utils/parse-json.cjs"
-import type { Computer, ComputerLaunch, ComputerProcess, ComputerEvent, ProcessStatus } from "../world/computer.ts"
-import type { Files, FileStat } from "../world/files.ts"
+import { parseJson } from "../../../utils/parse-json.cjs"
+import type { Computer, ComputerLaunch, ComputerProcess, ComputerEvent, ProcessStatus } from "../../../world/computer.ts"
+import type { Files, FileStat } from "../../../world/files.ts"
 
 /** One container namespace supplies both existing public resource ports. */
 export class DockerResources implements Computer {

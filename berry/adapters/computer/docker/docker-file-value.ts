@@ -1,4 +1,4 @@
-import type { FileValue } from "../world/files.ts"
+import type { FileValue } from "../../../world/files.ts"
 
 export const DOCKER_WIRE_BYTES = 24 * 1024 * 1024
 type WireFile = { kind: "file"; base64: string } | { kind: "directory"; entries: { name: string; value: WireFile }[] }

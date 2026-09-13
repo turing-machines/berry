@@ -1,14 +1,18 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { ModelCatalog } from "../adapters/model-catalog.ts"
-import { ModelFactory } from "../adapters/model-factory.ts"
-import { responsesInput } from "../adapters/responses-codec.ts"
-import { volatileMemory } from "../adapters/volatile-storage.ts"
+import { ModelCatalog } from "../adapters/models/model-catalog.ts"
+import { ModelFactory } from "../adapters/models/model-factory.ts"
+import { responsesInput } from "../adapters/models/responses/responses-codec.ts"
+import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { Processor } from "../processor/processor.ts"
 import { mediaBytes, contextBytes } from "../processor/context-size.ts"
 import { readEvent } from "../processor/record.ts"
+import { Machine } from "../machine.ts"
+import { VolatileHead } from "../adapters/storage/volatile-head.ts"
+import { exportBundle } from "../memory/bundle.ts"
+import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 
 function fixture() {
   const memory = volatileMemory()
@@ -19,8 +23,25 @@ function fixture() {
   const head = processor.input(processor.origin(root, appendValue(memory, {})), [{ kind: "data", data: bytes, mediaType: "application/pdf" }])
   const event = readEvent(memory, head)
   assert.ok(event.kind === "input" && event.content[0]?.kind === "data")
-  return { processor, memory, head, bytes, address: event.content[0].address }
+  return { processor, memory, head, bytes, root, address: event.content[0].address }
 }
+
+test("hard text admission and compaction exclude separately bounded PDF bytes", async () => {
+  const f = fixture()
+  let calls = 0
+  const machine = new Machine({ memory: f.memory, heads: new VolatileHead(), resultBytes: 4096,
+    contextBytes: 32_000, mediaBytes: 1_000_000, compaction: () => f.root,
+    model: () => ({ generate: async context => {
+      calls++
+      assert.equal(mediaBytes(context), f.bytes.length)
+      assert.ok(contextBytes(context) > 32_000)
+      return ScriptedModel.say("Document received.")
+    } }) })
+  machine.start(exportBundle(f.memory, f.root), appendValue(f.memory, {}))
+  machine.input([{ kind: "data", data: f.bytes, mediaType: "application/pdf" }])
+  await machine.run(3)
+  assert.equal(calls, 1, "binary attachment cannot trigger an unnecessary compactor or block the first model call")
+})
 
 test("one PDF graph input reaches native endpoints exactly and unsupported endpoints as an honest reference", async () => {
   const f = fixture()

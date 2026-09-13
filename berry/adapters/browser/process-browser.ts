@@ -1,8 +1,8 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
-import { parseJson } from "../utils/parse-json.cjs"
-import { isJsonObject } from "../utils/json.ts"
-import type { BrowserSession, BrowserPeer } from "../world/browser.ts"
-import { Casts } from "../world/cast.ts"
+import { parseJson } from "../../utils/parse-json.cjs"
+import { isJsonObject } from "../../utils/json.ts"
+import type { BrowserSession, BrowserPeer } from "../../world/browser.ts"
+import { Casts } from "../../world/cast.ts"
 
 /** A host-supplied process renders a page; its pixels bypass process journals and Memory. */
 export class ProcessBrowserHost {

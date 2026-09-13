@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { volatileMemory } from "../adapters/volatile-storage.ts"
+import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { compileSource } from "../compiler/compile.ts"
 import { link } from "../compiler/link.ts"
 import { parseSourceBlock } from "../compiler/source-format.ts"

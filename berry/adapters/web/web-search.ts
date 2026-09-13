@@ -1,12 +1,12 @@
-import { decodeUtf8 } from "../utils/utf8.ts"
-import { parseJson } from "../utils/parse-json.cjs"
-import { encodeJson, isJsonObject, type Json } from "../utils/json.ts"
-import { readResponseBytes } from "../utils/http.ts"
-import type { Address } from "../memory/address.ts"
-import type { Memory } from "../memory/memory.ts"
-import { argumentObject, exactArguments, type Tool, type ToolInvocation } from "../processor/invocation.ts"
-import type { ToolDefinition } from "../model.ts"
-import { requestId } from "../processor/record.ts"
+import { decodeUtf8 } from "../../utils/utf8.ts"
+import { parseJson } from "../../utils/parse-json.cjs"
+import { encodeJson, isJsonObject, type Json } from "../../utils/json.ts"
+import { readResponseBytes } from "../../utils/http.ts"
+import type { Address } from "../../memory/address.ts"
+import type { Memory } from "../../memory/memory.ts"
+import { argumentObject, exactArguments, type Tool, type ToolInvocation } from "../../processor/invocation.ts"
+import type { ToolDefinition } from "../../model.ts"
+import { requestId } from "../../processor/record.ts"
 
 type SearchResult = Readonly<{ title: string; url: string; snippet?: string; date?: string }>
 

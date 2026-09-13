@@ -2,7 +2,7 @@ import { execFile } from "node:child_process"
 import { isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { lstatSync, realpathSync, statfsSync, statSync } from "node:fs"
-import { parseJson } from "../utils/parse-json.cjs"
+import { parseJson } from "../../utils/parse-json.cjs"
 
 export type DiskVolume = Readonly<{ id: string; bytes: number; device: string; mount: string; state: string; workspace: string; guestInodes: number }>
 

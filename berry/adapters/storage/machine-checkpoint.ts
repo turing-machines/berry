@@ -3,11 +3,11 @@ import { dirname, isAbsolute, join, relative } from "node:path"
 import { createHash } from "node:crypto"
 import { Transform } from "node:stream"
 import { pipeline } from "node:stream/promises"
-import { Memory } from "../memory/memory.ts"
-import { Address } from "../memory/address.ts"
-import { walk } from "../memory/graph.ts"
+import { Memory } from "../../memory/memory.ts"
+import { Address } from "../../memory/address.ts"
+import { walk } from "../../memory/graph.ts"
 import { FileStorage, FileHead } from "./file-storage.ts"
-import { parseJson } from "../utils/parse-json.cjs"
+import { parseJson } from "../../utils/parse-json.cjs"
 
 type Entry = { path: string; mode: number } & ({ kind: "directory" } | { kind: "link"; target: string } | { kind: "file"; bytes: number; hash: string })
 type Manifest = { version: 1; head: string; entries: Entry[] }

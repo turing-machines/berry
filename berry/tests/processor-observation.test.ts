@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { ScriptedModel } from "../adapters/scripted-model.ts"
+import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import { compileSeed } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
 import { importBundle } from "../memory/bundle.ts"

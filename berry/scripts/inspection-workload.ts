@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util"
-import { ScriptedModel } from "../adapters/scripted-model.ts"
+import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Address } from "../memory/address.ts"
 import { closure } from "../memory/graph.ts"

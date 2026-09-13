@@ -77,7 +77,7 @@ test("Docker resource pair reuses local adapters for files, stdin, exit, reattac
   const timer = setInterval(() => guard.stdin.write(`renew ${Date.now() + 15_000}\n`), 3000)
   t.after(() => { clearInterval(timer); guard.stdin.end(); guard.kill("SIGTERM") })
   const lifetime = new AbortController()
-  const resources = await DockerResources.open(sandbox, id, "/opt/berry/adapters/docker-bridge.js", lifetime.signal)
+  const resources = await DockerResources.open(sandbox, id, "/opt/berry/adapters/computer/docker/docker-bridge.js", lifetime.signal)
   const request = () => `${randomBytes(32).toString("hex")}:0`
   const launch = (command: string, signal = lifetime.signal) => resources.spawn({ request: request(), command }, signal)
   const output = async (process: ComputerProcess) => {
@@ -115,7 +115,7 @@ test("Docker resource pair reuses local adapters for files, stdin, exit, reattac
   await detached.close()
   assert.ok(detached.status?.(), "liveness is observed inside the container")
   detached.release()
-  const reopened = await DockerResources.open(sandbox, id, "/opt/berry/adapters/docker-bridge.js", lifetime.signal)
+  const reopened = await DockerResources.open(sandbox, id, "/opt/berry/adapters/computer/docker/docker-bridge.js", lifetime.signal)
   assert.ok(reopened.attached().includes(original.request), "a new runtime can discover surviving processes")
   const attached = await reopened.attach(original.request, lifetime.signal)
   assert.ok(attached)

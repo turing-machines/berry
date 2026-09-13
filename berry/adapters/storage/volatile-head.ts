@@ -1,5 +1,5 @@
-import type { HeadStorage } from "../machine.ts"
-import type { Address } from "../memory/address.ts"
+import type { HeadStorage } from "../../machine.ts"
+import type { Address } from "../../memory/address.ts"
 
 /** In-process selected-head persistence. */
 export class VolatileHead implements HeadStorage {

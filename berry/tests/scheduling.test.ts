@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { setImmediate } from "node:timers/promises"
-import { createHostYield } from "../adapters/host-yield.ts"
-import { ModelScheduler } from "../adapters/model-scheduler.ts"
-import { ScriptedModel } from "../adapters/scripted-model.ts"
+import { createHostYield } from "../adapters/scheduling/host-yield.ts"
+import { ModelScheduler } from "../adapters/models/model-scheduler.ts"
+import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import type { Context, Model } from "../model.ts"
 
 const context = (request: string): Context => ({ request, system: "", messages: [], tools: [], addresses: [] })

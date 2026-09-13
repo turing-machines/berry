@@ -16,12 +16,14 @@ test("architecture rejects model, adapter and governor responsibility leaks", as
   }
   // Copy only the source inspected by the checker; runtime state and credentials
   // never enter the fixture. Mutations exercise the real checker in isolation.
-  for (const directory of ["memory", "compiler", "processor", "adapters", "world", "server", "indexer", "composition", "infra", "scripts", "clients/app/src", "utils", "seed/browser", "seed/mcp"]) {
+  const copyDirectory = (directory: string): void => {
     mkdirSync(join(fixture, directory), { recursive: true })
     for (const entry of readdirSync(join(root, directory), { withFileTypes: true })) {
+      if (entry.isDirectory()) copyDirectory(`${directory}/${entry.name}`)
       if (entry.isFile() && /\.(ts|tsx|cjs)$/.test(entry.name)) copy(`${directory}/${entry.name}`)
     }
   }
+  for (const directory of ["memory", "compiler", "processor", "adapters", "world", "server", "indexer", "composition", "infra", "scripts", "clients/app/src", "utils", "seed/browser", "seed/mcp"]) copyDirectory(directory)
   copy("machine.ts")
   copy("model.ts")
   copy("public.ts")
@@ -33,15 +35,17 @@ test("architecture rejects model, adapter and governor responsibility leaks", as
 
   const cases = [
     { file: "public.ts", code: 'import "./cloud/src/machines/host.ts"', forbidden: "./cloud/src/machines/host.ts" },
-    { file: "adapters/docker-sandbox.ts", code: 'import "../cloud/src/machines/placements.ts"', forbidden: "../cloud/src/machines/placements.ts" },
+    { file: "adapters/computer/docker/docker-sandbox.ts", code: 'import "../cloud/src/machines/placements.ts"', forbidden: "../cloud/src/machines/placements.ts" },
     { file: "seed/mcp/client.ts", code: 'import { Machine } from "../../machine.ts"', forbidden: "../../machine.ts" },
     { file: "model.ts", code: 'import type { Memory } from "./memory/memory.ts"', forbidden: "./memory/memory.ts" },
     { file: "model.ts", code: 'import "node:fs"', forbidden: "node:fs" },
-    { file: "processor/compile.ts", code: 'import { ModelCatalog } from "../adapters/model-catalog.ts"', forbidden: "../adapters/model-catalog.ts" },
-    { file: "adapters/responses-model.ts", code: 'await import("../processor/processor.ts")', forbidden: "../processor/processor.ts" },
-    { file: "adapters/responses-model.ts", code: 'import { ModelCatalog } from "./model-catalog.ts"', forbidden: "./model-catalog.ts" },
-    { file: "adapters/model-catalog.ts", code: 'import { Machine } from "../machine.ts"', forbidden: "../machine.ts" },
-    { file: "composition/governor.ts", code: 'import { ModelFactory } from "../adapters/model-factory.ts"', forbidden: "../adapters/model-factory.ts" },
+    { file: "processor/compile.ts", code: 'import { ModelCatalog } from "../adapters/models/model-catalog.ts"', forbidden: "../adapters/models/model-catalog.ts" },
+    { file: "adapters/models/responses/responses-model.ts", code: 'await import("../../../processor/processor.ts")', forbidden: "../../../processor/processor.ts" },
+    { file: "adapters/models/responses/responses-model.ts", code: 'import { ModelCatalog } from "../model-catalog.ts"', forbidden: "../model-catalog.ts" },
+    { file: "adapters/models/responses/responses-codec.ts", code: 'import { MiniMaxResponsesDialect } from "../minimax/minimax-responses.ts"', forbidden: "../minimax/minimax-responses.ts" },
+    { file: "adapters/models/minimax/minimax-responses.ts", code: 'import "../../../machine.ts"', forbidden: "../../../machine.ts" },
+    { file: "adapters/models/model-catalog.ts", code: 'import { Machine } from "../machine.ts"', forbidden: "../machine.ts" },
+    { file: "composition/governor.ts", code: 'import { ModelFactory } from "../adapters/models/model-factory.ts"', forbidden: "../adapters/models/model-factory.ts" },
     { file: "composition/runtime.ts", code: "const floor = entry.reasoningFloor", forbidden: undefined },
   ] as const
   for (const scenario of cases) await t.test(`${scenario.file}: ${scenario.forbidden ?? "provider effort lowering"}`, () => {
@@ -58,4 +62,10 @@ test("architecture rejects model, adapter and governor responsibility leaks", as
       writeFileSync(path, original)
     }
   })
+  const unowned = "adapters/unowned/nested/escape.ts"
+  mkdirSync(dirname(join(fixture, unowned)), { recursive: true })
+  writeFileSync(join(fixture, unowned), "export const escape = true\n")
+  const result = check()
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /adapters\/unowned\/nested\/escape.ts has no adapter import law/)
 })

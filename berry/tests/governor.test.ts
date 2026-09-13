@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { volatileMemory } from "../adapters/volatile-storage.ts"
+import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { pace, walls, wallsInARow } from "../composition/governor.ts"
 import { REASONING_WALL_REASON, REASONING_WALL_CAUSE, EMPTY_STOP_CAUSE } from "../model.ts"
 import { edgeSet } from "../memory/block.ts"

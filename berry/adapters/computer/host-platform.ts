@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process"
 import { join } from "node:path"
-import type { ProcessStatus } from "../world/computer.ts"
+import type { ProcessStatus } from "../../world/computer.ts"
 import { LinuxProcesses } from "./linux-processes.ts"
 
 export type ShellLaunch = Readonly<{ argv: readonly string[]; environment: Readonly<Record<string, string>> }>

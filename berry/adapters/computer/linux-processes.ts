@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, readlinkSync } from "node:fs"
-import type { ProcessStatus } from "../world/computer.ts"
+import type { ProcessStatus } from "../../world/computer.ts"
 
 /** One line of /proc/<pid>/stat: the command between the parentheses and the fields after them, so that field n of
  * the kernel's numbering is fields[n - 4]. */

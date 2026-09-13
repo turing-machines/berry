@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { volatileMemory } from "../adapters/volatile-storage.ts"
+import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { appendContent, appendEvent } from "../processor/record.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { toolDefinitionAddress } from "../processor/context-descriptor.ts"

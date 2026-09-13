@@ -3,7 +3,7 @@ import { globSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync }
 import { tmpdir, homedir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { volatileMemory } from "../adapters/volatile-storage.ts"
+import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { compileSeed } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
 import { parseSourceBlock } from "../compiler/source-format.ts"
@@ -15,8 +15,8 @@ import { browserChecks, checkGameBrowser, gameActions, gameState, openGameBrowse
 import { gameArtifact, writeGameArtifact } from "../scripts/game-artifact.ts"
 import { acceptGame, repairGame } from "../scripts/game-acceptance.ts"
 import { reviewGame, reviewVerdict } from "../scripts/game-review.ts"
-import { ScriptedModel } from "../adapters/scripted-model.ts"
-import { responsesInput } from "../adapters/responses-codec.ts"
+import { ScriptedModel } from "../adapters/models/scripted-model.ts"
+import { responsesInput } from "../adapters/models/responses/responses-codec.ts"
 
 const chromium = process.env["EVAL_CHROMIUM"] ?? globSync(join(homedir(), ".cache/puppeteer/chrome/*/chrome-linux64/chrome")).sort().at(-1)
 

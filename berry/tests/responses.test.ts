@@ -1,34 +1,15 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { Response } from "openai/resources/responses/responses"
-import { responsesGeneration, responsesInput } from "../adapters/responses-codec.ts"
-import { ResponsesModel } from "../adapters/responses-model.ts"
+import { responsesGeneration, responsesInput } from "../adapters/models/responses/responses-codec.ts"
+import { ResponsesModel } from "../adapters/models/responses/responses-model.ts"
 import type { Context } from "../model.ts"
 import { addressLabel } from "../model.ts"
-import { decodeJson } from "../utils/json.ts"
 
 const identity = { provider: "openrouter" as const, model: "fixture", endpoint: "https://provider.invalid/v1" }
 const message = { type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "partial" }] }
 const call = { type: "function_call", call_id: "native", status: "completed", name: "store", arguments: '{"value":1}' }
 const response = (value: unknown) => responsesGeneration(identity, value as Response)
-
-test("MiniMax's split reasoning/tool envelope stays opaque while calls and original continuation remain exact", () => {
-  const native = { ...identity, model: "minimax/minimax-m3" }
-  const output = [
-    { type: "reasoning", format: "unknown", content: [{ type: "reasoning_text", text: "I need to" }] },
-    { ...message, content: [{ type: "output_text", text: "know how to run commands." }] },
-    call,
-    { ...message, content: [{ type: "output_text", text: "</think>" }] },
-  ]
-  const generation = responsesGeneration(native, { status: "completed", output } as unknown as Response)
-  assert.deepEqual(generation.items, [{ kind: "call", tool: "store", arguments: { value: 1 } }])
-  assert.deepEqual(decodeJson(generation.continuation!.data), { ...native, output })
-  assert.equal(responsesGeneration(identity, { status: "completed", output } as unknown as Response).items.length, 3)
-  const literal = responsesGeneration(native, { status: "completed", output: [output[0], output[3]] } as unknown as Response)
-  assert.deepEqual(literal.items, [{ kind: "text", text: "</think>" }], "a literal marker is ordinary answer text outside the measured tool envelope")
-  const prose = responsesGeneration(native, { status: "completed", output: [output[0], { ...message, content: [{ type: "output_text", text: "Use </think> here" }] }, call] } as unknown as Response)
-  assert.equal(prose.items[0]?.kind, "text")
-})
 
 test("generation transport retries preserve an operation ID and explicit non-retryable errors stop", async () => {
   const context: Context = { request: "identity", system: "program", messages: [], tools: [], addresses: [] }

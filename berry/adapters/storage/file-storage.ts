@@ -1,9 +1,9 @@
 import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, statfsSync, unlinkSync, writeFileSync } from "node:fs"
 import { randomBytes } from "node:crypto"
 import { join } from "node:path"
-import type { HeadStorage } from "../machine.ts"
-import { Address } from "../memory/address.ts"
-import type { ByteStorage } from "../memory/memory.ts"
+import type { HeadStorage } from "../../machine.ts"
+import { Address } from "../../memory/address.ts"
+import type { ByteStorage } from "../../memory/memory.ts"
 
 const synchronize = (directory: string): void => {
   // Win32 does not expose POSIX directory fsync through Node. File bytes are

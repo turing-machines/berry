@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { volatileMemory } from "../adapters/volatile-storage.ts"
+import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { Address } from "../memory/address.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import { appendReceipt, observed, INLINE_BYTES } from "../world/receipt.ts"

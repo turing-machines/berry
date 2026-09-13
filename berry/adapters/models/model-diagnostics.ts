@@ -1,8 +1,8 @@
-import { Logger, type WireSink } from "../utils/log.ts"
-import { errorMessage } from "../utils/errors.cjs"
+import { Logger, type WireSink } from "../../utils/log.ts"
+import { errorMessage } from "../../utils/errors.cjs"
 import type { Response } from "openai/resources/responses/responses"
-import type { Context, Generation } from "../model.ts"
-import { contextInstructions } from "../model.ts"
+import type { Context, Generation } from "../../model.ts"
+import { contextInstructions } from "../../model.ts"
 
 type Options = Readonly<{
   provider: string

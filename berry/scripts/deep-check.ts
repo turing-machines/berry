@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { volatileMemory } from "../adapters/volatile-storage.ts"
+import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import type { Machine, MachineObserver } from "../machine.ts"
 import { Address } from "../memory/address.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
@@ -12,7 +12,7 @@ import { errorMessage } from "../utils/errors.cjs"
 import { expectedTotal, planDepth, planSize, type DeepScenario, type Plan } from "./deep-workload.ts"
 import { shortSpellings, shortened } from "../utils/reference-text.ts"
 import { resultMessages, speechValue } from "./eval-value.ts"
-import { responsesInput } from "../adapters/responses-codec.ts"
+import { responsesInput } from "../adapters/models/responses/responses-codec.ts"
 
 export const readObject = (memory: Memory, value: Address | string): Readonly<Record<string, Json>> => {
   const address = typeof value === "string" ? Address.parse(value.replace(/^sha256:/, "")) : value
