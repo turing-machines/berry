@@ -11,6 +11,7 @@ import { CardFaceView } from "./cards.tsx"
 import { screenReport } from "./screen-report.ts"
 import { displayParts, resolveFile } from "./message-parts.ts"
 import { ProseView } from "./prose-view"
+import { LinkPreviews, type PreviewLoader } from "./link-previews"
 
 const breakable: TextStyle & Readonly<{ overflowWrap?: "anywhere"; wordBreak?: "break-word" }> = Platform.OS === "web"
   ? { overflowWrap: "anywhere", wordBreak: "break-word" }
@@ -36,7 +37,8 @@ const Disclosure = ({ label, detail, pending = false }: Readonly<{ label: string
   )
 }
 
-const Content = ({ parts, files = [], assistant, source, onMedia, onScreen, address, answers, onReport }: Readonly<{
+const Content = ({ parts, files = [], assistant, source, onMedia, onScreen, address, answers, onReport, linkPreview }: Readonly<{
+  linkPreview: PreviewLoader
   parts: readonly WirePart[]
   files?: readonly WirePart[]
   assistant: boolean
@@ -69,10 +71,11 @@ const Content = ({ parts, files = [], assistant, source, onMedia, onScreen, addr
   const published = entries.filter(entry => native.some(part => part.address === entry.address) || media.linked.has(entry.address) || media.inline.has(entry.address))
     .map(entry => entry.name !== undefined || !media.names.has(entry.address) ? entry : { ...entry, name: media.names.get(entry.address)! })
   const shown = published.filter(entry => !media.inline.has(entry.address))
-  return <>{words}<Gallery entries={shown} onOpen={index => { const entry = shown[index]; if (entry !== undefined) openAttachment(entry.address) }} /></>
+  return <>{words}<Gallery entries={shown} onOpen={index => { const entry = shown[index]; if (entry !== undefined) openAttachment(entry.address) }} /><LinkPreviews text={parts.flatMap(part => part.kind === "text" ? [part.text] : []).join("\n")} load={linkPreview} /></>
 }
 
-export const FeedRow = ({ message, results, source, onMedia, onScreen, answers, onReport }: Readonly<{
+export const FeedRow = ({ message, results, source, onMedia, onScreen, answers, onReport, linkPreview }: Readonly<{
+  linkPreview: PreviewLoader
   message: WireMessage
   results: ReadonlyMap<string, Extract<WireMessage, { call: string }>>
   source(address: string): string
@@ -86,13 +89,13 @@ export const FeedRow = ({ message, results, source, onMedia, onScreen, answers, 
   if (report !== undefined) return <Disclosure label={report.fault === undefined ? "Screen interaction" : "Screen error"} detail={JSON.stringify(report.event ?? report.fault, null, 2)} />
   if (message.role === "user") return (
     <View style={styles.userStack}>
-      <Content parts={displayParts(message)} assistant={false} source={source} onMedia={onMedia} onScreen={onScreen} answers={answers} onReport={onReport} />
+      <Content parts={displayParts(message)} assistant={false} source={source} onMedia={onMedia} onScreen={onScreen} answers={answers} onReport={onReport} linkPreview={linkPreview} />
     </View>
   )
   if (message.role === "tool") return null
   return (
     <View style={styles.assistantStack}>
-      <Content parts={displayParts(message)} files={message.files} assistant source={source} onMedia={onMedia} onScreen={onScreen} {...(message.address === undefined ? {} : { address: message.address })} answers={answers} onReport={onReport} />
+      <Content parts={displayParts(message)} files={message.files} assistant source={source} onMedia={onMedia} onScreen={onScreen} {...(message.address === undefined ? {} : { address: message.address })} answers={answers} onReport={onReport} linkPreview={linkPreview} />
       {(message.calls ?? []).map((call) => {
         const result = results.get(call.id)
         const returned = result === undefined ? [] : [result.address, ...result.content.map((part) => part.text ?? (part.kind === "data" ? `${part.mediaType} ${part.address}` : ""))]

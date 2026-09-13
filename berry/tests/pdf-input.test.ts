@@ -49,10 +49,10 @@ test("one PDF graph input reaches native endpoints exactly and unsupported endpo
   router: {protocol: openrouter, auth_env: FIXTURE_KEY}
   vendor: {protocol: openai, auth_env: FIXTURE_KEY}
 models:
-  native: {provider: router, wire: native, max_output: 128, pdf: true}
-  direct: {provider: vendor, wire: direct, max_output: 128, pdf: true}
-  vision: {provider: router, wire: vision, max_output: 128, vision: true}
-  text: {provider: router, wire: text, max_output: 128, vision: false}
+  native: {provider: router, wire: native, max_output: 128, modalities: {input: [text, image, file], output: [text]}}
+  direct: {provider: vendor, wire: direct, max_output: 128, modalities: {input: [text, image, file], output: [text]}}
+  vision: {provider: router, wire: vision, max_output: 128, modalities: {input: [text, image], output: [text]}}
+  text: {provider: router, wire: text, max_output: 128, modalities: {input: [text], output: [text]}}
 `)
   type Part = { type: string; filename?: string; file_data?: string }
   const requests: { input: { content?: string | Part[] }[]; plugins?: unknown }[] = []
@@ -81,8 +81,8 @@ models:
   assert.deepEqual(Buffer.from(f.memory.get(f.address)!.data()), f.bytes)
   assert.equal(mediaBytes(context), f.bytes.length)
   assert.ok(contextBytes(context) - mediaBytes(context) < 10_000)
-  assert.equal(catalog.entry("vision").pdf, false)
-  assert.throws(() => ModelCatalog.fromText('providers: {p: {protocol: openai, auth_env: K}}\nmodels: {m: {provider: p, wire: m, max_output: 1, pdf: yes}}'), /pdf/)
+  assert.equal(catalog.entry("vision").modalities.input.includes("file"), false)
+  assert.throws(() => ModelCatalog.fromText('providers: {p: {protocol: openai, auth_env: K}}\nmodels: {m: {provider: p, wire: m, max_output: 1, pdf: yes}}'), /legacy flags/)
 })
 
 test("load restores a scrolled PDF through the same native path; byte windows remain raw inspection", async () => {

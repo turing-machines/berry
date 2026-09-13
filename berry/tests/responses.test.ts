@@ -6,7 +6,7 @@ import { ResponsesModel } from "../adapters/models/responses/responses-model.ts"
 import type { Context } from "../model.ts"
 import { addressLabel } from "../model.ts"
 
-const identity = { provider: "openrouter" as const, model: "fixture", endpoint: "https://provider.invalid/v1" }
+const identity = { provider: "openrouter" as const, model: "fixture", endpoint: "https://provider.invalid/v1", modalities: { input: ["text", "image"] as const, output: ["text"] as const } }
 const message = { type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "partial" }] }
 const call = { type: "function_call", call_id: "native", status: "completed", name: "store", arguments: '{"value":1}' }
 const response = (value: unknown) => responsesGeneration(identity, value as Response)
@@ -86,12 +86,12 @@ test("a text-only model receives a media part's label, never its bytes", () => {
   const seeing = responsesInput(context, identity)
   assert.ok(seeing[0]?.type === "message" && Array.isArray(seeing[0].content))
   assert.deepEqual((seeing[0].content as { type: string }[]).map(part => part.type), ["input_text", "input_text", "input_text", "input_image"])
-  const blind = responsesInput(context, { ...identity, vision: false })
+  const blind = responsesInput(context, { ...identity, modalities: { input: ["text"], output: ["text"] } })
   assert.ok(blind[0]?.type === "message" && Array.isArray(blind[0].content))
   assert.deepEqual(blind[0].content, [
     { type: "input_text", text: "what is this" },
     { type: "input_text", text: addressLabel("sha256:picture") },
-    { type: "input_text", text: "image/png (3 bytes; this model takes no image input, so the bytes are not shown)" },
+    { type: "input_text", text: "image/png (3 bytes; this model endpoint does not accept native image input in this format. The complete file is stored at the address above, but its contents are not shown. Use file tools to materialize its bytes and choose a suitable parser or extractor.)" },
   ])
 })
 

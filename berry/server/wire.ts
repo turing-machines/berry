@@ -2,6 +2,8 @@
 
 export type WireJson = null | boolean | number | string | readonly WireJson[] | { readonly [key: string]: WireJson }
 
+export type WireLinkPreview = Readonly<{ url: string; title: string; description: string; site: string; image?: string }>
+
 export type WireTool = Readonly<{
   name: string
   address?: string

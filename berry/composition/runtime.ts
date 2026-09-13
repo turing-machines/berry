@@ -15,6 +15,8 @@ import { HostComputer } from "../adapters/computer/host-computer.ts"
 import { createHostYield } from "../adapters/scheduling/host-yield.ts"
 import { ModelFactory } from "../adapters/models/model-factory.ts"
 import { WebFetch } from "../adapters/web/web-fetch.ts"
+import { PublicHttp } from "../adapters/web/public-http.ts"
+import { WebLinkPreviews } from "../adapters/web/link-previews.ts"
 import { WEB_SEARCH_DEFINITION, WebSearch } from "../adapters/web/web-search.ts"
 import { Machine } from "../machine.ts"
 import { Memory } from "../memory/memory.ts"
@@ -324,6 +326,8 @@ export class Composition {
   readonly #directory: string
   readonly ready: Promise<void>
   readonly identity: string
+  #linkPreviews = new WebLinkPreviews(new PublicHttp())
+  get linkPreviews(): WebLinkPreviews { return this.#linkPreviews }
   #runtime: Runtime | undefined
   #reset: Promise<void> | undefined
   #closed = false
@@ -371,6 +375,7 @@ export class Composition {
     if (this.#closed) return Promise.reject(new Error("machine is closed"))
     if (this.#reset) return this.#reset
     this.#reset = Promise.resolve().then(async () => {
+      this.#linkPreviews = new WebLinkPreviews(new PublicHttp())
       const options = this.#options
       const workspace = resolve(options.environment.BERRY_WORKSPACE ?? join(this.#directory, "workspace"))
       const contains = (parent: string, child: string) => child === parent || child.startsWith(`${parent}${sep}`)

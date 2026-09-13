@@ -16,6 +16,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     orientation: "default",
     userInterfaceStyle: "automatic",
     icon: "./assets/strawberry.png",
+    plugins: [...(config.plugins ?? []), ["expo-audio", { microphonePermission: false, recordAudioAndroid: false, enableBackgroundPlayback: false }], "expo-video"],
     ios: { ...config.ios, bundleIdentifier: identifier, supportsTablet: true, infoPlist: { ITSAppUsesNonExemptEncryption: false } },
     android: { ...config.android, package: identifier, versionCode: 1, softwareKeyboardLayoutMode: "resize",
       adaptiveIcon: { foregroundImage: "./assets/strawberry.png", backgroundColor: "#18181b" } },

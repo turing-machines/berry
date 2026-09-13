@@ -4,9 +4,16 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": { "types": "./dist/public.d.ts", "import": "./dist/public.js" }
+    ".": {
+      "types": "./dist/public.d.ts",
+      "import": "./dist/public.js"
+    }
   },
-  "files": ["dist", "README.md", "ARCHITECTURE.md"],
+  "files": [
+    "dist",
+    "README.md",
+    "ARCHITECTURE.md"
+  ],
   "engines": {
     "node": ">=24"
   },
@@ -51,6 +58,7 @@
   "dependencies": {
     "@playwright/mcp": "0.0.79",
     "html-to-text": "^10.0.1",
+    "htmlparser2": "10.1.0",
     "jsonrepair": "3.15.0",
     "openai": "^7.10.0",
     "ws": "^8.18.0",

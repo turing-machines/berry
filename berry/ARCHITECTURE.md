@@ -756,8 +756,17 @@ outside evidence to retain graph edges without requiring a binary-file modality.
 PDF is addressed data in this same algebra. Compilation preserves bounded native
 media and counts its bytes separately from text pressure. Recognized PDF bytes
 returned by `load` or a file read use that same path; an explicit byte window
-still inspects raw bytes. The catalog declares native PDF support independently
-of image support, conservatively false when omitted. Only the Model adapter
+still inspects raw bytes. The catalog declares `modalities.input` and `modalities.output` independently
+using `text`, `image`, `audio`, `video`, and `file`. `Modalities` validates and
+freezes both lists; omitted fixture configuration is text-only. Every shipped
+model declares both lists explicitly. There are no image/PDF capability flags.
+Effective capabilities are the intersection of model, protocol and host
+allowance. Unsupported media remains an honest addressed reference; it never
+enters a transport that would refuse the entire conversation. Native `file`
+input currently renders PDF; other file formats remain available to tools.
+Output modalities bound the requested and admitted native generation; an
+undeclared output modality fails explicitly. Tool-call operands and opaque
+reasoning are protocol structure, not additional modalities. Only the Model adapter
 selects native file input or an honest type/size/address notice that the contents
 are unavailable to this model. OpenRouter native PDF requests explicitly require
 its native parser, never an implicit paid OCR fallback. Unsupported documents
@@ -2190,6 +2199,30 @@ bounded to 256 KiB; unsupported formats expose a bounded byte preview and a
 download, never a blank or apparently successful reader. Downloads retain the
 immutable data door. Known image signatures supply safe image MIME types there;
 arbitrary bytes are never promoted to executable HTML.
+
+Audio and video published in a message render inline playback controls; images
+retain their inline or thumbnail preview. These presentations do not depend on
+the selected model's modalities. Media never autoplays. Web and Desktop use the
+same browser player; mobile uses authenticated Expo players with foreground-only
+playback and automatic release on unmount. Playback needs no microphone permission.
+The shared immutable data door recognizes inert media signatures and supports
+single byte ranges and HEAD for seeking, under the same machine access policy.
+Unknown or executable bytes retain an octet-stream response. A failed decoder
+shows an explicit error and preserves the attachment's download action.
+
+Shared prose links from either speaker receive up to three disposable preview
+cards per message. Fenced code, inline code and image sources do not trigger
+previews. A composition-owned preview adapter reads bounded anonymous HTML and
+Open Graph/Twitter metadata; the server exposes it under the machine's normal
+access policy. Every page, redirect and thumbnail resolves to a public address
+and pins that DNS result to the connection. Preview requests never carry account
+cookies, follow private-network redirects or execute page content. Only bounded,
+recognized raster thumbnails reach Glass, as inline bytes; Glass makes no direct
+thumbnail requests to outside sites. Four concurrent reads, eight seconds, three
+redirects and a 32-entry, ten-minute cache bound presentation work. Reset discards
+the cache. Missing metadata leaves an ordinary clickable URL, never a machine
+fault or a fabricated page description. Preview metadata never enters Memory or
+the model context.
 
 ### Screens and browser transport
 

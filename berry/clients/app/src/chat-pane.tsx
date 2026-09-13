@@ -62,7 +62,7 @@ export const ChatPane = ({ machine, onMedia, onScreen }: Readonly<{
       >
         {machine.conversation === undefined && machine.error === undefined && <Text style={styles.empty}>Connecting to the machine…</Text>}
         {machine.conversation !== undefined && messages.length === 0 && <Text style={styles.empty}>The machine is ready.</Text>}
-        {messages.map(message => <FeedRow key={message.id} message={message} results={results} source={machine.data} onMedia={onMedia} onScreen={openScreen} answers={answers.get(message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />)}
+        {messages.map(message => <FeedRow key={message.id} message={message} results={results} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} answers={answers.get(message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />)}
         {machine.error !== undefined && <Text selectable style={styles.error}>{machine.error}</Text>}
       </ScrollView>
       <View style={styles.status}>

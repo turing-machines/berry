@@ -4,9 +4,9 @@
 # variable holding the key — never the key itself. An OpenAI-compatible
 # self-hosted Responses server rides the openai protocol with its own base_url.
 #
-# vision false marks a text-only row: a media part reaches it as its label, never its bytes.
-# pdf true enables native PDF input; omitted means false, independently of vision.
-# Verified file input modality: https://openrouter.ai/api/v1/models, 2026-09-13.
+# Every model declares input and output modalities independently.
+# Verified against https://openrouter.ai/api/v1/models on 2026-09-13.
+# file includes native PDF input; unsupported transport formats remain file references.
 #
 # upstream pins the hosts a router (openrouter) runs the model on, in order,
 # no fallback beyond the list: one wire id is served by several hosts whose
@@ -27,13 +27,13 @@ models:
     provider: openrouter
     # context: the model's window in its own tokens (OpenRouter model list, 2026-09-08); compaction starts at BERRY_CONTEXT_PRESSURE of it
     wire: openai/gpt-5
-    pdf: true
+    modalities: {input: [text, image, file], output: [text]}
     context: 400000
     max_output: 128000
   gpt-5-mini:
     provider: openrouter
     wire: openai/gpt-5-mini
-    pdf: true
+    modalities: {input: [text, image, file], output: [text]}
     address_format: line
     context: 400000
     max_output: 128000
@@ -41,30 +41,32 @@ models:
   gpt-4o-mini:
     provider: openrouter
     wire: openai/gpt-4o-mini
-    pdf: true
+    modalities: {input: [text, image, file], output: [text]}
     context: 128000
     max_output: 16384
   gpt-audio-mini:
     provider: openrouter
     wire: openai/gpt-audio-mini
+    modalities: {input: [text, audio], output: [text, audio]}
     context: 128000
     max_output: 4096
   claude-sonnet:
     provider: openrouter
     wire: anthropic/claude-sonnet-4
-    pdf: true
+    modalities: {input: [image, text, file], output: [text]}
     context: 1000000
     max_output: 64000
   claude-sonnet-5-high:
     provider: openrouter
     wire: anthropic/claude-sonnet-5
-    pdf: true
+    modalities: {input: [text, image, file], output: [text]}
     context: 1000000
     max_output: 128000
     reasoning_effort: high
   minimax-m3:
     provider: openrouter
     wire: minimax/minimax-m3
+    modalities: {input: [text, image, video], output: [text]}
     address_format: address
     context: 1048576
     # measured 2026-08-22 on one live window: DeepInfra dropped 4 of 12 tool calls (finish `stop`, the words alone); MiniMax 0 of 16
@@ -74,39 +76,40 @@ models:
   glm-5.3:
     provider: openrouter
     wire: z-ai/glm-5.3
+    modalities: {input: [text], output: [text]}
     context: 1310720
-    vision: false
     # 2026-08-28: one upstream host exists (Z.ai) — pin on the first multi-host sighting
     max_output: 131072
     reasoning_floor: low
   glm-5.3-flash:
     provider: openrouter
     wire: z-ai/glm-5.3-flash
+    modalities: {input: [text, image, video], output: [text]}
     context: 1310720
     max_output: 131072
   qwen3-coder:
     provider: openrouter
     wire: qwen/qwen3-coder
+    modalities: {input: [text], output: [text]}
     context: 262144
     max_output: 65536
-    vision: false
   deepseek-chat:
     provider: openrouter
     wire: deepseek/deepseek-chat
+    modalities: {input: [text], output: [text]}
     context: 163840
     # measured 2026-09-02 on a two-call bundle: DeepInfra dropped both calls 1 of 2 (45 tokens generated, none streamed); StreamLake 0 of 2
     upstream: [StreamLake]
     max_output: 16000
-    vision: false
   deepseek-v4.1-flash:
     provider: openrouter
     wire: deepseek/deepseek-v4.1-flash
+    modalities: {input: [text, image], output: [text]}
     # Verified 2026-09-10: https://openrouter.ai/api/v1/models/deepseek/deepseek-v4.1-flash/endpoints
     # Pin the vendor endpoint: other hosts advertise different context/output caps and caching support.
     upstream: [DeepSeek]
     context: 1048576
     max_output: 384000
-    vision: true
     # Thinking efforts: low, high (default), max. Optional thinking can be disabled with none.
     reasoning_effort: high
     reasoning_floor: none
@@ -117,6 +120,7 @@ models:
   kimi-k3:
     provider: openrouter
     wire: moonshotai/kimi-k3
+    modalities: {input: [text, image, video], output: [text]}
     context: 1048576
     # 2026-09-01: eighteen router hosts at fp4/mxfp4/bf16 — Chutes serves it without `tools` at all, DeepInfra caps
     # completion at 16384; the vendor's own host is the one whose serving stack the model was shipped on

@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons"
-import { createElement, useCallback, useEffect, useMemo, useState } from "react"
-import { Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
+import { useCallback, useEffect, useMemo, useState } from "react"
+import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import { ImageView as Image } from "./image-view"
 import { clientEnvironment } from "./client-environment"
 import type { WirePart } from "../../../server/wire.ts"
@@ -10,6 +10,7 @@ import { fileBytes } from "./file-preview.ts"
 import { DocumentFrame } from "./document-frame"
 import { pdfDocument } from "./pdf-document.ts"
 import { extension } from "../../../utils/media.ts"
+import { MediaPlayer } from "./media-player"
 
 export type DraftAttachment = Readonly<{ name: string; mediaType: string; data: string }>
 
@@ -56,24 +57,21 @@ export const Gallery = ({ entries, onOpen }: Readonly<{ entries: readonly MediaE
   if (entries.length === 0) return null
   return (
     <View style={entries.length === 1 ? styles.single : styles.grid}>
-      {entries.map((entry, index) => (
+      {entries.map((entry, index) => /^(audio|video)\//.test(entry.mediaType) ? (
+        <View key={`${entry.address}:${index}`} style={styles.playerCard}>
+          <MediaPlayer uri={entry.uri} mediaType={entry.mediaType} name={entry.name} />
+          <Pressable accessibilityRole="button" accessibilityLabel={`Open ${entry.name ?? entry.mediaType}`} onPress={() => onOpen(index)} style={styles.playerCaption}>
+            <Text numberOfLines={1} style={styles.playerName}>{entry.name ?? entry.mediaType}</Text>
+            <Ionicons name="expand-outline" size={15} color={color.inkMuted} />
+          </Pressable>
+        </View>
+      ) : (
         <Pressable key={`${entry.address}:${index}`} accessibilityRole="button" accessibilityLabel={`Open ${entry.name ?? entry.mediaType}`} onPress={() => onOpen(index)} style={entries.length === 1 ? styles.singleTile : styles.gridTile}>
           <Tile entry={entry} />
         </Pressable>
       ))}
     </View>
   )
-}
-
-const WebMedia = ({ entry }: Readonly<{ entry: MediaEntry }>) => {
-  const kind = family(entry.mediaType)
-  if (kind !== "audio" && kind !== "video") return null
-  return createElement(kind, {
-    src: entry.uri,
-    controls: true,
-    autoPlay: true,
-    style: { maxWidth: "100%", maxHeight: "100%" },
-  })
 }
 
 const TextMedia = ({ entry, binary = false }: Readonly<{ entry: MediaEntry; binary?: boolean }>) => {
@@ -114,7 +112,7 @@ export const MediaPane = ({ entry }: Readonly<{ entry: MediaEntry; tone?: "panel
   if (entry.mediaType.startsWith("image/")) return <Image source={{ uri: entry.uri }} resizeMode="contain" style={styles.viewerImage} />
   if (entry.mediaType === "application/pdf") return <PdfMedia key={entry.uri} entry={entry} />
   if (mediaFamily === "text" || entry.mediaType === "application/json") return <TextMedia key={entry.uri} entry={entry} />
-  if (Platform.OS === "web" && (mediaFamily === "audio" || mediaFamily === "video")) return <WebMedia entry={entry} />
+  if (mediaFamily === "audio" || mediaFamily === "video") return <View style={styles.viewerPlayer}><MediaPlayer uri={entry.uri} mediaType={entry.mediaType} name={entry.name} /></View>
   return <TextMedia key={entry.uri} entry={entry} binary />
 }
 
@@ -185,6 +183,10 @@ export const ComposerStrip = ({ attachments, onRemove }: Readonly<{
 const styles = themedStyles(() => ({
   single: { alignSelf: "stretch" },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  playerCard: { width: 360, maxWidth: "100%", borderRadius: 12, backgroundColor: color.fill, padding: 10, gap: 6 },
+  playerCaption: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 30 },
+  playerName: { flex: 1, color: color.inkMuted, fontSize: 11 },
+  viewerPlayer: { width: "100%", maxWidth: 960, padding: 12, borderRadius: 12, backgroundColor: color.surface },
   singleTile: { width: 300, maxWidth: "100%", height: 190, borderRadius: 14, overflow: "hidden", backgroundColor: color.fill },
   gridTile: { width: 112, height: 112, borderRadius: 12, overflow: "hidden", backgroundColor: color.fill },
   image: { width: "100%", height: "100%" },

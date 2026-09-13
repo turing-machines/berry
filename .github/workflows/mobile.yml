@@ -6,6 +6,11 @@ on:
   pull_request:
     paths: [berry/clients/app/**, berry/utils/**, berry/server/wire.ts, berry/scripts/mobile-build.ts, berry/scripts/build-inputs.ts, berry/scripts/ci-mobile.ts, .github/workflows/mobile.yml]
   workflow_dispatch:
+    inputs:
+      ios:
+        description: Build the iOS simulator artifact explicitly
+        type: boolean
+        default: false
 permissions: { contents: read, actions: read }
 concurrency:
   group: berry-mobile-${{ github.ref }}
@@ -55,7 +60,7 @@ jobs:
           compression-level: 0
   ios:
     needs: plan
-    if: needs.plan.outputs.ios == 'true'
+    if: github.event_name == 'workflow_dispatch' && inputs.ios && needs.plan.outputs.ios == 'true'
     runs-on: macos-26
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer

@@ -1,10 +1,21 @@
 import { parseJson } from "../../../utils/parse-json.cjs"
-import type { StatePage, WireContext, WireConversation, WireFault, WireInputPart, WireScreen, WireJson } from "../../../server/wire.ts"
+import type { StatePage, WireContext, WireConversation, WireFault, WireInputPart, WireScreen, WireJson, WireLinkPreview } from "../../../server/wire.ts"
 import type { WireBrowser } from "../../../server/wire.ts"
 import { clientEnvironment } from "./client-environment"
 
 export class Api {
   readonly #base: string
+  readonly #previews = new Map<string, { expires: number; value: Promise<WireLinkPreview | null> }>()
+
+  linkPreview = (url: string): Promise<WireLinkPreview | null> => {
+    const held = this.#previews.get(url)
+    if (held && held.expires > Date.now()) return held.value
+    const value = this.#request(`/link-preview?url=${encodeURIComponent(url)}`, undefined, AbortSignal.timeout(10_000)).then(value => value as WireLinkPreview | null).catch(() => null)
+    this.#previews.delete(url)
+    while (this.#previews.size >= 32) this.#previews.delete(this.#previews.keys().next().value!)
+    this.#previews.set(url, { value, expires: Date.now() + 10 * 60_000 })
+    return value
+  }
 
   constructor(base: string) {
     this.#base = base.replace(/\/$/, "")
@@ -82,6 +93,7 @@ export class Api {
   }
 
   reset(generation: string): Promise<StatePage> {
+    this.#previews.clear()
     return this.#request("/reset", { generation }) as Promise<StatePage>
   }
 

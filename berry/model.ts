@@ -1,6 +1,42 @@
 import type { Json } from "./utils/json.ts"
 import { shortened, shortSpellings, REFERENCE_PREFIX, SHORT_HEX } from "./utils/reference-text.ts"
 
+export const MODALITIES = ["text", "image", "audio", "video", "file"] as const
+export type Modality = typeof MODALITIES[number]
+export type ModalityDefinition = Readonly<{ input: readonly Modality[]; output: readonly Modality[] }>
+
+/** The model's immutable input/output contract, independent of its transport.
+ * Intersection narrows an endpoint to the formats its host can actually offer. */
+export class Modalities implements ModalityDefinition {
+  readonly input: readonly Modality[]
+  readonly output: readonly Modality[]
+
+  constructor(value: unknown = { input: ["text"], output: ["text"] }) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("modalities must define input and output lists")
+    const definition = value as Record<string, unknown>
+    if (Object.keys(definition).some(key => key !== "input" && key !== "output")) throw new Error("unknown modalities field")
+    const read = (direction: "input" | "output"): readonly Modality[] => {
+      const values = definition[direction]
+      if (!Array.isArray(values) || new Set(values).size !== values.length || values.some(value => !MODALITIES.includes(value))) throw new Error(`invalid ${direction} modalities`)
+      return Object.freeze(MODALITIES.filter(value => values.includes(value)))
+    }
+    this.input = read("input")
+    this.output = read("output")
+    Object.freeze(this)
+  }
+
+  intersect(other: ModalityDefinition): Modalities {
+    return new Modalities({ input: this.input.filter(value => other.input.includes(value)), output: this.output.filter(value => other.output.includes(value)) })
+  }
+
+  accepts(direction: "input" | "output", mediaType: string): boolean {
+    const modality = mediaType === "text/plain" || mediaType === "application/json" ? "text"
+      : mediaType.startsWith("image/") ? "image" : mediaType.startsWith("audio/") ? "audio"
+      : mediaType.startsWith("video/") ? "video" : "file"
+    return this[direction].includes(modality)
+  }
+}
+
 export type ToolDefinition = Readonly<{
   name: string
   description: string

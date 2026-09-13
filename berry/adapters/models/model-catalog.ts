@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { parse } from "yaml"
-import { REASONING_EFFORTS, ADDRESS_FORMATS, type AddressFormat, type ReasoningEffort } from "../../model.ts"
+import { Modalities, REASONING_EFFORTS, ADDRESS_FORMATS, type AddressFormat, type ReasoningEffort } from "../../model.ts"
 
 /**
  * The model catalog: the machine's parts list for its compute organ. A
@@ -34,12 +34,7 @@ type ModelEntry = Readonly<{
    * and finished `stop` with the words alone (the machine read an honest halt and the run ended mid-task), the
    * vendor's own host dropped none in 16 — so an entry may pin the hosts it runs on, in order, no fallback beyond. */
   upstream?: readonly string[]
-  /** Whether the model takes image input; a text-only row receives a media part's label, never its bytes,
-   * because the router refuses the whole request otherwise (measured 2026-09-07 against the router's own
-   * modality list: glm-5.3, deepseek-chat and qwen3-coder are text-only; minimax-m3 and kimi-k3 take images). */
-  vision: boolean
-  /** Native PDF input at this endpoint, explicitly reviewed independently of images. */
-  pdf: boolean
+  modalities: Modalities
   /** Presentation is chosen for the model; it does not change graph identity. */
   addressFormat: AddressFormat
 }>
@@ -119,10 +114,11 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
     if (upstream !== undefined && (provider as Provider).protocol !== "openrouter") {
       refuse(`models.${name}.upstream`, "only a router (the openrouter protocol) picks an upstream host — an openai endpoint is its own host")
     }
-    const vision = held["vision"] ?? true
-    if (typeof vision !== "boolean") refuse(`models.${name}.vision`, "expected true or false")
-    const pdf = held["pdf"] ?? false
-    if (typeof pdf !== "boolean") refuse(`models.${name}.pdf`, "expected true or false")
+    if ("vision" in held || "pdf" in held) refuse(`models.${name}.modalities`, "use input/output modality lists instead of legacy flags")
+    let modalities: Modalities
+    try { modalities = new Modalities(held["modalities"]) }
+    catch (error) { refuse(`models.${name}.modalities`, String(error)) }
+    if (!modalities!.input.length || !modalities!.output.length) refuse(`models.${name}.modalities`, "input and output must be non-empty")
     const addressFormat = held["address_format"] ?? "line"
     if (!(ADDRESS_FORMATS as readonly unknown[]).includes(addressFormat)) refuse(`models.${name}.address_format`, `expected ${ADDRESS_FORMATS.join(", ")}`)
     models.set(name, {
@@ -130,8 +126,7 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
       wire: wire as string,
       maxOutput,
       ...(context === undefined ? {} : { context }),
-      vision: vision as boolean,
-      pdf: pdf as boolean,
+      modalities: modalities!,
       addressFormat: addressFormat as AddressFormat,
       ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort as ReasoningEffort }),
       ...(reasoningFloor === undefined ? {} : { reasoningFloor: reasoningFloor as ReasoningEffort }),

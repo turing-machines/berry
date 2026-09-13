@@ -510,9 +510,10 @@ the next range and retain the whole Block's address.
 One retry mechanism covers route, rate, server and connection failures with
 capped backoff: `BERRY_MODEL_ATTEMPTS` (12) bounds the count and
 `BERRY_MODEL_PATIENCE_MS` (300000) the wall; the provider SDK retries nothing
-on its own. A catalog row marked `vision: false` receives image parts as
-labels only. Native PDF input is separately declared with `pdf: true`; omitted
-means unsupported, even for image-capable models. Supported models receive exact
+on its own. Catalog rows declare `modalities: {input: [text, image, video], output: [text]}`.
+The effective lists intersect model, protocol and hosting capabilities. Native
+PDF uses the `file` input modality. Omitted modality configuration defaults to
+text input/output, including for custom endpoints. Supported models receive exact
 PDF bytes as `input_file`. OpenRouter requests require its native parser and
 never silently enable paid OCR. Other models receive an addressable file notice
 and can load `document-work` to choose extraction tools. `load` and `read_file`

@@ -233,7 +233,7 @@ test("native replay labels exact annotated text and preserves opaque state, phas
 })
 
 test("native generated images keep their provider act and receive addressed visible bytes", () => {
-  const identity = { provider: "openai" as const, model: "fixture", endpoint: "https://fixture.invalid" }
+  const identity = { provider: "openai" as const, model: "fixture", endpoint: "https://fixture.invalid", modalities: { input: ["text", "image"] as const, output: ["text", "image"] as const } }
   const image = { type: "image_generation_call", id: "image", result: "data:image/png;base64,AQID" }
   const generation = responsesGeneration(identity, { status: "completed", output: [image] } as never)
   const memory = volatileMemory()

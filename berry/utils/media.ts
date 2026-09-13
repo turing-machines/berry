@@ -33,8 +33,25 @@ export const imageType = (bytes: Uint8Array): string | undefined => {
  * selection belongs to the model adapter, independently of window accounting. */
 export const isModelMedia = (type: string): boolean => /^(image|video|audio)\//.test(type) || type === "application/pdf"
 
+/** Only inert, recognizable media receives an inline HTTP content type. */
+export const playbackType = (bytes: Uint8Array): string | undefined => {
+  const image = imageType(bytes)
+  if (image) return image
+  const at = (offset: number, value: string): boolean => [...value].every((char, index) => bytes[offset + index] === char.charCodeAt(0))
+  if (at(0, "RIFF") && at(8, "WAVE")) return "audio/wav"
+  if (at(0, "fLaC")) return "audio/flac"
+  if (at(0, "ID3") || (bytes[0] === 0xff && bytes[1] !== undefined && (bytes[1] & 0xe6) === 0xe2)) return "audio/mpeg"
+  if (at(0, "OggS")) return "application/ogg"
+  if (at(4, "ftyp") && bytes.length >= 12) return at(8, "M4A ") || at(8, "M4B ") ? "audio/mp4" : "video/mp4"
+  if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
+    const header = new TextDecoder().decode(bytes.subarray(0, 128))
+    if (header.includes("webm")) return "video/webm"
+  }
+  return undefined
+}
+
 export const binaryMediaType = (bytes: Uint8Array): string | undefined =>
-  imageType(bytes) ?? ([37, 80, 68, 70, 45].every((byte, index) => bytes[index] === byte) ? "application/pdf" : undefined)
+  playbackType(bytes) ?? ([37, 80, 68, 70, 45].every((byte, index) => bytes[index] === byte) ? "application/pdf" : undefined)
 
 export const mediaType = (value: string): string => {
   if (!MEDIA_TYPE.test(value)) throw new Error(`invalid media type: ${value}`)
@@ -44,9 +61,9 @@ export const mediaType = (value: string): string => {
 /** Display/upload hints never change the file bytes or grant execution authority. */
 export const fileMediaType = (bytes: Uint8Array, path?: string, supplied?: string): string => {
   const binary = binaryMediaType(bytes)
-  if (binary) return binary
+  if (binary && binary !== "application/ogg") return binary
   const hint = supplied?.split(";")[0]?.trim().toLowerCase()
   if (hint && hint !== "application/octet-stream" && MEDIA_TYPE.test(hint)) return hint
-  const types: Readonly<Record<string, string>> = { json: "application/json", csv: "text/csv", txt: "text/plain", md: "text/markdown", py: "text/plain", js: "text/javascript", ts: "text/plain", html: "text/html", pdf: "application/pdf", mp3: "audio/mpeg", mp4: "video/mp4", wav: "audio/wav" }
-  return types[path?.split(".").at(-1)?.toLowerCase() ?? ""] ?? "application/octet-stream"
+  const types: Readonly<Record<string, string>> = { json: "application/json", csv: "text/csv", txt: "text/plain", md: "text/markdown", py: "text/plain", js: "text/javascript", ts: "text/plain", html: "text/html", pdf: "application/pdf", mp3: "audio/mpeg", mp4: "video/mp4", wav: "audio/wav", m4a: "audio/mp4", flac: "audio/flac", ogg: "audio/ogg", opus: "audio/ogg", webm: "video/webm", mov: "video/quicktime" }
+  return types[path?.split(".").at(-1)?.toLowerCase() ?? ""] ?? binary ?? "application/octet-stream"
 }

@@ -12,6 +12,8 @@ import { Machine } from "../machine.ts"
 import { World } from "../world/world.ts"
 import { BerryServer } from "../server/server.ts"
 
+type PlayingMedia = { paused: boolean; controls: boolean; readyState: number; currentTime: number; seeking: boolean; error: unknown; play(): Promise<void>; pause(): void }
+
 function document(): Buffer {
   const content = "BT /F1 24 Tf 40 150 Td (Berry PDF preview) Tj ET"
   const objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 2 /Kids [3 0 R 3 0 R] >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 220] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", `<< /Length ${content.length} >>\nstream\n${content}\nendstream`]
@@ -22,17 +24,31 @@ function document(): Buffer {
   return Buffer.from(body)
 }
 
+function recording(): Buffer {
+  const samples = 16_000, wav = Buffer.alloc(44 + samples * 2)
+  wav.write("RIFF"); wav.writeUInt32LE(wav.length - 8, 4); wav.write("WAVEfmt ", 8)
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22)
+  wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34)
+  wav.write("data", 36); wav.writeUInt32LE(samples * 2, 40)
+  for (let sample = 0; sample < samples; sample++) wav.writeInt16LE(Math.round(Math.sin(sample * 2 * Math.PI * 440 / 8000) * 1000), 44 + sample * 2)
+  return wav
+}
+
 // Run against the actual exported Glass after npm run desktop.
-test("Glass previews PDF and never restores accepted input after a model failure", { timeout: 45000 }, async t => {
+test("Glass previews documents and plays uploaded media without restoring accepted drafts", { timeout: 45000 }, async t => {
   const memory = volatileMemory()
   const instructions = memory.append(new TextEncoder().encode("Inspect the file"), [])
   const target = memory.append(contextDescriptorData({ name: "test", description: "test", parameters: { type: "object" } }, 0), [instructions])
   const argument = memory.append(new TextEncoder().encode("{}"), [])
   let fail!: (reason: Error) => void
-  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 8192, model: () => ({ generate: () => new Promise<never>((_, reject) => { fail = reject }) }) })
+  let generations = 0
+  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 8192, model: () => ({ generate: () => ++generations === 1
+    ? new Promise<never>((_, reject) => { fail = reject })
+    : Promise.resolve({ items: [{ kind: "text" as const, text: "[Shared resource](https://example.org/shared)" }], finishReason: "stop" as const }) }) })
   machine.start(exportBundle(memory, target), argument)
   const world = new World(machine, { maxSteps: 8 })
-  const server = new BerryServer({ world })
+  let previewReads = 0
+  const server = new BerryServer({ world, linkPreviews: { read: async url => { previewReads++; return { url, site: "example.org", title: "Shared link title", description: "A bounded preview from the shared machine." } } } })
   await server.listen(0)
   const base = `http://127.0.0.1:${server.address()!.port}`
   const root = resolve(process.env.BERRY_GLASS_EXPORT ?? "clients/desktop/renderer")
@@ -75,5 +91,32 @@ test("Glass previews PDF and never restores accepted input after a model failure
   await pdf.getByRole("button", { name: "Next page", exact: true }).click()
   await pdf.locator("#page").filter({ hasText: "2 / 2" }).waitFor()
   assert.equal(await pdf.locator("canvas").isVisible(), true)
+  await page.getByLabel("Close side dock", { exact: true }).last().click()
+  const mediaPicker = page.waitForEvent("filechooser")
+  await page.getByLabel("Attach files", { exact: true }).click()
+  // The WebM fixture is two seconds of solid blue VP8 video, with no audio.
+  await (await mediaPicker).setFiles([
+    { name: "voice.wav", mimeType: "audio/wav", buffer: recording() },
+    { name: "clip.webm", mimeType: "video/webm", buffer: Buffer.from(readFileSync(new URL("./fixtures/playback.webm.base64", import.meta.url), "utf8").trim(), "base64") },
+  ])
+  await page.getByLabel("Remove voice.wav", { exact: true }).waitFor()
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("See https://example.org/shared")
+  await page.getByLabel("Send", { exact: true }).click()
+  await page.locator("audio").waitFor()
+  await page.locator("video").waitFor()
+  for (const selector of ["audio", "video"]) {
+    const player = page.locator(selector)
+    await page.waitForFunction(element => (element as unknown as PlayingMedia).readyState >= 2, await player.elementHandle())
+    assert.equal(await player.evaluate(element => (element as unknown as PlayingMedia).paused), true, "uploads never autoplay")
+    assert.equal(await player.evaluate(element => (element as unknown as PlayingMedia).controls), true)
+    await player.evaluate(async element => { await (element as unknown as PlayingMedia).play() })
+    await page.waitForFunction(element => (element as unknown as PlayingMedia).currentTime > 0, await player.elementHandle())
+    await player.evaluate(element => { const media = element as unknown as PlayingMedia; media.pause(); media.currentTime = 1 })
+    await page.waitForFunction(element => { const media = element as unknown as PlayingMedia; return !media.seeking && media.currentTime >= 1 }, await player.elementHandle())
+    assert.equal(await player.evaluate(element => (element as unknown as PlayingMedia).error), null)
+  }
+  assert.equal(await page.getByLabel("Remove voice.wav", { exact: true }).count(), 0)
+  await page.getByRole("link", { name: "Open Shared link title", exact: true }).nth(1).waitFor()
+  assert.equal(previewReads, 1)
   assert.deepEqual(errors, [])
 })

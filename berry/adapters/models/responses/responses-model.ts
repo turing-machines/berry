@@ -7,6 +7,8 @@ import type { Logger, WireSink } from "../../../utils/log.ts"
 import { REASONING_EFFORTS, contextInstructions, type AddressFormat, type ReasoningEffort, type Context, type Generation, type Model, type GenerationOptions, REASONING_WALL_REASON, REASONING_WALL_CAUSE } from "../../../model.ts"
 import { assertRequestBytes, responsesGeneration, responsesInput, responsesTool, ResponsesError, type ResponsesIdentity, GENERATION_WALL, STREAM_IDLE } from "./responses-codec.ts"
 import { observeGeneration } from "../model-diagnostics.ts"
+import { ResponsesMedia } from "./responses-media.ts"
+import type { ModalityDefinition } from "../../../model.ts"
 import { ResponsesDialect } from "./responses-dialect.ts"
 
 /** The wall's word: the rejection a wall-cut generation carries, spelled letter for letter as processor/processor.ts
@@ -20,8 +22,7 @@ export type ResponsesModelOptions = Readonly<{
   maxOutput: number
   maxRequestBytes: number
   /** Whether the model takes image input; default true. */
-  vision?: boolean
-  pdf?: boolean
+  modalities?: ModalityDefinition
   dialect?: ResponsesDialect
   addressFormat?: AddressFormat
   reasoningEffort?: ReasoningEffort
@@ -139,7 +140,8 @@ export class ResponsesModel implements Model {
     if (options.streamIdleMs !== undefined && (!Number.isSafeInteger(options.streamIdleMs) || options.streamIdleMs <= 0)) throw new Error("streamIdleMs must be a positive integer")
     this.#options = options
     this.#dialect = options.dialect ?? new ResponsesDialect()
-    this.#identity = { provider: options.provider, model: options.model, endpoint: options.endpoint ?? (options.provider === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.openai.com/v1"), vision: options.vision ?? true, pdf: options.pdf ?? false }
+    this.#identity = { provider: options.provider, model: options.model, endpoint: options.endpoint ?? (options.provider === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.openai.com/v1"), modalities: new ResponsesMedia(options).modalities }
+    if (!this.#identity.modalities!.input.includes("text") || !this.#identity.modalities!.output.includes("text")) throw new Error("the Responses machine requires text input and output modalities")
     this.#client = new OpenAI({ apiKey: options.key, baseURL: this.#identity.endpoint, maxRetries: 0, timeout: options.timeoutMs, fetch: options.fetch, logLevel: "off" })
   }
 
@@ -158,12 +160,13 @@ export class ResponsesModel implements Model {
       const request: ResponseCreateParamsNonStreaming & Readonly<{ provider?: Readonly<{ order: readonly string[]; allow_fallbacks: false }> }> = {
         model: options.model, instructions: contextInstructions(context, options.addressFormat), input: responsesInput(context, this.#identity, options.addressFormat, this.#dialect),
         tools: context.tools.map(tool => responsesTool(tool, options.provider === "openrouter" ? explicitSchema(tool.parameters) as Readonly<Record<string, Json>> : tool.parameters, context.addresses, options.addressFormat)),
+        ...(options.provider === "openrouter" ? { modalities: this.#identity.modalities!.output } : {}),
         store: false, truncation: "disabled", include: ["reasoning.encrypted_content"], max_output_tokens: options.maxOutput,
         ...(context.toolChoice === undefined ? {} : { tool_choice: context.toolChoice }),
         ...(reasoningEffort === undefined ? {} : { reasoning: { effort: reasoningEffort } }),
         ...(options.provider !== "openrouter" || options.upstream === undefined ? {} : { provider: { order: options.upstream, allow_fallbacks: false } }),
         // Native-only avoids the router silently buying OCR for unsupported PDFs.
-        ...(options.provider === "openrouter" && options.pdf && context.messages.some(message => message.content.some(part => part.kind === "data" && part.mediaType === "application/pdf"))
+        ...(options.provider === "openrouter" && this.#identity.modalities!.input.includes("file") && context.messages.some(message => message.content.some(part => part.kind === "data" && part.mediaType === "application/pdf"))
           ? { plugins: [{ id: "file-parser", pdf: { engine: "native" } }] } : {}),
       }
       assertRequestBytes(request, options.maxRequestBytes)

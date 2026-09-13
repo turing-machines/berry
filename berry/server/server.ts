@@ -2,7 +2,9 @@ import { errorMessage } from "../utils/errors.cjs"
 import { parseJson } from "../utils/parse-json.cjs"
 import { encodeHex } from "../utils/hex.ts"
 import { decodeUtf8 } from "../utils/utf8.ts"
-import { imageType } from "../utils/media.ts"
+import { playbackType } from "../utils/media.ts"
+import { byteRange } from "./byte-range.ts"
+import type { LinkPreviews } from "./link-preview.ts"
 import { isJsonObject, type Json } from "../utils/json.ts"
 import { createServer } from "node:http"
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from "node:http"
@@ -31,6 +33,7 @@ export type ModelSelectionPort = Readonly<{
 }>
 
 export type ServerOptions = Readonly<{
+  linkPreviews?: LinkPreviews
   access?: AccessPolicy
   models?: ModelSelectionPort
   logger?: Logger
@@ -42,6 +45,7 @@ export type ServerOptions = Readonly<{
 
 /** Composed lifecycle; transport never owns a directory or account. */
 type RuntimePort = Readonly<{
+  linkPreviews?: LinkPreviews
   ready: Promise<void>
   identity: string
   world: World
@@ -348,7 +352,7 @@ export class BerryServer {
       return
     }
     if (request.method === "OPTIONS") {
-      response.writeHead(204, headers({ "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "content-type, authorization" }))
+      response.writeHead(204, headers({ "access-control-allow-methods": "GET, HEAD, POST, OPTIONS", "access-control-allow-headers": "content-type, authorization, range, if-range" }))
       response.end()
       return
     }
@@ -384,6 +388,13 @@ export class BerryServer {
       const asset = this.#screens.asset(screen, site[2]!.split("/").map(decodeURIComponent))
       response.writeHead(200, headers({ "content-type": asset.mediaType, "content-length": String(asset.data.length), "content-security-policy": `sandbox ${SCREEN_SANDBOX}`, "x-content-type-options": "nosniff", "cache-control": this.#accessPolicy === undefined ? "public, max-age=31536000, immutable" : "private, no-store" }))
       response.end(asset.data)
+      return
+    }
+    if (route === "GET /link-preview") {
+      const target = url.searchParams.get("url") ?? ""
+      const previews = runtime?.linkPreviews ?? this.#options.linkPreviews
+      const value = target.length <= 2048 && previews ? await previews.read(target) : null
+      if (!response.destroyed) answer(response, 200, value, { "cache-control": "private, no-store" })
       return
     }
     if (route === "GET /casts") {
@@ -475,7 +486,7 @@ export class BerryServer {
       answer(response, 202, { head: head.toString() })
       return
     }
-    if (route === "GET /memory" || route === "GET /data") {
+    if (route === "GET /memory" || route === "GET /data" || route === "HEAD /data") {
       let address: Address
       try { address = queryAddress(url.searchParams.get("address")) } catch (error) {
         fault(response, 400, "invalid_address", errorMessage(error))
@@ -493,8 +504,16 @@ export class BerryServer {
         const filename = url.searchParams.get("filename")
         if (filename !== null && (filename.length < 1 || filename.length > 200 || /[\x00-\x1f\x7f/\\]/.test(filename))) { fault(response, 400, "invalid_filename"); return }
         const disposition = filename === null ? {} : { "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(filename).replace(/['()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)}` }
-        response.writeHead(200, headers({ "content-type": imageType(data) ?? "application/octet-stream", "content-length": String(data.length), "x-content-type-options": "nosniff", ...disposition, ...caching }))
-        response.end(data)
+        const common = { "content-type": playbackType(data) ?? "application/octet-stream", "x-content-type-options": "nosniff", "accept-ranges": "bytes", ...disposition, ...caching }
+        const range = request.method === "GET" && request.headers["if-range"] === undefined ? byteRange(request.headers.range, data.length) : undefined
+        if (range === "unsatisfiable") {
+          response.writeHead(416, headers({ ...common, "content-range": `bytes */${data.length}`, "content-length": "0" }))
+          response.end()
+        } else {
+          const body = range ? data.subarray(range.start, range.end + 1) : data
+          response.writeHead(range ? 206 : 200, headers({ ...common, "content-length": String(body.length), ...(range ? { "content-range": `bytes ${range.start}-${range.end}/${data.length}` } : {}) }))
+          response.end(request.method === "HEAD" ? undefined : body)
+        }
       }
       return
     }

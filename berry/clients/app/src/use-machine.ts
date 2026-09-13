@@ -22,6 +22,7 @@ export type MachineHandle = Readonly<{
   browsers: readonly WireBrowser[]
   error: string | undefined
   data(address: string): string
+  linkPreview: Api["linkPreview"]
   send(content: readonly WireInputPart[]): Promise<boolean>
   report(address: string, event: WireJson): Promise<boolean>
   resume(): Promise<void>
@@ -169,6 +170,7 @@ export const useMachine = (url: string): MachineHandle => {
     browsers,
     error: error ?? state.failure,
     data: (address) => api.data(address),
+    linkPreview: api.linkPreview,
     send: (content) => perform(() => api.send(content)),
     report: (address, event) => perform(() => api.screenInput(address, { event }, AbortSignal.timeout(300_000))),
     resume: async () => { await perform(() => api.resume()) },

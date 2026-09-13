@@ -24,6 +24,7 @@ import { decodeContent, readEvent } from "../processor/record.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { encodeJson } from "../utils/json.ts"
 import { inputContent } from "../server/input.ts"
+import { playbackType, fileMediaType } from "../utils/media.ts"
 
 const bytes = (...values: number[]): Uint8Array => Uint8Array.from(values)
 const processorOptions = Object.freeze({ resultBytes: 1_000_000 })
@@ -116,7 +117,7 @@ test("context completion preserves binary output in its machine event", () => {
   assert.deepEqual(part.data, bytes(4, 5, 6))
 })
 
-test("OpenAI adapter materializes provider-native multimodal parts", () => {
+test("unsupported audio and video remain addressed references on an OpenAI Responses transport", () => {
   const context: Context = {
     request: "request",
     system: "SYSTEM",
@@ -134,10 +135,9 @@ test("OpenAI adapter materializes provider-native multimodal parts", () => {
   }
   const projected = responsesInput(context)
   const openai = projected[1] as Readonly<{ content: readonly unknown[] }>
-  assert.deepEqual(openai.content[9], {
-    type: "input_file",
-    file_data: "data:video/mp4;base64,BQY=", filename: `${"3".repeat(64)}.mp4`,
-  })
+  assert.ok(!openai.content.some(part => (part as { type?: string }).type === "input_file"))
+  assert.match(JSON.stringify(openai.content), /does not accept native video input/)
+  assert.match(JSON.stringify(openai.content), /does not accept native audio input/)
 
 })
 
@@ -184,7 +184,7 @@ test("OpenRouter adapter owns its audio and video extensions", async () => {
       { type: "image_generation_call", result: "data:image/webp;base64,CQg=" },
     ] }), { headers: { "content-type": "application/json" } })
   }) as typeof globalThis.fetch
-  const model = new ResponsesModel({ provider: "openrouter", maxRequestBytes: 8 * 1024 * 1024, key: "key", model: "fixture", maxOutput: 8, maxAttempts: 1, timeoutMs: 1000, fetch })
+  const model = new ResponsesModel({ provider: "openrouter", modalities: { input: ["text", "image", "audio", "video"], output: ["text", "image"] }, maxRequestBytes: 8 * 1024 * 1024, key: "key", model: "fixture", maxOutput: 8, maxAttempts: 1, timeoutMs: 1000, fetch })
   const generation = await model.generate({
     request: "request",
     system: "SYSTEM",
@@ -278,6 +278,60 @@ test("Glass receives all standing attachments without widening the model's media
   assert.equal((await download.arrayBuffer()).byteLength, 1)
   for (const name of ["../bad", "bad\r\nHeader:value", ""]) assert.equal((await fetch(`${base}/data?address=${shown[0]!.address}&filename=${encodeURIComponent(name)}`)).status, 400)
   assert.deepEqual(world.compile(), before, "display must neither mutate history nor change the model context")
+})
+
+test("immutable media supports playback, seeking and downloads without changing graph state", async t => {
+  const memory = volatileMemory()
+  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10000,
+    model: () => ({ generate: async () => ({ items: [], finishReason: "stop" }) }) })
+  machine.start(exportBundle(memory, descriptor(memory, "root", "SYSTEM")), argument(memory))
+  const wav = new Uint8Array(64)
+  wav.set(new TextEncoder().encode("RIFF")); wav.set(new TextEncoder().encode("WAVE"), 8)
+  const address = memory.append(wav, [])
+  const html = memory.append(new TextEncoder().encode("<html><script>alert(1)</script></html>"), [])
+  const world = new World(machine, { maxSteps: 4 })
+  const server = new BerryServer({ world })
+  t.after(async () => { await server.close(); await world.shutdown() })
+  await server.listen(0)
+  const base = `http://127.0.0.1:${server.address()!.port}/data?address=`
+  const before = world.compile()
+  const head = await fetch(base + address, { method: "HEAD" })
+  assert.equal(head.headers.get("content-type"), "audio/wav")
+  assert.equal(head.headers.get("content-length"), "64")
+  assert.equal(head.headers.get("accept-ranges"), "bytes")
+  assert.equal((await head.arrayBuffer()).byteLength, 0)
+  for (const [range, start, end] of [["bytes=0-3", 0, 3], ["bytes=8-", 8, 63], ["bytes=-4", 60, 63], ["bytes=60-99", 60, 63]] as const) {
+    const response = await fetch(base + address, { headers: { range } })
+    assert.equal(response.status, 206)
+    assert.equal(response.headers.get("content-range"), `bytes ${start}-${end}/64`)
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), wav.subarray(start, end + 1))
+  }
+  for (const range of ["bytes=64-", "bytes=-0", "bytes=10-9"]) {
+    const response = await fetch(base + address, { headers: { range } })
+    assert.equal(response.status, 416)
+    assert.equal(response.headers.get("content-range"), "bytes */64")
+    assert.equal((await response.arrayBuffer()).byteLength, 0)
+  }
+  for (const headers of [{ range: "bytes=0-3,8-11" }, { range: "nonsense" }, { range: "bytes=8-", "if-range": '"old"' }]) {
+    const response = await fetch(base + address, { headers })
+    assert.equal(response.status, 200)
+    assert.equal((await response.arrayBuffer()).byteLength, 64)
+  }
+  const executable = await fetch(base + html + "&filename=video.mp4")
+  assert.equal(executable.headers.get("content-type"), "application/octet-stream", "a filename cannot authorize executable content")
+  assert.deepEqual(world.compile(), before)
+})
+
+test("playback signatures and file hints identify audio and video without promoting arbitrary text", () => {
+  const encode = (value: string) => new TextEncoder().encode(value)
+  assert.equal(playbackType(encode("ID3audio")), "audio/mpeg")
+  assert.equal(playbackType(encode("fLaCaudio")), "audio/flac")
+  assert.equal(playbackType(encode("OggSaudio")), "application/ogg")
+  assert.equal(playbackType(encode("0000ftypM4A ")), "audio/mp4")
+  assert.equal(playbackType(encode("0000ftypisom")), "video/mp4")
+  assert.equal(playbackType(encode("<html>ftypisom")), undefined)
+  assert.equal(fileMediaType(encode("OggSaudio"), "voice.opus"), "audio/ogg")
+  assert.equal(fileMediaType(new Uint8Array(), "voice.m4a"), "audio/mp4")
 })
 
 test("message file publication binds observed versions, never future files or live paths", () => {

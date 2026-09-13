@@ -10,6 +10,25 @@ export type MarkdownMedia = Readonly<{
   names?: Map<string, string>
 }>
 
+const linkParser = new MarkdownIt({ linkify: true })
+/** Only actual prose links qualify; code blocks, inline code and image URLs do not. */
+export function previewLinks(text: string): readonly string[] {
+  const links = new Set<string>()
+  for (const token of linkParser.parse(text, {})) for (const [index, child] of (token.children ?? []).entries()) {
+    if (child.type !== "link_open") continue
+    // Linkify can split userinfo into a host-shaped link followed by ':password@host'.
+    if (child.markup === "linkify" && /^[^\s]*@/.test(token.children?.[index + 3]?.content ?? "")) continue
+    const raw = externalHttpUrl(String(child.attrGet("href") ?? ""))
+    if (!raw || raw.length > 2048) continue
+    const url = new URL(raw)
+    if (url.username || url.password || url.port || url.hostname === "localhost") continue
+    url.hash = ""
+    links.add(url.href)
+    if (links.size === 3) return [...links]
+  }
+  return [...links]
+}
+
 export const buildMarkdown = (color: FenceColorer) => {
   const markdown = new MarkdownIt({
     linkify: true,

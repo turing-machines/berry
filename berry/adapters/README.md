@@ -22,6 +22,13 @@ that dialect for visible generation and replay compatibility, preserving opaque
 native continuation. Adding a vendor behavior belongs in its own adapter;
 shared protocol code must not select or import vendor implementations.
 
+The public `Modalities` value owns independent input/output sets. Every shipped
+catalog entry declares them. `models/responses/responses-media.ts` intersects
+that contract with wire support, renders supported native input, leaves other
+formats as addressed file notices, and validates native output. Cloud narrows
+the same contract to reviewed accounting dimensions before publishing runtime
+configuration; it does not implement a second machine serializer.
+
 `public.ts` is the external composition API. Runtime assets keep their source
 relative paths in `dist`: the Python disk helper stays beside its TypeScript
 adapter, and the CJS page protocol stays with browser adapters. Desktop packaging
@@ -29,3 +36,10 @@ copies that same page protocol. Cloud references the built OSS entry points.
 
 `scripts/arch-check.ts` recursively checks these boundaries, including adapters
 in nested directories. New adapters require an explicit import law.
+# Link previews
+
+`web/public-http.ts` owns anonymous public-network preview egress, including DNS
+pinning and redirect validation. `web/link-previews.ts` implements the server's
+presentation port with bounded HTML parsing, inert thumbnails and a small cache.
+This policy applies to automatic previews; it does not replace the agent's
+explicit `web_fetch` tool or change its network capabilities.

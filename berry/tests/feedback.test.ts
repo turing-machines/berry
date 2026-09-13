@@ -370,7 +370,7 @@ test("only a sampling marker annotates receipts; machine events retain their own
     ],
   }
   const original = JSON.stringify(context)
-  const wire = responsesInput(context)
+  const wire = responsesInput(context, { provider: "openrouter", model: "fixture", endpoint: "fixture", modalities: { input: ["text", "image"], output: ["text"] } })
   const receipt = wire.at(-1)
   assert.ok(receipt?.type === "function_call_output")
   assert.equal(receipt.call_id, "call_0")

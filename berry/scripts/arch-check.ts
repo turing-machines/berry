@@ -80,6 +80,8 @@ adapter(`${computer}linux-processes.ts`, target => node(target) || target === "w
 adapter(`${computer}file-system.ts`, target => node(target) || utility(target) || target === "world/files.ts")
 adapter("adapters/scheduling/host-yield.ts", node)
 for (const file of files("adapters/web")) {
+  if (file === "adapters/web/public-http.ts") { adapter(file, node); continue }
+  if (file === "adapters/web/link-previews.ts") { adapter(file, target => utility(target) || ["htmlparser2", "server/link-preview.ts", "server/wire.ts", "adapters/web/public-http.ts"].includes(target)); continue }
   adapter(file, target => utility(target) || target.startsWith("memory/") || target.startsWith("processor/")
     || ["model.ts", "world/files.ts", "html-to-text"].includes(target))
 }

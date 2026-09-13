@@ -87,8 +87,8 @@ test("native browser preserves sessions, captures all console levels and actual 
     assert.equal(review.audio.status, "fail")
     assert.ok(visual.contexts[0]!.messages.some(m => m.content.some(p => p.kind === "data" && p.mediaType === "image/png")))
     assert.ok(audio.contexts[0]!.messages.some(m => m.content.some(p => p.kind === "data" && p.mediaType === "audio/wav")))
-    assert.match(JSON.stringify(responsesInput(visual.contexts[0]!)), /input_image/)
-    assert.match(JSON.stringify(responsesInput(audio.contexts[0]!, { provider: "openrouter", model: "fixture", endpoint: "fixture" })), /input_audio/)
+    assert.match(JSON.stringify(responsesInput(visual.contexts[0]!, { provider: "openrouter", model: "fixture", endpoint: "fixture", modalities: { input: ["text", "image"], output: ["text"] } })), /input_image/)
+    assert.match(JSON.stringify(responsesInput(audio.contexts[0]!, { provider: "openrouter", model: "fixture", endpoint: "fixture", modalities: { input: ["text", "audio"], output: ["text"] } })), /input_audio/)
     assert.match(review.observation, /^sha256:/)
   } finally { await session.close(); await session.close(); rmSync(root, { recursive: true, force: true }) }
 })
