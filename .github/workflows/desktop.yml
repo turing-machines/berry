@@ -88,6 +88,8 @@ jobs:
           cd clients/app
           npx expo export -p web --output-dir ../../web-export
           cd ../..
+          npx --no-install playwright install --with-deps chromium
+          BERRY_GLASS_EXPORT=web-export LOG=off node --test tests/glass-files.integration.ts
           tar -czf glass.tgz -C web-export .
       - id: glass
         if: needs.plan.outputs.glass-id == ''

@@ -35,7 +35,7 @@ test("Glass previews PDF and never restores accepted input after a model failure
   const server = new BerryServer({ world })
   await server.listen(0)
   const base = `http://127.0.0.1:${server.address()!.port}`
-  const root = resolve("clients/desktop/renderer")
+  const root = resolve(process.env.BERRY_GLASS_EXPORT ?? "clients/desktop/renderer")
   const glass = createServer((request, response) => {
     const path = new URL(request.url!, "http://fixture").pathname
     try {

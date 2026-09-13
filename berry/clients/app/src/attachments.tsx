@@ -9,6 +9,7 @@ import { color, font, themedStyles } from "./theme"
 import { fileBytes } from "./file-preview.ts"
 import { DocumentFrame } from "./document-frame"
 import { pdfDocument } from "./pdf-document.ts"
+import { extension } from "../../../utils/media.ts"
 
 export type DraftAttachment = Readonly<{ name: string; mediaType: string; data: string }>
 
@@ -23,7 +24,7 @@ export type MediaEntry = Readonly<{
 
 export const downloadUri = (entry: MediaEntry): string => {
   const url = new URL(entry.uri)
-  url.searchParams.set("filename", (entry.name ?? entry.address).replace(/[\x00-\x1f\x7f/\\]/g, "_").slice(0, 200) || entry.address)
+  url.searchParams.set("filename", (entry.name ?? `${entry.address}.${extension(entry.mediaType)}`).replace(/[\x00-\x1f\x7f/\\]/g, "_").slice(0, 200) || entry.address)
   return url.toString()
 }
 
