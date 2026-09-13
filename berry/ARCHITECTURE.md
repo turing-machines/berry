@@ -57,11 +57,12 @@ Desktop and hosted web use the same Glass application in `clients/app`. A host
 may supply its default machine URL through the `berry-server` HTML meta element;
 without it Glass retains its standalone loopback default. Browser requests keep
 same-origin credentials, including browser-managed cookies on media and sockets.
-Identity providers and subscription UI remain hosted composition concerns, not
-an alternate chat, screen or attachment renderer.
-The host may advertise `/profile` through `berry-profile` metadata. Glass only
-offers navigation; the hosted account surface owns profile categories, account
-edits, plan presentation and installation revocation. Native navigation is fixed
+Account entry, profile categories, plan presentation and security are React Native
+screens in that same Expo application, sharing its theme tokens and appearance
+preference. Light and dark remain supported. Cloud owns authentication and billing
+authority; Glass consumes their HTTP projections, never prices or grant rules.
+The host advertises `/profile` through `berry-profile` metadata and serves the
+same compiled application for account and workspace routes. Native navigation is fixed
 by the shell's configured account origin and callable only by its own Glass.
 Normal hosted entry uses sign-in/registration, never developer account selectors.
 Opening profile is read-only: it neither provisions a machine nor issues credit.

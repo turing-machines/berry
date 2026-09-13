@@ -57,7 +57,7 @@ const OVERLAY_HEIGHT = 38
  * design system: the reported appearance replaces them, never derives here. */
 const BOOT_CHROME = {
   light: { scheme: "light", background: "#ffffff", ink: "#5b6270" },
-  dark: { scheme: "dark", background: "#1b2029", ink: "#aab3c0" },
+  dark: { scheme: "dark", background: "#292428", ink: "#b1a5ad" },
 }
 
 const overlayColors = (appearance) => ({ color: appearance.background, symbolColor: appearance.ink, height: OVERLAY_HEIGHT })
@@ -81,7 +81,7 @@ const chromeAppearanceOf = (raw) => {
 // window off every display; the restore clamps against the real screen).
 const stateFile = () => path.join(app.getPath("userData"), "window-state.json")
 const readWindowState = () => {
-  const fallback = { width: 1280, height: 860, maximized: false }
+  const fallback = { width: 1280, height: 860, maximized: false, theme: "system" }
   let parsed
   try {
     parsed = parseJson(fs.readFileSync(stateFile(), "utf8"))
@@ -95,13 +95,13 @@ const readWindowState = () => {
   if (width === undefined || height === undefined || width < 320 || height < 320) return fallback
   const x = int(parsed.x)
   const y = int(parsed.y)
-  return { ...(x === undefined ? {} : { x }), ...(y === undefined ? {} : { y }), width, height, maximized: parsed.maximized === true }
+  return { ...(x === undefined ? {} : { x }), ...(y === undefined ? {} : { y }), width, height, maximized: parsed.maximized === true, theme: ["light", "dark"].includes(parsed.theme) ? parsed.theme : "system" }
 }
 const saveWindowState = (window) => {
   try {
     const maximized = window.isMaximized()
     const bounds = window.getNormalBounds()
-    fs.writeFileSync(stateFile(), JSON.stringify({ v: 1, ...bounds, maximized }))
+    fs.writeFileSync(stateFile(), JSON.stringify({ v: 1, ...bounds, maximized, theme: nativeTheme.themeSource }))
   } catch {
     /* an eye preference: losing it loses an arrangement, never a fact */
   }
@@ -119,17 +119,16 @@ app.whenReady().then(() => {
     const url = new URL(request.url)
     if (url.hostname !== "app") return new Response("Not found", { status: 404 })
     const file = url.pathname === "/" || url.pathname === "" ? "/index.html" : decodeURIComponent(url.pathname)
-    const setup = ["/setup.html", "/setup.cjs", "/setup.css"].includes(file)
-    const root = setup ? __dirname : RENDERER
-    const target = path.resolve(root, `.${file}`)
+    const root = RENDERER
+    const target = path.resolve(root, `.${file === "/setup.html" ? "/index.html" : file}`)
     if (!target.startsWith(`${root}${path.sep}`)) return new Response("Not found", { status: 404 })
     const machine = DEV?.machine ?? localRuntime?.origin
-    if (file === "/setup.cjs") return new Response(fs.readFileSync(target), { headers: { "content-type": "text/javascript; charset=utf-8" } })
     if (file === "/index.html" && machine) return new Response(fs.readFileSync(target, "utf8").replace("<head>", `<head><meta name="berry-server" content="${machine}"><meta name="berry-profile" content="/profile">`), { headers: { "content-type": "text/html; charset=utf-8" } })
     return net.fetch(pathToFileURL(target).toString())
   })
 
   const stored = readWindowState()
+  nativeTheme.themeSource = stored.theme
   const area = screen.getDisplayMatching({ x: stored.x ?? 0, y: stored.y ?? 0, width: stored.width, height: stored.height }).workArea
   const width = Math.min(stored.width, area.width)
   const height = Math.min(stored.height, area.height)
@@ -164,7 +163,8 @@ app.whenReady().then(() => {
   app.on("second-instance", () => { if (win.isMinimized()) win.restore(); win.show(); win.focus() })
   if (!DEV) localRuntime = new LocalDesktop({ window: win, directory: app.getPath("userData"), resources: process.resourcesPath,
     environment: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP, LANG: process.env.LANG },
-    storage: safeStorage, ipc: ipcMain })
+    storage: safeStorage, ipc: ipcMain, accountOrigin: require("./distribution.json").accountOrigin,
+    fetch: appSession.fetch.bind(appSession), open: (url, signal) => openAccountBrowser(url, signal, url => shell.openExternal(url)) })
   if (DEV_CLOUD) {
     const menu = Menu.buildFromTemplate([{ label: "Development", submenu: [
       { label: "Test accounts and diagnostics", accelerator: "CommandOrControl+Shift+D", click: () => { void win.loadURL(`${DEV_CLOUD}/__dev`) } },
@@ -204,6 +204,7 @@ app.whenReady().then(() => {
   } }) : undefined
   win.once("closed", () => accountLogin?.close())
   ipcMain.handle("account:social", async (event, provider) => {
+    if (!DEV && localRuntime) return localRuntime.socialSignIn(event, provider)
     if (!DEV || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || new URL(event.senderFrame.url).origin !== DEV.cloud) return { ok: false, error: "refused" }
     try {
       await accountLogin.run(provider)
@@ -211,6 +212,7 @@ app.whenReady().then(() => {
     } catch (error) { return { ok: false, error: error.message } }
   })
   ipcMain.handle("account:social-cancel", async event => {
+    if (!DEV && localRuntime) return localRuntime.cancelSignIn(event)
     if (!DEV || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || new URL(event.senderFrame.url).origin !== DEV.cloud) return { ok: false, error: "refused" }
     await accountLogin.cancel()
     return { ok: true }
@@ -234,8 +236,17 @@ app.whenReady().then(() => {
   })
   ipcMain.handle("account:open", async event => {
     if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || !event.senderFrame.url.startsWith("berry://app/")) return { ok: false, error: "refused" }
-    await win.loadURL(DEV ? `${DEV.cloud}/profile` : "berry://app/setup.html")
+    if (DEV) await win.loadURL(`${DEV.cloud}/profile`)
+    else await localRuntime.openProfile()
     return { ok: true }
+  })
+  ipcMain.handle("account:workspace", async event => {
+    if (!localRuntime) return { handled: false }
+    return { handled: true, ...await localRuntime.workspace(event) }
+  })
+  ipcMain.handle("account:sign-out", async event => {
+    if (!localRuntime) return { handled: false }
+    return { handled: true, ...await localRuntime.signOut(event) }
   })
   ipcMain.handle("dev:connect", async event => {
     if (!DEV || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || new URL(event.senderFrame.url).origin !== DEV.cloud) return { ok: false, error: "refused" }
@@ -258,6 +269,10 @@ app.whenReady().then(() => {
   // the window's native chrome never contradicts the page it frames.
   // macOS has no overlay to recolor (the traffic lights are the
   // system's) — hence the catch.
+  ipcMain.handle("chrome:preference", event => {
+    if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return undefined
+    return nativeTheme.themeSource
+  })
   ipcMain.handle("chrome:theme", (event, raw) => {
     if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return
     const appearance = chromeAppearanceOf(raw)
@@ -268,6 +283,7 @@ app.whenReady().then(() => {
     // "system" or the glass's own matchMedia reads the pin back and the
     // OS is never heard again (Electron's dark-mode canon).
     nativeTheme.themeSource = appearance.mode
+    saveWindowState(win)
     win.setBackgroundColor(appearance.background)
     try {
       win.setTitleBarOverlay(overlayColors(appearance))

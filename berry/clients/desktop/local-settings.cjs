@@ -24,6 +24,11 @@ class LocalSettings {
     }
     this.#memory = configuration
   }
+  clear() {
+    fs.rmSync(this.#file, { force: true })
+    fs.rmSync(`${this.#file}.next`, { force: true })
+    this.#memory = undefined
+  }
 }
 
 module.exports = { LocalSettings }

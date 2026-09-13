@@ -9,9 +9,8 @@ files:
   - local-runtime.cjs
   - local-desktop.cjs
   - local-settings.cjs
-  - setup.html
-  - setup.css
-  - setup.cjs
+  - installation-client.cjs
+  - distribution.json
   - dev-target.cjs
   - account-login.cjs
   - account-browser.cjs

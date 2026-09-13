@@ -15,7 +15,7 @@ class AccountLogin {
   }
 
   async #run(provider) {
-    if (!["google", "apple"].includes(provider)) throw new Error("Unsupported sign-in provider")
+    if (provider !== undefined && !["google", "apple"].includes(provider)) throw new Error("Unsupported sign-in provider")
     if (this.#cancel) throw new Error("Sign-in is already open in your browser")
     const { origin, open, redeem, timeoutMs = 180000 } = this.#options
     const state = randomBytes(32).toString("base64url")
@@ -56,7 +56,7 @@ class AccountLogin {
       callback = `http://127.0.0.1:${server.address().port}/complete/${state}`
       const url = new URL("/account", origin)
       url.searchParams.set("desktop", callback)
-      url.searchParams.set("provider", provider)
+      if (provider !== undefined) url.searchParams.set("provider", provider)
       await Promise.race([open(url.href, lifetime.signal), completed])
       await completed
     } finally {

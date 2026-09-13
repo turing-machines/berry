@@ -37,22 +37,22 @@ export const LIGHT = {
 export type ColorTokens = { readonly [K in keyof typeof LIGHT]: string }
 
 export const DARK: Readonly<Partial<ColorTokens>> = {
-  accent: "#d8dee8",
-  accentGround: "#2a313d",
-  accentGroundInk: "#e7ebf2",
-  accentSoft: "#242a35",
-  ink: "#e7ebf2",
-  inkSecondary: "#aab3c0",
-  inkMuted: "#828b99",
-  inkFaint: "#67707e",
-  inkSection: "#76808f",
-  surface: "#1b2029",
-  panel: "#151920",
-  ground: "#0e1116",
-  fill: "#242b36",
-  codeFill: "#1d232e",
-  border: "#2d3542",
-  grip: "#4b5563",
+  accent: "#ef9bb5",
+  accentGround: "#b82e4d",
+  accentGroundInk: "#ffffff",
+  accentSoft: "#44303a",
+  ink: "#eee8ec",
+  inkSecondary: "#b1a5ad",
+  inkMuted: "#a0959d",
+  inkFaint: "#82757e",
+  inkSection: "#b1a5ad",
+  surface: "#292428",
+  panel: "#241f23",
+  ground: "#1c191b",
+  fill: "#302a2e",
+  codeFill: "#302a2e",
+  border: "#50464e",
+  grip: "#766772",
   okDot: "#34b46e",
   danger: "#e2604e",
   warn: "#e09a49",
@@ -60,7 +60,9 @@ export const DARK: Readonly<Partial<ColorTokens>> = {
   noticeBg: "#39201b",
   noticeEdge: "#57302a",
   shadowSoft: "rgba(0,0,0,0.34)",
-  onAccent: "#171b22",
+  onAccent: "#1c191b",
+  mediaGround: "#1c191b",
+  mediaInk: "#eee8ec",
 }
 
 export const tokensOf = (scheme: "light" | "dark"): ColorTokens => scheme === "dark" ? { ...LIGHT, ...DARK } : LIGHT
@@ -74,9 +76,9 @@ export const themeCss = (): string => {
   const declarations = (tokens: Readonly<Partial<ColorTokens>>): string =>
     Object.entries(tokens).map(([key, value]) => `${variable(key)}:${value}`).join(";")
   return [
-    `:root{${declarations(LIGHT)}}`,
-    `:root[data-theme="dark"]{${declarations(DARK)}}`,
-    `@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){${declarations(DARK)}}}`,
+    `:root{color-scheme:light;${declarations(LIGHT)}}`,
+    `:root[data-theme="dark"]{color-scheme:dark;${declarations(DARK)}}`,
+    `@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){color-scheme:dark;${declarations(DARK)}}}`,
     `*{scrollbar-width:thin;scrollbar-color:var(--berry-grip) transparent}`,
     `*::-webkit-scrollbar{width:10px;height:10px}`,
     `*::-webkit-scrollbar-track{background:transparent}`,

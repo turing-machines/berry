@@ -45,6 +45,18 @@ test("Desktop sign-in cancellation and timeout close the callback and cancel tok
   await assert.rejects(expired.run("google"), /timed out/)
 })
 
+test("generic Desktop account handoff lets the shared welcome page offer email and social providers", async () => {
+  let opened!: (url: string) => void
+  const ready = new Promise<string>(resolve => { opened = resolve })
+  const login = new AccountLogin({ origin: "https://accounts.example", open: async (url: string) => opened(url), redeem: async () => {} })
+  const cancelled = assert.rejects(login.run(), /cancelled/)
+  const entry = new URL(await ready)
+  assert.equal(entry.searchParams.has("provider"), false)
+  assert.ok(entry.searchParams.has("desktop"))
+  await login.cancel()
+  await cancelled
+})
+
 test("Closing the browser releases sign-in for immediate retry and invalidates the old callback", async () => {
   const callbacks: URL[] = []
   let close!: (error: Error) => void

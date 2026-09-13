@@ -1,0 +1,89 @@
+/** Account UI and local inference use different credentials, even on the same computer. */
+class InstallationClient {
+  #origin
+  #fetch
+  constructor(origin, fetch) {
+    const url = new URL(origin)
+    if (url.origin !== origin || url.username || url.password || !(url.protocol === "https:" || (url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname)))) throw new Error("Choose an HTTPS account server.")
+    this.#origin = origin
+    this.#fetch = fetch
+  }
+
+  async #request(path, { token, body, signal, method = "POST", human = false } = {}) {
+    const response = await this.#fetch(this.#origin + path, { method, redirect: "error", credentials: human ? "include" : "omit",
+      headers: { origin: this.#origin, ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body ? { "content-type": "application/json" } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}), signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000) })
+    const chunks = []
+    let size = 0
+    if (response.body) for await (const chunk of response.body) {
+      size += chunk.length
+      if (size > 131072) throw new Error("Account response exceeded its bound.")
+      chunks.push(chunk)
+    }
+    if (!response.ok) {
+      const error = new Error(response.status === 401 || response.status === 403 ? "Sign in again to reconnect this installation." : "Could not connect to your account. Please try again.")
+      error.status = response.status
+      throw error
+    }
+    return { data: size ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : undefined, bearer: response.headers.get("set-auth-token") }
+  }
+
+  async pair(oneTimeToken, previous, signal) {
+    const signed = await this.#request("/api/auth/one-time-token/verify", { body: { token: oneTimeToken }, signal, human: true })
+    const accountId = signed.data?.user?.id
+    if (!signed.bearer || typeof accountId !== "string") throw new Error("Account sign-in did not return an identity.")
+    // Human authority is used only during this handoff. It is never returned or persisted here.
+    const old = InstallationClient.valid(previous) && previous.origin === this.#origin && previous.accountId === accountId ? previous : undefined
+    let paired
+    if (old) {
+      try { paired = (await this.#request(`/api/installations/${old.installationId}/credentials`, { token: signed.bearer, signal })).data }
+      catch (error) { if (error.status !== 404) throw error }
+    }
+    if (!paired) paired = (await this.#request("/api/installations", { token: signed.bearer, body: { label: `Berry Desktop (${process.platform})` }, signal })).data
+    try { await this.#request("/api/account/trial", { token: signed.bearer, body: {}, signal }) }
+    catch (error) { if (![402, 403, 409].includes(error.status)) throw error }
+    const provisional = { kind: "cloud", origin: this.#origin, accountId, email: signed.data.user.email,
+      installationId: paired.installation.id, token: paired.token, expiresAt: paired.installation.expiresAt }
+    return this.renew(provisional, signal)
+  }
+
+  async renew(configuration, signal) {
+    if (configuration.origin !== this.#origin) throw new Error("Installation belongs to another account server.")
+    const { data } = await this.#request("/api/installations/renew", { token: configuration.token, signal })
+    if (data.accountId !== configuration.accountId || data.installation.id !== configuration.installationId) throw new Error("Installation identity changed.")
+    const next = { ...configuration, expiresAt: data.installation.expiresAt, runtime: data.runtime }
+    if (!InstallationClient.valid(next)) throw new Error("Invalid installation configuration.")
+    return next
+  }
+
+  async disconnect(configuration, signal) {
+    if (configuration.origin !== this.#origin) throw new Error("Installation belongs to another account server.")
+    await this.#request("/api/installations/disconnect", { token: configuration.token, signal })
+  }
+
+  async fromSession(previous, signal) {
+    const { data } = await this.#request("/api/auth/one-time-token/generate", { method: "GET", human: true, signal })
+    return this.pair(data.token, previous, signal)
+  }
+
+  async identity(signal) {
+    return (await this.#request("/api/auth/get-session", { method: "GET", human: true, signal })).data?.user?.id
+  }
+
+  static valid(value) {
+    if (!value || value.kind !== "cloud" || typeof value.origin !== "string" || typeof value.accountId !== "string" || !value.accountId || value.accountId.length > 128 ||
+      typeof value.email !== "string" || value.email.length > 320 || !/^berry_i_[0-9a-f-]{36}\.[A-Za-z0-9_-]{43}$/.test(value.token ?? "") ||
+      value.token.split(".")[0] !== `berry_i_${value.installationId}` || !Number.isFinite(Date.parse(value.expiresAt)) ||
+      typeof value.runtime?.catalog !== "string" || value.runtime.catalog.length > 65536 || typeof value.runtime.model !== "string") return false
+    try {
+      new InstallationClient(value.origin, () => {})
+      const catalog = JSON.parse(value.runtime.catalog)
+      const provider = catalog.providers.cloud
+      return Object.keys(catalog.providers).join() === "cloud" && provider.protocol === "openrouter" && provider.auth_env === "BERRY_CLOUD_TOKEN" &&
+        provider.base_url === `${value.origin}/api/inference` && Object.keys(provider).sort().join() === "auth_env,base_url,protocol" &&
+        Object.keys(catalog.models).join() === value.runtime.model && catalog.models[value.runtime.model].provider === "cloud"
+    } catch { return false }
+  }
+}
+
+module.exports = { InstallationClient }

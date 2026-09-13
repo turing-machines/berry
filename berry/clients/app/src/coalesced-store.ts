@@ -31,6 +31,7 @@ export class CoalescedStore<T> {
     this.#storage = new TextStorage(key)
     this.#decode = decode
     this.#encode = encode
+    globalThis.addEventListener?.("pagehide", () => this.flush())
   }
 
   held(): T { return this.#latest ?? this.#decode(this.#storage.read()) }
@@ -38,9 +39,12 @@ export class CoalescedStore<T> {
   save(value: T): void {
     this.#latest = value
     if (this.#pending !== undefined) return
-    this.#pending = setTimeout(() => {
-      this.#pending = undefined
-      if (this.#latest !== undefined) this.#storage.write(this.#encode(this.#latest))
-    }, SAVE_DELAY_MS)
+    this.#pending = setTimeout(() => this.flush(), SAVE_DELAY_MS)
+  }
+
+  flush(): void {
+    if (this.#pending !== undefined) clearTimeout(this.#pending)
+    this.#pending = undefined
+    if (this.#latest !== undefined) this.#storage.write(this.#encode(this.#latest))
   }
 }

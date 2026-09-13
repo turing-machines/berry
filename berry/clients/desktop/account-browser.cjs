@@ -13,12 +13,15 @@ function browserCandidates(platform, env) {
     .flatMap(name => (env.PATH ?? "").split(path.delimiter).filter(Boolean).map(root => path.resolve(root, name)))
 }
 
-function openAccountBrowser(url, signal) {
+function openAccountBrowser(url, signal, fallback) {
   signal.throwIfAborted()
   const executable = browserCandidates(process.platform, process.env).find(file => {
     try { accessSync(file, constants.X_OK); return true } catch { return false }
   })
-  if (!executable) throw new Error("Install Google Chrome to sign in in a browser window, or continue with email.")
+  if (!executable) {
+    if (fallback) return fallback(url)
+    throw new Error("Install Google Chrome to sign in in a browser window, or continue with email.")
+  }
   if (process.platform === "win32") {
     // PowerShell reads the physical filesystem, not Electron's ASAR overlay.
     const helper = path.join(__dirname, "account-browser.ps1").replace(/([/\\])app\.asar([/\\])/, "$1app.asar.unpacked$2")
