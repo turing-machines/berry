@@ -1,9 +1,11 @@
 import type { Logger, WireSink } from "../../utils/log.ts"
 import type { ModelCatalog } from "./model-catalog.ts"
-import type { Model, ReasoningEffort } from "../../model.ts"
+import type { Model, ReasoningEffort, LiveOptions, LiveSession } from "../../model.ts"
 import { ResponsesModel } from "./responses/responses-model.ts"
 import { ModelScheduler } from "./model-scheduler.ts"
 import { MiniMaxResponsesDialect } from "./minimax/minimax-responses.ts"
+import { OpenAIRealtimeSession } from "./openai/realtime-session.ts"
+import { GeminiLiveSession } from "./gemini/live-session.ts"
 
 export type ModelFactoryOptions = Readonly<{
   catalog: ModelCatalog
@@ -31,6 +33,8 @@ export class ModelFactory {
 
   create(name: string, overrides?: Readonly<{ maxOutput?: number; reasoningEffort?: ReasoningEffort; reasoningWall?: number }>): Model {
     const entry = this.#options.catalog.entry(name)
+    if (entry.interaction !== "request") throw new Error(`model ${name} requires a live session`)
+    if (entry.provider.protocol === "gemini") throw new Error("Gemini requires the live adapter")
     const key = this.#options.environment[entry.provider.authEnv]
     if (key === undefined || key === "") throw new Error(`model ${name}: set ${entry.provider.authEnv}`)
     const options = {
@@ -58,5 +62,16 @@ export class ModelFactory {
     })
     const scheduler = this.#scheduler
     return scheduler === undefined ? model : { generate: (context, signal, options) => scheduler.generate(model, context, signal, options) }
+  }
+
+  openLive(name: string, options: LiveOptions, overrides?: Readonly<{ maxOutput?: number }>): Promise<LiveSession> {
+    const entry = this.#options.catalog.entry(name)
+    if (entry.interaction !== "live") throw new Error(`model ${name} does not support live interaction`)
+    const key = this.#options.environment[entry.provider.authEnv]
+    if (!key) throw new Error(`model ${name}: set ${entry.provider.authEnv}`)
+    const adapter = entry.provider.protocol === "gemini" ? GeminiLiveSession : OpenAIRealtimeSession
+    return adapter.open({ ...options, key, model: entry.wire, maxOutput: Math.min(overrides?.maxOutput ?? entry.maxOutput, entry.maxOutput), modalities: entry.modalities,
+      maxRequestBytes: this.#options.maxRequestBytes, timeoutMs: this.#options.timeoutMs, addressFormat: entry.addressFormat,
+      ...(entry.provider.baseUrl === undefined ? {} : { endpoint: entry.provider.baseUrl }) })
   }
 }

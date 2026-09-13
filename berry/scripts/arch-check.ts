@@ -110,6 +110,10 @@ for (const file of modelAdapters) {
   adapter(file, target => {
     if (target === "model.ts" || target.startsWith("utils/")) return true
     if (file === `${models}model-factory.ts`) return modelAdapters.includes(target) || target === `${models}model-catalog.ts`
+    if (file.startsWith(`${models}openai/`)) return target.startsWith(`${models}openai/`) || target.startsWith("openai/")
+    if (file.startsWith(`${models}gemini/`)) return target.startsWith(`${models}gemini/`) || target === "@google/genai"
+      || (file.endsWith("live-session.ts") && target === "node:crypto")
+      || ([`${models}gemini/live-worker.ts`, `${models}gemini/live-connection.ts`].includes(file) && target === "node:worker_threads")
     if (file.startsWith(`${models}responses/`)) return target.startsWith(`${models}responses/`)
       || target === `${models}model-diagnostics.ts` || target === "openai" || target.startsWith("openai/")
       || (file.endsWith("responses-model.ts") && ["node:timers/promises", "node:crypto"].includes(target))

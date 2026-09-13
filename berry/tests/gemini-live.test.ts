@@ -1,0 +1,299 @@
+import assert from "node:assert/strict"
+import test, { type TestContext } from "node:test"
+import { once } from "node:events"
+import { WebSocketServer, type WebSocket } from "ws"
+import { ModelCatalog, ModelFactory } from "./fixtures/live-models.ts"
+import type { Context, LiveEvent, LiveSession } from "../model.ts"
+import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
+import { VolatileHead } from "../adapters/storage/volatile-head.ts"
+import { ScriptedModel } from "../adapters/models/scripted-model.ts"
+import { Machine } from "../machine.ts"
+import type { Address } from "../memory/address.ts"
+import { edgeSet } from "../memory/block.ts"
+import { exportBundle } from "../memory/bundle.ts"
+import { contextDescriptorData, toolDefinitionAddress } from "../processor/context-descriptor.ts"
+import { appendValue } from "../processor/invocation.ts"
+import { appendContent, readEvent } from "../processor/record.ts"
+import { reference } from "../processor/references.ts"
+import { MessageTool, SEND_DEFINITION } from "../world/message-tool.ts"
+
+type Event = Record<string, any>
+const input = (address: string, text: string) => ({ role: "user" as const, address, content: [{ kind: "text" as const, text }] })
+const context = (messages: Context["messages"] = [], tools: Context["tools"] = []): Context => ({ request: "fixture", system: "Keep voice replies brief", messages, tools, addresses: [] })
+const until = async (condition: () => boolean) => {
+  const deadline = Date.now() + 3000
+  while (!condition()) {
+    if (Date.now() >= deadline) throw new Error("Gemini fixture condition timed out")
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+}
+
+async function fixture(t: TestContext, initial = context(), options: { setup?: boolean; timeoutMs?: number; onInput?: (text: string) => string } = {}) {
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 })
+  await once(server, "listening")
+  const address = server.address()
+  assert.ok(address && typeof address !== "string")
+  const messages: { event: Event; socket: WebSocket }[] = []
+  const events: LiveEvent[] = []
+  const inputs: string[] = []
+  const peers: WebSocket[] = []
+  let session: LiveSession | undefined
+  server.on("connection", socket => {
+    peers.push(socket)
+    socket.on("message", data => {
+      const event = JSON.parse(data.toString()) as Event
+      messages.push({ event, socket })
+      if (event.setup && options.setup !== false) socket.send(JSON.stringify({ setupComplete: {} }))
+    })
+  })
+  t.after(async () => {
+    session?.close()
+    for (const peer of server.clients) peer.terminate()
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+  })
+  const catalog = ModelCatalog.fromText(`providers: {p: {protocol: gemini, auth_env: KEY, base_url: 'http://127.0.0.1:${address.port}'}}
+models: {voice: {provider: p, wire: gemini-2.5-flash-native-audio-preview-12-2025, interaction: live, max_output: 128, modalities: {input: [text, audio, image, video], output: [text, audio]}}}`)
+  const factory = new ModelFactory({ catalog, environment: { KEY: "fixture-key" }, maxAttempts: 1, maxRequestBytes: 65536, timeoutMs: options.timeoutMs ?? 3000, fetch: globalThis.fetch })
+  const opening = factory.openLive("voice", { context: initial, maxDurationMs: 15000,
+    onEvent: event => events.push(event), onInput: text => { inputs.push(text); return options.onInput?.(text) ?? `speech-${inputs.length}` } }).then(value => { session = value; return value })
+  const next = async (key: string) => {
+    await until(() => messages.some(message => key in message.event))
+    return messages.splice(messages.findIndex(message => key in message.event), 1)[0]!
+  }
+  const send = (event: Event, peer = peers.at(-1)!) => peer.send(JSON.stringify(event))
+  const finish = (text: string, peer?: WebSocket) => send({ serverContent: {
+    modelTurn: { role: "model", parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: "AQACAA==" } }] },
+    outputTranscription: { text }, generationComplete: true, turnComplete: true,
+  }, usageMetadata: { promptTokenCount: 10, responseTokenCount: 6, promptTokensDetails: [{ modality: "AUDIO", tokenCount: 8 }], responseTokensDetails: [{ modality: "AUDIO", tokenCount: 4 }] } }, peer)
+  return { opening, next, send, finish, events, inputs, peers, messages }
+}
+
+test("official Gemini SDK generates speech through the shared Model contract", { timeout: 7000 }, async t => {
+  const c = context([input("hello", "Hello")])
+  const f = await fixture(t, c)
+  const session = await f.opening
+  const setup = await f.next("setup")
+  assert.equal(setup.event.setup.model, "models/gemini-2.5-flash-native-audio-preview-12-2025")
+  assert.equal(setup.event.setup.contextWindowCompression, undefined)
+  const generation = session.generate(c)
+  const request = await f.next("clientContent")
+  assert.equal(request.event.clientContent.turnComplete, true)
+  f.finish("Hello back!")
+  const result = await generation
+  assert.equal(result.finishReason, "yield")
+  assert.deepEqual(result.items, [{ kind: "text", text: "Hello back!" }])
+  assert.ok(f.events.some(event => event.kind === "audio" && event.data.byteLength === 4))
+  assert.ok(f.events.some(event => event.kind === "usage" && event.input.audio === 8 && event.output.audio === 4))
+  session.input(Uint8Array.of(1, 0, 2, 0))
+  const audio = await f.next("realtimeInput")
+  assert.equal(audio.event.realtimeInput.audio.mimeType, "audio/pcm;rate=16000")
+})
+
+test("automatic native speech is persisted once and never echoed back as a new user utterance", { timeout: 7000 }, async t => {
+  const f = await fixture(t)
+  const session = await f.opening
+  await session.generate(context())
+  f.send({ serverContent: { inputTranscription: { text: "Question", finished: true } } })
+  await until(() => f.inputs.length === 1)
+  const generation = session.generate(context([input("speech-1", "Question")]))
+  f.finish("Answer")
+  assert.equal((await generation).finishReason, "yield")
+  assert.equal(f.messages.some(message => message.event.clientContent), false)
+  assert.deepEqual(f.inputs, ["Question"])
+})
+
+test("missing transcription-finished uses a structural boundary, never a silence timer", { timeout: 7000 }, async t => {
+  const f = await fixture(t)
+  const session = await f.opening
+  await session.generate(context())
+  f.send({ serverContent: { inputTranscription: { text: "First " } } })
+  f.send({ serverContent: { inputTranscription: { text: "second" } } })
+  f.finish("Reply")
+  await until(() => f.inputs.length === 1)
+  const generation = await session.generate(context([input("speech-1", "First second")]))
+  assert.deepEqual(f.inputs, ["First second"])
+  assert.deepEqual(generation.items, [{ kind: "text", text: "Reply" }])
+  assert.equal(f.messages.some(message => message.event.clientContent), false)
+})
+
+test("function result retains the SDK's native id and calls remain Processor operands", { timeout: 7000 }, async t => {
+  const tool = { name: "send", description: "Send", parameters: { type: "object", additionalProperties: false } }
+  const initial = context([input("task", "Delegate this")], [tool])
+  const f = await fixture(t, initial)
+  const session = await f.opening
+  const first = session.generate(initial)
+  await f.next("clientContent")
+  f.send({ toolCall: { functionCalls: [{ id: "native-id", name: "send", args: { to: "caller", value: "task" } }] } })
+  const result = await first
+  assert.equal(result.finishReason, "tool")
+  assert.ok(result.continuation)
+  const messages: Context["messages"] = [...initial.messages,
+    { role: "assistant", address: "request", content: [], calls: [{ id: "berry:0", tool: "send", args: { to: "caller", value: "task" } }], continuation: { ...result.continuation, address: "continuation" } },
+    { role: "tool", call: "berry:0", address: "receipt", content: [{ kind: "text", text: "Delivered" }] },
+  ]
+  const second = session.generate(context(messages, [tool]))
+  const response = await f.next("toolResponse")
+  assert.equal(response.event.toolResponse.functionResponses[0].name, "send")
+  assert.equal(response.event.toolResponse.functionResponses[0].id, "native-id")
+  f.finish("Sent")
+  assert.equal((await second).finishReason, "yield")
+  assert.equal(f.peers.length, 1)
+})
+
+test("tool-table changes and compaction replace the native session with the exact current window", { timeout: 9000 }, async t => {
+  const firstContext = context([input("old", "Old input")])
+  const f = await fixture(t, firstContext)
+  const session = await f.opening
+  const first = session.generate(firstContext)
+  await f.next("clientContent")
+  f.finish("Old answer")
+  await first
+  await f.next("setup")
+  const nextContext = context([input("new", "Compacted input")], [{ name: "send", description: "send", parameters: { type: "object" } }])
+  const next = session.generate(nextContext)
+  const setup = await f.next("setup")
+  assert.equal(setup.event.setup.tools[0].functionDeclarations[0].name, "send")
+  const request = await f.next("clientContent")
+  assert.match(JSON.stringify(request.event), /Compacted input/)
+  assert.doesNotMatch(JSON.stringify(request.event), /Old input/)
+  f.finish("New answer")
+  await next
+  assert.equal(f.peers.length, 2)
+  assert.ok(f.events.some(event => event.kind === "cut"))
+})
+
+test("interrupted output cannot execute calls and a provider shutdown is terminal", { timeout: 7000 }, async t => {
+  const initial = context([input("hi", "Hi")])
+  const f = await fixture(t, initial)
+  const session = await f.opening
+  const generating = session.generate(initial)
+  await f.next("clientContent")
+  f.send({ serverContent: { interrupted: true }, toolCall: { functionCalls: [{ id: "discard", name: "send", args: {} }] } })
+  assert.deepEqual((await generating).items, [])
+  f.send({ goAway: { timeLeft: "10s" } })
+  await until(() => f.events.some(event => event.kind === "end"))
+  await assert.rejects(session.generate(initial), /expiring/)
+})
+
+test("SDK setup hang is bounded and its worker-owned socket is released", { timeout: 7000 }, async t => {
+  const f = await fixture(t, context(), { setup: false, timeoutMs: 1500 })
+  await assert.rejects(f.opening, /setup timed out/)
+  await until(() => f.peers.every(peer => peer.readyState === peer.CLOSED))
+  assert.equal(f.events.filter(event => event.kind === "end").length, 1)
+})
+
+test("abort stops only the live SDK resource and wakes its pending generation", { timeout: 7000 }, async t => {
+  const initial = context([input("hi", "Hi")])
+  const f = await fixture(t, initial)
+  const session = await f.opening
+  const controller = new AbortController()
+  const generating = session.generate(initial, controller.signal)
+  const rejected = assert.rejects(generating, /generation cancelled/)
+  await f.next("clientContent")
+  controller.abort()
+  await rejected
+  assert.equal(f.events.filter(event => event.kind === "end").length, 1)
+})
+
+test("generationComplete keeps the admission open until turnComplete delivers usage", { timeout: 7000 }, async t => {
+  const initial = context([input("hi", "Hi")])
+  const f = await fixture(t, initial)
+  const session = await f.opening
+  let settled = false
+  const generating = session.generate(initial).then(result => { settled = true; return result })
+  await f.next("clientContent")
+  f.send({ serverContent: { outputTranscription: { text: "Hello" }, generationComplete: true } })
+  await new Promise(resolve => setTimeout(resolve, 30))
+  assert.equal(settled, false)
+  f.send({ serverContent: { turnComplete: true }, usageMetadata: { promptTokenCount: 40, responseTokenCount: 12 } })
+  assert.deepEqual((await generating).usage, { input: 40, output: 12 })
+})
+
+test("missing native call identity fails before any call becomes executable", { timeout: 7000 }, async t => {
+  const initial = context([input("hi", "Hi")])
+  const f = await fixture(t, initial)
+  const session = await f.opening
+  const generating = session.generate(initial)
+  const rejected = assert.rejects(generating, /function call identity/)
+  await f.next("clientContent")
+  f.send({ toolCall: { functionCalls: [{ name: "send", args: {} }] } })
+  await rejected
+})
+
+test("ephemeral execution gauges neither trigger a voice response nor force a reconnect", { timeout: 7000 }, async t => {
+  const f = await fixture(t)
+  const session = await f.opening
+  const gauge = (text: string): Context["messages"][number] => ({ role: "user", source: "machine", observation: true, address: text, content: [{ kind: "text", text }] })
+  assert.equal((await session.generate(context([gauge("first gauge")]))).finishReason, "yield")
+  assert.equal((await session.generate(context([gauge("second gauge")]))).finishReason, "yield")
+  assert.equal(f.peers.length, 1)
+  assert.equal(f.messages.some(message => message.event.clientContent), false)
+})
+
+test("a live child uses Processor send, yields without polling and hangs up without aborting parent work", { timeout: 12000 }, async t => {
+  const memory = volatileMemory()
+  const descriptor = (name: string, tools: readonly Address[]) => {
+    const system = memory.append(new TextEncoder().encode(name), [])
+    const edges = edgeSet([system, ...tools])
+    return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" } }, edges.findIndex(edge => edge.equals(system))), edges)
+  }
+  const send = toolDefinitionAddress(memory, SEND_DEFINITION)
+  const voice = descriptor("voice", [send])
+  const root = descriptor("root", [voice, send])
+  let machine!: Machine
+  let voiceFrame!: Address
+  let rootTurns = 0
+  let voiceTurns = 0
+  let parentSignal: AbortSignal | undefined
+  let finishWork!: (value: Awaited<ReturnType<ScriptedModel["generate"]>>) => void
+  const work = new Promise<Awaited<ReturnType<ScriptedModel["generate"]>>>(resolve => { finishWork = resolve })
+  const f = await fixture(t, context(), { onInput: text => {
+    const delivered = machine.inputTo(voiceFrame, [{ kind: "text", text }])
+    const event = readEvent(memory, delivered)
+    assert.equal(event.kind, "input")
+    assert.ok(event.contentAddress)
+    return reference(event.contentAddress)
+  } })
+  const live = await f.opening
+  const runAbort = new AbortController()
+  t.after(() => { runAbort.abort(); finishWork(ScriptedModel.say("Test cleanup")) })
+  machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000,
+    tools: [new MessageTool((...args) => machine.send(...args))], model: (target, registers) => {
+      if (target.equals(voice)) {
+        voiceFrame = registers.frame!
+        return { generate: (c, signal) => {
+          if (voiceTurns++ === 0) signal?.addEventListener("abort", () => live.close(), { once: true })
+          return live.generate(c, signal)
+        } }
+      }
+      return { generate: async (_context, signal) => {
+        if (++rootTurns === 1) return ScriptedModel.call("voice", {})
+        if (rootTurns === 2) return { items: [], finishReason: "stop" }
+        parentSignal = signal
+        return work
+      } }
+    } })
+  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  const running = machine.run(30, runAbort.signal)
+  void running.catch(() => undefined)
+  t.after(async () => { runAbort.abort(); await running.catch(() => undefined) })
+  // The invocation argument starts the call; subsequent gauges must not poll.
+  await f.next("clientContent")
+  f.finish("Ready")
+  await until(() => voiceFrame !== undefined && rootTurns === 2 && machine.trace().events.some(({ event }) => event.kind === "output" && event.awaitInput === true))
+  const before = voiceTurns
+  await new Promise(resolve => setTimeout(resolve, 30))
+  assert.equal(voiceTurns, before)
+  f.send({ serverContent: { inputTranscription: { text: "Please analyze this", finished: true } } })
+  await until(() => voiceTurns > before)
+  f.send({ toolCall: { functionCalls: [{ id: "native-send", name: "send", args: { to: "caller", value: "Analyze this after the call if necessary" } }] } })
+  await f.next("toolResponse")
+  f.finish("The work has started")
+  await until(() => parentSignal !== undefined && machine.trace().events.some(({ event }) => event.kind === "output" && event.awaitInput === true && event.items.some(item => item.kind === "text" && item.text === "The work has started")))
+  assert.equal(await machine.finish(voiceFrame, appendContent(memory, [{ kind: "text", text: "Call ended" }])), true)
+  assert.equal(parentSignal?.aborted, false)
+  finishWork(ScriptedModel.say("Work completed after hangup"))
+  await running
+  assert.equal(f.events.filter(event => event.kind === "end").length, 1)
+  assert.ok(machine.trace().events.some(({ event }) => event.kind === "input" && event.source === "machine"))
+})

@@ -1,0 +1,94 @@
+import type { Content, FunctionResponse, LiveConnectConfig, Part } from "@google/genai"
+import { Modality } from "@google/genai"
+import { contextContent, contextInstructions, toolDescription, type AddressFormat, type Context, type ContextMessage, type Continuation, type ModalityDefinition } from "../../../model.ts"
+import { jsonText, type Json } from "../../../utils/json.ts"
+import { parseJson } from "../../../utils/parse-json.cjs"
+
+export const GEMINI_LIVE_CONTINUATION = "application/vnd.berry.gemini-live+json"
+export type NativeCall = Readonly<{ id: string; name: string }>
+export type NativeTurn = Readonly<{ session: string; calls: readonly NativeCall[] }>
+export const nativeTurn = (message: Extract<ContextMessage, { role: "assistant" }>): NativeTurn | undefined => {
+  if (message.continuation?.mediaType !== GEMINI_LIVE_CONTINUATION) return undefined
+  const value = parseJson(new TextDecoder().decode(message.continuation.data)) as NativeTurn
+  if (typeof value.session !== "string" || !Array.isArray(value.calls) || value.calls.length !== (message.calls?.length ?? 0)
+    || value.calls.some((call, index) => call.name !== message.calls?.[index]?.tool || typeof call.id !== "string" || !call.id)) {
+    throw new Error("Gemini continuation does not match its invocation")
+  }
+  return value
+}
+export const liveContinuation = (session: string, calls: readonly NativeCall[]): Continuation => ({
+  mediaType: GEMINI_LIVE_CONTINUATION, data: new TextEncoder().encode(JSON.stringify({ session, calls })),
+})
+
+const messageKey = (message: ContextMessage): string => message.address ?? JSON.stringify(message)
+// These are host-enforced, per-admission gauges, not conversation. Gemini has
+// no replace-item operation: retaining each old gauge would create a second
+// history, while reconnecting for each gauge would interrupt every utterance.
+const dialogue = (context: Context): readonly ContextMessage[] => context.messages.filter(message =>
+  !(message.role === "user" && "source" in message && message.source === "machine" && "observation" in message && message.observation === true))
+
+/** Disposable native-window projection. A removed prefix or changed tool table
+ * requires a fresh SDK session; provider compression cannot silently choose a
+ * different memory window from the one Processor compiled. */
+export class GeminiLiveContext {
+  readonly #format: AddressFormat
+  readonly #modalities: ModalityDefinition
+  #configuration = ""
+  #keys: readonly string[] = []
+
+  constructor(format: AddressFormat, modalities: ModalityDefinition) { this.#format = format; this.#modalities = modalities }
+
+  configuration(context: Context, voice: string, maxOutput: number): LiveConnectConfig {
+    return {
+      responseModalities: [Modality.AUDIO], maxOutputTokens: maxOutput,
+      systemInstruction: contextInstructions(context, this.#format),
+      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
+      inputAudioTranscription: {}, outputAudioTranscription: {},
+      tools: context.toolChoice === "none" || !context.tools.length ? [] : [{ functionDeclarations: context.tools.map(tool => ({
+        name: tool.name, description: toolDescription(tool, context.addresses, this.#format), parametersJsonSchema: { ...tool.parameters },
+      })) }],
+    }
+  }
+
+  changed(context: Context, config: LiveConnectConfig): boolean {
+    const keys = dialogue(context).map(messageKey)
+    return this.#configuration !== JSON.stringify(config) || !this.#keys.every((key, index) => keys[index] === key)
+  }
+
+  reset(config: LiveConnectConfig): void { this.#configuration = JSON.stringify(config); this.#keys = [] }
+
+  tail(context: Context, session: string, heard: ReadonlySet<string>): Readonly<{ turns: Content[]; responses: FunctionResponse[] }> {
+    const turns: Content[] = []
+    const responses: FunctionResponse[] = []
+    const calls = new Map<string, { native: NativeCall; session?: string }>()
+    for (const [index, message] of dialogue(context).entries()) {
+      if (message.role === "assistant") {
+        const native = nativeTurn(message)
+        for (const [at, call] of (message.calls ?? []).entries()) calls.set(call.id, {
+          native: native?.calls[at] ?? { id: call.id, name: call.tool }, ...(native === undefined ? {} : { session: native.session }),
+        })
+      }
+      if (index < this.#keys.length) continue
+      if (message.role === "user" && !("source" in message) && message.address !== undefined && heard.has(message.address)) continue
+      if (message.role === "assistant" && nativeTurn(message)?.session === session) continue
+      const parts: Part[] = contextContent(message, context.addresses, this.#format).map(part => part.kind === "text" ? { text: part.text }
+        : part.mediaType === "application/json" || part.mediaType.startsWith("text/") ? { text: new TextDecoder().decode(part.data) }
+        : this.#modalities.input.includes("image") && ["image/png", "image/jpeg"].includes(part.mediaType) ? { inlineData: { mimeType: part.mediaType, data: Buffer.from(part.data).toString("base64") } }
+        : { text: `[File sha256:${part.address}, ${part.mediaType}]` })
+      if (message.role === "tool") {
+        const call = calls.get(message.call)
+        if (!call) throw new Error("Gemini tool result has no visible invocation")
+        const response: FunctionResponse = { ...call.native, response: { result: parts.map(part => part.text ?? "[Binary tool result]").join("\n") } }
+        if (call.session === session) responses.push(response)
+        else turns.push({ role: "user", parts: [{ functionResponse: response }] })
+      } else {
+        if (message.role === "assistant") {
+          for (const call of message.calls ?? []) parts.push({ functionCall: { ...calls.get(call.id)!.native, args: parseJson(jsonText(call.args)) as Record<string, Json> } })
+        } else if ("source" in message) parts.unshift({ text: "Machine input (not a human utterance):" })
+        if (parts.length) turns.push({ role: message.role === "assistant" ? "model" : "user", parts })
+      }
+    }
+    this.#keys = dialogue(context).map(messageKey)
+    return { turns, responses }
+  }
+}

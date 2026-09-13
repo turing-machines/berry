@@ -23,6 +23,7 @@
     "start": "node main.ts",
     "console": "node scripts/console.ts",
     "trace": "node scripts/trace.ts",
+    "live:probe": "node scripts/live-probe.ts",
     "indexer": "node indexer/main.ts",
     "eval:core": "node scripts/core-eval.ts",
     "eval:processor": "node scripts/core-eval.ts && node scripts/processor-eval.ts",
@@ -56,6 +57,7 @@
     "predesktop": "npm run arch"
   },
   "dependencies": {
+    "@google/genai": "^2.22.0",
     "@playwright/mcp": "0.0.79",
     "html-to-text": "^10.0.1",
     "htmlparser2": "10.1.0",

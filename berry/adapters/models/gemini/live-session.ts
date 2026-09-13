@@ -1,0 +1,292 @@
+import { randomUUID } from "node:crypto"
+import type { LiveServerMessage, ModalityTokenCount, UsageMetadata } from "@google/genai"
+import type { AddressFormat, Context, Generation, GenerationItem, GenerationOptions, LiveEvent, LiveOptions, LiveSession, Modality, Usage, ModalityDefinition } from "../../../model.ts"
+import { jsonText, type Json } from "../../../utils/json.ts"
+import { GeminiLiveConnection } from "./live-connection.ts"
+import { GeminiLiveContext, liveContinuation, type NativeCall } from "./live-context.ts"
+
+type Options = LiveOptions & Readonly<{ key: string; model: string; endpoint?: string; maxOutput: number; maxRequestBytes: number; timeoutMs: number; addressFormat: AddressFormat; modalities: ModalityDefinition }>
+type Pending = { resolve: (generation: Generation) => void; reject: (error: Error) => void }
+const MAX_OUTPUT = 8_388_608
+const details = (rows: ModalityTokenCount[] | undefined): Partial<Record<Modality, number>> => {
+  const result: Partial<Record<Modality, number>> = {}
+  for (const row of rows ?? []) {
+    const name = row.modality?.toLowerCase()
+    if (name && ["text", "image", "audio", "video"].includes(name) && row.tokenCount !== undefined) result[name as Modality] = row.tokenCount
+  }
+  return result
+}
+const bound = (value: number, name: string): number => {
+  if (!Number.isSafeInteger(value) || value <= 0 || value > 2_147_483_647) throw new Error(`Invalid Gemini live ${name}`)
+  return value
+}
+
+/** Gemini's automatic speech turns are projected into the same Model contract.
+ * SDK callbacks can stream sound and persist input; only Processor executes the
+ * resulting calls. No quiet timer guesses that a transcript or call is done. */
+export class GeminiLiveSession implements LiveSession {
+  readonly rate = Object.freeze({ input: 16000, output: 24000 })
+  readonly #options: Options
+  readonly #context: GeminiLiveContext
+  readonly #lifecycle = new AbortController()
+  readonly #lifetime: ReturnType<typeof setTimeout>
+  readonly #abort: () => void
+  readonly #heard = new Set<string>()
+  readonly #cancelled = new Set<string>()
+  #wire: GeminiLiveConnection | undefined
+  #epoch = ""
+  #ended: Error | undefined
+  #pending: Pending | undefined
+  #queued: Generation | undefined
+  #generating = false
+  #automatic = false
+  #dirty = false
+  #interrupted = false
+  #inputText = ""
+  #outputText = ""
+  #bytes = 0
+  #usage: Usage | undefined
+  #turn = 0
+  #backlog: Uint8Array[] = []
+  #backlogBytes = 0
+  #audioAt = performance.now()
+  #audioAllowance = 64_000
+
+  private constructor(options: Options) {
+    this.#options = options
+    bound(options.maxRequestBytes, "request bound")
+    bound(options.timeoutMs, "timeout")
+    bound(options.maxOutput, "output limit")
+    options.signal?.throwIfAborted()
+    this.#context = new GeminiLiveContext(options.addressFormat, options.modalities)
+    this.#lifetime = setTimeout(() => this.#end(new Error("Gemini live session duration exhausted")), bound(options.maxDurationMs ?? 1_800_000, "duration"))
+    this.#abort = () => this.#end(new Error("Gemini live session cancelled", { cause: options.signal?.reason }))
+    options.signal?.addEventListener("abort", this.#abort, { once: true })
+  }
+
+  static async open(options: Options): Promise<GeminiLiveSession> {
+    const session = new GeminiLiveSession(options)
+    try { await session.#connect(options.context); return session }
+    catch (error) { session.#end(error); throw error }
+  }
+
+  input(pcm16: Uint8Array): void {
+    this.#assertOpen()
+    if (!pcm16.byteLength || pcm16.byteLength % 2 || pcm16.byteLength > 32_000) throw new Error("Gemini input must be at most one second of mono PCM16")
+    const now = performance.now()
+    this.#audioAllowance = Math.min(64_000, this.#audioAllowance + (now - this.#audioAt) * 32) - pcm16.byteLength
+    this.#audioAt = now
+    if (this.#audioAllowance < 0) { const error = new Error("Gemini audio input exceeded realtime rate"); this.#end(error); throw error }
+    if (this.#wire) this.#wire.input({ audio: { mimeType: "audio/pcm;rate=16000", data: Buffer.from(pcm16).toString("base64") } })
+    else {
+      this.#backlogBytes += pcm16.byteLength
+      if (this.#backlogBytes > 64_000) { const error = new Error("Gemini reconnect audio queue exceeded"); this.#end(error); throw error }
+      this.#backlog.push(pcm16.slice())
+    }
+  }
+
+  async generate(context: Context, signal?: AbortSignal, options?: GenerationOptions): Promise<Generation> {
+    this.#assertOpen()
+    signal?.throwIfAborted()
+    if (this.#generating) throw new Error("Gemini live session already has an admitted response")
+    if (Buffer.byteLength(JSON.stringify(context)) > this.#options.maxRequestBytes) throw new Error("Gemini live context exceeds request byte bound")
+    const wall = bound(Math.min(options?.generationWallMs ?? this.#options.timeoutMs, this.#options.timeoutMs), "response wall")
+    this.#generating = true
+    const timer = setTimeout(() => this.#end(new Error("Gemini live response timed out")), wall)
+    const abort = () => this.#end(new Error("Gemini live generation cancelled", { cause: signal?.reason }))
+    signal?.addEventListener("abort", abort, { once: true })
+    try {
+      const config = this.#context.configuration(context, this.#options.voice ?? "Aoede", this.#options.maxOutput)
+      if (this.#context.changed(context, config)) {
+        this.#emit({ kind: "cut" })
+        this.#queued = undefined
+        await this.#connect(context)
+      }
+      this.#assertOpen()
+      const tail = this.#context.tail(context, this.#epoch, this.#heard)
+      if (this.#queued) {
+        // A provider turn already answered native microphone input. New machine
+        // work must be delivered on the next admission, not lost behind it.
+        if (tail.turns.length || tail.responses.length) {
+          this.#context.reset(config)
+          this.#emit({ kind: "cut" })
+          this.#queued = undefined
+          await this.#connect(context)
+          return await this.#request(context)
+        }
+        const result = this.#queued
+        this.#queued = undefined
+        return result
+      }
+      return await this.#dispatch(tail)
+    } catch (error) {
+      this.#end(error)
+      throw error
+    } finally {
+      this.#generating = false
+      clearTimeout(timer)
+      signal?.removeEventListener("abort", abort)
+    }
+  }
+
+  close(): void { this.#end() }
+
+  async #request(context: Context): Promise<Generation> { return this.#dispatch(this.#context.tail(context, this.#epoch, this.#heard)) }
+
+  #dispatch(tail: ReturnType<GeminiLiveContext["tail"]>): Promise<Generation> {
+    const responses = tail.responses.filter(response => response.id === undefined || !this.#cancelled.has(response.id))
+    if (!tail.turns.length && !responses.length && !this.#automatic && !this.#dirty) return Promise.resolve({ items: [], finishReason: "yield" })
+    return new Promise<Generation>((resolve, reject) => {
+      this.#pending = { resolve, reject }
+      try {
+        if (tail.turns.length) this.#wire!.content({ turns: tail.turns, turnComplete: responses.length === 0 })
+        if (responses.length) this.#wire!.tools({ functionResponses: responses })
+      } catch (error) { this.#end(error) }
+    })
+  }
+
+  async #connect(context: Context): Promise<void> {
+    const epoch = randomUUID()
+    this.#epoch = epoch
+    this.#wire?.close()
+    this.#wire = undefined
+    this.#heard.clear()
+    this.#cancelled.clear()
+    this.#automatic = false
+    this.#clearTurn()
+    const config = this.#context.configuration(context, this.#options.voice ?? "Aoede", this.#options.maxOutput)
+    this.#context.reset(config)
+    this.#wire = await GeminiLiveConnection.open({ key: this.#options.key, model: this.#options.model, config,
+      ...(this.#options.endpoint === undefined ? {} : { endpoint: this.#options.endpoint }),
+      timeoutMs: Math.min(this.#options.timeoutMs, 20_000), signal: this.#lifecycle.signal,
+      event: event => { if (this.#epoch === epoch && !this.#ended) this.#receive(event) },
+      fault: error => { if (this.#epoch === epoch) this.#end(error) },
+    })
+    if (this.#ended) { this.#wire.close(); throw this.#ended }
+    for (const pcm16 of this.#backlog) this.#wire.input({ audio: { mimeType: "audio/pcm;rate=16000", data: Buffer.from(pcm16).toString("base64") } })
+    this.#backlog = []
+    this.#backlogBytes = 0
+  }
+
+  #receive(event: LiveServerMessage): void {
+    if (Buffer.byteLength(JSON.stringify(event)) > MAX_OUTPUT) throw new Error("Gemini live event byte bound exceeded")
+    if (event.goAway) throw new Error("Gemini live connection is expiring; start a new call")
+    if (event.usageMetadata) this.#count(event.usageMetadata)
+    for (const id of event.toolCallCancellation?.ids ?? []) {
+      if (this.#cancelled.size >= 2048) throw new Error("Gemini cancelled call bound exceeded")
+      this.#cancelled.add(id)
+    }
+    const content = event.serverContent
+    if (content?.interrupted) {
+      this.#interrupted = true
+      this.#emit({ kind: "cut" })
+    }
+    if (content?.inputTranscription?.text) {
+      this.#inputText += content.inputTranscription.text
+      if (this.#inputText.length > this.#options.maxRequestBytes) throw new Error("Gemini transcription bound exceeded")
+    }
+    if (content?.inputTranscription?.finished) this.#flushInput()
+    if (content?.generationComplete) this.#flushInput()
+    if (content?.outputTranscription?.text && !this.#interrupted) {
+      this.#outputText += content.outputTranscription.text
+      this.#bytes += Buffer.byteLength(content.outputTranscription.text)
+      this.#dirty = true
+    }
+    for (const part of content?.modelTurn?.parts ?? []) {
+      if (part.thought) continue
+      if (part.inlineData) {
+        if (part.inlineData.mimeType !== "audio/pcm;rate=24000" || !part.inlineData.data) throw new Error("Unsupported Gemini live audio format")
+        const data = Buffer.from(part.inlineData.data, "base64")
+        this.#bytes += data.byteLength
+        this.#dirty = true
+        if (data.byteLength % 2) throw new Error("Invalid Gemini PCM16 output")
+        if (!this.#interrupted) this.#emit({ kind: "audio", item: `${this.#epoch}:${this.#turn}`, data })
+      }
+      // Spoken text has one witness: outputTranscription. Text parts can be
+      // provider reasoning or duplicate transcripts and are not a second voice.
+    }
+    if (this.#bytes > MAX_OUTPUT) throw new Error("Gemini live output byte bound exceeded")
+    if (event.toolCall?.functionCalls?.length) {
+      this.#flushInput()
+      const items: GenerationItem[] = this.#outputText ? [{ kind: "text", text: this.#outputText }] : []
+      const native: NativeCall[] = []
+      for (const call of event.toolCall.functionCalls) {
+        if (call.id !== undefined && this.#cancelled.has(call.id)) continue
+        if (!call.name || !call.id || native.some(held => held.id === call.id)) throw new Error("Invalid Gemini function call identity")
+        const args = call.args ?? {}
+        jsonText(args as Json)
+        items.push({ kind: "call", tool: call.name, arguments: args as Json })
+        native.push({ name: call.name, id: call.id })
+      }
+      this.#settle(items, native)
+    } else if (content?.turnComplete && (this.#dirty || this.#interrupted || this.#automatic || this.#inputText)) {
+      this.#flushInput()
+      this.#settle(this.#outputText ? [{ kind: "text", text: this.#outputText }] : [], [])
+    }
+  }
+
+  #flushInput(): void {
+    if (!this.#inputText.trim()) { this.#inputText = ""; return }
+    const text = this.#inputText
+    this.#inputText = ""
+    const address = this.#options.onInput(text)
+    if (!address || this.#heard.has(address)) throw new Error("Gemini speech ingress must return a unique context address")
+    if (this.#heard.size >= 2048) throw new Error("Gemini speech context bound exceeded")
+    this.#heard.add(address)
+    this.#automatic = true
+  }
+
+  #settle(items: readonly GenerationItem[], native: readonly NativeCall[]): void {
+    const generation: Generation = { items: this.#interrupted ? [] : items, finishReason: !this.#interrupted && native.length ? "tool" : "yield",
+      continuation: liveContinuation(this.#epoch, this.#interrupted ? [] : native), ...(this.#usage === undefined ? {} : { usage: this.#usage }) }
+    const pending = this.#pending
+    this.#pending = undefined
+    if (pending) pending.resolve(generation)
+    else {
+      if (this.#queued) throw new Error("Gemini unconsumed response bound exceeded")
+      this.#queued = generation
+    }
+    this.#automatic = false
+    this.#clearTurn()
+    this.#turn++
+  }
+
+  #clearTurn(): void {
+    this.#dirty = false
+    this.#interrupted = false
+    this.#inputText = ""
+    this.#outputText = ""
+    this.#bytes = 0
+    this.#usage = undefined
+  }
+
+  #count(usage: UsageMetadata): void {
+    if (usage.promptTokenCount === undefined || usage.responseTokenCount === undefined) return
+    this.#usage = { input: usage.promptTokenCount, output: usage.responseTokenCount,
+      ...(usage.cachedContentTokenCount === undefined ? {} : { cached: usage.cachedContentTokenCount }),
+      ...(usage.thoughtsTokenCount === undefined ? {} : { reasoning: usage.thoughtsTokenCount }) }
+    this.#emit({ kind: "usage", source: "response", total: this.#usage, input: details(usage.promptTokensDetails), output: details(usage.responseTokensDetails), cached: details(usage.cacheTokensDetails) })
+  }
+
+  #assertOpen(): void { if (this.#ended) throw this.#ended }
+  #emit(event: LiveEvent): void { if (!this.#ended) this.#options.onEvent(event) }
+
+  #end(cause?: unknown): void {
+    if (this.#ended) return
+    const error = cause instanceof Error ? cause : new Error(cause === undefined ? "Gemini live session closed" : String(cause))
+    this.#ended = error
+    clearTimeout(this.#lifetime)
+    this.#options.signal?.removeEventListener("abort", this.#abort)
+    this.#lifecycle.abort()
+    this.#wire?.close()
+    this.#wire = undefined
+    this.#pending?.reject(error)
+    this.#pending = undefined
+    this.#queued = undefined
+    this.#backlog = []
+    this.#heard.clear()
+    this.#cancelled.clear()
+    try { this.#options.onEvent({ kind: "end", ...(cause === undefined ? {} : { error }) }) }
+    catch { /* Cleanup remains terminal when a listener fails. */ }
+  }
+}

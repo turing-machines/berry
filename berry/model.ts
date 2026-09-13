@@ -175,6 +175,39 @@ export interface Model {
   generate(context: Context, signal?: AbortSignal, options?: GenerationOptions): Promise<Generation>
 }
 
+/** Interaction and media formats are independent: audio input alone does not
+ * imply a persistent, duplex connection. */
+export type ModelInteraction = "request" | "live"
+
+export type LiveEvent =
+  | Readonly<{ kind: "audio"; item: string; data: Uint8Array }>
+  | Readonly<{ kind: "cut" }>
+  | Readonly<{ kind: "usage"; source: "response" | "transcription"; total: Usage;
+      input: Partial<Record<Modality, number>>; output: Partial<Record<Modality, number>>; cached: Partial<Record<Modality, number>> }>
+  | Readonly<{ kind: "transcriptionUsage"; seconds: number }>
+  | Readonly<{ kind: "end"; error?: Error }>
+
+export type LiveOptions = Readonly<{
+  /** Initial window is available before opening the media connection. */
+  context: Context
+  /** Persist settled speech through ordinary addressed input, returning its
+   * Context message address. The host owns the graph; the adapter owns no head. */
+  onInput: (text: string) => string
+  onEvent: (event: LiveEvent) => void
+  signal?: AbortSignal
+  maxDurationMs?: number
+  voice?: string
+}>
+
+/** One live session per computation. Audio moves continuously; responses enter
+ * Processor only through generate. A provider with automatic turns may produce
+ * media while the adapter waits for the next snapshot admission. */
+export interface LiveSession extends Model {
+  readonly rate: Readonly<{ input: number; output: number }>
+  input(pcm16: Uint8Array): void
+  close(): void
+}
+
 /** The limit a generation carries when the wall fell with nothing visible, hidden reasoning or silence: the adapter
  * names it, the processor rejects with it and the governor reads it back, one spelling. The words carry the fact and
  * the road: the working goes into words, a note or one cheap observation, so a wall loses nothing. */

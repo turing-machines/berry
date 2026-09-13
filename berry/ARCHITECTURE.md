@@ -782,6 +782,43 @@ are unavailable to this model. OpenRouter native PDF requests explicitly require
 its native parser, never an implicit paid OCR fallback. Unsupported documents
 are processed by model-selected Computer programs, described by the ordinary
 document-work descriptor; neither Processor nor load extracts document text.
+
+Persistent interaction is independent of media modality. Catalog rows declare
+`interaction: live`; ordinary model pickers and `ModelFactory.create` admit only
+request models. `ModelFactory.openLive` creates a separate session resource for
+an already compiled frame window. `LiveSession` implements the same `Model`
+port: complete calls become ordinary Generation operands, spoken responses yield,
+and PCM, playback cuts and modality-specific usage travel through a separate
+event sink. A transcript enters through the host's addressed-input callback;
+the adapter receives its saved Context address and never owns Memory or a head.
+An audio transcript whose native input already exists is not replayed as another
+human utterance. Output audio is generated audio, not proof of actual playback.
+
+Vendor SDKs own their protocols: `openai` Realtime and `@google/genai` Live.
+OpenAI disables automatic responses and uses an explicit input window on each
+response, with native microphone-item references only while they remain visible.
+Gemini has automatic speech turns and a session-level tool table. Its adapter
+retains the conversation prefix and native IDs; changed tools or removed dialogue
+require a fresh SDK connection seeded from the current window. Ephemeral,
+host-enforced execution gauges are excluded from Gemini's persistent dialogue;
+they must not become repeated speech prompts or force a reconnect every step.
+Provider compression and automatic replay of an ambiguous write are disabled.
+Only structurally complete call operands reach Processor, using the same JSON
+structure check as request/response models. No SDK callback executes tools.
+
+Gemini's SDK setup wait runs in a bounded worker resource because its Session
+handle is unavailable until setup completes. Terminating that resource releases
+even an unfinished handshake; worker placement changes no frame or model
+semantics. PCM queues, response bytes, setup, generation and session durations
+have explicit bounds. Old-connection callbacks are fenced during replacement.
+Gemini speech settles at `turnComplete`, including trailing usage, rather than
+`generationComplete`; tool batches settle on their structural call event. Usage
+events also preserve text/audio/image token details for hosted reconciliation.
+Provider shutdown or GoAway is explicit; an old graph cannot silently redial.
+These adapters do not yet expose product calls: authenticated media admission,
+WebRTC, incremental hosted billing and common Glass call controls remain separate
+composition and transport work.
+
 Connected results and executor failures use bounded Block projection. Normally
 completed context results use the final-message projection described below.
 An untruncated Block whose JSON notation reconstructs its complete identity,

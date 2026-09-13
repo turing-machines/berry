@@ -14,6 +14,9 @@
 # the floor reads as a model that halts mid-task.
 #
 providers:
+  gemini:
+    protocol: gemini
+    auth_env: GEMINI_API_KEY
   openai:
     protocol: openai
     auth_env: OPENAI_API_KEY
@@ -22,6 +25,23 @@ providers:
     auth_env: OPENROUTER_API_KEY
 
 models:
+  # https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash-native-audio-preview-12-2025
+  gemini-live:
+    provider: gemini
+    wire: gemini-2.5-flash-native-audio-preview-12-2025
+    interaction: live
+    modalities: {input: [text, image, audio, video], output: [text, audio]}
+    context: 131072
+    max_output: 8192
+  # Duplex transport is explicit and never offered as an ordinary chat model.
+  # https://developers.openai.com/api/docs/models/gpt-realtime
+  gpt-realtime:
+    provider: openai
+    wire: gpt-realtime
+    interaction: live
+    modalities: {input: [text, image, audio], output: [text, audio]}
+    context: 32000
+    max_output: 4096
   # The OpenAI rows ride the router: one key serves the whole catalog.
   gpt-5:
     provider: openrouter

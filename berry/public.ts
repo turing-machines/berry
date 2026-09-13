@@ -5,6 +5,7 @@ export type { AccessPolicy, AccessRequest, AccessDecision } from "./server/acces
 export { ModelCatalog } from "./adapters/models/model-catalog.ts"
 export { ModelFactory, type ModelFactoryOptions } from "./adapters/models/model-factory.ts"
 export type { Model, Generation, GenerationOptions, Context } from "./model.ts"
+export type { LiveSession, LiveOptions, LiveEvent, ModelInteraction } from "./model.ts"
 export { Modalities, MODALITIES, type Modality, type ModalityDefinition } from "./model.ts"
 export type { Computer, ComputerProcess, ComputerLaunch, ComputerEvent } from "./world/computer.ts"
 export type { Files, FileValue, FileStat } from "./world/files.ts"

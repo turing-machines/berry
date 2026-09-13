@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { parse } from "yaml"
-import { Modalities, REASONING_EFFORTS, ADDRESS_FORMATS, type AddressFormat, type ReasoningEffort } from "../../model.ts"
+import { Modalities, REASONING_EFFORTS, ADDRESS_FORMATS, type AddressFormat, type ReasoningEffort, type ModelInteraction } from "../../model.ts"
 
 /**
  * The model catalog: the machine's parts list for its compute organ. A
@@ -9,7 +9,7 @@ import { Modalities, REASONING_EFFORTS, ADDRESS_FORMATS, type AddressFormat, typ
  * key — it names the environment variable that does.
  */
 
-type Protocol = "openai" | "openrouter"
+type Protocol = "openai" | "openrouter" | "gemini"
 
 type Provider = Readonly<{
   protocol: Protocol
@@ -35,6 +35,7 @@ type ModelEntry = Readonly<{
    * vendor's own host dropped none in 16 — so an entry may pin the hosts it runs on, in order, no fallback beyond. */
   upstream?: readonly string[]
   modalities: Modalities
+  interaction: ModelInteraction
   /** Presentation is chosen for the model; it does not change graph identity. */
   addressFormat: AddressFormat
 }>
@@ -68,8 +69,8 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
     if (!isRecord(raw)) refuse(`providers.${name}`, "a mapping")
     const held = raw as { [key: string]: unknown }
     const protocol = held["protocol"]
-    if (protocol !== "openai" && protocol !== "openrouter") {
-      refuse(`providers.${name}.protocol`, `unknown protocol ${String(protocol)} — known: openai, openrouter`)
+    if (protocol !== "openai" && protocol !== "openrouter" && protocol !== "gemini") {
+      refuse(`providers.${name}.protocol`, `unknown protocol ${String(protocol)} — known: openai, openrouter, gemini`)
     }
     const authEnv = held["auth_env"]
     if (typeof authEnv !== "string" || authEnv === "") {
@@ -119,6 +120,12 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
     try { modalities = new Modalities(held["modalities"]) }
     catch (error) { refuse(`models.${name}.modalities`, String(error)) }
     if (!modalities!.input.length || !modalities!.output.length) refuse(`models.${name}.modalities`, "input and output must be non-empty")
+    const interaction = held["interaction"] ?? "request"
+    if (interaction !== "request" && interaction !== "live") refuse(`models.${name}.interaction`, "expected request or live")
+    if (interaction === "live" && ((provider as Provider).protocol === "openrouter" || !modalities!.input.includes("audio") || !modalities!.output.includes("audio"))) {
+      refuse(`models.${name}.interaction`, "live requires a direct endpoint and audio input/output")
+    }
+    if ((provider as Provider).protocol === "gemini" && interaction !== "live") refuse(`models.${name}.interaction`, "the Gemini adapter currently supports live interaction")
     const addressFormat = held["address_format"] ?? "line"
     if (!(ADDRESS_FORMATS as readonly unknown[]).includes(addressFormat)) refuse(`models.${name}.address_format`, `expected ${ADDRESS_FORMATS.join(", ")}`)
     models.set(name, {
@@ -127,6 +134,7 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
       maxOutput,
       ...(context === undefined ? {} : { context }),
       modalities: modalities!,
+      interaction: interaction as ModelInteraction,
       addressFormat: addressFormat as AddressFormat,
       ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort as ReasoningEffort }),
       ...(reasoningFloor === undefined ? {} : { reasoningFloor: reasoningFloor as ReasoningEffort }),
@@ -158,7 +166,7 @@ export class ModelCatalog {
     return entry
   }
 
-  names(): readonly string[] {
-    return Object.freeze([...this.#models.keys()])
+  names(interaction?: ModelInteraction): readonly string[] {
+    return Object.freeze([...this.#models].filter(([, entry]) => interaction === undefined || entry.interaction === interaction).map(([name]) => name))
   }
 }

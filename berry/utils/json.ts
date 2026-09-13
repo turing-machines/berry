@@ -2,6 +2,24 @@ import { parseJson } from "./parse-json.cjs"
 import { decodeUtf8, encodeUtf8 } from "./utf8.ts"
 export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json }
 
+/** Repair can normalize a provider's spelling only after every opened
+ * container and quoted string closed. It must never complete a cut operand. */
+export const jsonStructureComplete = (source: string): boolean => {
+  const closing: string[] = []
+  let quote: string | undefined
+  let opened = false
+  for (let at = 0; at < source.length; at += 1) {
+    const char = source[at]!
+    if (quote !== undefined) {
+      if (char === "\\") at++
+      else if (char === quote) quote = undefined
+    } else if (char === '"' || char === "'") quote = char
+    else if (char === "{" || char === "[") { closing.push(char === "{" ? "}" : "]"); opened = true }
+    else if (char === "}" || char === "]") { if (closing.pop() !== char) return false }
+  }
+  return opened && closing.length === 0 && quote === undefined
+}
+
 const scalar = (value: string): string => {
   for (let at = 0; at < value.length; at += 1) {
     const unit = value.charCodeAt(at)

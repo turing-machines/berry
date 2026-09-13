@@ -114,7 +114,7 @@ class Runtime {
     const diagnostics = new Diagnostics(this.logger, () => performance.now())
     const memory = new Memory(new FileStorage(join(directory, "blocks"), options.storageReserve), diagnostics.observe)
     const catalog = options.catalog ?? ModelCatalog.fromFile(join(ROOT, "catalog", "models.yaml"))
-    this.modelNames = catalog.names()
+    this.modelNames = catalog.names("request")
     // Under a deadline the road is retried while the run has clock: a provider's outage is waited out rather than
     // faulted on with time to spare (caffe-cifar-10 2026-09-09: five server errors in 300 s, the run faulted with
     // 1100 s left); without a deadline the patience is five minutes.

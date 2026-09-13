@@ -2,7 +2,7 @@ import type { FunctionTool, Response, ResponseInputItem } from "openai/resources
 import { ResponsesDialect } from "./responses-dialect.ts"
 import { ResponsesMedia, type ResponsesMediaOptions } from "./responses-media.ts"
 import { parseJson } from "../../../utils/parse-json.cjs"
-import { decodeJson, encodeJson, jsonObject, jsonText, type Json } from "../../../utils/json.ts"
+import { decodeJson, encodeJson, jsonObject, jsonText, jsonStructureComplete, type Json } from "../../../utils/json.ts"
 import { decodeBase64, encodeBase64 } from "../../../utils/base64.ts"
 import type { Context, ContextMessage, Generation, GenerationItem, MessagePart } from "../../../model.ts"
 import { addressLabel, addressClosing, bareContent, contextContent, invocationMetadata, toolDescription, type AddressFormat } from "../../../model.ts"
@@ -40,22 +40,6 @@ const parsedArguments = (value: Json | undefined): Json => {
   return parsed
 }
 
-const whole = (source: string): boolean => {
-  let depth = 0
-  let quote: string | undefined
-  let opened = false
-  for (let at = 0; at < source.length; at += 1) {
-    const char = source[at] as string
-    if (quote !== undefined) {
-      if (char === "\\") at += 1
-      else if (char === quote) quote = undefined
-    } else if (char === '"' || char === "'") quote = char
-    else if (char === "{" || char === "[") { depth += 1; opened = true }
-    else if (char === "}" || char === "]") depth -= 1
-  }
-  return opened && depth === 0 && quote === undefined
-}
-
 const outputItems = (output: readonly Json[], incomplete: Readonly<Record<string, Json>>[], dialect: ResponsesDialect): GenerationItem[] => {
   const shown = dialect.text(output)
   return output.flatMap((value): GenerationItem[] => {
@@ -64,7 +48,7 @@ const outputItems = (output: readonly Json[], incomplete: Readonly<Record<string
     if (item["type"] === "function_call") {
       let args: Json
       try {
-        if (!whole(text(item["arguments"], "arguments"))) throw new Error("Responses argument structure is incomplete")
+        if (!jsonStructureComplete(text(item["arguments"], "arguments"))) throw new Error("Responses argument structure is incomplete")
         args = parsedArguments(item["arguments"])
       } catch {
         incomplete.push(item)
