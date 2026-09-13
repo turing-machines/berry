@@ -1,3 +1,16 @@
+const os = require("node:os")
+
+// Platform names are API identifiers, not architecture. Query the native OS
+// separately from the application's architecture (which may be emulated).
+function installationLabel(system = os, applicationArchitecture = process.arch) {
+  const platform = system.platform()
+  const name = { win32: "Windows", darwin: "macOS", linux: "Linux" }[platform] ?? system.type()
+  const machine = system.machine()
+  const architecture = { AMD64: "x64", x86_64: "x64", aarch64: "arm64", ARM64: "arm64" }[machine] ?? machine
+  const host = system.hostname().replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 32)
+  return `${host || "Berry Desktop"} · ${name} · ${architecture}${architecture === applicationArchitecture ? "" : ` (app ${applicationArchitecture})`}`.slice(0, 80)
+}
+
 /** Account UI and local inference use different credentials, even on the same computer. */
 class InstallationClient {
   #origin
@@ -39,7 +52,7 @@ class InstallationClient {
       try { paired = (await this.#request(`/api/installations/${old.installationId}/credentials`, { token: signed.bearer, signal })).data }
       catch (error) { if (error.status !== 404) throw error }
     }
-    if (!paired) paired = (await this.#request("/api/installations", { token: signed.bearer, body: { label: `Berry Desktop (${process.platform})` }, signal })).data
+    if (!paired) paired = (await this.#request("/api/installations", { token: signed.bearer, body: { label: installationLabel() }, signal })).data
     try { await this.#request("/api/account/trial", { token: signed.bearer, body: {}, signal }) }
     catch (error) { if (![402, 403, 409].includes(error.status)) throw error }
     const provisional = { kind: "cloud", origin: this.#origin, accountId, email: signed.data.user.email,
@@ -49,7 +62,7 @@ class InstallationClient {
 
   async renew(configuration, signal) {
     if (configuration.origin !== this.#origin) throw new Error("Installation belongs to another account server.")
-    const { data } = await this.#request("/api/installations/renew", { token: configuration.token, signal })
+    const { data } = await this.#request("/api/installations/renew", { token: configuration.token, body: { label: installationLabel() }, signal })
     if (data.accountId !== configuration.accountId || data.installation.id !== configuration.installationId) throw new Error("Installation identity changed.")
     const next = { ...configuration, expiresAt: data.installation.expiresAt, runtime: data.runtime }
     if (!InstallationClient.valid(next)) throw new Error("Invalid installation configuration.")
@@ -86,4 +99,4 @@ class InstallationClient {
   }
 }
 
-module.exports = { InstallationClient }
+module.exports = { InstallationClient, installationLabel }

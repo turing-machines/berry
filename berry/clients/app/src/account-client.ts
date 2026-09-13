@@ -2,7 +2,7 @@ import { parseJson } from "../../../utils/parse-json.cjs"
 
 export type AccountUser = Readonly<{ id: string; name: string; email: string; emailVerified: boolean }>
 export type AccountMethods = Readonly<{ providers: readonly string[]; emailDelivery: boolean; workspace?: string }>
-export type Installation = Readonly<{ id: string; label: string; expiresAt: string; revokedAt: string | null }>
+export type Installation = Readonly<{ id: string; label: string; createdAt: string; expiresAt: string; revokedAt: string | null }>
 export type Balance = Readonly<{ available: string; charged: string; held: string; deficit: string }>
 export type Plan = Readonly<{ id: string; name: string; price: number; allowance: string }>
 export type AccountPlan = Readonly<{

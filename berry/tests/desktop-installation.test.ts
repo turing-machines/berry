@@ -2,12 +2,21 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { createRequire } from "node:module"
 
-const { InstallationClient } = createRequire(import.meta.url)("../clients/desktop/installation-client.cjs")
+const { InstallationClient, installationLabel } = createRequire(import.meta.url)("../clients/desktop/installation-client.cjs")
 const origin = "https://accounts.example"
 const id = "12345678-1234-1234-1234-123456789abc"
 const credential = `berry_i_${id}.${"x".repeat(43)}`
 const runtime = { model: "fixture", catalog: JSON.stringify({ providers: { cloud: { protocol: "openrouter", auth_env: "BERRY_CLOUD_TOKEN", base_url: origin + "/api/inference" } },
   models: { fixture: { provider: "cloud", wire: "fixture/model", context: 32768, max_output: 128 } } }) }
+
+test("installation names distinguish OS architecture from platform and an emulated application", () => {
+  const system = (platform: string, machine: string) => ({ platform: () => platform, machine: () => machine, hostname: () => "My computer", type: () => "Other OS" })
+  assert.equal(installationLabel(system("win32", "AMD64"), "x64"), "My computer · Windows · x64")
+  assert.equal(installationLabel(system("win32", "ARM64"), "x64"), "My computer · Windows · arm64 (app x64)")
+  assert.equal(installationLabel(system("darwin", "arm64"), "arm64"), "My computer · macOS · arm64")
+  assert.equal(installationLabel(system("linux", "aarch64"), "arm64"), "My computer · Linux · arm64")
+  assert.equal(installationLabel(system("freebsd", "riscv64"), "riscv64"), "My computer · Other OS · riscv64")
+})
 
 test("installed account handoff stores only inference authority, renews without rotating, and refuses origin or identity changes", async () => {
   const requests: { path: string; bearer: string | null; credentials: RequestInit["credentials"] }[] = []
@@ -33,6 +42,7 @@ test("installed account handoff stores only inference authority, renews without 
     assert.equal(options.credentials, "omit", "inference renewal does not inherit browser cookies")
     if (path === "/api/installations/disconnect") { revoked = true; return new Response(null, { status: 204 }) }
     if (revoked) return Response.json({}, { status: 401 })
+    assert.equal(JSON.parse(String(options.body)).label, installationLabel(), "renewal refreshes the same installation's observed device label")
     return Response.json({ accountId: account, installation, runtime })
   }
   const client = new InstallationClient(origin, transport)

@@ -90,6 +90,11 @@ the native shell then loads its packaged Glass at `berry://app` with the local
 machine endpoint. Human credentials never accompany browser-host sockets or
 local machine requests. A paid plan's identity and budget belong to the account;
 neither location nor credential issuance creates a second budget or merges machines.
+Installation labels describe the native computer's hostname, OS and architecture;
+the process platform identifier is never treated as a bitness measurement.
+Credential renewal refreshes descriptive metadata without changing installation
+identity. Equal labels never establish equal installations or justify revocation;
+Glass exposes creation time and a short access identity to distinguish them.
 When a development host composes account services beside a local machine, it
 explicitly excludes its service-secret paths from the default Computer through
 `computerHidden`. This host policy is independent of package layout; service keys

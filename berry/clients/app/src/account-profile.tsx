@@ -128,7 +128,8 @@ export function AccountProfile({ client, route, navigate, theme, onTheme }: {
           <Panel><Text style={styles.subheading}>Local installations</Text><Note>Revoking access stops an installation from using your account’s AI allowance. Its local files stay on that computer.</Note>
             {!installations && <Action label="Load installations" disabled={busy} onPress={() => void perform(readInstallations)} />}
             {installations?.length === 0 && <Note>No active local installations.</Note>}
-            {installations?.map(item => <View key={item.id} style={profile.installation}><Note>{item.label} · expires {date(item.expiresAt)}</Note>
+            {installations?.map(item => <View key={item.id} style={profile.installation}><Text style={styles.subheading}>{item.label}</Text>
+              <Note>Added {new Date(item.createdAt).toLocaleString()} · expires {date(item.expiresAt)} · ID {item.id.slice(0, 8)}</Note>
               <Action label="Revoke access" disabled={busy} onPress={() => void perform(async () => { await client.request(`/api/installations/${encodeURIComponent(item.id)}`, undefined, "DELETE"); await readInstallations() })} /></View>)}
           </Panel>
         </>}
