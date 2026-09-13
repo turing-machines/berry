@@ -128,7 +128,7 @@ export const useMachine = (url: string): MachineHandle => {
       setError(errorMessage(fault))
       return false
     } finally {
-      await refresh()
+      void refresh()
     }
   }, [refresh])
 
@@ -142,7 +142,7 @@ export const useMachine = (url: string): MachineHandle => {
     context,
     conversation,
     browsers,
-    error,
+    error: error ?? state.failure,
     data: (address) => api.data(address),
     send: (content) => perform(() => api.send(content)),
     report: (address, event) => perform(() => api.screenInput(address, { event }, AbortSignal.timeout(300_000))),

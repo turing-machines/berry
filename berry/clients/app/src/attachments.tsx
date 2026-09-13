@@ -1,11 +1,14 @@
 import { Ionicons } from "@expo/vector-icons"
-import { createElement, useCallback, useEffect, useState } from "react"
+import { createElement, useCallback, useEffect, useMemo, useState } from "react"
 import { Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import { ImageView as Image } from "./image-view"
 import { clientEnvironment } from "./client-environment"
 import type { WirePart } from "../../../server/wire.ts"
 import { useKeydown } from "./dom.ts"
 import { color, font, themedStyles } from "./theme"
+import { fileBytes } from "./file-preview.ts"
+import { DocumentFrame } from "./document-frame"
+import { pdfDocument } from "./pdf-document.ts"
 
 export type DraftAttachment = Readonly<{ name: string; mediaType: string; data: string }>
 
@@ -53,7 +56,7 @@ export const Gallery = ({ entries, onOpen }: Readonly<{ entries: readonly MediaE
   return (
     <View style={entries.length === 1 ? styles.single : styles.grid}>
       {entries.map((entry, index) => (
-        <Pressable key={`${entry.address}:${index}`} accessibilityLabel={`Open ${entry.name ?? entry.mediaType}`} onPress={() => onOpen(index)} style={entries.length === 1 ? styles.singleTile : styles.gridTile}>
+        <Pressable key={`${entry.address}:${index}`} accessibilityRole="button" accessibilityLabel={`Open ${entry.name ?? entry.mediaType}`} onPress={() => onOpen(index)} style={entries.length === 1 ? styles.singleTile : styles.gridTile}>
           <Tile entry={entry} />
         </Pressable>
       ))}
@@ -72,42 +75,46 @@ const WebMedia = ({ entry }: Readonly<{ entry: MediaEntry }>) => {
   })
 }
 
-const TextMedia = ({ entry }: Readonly<{ entry: MediaEntry }>) => {
+const TextMedia = ({ entry, binary = false }: Readonly<{ entry: MediaEntry; binary?: boolean }>) => {
   const [text, setText] = useState("Loading…")
   useEffect(() => {
     const controller = new AbortController()
     const timer = setTimeout(() => { setText("Preview timed out; download the file to read it"); controller.abort() }, 15_000)
     setText("Loading…")
     void (async () => {
-      const response = await clientEnvironment.request(entry.uri, { signal: controller.signal })
-      if (!response.ok) throw new Error(`File request failed (${response.status})`)
-      const reader = response.body?.getReader()
-      if (reader === undefined) throw new Error("Preview is unavailable; download the file to read it")
-      const limit = 256 * 1024
-      const decoder = new TextDecoder()
-      let size = 0, result = ""
-      try {
-        while (size < limit) {
-          const chunk = await reader.read()
-          if (chunk.done) { result += decoder.decode(); if (!controller.signal.aborted) setText(result); return }
-          const shown = chunk.value.subarray(0, limit - size)
-          size += shown.length
-          result += decoder.decode(shown, { stream: true })
-        }
-        if (!controller.signal.aborted) setText(`${result}\n\nPreview limited to 256 KB. Download the complete file.`)
-      } finally { await reader.cancel() }
+      const { bytes, truncated } = await fileBytes(clientEnvironment.request, entry.uri, controller.signal, binary ? 4096 : 256 * 1024, true)
+      const result = binary
+        ? `No formatted preview is available for ${entry.mediaType}. Download the file to open it in a compatible app.\n\nFile bytes (hex):\n${Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join(" ")}`
+        : new TextDecoder().decode(bytes, { stream: truncated })
+      if (!controller.signal.aborted) setText(result + (truncated ? "\n\nPreview limited. Download the complete file." : ""))
     })().catch(error => { if (!controller.signal.aborted) setText(String(error)) }).finally(() => clearTimeout(timer))
     return () => { clearTimeout(timer); controller.abort() }
-  }, [entry.uri])
+  }, [entry.uri, binary])
   return <ScrollView style={styles.textReader}><Text selectable style={styles.fileText}>{text}</Text></ScrollView>
 }
 
-export const MediaPane = ({ entry, tone = "panel" }: Readonly<{ entry: MediaEntry; tone?: "panel" | "overlay" }>) => {
+const PdfMedia = ({ entry }: Readonly<{ entry: MediaEntry }>) => {
+  const [bytes, setBytes] = useState<Uint8Array>()
+  const [error, setError] = useState("")
+  useEffect(() => {
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)])
+    void fileBytes(clientEnvironment.request, entry.uri, signal, 32 * 1024 * 1024)
+      .then(result => { if (!controller.signal.aborted) setBytes(result.bytes) })
+      .catch(error => { if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Could not load PDF") })
+    return () => controller.abort()
+  }, [entry.uri])
+  const html = useMemo(() => bytes ? pdfDocument(bytes) : undefined, [bytes])
+  return html ? <DocumentFrame html={html} title={entry.name ?? "PDF document"} /> : <Text style={styles.fileText}>{error || "Loading PDF…"}</Text>
+}
+
+export const MediaPane = ({ entry }: Readonly<{ entry: MediaEntry; tone?: "panel" | "overlay" }>) => {
   const mediaFamily = family(entry.mediaType)
   if (entry.mediaType.startsWith("image/")) return <Image source={{ uri: entry.uri }} resizeMode="contain" style={styles.viewerImage} />
+  if (entry.mediaType === "application/pdf") return <PdfMedia key={entry.uri} entry={entry} />
   if (mediaFamily === "text" || entry.mediaType === "application/json") return <TextMedia key={entry.uri} entry={entry} />
   if (Platform.OS === "web" && (mediaFamily === "audio" || mediaFamily === "video")) return <WebMedia entry={entry} />
-  return <Tile entry={entry} large tone={tone} />
+  return <TextMedia key={entry.uri} entry={entry} binary />
 }
 
 export const Viewer = ({ entries, index, onIndex, onClose }: Readonly<{
@@ -129,7 +136,7 @@ export const Viewer = ({ entries, index, onIndex, onClose }: Readonly<{
         <Pressable accessibilityLabel="Close viewer" onPress={onClose} style={StyleSheet.absoluteFill} />
         <View style={styles.viewerHeader}>
           <View style={styles.viewerTitle}>
-            <Text style={styles.viewerName} numberOfLines={1}>{entry.mediaType}</Text>
+            <Text style={styles.viewerName} numberOfLines={1}>{entry.name ?? entry.mediaType}</Text>
             <Text selectable style={styles.viewerAddress} numberOfLines={1}>{entry.address}</Text>
           </View>
           <Pressable accessibilityLabel="Download file" onPress={() => void clientEnvironment.download(downloadUri(entry)).catch(error => Alert.alert("Download failed", error instanceof Error ? error.message : "Please try again."))} hitSlop={8}>
@@ -166,7 +173,7 @@ export const ComposerStrip = ({ attachments, onRemove }: Readonly<{
           <Text numberOfLines={1} style={styles.draftName}>{attachment.name}</Text>
           <Text numberOfLines={1} style={styles.draftType}>{attachment.mediaType}</Text>
         </View>
-        <Pressable accessibilityLabel={`Remove ${attachment.name}`} onPress={() => onRemove(index)} hitSlop={7}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${attachment.name}`} onPress={() => onRemove(index)} hitSlop={7}>
           <Ionicons name="close" size={14} color={color.inkMuted} />
         </Pressable>
       </View>
@@ -191,7 +198,7 @@ const styles = themedStyles(() => ({
   viewerAddress: { color: color.overlayMuted, fontFamily: font.mono, fontSize: 10 },
   viewerBody: { flex: 1, minHeight: 0, alignItems: "center", justifyContent: "center", padding: 20 },
   viewerImage: { width: "100%", height: "100%" },
-  textReader: { alignSelf: "stretch", flex: 1 },
+  textReader: { alignSelf: "stretch", flex: 1, backgroundColor: color.surface, padding: 16, borderRadius: 8 },
   fileText: { color: color.ink, fontFamily: font.mono, fontSize: 12, lineHeight: 18 },
   pager: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 18, padding: 14 },
   pagerText: { color: color.overlayMuted, fontSize: 12 },

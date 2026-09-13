@@ -6,5 +6,6 @@ export const clientEnvironment = {
   headers: async (_url: string): Promise<Record<string, string>> => ({}),
   identity: (): string => crypto.randomUUID(),
   readFile: async (uri: string): Promise<ArrayBuffer> => (await fetch(uri)).arrayBuffer(),
+  releaseFile: (uri: string): void => { if (uri.startsWith("blob:")) URL.revokeObjectURL(uri) },
   download: async (uri: string): Promise<void> => { await Linking.openURL(uri) },
 }

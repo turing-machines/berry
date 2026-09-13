@@ -30,3 +30,4 @@ __pycache__/
 # benchmark run artifacts are local; keep only the reproducible harness
 bench/terminal-bench/cc-trials/*
 !bench/terminal-bench/cc-trials/*.sh
+clients/app/assets/pdf-library.generated.cjs

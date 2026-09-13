@@ -79,7 +79,12 @@ const scrolled = (messages: readonly ContextMessage[], mediaBytes: number): read
     const message = messages[at]!
     let changed = false
     const content = message.content.map((part): MessagePart => {
-      if (part.kind !== "data" || !MEDIA.test(part.mediaType)) return part
+      if (part.kind !== "data") return part
+      if (!MEDIA.test(part.mediaType)) {
+        if (part.mediaType.startsWith("text/") || part.mediaType === "application/json") return part
+        changed = true
+        return { kind: "text", text: `[File: ${part.mediaType}, ${part.data.length} bytes, at sha256:${part.address}. These are stored file bytes, not extracted document text. Use the computer descriptor's file tools to write this address to a workspace file, then parse it with a suitable document library. A raw load inspects bytes; it does not extract document contents.]` }
+      }
       held += part.data.length
       pictures += 1
       if (pictures <= MEDIA_PICTURES && (pictures === 1 || held <= mediaBytes)) return part
@@ -211,6 +216,7 @@ const descriptorView = (memory: Memory, address: Address, tools: ToolSet, result
     value: {
       address: reference(address), name: descriptor.name, description: descriptor.description,
       parameters: descriptor.parameters, instructions,
+      notice: `To restore this interface later, load ${reference(address)}. The instructions address alone contains text, not these tool bindings.`,
       ...(unavailable.length === 0 ? {} : { unavailableTools: unavailable, notice: "These referenced tools are not connected to this runtime. Reloading this descriptor cannot connect them; the host must supply the matching interfaces." }),
       ...(shown ? { tools: definitions } : { toolsShown: false, notice: "The direct interface exceeds the result byte budget. Load individual tool references to inspect them; no additional named tools are offered by this read." }),
     },

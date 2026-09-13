@@ -4,6 +4,11 @@ Guidance for coding agents working in `berry/`, the Berry language machine.
 
 ## Contract
 
+`berry` is the single implementation of the machine and Glass for local and
+cloud deployments. Fix shared behavior here, never in a parallel cloud runtime.
+Platform adapters differ only where their physical environment requires it;
+`berry-cloud` owns hosting, account authority and billing policy.
+
 Read `berry/ARCHITECTURE.md` before changing behavior. It is the implementation
 contract; code and behavioral witnesses render its laws. If behavior changes,
 change the governing law deliberately in the same patch. There is no separate
@@ -86,6 +91,9 @@ public wire. Run the checker after moving an import or responsibility.
   destructive Git commands unless the user explicitly requests them.
 
 ## Commands
+
+User preference (2026-09-13): do not test iOS builds or run iOS simulators.
+Focus mobile testing on Android unless the user explicitly changes this instruction.
 
 Run from `berry/`:
 

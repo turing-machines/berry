@@ -63,6 +63,7 @@ export type StatePage = Readonly<{
   status: "terminal" | "waiting" | "ready"
   model: string | null
   models: readonly string[]
+  failure?: string
 }>
 
 export type WireTraceContentItem =

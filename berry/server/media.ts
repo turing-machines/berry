@@ -1,6 +1,6 @@
 import type { Block } from "../memory/block.ts"
 import { decodeContent, readEvent } from "../processor/record.ts"
-import { imageType } from "../utils/media.ts"
+import { fileMediaType, imageType } from "../utils/media.ts"
 import type { WirePart, WireMessage } from "./wire.ts"
 import { Address } from "../memory/address.ts"
 import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
@@ -15,8 +15,7 @@ const objectOf = (block: Block | undefined): Readonly<Record<string, Json>> | un
 
 const filePart = (block: Block, path?: string): Media => {
   const name = path?.replaceAll("\\", "/").split("/").at(-1)
-  const types: Readonly<Record<string, string>> = { json: "application/json", csv: "text/csv", txt: "text/plain", md: "text/markdown", py: "text/plain", js: "text/javascript", ts: "text/plain", html: "text/html", pdf: "application/pdf", mp3: "audio/mpeg", mp4: "video/mp4", wav: "audio/wav" }
-  return { kind: "data", address: block.address.toString(), mediaType: imageType(block.data()) ?? types[name?.split(".").at(-1)?.toLowerCase() ?? ""] ?? "application/octet-stream",
+  return { kind: "data", address: block.address.toString(), mediaType: fileMediaType(block.data(), name),
     bytes: block.data().length, ...(path === undefined ? {} : { path, name: name! }) }
 }
 

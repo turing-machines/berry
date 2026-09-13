@@ -29,6 +29,7 @@ export class World {
   readonly #fault: (error: unknown) => void
   readonly #activity = new Set<(busy: boolean) => void>()
   #active: Readonly<{ controller: AbortController; result: Promise<RunResult> }> | undefined
+  #failure: string | undefined
 
   constructor(machine: Machine, options: WorldOptions) {
     if (!Number.isSafeInteger(options.maxSteps) || options.maxSteps <= 0) throw new Error("maxSteps must be a positive integer")
@@ -45,6 +46,8 @@ export class World {
   get busy(): boolean {
     return this.#active !== undefined
   }
+
+  get failure(): string | undefined { return this.#failure }
 
   get status(): ProcessorStatus {
     return this.#machine.status
@@ -77,9 +80,16 @@ export class World {
 
   /** Input wakes the caller without cancelling its generation or children. */
   async input(content: InputContent): Promise<RunResult> {
+    this.accept(content)
+    return this.resume()
+  }
+
+  /** Acceptance is the durable input event, independent of its subsequent execution. */
+  accept(content: InputContent): Address {
     const head = this.#machine.input(content)
     this.#observe?.({ kind: "world.input", head: head.toString() })
-    return this.resume()
+    void this.resume().catch(() => undefined) // #run owns fault reporting; acceptance cannot be undone.
+    return head
   }
 
   /** Resume standing open work without fabricating an input event. */
@@ -101,6 +111,7 @@ export class World {
   }
 
   #run(): Promise<RunResult> {
+    this.#failure = undefined
     const controller = new AbortController()
     const result = Promise.resolve().then(async () => {
       try {
@@ -109,6 +120,7 @@ export class World {
         return result
       } catch (error) {
         if (!controller.signal.aborted) {
+          this.#failure = errorMessage(error)
           this.#observe?.({ kind: "world.fault", reason: errorMessage(error) })
           this.#fault(error)
         }

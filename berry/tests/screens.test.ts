@@ -388,7 +388,7 @@ test("HTTP screen reporting records the source edge and browser CDP is relayed",
   assert.match(await prefixedBad.text(), /HTML file address returned by read_file/)
   assert.equal((await fetch(`${base}/state`, { headers: { origin: "null" } })).status, 403)
   const report = await fetch(`${base}/screen/input`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ screen: String(descriptor), event: { choice: 1 } }) })
-  assert.equal(report.status, 200, await report.text())
+  assert.equal(report.status, 202, await report.text())
   const input = world.trace().events.find(entry => entry.event.kind === "input")
   assert.ok(input?.event.kind === "input")
   assert.ok(input.event.content.some(part => part.kind === "data" && part.address.equals(descriptor)))

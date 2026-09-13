@@ -16,6 +16,8 @@ const run = async (args: readonly string[]): Promise<void> => {
       }
       if (input === "") continue
       await client.send(input)
+      const state = await client.settle()
+      if (state.failure) console.error(state.failure)
       const context = await client.compile()
       const output = context.messages.findLast((message) => message.role === "assistant")
       if (output !== undefined) console.log(output.content.map((part) => part.kind === "text" ? part.text : `data ${part.address} ${part.mediaType}`).join("\n"))

@@ -1,0 +1,84 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { volatileMemory } from "../adapters/volatile-storage.ts"
+import { exportBundle } from "../memory/bundle.ts"
+import { VolatileHead } from "../adapters/volatile-head.ts"
+import { contextDescriptorData } from "../processor/context-descriptor.ts"
+import { Processor } from "../processor/processor.ts"
+import { contextBytes } from "../processor/context-size.ts"
+import { readEvent } from "../processor/record.ts"
+import { Machine } from "../machine.ts"
+import { World } from "../world/world.ts"
+import { BerryServer } from "../server/server.ts"
+import { fileBytes } from "../clients/app/src/file-preview.ts"
+import { fileMediaType } from "../utils/media.ts"
+
+function setup() {
+  const memory = volatileMemory()
+  const instructions = memory.append(new TextEncoder().encode("Inspect the attached file."), [])
+  const target = memory.append(contextDescriptorData({ name: "test", description: "test", parameters: { type: "object" } }, 0), [instructions])
+  const argument = memory.append(new TextEncoder().encode("{}"), [])
+  const processor = new Processor(memory, { resultBytes: 8192 })
+  return { memory, processor, target, argument }
+}
+
+test("file hints tolerate empty platform MIME and use the same types as observed files", () => {
+  assert.equal(fileMediaType(new Uint8Array(), "notes.txt", ""), "text/plain")
+  assert.equal(fileMediaType(new Uint8Array(), "unknown", ""), "application/octet-stream")
+  assert.equal(fileMediaType(new TextEncoder().encode("%PDF-1.4"), "download", "application/octet-stream"), "application/pdf")
+})
+
+test("opaque documents stay exact and addressable without filling the text window", () => {
+  const { memory, processor, target, argument } = setup()
+  const bytes = new Uint8Array(850_000).fill(42)
+  const head = processor.input(processor.origin(target, argument), [{ kind: "text", text: "What is here?" }, { kind: "data", data: bytes, mediaType: "application/pdf" }])
+  const event = readEvent(memory, head)
+  assert.ok(event.kind === "input")
+  const part = event.content[1]
+  assert.ok(part?.kind === "data")
+  assert.deepEqual(memory.get(part.address)!.data(), bytes)
+  const context = processor.compile(head)
+  assert.ok(context.addresses.includes(String(part.address)))
+  assert.ok(contextBytes(context) < 30_000, "document bytes cannot trigger text compaction")
+  assert.match(JSON.stringify(context.messages), /850000 bytes/)
+  assert.match(JSON.stringify(context.messages), /not extracted document text/)
+})
+
+test("HTTP acceptance precedes generation and survives its failure", async t => {
+  const { memory, target, argument } = setup()
+  let fail!: (reason: Error) => void
+  const model = { generate: () => new Promise<never>((_, reject) => { fail = reject }) }
+  const machine = new Machine({ memory, model: () => model, heads: new VolatileHead(), resultBytes: 8192 })
+  machine.start(exportBundle(memory, target), argument)
+  const world = new World(machine, { maxSteps: 10 })
+  const server = new BerryServer({ world })
+  t.after(async () => { await world.shutdown(); await server.close() })
+  await server.listen(0)
+  const base = `http://127.0.0.1:${server.address()!.port}`
+  const response = await fetch(base + "/send", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content: [{ kind: "text", text: "Read this document" }] }), signal: AbortSignal.timeout(3000) })
+  assert.equal(response.status, 202)
+  const receipt = await response.json() as { head: string }
+  assert.equal(world.busy, true)
+  assert.ok(world.trace().events.some(entry => String(entry.address) === receipt.head && entry.event.kind === "input"))
+  const run = world.resume()
+  fail(new Error("fixture provider failed after acceptance"))
+  await assert.rejects(run, /fixture provider failed/)
+  const state = await (await fetch(base + "/state")).json() as { busy: boolean; failure: string }
+  assert.equal(state.busy, false)
+  assert.match(state.failure, /fixture provider failed/)
+  assert.equal(world.trace().events.filter(entry => entry.event.kind === "input").length, 1)
+  const refused = await fetch(base + "/send", { method: "POST", headers: { "content-type": "application/json" }, body: '{"content":[]}' })
+  assert.equal(refused.status, 400)
+  assert.equal(world.trace().events.filter(entry => entry.event.kind === "input").length, 1)
+})
+
+test("file previews bound bytes, cancel unread streams and surface failed fetches", async () => {
+  let cancelled = false
+  const request = (async () => new Response(new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(20).fill(65)) }, cancel() { cancelled = true } }))) as typeof fetch
+  const partial = await fileBytes(request, "https://fixture/file", new AbortController().signal, 8, true)
+  assert.equal(partial.truncated, true)
+  assert.equal(partial.bytes.length, 8)
+  assert.equal(cancelled, true)
+  await assert.rejects(fileBytes(request, "https://fixture/file", new AbortController().signal, 8), /preview limit/)
+  await assert.rejects(fileBytes((async () => new Response("denied", { status: 401 })) as typeof fetch, "https://fixture/file", new AbortController().signal, 8), /HTTP 401/)
+})

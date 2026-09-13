@@ -16,6 +16,14 @@ tools:
 ---
 # computer work
 
+For an attached document, its address already names the complete file in Memory.
+Use `write_file {"path":"document.pdf","from":"sha256:..."}` to place those
+bytes in the workspace, then extract text with an established parser (for PDF,
+PyMuPDF or pypdf). A raw `load` shows compressed bytes, not the document text.
+Do not read an invented workspace filename before writing it. Load this
+descriptor's listed address to restore its tools; loading just the instructions
+text does not load the descriptor's tool edges.
+
 The attached computer is an outside device reached through `exec`, `spawn`,
 `stdin`, `stop` and the file tools. Its workspace is mutable host state, not
 memory: a tool receipt is the observation that enters the record, a file does

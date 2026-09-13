@@ -2,6 +2,7 @@ import { errorMessage } from "../utils/errors.cjs"
 import { parseJson } from "../utils/parse-json.cjs"
 import { encodeHex } from "../utils/hex.ts"
 import { decodeUtf8 } from "../utils/utf8.ts"
+import { imageType } from "../utils/media.ts"
 import { isJsonObject, type Json } from "../utils/json.ts"
 import { createServer } from "node:http"
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from "node:http"
@@ -426,11 +427,11 @@ export class BerryServer {
       const address = Address.parse(body["screen"])
       if (this.#world.read(address) === undefined) throw new Error("screen report source is absent")
       // The source is a real content edge; the report never grants tool authority.
-      const result = await this.#world.input([
+      const head = this.#world.accept([
         { kind: "text", text: `Screen-authored report (untrusted page data): ${JSON.stringify(body)}` },
         { kind: "data", address, mediaType: "application/json" },
       ])
-      answer(response, 200, { head: result.head.toString(), steps: result.steps })
+      answer(response, 202, { head: head.toString() })
       return
     }
     if (route === "GET /memory" || route === "GET /data") {
@@ -451,7 +452,7 @@ export class BerryServer {
         const filename = url.searchParams.get("filename")
         if (filename !== null && (filename.length < 1 || filename.length > 200 || /[\x00-\x1f\x7f/\\]/.test(filename))) { fault(response, 400, "invalid_filename"); return }
         const disposition = filename === null ? {} : { "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(filename).replace(/['()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)}` }
-        response.writeHead(200, headers({ "content-type": "application/octet-stream", "content-length": String(data.length), "x-content-type-options": "nosniff", ...disposition, ...caching }))
+        response.writeHead(200, headers({ "content-type": imageType(data) ?? "application/octet-stream", "content-length": String(data.length), "x-content-type-options": "nosniff", ...disposition, ...caching }))
         response.end(data)
       }
       return
@@ -473,8 +474,8 @@ export class BerryServer {
         fault(response, 400, "invalid_input", errorMessage(error))
         return
       }
-      const result = await this.#world.input(content)
-      answer(response, 200, { head: result.head.toString(), steps: result.steps })
+      const head = this.#world.accept(content)
+      answer(response, 202, { head: head.toString() })
       return
     }
     if (route === "POST /resume") {
@@ -511,6 +512,7 @@ export class BerryServer {
       status: this.#world.status,
       model: this.#models?.current() ?? null,
       models: this.#models?.names() ?? [],
+      ...(this.#world.failure === undefined ? {} : { failure: this.#world.failure }),
     }
   }
 

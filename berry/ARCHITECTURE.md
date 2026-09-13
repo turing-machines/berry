@@ -2098,7 +2098,12 @@ they are never another state channel. Requests admit absent origins, loopback,
 configured origins; no other `berry:` authority is admitted.
 
 The state page contains only head, activity, graph-derived Processor status, and Model selection
-so polling never transfers history. The trace page contains the root registers
+plus the latest World run failure, cleared when another run starts; polling never
+transfers history. Operator and screen input return HTTP 202 with the durably
+recorded input head before execution completes. A later model failure cannot
+retroactively reject that input or restore it into the composer. World owns the
+background run and its failure; clients observe activity and failure through the
+same state door in every deployment. The trace page contains the root registers
 and every uniquely addressed event reachable through the selected line and its
 selection edges; event operands remain exact Addresses and Blocks remain
 available separately by Address.
@@ -2129,6 +2134,21 @@ mere availability never publishes them. The client never parses a scrolled-image
 prose stub. File tiles open a bounded text/media preview and an explicit download
 through the immutable data door; the download filename affects Content-Disposition
 only, never the selected bytes. HTML files do not execute in the attachment reader.
+
+Opaque documents travel into the model window as their type, byte size and bound
+address, not their binary encoding. They remain complete in Memory and in Glass;
+file tools can materialize their exact bytes for a document parser. They do not
+fill the text window merely by existing. This rule is format-independent and
+does not introduce a PDF decoder into the Processor.
+
+Glass uses one bundled PDF.js reader for Desktop, Web and mobile, with platform
+adapters only for its sandboxed document surface. It fetches up to 32 MiB with
+the current machine's authority and renders one page at a time, with a bounded
+canvas. PDF scripts and external network access are disabled. Text previews are
+bounded to 256 KiB; unsupported formats expose a bounded byte preview and a
+download, never a blank or apparently successful reader. Downloads retain the
+immutable data door. Known image signatures supply safe image MIME types there;
+arbitrary bytes are never promoted to executable HTML.
 
 ### Screens and browser transport
 

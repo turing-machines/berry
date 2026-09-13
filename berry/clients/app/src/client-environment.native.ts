@@ -19,6 +19,7 @@ class NativeClientEnvironment {
   readonly auth = createAuthClient({ baseURL: cloudOrigin, plugins: [expoClient({ scheme: appScheme, storagePrefix: appScheme, storage: SecureStore })] })
   identity = randomUUID
   readFile = (uri: string): Promise<ArrayBuffer> => new File(uri).arrayBuffer()
+  releaseFile = (_uri: string): void => {} // The system picker owns native cache lifetime.
 
   async download(uri: string): Promise<void> {
     const url = new URL(uri)

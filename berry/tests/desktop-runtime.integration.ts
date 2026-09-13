@@ -46,7 +46,11 @@ test("installed runtime performs a native file task, isolates provider credentia
     const [origin, same] = await Promise.all([runtime.start(configuration), runtime.start(configuration)])
     assert.equal(origin, same, "concurrent startup owns one backend")
     const response = await fetch(`${origin}/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content: [{ kind: "text", text: "Create the local report using the attached computer." }] }), signal: AbortSignal.timeout(20000) })
-    assert.equal(response.status, 200, await response.text())
+    assert.equal(response.status, 202, await response.text())
+    for (let at = 0; (await (await fetch(`${origin}/state`)).json() as { busy: boolean }).busy; at++) {
+      assert.ok(at < 200, "the accepted input settles within the runtime test bound")
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
     assert.equal(readFileSync(join(directory, "workspace", "report.txt"), "utf8"), "native task: no provider credential")
     const head = (await (await fetch(`${origin}/state`)).json() as { head: string }).head
     await runtime.stop()

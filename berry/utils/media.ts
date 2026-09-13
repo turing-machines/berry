@@ -32,3 +32,14 @@ export const mediaType = (value: string): string => {
   if (!MEDIA_TYPE.test(value)) throw new Error(`invalid media type: ${value}`)
   return value
 }
+
+/** Display/upload hints never change the file bytes or grant execution authority. */
+export const fileMediaType = (bytes: Uint8Array, path?: string, supplied?: string): string => {
+  const image = imageType(bytes)
+  if (image) return image
+  if ([37, 80, 68, 70, 45].every((byte, index) => bytes[index] === byte)) return "application/pdf"
+  const hint = supplied?.split(";")[0]?.trim().toLowerCase()
+  if (hint && hint !== "application/octet-stream" && MEDIA_TYPE.test(hint)) return hint
+  const types: Readonly<Record<string, string>> = { json: "application/json", csv: "text/csv", txt: "text/plain", md: "text/markdown", py: "text/plain", js: "text/javascript", ts: "text/plain", html: "text/html", pdf: "application/pdf", mp3: "audio/mpeg", mp4: "video/mp4", wav: "audio/wav" }
+  return types[path?.split(".").at(-1)?.toLowerCase() ?? ""] ?? "application/octet-stream"
+}
