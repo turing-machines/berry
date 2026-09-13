@@ -21,6 +21,8 @@ const processTable = (): (ProcStat & { ppid: number; pgid: number })[] => {
       const stat = readFileSync(`/proc/${name}/stat`, "utf8")
       const close = stat.lastIndexOf(")")
       const fields = stat.slice(close + 2).split(" ")
+      // Unreaped exit records cannot execute or retain the line's resources.
+      if (fields[0] === "Z" || fields[0] === "X") continue
       all.push({ pid, command: stat.slice(stat.indexOf("(") + 1, close), fields, ppid: Number(fields[1]), pgid: Number(fields[2]) })
     } catch { /* gone between the listing and the read */ }
   }

@@ -25,11 +25,11 @@ export class PosixPlatform implements HostPlatform {
   }
   snapshot(): ReadonlyMap<number, number> { return new Map() }
   survivors(group: number, except: number): readonly string[] {
-    const result = spawnSync("/bin/ps", ["-axo", "pid=,pgid=,comm="], { encoding: "utf8", timeout: 1000, maxBuffer: 1024 * 1024 })
+    const result = spawnSync("/bin/ps", ["-axo", "pid=,pgid=,stat=,comm="], { encoding: "utf8", timeout: 1000, maxBuffer: 1024 * 1024 })
     if (result.status !== 0) return []
     return result.stdout.split("\n").flatMap(line => {
-      const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line)
-      return match && Number(match[2]) === group && Number(match[1]) !== except ? [`${match[1]} ${match[3]}`] : []
+      const match = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/.exec(line)
+      return match && !/^[ZX]/.test(match[3]!) && Number(match[2]) === group && Number(match[1]) !== except ? [`${match[1]} ${match[4]}`] : []
     })
   }
   left(_before: ReadonlyMap<number, number>, group: number, _mark: string): readonly string[] { return this.survivors(group, group) }

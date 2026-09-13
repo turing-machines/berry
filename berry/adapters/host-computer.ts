@@ -20,6 +20,7 @@ const POLL_MS = 50
  * the record and the window are served at the machine's own speed whatever the workload it started. */
 const WORKLOAD_NICENESS = 10
 const LEFT_NAMED = 10
+const KILL_SETTLE_MS = 1000
 
 const READ_CHUNK = 256 * 1024
 
@@ -371,7 +372,14 @@ class HostProcess implements ComputerProcess {
       const timer = setTimeout(() => {
         const pid = this.#child.pid
         if (!this.#done || (this.#groupOutlives && pid !== undefined && this.#platform.survivors(pid, pid).length > 0)) this.#signal("SIGKILL")
-        resolve()
+        // Signal delivery is asynchronous. Observe live descendants settling before
+        // publishing the exit; a bounded deadline still reports genuinely stuck work.
+        const deadline = performance.now() + KILL_SETTLE_MS
+        const settled = (): void => {
+          if (!this.#groupOutlives || pid === undefined || this.#platform.survivors(pid, pid).length === 0 || performance.now() >= deadline) { resolve(); return }
+          setTimeout(settled, POLL_MS).unref()
+        }
+        settled()
       }, this.#grace)
       timer.unref()
     })

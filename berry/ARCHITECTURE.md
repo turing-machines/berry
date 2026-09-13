@@ -1825,7 +1825,9 @@ threshold, no verdict and no kill follow from it (a tzdata prompt read as a
 group: past the grace of a stop, whatever the line's process group still holds
 is killed whether or not the shell has exited, so a child that ignores SIGTERM
 (apt-get, a daemon) does not outlive the stop; `left` names what escaped the
-group, sampled after the kill. The receipt fits its window: both streams share one inline bound, so
+group, sampled after observed termination, with at most one second for signal
+delivery to settle. Zombies are exit records, never live survivors. A process still
+live at that deadline remains named rather than hidden. The receipt fits its window: both streams share one inline bound, so
 a receipt is read whole and never as a partial view of itself, and a stream past
 the bound names the part shown beside its address and size. A process is
 named by its request and slot, and the window speaks short for processes as

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import { HostComputer } from "../adapters/host-computer.ts"
+import { LinuxPlatform } from "../adapters/host-platform.ts"
 import { FileSystem } from "../adapters/file-system.ts"
 import { Workspace } from "../world/workspace.ts"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
@@ -366,6 +367,36 @@ test("stopping and closing an already exited host process both settle", { timeou
     lifetime.abort()
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test("stop observes signal settlement before sampling survivors", { timeout: 5000 }, async () => {
+  class DelayedExit extends LinuxPlatform {
+    until = 0
+    sampledEarly = false
+    override signal(group: number, signal: NodeJS.Signals): void {
+      if (signal === "SIGKILL") this.until = performance.now() + 150
+      super.signal(group, signal)
+    }
+    override survivors(group: number, except: number): readonly string[] {
+      return this.until > performance.now() ? ["fixture awaiting signal delivery"] : super.survivors(group, except)
+    }
+    override left(before: ReadonlyMap<number, number>, group: number, mark: string): readonly string[] {
+      this.sampledEarly = this.until > performance.now()
+      return super.left(before, group, mark)
+    }
+  }
+  const root = mkdtempSync(join(tmpdir(), "berry-signal-settle-"))
+  const lifetime = new AbortController()
+  const platform = new DelayedExit()
+  try {
+    const child = await new HostComputer({ root, environment: {}, isolated: false, platform, terminationGraceMs: 20 }).spawn({ request: "settle", command: "echo ready; sleep 30" }, lifetime.signal)
+    const events = child.events()[Symbol.asyncIterator]()
+    assert.equal((await events.next()).value?.kind, "stdout")
+    await child.stop()
+    assert.ok(platform.until > 0, "forced termination was observed")
+    assert.equal(platform.sampledEarly, false, "signal acceptance is not evidence of process exit")
+    assert.equal((await events.next()).value?.kind, "exit")
+  } finally { lifetime.abort(); rmSync(root, { recursive: true, force: true }) }
 })
 
 test("an exit that arrives while the output files are still opening is not lost", { timeout: 5000 }, async () => {
