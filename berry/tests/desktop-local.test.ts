@@ -18,7 +18,7 @@ test("Desktop opens only its account server and pairs a local runtime after huma
   const frame = { url: "about:blank" }
   const contents = { mainFrame: frame }
   const window = { webContents: contents, isDestroyed: () => false, loadURL: async (url: string) => { frame.url = url } }
-  const starts: { directory: string; credentials: Record<string, string> }[] = []
+  const starts: { directory: string; credentials: Record<string, string>; catalog: string }[] = []
   let stops = 0, issues = 0, requests = 0
   const options = { window, directory, resources: directory, environment: {}, accountOrigin: origin,
     storage: { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => "fixture", encryptString: (value: string) => Buffer.from(value), decryptString: (value: Buffer) => value.toString() },
@@ -52,11 +52,24 @@ test("Desktop opens only its account server and pairs a local runtime after huma
   assert.deepEqual(starts[0]!.credentials, { BERRY_CLOUD_TOKEN: credential })
   assert.ok(!readFileSync(join(directory, "local-credentials.bin"), "utf8").includes("human-session"))
   await desktop.stop()
+  const expanded = JSON.parse(runtime.catalog)
+  expanded.providers.live = { protocol: "berry", auth_env: "BERRY_CLOUD_TOKEN", base_url: origin + "/api/inference" }
+  expanded.models.voice = { provider: "live", wire: "voice", interaction: "live", max_output: 1024 }
+  runtime.catalog = JSON.stringify(expanded)
   desktop = new LocalDesktop(options)
   await desktop.restore()
   assert.equal(frame.url, origin + "/account")
   assert.deepEqual(await desktop.workspace(event), { ok: true })
   assert.equal(issues, 1, "a retained installation is renewed instead of reissued")
+  assert.equal(JSON.parse(starts.at(-1)!.catalog).models.voice.interaction, "live", "a restored installation receives new call capabilities")
+  await desktop.stop()
+  expanded.providers.live.base_url = "https://untrusted.example/api/inference"
+  runtime.catalog = JSON.stringify(expanded)
+  desktop = new LocalDesktop(options)
+  await desktop.restore()
+  const admitted = starts.length
+  assert.match((await desktop.workspace(event)).error, /unsupported installation configuration/)
+  assert.equal(starts.length, admitted, "an invalid renewal is not treated as offline permission to boot a stale catalog")
   await desktop.openProfile()
   assert.equal(frame.url, origin + "/profile")
   frame.url = "https://other.example/profile"

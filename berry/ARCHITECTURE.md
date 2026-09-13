@@ -102,6 +102,10 @@ Each connection admits one session and one outstanding generate, without replay
 or redial. Disconnect cancels its remote owner. Binary-bearing values retain their
 types without reinterpreting arbitrary tool JSON as transport markers. Host
 authentication, monetary policy and vendor credentials remain outside the machine.
+Desktop installation validation fences every provider to the account inference
+endpoint and installation credential. It does not pin model/provider counts or
+names; the public catalog owns model semantics. Renewed catalogs reach the local
+runtime on startup, and an invalid renewal cannot silently restore stale capabilities.
 Session discovery and workspace admission render a centered progress indicator;
 there is no signed-in confirmation step. A plan refusal leads to the plan screen
 with its public reason, while transient failures remain retryable.

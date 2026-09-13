@@ -1,5 +1,7 @@
 const os = require("node:os")
 
+class InstallationConfigurationError extends Error {}
+
 // Platform names are API identifiers, not architecture. Query the native OS
 // separately from the application's architecture (which may be emulated).
 function installationLabel(system = os, applicationArchitecture = process.arch) {
@@ -63,9 +65,9 @@ class InstallationClient {
   async renew(configuration, signal) {
     if (configuration.origin !== this.#origin) throw new Error("Installation belongs to another account server.")
     const { data } = await this.#request("/api/installations/renew", { token: configuration.token, body: { label: installationLabel() }, signal })
-    if (data.accountId !== configuration.accountId || data.installation.id !== configuration.installationId) throw new Error("Installation identity changed.")
+    if (data.accountId !== configuration.accountId || data.installation.id !== configuration.installationId) throw new InstallationConfigurationError("Installation identity changed.")
     const next = { ...configuration, expiresAt: data.installation.expiresAt, runtime: data.runtime }
-    if (!InstallationClient.valid(next)) throw new Error("Invalid installation configuration.")
+    if (!InstallationClient.valid(next)) throw new InstallationConfigurationError("The account server returned an unsupported installation configuration. Update Berry and try again.")
     return next
   }
 
@@ -91,12 +93,17 @@ class InstallationClient {
     try {
       new InstallationClient(value.origin, () => {})
       const catalog = JSON.parse(value.runtime.catalog)
-      const provider = catalog.providers.cloud
-      return Object.keys(catalog.providers).join() === "cloud" && provider.protocol === "openrouter" && provider.auth_env === "BERRY_CLOUD_TOKEN" &&
-        provider.base_url === `${value.origin}/api/inference` && Object.keys(provider).sort().join() === "auth_env,base_url,protocol" &&
-        Object.keys(catalog.models).join() === value.runtime.model && catalog.models[value.runtime.model].provider === "cloud"
+      const providers = Object.values(catalog.providers)
+      const models = Object.values(catalog.models)
+      // The shell fences credential destinations, not the number or names of
+      // models. The public runtime owns catalog parsing and model semantics.
+      return providers.length > 0 && models.length > 0 && Object.hasOwn(catalog.models, value.runtime.model) &&
+        providers.every(provider => provider && ["openrouter", "berry"].includes(provider.protocol) &&
+          provider.auth_env === "BERRY_CLOUD_TOKEN" && provider.base_url === `${value.origin}/api/inference` &&
+          Object.keys(provider).sort().join() === "auth_env,base_url,protocol") &&
+        models.every(model => model && typeof model.provider === "string" && Object.hasOwn(catalog.providers, model.provider))
     } catch { return false }
   }
 }
 
-module.exports = { InstallationClient, installationLabel }
+module.exports = { InstallationClient, InstallationConfigurationError, installationLabel }

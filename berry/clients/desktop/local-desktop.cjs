@@ -3,7 +3,7 @@ const path = require("node:path")
 const { LocalRuntime } = require("./local-runtime.cjs")
 const { LocalSettings } = require("./local-settings.cjs")
 const { AccountLogin } = require("./account-login.cjs")
-const { InstallationClient } = require("./installation-client.cjs")
+const { InstallationClient, InstallationConfigurationError } = require("./installation-client.cjs")
 
 /** The native local installation owns setup, credentials and backend lifecycle. */
 class LocalDesktop {
@@ -60,7 +60,7 @@ class LocalDesktop {
       configuration = await new InstallationClient(configuration.origin, this.#fetch).renew(configuration, this.#lifetime.signal)
       this.#save(configuration)
     } catch (error) {
-      if (error.status === 401 || error.status === 403 || this.#closed) throw error
+      if (error instanceof InstallationConfigurationError || error.status === 401 || error.status === 403 || this.#closed) throw error
       // Local history and files remain usable during a Cloud outage. Inference still needs Cloud.
     }
     await this.#runtime.start({ ...configuration.runtime, credentials: { BERRY_CLOUD_TOKEN: configuration.token }, directory: this.#directory, executable: this.#executable })
