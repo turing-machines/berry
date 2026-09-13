@@ -38,9 +38,10 @@ for (const file of files("processor")) {
 }
 
 permit("model.ts", pureUtility)
-permit("public.ts", specifier => ["./composition/runtime.ts", "./server/server.ts", "./server/access.ts", "./adapters/model-catalog.ts", "./adapters/model-factory.ts", "./adapters/file-system.ts", "./adapters/docker-sandbox.ts", "./adapters/docker-resources.ts", "./adapters/docker-resolver.ts", "./adapters/docker-workspace.ts", "./adapters/linux-disk.ts", "./adapters/machine-checkpoint.ts", "./model.ts", "./world/computer.ts", "./world/files.ts"].includes(specifier))
+permit("public.ts", specifier => ["./composition/runtime.ts", "./server/server.ts", "./server/access.ts", "./adapters/model-catalog.ts", "./adapters/model-factory.ts", "./adapters/file-system.ts", "./adapters/docker-sandbox.ts", "./adapters/docker-resources.ts", "./adapters/docker-resolver.ts", "./adapters/docker-workspace.ts", "./adapters/linux-disk.ts", "./adapters/linux-resource-pool.ts", "./adapters/machine-checkpoint.ts", "./model.ts", "./world/computer.ts", "./world/files.ts"].includes(specifier))
 permit("adapters/machine-checkpoint.ts", specifier => specifier.startsWith("node:") || specifier.startsWith("../memory/") || specifier === "./file-storage.ts" || specifier === "../utils/parse-json.cjs")
 permit("adapters/linux-disk.ts", specifier => specifier.startsWith("node:") || specifier === "../utils/parse-json.cjs")
+permit("adapters/linux-resource-pool.ts", specifier => specifier.startsWith("node:"))
 permit("adapters/process-browser.ts", specifier => specifier.startsWith("node:") || pureUtility(specifier) || ["../world/browser.ts", "../world/cast.ts"].includes(specifier))
 permit("adapters/chromium-host.ts", specifier => specifier.startsWith("node:") || specifier === "../utils/parse-json.cjs")
 permit("adapters/page-protocol.cjs", () => false)

@@ -11,6 +11,7 @@ import { DockerResolver } from "./docker-resolver.ts"
 
 
 export type SandboxResources = Readonly<{ memoryMiB: number; cpuMillis: number; pids: number; scratchMiB: number }>
+export type SandboxUsage = Readonly<{ observedAt: Date; memoryBytes: number; cpuMilliseconds: number }>
 export function sandboxResources(value: SandboxResources): SandboxResources {
   for (const amount of [value.memoryMiB, value.cpuMillis, value.pids, value.scratchMiB]) if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 2_000_000_000) throw new Error("invalid sandbox resources")
   if (value.memoryMiB < 64 || value.pids < 16 || value.pids > 4096 || value.scratchMiB >= value.memoryMiB) throw new Error("invalid sandbox resources")
@@ -60,6 +61,7 @@ export class DockerControl {
 
 export type DockerSandboxOptions = Readonly<{
   socket: string; image: string; command: readonly string[]; runtime: "runsc" | "runc"
+  cgroupParent?: string
   network?: Readonly<{ id: string; dns: readonly string[]; resolver: string }>
 }>
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -74,6 +76,7 @@ export class DockerSandbox {
   readonly #options: DockerSandboxOptions
   constructor(options: DockerSandboxOptions) {
     this.control = new DockerControl(options.socket)
+    if (options.cgroupParent !== undefined && !/^[a-z][a-z0-9-]*\.slice$/.test(options.cgroupParent)) throw new Error("sandbox cgroup parent must be an explicit systemd slice")
     if (!/^sha256:[0-9a-f]{64}$/.test(options.image) || !options.command.length || options.command.some(part => typeof part !== "string" || part.includes("\0")) || options.command.join(" ").length > 8192 || !["runsc", "runc"].includes(options.runtime)) throw new Error("worker needs a pinned local image, bounded command and reviewed runtime")
     const network = options.network
     if (network && (!/^[0-9a-f]{64}$/.test(network.id) || !network.dns.length || network.dns.length > 3 || network.dns.some(address => !isIP(address)) || typeof network.resolver !== "string" || !isAbsolute(network.resolver))) throw new Error("sandbox network needs a fixed Docker ID, explicit DNS addresses and resolver file")
@@ -83,9 +86,10 @@ export class DockerSandbox {
 
   async ready(): Promise<void> {
     const info = await this.control.call("GET", "/info")
-    const data = info.data as { CgroupVersion?: string; MemoryLimit?: boolean; SwapLimit?: boolean; CpuCfsQuota?: boolean; PidsLimit?: boolean; Runtimes?: Record<string, unknown> }
+    const data = info.data as { CgroupVersion?: string; CgroupDriver?: string; MemoryLimit?: boolean; SwapLimit?: boolean; CpuCfsQuota?: boolean; PidsLimit?: boolean; Runtimes?: Record<string, unknown> }
     const runtime = this.#options.runtime
     if (info.status !== 200 || data.CgroupVersion !== "2" || !data.MemoryLimit || !data.SwapLimit || !data.CpuCfsQuota || !data.PidsLimit || !data.Runtimes?.[runtime]) throw new Error("worker host lacks the required isolation or resource controllers")
+    if (this.#options.cgroupParent && data.CgroupDriver !== "systemd") throw new Error("the selected resource pool requires Docker's systemd cgroup driver")
     const image = await this.control.call("GET", `/images/${this.#options.image}/json`)
     const config = image.data as { Config?: { Volumes?: Record<string, unknown> } }
     if (image.status !== 200 || !config.Config || Object.keys(config.Config.Volumes ?? {}).length) throw new Error("worker image missing or declares unbounded volumes")
@@ -108,6 +112,7 @@ export class DockerSandbox {
       Labels: { "berry.sandbox": id },
       HostConfig: {
         Runtime: this.#options.runtime, NetworkMode: this.#options.network?.id ?? "none", ReadonlyRootfs: true,
+        ...(this.#options.cgroupParent ? { CgroupParent: this.#options.cgroupParent } : {}),
         ...(this.#options.network ? { Dns: this.#options.network.dns } : {}),
         CapDrop: ["ALL"], CapAdd: ["SETUID", "SETGID"], SecurityOpt: ["no-new-privileges:true"], Init: true,
         Memory: limit.memoryMiB * 1_048_576, MemorySwap: limit.memoryMiB * 1_048_576,
@@ -149,6 +154,20 @@ export class DockerSandbox {
     const result = await this.control.call("GET", `/networks/${network.id}`)
     const value = result.data as { Id?: string; Driver?: string; Scope?: string }
     if (result.status !== 200 || value?.Id !== network.id || value.Driver !== "bridge" || value.Scope !== "local") throw new Error("sandbox network must be an existing local bridge")
+  }
+
+  /** Trusted cgroup observations include charged cache; a configured limit is never usage. */
+  async usage(id: string): Promise<SandboxUsage> {
+    const result = await this.control.call("GET", `/containers/${sandboxName(id)}/stats?stream=false&one-shot=true`)
+    const stats = result.data as { read?: string; memory_stats?: { usage?: number }; cpu_stats?: { cpu_usage?: { total_usage?: number } } } | null
+    const observedAt = new Date(stats?.read ?? "")
+    const memoryBytes = stats?.memory_stats?.usage
+    const cpuNanos = stats?.cpu_stats?.cpu_usage?.total_usage
+    if (result.status !== 200 || !Number.isFinite(observedAt.getTime()) ||
+      !Number.isSafeInteger(memoryBytes) || memoryBytes! < 0 || typeof cpuNanos !== "number" || !Number.isFinite(cpuNanos) || cpuNanos < 0) {
+      throw new Error("sandbox resource observation unavailable")
+    }
+    return { observedAt, memoryBytes: memoryBytes!, cpuMilliseconds: Math.floor(cpuNanos / 1_000_000) }
   }
 
   async running(id: string): Promise<boolean> {

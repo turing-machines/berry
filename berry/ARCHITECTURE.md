@@ -1825,7 +1825,12 @@ infrastructure, usable without Cloud. Its opaque sandbox ID is not a machine,
 account, plan or placement identity. Its guardian requires deadline-bound renewals
 from its owner and ends execution when that permission or its control pipe ends.
 Runtime selection is explicit, with no silent fallback. Cloud composes its lease
-and stronger deployment policy above this adapter. Networking is absent unless
+and stronger deployment policy above this adapter. Container usage observations
+come from the trusted Docker control plane; resource ceilings are not usage.
+An optional host-provisioned cgroup parent places containers in a shared kernel
+pool. LinuxResourcePool observes that pool's finite memory/CPU bounds and process
+membership; it neither provisions the pool nor selects account admission policy.
+Networking is absent unless
 composition supplies an existing local bridge by immutable Docker network ID and
 explicit DNS addresses with their immutable DockerResolver artifact. The adapter
 verifies its exact public configuration bytes before mounting that sole file

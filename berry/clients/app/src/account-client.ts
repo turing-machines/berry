@@ -4,21 +4,17 @@ export type AccountUser = Readonly<{ id: string; name: string; email: string; em
 export type AccountMethods = Readonly<{ providers: readonly string[]; emailDelivery: boolean; workspace?: string }>
 export type Installation = Readonly<{ id: string; label: string; expiresAt: string; revokedAt: string | null }>
 export type Balance = Readonly<{ available: string; charged: string; held: string; deficit: string }>
-export type Plan = Readonly<{ id: string; name: string; price: number; allowance: string; hosting: { memoryMiBSeconds: string; memoryMiB: number; diskMiB: number } }>
+export type Plan = Readonly<{ id: string; name: string; price: number; allowance: string }>
 export type AccountPlan = Readonly<{
   plans: readonly Plan[]; current: string | null; nextPlan?: string; expires?: string; renewsAt?: string; cancelsAt?: string
   checkout: boolean; portal?: boolean; sandbox?: boolean; development?: boolean; canChange?: boolean
   subscriptionStatus?: string; changePending?: boolean; limits: { concurrentInference: number } | null
-  hosting: { usedMemoryMiBSeconds: string; allowanceMemoryMiBSeconds: string; disk: { enforced: boolean; usedBytes: string | null; capacityBytes: string | null; limitBytes: string } }
 }>
 
 type Fault = { code?: string; error?: { code?: string }; fault?: { code?: string } }
 export const planNotice = (code: string | null | undefined): string | undefined => ({
   plan_required: "Your trial or subscription has ended. Choose a plan to continue.",
-  hosting_allowance_exhausted: "Your cloud compute allowance is used up for this period. Choose a plan to reopen your workspace. Your files are safe; Desktop runs locally without using cloud compute.",
-  hosting_period_ending: "Your cloud compute period is ending. Refresh billing or choose a plan to reopen your workspace.",
-  hosting_resource_limit: "Your cloud machine exceeds your current plan’s resource limits. Choose a suitable plan to reopen it.",
-  hosting_storage_limit: "Your cloud disk exceeds your current plan’s storage limit. Your files are safe; restore a suitable plan or contact support to migrate them.",
+  plan_period_ending: "Your trial or subscription period is ending. Refresh billing or choose a plan to continue.",
 } as Readonly<Record<string, string>>)[code ?? ""]
 export function authError(status: number, value?: unknown): string {
   const fault = value as Fault | null

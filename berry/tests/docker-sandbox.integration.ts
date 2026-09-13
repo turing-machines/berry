@@ -40,11 +40,16 @@ test("standalone Docker sandbox runs without Cloud and ends execution when its o
   assert.equal(probe.control, false)
   assert.equal(probe.memory, "268435456")
   assert.equal(probe.pids, "32")
+  const usage = await sandbox.usage(id)
+  assert.ok(usage.memoryBytes > 0 && usage.memoryBytes < 256 * 1048576, "a light container uses less than its hard RAM ceiling")
+  assert.ok(usage.cpuMilliseconds > 0)
+  assert.ok(Math.abs(Date.now() - usage.observedAt.getTime()) < 10000)
   const exited = once(guard, "exit", { signal: AbortSignal.timeout(5000) })
   guard.stdin.end()
   await exited
   assert.equal(await sandbox.running(id), false)
   await sandbox.stop(id)
+  await assert.rejects(sandbox.usage(id), /observation unavailable/)
 })
 
 test("Docker resource pair reuses local adapters for files, stdin, exit, reattachment and cancellation", async t => {

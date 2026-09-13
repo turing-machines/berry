@@ -7,8 +7,6 @@ import { color } from "./theme.ts"
 import type { UiState } from "./ui-state.ts"
 
 const dollars = (nano: string) => (Number(nano) / 1e9).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 })
-const hours = (value: string) => (Number(value) / (1024 * 3600)).toLocaleString("en-US", { maximumFractionDigits: 2 })
-const diskSize = (value: string | number | null) => `${(Number(value) / 1048576).toLocaleString("en-US", { maximumFractionDigits: 1 })} MiB`
 const date = (value: string) => new Date(value).toLocaleDateString()
 
 export function AccountProfile({ client, route, navigate, theme, onTheme }: {
@@ -141,11 +139,7 @@ export function AccountProfile({ client, route, navigate, theme, onTheme }: {
               {plan.expires && <Note>Credit expires {date(plan.expires)}</Note>}
               <View style={[styles.row, { gap: 28 }]}>{([['available', 'Available'], ['charged', 'Used'], ['held', 'In progress']] as const).map(([key, label]) => <View key={key}><Note>{label}</Note><Text style={profile.amount}>{dollars(balance[key])}</Text></View>)}</View>
               <Note>AI usage credit, shown in USD. Your subscription price includes the service as well.</Note>
-              {plan.limits && <><Note>Up to {plan.limits.concurrentInference} AI requests at once across Desktop and Cloud.</Note>
-                <Note>Cloud compute: {hours(plan.hosting.usedMemoryMiBSeconds)} of {hours(plan.hosting.allowanceMemoryMiBSeconds)} GB-hours used this period.</Note>
-                <Note>{plan.hosting.disk.enforced ? `Persistent cloud disk: ${plan.hosting.disk.usedBytes === null ? "usage pending" : `${diskSize(plan.hosting.disk.usedBytes)} used`} / ${diskSize(plan.hosting.disk.capacityBytes)}. Files and saved machine history share this space.` : `Persistent cloud disk: up to ${diskSize(plan.hosting.disk.limitBytes)} when your cloud machine is provisioned.`}</Note>
-              </>}
-              <Note>Cloud compute is counted while your cloud machine is running. Local files and execution use your own computer.</Note>
+              {plan.limits && <Note>Up to {plan.limits.concurrentInference} AI requests at once across Desktop and Cloud.</Note>}
               {plan.cancelsAt ? <Note>Subscription ends {date(plan.cancelsAt)}. Your paid period remains available until then, subject to refunds or payment disputes.</Note>
                 : next && plan.renewsAt ? <Note>Next renewal: {next.name}, ${next.price} on {date(plan.renewsAt)}. New allowances start after payment.</Note> : null}
               {plan.changePending ? <Note>A plan change is being reconciled. Your paid allowance is unchanged; refresh billing before choosing another plan.</Note>
@@ -160,8 +154,6 @@ export function AccountProfile({ client, route, navigate, theme, onTheme }: {
             <View style={profile.plans}>{plan.plans.filter(item => item.price > 0).map(item => <View key={item.id} style={profile.plan}><Panel>
               <Text style={styles.subheading}>{item.name}</Text><Text style={profile.amount}>${item.price}<Text style={styles.note}> / month</Text></Text>
               <Note>${Number(item.allowance) / 1e9} monthly AI allowance</Note>
-              <Note>{hours(item.hosting.memoryMiBSeconds)} GB-hours of cloud compute · {item.hosting.memoryMiB / 1024} GB RAM</Note>
-              <Note>{diskSize(item.hosting.diskMiB * 1048576)} persistent cloud disk</Note>
               {item.id === plan.current && <Text style={profile.current}>Current plan</Text>}
               {plan.canChange ? item.id === plan.nextPlan ? <Note>Selected for next renewal</Note> : <Action label="Choose for next renewal" disabled={busy || plan.changePending} onPress={() => void perform(async () => {
                 await client.request("/api/billing/change", { plan: item.id }); await readPlan(); setMessage(`${item.name} selected for next renewal. Your current allowance has not changed.`)
