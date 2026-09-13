@@ -484,12 +484,12 @@ The event algebra is:
 origin(target, argument)
 frame(request, slot)
 selection(predecessor, head)
-input(predecessor, content)
+input(predecessor, content, source?)
 observation(predecessor, value)
 base(predecessor, value)
 rejection(predecessor, reason)
-output(predecessor, items, continuation?, source?)
-return(predecessor, value, continuation?)
+output(predecessor, items, continuation?, source?, awaitInput?)
+return(predecessor, value, continuation?, source?)
 result(predecessor, request, slot, value)
 ```
 
@@ -521,6 +521,16 @@ output lowering, frame creation, handler scheduling and result correspondence
 as Model calls. Its launch and running receipt are machine-attributed user
 messages, never fabricated assistant calls. Its final child result uses the
 ordinary result projection. A Generation cannot mint machine authorship.
+
+A response may yield without returning its invocation. `finishReason: yield`
+records ordinary output with `awaitInput: true`; it admits no tool calls, cut
+generation or final-budget admission. This decision survives export and restart.
+Input or a result clears the wait; mere child progress does not. If input arrived
+during the generating snapshot, the output stays ready to consume it instead of
+parking over unread work. Machine waits without polling the Model, bounded by
+its input timeout and caller cancellation. No voice, socket or media type enters
+this rule. Provider adapters distinguish response completion from invocation
+return; a completed spoken sentence alone must not join the call frame.
 
 An invocation is exactly two standing graph values:
 
@@ -1657,6 +1667,41 @@ head. Each durable child selection makes all preceding work in that child
 recoverable solely from the root head. Processor's disposable execution index
 is reconstructed from that graph; no independent task journal or authoritative
 child registry exists.
+
+Addressed input resolves a stable computation identity (`frame`, or `tag` for
+the root) through the selected open execution tree. It never selects a historical
+head or opens another origin. Active child executors read their current selection
+from that same tree; they do not retain independently writable child heads.
+The running receipt exposes the minted frame Address as its stable delivery
+identity. This grants that immutable initial frame, not later child progress.
+Returned frames cannot receive addressed input. Ordinary root operator input
+retains its existing ability to start another turn.
+
+`send` is a connected tool over this shared Machine door, not a provider or voice
+operation. Its sender is derived from the pending invocation; `caller` resolves
+through the sender's frame request. An explicit destination must be an argument
+edge. The payload and envelope are ordinary graph values. Delivery records input
+on the receiver, with source identity and request provenance; it is not operator
+speech. Receiver advancement and the sender's exact result become reachable in
+one root compare-and-swap. A restart sees either the pending invocation or the
+complete delivery and acknowledgement. Late delivery to a returned frame reports
+`computation_closed` without reviving it. Sending to a resting root wakes the
+longer-lived owner. Delivery never implies task completion, delegates ownership
+of existing children, or creates an automatic reply.
+
+Delivered input and lifecycle returns carry `source="machine"` in the event,
+not merely in prose. They compile as machine-attributed messages and remain
+inspectable in the trace. Conversation projection does not present them as
+operator speech or model-authored answers. Ordinary outside input and Model
+returns retain their existing authorship. A machine return carries neither a
+provider continuation nor invented provider usage.
+
+Scoped finish validates a Content return value, stops admission in that scope,
+cancels and awaits its executors, settles outstanding invocations and records
+the return through the same Processor. Owned descendants are closed bottom-up
+and joined, retaining their histories. Parent and sibling work is unaffected.
+The World door resumes any newly ready caller. The transport may request this
+transition; it never appends events or owns a separate execution registry.
 
 For every ready ContextDescriptor, Machine asks the Model selected from the
 target and registers for one Generation. Model choice remains scheduling state;

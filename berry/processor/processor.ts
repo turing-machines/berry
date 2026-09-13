@@ -8,7 +8,7 @@ import type { Memory } from "../memory/memory.ts"
 import type { Context, Generation, Usage, GenerationItem } from "../model.ts"
 import { REASONING_WALL_REASON, REASONING_WALL_CAUSE, EMPTY_STOP_CAUSE, CUT_WORDS_CAUSE, bareContent } from "../model.ts"
 import { compile as compileContext, MEDIA_WINDOW_BYTES, type Compiled } from "./compile.ts"
-import { appendContent, appendEvent, eventReader, isInvocation, isOutputContent, requestId, type Content, type Data, type Invocation, type OutputItem } from "./record.ts"
+import { appendContent, appendEvent, decodeContent, eventReader, isInvocation, isOutputContent, requestId, type Content, type Data, type EventReader, type Invocation, type OutputItem } from "./record.ts"
 import { line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { ExecutionIndex, standingReturn, type Child, type PendingTool, type ProcessorStatus } from "./execution.ts"
 export type { Child, PendingTool, ProcessorStatus } from "./execution.ts"
@@ -69,7 +69,7 @@ export type InputContent = readonly (
   | Readonly<{ kind: "data"; data: Uint8Array; mediaType: string }>
 )[]
 
-type StandingState = Readonly<{ historyLength: number; registers: Registers; children: readonly Child[]; tools: readonly PendingTool[] }>
+export type StandingState = Readonly<{ historyLength: number; registers: Registers; status: ProcessorStatus; awaitingInput: boolean; children: readonly Child[]; tools: readonly PendingTool[] }>
 
 export type ProcessorState = StandingState & (
   | Readonly<{ status: "terminal" }>
@@ -124,13 +124,13 @@ export class Processor {
     return head
   }
 
-  input(head: Address, content: InputContent): Address {
+  input(head: Address, content: InputContent, source?: "machine"): Address {
     registers(this.#memory, line(this.#memory, head))
     const recorded: Content = content.map((part) => {
       if (part.kind !== "data" || "address" in part) return part
       return { kind: "data", address: this.#memory.append(part.data, []), mediaType: mediaType(part.mediaType) }
     })
-    const after = appendEvent(this.#memory, { kind: "input", predecessor: head, content: recorded })
+    const after = appendEvent(this.#memory, { kind: "input", predecessor: head, content: recorded, ...(source === undefined ? {} : { source }) })
     this.#observe?.({ kind: "processor.input", before: head.toString(), after: after.toString() })
     return after
   }
@@ -138,6 +138,18 @@ export class Processor {
   observation(head: Address, value: Address): Address {
     if (this.status(head) !== "ready") throw new Error("observation requires a ready computation")
     return appendEvent(this.#memory, { kind: "observation", predecessor: head, value })
+  }
+
+  /** Lifecycle return after the owning scheduler has settled every executor. */
+  finish(head: Address, value: Address): Address {
+    const state = this.execution(head)
+    if (state.children.length > 0 || state.tools.length > 0) throw new Error("finish requires settled invocations")
+    const block = this.#memory.get(value)
+    if (block === undefined) throw new Error("return value does not stand")
+    decodeContent(block)
+    const completed = appendEvent(this.#memory, { kind: "return", predecessor: head, value, source: "machine" })
+    this.#observe?.({ kind: "processor.return", address: completed.toString(), value: value.toString() })
+    return completed
   }
 
   /** A window move changes visibility, never invocation ownership or execution.
@@ -179,11 +191,20 @@ export class Processor {
     return Object.freeze({ registers: registers(this.#memory, root, read), events: Object.freeze(events) })
   }
 
-  state(head: Address): ProcessorState {
-    const read = eventReader(this.#memory)
+  execution(head: Address): StandingState {
+    return this.#standing(head, eventReader(this.#memory))
+  }
+
+  #standing(head: Address, read: EventReader): StandingState {
     const projection = this.#execution.observe(head, read)
     const { current, length: historyLength, status } = projection
-    const standing = { historyLength, registers: current, children: Object.freeze([...projection.children.values()]), tools: Object.freeze([...projection.tools.values()]) }
+    return Object.freeze({ historyLength, registers: current, status, awaitingInput: projection.awaitingInput, children: Object.freeze([...projection.children.values()]), tools: Object.freeze([...projection.tools.values()]) })
+  }
+
+  state(head: Address): ProcessorState {
+    const read = eventReader(this.#memory)
+    const standing = this.#standing(head, read)
+    const { status, registers: current } = standing
     if (status !== "ready") return Object.freeze({ ...standing, status })
     const history = line(this.#memory, head, read, "computation")
     const compiled = compileContext(this.#memory, history, current, this.#tools, this.#resultBytes, read, this.#mediaBytes)
@@ -230,6 +251,7 @@ export class Processor {
     let continuation: Readonly<{ continuation?: Data }> = {}
     const draft = generation.draft === undefined ? undefined : this.#memory.append(generation.draft, [])
     try {
+      if (generation.finishReason === "yield" && (generation.limit !== undefined || generation.draft !== undefined || compiled.lastGeneration)) throw new Error("yield requires an open invocation with no incomplete generation")
       if (draft !== undefined && (generation.limit === undefined || generation.finishReason === "stop")) throw new Error("incomplete draft requires a cut generation, never an accepted answer")
       items = generation.items.flatMap((item): OutputItem[] => {
         if (item.kind === "text") {
@@ -302,13 +324,13 @@ export class Processor {
     }
 
     // A limit that ended the generation after complete calls: the calls are made and the loss rides the output.
-    const after = this.#output(head, items, continuation, undefined, generation.usage, generation.finishReason === "tool" ? generation.limit : undefined, draft)
+    const after = this.#output(head, items, continuation, undefined, generation.usage, generation.finishReason === "tool" ? generation.limit : undefined, draft, generation.finishReason === "yield" && !unread)
     this.#observe?.({ kind: "processor.step.end", before: before.head.toString(), after: after.toString() })
     return after
   }
 
-  #output(head: Address, items: readonly OutputItem[], continuation: Readonly<{ continuation?: Data }>, source?: "machine", usage?: Usage, limit?: string, draft?: Address): Address {
-    const output = appendEvent(this.#memory, { kind: "output", predecessor: head, items, ...continuation, ...(source === undefined ? {} : { source }), ...(usage === undefined ? {} : { usage }), ...(limit === undefined ? {} : { limit }), ...(draft === undefined ? {} : { draft }) })
+  #output(head: Address, items: readonly OutputItem[], continuation: Readonly<{ continuation?: Data }>, source?: "machine", usage?: Usage, limit?: string, draft?: Address, awaitInput = false): Address {
+    const output = appendEvent(this.#memory, { kind: "output", predecessor: head, items, ...continuation, ...(source === undefined ? {} : { source }), ...(usage === undefined ? {} : { usage }), ...(limit === undefined ? {} : { limit }), ...(draft === undefined ? {} : { draft }), ...(awaitInput ? { awaitInput: true as const } : {}) })
     this.#observe?.({
       kind: "processor.output",
       address: output.toString(),

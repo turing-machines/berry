@@ -52,7 +52,7 @@ export class Conversation {
       }
     }
     for (const { address, event } of entries.reverse()) {
-      if (event.kind === "input") add(address, { role: "user", address: (event.contentAddress ?? address).toString(), content: content(event.content) })
+      if (event.kind === "input" && event.source !== "machine") add(address, { role: "user", address: (event.contentAddress ?? address).toString(), content: content(event.content) })
       else if (event.kind === "output" && event.source !== "machine") {
         const invocations = event.items.filter(item => item.kind === "invoke").map((item, slot) => {
           const block = this.#world.read(item.tool)!
@@ -67,7 +67,7 @@ export class Conversation {
           return { id, tool, args, request: address.toString(), target: item.tool.toString(), argument: item.argument.toString() }
         })
         add(address, { role: "assistant", address: (event.contentAddress ?? address).toString(), content: content(event.items.filter(item => item.kind !== "invoke")), ...(invocations.length ? { calls: invocations } : {}) })
-      } else if (event.kind === "return") add(address, { role: "assistant", address: event.value.toString(), content: value(event.value) })
+      } else if (event.kind === "return" && event.source !== "machine") add(address, { role: "assistant", address: event.value.toString(), content: value(event.value) })
       else if (event.kind === "result" && calls.has(requestId(event.request, event.slot))) {
         add(address, { role: "tool", call: requestId(event.request, event.slot), address: event.value.toString(), content: value(event.value) })
       }

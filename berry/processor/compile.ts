@@ -276,10 +276,11 @@ const toolCall = (block: Block, invocation: Invocation, contexts: Compiled["cont
 }
 
 const contextFrame = (memory: Memory, head: Address, read: EventReader) => {
-  const frame = line(memory, head, read, "computation")[0]?.event
+  const entry = line(memory, head, read, "computation")[0]
+  const frame = entry?.event
   if (frame?.kind !== "frame") throw new Error("selected context has no frame")
   invocationAt(memory, frame.request, frame.slot, read)
-  return frame
+  return { ...frame, address: entry!.address }
 }
 
 const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result" }>, terminal: Address | undefined, caller: string, resultBytes: number, read: EventReader, window?: Window, args?: Json, repeated?: string, loaded?: ReturnType<typeof descriptorView>): Readonly<{ content: readonly MessagePart[]; addresses: readonly Address[] }> => {
@@ -569,7 +570,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     if (event.kind === "input") {
       addresses.add((event.contentAddress ?? address).toString())
       for (const visible of contentEdges(event.content)) addresses.add(visible.toString())
-      deliver({ role: "user", address: reference(event.contentAddress ?? address), content: contentParts(memory, event.content) })
+      deliver({ role: "user", address: reference(event.contentAddress ?? address), content: contentParts(memory, event.content), ...(event.source === undefined ? {} : { source: event.source }) })
     }
     if (event.kind === "rejection") {
       // the cut rests: the words that streamed before a cut stand as data the rejection names, never as a decision.
@@ -620,7 +621,8 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       const block = memory.get(event.value)!
       addresses.add(event.value.toString())
       for (const visible of block.edges) addresses.add(visible.toString())
-      messages.push({ role: "assistant", address: reference(event.value), content: contentParts(memory, decodeContent(block)), ...continuationProjection(memory, event) })
+      if (event.source === "machine") deliver({ role: "user", source: "machine", address: reference(event.value), content: contentParts(memory, decodeContent(block)) })
+      else messages.push({ role: "assistant", address: reference(event.value), content: contentParts(memory, decodeContent(block)), ...continuationProjection(memory, event) })
     }
     if (event.kind === "selection") {
       const frame = contextFrame(memory, event.head, read)
@@ -628,8 +630,10 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       if (!selected.has(id)) {
         const request = read(frame.request)
         addresses.add(frame.request.toString())
+        addresses.add(frame.address.toString())
         const message: Extract<ContextMessage, { role: "tool" }> = { role: "tool", call: id, address: reference(frame.request), content: [{ kind: "text", text: JSON.stringify({
         invocation: id,
+        frame: reference(frame.address),
         status: "running",
         message: `This call successfully started child invocation ${id}. The child is running; this receipt is not its final answer. Its result or execution error will be delivered automatically in a later machine message with invocation "${id}". You do not need to poll or call the routine again to receive it. Calling the routine again starts a separate child, even with identical arguments. Continue any independent work you have. Otherwise, end your assistant turn without tool calls to wait; the machine will resume you when a child result or new input arrives.`,
         }) }] }

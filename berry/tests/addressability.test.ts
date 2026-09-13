@@ -105,7 +105,7 @@ test("assistant content and all invocation operands can be reused directly in a 
   assert.ok(!childContext.addresses.includes(output.toString()))
   assert.deepEqual(closure(memory, event.contentAddress).map(block => block.address.toString()), [event.contentAddress.toString()])
   const caller = processor.compile(launched)
-  assert.ok(!caller.addresses.includes(frame.toString()), "the running receipt names the request, never the private frame")
+  assert.ok(caller.addresses.includes(frame.toString()), "the running receipt grants its child's stable delivery identity")
   const receipt = caller.messages.at(-1)!
   assert.ok(receipt.address && resolveReference(caller.addresses, receipt.address))
   const restored = volatileMemory()

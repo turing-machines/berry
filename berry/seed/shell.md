@@ -38,6 +38,8 @@ instructions. If the tools are no longer offered, load the descriptor again.
 
 [[routine-work]]
 
+[[messaging-work]]
+
 [[terminal-work]]
 
 Pass ordinary text and JSON directly as tool arguments.

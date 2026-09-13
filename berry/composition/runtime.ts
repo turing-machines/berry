@@ -19,6 +19,7 @@ import { PublicHttp } from "../adapters/web/public-http.ts"
 import { WebLinkPreviews } from "../adapters/web/link-previews.ts"
 import { WEB_SEARCH_DEFINITION, WebSearch } from "../adapters/web/web-search.ts"
 import { Machine } from "../machine.ts"
+import { MessageTool } from "../world/message-tool.ts"
 import { Memory } from "../memory/memory.ts"
 import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import { appendValue } from "../processor/invocation.ts"
@@ -213,6 +214,7 @@ class Runtime {
       depth: this.environment.integer("BERRY_FILE_DEPTH", 64),
     }, worldFiles)
     const connected: Tool[] = [
+      new MessageTool((...args) => machine.send(...args)),
       this.browsers,
       new Build({
         sources: this.environment.integer("BERRY_BUILD_SOURCES", 1_024),

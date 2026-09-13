@@ -48,7 +48,8 @@ export type GenerationItem =
   | Readonly<{ kind: "data"; data: Uint8Array; mediaType: string }>
   | Readonly<{ kind: "call"; tool: string; arguments: Json }>
 
-export type FinishReason = "stop" | "tool" | "limit"
+/** yield ends a response and waits for input; stop returns the invocation. */
+export type FinishReason = "stop" | "tool" | "limit" | "yield"
 
 /** Opaque model protocol state, associated with exactly one assistant generation. */
 export type Continuation = Readonly<{ data: Uint8Array; mediaType: string }>

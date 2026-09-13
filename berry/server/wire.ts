@@ -83,12 +83,12 @@ export type WireTraceEvent =
   | Readonly<{ kind: "origin"; target: string; argument: string }>
   | Readonly<{ kind: "frame"; request: string; slot: number }>
   | Readonly<{ kind: "selection"; predecessor: string; head: string }>
-  | Readonly<{ kind: "input"; predecessor: string; content: readonly WireTraceContentItem[]; contentAddress?: string }>
+  | Readonly<{ kind: "input"; predecessor: string; content: readonly WireTraceContentItem[]; contentAddress?: string; source?: "machine" }>
   | Readonly<{ kind: "observation"; predecessor: string; value: string }>
   | Readonly<{ kind: "base"; predecessor: string; value: string }>
   | Readonly<{ kind: "rejection"; predecessor: string; reason: string }>
-  | Readonly<{ kind: "output"; predecessor: string; items: readonly WireTraceItem[]; contentAddress?: string; continuation?: WireTraceContentItem; source?: "machine" }>
-  | Readonly<{ kind: "return"; predecessor: string; value: string; continuation?: WireTraceContentItem }>
+  | Readonly<{ kind: "output"; predecessor: string; items: readonly WireTraceItem[]; contentAddress?: string; continuation?: WireTraceContentItem; source?: "machine"; awaitInput?: true }>
+  | Readonly<{ kind: "return"; predecessor: string; value: string; continuation?: WireTraceContentItem; source?: "machine" }>
   | Readonly<{ kind: "result"; predecessor: string; request: string; slot: number; value: string }>
 
 export type TracePage = Readonly<{

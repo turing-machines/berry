@@ -9,10 +9,12 @@ import { closure } from "./memory/graph.ts"
 import type { Context, Model } from "./model.ts"
 import { REASONING_WALL_REASON, contextInstructions } from "./model.ts"
 import { Processor, type ExecutionTrace, type InputContent, type ProcessorOptions, type ProcessorStatus, type ProcessorTrace } from "./processor/processor.ts"
-import { line, type Registers } from "./processor/registers.ts"
+import { computationStart, line, type Registers } from "./processor/registers.ts"
+import { ExecutionTree } from "./processor/execution-tree.ts"
 import { compaction, windowFill, type Pressure, type WindowPolicy } from "./processor/compaction.ts"
-import { encodeValue, type Tool } from "./processor/invocation.ts"
-import { invocationAt, readEvent, requestId } from "./processor/record.ts"
+import { appendValue, encodeValue, type Tool, type ToolInvocation } from "./processor/invocation.ts"
+import { reference } from "./processor/references.ts"
+import { appendContent, decodeContent, invocationAt, readEvent, requestId } from "./processor/record.ts"
 import { readContextDescriptor } from "./processor/context-descriptor.ts"
 import { contextBytes, mediaBytes } from "./processor/context-size.ts"
 
@@ -69,6 +71,8 @@ export type MachineOptions = Readonly<{
   observe?: MachineObserver
   yield?: (signal?: AbortSignal) => Promise<void>
   frameSteps?: number
+  /** A yielded computation retains its owner and has a bounded input wait. */
+  inputTimeoutMs?: number
   clock?: () => number
   /** One clock: the deadline is an instant on the machine's clock, not a span from each run's start, so every run
    * opened under it observes the same remaining wall clock the operator quotes; the observation counts it down. */
@@ -98,6 +102,11 @@ export type RunResult = Readonly<{ head: Address; steps: number }>
  * 3 min 57 s left and the run was scored as infrastructure). */
 class Exhausted extends Error {
   constructor() { super("the run's budget is spent") }
+}
+
+class FinishComputation extends Error {
+  readonly value: Address
+  constructor(value: Address) { super("computation was closed by its owner"); this.value = value }
 }
 
 type RunBudget = { start: Address; steps: number; maxSteps: number; started?: number }
@@ -164,12 +173,15 @@ export class Machine {
   readonly #observe: MachineObserver | undefined
   readonly #yield: MachineOptions["yield"]
   readonly #frameSteps: number | undefined
+  readonly #inputTimeoutMs: number
   readonly #clock: MachineOptions["clock"]
   readonly #processor: Processor
+  readonly #tree: ExecutionTree
   readonly #listeners = new Set<(head: Address) => void>()
   #head: Address | undefined
   #driving = false
-  #inputWake: (() => void) | undefined
+  readonly #inputWakes = new Map<string, () => void>()
+  readonly #executors = new Map<string, Readonly<{ controller: AbortController; ended: Promise<void> }>>()
   readonly #deadlineAt: number | undefined
   readonly #returnReserveMs: number
   /** the reserve is measured: the duration of every generation this machine has run, on its own clock. */
@@ -199,6 +211,8 @@ export class Machine {
     this.#contextPressure = options.contextPressure ?? 0.75
     if (!(this.#contextPressure > 0 && this.#contextPressure <= 1)) throw new Error("contextPressure must lie in (0, 1]")
     if (options.frameSteps !== undefined && (!Number.isSafeInteger(options.frameSteps) || options.frameSteps < 1)) throw new Error("frameSteps must be a positive integer")
+    this.#inputTimeoutMs = options.inputTimeoutMs ?? 300_000
+    if (!Number.isSafeInteger(this.#inputTimeoutMs) || this.#inputTimeoutMs < 1 || this.#inputTimeoutMs > 2_147_483_647) throw new Error("inputTimeoutMs must be a positive timer duration")
     if (options.deadlineAt !== undefined && !Number.isFinite(options.deadlineAt)) throw new Error("deadlineAt must be a finite instant")
     this.#deadlineAt = options.deadlineAt
     this.#returnReserveMs = options.returnReserveMs ?? 15_000
@@ -212,6 +226,7 @@ export class Machine {
     this.#frameSteps = options.frameSteps
     this.#clock = options.clock
     this.#processor = new Processor(options.memory, { resultBytes: options.resultBytes, ...(options.inspection === undefined ? {} : { inspection: options.inspection }), ...(options.mediaBytes === undefined ? {} : { mediaBytes: options.mediaBytes }), ...(options.tools === undefined ? {} : { tools: options.tools }), ...(options.observe === undefined ? {} : { observe: options.observe }) })
+    this.#tree = new ExecutionTree(this.#processor)
   }
 
   start(): Registers
@@ -268,8 +283,98 @@ export class Machine {
   input(content: InputContent): Address {
     const head = this.#processor.input(this.head, content)
     this.#commit(head, "input")
-    this.#inputWake?.()
+    this.#inputWakes.get(this.registers.tag.toString())?.()
     return head
+  }
+
+  /** Addressed outside input shares the same event and root selection commit.
+   * Unlike root operator input it cannot revive a returned invocation. */
+  inputTo(identity: Address, content: InputContent): Address {
+    const route = this.#tree.locate(this.head, identity)
+    if (route === undefined || route.state.status === "terminal" || this.#executors.get(identity.toString())?.controller.signal.aborted) throw new Error("computation is closed")
+    const delivered = this.#processor.input(route.state.registers.head, content)
+    this.#commit(this.#tree.replace(route, delivered), "input")
+    this.#inputWakes.get(identity.toString())?.()
+    return delivered
+  }
+
+  /** Delivery and its acknowledgement become reachable in ONE root commit.
+   * A crash therefore leaves either a pending send or its complete result,
+   * never an acknowledged loss or a replayed delivery. */
+  send(invocation: ToolInvocation, to: Address | "caller", value: Address): Address {
+    const identity = computationStart(this.#processor.registers(invocation.request))
+    const source = this.#tree.locate(this.head, identity)
+    if (source === undefined || !source.state.tools.some(tool => tool.request.equals(invocation.request) && tool.slot === invocation.slot && tool.tool.equals(invocation.tool) && tool.argument.equals(invocation.argument))) throw new Error("send does not belong to an open tool invocation")
+    let destination: Address
+    if (to === "caller") {
+      const frame = source.state.registers.frame
+      if (frame === undefined) throw new Error("root computation has no caller")
+      const event = readEvent(this.#memory, frame)
+      if (event.kind !== "frame") throw new Error("computation identity is not a frame")
+      destination = computationStart(this.#processor.registers(event.request))
+    } else destination = to
+    if (destination.equals(identity)) throw new Error("send requires a different computation")
+    const target = this.#tree.locate(this.head, destination)
+    // Any caller resting while its children run remains their owner, including
+    // a nested caller. Only terminal or explicitly closing scopes refuse input.
+    const closed = target === undefined || target.state.status === "terminal" || this.#executors.get(destination.toString())?.controller.signal.aborted
+    let head = this.head
+    let receipt: Address
+    if (closed) receipt = appendValue(this.#memory, { delivered: false, to: reference(destination), reason: "computation_closed" })
+    else {
+      const envelope = appendValue(this.#memory, { from: reference(identity), to: reference(destination), request: reference(invocation.request), slot: invocation.slot, value: reference(value) })
+      const delivered = this.#processor.input(target.state.registers.head, [
+        { kind: "text", text: "Message from another computation. This is a delivery, not operator speech. Reply explicitly with send only when useful; delivery does not imply that the work is complete." },
+        { kind: "data", address: envelope, mediaType: "application/json" },
+      ], "machine")
+      head = this.#tree.replace(target, delivered)
+      receipt = appendValue(this.#memory, { delivered: true, to: reference(destination), delivery: reference(delivered) })
+    }
+    const sender = this.#tree.locate(head, identity)
+    if (sender === undefined) throw new Error("delivery lost its sender")
+    head = this.#tree.replace(sender, this.#processor.result(sender.state.registers.head, invocation.request, invocation.slot, receipt))
+    this.#commit(head, "result")
+    this.#inputWakes.get(destination.toString())?.()
+    return receipt
+  }
+
+  /** Closing a frame cancels only that ownership subtree. Work sent to its
+   * caller belongs to the caller and is outside this cancellation scope. */
+  async finish(identity: Address, value: Address): Promise<boolean> {
+    const block = this.#memory.get(value)
+    if (block === undefined) throw new Error("return value does not stand")
+    decodeContent(block)
+    const route = this.#tree.locate(this.head, identity)
+    if (route === undefined || route.state.status === "terminal") return false
+    const executor = this.#executors.get(identity.toString())
+    if (executor !== undefined) {
+      executor.controller.abort(new FinishComputation(value))
+      await executor.ended
+    } else {
+      this.#commit(this.#tree.replace(route, this.#finishTree(route.state.registers.head, value)), "result")
+      for (const wake of this.#inputWakes.values()) wake()
+    }
+    return true
+  }
+
+  #finishTree(head: Address, value: Address): Address {
+    const pending: { head: Address }[] = [{ head }]
+    const cancelled = appendValue(this.#memory, { error: "computation_closed" })
+    const childReturn = appendContent(this.#memory, [{ kind: "data", address: cancelled, mediaType: "application/json" }])
+    while (pending.length > 0) {
+      const current = pending.at(-1)!
+      const state = this.#processor.execution(current.head)
+      const child = state.children[0]
+      if (child !== undefined) { pending.push({ head: child.head }); continue }
+      for (const tool of state.tools) current.head = this.#processor.result(current.head, tool.request, tool.slot, cancelled)
+      const completed = pending.length > 1 && state.status === "terminal"
+        ? current.head : this.#processor.finish(current.head, pending.length === 1 ? value : childReturn)
+      pending.pop()
+      const parent = pending.at(-1)
+      if (parent === undefined) return completed
+      parent.head = this.#processor.join(this.#processor.select(parent.head, completed), completed)
+    }
+    throw new Error("closing execution tree is empty")
   }
 
   read(address: Address): Block | undefined {
@@ -294,7 +399,7 @@ export class Machine {
     this.#driving = true
     this.#observe?.({ kind: "machine.run.begin", head: this.head.toString(), maxSteps })
     try {
-      const head = await this.#drive({ head: () => this.head, publish: (advanced, transition) => this.#commit(advanced, transition) }, budget, signal, true)
+      const head = await this.#drive({ head: () => this.head, publish: (advanced, transition) => this.#commit(advanced, transition) }, budget, signal)
       this.#observe?.({ kind: "machine.run.end", head: head.toString(), steps: budget.steps })
       return Object.freeze({ head, steps: budget.steps })
     } catch (error) {
@@ -310,7 +415,28 @@ export class Machine {
     }
   }
 
-  async #drive(scope: ExecutionLine, budget: RunBudget, signal?: AbortSignal, root = false): Promise<Address> {
+  async #drive(scope: ExecutionLine, budget: RunBudget, signal?: AbortSignal): Promise<Address> {
+    const identity = computationStart(this.#processor.execution(scope.head()).registers).toString()
+    const controller = new AbortController()
+    const cancellation = signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal])
+    let ended!: () => void
+    const result = new Promise<void>(resolve => { ended = resolve })
+    this.#executors.set(identity, { controller, ended: result })
+    try {
+      return await this.#execute(scope, budget, cancellation)
+    } catch (error) {
+      if (!(controller.signal.reason instanceof FinishComputation)) throw error
+      // #execute has already cancelled and awaited its complete ownership tree.
+      const head = this.#finishTree(scope.head(), controller.signal.reason.value)
+      scope.publish(head, "result")
+      return head
+    } finally {
+      this.#executors.delete(identity)
+      ended()
+    }
+  }
+
+  async #execute(scope: ExecutionLine, budget: RunBudget, signal?: AbortSignal): Promise<Address> {
     let frameSteps = 0
     let finalAttempts = 0
     let lastWindow: readonly string[] = []
@@ -323,13 +449,24 @@ export class Machine {
     let receive: (() => void) | undefined
     const wake = (): void => { const resolve = receive; receive = undefined; resolve?.() }
     const wait = async (): Promise<void> => {
-      if (active.size === 0) throw new Error("process is waiting without an open frame")
+      const awaitingInput = this.#processor.execution(scope.head()).awaitingInput
+      if (active.size === 0 && !awaitingInput) throw new Error("process is waiting without an open frame")
       const parked = scope.head().toString()
       this.#observe?.({ kind: "machine.wait", head: parked, active: active.size })
-      await new Promise<void>(resolve => { receive = resolve })
+      let timeout: ReturnType<typeof setTimeout> | undefined
+      try {
+        await new Promise<void>((resolve, reject) => {
+          receive = resolve
+          if (awaitingInput) timeout = setTimeout(() => reject(new InvocationFailure(new Error("computation input wait expired"))), Math.min(this.#inputTimeoutMs, this.#remainingMs() ?? this.#inputTimeoutMs))
+        })
+      } finally {
+        if (timeout !== undefined) clearTimeout(timeout)
+        receive = undefined
+      }
       this.#observe?.({ kind: "machine.wake", head: parked, active: active.size })
     }
-    if (root) this.#inputWake = wake
+    const identity = computationStart(this.#processor.execution(scope.head()).registers).toString()
+    this.#inputWakes.set(identity, wake)
     cancellation.addEventListener("abort", wake)
     const settle = (settled: Settlement): void => {
       if (!settled.ok) {
@@ -343,7 +480,14 @@ export class Machine {
       } else if (settled.kind === "child") {
         scope.publish(this.#processor.join(scope.head(), settled.head), "result")
       } else {
-        scope.publish(this.#processor.result(scope.head(), settled.request, settled.slot, settled.value), "result")
+        // An atomic in-machine delivery already recorded this exact receipt.
+        // Ordinary handlers still settle here; a conflicting duplicate is a fault.
+        const pending = this.#processor.execution(scope.head()).tools.some(tool => tool.request.equals(settled.request) && tool.slot === settled.slot)
+        if (!pending) {
+          const recorded = line(this.#memory, scope.head(), undefined, "computation").find(({ event }) => event.kind === "result" && event.request.equals(settled.request) && event.slot === settled.slot)
+          if (recorded === undefined) throw new Error("tool lost its pending invocation")
+          if (recorded.event.kind !== "result" || !recorded.event.value.equals(settled.value)) throw new Error("tool returned a conflicting committed result")
+        } else scope.publish(this.#processor.result(scope.head(), settled.request, settled.slot, settled.value), "result")
       }
     }
     const track = (key: string, running: Promise<Settlement>): void => {
@@ -370,9 +514,17 @@ export class Machine {
           const { frame, request, slot } = child
           const key = frame.toString()
           if (active.has(key)) continue
-          let childHead = child.head
-          const running = this.#drive({ head: () => childHead, publish: (advanced) => {
-            childHead = advanced
+          let cached: Readonly<{ parent: Address; child: Address }> | undefined
+          const running = this.#drive({ head: () => {
+            const parent = scope.head()
+            // A disposable projection of an exact immutable parent, never a
+            // cursor updated by the child. Cross-frame delivery changes the key.
+            if (cached?.parent.equals(parent)) return cached.child
+            const selected = this.#processor.execution(parent).children.find(child => child.frame.equals(frame))
+            if (selected === undefined) throw new Error("active computation lost its selected frame")
+            cached = { parent, child: selected.head }
+            return selected.head
+          }, publish: (advanced) => {
             scope.publish(this.#processor.select(scope.head(), advanced), "selection")
           } }, budget, cancellation).then(
             (head): Settlement => ({ ok: true, kind: "child", head }),
@@ -531,7 +683,7 @@ export class Machine {
         await wait()
       }
     } finally {
-      if (root) this.#inputWake = undefined
+      this.#inputWakes.delete(identity)
       cancellation.removeEventListener("abort", wake)
       if (active.size > 0) {
         controller.abort(new DOMException("parent process ended", "AbortError"))

@@ -38,6 +38,7 @@ type Execution = Readonly<{
   current: Registers
   length: number
   status: ProcessorStatus
+  awaitingInput: boolean
   unresolved: ReadonlyMap<string, ToolInvocation>
   children: ReadonlyMap<string, Child>
   tools: ReadonlyMap<string, PendingTool>
@@ -53,6 +54,7 @@ class Projection {
   standing = false
   /** The admitted generation is the frame's last: its return stands through the results that follow. */
   final = false
+  awaitingInput = false
   readonly unresolved = new Map<string, ToolInvocation>()
   readonly children = new Map<string, Child>()
   readonly tools = new Map<string, PendingTool>()
@@ -67,6 +69,7 @@ class Projection {
 
   get status(): ProcessorStatus {
     if (this.tools.size > 0) return "waiting"
+    if (this.awaitingInput) return "waiting"
     return this.standing ? this.children.size > 0 ? "waiting" : "terminal" : "ready"
   }
 }
@@ -190,6 +193,8 @@ export class ExecutionIndex {
     if (event.kind === "observation") prior.final = statesLastGeneration(this.#memory.get(event.value))
     if (event.kind === "return") prior.standing = true
     else if (event.kind === "output" || event.kind === "rejection" || event.kind === "input" || (event.kind === "result" && !prior.final)) prior.standing = false
+    if (event.kind === "output") prior.awaitingInput = event.awaitInput === true
+    else if (event.kind === "input" || event.kind === "result" || event.kind === "return" || event.kind === "rejection") prior.awaitingInput = false
     return prior
   }
 

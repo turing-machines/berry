@@ -93,6 +93,21 @@ export class World {
     return head
   }
 
+  acceptTo(identity: Address, content: InputContent): Address {
+    if (this.#closed) throw new Error("machine is closed")
+    const delivered = this.#machine.inputTo(identity, content)
+    this.#observe?.({ kind: "world.input", head: this.#machine.head.toString() })
+    void this.resume().catch(() => undefined)
+    return delivered
+  }
+
+  async finish(identity: Address, value: Address): Promise<boolean> {
+    if (this.#closed) throw new Error("machine is closed")
+    const finished = await this.#machine.finish(identity, value)
+    if (finished) void this.resume().catch(() => undefined)
+    return finished
+  }
+
   /** Resume standing open work without fabricating an input event. */
   resume(): Promise<RunResult> {
     if (this.#closed) return Promise.reject(new Error("machine is closed"))
