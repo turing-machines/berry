@@ -61,6 +61,17 @@ export class World {
     return this.#machine.compile()
   }
 
+  execution(identity?: Address) { return this.#machine.execution(identity) }
+
+  /** An explicit outside invocation, never fabricated operator speech. */
+  invoke(tool: Address, argument: Address): Address {
+    if (this.#closed) throw new Error("machine is closed")
+    if (this.busy) throw new Error("cannot invoke while the machine is running")
+    const head = this.#machine.invoke(tool, argument)
+    void this.resume().catch(() => undefined)
+    return head
+  }
+
   read(address: Address): Block | undefined {
     return this.#machine.read(address)
   }
@@ -101,10 +112,10 @@ export class World {
     return delivered
   }
 
-  async finish(identity: Address, value: Address): Promise<boolean> {
+  async finish(identity: Address, value: Address, options: Readonly<{ resume?: boolean }> = {}): Promise<boolean> {
     if (this.#closed) throw new Error("machine is closed")
     const finished = await this.#machine.finish(identity, value)
-    if (finished) void this.resume().catch(() => undefined)
+    if (finished && options.resume !== false) void this.resume().catch(() => undefined)
     return finished
   }
 

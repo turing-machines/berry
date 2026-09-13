@@ -68,6 +68,25 @@ models: {voice: {provider: p, wire: gemini-2.5-flash-native-audio-preview-12-202
   return { opening, next, send, finish, events, inputs, peers, messages }
 }
 
+test("a completed silent Gemini turn releases generation and accepts the next input", { timeout: 7000 }, async t => {
+  const c = context([input("first", "Hello")])
+  const f = await fixture(t, c)
+  const session = await f.opening
+  const first = session.generate(c)
+  await f.next("clientContent")
+  f.send({ serverContent: { turnComplete: true }, usageMetadata: { promptTokenCount: 10, responseTokenCount: 0 } })
+  const result = await first
+  assert.equal(result.finishReason, "yield")
+  assert.deepEqual(result.items, [])
+  assert.deepEqual(result.usage, { input: 10, output: 0 })
+  const second = session.generate(context([...c.messages, input("second", "Are you there?")]))
+  const request = await f.next("clientContent")
+  assert.match(JSON.stringify(request.event), /Are you there/)
+  assert.doesNotMatch(JSON.stringify(request.event), /Hello/)
+  f.finish("I am here")
+  assert.deepEqual((await second).items, [{ kind: "text", text: "I am here" }])
+})
+
 test("official Gemini SDK generates speech through the shared Model contract", { timeout: 7000 }, async t => {
   const c = context([input("hello", "Hello")])
   const f = await fixture(t, c)
@@ -95,11 +114,24 @@ test("automatic native speech is persisted once and never echoed back as a new u
   await session.generate(context())
   f.send({ serverContent: { inputTranscription: { text: "Question", finished: true } } })
   await until(() => f.inputs.length === 1)
-  const generation = session.generate(context([input("speech-1", "Question")]))
+  const first = { ...input("same-content", "Question"), event: "speech-1" }
+  const generation = session.generate(context([first]))
   f.finish("Answer")
   assert.equal((await generation).finishReason, "yield")
   assert.equal(f.messages.some(message => message.event.clientContent), false)
   assert.deepEqual(f.inputs, ["Question"])
+  f.send({ serverContent: { inputTranscription: { text: "Question", finished: true } } })
+  await until(() => f.inputs.length === 2)
+  const messages = [first, { ...input("same-content", "Question"), event: "speech-2" }]
+  const repeated = session.generate(context(messages))
+  f.finish("Second answer")
+  await repeated
+  assert.deepEqual(f.inputs, ["Question", "Question"])
+  assert.equal(f.messages.some(message => message.event.clientContent), false)
+  const typed = session.generate(context([...messages, { ...input("same-content", "Question"), event: "typed-input" }]))
+  assert.match(JSON.stringify((await f.next("clientContent")).event), /Question/)
+  f.finish("Answer to typed input")
+  await typed
 })
 
 test("missing transcription-finished uses a structural boundary, never a silence timer", { timeout: 7000 }, async t => {
@@ -252,7 +284,7 @@ test("a live child uses Processor send, yields without polling and hangs up with
     const event = readEvent(memory, delivered)
     assert.equal(event.kind, "input")
     assert.ok(event.contentAddress)
-    return reference(event.contentAddress)
+    return reference(delivered)
   } })
   const live = await f.opening
   const runAbort = new AbortController()

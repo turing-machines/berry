@@ -30,7 +30,7 @@ test("build identities follow subsystem dependencies and platform payloads, excl
   t.after(() => rmSync(root, { recursive: true, force: true }))
   execFileSync("git", ["init", "-q"], { cwd: root })
   const put = (path: string, text: string) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text) }
-  for (const file of ["scripts/build-inputs.ts", "package-lock.json", "memory/memory.ts", "clients/app/index.ts", "clients/app/App.native.tsx", "clients/desktop/main.cjs", "clients/desktop/account-browser.ps1", "README.md"]) put(file, "original")
+  for (const file of ["scripts/build-inputs.ts", "package-lock.json", "memory/memory.ts", "programs/voice/voice.md", "clients/app/index.ts", "clients/app/App.native.tsx", "clients/desktop/main.cjs", "clients/desktop/account-browser.ps1", "README.md"]) put(file, "original")
   execFileSync("git", ["add", "."], { cwd: root })
   const read = () => new BuildInputs(root).public()
   const original = read()
@@ -57,4 +57,9 @@ test("build identities follow subsystem dependencies and platform payloads, excl
   assert.notEqual(runtime.runtime, glass.runtime)
   assert.equal(runtime.glass, glass.glass)
   for (const key of Object.keys(runtime.desktop)) assert.notEqual(runtime.desktop[key], glass.desktop[key])
+  put("programs/voice/voice.md", "Updated voice instructions")
+  const voice = read()
+  assert.notEqual(voice.runtime, runtime.runtime, "executable Markdown programs are runtime inputs, not documentation")
+  assert.equal(voice.glass, runtime.glass)
+  for (const key of Object.keys(voice.desktop)) assert.notEqual(voice.desktop[key], runtime.desktop[key])
 })

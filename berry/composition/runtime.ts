@@ -21,6 +21,8 @@ import { WEB_SEARCH_DEFINITION, WebSearch } from "../adapters/web/web-search.ts"
 import { Machine } from "../machine.ts"
 import { MessageTool } from "../world/message-tool.ts"
 import { Memory } from "../memory/memory.ts"
+import { importBundle } from "../memory/bundle.ts"
+import { LiveCalls, type Call, type CallOptions, type LiveModels } from "./live-calls.ts"
 import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { ProgramBindings } from "./program-bindings.ts"
@@ -47,7 +49,7 @@ export type CompositionOptions = Readonly<{
   environment: Readonly<Record<string, string | undefined>>
   argument?: Json
   catalog?: ModelCatalog
-  models?: Pick<ModelFactory, "create">
+  models?: Pick<ModelFactory, "create"> & Partial<LiveModels>
   /** Host-owned secrets excluded from the default local Computer's filesystem view. */
   computerHidden?: readonly string[]
   /** Free filesystem capacity retained for head selection and recovery; the host owns hard disk limits. */
@@ -69,11 +71,14 @@ class Runtime {
   readonly port: number
   readonly door: string
   readonly world: World
+  readonly ready: Promise<void>
   readonly browsers: Browsers
   readonly casts: Casts
   readonly #browserHost: ProcessBrowserHost | undefined
   readonly modelNames: readonly string[]
-  readonly #factory: Pick<ModelFactory, "create">
+  readonly liveModelNames: readonly string[]
+  readonly #calls: LiveCalls
+  readonly #factory: Pick<ModelFactory, "create"> & Partial<LiveModels>
   readonly #computerTools: ComputerTools
   readonly computer: Computer
   #modelName: string
@@ -234,7 +239,13 @@ class Runtime {
     // offers is refused at birth; a tool the composition holds back for want of its key (web_search) is still a
     // name, so a descriptor may declare it wherever the key stands.
     const offered: ReadonlyMap<string, ToolDefinition> = new Map([...offeredBy(connected), [WEB_SEARCH_DEFINITION.name, WEB_SEARCH_DEFINITION] as const])
-    const bundle = heads.read() === undefined ? compileSeed(readSource(join(ROOT, "seed")), "shell", offered) : undefined
+    const source = readSource(join(ROOT, "seed"))
+    const bundle = heads.read() === undefined ? compileSeed(source, "shell", offered) : undefined
+    const voiceSource = new Map(readSource(join(ROOT, "programs", "voice")))
+    const messaging = source.get("messaging-work")
+    if (messaging === undefined) throw new Error("voice program requires messaging-work")
+    voiceSource.set(messaging.name, messaging)
+    const voice = importBundle(memory, compileSeed(voiceSource, "voice", offered))
     if (searchKey !== undefined && searchKey !== "") connected.push(new WebSearch({
       key: searchKey,
       timeoutMs: this.environment.integer("BERRY_WEB_TIMEOUT_MS", 30_000),
@@ -245,7 +256,9 @@ class Runtime {
     const machine = new Machine({
       memory,
       heads,
-      model: (_target, registers) => {
+      model: (target, registers) => {
+        const live = this.#calls.select(target, registers)
+        if (live !== undefined) return live
         const model = this.#model
         // The walls in the budget's unit, the governor's policy over the record's measured pace (db-wal-recovery
         // 2026-09-08: walls of 64, 43, 27, 20 and 12 s against a natural deliberation of 54 s, before the wall stood
@@ -266,7 +279,7 @@ class Runtime {
       // the bytes it can see before sending, four bytes per context token when the length is known, else 256 KB.
       // The window has a price: BERRY_CONTEXT_TOKENS names a working window below the model's own, where each
       // generation's cost is the operator's to pay; the smaller of the two is the window pressure is measured against.
-      contextTokens: () => ((declared, own) => own === undefined ? (declared > 0 ? declared : undefined) : declared > 0 ? Math.min(declared, own) : own)(this.environment.integer("BERRY_CONTEXT_TOKENS", 0), catalog.entry(this.#modelName).context),
+      contextTokens: (_target, registers) => ((declared, own) => own === undefined ? (declared > 0 ? declared : undefined) : declared > 0 ? Math.min(declared, own) : own)(this.environment.integer("BERRY_CONTEXT_TOKENS", 0), catalog.entry(this.#calls.modelName(registers) ?? this.#modelName).context),
       contextPressure: Number(this.environment.get("BERRY_CONTEXT_PRESSURE") ?? "0.75"),
       contextBytes,
       // The pictures scroll: pictures stand in the window within half the byte bound, so a frame-by-frame look at a
@@ -296,6 +309,16 @@ class Runtime {
       maxSteps: this.environment.integer("BERRY_STEPS", 256),
       observe: diagnostics.observe,
     })
+    this.liveModelNames = this.#factory.openLive === undefined ? [] : catalog.names("live")
+    this.#calls = new LiveCalls(memory, this.world, voice, this.#factory.openLive === undefined ? undefined : {
+      openLive: (name, options) => this.#factory.openLive!(name, options),
+    })
+    this.ready = this.#calls.recover()
+  }
+
+  startCall(options: CallOptions): Call {
+    if (!this.liveModelNames.includes(options.model)) throw new Error("live model is unavailable in this composition")
+    return this.#calls.start(options)
   }
 
   get modelName(): string {
@@ -310,6 +333,7 @@ class Runtime {
   }
 
   async shutdown(force = false): Promise<void> {
+    await this.#calls.shutdown()
     await this.world.shutdown()
     this.browsers.shutdown()
     await this.#browserHost?.close()
@@ -349,7 +373,7 @@ export class Composition {
     if (!existsSync(generation)) writeFileSync(generation, this.#generation, { mode: 0o600, flush: true })
     // A committed reset intent survives process death. Do not reopen partial data.
     if (existsSync(join(this.#directory, "reset-pending"))) this.ready = this.reset()
-    else { this.#runtime = new Runtime(options); this.ready = Promise.resolve() }
+    else { this.#runtime = new Runtime(options); this.ready = this.#runtime.ready }
   }
 
   get #current(): Runtime {
@@ -366,12 +390,17 @@ export class Composition {
   get casts(): Casts { return this.#current.casts }
   get modelName(): string { return this.#current.modelName }
   get modelNames(): readonly string[] { return this.#current.modelNames }
+  get liveModelNames(): readonly string[] { return this.#current.liveModelNames }
   get generation(): string { return this.#generation }
   get resetting(): boolean { return this.#unavailable || this.#reset !== undefined || !this.#runtime }
   get activity(): Runtime["activity"] {
     return this.resetting ? { busy: true, processes: 0, browsers: 0, casts: 0 } : this.#current.activity
   }
   select(name: string): void { if (this.resetting) throw new Error("machine is resetting"); this.#current.select(name) }
+  startCall(options: CallOptions): Call {
+    if (this.#closed || this.resetting) throw new Error("machine is unavailable")
+    return this.#current.startCall(options)
+  }
 
   reset(): Promise<void> {
     if (this.#closed) return Promise.reject(new Error("machine is closed"))
@@ -406,6 +435,7 @@ export class Composition {
       const generation = randomUUID()
       writeFileSync(join(this.#directory, "generation"), generation, { mode: 0o600, flush: true })
       const fresh = new Runtime(options)
+      await fresh.ready
       this.#runtime = fresh
       await rm(marker)
       this.#generation = generation

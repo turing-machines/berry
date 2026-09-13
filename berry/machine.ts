@@ -89,7 +89,7 @@ export type MachineOptions = Readonly<{
   /** The window is the model's: the selected model's context length in its own tokens, when the catalog names it;
    * with it, the fill is the provider's own count of the last generation, and compaction starts at contextPressure
    * (default 0.75) of the length. Without it, the projection's bytes stand in, at half of contextBytes. */
-  contextTokens?: () => number | undefined
+  contextTokens?: (target: Address, registers: Registers) => number | undefined
   contextPressure?: number
   /** Select an ordinary routine from the already imported root closure. */
   compaction?: (root: Address) => Address | undefined
@@ -278,6 +278,18 @@ export class Machine {
 
   compile(): Context {
     return this.#processor.compile(this.head)
+  }
+
+  execution(identity: Address = this.registers.tag) {
+    return this.#tree.locate(this.head, identity)?.state
+  }
+
+  /** Outside scheduling cannot overtake an admitted Model decision. */
+  invoke(tool: Address, argument: Address): Address {
+    if (this.#driving) throw new Error("cannot invoke while the machine is running")
+    const head = this.#processor.invoke(this.head, tool, argument)
+    this.#commit(head, "step")
+    return head
   }
 
   input(content: InputContent): Address {
@@ -627,7 +639,7 @@ export class Machine {
             },
             ...(processes.length === 0 ? {} : { processes }),
             currentGenerationIncluded: true,
-            context: { projectionBytes: contextBytes(state.compiled.context), mediaBytes: mediaBytes(state.compiled.context), limitBytes, pressure: this.#contextPressure, observationIncluded: false, ...windowFill(this.#memory, state.registers.head, this.#contextTokens?.()) },
+            context: { projectionBytes: contextBytes(state.compiled.context), mediaBytes: mediaBytes(state.compiled.context), limitBytes, pressure: this.#contextPressure, observationIncluded: false, ...windowFill(this.#memory, state.registers.head, this.#contextTokens?.(state.compiled.target, state.registers)) },
           }), [])
           const observed = this.#processor.observation(scope.head(), value)
           state = this.#processor.state(observed)
@@ -722,7 +734,7 @@ export class Machine {
     // and one more generation at the measured pace can its summary land before the deadline.
     const remaining = this.#remainingMs()
     const covered = remaining === undefined || remaining > this.#reserveMs() + this.#paceMedianMs()
-    const decision = compaction(this.#memory, this.#processor, state, target, this.#windowPolicy(), { atWall, covered })
+    const decision = compaction(this.#memory, this.#processor, state, target, this.#windowPolicy(state.compiled.target, state.registers), { atWall, covered })
     if (decision.kind === "adopt") {
       scope.publish(decision.next, "base")
       this.#observe?.({ kind: "machine.compaction", head: decision.next.toString(), base: decision.base.toString(), result: decision.result.toString(), beforeBytes: decision.beforeBytes, afterBytes: decision.afterBytes })
@@ -736,8 +748,8 @@ export class Machine {
     return false
   }
 
-  #windowPolicy(): WindowPolicy {
-    const contextTokens = this.#contextTokens?.()
+  #windowPolicy(target: Address, registers: Registers): WindowPolicy {
+    const contextTokens = this.#contextTokens?.(target, registers)
     return { contextBytes: this.#contextBytes, contextPressure: this.#contextPressure, ...(contextTokens === undefined ? {} : { contextTokens }) }
   }
 

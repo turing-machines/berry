@@ -35,7 +35,8 @@ export function realtimeContext(context: Context, audio: ReadonlyMap<string, str
       if (!call) throw new Error("Realtime tool result has no visible invocation")
       input.push({ type: "function_call_output", call_id: call, output: text })
     } else {
-      const native = message.address === undefined ? undefined : audio.get(message.address)
+      const identity = message.event ?? message.address
+      const native = identity === undefined ? undefined : audio.get(identity)
       if (native !== undefined && !("source" in message)) {
         // Documented wire variant omitted by openai 7.10's ConversationItem union.
         // https://developers.openai.com/api/docs/guides/realtime-conversations#create-a-custom-context-for-responses

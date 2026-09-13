@@ -219,7 +219,9 @@ export class GeminiLiveSession implements LiveSession {
         native.push({ name: call.name, id: call.id })
       }
       this.#settle(items, native)
-    } else if (content?.turnComplete && (this.#dirty || this.#interrupted || this.#automatic || this.#inputText)) {
+    } else if (content?.turnComplete && (this.#pending || this.#dirty || this.#interrupted || this.#automatic || this.#inputText)) {
+      // A completed silent response is still a completed response. Waiting for
+      // an audio chunk after turnComplete turns provider silence into a timeout.
       this.#flushInput()
       this.#settle(this.#outputText ? [{ kind: "text", text: this.#outputText }] : [], [])
     }
@@ -230,7 +232,7 @@ export class GeminiLiveSession implements LiveSession {
     const text = this.#inputText
     this.#inputText = ""
     const address = this.#options.onInput(text)
-    if (!address || this.#heard.has(address)) throw new Error("Gemini speech ingress must return a unique context address")
+    if (!address || this.#heard.has(address)) throw new Error("Gemini speech ingress must return a unique input-event address")
     if (this.#heard.size >= 2048) throw new Error("Gemini speech context bound exceeded")
     this.#heard.add(address)
     this.#automatic = true

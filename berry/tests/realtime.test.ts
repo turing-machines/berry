@@ -165,14 +165,26 @@ test("native tool IDs round-trip through ordinary Generation and dynamic Context
 
 test("settled speech follows commit order even when transcription finishes in reverse order", { timeout: 5000 }, async t => {
   const f = await fixture(t)
-  await f.opening
+  const session = await f.opening
   f.send({ type: "input_audio_buffer.committed", item_id: "a" })
   f.send({ type: "input_audio_buffer.committed", item_id: "b" })
-  f.transcript("b", "Second")
-  f.transcript("a", "First")
+  f.transcript("b", "Yes")
+  f.transcript("a", "Yes")
   f.transcript("a", "Duplicate")
   await until(() => f.inputs.length === 2)
-  assert.deepEqual(f.inputs, ["First", "Second"])
+  assert.deepEqual(f.inputs, ["Yes", "Yes"])
+  const messages = ["input-1", "input-2"].map(event => ({ ...user("same-content", "Yes"), event }))
+  const response = session.generate(context(messages))
+  const turn = await f.begin()
+  assert.deepEqual(turn.request.input, [{ type: "item_reference", id: "a" }, { type: "item_reference", id: "b" }])
+  f.done(turn.id)
+  await response
+  const next = session.generate(context(messages.slice(1)))
+  assert.equal((await f.next("conversation.item.delete")).item_id, "a")
+  const remaining = await f.begin()
+  assert.deepEqual(remaining.request.input, [{ type: "item_reference", id: "b" }])
+  f.done(remaining.id)
+  await next
 })
 
 test("interruption cancels one response, discards its calls and keeps the session usable", { timeout: 5000 }, async t => {

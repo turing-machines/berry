@@ -570,7 +570,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     if (event.kind === "input") {
       addresses.add((event.contentAddress ?? address).toString())
       for (const visible of contentEdges(event.content)) addresses.add(visible.toString())
-      deliver({ role: "user", address: reference(event.contentAddress ?? address), content: contentParts(memory, event.content), ...(event.source === undefined ? {} : { source: event.source }) })
+      deliver({ role: "user", address: reference(event.contentAddress ?? address), event: reference(address), content: contentParts(memory, event.content), ...(event.source === undefined ? {} : { source: event.source }) })
     }
     if (event.kind === "rejection") {
       // the cut rests: the words that streamed before a cut stand as data the rejection names, never as a decision.

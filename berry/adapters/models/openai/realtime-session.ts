@@ -111,7 +111,7 @@ export class OpenAIRealtimeSession implements LiveSession {
     if (this.#pending) throw new Error("Realtime session already has an admitted response")
     const wall = positive(Math.min(options?.generationWallMs ?? this.#options.timeoutMs, this.#options.timeoutMs), "response wall")
     const audio = new Map<string, string>()
-    const visible = new Set(context.messages.map(message => message.address))
+    const visible = new Set(context.messages.map(message => message.event ?? message.address))
     for (const [id, input] of this.#inputs) {
       if (input.address === undefined) continue
       if (visible.has(input.address)) {
@@ -167,7 +167,7 @@ export class OpenAIRealtimeSession implements LiveSession {
           if (held.text === undefined) break
           this.#queue.shift()
           held.address = this.#options.onInput(held.text)
-          if (!held.address || [...this.#inputs.values()].some(other => other !== held && other.address === held.address)) throw new Error("Speech ingress must return a unique context address")
+          if (!held.address || [...this.#inputs.values()].some(other => other !== held && other.address === held.address)) throw new Error("Speech ingress must return a unique input-event address")
         }
         break
       }

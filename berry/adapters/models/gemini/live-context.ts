@@ -20,7 +20,7 @@ export const liveContinuation = (session: string, calls: readonly NativeCall[]):
   mediaType: GEMINI_LIVE_CONTINUATION, data: new TextEncoder().encode(JSON.stringify({ session, calls })),
 })
 
-const messageKey = (message: ContextMessage): string => message.address ?? JSON.stringify(message)
+const messageKey = (message: ContextMessage): string => message.event ?? message.address ?? JSON.stringify(message)
 // These are host-enforced, per-admission gauges, not conversation. Gemini has
 // no replace-item operation: retaining each old gauge would create a second
 // history, while reconnecting for each gauge would interrupt every utterance.
@@ -69,7 +69,8 @@ export class GeminiLiveContext {
         })
       }
       if (index < this.#keys.length) continue
-      if (message.role === "user" && !("source" in message) && message.address !== undefined && heard.has(message.address)) continue
+      const identity = message.event ?? message.address
+      if (message.role === "user" && !("source" in message) && identity !== undefined && heard.has(identity)) continue
       if (message.role === "assistant" && nativeTurn(message)?.session === session) continue
       const parts: Part[] = contextContent(message, context.addresses, this.#format).map(part => part.kind === "text" ? { text: part.text }
         : part.mediaType === "application/json" || part.mediaType.startsWith("text/") ? { text: new TextDecoder().decode(part.data) }

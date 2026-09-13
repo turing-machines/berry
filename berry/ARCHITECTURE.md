@@ -790,7 +790,7 @@ an already compiled frame window. `LiveSession` implements the same `Model`
 port: complete calls become ordinary Generation operands, spoken responses yield,
 and PCM, playback cuts and modality-specific usage travel through a separate
 event sink. A transcript enters through the host's addressed-input callback;
-the adapter receives its saved Context address and never owns Memory or a head.
+the adapter receives its saved input-event address and never owns Memory or a head.
 An audio transcript whose native input already exists is not replayed as another
 human utterance. Output audio is generated audio, not proof of actual playback.
 
@@ -812,10 +812,36 @@ even an unfinished handshake; worker placement changes no frame or model
 semantics. PCM queues, response bytes, setup, generation and session durations
 have explicit bounds. Old-connection callbacks are fenced during replacement.
 Gemini speech settles at `turnComplete`, including trailing usage, rather than
-`generationComplete`; tool batches settle on their structural call event. Usage
-events also preserve text/audio/image token details for hosted reconciliation.
+`generationComplete`; tool batches settle on their structural call event.
+An explicitly completed silent response also releases a pending generation;
+absence of audio does not invalidate the provider's completion boundary.
+Usage events also preserve text/audio/image token details for hosted reconciliation.
 Provider shutdown or GoAway is explicit; an old graph cannot silently redial.
-These adapters do not yet expose product calls: authenticated media admission,
+Composition binds one ephemeral call resource to its Processor-minted frame.
+It selects the voice model once, passes the frame's cancellation scope into the
+vendor SDK and persists settled speech through World's ordinary addressed input.
+Token-window pressure follows that frame's selected model, independently of the
+parent chat model; observations and compaction use the same bound.
+Context retains both the Content address and its input-event occurrence. Repeated
+words can share content without aliasing their distinct native microphone items.
+The SDK binding uses that event address; display still uses Content. A yield
+keeps the connection open without another inference request. Hangup, setup
+failure, a media sink failure or provider end closes that scope exactly once;
+work sent to the parent continues under its own owner. Setup callbacks arriving
+after closure cannot deliver speech or retain a late SDK handle. The complete
+call, including setup, is bounded to at most thirty minutes.
+
+`programs/voice` is a separate source program compiled by the same compiler as
+the boot seed, reusing the seed's messaging instructions by transclusion. Its
+`voice` entry is an ordinary descriptor with the existing `send` tool. The
+composition reserves that source name for host-launched voice invocations.
+Recovery closes selected voice frames whose media owner was lost, including a
+host invocation of an older version of that descriptor. It neither redials nor
+starts paid parent inference. An unbound voice frame never falls back to the
+chat model. A supplied hosted Model factory without `openLive` offers no calls;
+composition cannot bypass it through local provider keys.
+
+These ports do not yet expose product calls: authenticated media admission,
 WebRTC, incremental hosted billing and common Glass call controls remain separate
 composition and transport work.
 
@@ -1714,6 +1740,14 @@ identity. This grants that immutable initial frame, not later child progress.
 Returned frames cannot receive addressed input. Ordinary root operator input
 retains its existing ability to start another turn.
 
+World also accepts an explicit root invocation through Machine's sole head
+owner. It lowers through Processor.invoke with machine authorship and mints no
+frame outside Processor. A returned root may start a new invocation; a returned
+child may not. Outside invocation currently requires an idle scheduler, so it
+cannot overtake a Model decision admitted against an older snapshot. It adds no
+fabricated operator message. Scoped execution inspection derives from the same
+selected tree and carries no independently writable child head.
+
 `send` is a connected tool over this shared Machine door, not a provider or voice
 operation. Its sender is derived from the pending invocation; `caller` resolves
 through the sender's frame request. An explicit destination must be an argument
@@ -1739,6 +1773,8 @@ the return through the same Processor. Owned descendants are closed bottom-up
 and joined, retaining their histories. Parent and sibling work is unaffected.
 The World door resumes any newly ready caller. The transport may request this
 transition; it never appends events or owns a separate execution registry.
+Lifecycle recovery may explicitly suppress resumption while reconciling lost
+external resources, before the host admits new work.
 
 For every ready ContextDescriptor, Machine asks the Model selected from the
 target and registers for one Generation. Model choice remains scheduling state;

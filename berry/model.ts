@@ -97,6 +97,8 @@ export type ContextMessage = (
 ) & Readonly<{
   /** The standing source of this content, never the identity of its presentation. */
   address?: string
+  /** Input occurrence in the execution record. Equal content can occur twice. */
+  event?: string
 }>
 
 /** Address labels are presentation; native roles and graph edges retain authority. */
@@ -191,7 +193,7 @@ export type LiveOptions = Readonly<{
   /** Initial window is available before opening the media connection. */
   context: Context
   /** Persist settled speech through ordinary addressed input, returning its
-   * Context message address. The host owns the graph; the adapter owns no head. */
+   * event address. Equal words still have different input occurrences. */
   onInput: (text: string) => string
   onEvent: (event: LiveEvent) => void
   signal?: AbortSignal

@@ -1,5 +1,6 @@
 /** Supported host integration. Private compositions import only this package surface. */
 export { Composition, type CompositionOptions } from "./composition/runtime.ts"
+export type { Call, CallOptions, LiveModels } from "./composition/live-calls.ts"
 export { BerryServer, type ServerOptions } from "./server/server.ts"
 export type { AccessPolicy, AccessRequest, AccessDecision } from "./server/access.ts"
 export { ModelCatalog } from "./adapters/models/model-catalog.ts"

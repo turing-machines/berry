@@ -164,7 +164,8 @@ export class Processor {
   /** Host scheduling uses the same invocation lowering as a Model response,
    * with its actual authorship retained in the execution record. */
   invoke(head: Address, tool: Address, argument: Address): Address {
-    if (this.status(head) !== "ready") throw new Error("invocation requires a ready computation")
+    const state = this.execution(head)
+    if (state.status !== "ready" && !(state.status === "terminal" && state.registers.frame === undefined)) throw new Error("invocation requires a ready computation or a returned root")
     if (this.#tools.addressed(tool) === undefined) readContextDescriptor(this.#memory, tool)
     return this.#output(head, [{ kind: "invoke", tool, argument }], {}, "machine")
   }
