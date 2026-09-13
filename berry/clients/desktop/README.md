@@ -9,9 +9,10 @@ The initial standalone flow supports BYOK without a Cloud account. The model
 adapter calls the selected provider directly. Settings use Electron safeStorage;
 an unavailable OS key store or Linux basic_text backend permits only in-session
 keys, never plaintext persistence. The setup page reports this distinction.
-Paid standalone account pairing and installation credential renewal remain in
-the commercial release plan; the explicit existing Cloud development target
-still uses its development orchestrator.
+Paid standalone account pairing uses a bounded browser handoff and a renewable
+inference credential. The human session remains in the shell's account partition;
+local and hosted inference share the account allowance. The explicit Cloud
+development target continues to use its development orchestrator.
 
 ## Responsibilities
 
@@ -55,9 +56,12 @@ verifies the pinned Node archive against the vendor's SHA-256 manifest. Packagin
 refuses an OS/architecture mismatch. Windows emits NSIS, macOS DMG/ZIP and Linux
 AppImage/DEB. Windows installer creation on Linux requires build-host Wine;
 native Windows builds do not. This is not an end-user dependency.
-On this WSL development host, unpacked builds deploy under `C:\Berry\dev`;
-completed NSIS installers are copied into the existing `C:\Berry` directory.
-Deployment only stops its own unpacked executable, preserving installed apps.
+On this WSL development host, `npm run desktop` builds and deploys the unpacked
+application directly to `C:\Berry`. Run `C:\Berry\Berry.exe`; reinstalling is not
+required after a rebuild. Completed NSIS installers are also copied there when
+explicitly building a distribution. Deployment only stops that exact unpacked
+executable and retires files recorded in its deployment manifest. Other files in
+the destination and native account/machine data are preserved.
 
 To build a specific architecture, prepare the matching runtime, export Glass,
 and pass the same architecture to electron-builder:

@@ -117,6 +117,10 @@ basic_text backend; when protected storage is unavailable keys live for this
 application session only. Account pairing and paid credential renewal remain
 separate Cloud-client responsibilities, not machine operations.
 
+Development deployment updates the unpacked Desktop distribution independently
+of native account and machine data. It may retire only files in its previous
+delivery manifest, never erase the shared destination directory recursively.
+
 At composition admission, every external tool definition in the saved boot
 program must still match the offered host interface by its exact Address.
 Unavailable optional capabilities may remain declared when their definition is
