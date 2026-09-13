@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, View } from "react-native"
+import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native"
 import { AccountClient, AccountError, desktopCallback, planNotice, type AccountMethods } from "./account-client.ts"
 import { openExternal, openWorkspace, type Navigate } from "./account-navigation.ts"
 import { Action, Field, Message, Note, WorkspaceLoading, accountStyles as styles } from "./account-ui.tsx"
@@ -7,7 +7,19 @@ import { shellOf } from "./shell.ts"
 import { color } from "./theme.ts"
 
 type Mode = "signin" | "signup" | "forgot" | "reset"
+
+// The original welcome composition leaves the center clear for the headline.
+const berries = [
+  { top: "8%", right: "16%", size: 80, rotate: "12deg", compact: { right: "9%", size: 64 } },
+  { top: "15%", left: "8%", size: 54, rotate: "-15deg", compact: { left: "0%", size: 44 } },
+  { top: "35%", right: "6%", size: 44, rotate: "-20deg", compact: { right: "-5%", size: 36 } },
+  { top: "70%", left: "6%", size: 76, rotate: "10deg", compact: { left: "-5%", size: 60 } },
+  { top: "82%", right: "14%", size: 50, rotate: "-12deg", compact: { right: "5%", size: 40 } },
+] as const
+
 export function AccountEntry({ client, route, navigate }: { client: AccountClient; route: URL; navigate: Navigate }) {
+  const { width, height } = useWindowDimensions()
+  const compact = width <= 600
   const [mode, setMode] = useState<Mode>(route.pathname === "/reset-password" && route.searchParams.get("token") ? "reset" : "signin")
   const [methods, setMethods] = useState<AccountMethods>()
   const [expanded, setExpanded] = useState(mode === "reset")
@@ -130,10 +142,20 @@ export function AccountEntry({ client, route, navigate }: { client: AccountClien
       <Action label="Manage your profile" icon="person-circle-outline" onPress={() => navigate("/profile")} />
     </View>
   </View>
-  return <ScrollView style={styles.screen} contentContainerStyle={entry.container} keyboardShouldPersistTaps="handled">
-    <View style={entry.body}>
-      <Image source={require("../assets/strawberry.png")} style={{ width: 84, height: 84 }} resizeMode="contain" accessible={false} />
-        <Text style={[entry.hero, expanded && { fontSize: 40 }]}>finally,{"\n"}someone{"\n"}who listens.</Text>
+  return <ScrollView style={styles.screen} contentContainerStyle={[entry.container, compact && { paddingHorizontal: 28 }]} keyboardShouldPersistTaps="handled">
+    <View style={[entry.body, { minHeight: height }]}>
+      <View pointerEvents="none" aria-hidden style={[entry.berries, { height: expanded ? 300 : height * 0.72 }]}>
+        {berries.map(({ compact: small, ...berry }, index) => {
+          if (compact && expanded && index >= 2) return null
+          const { size, rotate, ...position } = compact ? { ...berry, ...small } : berry
+          return <Image key={index} source={require("../assets/strawberry.png")} accessible={false} resizeMode="contain"
+            style={{ position: "absolute", ...position, width: size, height: size, transform: [{ rotate }] }} />
+        })}
+      </View>
+      <View style={[entry.access, { minHeight: height - 100 }]}>
+        <View style={[entry.hero, compact && { minHeight: 310, paddingHorizontal: 0 }, expanded && { minHeight: 230, paddingBottom: 30 }]}>
+          <Text style={[entry.headline, { fontSize: expanded ? 40 : Math.max(44, Math.min(68, width * 0.06)), lineHeight: (expanded ? 40 : Math.max(44, Math.min(68, width * 0.06))) * 1.08 }]}>finally,{"\n"}someone{"\n"}who listens.</Text>
+        </View>
         <View style={entry.actions}>
           {(!expanded || mode === "signin" || mode === "signup") && <>
             {(["apple", "google"] as const).map(provider => <Action key={provider} icon={provider === "apple" ? "logo-apple" : "logo-google"} label={`Continue with ${provider === "apple" ? "Apple" : "Google"}`} disabled={!methods?.providers.includes(provider) || busy || external} onPress={() => void social(provider)} />)}
@@ -160,13 +182,17 @@ export function AccountEntry({ client, route, navigate }: { client: AccountClien
           <Message text={message} />
           {!methods && !busy && <Action label="Retry connection" onPress={() => void perform(initialize)} />}
         </View>
+      </View>
     </View>
   </ScrollView>
 }
 const entry = StyleSheet.create({
-  container: { flexGrow: 1, padding: 28, alignItems: "center", justifyContent: "center" },
-  body: { width: "100%", maxWidth: 760, alignItems: "center", gap: 28, paddingVertical: 20 },
-  hero: { color: color.ink, fontSize: 60, fontWeight: "800", letterSpacing: -2, textAlign: "center", lineHeight: 66, paddingVertical: 28 },
+  container: { flexGrow: 1, paddingHorizontal: 24, alignItems: "center" },
+  body: { width: "100%", maxWidth: 880, paddingVertical: 30 },
+  berries: { position: "absolute", top: 0, left: 0, right: 0 },
+  access: { alignItems: "center", flexGrow: 1 },
+  hero: { flex: 1, width: "100%", minHeight: 340, alignItems: "center", justifyContent: "center", paddingTop: 36, paddingHorizontal: 24, paddingBottom: 64 },
+  headline: { color: color.ink, fontWeight: "800", letterSpacing: -2, textAlign: "center" },
   actions: { width: "100%", maxWidth: 380, gap: 14 },
   recovery: { flex: 1, alignItems: "center", justifyContent: "center", padding: 28 },
 })
