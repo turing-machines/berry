@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { parse } from "yaml"
 
 /** A build's identity includes file names, bytes, executable modes and its dependencies. */
 export class BuildInputs {
@@ -43,10 +44,15 @@ export class BuildInputs {
   }
 
   mobile(): Readonly<{ android: string; ios: string }> {
+    const workflowPath = "../.github/workflows/mobile.yml"
+    const workflow = this.#files.some(file => file.path === workflowPath)
+      ? parse(readFileSync(join(this.#root, workflowPath), "utf8")) as { jobs: Record<string, unknown>; env?: unknown; defaults?: unknown }
+      : undefined
+    const recipe = (platform: string): string => JSON.stringify({ env: workflow?.env, defaults: workflow?.defaults, job: workflow?.jobs[platform] })
     const overridden = new Set(this.#files.filter(file => /\.native\.tsx?$/.test(file.path)).map(file => file.path.replace(".native.", ".")))
     const sources = (path: string): boolean => (path.startsWith("clients/app/") && !overridden.has(path) && !/\.(md|test\.tsx?)$/.test(path))
-      || path.startsWith("utils/") || ["server/wire.ts", "scripts/mobile-build.ts", "scripts/build-inputs.ts", "scripts/ci-mobile.ts", "../.github/workflows/mobile.yml"].includes(path)
-    return { android: this.hash("android-preview", sources), ios: this.hash("ios-simulator", sources) }
+      || path.startsWith("utils/") || ["server/wire.ts", "scripts/mobile-build.ts", "scripts/build-inputs.ts", "scripts/ci-mobile.ts"].includes(path)
+    return { android: this.hash("android-preview", sources, [recipe("android")]), ios: this.hash("ios-simulator", sources, [recipe("ios")]) }
   }
 }
 

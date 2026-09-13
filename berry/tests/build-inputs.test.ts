@@ -6,6 +6,25 @@ import { dirname, join } from "node:path"
 import { execFileSync } from "node:child_process"
 import { BuildInputs } from "../scripts/build-inputs.ts"
 
+test("an iOS runner change does not invalidate the Android artifact", t => {
+  const repository = mkdtempSync(join(tmpdir(), "berry-mobile-recipe-"))
+  t.after(() => rmSync(repository, { recursive: true, force: true }))
+  const root = join(repository, "berry")
+  mkdirSync(join(root, "clients/app"), { recursive: true })
+  mkdirSync(join(repository, ".github/workflows"), { recursive: true })
+  writeFileSync(join(root, "clients/app/index.ts"), "shared application")
+  const workflow = join(repository, ".github/workflows/mobile.yml")
+  const put = (ios: string) => writeFileSync(workflow, `jobs:\n  android:\n    runs-on: ubuntu-latest\n  ios:\n    runs-on: ${ios}\n`)
+  put("macos-15")
+  execFileSync("git", ["init", "-q"], { cwd: repository })
+  execFileSync("git", ["add", "."], { cwd: repository })
+  const before = new BuildInputs(root).mobile()
+  put("macos-26")
+  const after = new BuildInputs(root).mobile()
+  assert.equal(after.android, before.android)
+  assert.notEqual(after.ios, before.ios)
+})
+
 test("build identities follow subsystem dependencies and platform payloads, excluding documentation", t => {
   const root = mkdtempSync(join(tmpdir(), "berry-build-inputs-"))
   t.after(() => rmSync(root, { recursive: true, force: true }))

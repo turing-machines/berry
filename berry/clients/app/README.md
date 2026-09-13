@@ -32,7 +32,8 @@ Uninstalling removes local login state, not the cloud machine or its files.
 
 ## iOS and store builds
 
-On macOS with Xcode 26.3 or newer selected, `npm run mobile:ios` produces a release simulator app under
+On macOS with Xcode 26.6 selected (matching CI and Expo SDK 57's build image),
+`npm run mobile:ios` produces a release simulator app under
 `clients/app/build/ios/Build/Products/Release-iphonesimulator`. CI builds both the
 Android APK and iOS simulator archive and reuses matching unexpired artifacts.
 Changed shared code rebuilds both; unchanged runtime/Desktop artifacts stay reusable.
