@@ -58,6 +58,9 @@ export type WireConversation = Readonly<{
 }>
 
 export type StatePage = Readonly<{
+  identity?: string
+  generation?: string
+  resetting?: boolean
   head: string
   busy: boolean
   status: "terminal" | "waiting" | "ready"

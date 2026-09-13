@@ -44,6 +44,20 @@ Composition receives an explicit environment and optional model/catalog/Computer
 dependencies. It never discovers or loads a host `.env`; CLI entrypoints own that
 choice. Each composition owns one durable machine's lifecycle and directories.
 
+Full machine reset belongs to this shared composition, equally for local and hosted
+machines. It fences transport admission, closes the old World, stops owned work
+and browser sessions, erases the Computer's workspace and temporary state through
+its lifecycle port, and replaces graph, head, journals and runtime diagnostics with
+a freshly seeded generation. It never deletes account identity, credentials or
+subscription authority. A durable reset intent prevents opening partially erased
+state after a crash; recovery repeats the same reset before admitting clients.
+`POST /reset` confirms the observed generation. Stale confirmations cannot erase a
+newer generation, and requests whose bodies span a reset cannot mutate it. Within
+each generation Memory remains append-only. Glass observes the durable generation
+and discards its draft, attachment/viewer state and presentation preferences when
+that generation changes, including after reconnection. Platform adapters only own
+physical cleanup (host files/processes, container resources, native browser storage).
+
 Transport access is a host-supplied policy over HTTP requests and WebSocket
 upgrades, before route resolution or side effects. Graph addresses, CORS and
 browser session paths do not replace that policy. Policy failure is closed;

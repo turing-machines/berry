@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { HostComputer } from "./host-computer.ts"
+import { resetContainerResources } from "./docker-reset.ts"
 import { FileSystem } from "./file-system.ts"
 import { DOCKER_WIRE_BYTES, packFile, unpackFile } from "./docker-file-value.ts"
 import { parseJson } from "../utils/parse-json.cjs"
@@ -34,7 +35,8 @@ if (process.argv[2] === "files") {
   const files = new FileSystem({ root: "/workspace", confinement: "/" })
   let result: unknown
   try {
-    if (args.op === "attached") result = computer().attached()
+    if (args.op === "reset") { await resetContainerResources(); result = null }
+    else if (args.op === "attached") result = computer().attached()
     else if (args.op === "status" && typeof args.request === "string" && /^[0-9a-f]{64}:\d{1,16}$/.test(args.request)) {
       const held = await computer().attach(args.request, new AbortController().signal)
       try { result = held?.status?.() ?? null } finally { held?.release() }

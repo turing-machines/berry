@@ -49,8 +49,8 @@ permit("adapters/page-protocol.cjs", () => false)
 for (const file of ["adapters/docker-sandbox.ts", "adapters/docker-guardian.ts", "adapters/docker-workspace.ts", "adapters/docker-resolver.ts"]) {
   permit(file, specifier => specifier.startsWith("node:") || specifier === "../utils/parse-json.cjs" || ["./docker-guardian.ts", "./docker-workspace.ts", "./docker-sandbox.ts", "./docker-resolver.ts"].includes(specifier))
 }
-for (const file of ["adapters/docker-resources.ts", "adapters/docker-bridge.ts", "adapters/docker-file-value.ts"]) {
-  permit(file, specifier => specifier.startsWith("node:") || ["./docker-sandbox.ts", "./docker-file-value.ts", "./host-computer.ts", "./file-system.ts", "../utils/parse-json.cjs", "../world/files.ts", "../world/computer.ts"].includes(specifier))
+for (const file of ["adapters/docker-resources.ts", "adapters/docker-bridge.ts", "adapters/docker-file-value.ts", "adapters/docker-reset.ts"]) {
+  permit(file, specifier => specifier.startsWith("node:") || ["./docker-sandbox.ts", "./docker-file-value.ts", "./docker-reset.ts", "./erase-directory.ts", "./host-computer.ts", "./file-system.ts", "../utils/parse-json.cjs", "../world/files.ts", "../world/computer.ts"].includes(specifier))
 }
 
 permit("composition/governor.ts", specifier => ["../memory/address.ts", "../memory/memory.ts", "../model.ts", "../processor/record.ts", "../processor/registers.ts", "../processor/processor.ts"].includes(specifier) || pureUtility(specifier))

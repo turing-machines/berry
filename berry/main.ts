@@ -6,10 +6,9 @@ import { fileURLToPath } from "node:url"
 const environment = new Environment(process.env)
 environment.load(fileURLToPath(new URL("../.env", import.meta.url)))
 const composition = new Composition({ environment: environment.snapshot() })
+await composition.ready
 const server = new BerryServer({
-  world: composition.world,
-  browsers: composition.browsers,
-  casts: composition.casts,
+  runtime: composition,
   logger: composition.logger.channel("server"),
   origins: (composition.environment.get("BERRY_ORIGINS") ?? "").split(",").map((origin) => origin.trim()).filter((origin) => origin !== ""),
   models: {

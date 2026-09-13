@@ -1,4 +1,6 @@
 import { encodeUtf8 } from "../utils/utf8.ts"
+import { createHash } from "node:crypto"
+import { eraseDirectory } from "./erase-directory.ts"
 import { spawn, spawnSync, type ChildProcessByStdio } from "node:child_process"
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { open, type FileHandle } from "node:fs/promises"
@@ -59,6 +61,7 @@ const readPid = (directory: string): number | undefined => {
  * child a shell line leaves behind does not hold the line. The isolated computer is a sandbox that ends with the
  * machine, by its own declaration. */
 export class HostComputer implements Computer {
+  readonly #identity: string
   readonly #root: string
   readonly #platform: HostPlatform
   get description(): string { return this.#platform.description }
@@ -81,6 +84,7 @@ export class HostComputer implements Computer {
     const root = resolve(options.root)
     mkdirSync(root, { recursive: true })
     this.#root = realpathSync(root)
+    this.#identity = createHash("sha256").update(`${this.#root}\0${this.#journal ?? ""}`).digest("hex")
     if (options.temporary !== undefined) {
       const temporary = resolve(options.temporary)
       mkdirSync(temporary, { recursive: true })
@@ -106,6 +110,32 @@ export class HostComputer implements Computer {
     }
   }
 
+  async reset(): Promise<void> {
+    // Completed shells can leave children behind. Reverify their inherited
+    // request mark: an old journal PID may now belong to an unrelated process.
+    if (this.#journal !== undefined) {
+      const marks = new Set<string>()
+      for (const name of readdirSync(this.#journal)) {
+        let mark
+        try { mark = decodeURIComponent(name) } catch { continue }
+        if (/^[0-9a-f]{64}:\d+$/.test(mark)) marks.add(mark)
+      }
+      const deadline = performance.now() + 5_000
+      for (;;) {
+        const owned = marks.size ? this.#platform.owned?.(this.#identity, marks) ?? [] : []
+        if (!owned.length) break
+        if (performance.now() >= deadline) throw new Error("machine processes have not stopped")
+        for (const pid of owned) {
+          try { process.kill(pid, "SIGKILL") } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error }
+        }
+        await new Promise(resolve => setTimeout(resolve, 25))
+      }
+      await eraseDirectory(this.#journal)
+    }
+    await eraseDirectory(this.#root)
+    if (this.#temporary !== undefined) mkdirSync(this.#temporary, { recursive: true })
+  }
+
   async spawn(launch: ComputerLaunch, lifetime: AbortSignal): Promise<ComputerProcess> {
     lifetime.throwIfAborted()
     const cwd = this.#cwd(launch.cwd)
@@ -115,7 +145,7 @@ export class HostComputer implements Computer {
     // counted itself for 300 s); pipefail rides the same way, so the option's name is not in the command line either.
     const shell = this.#platform.shell(launch.command)
     const argv = shell.argv
-    const line = { ...shell.environment, BERRY_REQUEST: launch.request }
+    const line = { ...shell.environment, BERRY_REQUEST: launch.request, BERRY_COMPUTER: this.#identity }
     const isolated = this.#isolated ? this.#isolate(cwd, argv) : undefined
     const output = this.#journal === undefined ? mkdtempSync(join(tmpdir(), "berry-process-")) : join(this.#journal, journalName(launch.request))
     if (this.#journal !== undefined) { rmSync(output, { recursive: true, force: true }); mkdirSync(output, { recursive: true }) }

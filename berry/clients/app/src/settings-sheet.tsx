@@ -10,22 +10,35 @@ const choices: readonly Readonly<{ value: UiState["theme"]; label: string }>[] =
   { value: "dark", label: "Dark" },
 ]
 
-export const SettingsSheet = ({ theme, server, onTheme, onServer, onClose }: Readonly<{
+export const SettingsSheet = ({ theme, server, onTheme, onServer, onClose, onReset }: Readonly<{
   theme: UiState["theme"]
   server: string
   onTheme(theme: UiState["theme"]): void
   onServer?(server: string): void
   onClose(): void
+  onReset?(): Promise<void>
 }>) => {
   const [draft, setDraft] = useState(server)
+  const [confirm, setConfirm] = useState(false)
+  const [resetting, setResetting] = useState(false)
+  const [failure, setFailure] = useState<string>()
+  const close = (): void => { if (!resetting) onClose() }
+  const reset = async (): Promise<void> => {
+    if (resetting || !onReset) return
+    setResetting(true)
+    setFailure(undefined)
+    try { await onReset(); onClose() }
+    catch (error) { setFailure(error instanceof Error ? error.message : "Could not reset this machine. Please try again.") }
+    finally { setResetting(false) }
+  }
   const commit = (): void => onServer?.(draft.trim())
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable accessibilityLabel="Dismiss settings" style={styles.backdrop} onPress={onClose}>
+    <Modal visible transparent animationType="fade" onRequestClose={close}>
+      <Pressable accessibilityLabel="Dismiss settings" style={styles.backdrop} onPress={close}>
         <Pressable style={styles.card} onPress={() => undefined}>
           <View style={styles.head}>
             <Text style={styles.title}>Settings</Text>
-            <Pressable accessibilityLabel="Close settings" onPress={onClose} hitSlop={8}><Ionicons name="close" size={18} color={color.inkSecondary} /></Pressable>
+            <Pressable accessibilityLabel="Close settings" disabled={resetting} onPress={close} hitSlop={8}><Ionicons name="close" size={18} color={color.inkSecondary} /></Pressable>
           </View>
           <Text style={styles.section}>APPEARANCE</Text>
           <View style={styles.row}>
@@ -43,6 +56,18 @@ export const SettingsSheet = ({ theme, server, onTheme, onServer, onClose }: Rea
             <Text style={styles.label}>Address</Text>
             <TextInput value={draft} onChangeText={setDraft} onSubmitEditing={commit} onBlur={commit} autoCapitalize="none" autoCorrect={false} style={styles.input} />
           </View></>}
+          {onReset && <>
+            <Text style={styles.section}>RESET MACHINE</Text>
+            <Text style={styles.label}>Permanently erase this machine’s conversations, memory, files, process logs and browser data. Stop all work, close panels and restore default settings. Your account, sign-in and plan stay intact.</Text>
+            {confirm && <Text style={styles.label}>This cannot be undone. Erase everything and start with a fresh machine?</Text>}
+            {failure && <Text accessibilityRole="alert" style={{ color: color.danger }}>{failure}</Text>}
+            <View style={styles.row}>
+              {confirm && <Pressable accessibilityRole="button" disabled={resetting} onPress={() => setConfirm(false)}><Text style={styles.label}>Cancel</Text></Pressable>}
+              <Pressable accessibilityRole="button" disabled={resetting} onPress={() => confirm ? void reset() : setConfirm(true)} style={styles.mode}>
+                <Text style={{ color: color.danger, fontWeight: "600" }}>{resetting ? "Resetting machine…" : confirm ? "Erase everything" : "Reset machine"}</Text>
+              </Pressable>
+            </View>
+          </>}
         </Pressable>
       </Pressable>
     </Modal>

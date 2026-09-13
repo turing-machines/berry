@@ -15,9 +15,18 @@ export interface HostPlatform {
   left(before: ReadonlyMap<number, number>, group: number, mark: string): readonly string[]
   status(group: number): ProcessStatus | undefined
   signal(group: number, signal: NodeJS.Signals): void
+  owned?(computer: string, marks: ReadonlySet<string>): readonly number[]
 }
 
 export class PosixPlatform implements HostPlatform {
+  owned(computer: string, marks: ReadonlySet<string>): readonly number[] {
+    const result = spawnSync("/bin/ps", ["e", "-axo", "pid=,command="], { encoding: "utf8", timeout: 1000, maxBuffer: 4 * 1024 * 1024 })
+    if (result.status !== 0) throw new Error("cannot inspect remaining machine processes")
+    return result.stdout.split("\n").filter(line => /(?:^|\s)BERRY_COMPUTER=([^\s]+)/.exec(line)?.[1] === computer && marks.has(/(?:^|\s)BERRY_REQUEST=([^\s]+)/.exec(line)?.[1] ?? "")).flatMap(line => {
+      const pid = /^\s*(\d+)\s/.exec(line)?.[1]
+      return pid === undefined ? [] : [Number(pid)]
+    })
+  }
   readonly detached = true
   readonly description: string = "Bash with pipefail on POSIX. Use $NAME for environment variables and Bash syntax."
   shell(command: string): ShellLaunch {
@@ -41,6 +50,7 @@ export class PosixPlatform implements HostPlatform {
 
 export class LinuxPlatform extends PosixPlatform {
   readonly #processes = new LinuxProcesses()
+  override owned(computer: string, marks: ReadonlySet<string>): readonly number[] { return this.#processes.owned(computer, marks) }
   override snapshot(): ReadonlyMap<number, number> { return this.#processes.snapshot() }
   override survivors(group: number, except: number): readonly string[] { return this.#processes.survivors(group, except) }
   override left(before: ReadonlyMap<number, number>, group: number, mark: string): readonly string[] { return this.#processes.left(before, group, mark) }

@@ -7,6 +7,7 @@ const { contextBridge, ipcRenderer } = require("electron")
 
 contextBridge.exposeInMainWorld("berryShell", {
   shell: "berry-desktop",
+  resetPresentation: () => ipcRenderer.invoke("machine:reset-presentation"),
   themePreference: () => ipcRenderer.invoke("chrome:preference"),
   accountWorkspace: () => ipcRenderer.invoke("account:workspace"),
   accountSignOut: () => ipcRenderer.invoke("account:sign-out"),

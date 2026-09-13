@@ -32,13 +32,24 @@ export type ModelSelectionPort = Readonly<{
 
 export type ServerOptions = Readonly<{
   access?: AccessPolicy
-  world: World
   models?: ModelSelectionPort
   logger?: Logger
   origins?: readonly string[]
   requestBytes?: number
   browsers?: Browsers
   casts?: Casts
+}> & (Readonly<{ world: World; runtime?: never }> | Readonly<{ world?: never; runtime: RuntimePort }>)
+
+/** Composed lifecycle; transport never owns a directory or account. */
+type RuntimePort = Readonly<{
+  ready: Promise<void>
+  identity: string
+  world: World
+  browsers: Browsers
+  casts: Casts
+  generation: string
+  resetting: boolean
+  reset(): Promise<void>
 }>
 
 /** HTTP reads accept the graph reference spelling; identity stays a full Address. */
@@ -100,10 +111,11 @@ const traceEvent = (event: Event): WireTraceEvent => {
 /** HTTP and WebSocket transport over the public World door. */
 export class BerryServer {
   readonly #accessPolicy: AccessPolicy | undefined
-  readonly #world: World
-  readonly #screens: Screens
-  readonly #browsers: Browsers | undefined
-  readonly #casts: Casts | undefined
+  readonly #options: ServerOptions
+  get #world(): World { return this.#options.runtime?.world ?? this.#options.world! }
+  get #screens(): Screens { return new Screens(this.#world) }
+  get #browsers(): Browsers | undefined { return this.#options.runtime?.browsers ?? this.#options.browsers }
+  get #casts(): Casts | undefined { return this.#options.runtime?.casts ?? this.#options.casts }
   readonly #browserSockets = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 * 1024 })
   readonly #models: ModelSelectionPort | undefined
   readonly #logger: Logger | undefined
@@ -111,16 +123,13 @@ export class BerryServer {
   readonly #requestBytes: number
   readonly #http: HttpServer
   readonly #webSockets = new WebSocketServer({ noServer: true })
-  readonly #unsubscribeHead: () => void
-  readonly #unsubscribeActivity: () => void
+  #unsubscribeHead: () => void = () => {}
+  #unsubscribeActivity: () => void = () => {}
   readonly #heartbeat: ReturnType<typeof setInterval>
 
   constructor(options: ServerOptions) {
     this.#accessPolicy = options.access
-    this.#world = options.world
-    this.#screens = new Screens(options.world)
-    this.#browsers = options.browsers
-    this.#casts = options.casts
+    this.#options = options
     this.#models = options.models
     this.#logger = options.logger
     this.#origins = options.origins ?? []
@@ -137,10 +146,15 @@ export class BerryServer {
     this.#http.on("upgrade", (request, socket, head) => {
       void this.#upgrade(request, socket, head).catch(() => socket.destroy())
     })
-    this.#unsubscribeHead = this.#world.subscribe((head) => this.#broadcast({ kind: "head", head: head.toString() }))
-    this.#unsubscribeActivity = this.#world.subscribeActivity((busy) => this.#broadcast({ kind: "activity", busy }))
     this.#heartbeat = setInterval(() => this.#broadcast({ kind: "heartbeat" }), HEARTBEAT_MS)
     this.#heartbeat.unref()
+  }
+
+  #watch(): void {
+    this.#unsubscribeHead()
+    this.#unsubscribeActivity()
+    this.#unsubscribeHead = this.#world.subscribe(head => this.#broadcast({ kind: "head", head: head.toString() }))
+    this.#unsubscribeActivity = this.#world.subscribeActivity(busy => this.#broadcast({ kind: "activity", busy }))
   }
 
 
@@ -193,6 +207,7 @@ export class BerryServer {
       return
     }
     const url = new URL(request.url ?? "/", "http://berry")
+    if (this.#options.runtime?.resetting) { socket.destroy(); return }
     const cast = /^\/cast\/([^/]+)\/(view|feed)$/.exec(url.pathname)
     if (cast !== null && this.#originAllowed(request.headers.origin)) {
       const side = cast[2] as "view" | "feed"
@@ -279,7 +294,9 @@ export class BerryServer {
 
   }
 
-  listen(port: number, host = "127.0.0.1"): Promise<void> {
+  async listen(port: number, host = "127.0.0.1"): Promise<void> {
+    await this.#options.runtime?.ready
+    this.#watch()
     if (this.#accessPolicy === undefined && !["127.0.0.1", "::1", "localhost"].includes(host)) return Promise.reject(new Error("non-loopback listeners require an access policy"))
     return new Promise((resolve, reject) => {
       const failed = (error: Error): void => reject(error)
@@ -336,6 +353,30 @@ export class BerryServer {
       return
     }
     const route = `${request.method} ${url.pathname}`
+    const runtime = this.#options.runtime
+    if (route === "POST /reset") {
+      if (!runtime) { fault(response, 409, "reset_unavailable"); return }
+      // Confirmation refers to the generation the user actually saw. Retrying
+      // after a lost acknowledgement cannot erase a newer machine generation.
+      const body = await this.#body(request, 1024, true)
+      if (!isJsonObject(body) || Object.keys(body).length !== 1 || body["generation"] !== runtime.generation) {
+        fault(response, 409, "machine_generation_changed", "Refresh the machine before confirming reset.")
+        return
+      }
+      try {
+        for (const socket of this.#browserSockets.clients) socket.terminate()
+        await runtime.reset()
+        this.#watch()
+        this.#broadcast({ kind: "head", head: this.#world.head.toString() })
+        answer(response, 200, this.#state())
+      } catch (error) { fault(response, 503, "machine_reset_failed", errorMessage(error)) }
+      return
+    }
+    if (runtime?.resetting) {
+      if (route === "GET /state") answer(response, 200, { head: "", identity: runtime.identity, generation: runtime.generation, resetting: true, busy: true, status: "ready", model: null, models: [] }, { "cache-control": "no-store" })
+      else fault(response, 503, "machine_resetting", "Machine reset must finish before continuing.")
+      return
+    }
     this.#logger?.trace("request", { route })
     const site = /^\/site\/([0-9a-f]{64})\/(.*)$/.exec(url.pathname)
     if (request.method === "GET" && site !== null) {
@@ -512,6 +553,7 @@ export class BerryServer {
       status: this.#world.status,
       model: this.#models?.current() ?? null,
       models: this.#models?.names() ?? [],
+      ...(this.#options.runtime === undefined ? {} : { identity: this.#options.runtime.identity, generation: this.#options.runtime.generation }),
       ...(this.#world.failure === undefined ? {} : { failure: this.#world.failure }),
     }
   }
@@ -529,7 +571,8 @@ export class BerryServer {
     }
   }
 
-  async #body(request: IncomingMessage, limit = this.#requestBytes): Promise<Json> {
+  async #body(request: IncomingMessage, limit = this.#requestBytes, resetting = false): Promise<Json> {
+    const generation = this.#options.runtime?.generation
     const chunks: Buffer[] = []
     let size = 0
     for await (const chunk of request) {
@@ -538,6 +581,7 @@ export class BerryServer {
       if (size > limit) throw new Error(`request exceeds ${limit} bytes`)
       chunks.push(bytes)
     }
+    if (!resetting && (this.#options.runtime?.resetting || generation !== this.#options.runtime?.generation)) throw new Error("machine generation changed during request")
     return parseJson(Buffer.concat(chunks).toString("utf8")) as Json
   }
 

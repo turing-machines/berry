@@ -86,6 +86,7 @@ export class World {
 
   /** Acceptance is the durable input event, independent of its subsequent execution. */
   accept(content: InputContent): Address {
+    if (this.#closed) throw new Error("machine is closed")
     const head = this.#machine.input(content)
     this.#observe?.({ kind: "world.input", head: head.toString() })
     void this.resume().catch(() => undefined) // #run owns fault reporting; acceptance cannot be undone.
@@ -94,6 +95,7 @@ export class World {
 
   /** Resume standing open work without fabricating an input event. */
   resume(): Promise<RunResult> {
+    if (this.#closed) return Promise.reject(new Error("machine is closed"))
     return this.#active?.result ?? this.#run()
   }
 
@@ -105,7 +107,10 @@ export class World {
     return active !== undefined
   }
 
+  #closed = false
+
   async shutdown(): Promise<void> {
+    this.#closed = true
     await this.interrupt()
     this.#machine.stop()
   }

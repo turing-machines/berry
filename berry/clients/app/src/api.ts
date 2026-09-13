@@ -81,6 +81,10 @@ export class Api {
     await this.#request("/interrupt", {})
   }
 
+  reset(generation: string): Promise<StatePage> {
+    return this.#request("/reset", { generation }) as Promise<StatePage>
+  }
+
   async selectModel(name: string): Promise<void> {
     await this.#request("/model", { name })
   }

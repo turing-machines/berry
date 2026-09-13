@@ -85,6 +85,15 @@ const statusOf = (group: number): ProcessStatus | undefined => {
 
 /** Linux observations are optional facts; no other OS pretends to have /proc. */
 export class LinuxProcesses {
+  owned(computer: string, marks: ReadonlySet<string>): readonly number[] {
+    return processTable().filter(({ pid }) => {
+      try {
+        const environment = readFileSync(`/proc/${pid}/environ`, "utf8").split("\0")
+        const mark = environment.find(value => value.startsWith("BERRY_REQUEST="))?.slice(14)
+        return environment.includes(`BERRY_COMPUTER=${computer}`) && mark !== undefined && marks.has(mark)
+      } catch { return false }
+    }).map(item => item.pid)
+  }
   snapshot(): ReadonlyMap<number, number> { return new Map(processTable().map(({ pid, pgid }) => [pid, pgid])) }
   survivors(group: number, except: number): readonly string[] { return survivors(group, except) }
   left(before: ReadonlyMap<number, number>, group: number, mark: string): readonly string[] { return [...survivors(group, group), ...strays(before, group, mark)] }

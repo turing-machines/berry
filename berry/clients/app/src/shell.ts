@@ -1,5 +1,6 @@
 export type BerryShellApi = Readonly<{
   shell: string
+  resetPresentation?: () => Promise<void>
   themePreference?: () => Promise<"system" | "light" | "dark">
   accountWorkspace?: () => Promise<{ handled: boolean; ok: boolean; error?: string }>
   accountSignOut?: () => Promise<{ handled: boolean; ok: boolean; error?: string }>

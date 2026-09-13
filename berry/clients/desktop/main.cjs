@@ -265,6 +265,21 @@ app.whenReady().then(() => {
   ipcMain.handle("pane:release", (event, wireUrl) => {
     if (event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame && typeof wireUrl === "string") browserHosts.release(wireUrl)
   })
+  ipcMain.handle("machine:reset-presentation", async event => {
+    if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) throw new Error("Reset requires the application window")
+    browserHosts.close()
+    for (const guest of webContents.getAllWebContents()) {
+      if (guest.hostWebContents === win.webContents && guest.getType() === "webview") guest.close()
+    }
+    const attached = session.fromPartition("persist:attach")
+    await attached.clearStorageData()
+    await attached.clearCache()
+    await win.webContents.session.clearCache()
+    nativeTheme.themeSource = "system"
+    if (win.isMaximized()) win.unmaximize()
+    win.setSize(1280, 860)
+    win.center()
+  })
 
   // The client reports its RESOLVED appearance (the pinned theme, or the
   // system's under "system") and the caption strip is painted verbatim —

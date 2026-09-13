@@ -467,6 +467,17 @@ by `BERRY_FILE_BYTES` (default 16777216), `BERRY_FILE_ENTRIES` (10000), and
 `BERRY_WEB_TIMEOUT_MS` (30000) and GET
 bodies use `BERRY_WEB_BYTES` (16777216). `web_fetch` is always connected;
 `web_search` is connected only when `SERPER_API_KEY` stands.
+
+**Settings → Reset machine** erases this machine's graph, conversations, workspace,
+process journals, temporary/browser state and Glass preferences. It stops current
+work, closes panels and boots a fresh seed. Account, sign-in and subscription are
+retained. Desktop resets its local machine; web/mobile reset their hosted machine.
+Hosts use `Composition.reset()`; HTTP clients first read `/state`, then confirm
+`POST /reset` with `{"generation":"<observed generation>"}`. Reset uses the same
+runtime implementation in both deployments. Custom Computers must implement the
+host-only `reset()` lifecycle port. An interrupted reset resumes before admission
+on the next boot (`await composition.ready`).
+
 The initial argument preview, inline historical arguments, connected-tool result
 projection and each `load` span are bounded by
 `BERRY_RESULT_BYTES` (16384); larger immutable Blocks remain addressable and

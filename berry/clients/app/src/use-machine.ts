@@ -8,6 +8,9 @@ import { clientEnvironment } from "./client-environment"
 import { useActive } from "./use-active.ts"
 
 export type MachineHandle = Readonly<{
+  identity: string | undefined
+  generation: string | undefined
+  reset(): Promise<void>
   live: boolean
   head: string
   busy: boolean
@@ -43,12 +46,21 @@ export const useMachine = (url: string): MachineHandle => {
     const number = ++refreshNumber.current
     try {
       const before = await api.state()
+      if (before.resetting) {
+        if (number === refreshNumber.current) {
+          setState(before)
+          setContext(undefined)
+          setConversation(undefined)
+          setBrowsers([])
+        }
+        return
+      }
       const nextContext = await api.compile()
       const nextConversation = await api.conversation()
       const nextState = await api.state()
       const nextBrowsers = await api.browsers()
       if (number !== refreshNumber.current) return
-      if (before.head !== nextState.head || nextConversation.head !== nextState.head) return
+      if (before.generation !== nextState.generation || before.head !== nextState.head || nextConversation.head !== nextState.head) return
       setState(nextState)
       setBrowsers(nextBrowsers)
       setContext(nextContext)
@@ -133,6 +145,19 @@ export const useMachine = (url: string): MachineHandle => {
   }, [refresh])
 
   return {
+    identity: state.identity,
+    generation: state.generation,
+    reset: async () => {
+      if (!state.generation) throw new Error("This machine does not offer reset. Update its runtime first.")
+      const next = await api.reset(state.generation)
+      refreshNumber.current++
+      setContext(undefined)
+      setConversation(undefined)
+      setBrowsers([])
+      setError(undefined)
+      setState(next)
+      void refresh()
+    },
     live,
     head: state.head,
     busy: state.busy,

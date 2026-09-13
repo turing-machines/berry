@@ -1,9 +1,11 @@
 import { Ionicons } from "@expo/vector-icons"
-import { createElement, useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react"
+import { createElement, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react"
 import { Platform, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native"
 import { AuxDock, type DockContent } from "./aux-dock.tsx"
 import type { MediaEntry } from "./attachments.tsx"
 import { ChatPane } from "./chat-pane.tsx"
+import { clearDraft } from "./composer.tsx"
+import { CoalescedStore } from "./coalesced-store.ts"
 import { documentOf, useKeydown } from "./dom.ts"
 import { defaultEndpoint } from "./endpoint.ts"
 import { ModelBar } from "./model-bar.tsx"
@@ -13,7 +15,7 @@ import { shellOf } from "./shell.ts"
 import { Splitter } from "./splitter-view.tsx"
 import { settleWidth } from "./splitter.ts"
 import { color, themedStyles } from "./theme"
-import { DEFAULT_UI_STATE, type UiState } from "./ui-state.ts"
+import { DEFAULT_UI_STATE, uiStore, type UiState } from "./ui-state.ts"
 import { useMachine } from "./use-machine.ts"
 
 const entryDocument = documentOf()
@@ -32,6 +34,26 @@ export function Workspace({ ui, setUi, onProfile, endpoint }: { ui: UiState; set
   const [dockContent, setDockContent] = useState<DockContent>({ kind: "state" })
   const server = endpoint ?? (HOST_ENDPOINT ? DEFAULT_URL : ui.server || DEFAULT_URL)
   const machine = useMachine(server)
+  const generationStore = useMemo(() => new CoalescedStore<string>(`berry.generation:${machine.identity ?? server}`, text => text ?? "", text => text), [machine.identity, server])
+  const [presentation, setPresentation] = useState(0)
+  useEffect(() => {
+    const generation = machine.generation
+    if (!generation) return
+    const previous = generationStore.held()
+    if (previous && previous !== generation) {
+      clearDraft()
+      const defaults = { ...DEFAULT_UI_STATE, server: ui.server }
+      uiStore.save(defaults)
+      uiStore.flush()
+      setUi(defaults)
+      setDockContent({ kind: "state" })
+      setPresentation(held => held + 1)
+      seenBrowsers.current.clear()
+      void shellOf()?.resetPresentation?.().catch(() => {})
+    }
+    generationStore.save(generation)
+    generationStore.flush()
+  }, [machine.generation, generationStore])
   const seenBrowsers = useRef(new Set<string>())
   useEffect(() => {
     const fresh = machine.browsers.some(browser => !seenBrowsers.current.has(`${server}/${browser.id}`))
@@ -130,9 +152,10 @@ export function Workspace({ ui, setUi, onProfile, endpoint }: { ui: UiState; set
           onTheme={(theme) => setUi((held) => ({ ...held, theme }))}
           {...(!HOST_ENDPOINT && !endpoint ? { onServer: (value: string) => setUi((held) => ({ ...held, server: value === DEFAULT_URL ? "" : value })) } : {})}
           onClose={() => setSettings(false)}
+          {...(machine.generation ? { onReset: machine.reset } : {})}
         />
       )}
-      <View style={styles.row} onLayout={(event) => setContainer(event.nativeEvent.layout.width)}>
+      <View key={presentation} style={styles.row} onLayout={(event) => setContainer(event.nativeEvent.layout.width)}>
         <View style={styles.center}><ChatPane machine={machine} onMedia={openMedia} onScreen={(address) => {
           setDockContent({ kind: "screen", address, server })
           setUi((held) => ({ ...held, dock: { ...held.dock, open: true } }))

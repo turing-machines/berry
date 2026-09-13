@@ -175,10 +175,11 @@ export class ComputerTools {
 
   /** The process is the computer's: shutdown stops the foreground lines it interrupts and lets every session go; a
    * spawned process stays as the computer keeps it, like a file the machine wrote. */
-  async shutdown(): Promise<void> {
+  async shutdown(force = false): Promise<void> {
+    await this.#revived
     this.#observe?.({ kind: "computer.shutdown", sessions: this.#sessions.size, foreground: this.#foreground.size })
-    if (this.#persistent) for (const session of this.#sessions.values()) session.release()
-    const ending = new Set([...this.#foreground, ...(this.#persistent ? [] : this.#sessions.values())])
+    if (this.#persistent && !force) for (const session of this.#sessions.values()) session.release()
+    const ending = new Set([...this.#foreground, ...(this.#persistent && !force ? [] : this.#sessions.values())])
     await Promise.all([...ending].map((session) => session.stop()))
     this.#sessions.clear()
     this.#foreground.clear()

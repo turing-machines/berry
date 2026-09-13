@@ -12,9 +12,8 @@ const stop = () => {
     const wall = setTimeout(() => process.exit(1), 8000)
     try {
       await starting?.catch(() => {})
-      await runtime?.world.interrupt()
-      await server?.close()
-      await runtime?.shutdown()
+      const closed = server?.close()
+      try { await runtime?.shutdown() } finally { await closed }
     } finally { clearTimeout(wall); process.exit(0) }
   })()
   return closing
@@ -38,7 +37,8 @@ async function boot(configuration) {
     BERRY_NODE: configuration.executable,
     PATH: `${dirname(configuration.executable)}${delimiter}${process.env.PATH ?? ""}`, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP, LANG: process.env.LANG,
   } })
-  server = new BerryServer({ world: runtime.world, browsers: runtime.browsers, casts: runtime.casts,
+  await runtime.ready
+  server = new BerryServer({ runtime,
     models: { current: () => runtime.modelName, names: () => runtime.modelNames, select: name => runtime.select(name) } })
   await server.listen(port, "127.0.0.1")
   if (!closing && process.connected) process.send({ kind: "ready", origin: `http://127.0.0.1:${port}` })

@@ -10,6 +10,7 @@ const environment = new Environment({ ...process.env, BERRY_MODEL: model, BERRY_
 environment.load(fileURLToPath(new URL("../.env", import.meta.url)))
 const composition = new Composition({ environment: environment.snapshot() })
 try {
+  await composition.ready
   const result = await composition.world.input([{ kind: "text", text: input }])
   const context = composition.world.compile()
   const answer = [...context.messages].reverse().find((message) => message.role === "assistant")?.content ?? ""

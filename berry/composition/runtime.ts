@@ -1,8 +1,11 @@
 import { Environment } from "../utils/env.ts"
 import { LogConfig, Logger, StderrSink, WireDirectory } from "../utils/log.ts"
-import { dirname, extname, join, resolve } from "node:path"
+import { dirname, extname, join, resolve, sep } from "node:path"
 import { createRequire } from "node:module"
 import { randomUUID } from "node:crypto"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { rm } from "node:fs/promises"
+import { eraseDirectory } from "../adapters/erase-directory.ts"
 import { Browsers } from "../world/browser.ts"
 import { ProcessBrowserHost } from "../adapters/process-browser.ts"
 import { Casts } from "../world/cast.ts"
@@ -56,7 +59,7 @@ const doorHost = (bind: string): string =>
   bind === "0.0.0.0" ? "127.0.0.1" : bind === "::" ? "[::1]" : bind.includes(":") && !bind.startsWith("[") ? `[${bind}]` : bind
 
 /** The composition root for one durable language machine. */
-export class Composition {
+class Runtime {
   readonly environment: Environment
   readonly logger: Logger
   readonly bind: string
@@ -69,6 +72,7 @@ export class Composition {
   readonly modelNames: readonly string[]
   readonly #factory: Pick<ModelFactory, "create">
   readonly #computerTools: ComputerTools
+  readonly computer: Computer
   #modelName: string
   readonly #overrides: Readonly<{ maxOutput?: number; reasoningWall?: number; reasoningEffort?: ReasoningEffort }>
   /** One clock: the instant BERRY_DEADLINE_S names on the machine's clock, from the composition's birth. */
@@ -80,7 +84,6 @@ export class Composition {
   #model: Model
 
   constructor(options: CompositionOptions) {
-    if ((options.computer === undefined) !== (options.files === undefined)) throw new Error("custom Computer and Files must be supplied together for one workspace")
     this.environment = new Environment(options.environment)
     this.logger = new Logger("berry", new LogConfig(this.environment.get("LOG")), new StderrSink(this.environment.get("LOG_FILE")))
     this.bind = this.environment.get("BERRY_BIND") ?? "127.0.0.1"
@@ -190,6 +193,7 @@ export class Composition {
       },
     })
     const computerOutputBytes = this.environment.integer("BERRY_COMPUTER_OUTPUT_BYTES", 1_048_576)
+    this.computer = computer
     const fileBytes = this.environment.integer("BERRY_FILE_BYTES", 16 * 1024 * 1024)
     const fileEntries = this.environment.integer("BERRY_FILE_ENTRIES", 10_000)
     // The world at birth: the workspace's files within the bounds are appended to the record at every power-on
@@ -298,15 +302,111 @@ export class Composition {
     this.#model = model
   }
 
-  async shutdown(): Promise<void> {
+  async shutdown(force = false): Promise<void> {
+    await this.world.shutdown()
     this.browsers.shutdown()
     await this.#browserHost?.close()
     this.casts.shutdown()
-    await this.world.shutdown()
-    await this.#computerTools.shutdown()
+    await this.#computerTools.shutdown(force)
   }
 
   get activity(): Readonly<{ busy: boolean; processes: number; browsers: number; casts: number }> {
     return { busy: this.world.busy, processes: this.#computerTools.running, browsers: this.browsers.list().length, casts: this.casts.list().length }
+  }
+}
+
+/** One durable machine identity, with replaceable execution generations. */
+export class Composition {
+  readonly #options: CompositionOptions
+  readonly #directory: string
+  readonly ready: Promise<void>
+  readonly identity: string
+  #runtime: Runtime | undefined
+  #reset: Promise<void> | undefined
+  #closed = false
+  #unavailable = false
+  #generation: string
+
+  constructor(options: CompositionOptions) {
+    if ((options.computer === undefined) !== (options.files === undefined)) throw new Error("custom Computer and Files must be supplied together for one workspace")
+    this.#options = options
+    this.#directory = resolve(options.environment.BERRY_DIR ?? join(ROOT, ".berry"))
+    mkdirSync(this.#directory, { recursive: true })
+    const identity = join(this.#directory, "identity")
+    this.identity = existsSync(identity) ? readFileSync(identity, "utf8").trim() : randomUUID()
+    if (!existsSync(identity)) writeFileSync(identity, this.identity, { mode: 0o600, flush: true })
+    const generation = join(this.#directory, "generation")
+    this.#generation = existsSync(generation) ? readFileSync(generation, "utf8").trim() : randomUUID()
+    if (!existsSync(generation)) writeFileSync(generation, this.#generation, { mode: 0o600, flush: true })
+    // A committed reset intent survives process death. Do not reopen partial data.
+    if (existsSync(join(this.#directory, "reset-pending"))) this.ready = this.reset()
+    else { this.#runtime = new Runtime(options); this.ready = Promise.resolve() }
+  }
+
+  get #current(): Runtime {
+    if (!this.#runtime) throw new Error("machine is resetting")
+    return this.#runtime
+  }
+  get environment(): Environment { return this.#current.environment }
+  get logger(): Logger { return this.#current.logger }
+  get bind(): string { return this.#current.bind }
+  get port(): number { return this.#current.port }
+  get door(): string { return this.#current.door }
+  get world(): World { return this.#current.world }
+  get browsers(): Browsers { return this.#current.browsers }
+  get casts(): Casts { return this.#current.casts }
+  get modelName(): string { return this.#current.modelName }
+  get modelNames(): readonly string[] { return this.#current.modelNames }
+  get generation(): string { return this.#generation }
+  get resetting(): boolean { return this.#unavailable || this.#reset !== undefined || !this.#runtime }
+  get activity(): Runtime["activity"] {
+    return this.resetting ? { busy: true, processes: 0, browsers: 0, casts: 0 } : this.#current.activity
+  }
+  select(name: string): void { if (this.resetting) throw new Error("machine is resetting"); this.#current.select(name) }
+
+  reset(): Promise<void> {
+    if (this.#closed) return Promise.reject(new Error("machine is closed"))
+    if (this.#reset) return this.#reset
+    this.#reset = Promise.resolve().then(async () => {
+      const options = this.#options
+      const workspace = resolve(options.environment.BERRY_WORKSPACE ?? join(this.#directory, "workspace"))
+      const contains = (parent: string, child: string) => child === parent || child.startsWith(`${parent}${sep}`)
+      if (contains(this.#directory, ROOT) || (!options.computer && contains(workspace, this.#directory))) throw new Error("reset directories overlap installation or machine control state")
+      const wire = options.environment.BERRY_WIRE_DIR ? resolve(options.environment.BERRY_WIRE_DIR) : undefined
+      if (wire && (contains(wire, this.#directory) || contains(wire, ROOT))) throw new Error("wire directory is not exclusively owned runtime data")
+      const held = this.#runtime
+      const computer = options.computer ?? held?.computer ?? new HostComputer({
+        root: options.environment.BERRY_WORKSPACE ?? join(this.#directory, "workspace"),
+        journal: options.environment.BERRY_JOURNAL_DIR ?? join(this.#directory, "journal"),
+        isolated: false, environment: options.environment,
+      })
+      if (!computer.reset) throw new Error("this Computer does not support a full reset")
+      this.#unavailable = true
+      const marker = join(this.#directory, "reset-pending")
+      writeFileSync(marker, "reset\n", { mode: 0o600, flush: true })
+      await held?.shutdown(true)
+      this.#runtime = undefined
+      await computer.reset()
+      // Preserve only the durable intent until all physical resources and the
+      // fresh seed are ready. Account credentials are outside these owned paths.
+      await eraseDirectory(this.#directory, ["reset-pending", "identity"])
+      if (wire) await eraseDirectory(wire)
+      const log = options.environment.LOG_FILE
+      if (log) await rm(log, { force: true })
+      const generation = randomUUID()
+      writeFileSync(join(this.#directory, "generation"), generation, { mode: 0o600, flush: true })
+      const fresh = new Runtime(options)
+      this.#runtime = fresh
+      await rm(marker)
+      this.#generation = generation
+      this.#unavailable = false
+    }).finally(() => { this.#reset = undefined })
+    return this.#reset
+  }
+
+  async shutdown(): Promise<void> {
+    this.#closed = true
+    await this.#reset?.catch(() => undefined)
+    await this.#runtime?.shutdown()
   }
 }

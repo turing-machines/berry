@@ -2,7 +2,7 @@ import { encodeBase64 } from "../../../utils/base64.ts"
 import { fileMediaType } from "../../../utils/media.ts"
 import { Ionicons } from "@expo/vector-icons"
 import * as DocumentPicker from "expo-document-picker"
-import { useCallback, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { ActivityIndicator, Alert, Platform, Pressable, TextInput, View } from "react-native"
 import type { WireInputPart } from "../../../server/wire.ts"
 import { ComposerStrip, type DraftAttachment } from "./attachments.tsx"
@@ -14,6 +14,7 @@ const INPUT_MIN_HEIGHT = 44
 const INPUT_MAX_HEIGHT = 148
 
 const draftStore = new CoalescedStore<string>("berry.draft", (text) => text ?? "", (text) => text)
+export const clearDraft = (): void => { draftStore.save(""); draftStore.flush() }
 
 export const Composer = ({ busy, onSend, onStop, onHeight }: Readonly<{
   busy: boolean
@@ -26,6 +27,8 @@ export const Composer = ({ busy, onSend, onStop, onHeight }: Readonly<{
   const [inputHeight, setInputHeight] = useState(INPUT_MIN_HEIGHT)
   const [picking, setPicking] = useState(false)
   const sending = useRef(false)
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const [submitting, setSubmitting] = useState(false)
 
   const holdDraft = useCallback((text: string) => {
@@ -71,7 +74,7 @@ export const Composer = ({ busy, onSend, onStop, onHeight }: Readonly<{
     let accepted = false
     try { accepted = await onSend(content) }
     finally { sending.current = false; setSubmitting(false) }
-    if (accepted) return
+    if (accepted || !mounted.current) return
     setDraft((current) => {
       const restored = current === "" ? heldDraft : current
       draftStore.save(restored)

@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
+import { execFile, execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { isAbsolute } from "node:path"
 import { DockerSandbox, sandboxName } from "./docker-sandbox.ts"
 import { DOCKER_WIRE_BYTES, packFile, unpackFile } from "./docker-file-value.ts"
@@ -38,16 +38,20 @@ export class DockerResources implements Computer {
     return new DockerResources(sandbox, id, bridge, lifetime)
   }
 
-  #args(mode: string): string[] {
+  #args(mode: string, timeoutMs = 5000): string[] {
     this.#lifetime.throwIfAborted()
     return ["--host", `unix://${this.#sandbox.control.socket}`, "exec", "--interactive", "--user", "65534:65534", "--workdir", "/workspace", sandboxName(this.#id),
-      ...(mode === "files" ? ["/usr/bin/timeout", "--signal=KILL", "5s"] : []), "/usr/local/bin/node", this.#bridge, mode]
+      ...(mode === "files" ? ["/usr/bin/timeout", "--signal=KILL", `${Math.ceil(timeoutMs / 1000)}s`] : []), "/usr/local/bin/node", this.#bridge, mode]
   }
 
   #file(args: unknown): unknown {
     const input = JSON.stringify(args) + "\n"
     if (Buffer.byteLength(input) > DOCKER_WIRE_BYTES) throw new Error("Docker file request exceeds its bound")
     const result = execFileSync("docker", this.#args("files"), { input, encoding: "utf8", timeout: 7000, maxBuffer: DOCKER_WIRE_BYTES, env: { PATH: "/usr/local/bin:/usr/bin:/bin" }, stdio: ["pipe", "pipe", "pipe"] })
+    return this.#reply(result)
+  }
+
+  #reply(result: string): unknown {
     this.#lifetime.throwIfAborted()
     const reply = parseJson(result) as { value?: unknown; error?: string }
     if (!reply || typeof reply !== "object") throw new Error("invalid Docker file response")
@@ -58,6 +62,19 @@ export class DockerResources implements Computer {
 
   async spawn(launch: ComputerLaunch, lifetime: AbortSignal): Promise<ComputerProcess> {
     return this.#connect(launch, lifetime)
+  }
+
+  async reset(): Promise<void> {
+    await Promise.all([...this.#active.values()].map(process => process.stop()))
+    // The trusted guardian and its lease stay alive; only tenant resources reset.
+    // Erasing a large tree must not block the runtime's IPC or admission loop.
+    const result = await new Promise<string>((resolve, reject) => {
+      const child = execFile("docker", this.#args("files", 30_000), { encoding: "utf8", timeout: 32_000, maxBuffer: DOCKER_WIRE_BYTES,
+        signal: this.#lifetime, env: { PATH: "/usr/local/bin:/usr/bin:/bin" } }, (error, stdout) => error ? reject(error) : resolve(stdout))
+      child.stdin!.on("error", () => {})
+      child.stdin!.end('{"op":"reset"}\n')
+    })
+    this.#reply(result)
   }
 
   attached(): readonly string[] {
