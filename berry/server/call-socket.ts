@@ -1,4 +1,5 @@
 import type { WebSocket } from "ws"
+import { LiveFault } from "../model.ts"
 import type { Call, CallHost } from "../world/call.ts"
 import type { MediaPeer, MediaPeers } from "../world/media.ts"
 import { isJsonObject, type Json } from "../utils/json.ts"
@@ -90,7 +91,7 @@ export class CallSocket {
     // Media admission precedes paid inference. The host owns model/account policy.
     this.#call = this.#host.startCall({ model, ...(voice === undefined ? {} : { voice }), onEvent: event => {
       if (this.#closing) return
-      if (event.kind === "end") { void this.close(event.error ? "call_model_failed" : undefined, !event.error); return }
+      if (event.kind === "end") { void this.close(event.error instanceof LiveFault ? event.error.code : event.error ? "call_model_failed" : undefined, !event.error); return }
       if (event.kind === "cut") { this.#earlyAudio = []; this.#earlyBytes = 0; peer.cut() }
       if (event.kind === "audio") {
         if (this.#configured) peer.write(event.data)

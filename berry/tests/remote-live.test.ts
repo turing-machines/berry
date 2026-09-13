@@ -7,6 +7,7 @@ import { encodeLive, decodeLive } from "../adapters/models/remote/live-codec.ts"
 import { RemoteLiveSession } from "../adapters/models/remote/live-session.ts"
 import { LiveSessionSocket, type LiveOpener } from "../adapters/models/remote/live-socket.ts"
 import type { Context, LiveOptions, LiveSession } from "../model.ts"
+import { LiveFault } from "../model.ts"
 
 const context: Context = { request: "test", system: "voice", messages: [], tools: [], addresses: [] }
 async function endpoint(open: LiveOpener) {
@@ -71,6 +72,25 @@ test("remote Model owns one session, correlates repeated speech occurrences and 
     assert.equal(opens, 1)
   } finally { client?.close(); await host.close() }
   assert.equal(closed, 1)
+})
+
+test("remote live failures retain reviewed codes while private causes stay at the owner", { timeout: 10_000 }, async () => {
+  let native!: LiveOptions
+  let ended!: (error: Error | undefined) => void
+  const outcome = new Promise<Error | undefined>(resolve => { ended = resolve })
+  const host = await endpoint(async (_operation, _model, options) => {
+    native = options
+    return { rate: { input: 16000, output: 24000 }, input() {}, close() {}, generate: async () => ({ items: [], finishReason: "yield" }) }
+  })
+  try {
+    const client = await RemoteLiveSession.open(host.url, "fixture", "voice", { context, onInput: () => "", onEvent: event => { if (event.kind === "end") ended(event.error) } })
+    native.onEvent({ kind: "end", error: new LiveFault("gemini_ws_1011", { cause: new Error("private vendor detail") }) })
+    const error = await outcome
+    assert.ok(error instanceof LiveFault)
+    assert.equal(error.code, "gemini_ws_1011")
+    assert.equal(error.cause, undefined)
+    client.close()
+  } finally { await host.close() }
 })
 
 test("cancelled remote generation closes its owner without redial", { timeout: 10_000 }, async () => {

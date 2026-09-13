@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import WebSocket from "ws"
 import type { Context, Generation, GenerationOptions, LiveEvent, LiveOptions, LiveSession } from "../../../model.ts"
+import { LiveFault } from "../../../model.ts"
 import { decodeLive, encodeLive } from "./live-codec.ts"
 
 /** Remote Model transport. Graph input occurrences remain owned by its caller. */
@@ -36,7 +37,7 @@ export class RemoteLiveSession implements LiveSession {
           this.#pending = undefined
           pending.release()
           pending.resolve(message.value as Generation)
-        } else if (message.type === "error") this.#end(new Error(String(message.code)))
+        } else if (message.type === "error") this.#end(new LiveFault(String(message.code)))
         else throw new Error("unexpected live message")
       } catch (error) { this.#end(error instanceof Error ? error : new Error("live protocol failed")) }
     })
@@ -60,7 +61,8 @@ export class RemoteLiveSession implements LiveSession {
       const ready = (data: WebSocket.RawData) => {
         try {
           const message = decodeLive(data.toString()) as Record<string, any>
-          if (message.type !== "ready" || ![16000, 24000, 48000].includes(message.rate?.input) || ![16000, 24000, 48000].includes(message.rate?.output)) throw new Error(String(message.code ?? "invalid live handshake"))
+          if (message.type === "error") throw new LiveFault(String(message.code))
+          if (message.type !== "ready" || ![16000, 24000, 48000].includes(message.rate?.input) || ![16000, 24000, 48000].includes(message.rate?.output)) throw new Error("invalid live handshake")
           cleanup()
           resolve(new RemoteLiveSession(wire, message.rate, options))
         } catch (error) { cleanup(); wire.terminate(); reject(error) }

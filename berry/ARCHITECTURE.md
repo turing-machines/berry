@@ -881,6 +881,12 @@ Handshake time, signal size and pending count, concurrent handshakes, output
 backpressure and half-open connections have explicit bounds. Usage stays with
 the supplied model authority, never the signaling socket.
 
+Reviewed live failure codes cross SDK, inference transport, call lifecycle and
+Glass unchanged. The call's return records its code alongside the ending reason;
+private SDK error text and credentials never cross this public boundary. A
+provider failure, account refusal and time limit must not collapse into a generic
+connection error. Restoration does not replay unacknowledged speech or tools.
+
 The composed MediaPeers port is independent of the call model. Its WebRTC adapter
 uses Werift for ICE/DTLS/SRTP and Libopus through opusscript for mono PCM encoding,
 decoding and native sample-rate conversion. It accepts one duplex Opus audio

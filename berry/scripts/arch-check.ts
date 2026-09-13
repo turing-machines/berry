@@ -133,7 +133,7 @@ for (const file of files("world")) {
 }
 
 for (const file of files("server")) {
-  permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../memory/") || specifier.startsWith("../processor/") || specifier.startsWith("../world/") || specifier.startsWith("../utils/") || specifier.startsWith("node:") || specifier === "ws")
+  permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../memory/") || specifier.startsWith("../processor/") || specifier.startsWith("../world/") || specifier.startsWith("../utils/") || specifier.startsWith("node:") || specifier === "ws" || (file === "server/call-socket.ts" && specifier === "../model.ts"))
 }
 
 const absent = [

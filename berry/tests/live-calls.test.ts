@@ -12,9 +12,10 @@ import { Machine } from "../machine.ts"
 import { edgeSet } from "../memory/block.ts"
 import { exportBundle } from "../memory/bundle.ts"
 import type { Context, Generation, LiveEvent, LiveOptions, LiveSession, Model } from "../model.ts"
+import { LiveFault } from "../model.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
-import { readEvent } from "../processor/record.ts"
+import { readEvent, decodeContent } from "../processor/record.ts"
 import { MessageTool, SEND_DEFINITION } from "../world/message-tool.ts"
 import { World } from "../world/world.ts"
 import { Composition, FileSystem, ModelCatalog } from "./fixtures/live-models.ts"
@@ -157,8 +158,13 @@ test("provider end closes only the call while work delegated to the parent conti
     await working.promise
     await tick()
     const running = f.world.resume()
-    session.options.onEvent({ kind: "end", error: new Error("provider went away") })
+    session.options.onEvent({ kind: "end", error: new LiveFault("gemini_ws_1011", { cause: new Error("private SDK details") }) })
     await call.close()
+    const returned = f.world.trace().events.map(entry => entry.event).findLast(event => event.kind === "return" && event.source === "machine")
+    assert.ok(returned?.kind === "return")
+    const content = decodeContent(f.memory.get(returned.value)!)
+    assert.equal(content[0]?.kind, "data")
+    if (content[0]?.kind === "data") assert.deepEqual(JSON.parse(new TextDecoder().decode(f.memory.get(content[0].address)!.data())), { code: "gemini_ws_1011", reason: "provider_ended", status: "ended" })
     assert.equal(parentSignal?.aborted, false)
     completed.resolve(ScriptedModel.say("Analysis complete"))
     await running

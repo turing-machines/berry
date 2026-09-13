@@ -181,6 +181,16 @@ export interface Model {
  * imply a persistent, duplex connection. */
 export type ModelInteraction = "request" | "live"
 
+/** A reviewed public failure code, separate from private SDK diagnostics. */
+export class LiveFault extends Error {
+  readonly code: string
+  constructor(code: string, options?: ErrorOptions) {
+    if (!/^[a-z][a-z0-9_]{0,79}$/.test(code)) throw new Error("invalid live fault code")
+    super(code, options)
+    this.code = code
+  }
+}
+
 export type LiveEvent =
   | Readonly<{ kind: "audio"; item: string; data: Uint8Array }>
   | Readonly<{ kind: "cut" }>

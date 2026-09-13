@@ -1,4 +1,5 @@
 import { Worker } from "node:worker_threads"
+import { LiveFault } from "../../../model.ts"
 import type { LiveConnectConfig, LiveServerMessage, Session } from "@google/genai"
 
 type Options = Readonly<{ key: string; model: string; endpoint?: string; config: LiveConnectConfig; timeoutMs: number;
@@ -33,11 +34,11 @@ export class GeminiLiveConnection {
     this.#timer = setTimeout(() => this.#fail(new Error("Gemini session setup timed out")), options.timeoutMs)
     this.#abort = () => this.#fail(new Error("Gemini connection cancelled"))
     options.signal.addEventListener("abort", this.#abort, { once: true })
-    this.#worker.on("message", (message: { kind: string; event?: LiveServerMessage; message?: string }) => {
+    this.#worker.on("message", (message: { kind: string; event?: LiveServerMessage; message?: string; code?: string }) => {
       if (this.#closed) return
       try {
         if (message.kind === "ready") { clearTimeout(this.#timer); this.#resolve() }
-        else if (message.kind === "error") this.#fail(new Error(message.message ?? "Gemini SDK failed"))
+        else if (message.kind === "error") this.#fail(new LiveFault(message.code ?? "gemini_sdk_failed", { cause: new Error(message.message ?? "Gemini SDK failed") }))
         else if (message.kind === "event" && message.event) options.event(message.event)
       } catch (error) { this.#fail(error instanceof Error ? error : new Error(String(error))) }
     })

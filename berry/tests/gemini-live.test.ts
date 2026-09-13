@@ -248,6 +248,16 @@ test("interrupted output cannot execute calls and a provider shutdown is termina
   await assert.rejects(session.generate(initial), /expiring/)
 })
 
+test("SDK close status survives as a public code without forwarding vendor diagnostics", { timeout: 7000 }, async t => {
+  const f = await fixture(t)
+  const session = await f.opening
+  f.peers[0]!.close(1011, "Internal error with private context")
+  await until(() => f.events.some(event => event.kind === "end"))
+  const event = f.events.find(event => event.kind === "end")!
+  assert.equal(event.error?.message, "gemini_ws_1011")
+  await assert.rejects(session.generate(context()), /gemini_ws_1011/)
+})
+
 test("SDK setup hang is bounded and its worker-owned socket is released", { timeout: 7000 }, async t => {
   const f = await fixture(t, context(), { setup: false, timeoutMs: 1500 })
   await assert.rejects(f.opening, /setup timed out/)

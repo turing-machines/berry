@@ -1,6 +1,7 @@
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Context, Generation, LiveOptions, LiveSession, Model } from "../model.ts"
+import { LiveFault } from "../model.ts"
 import type { Call, CallOptions } from "../world/call.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { readContextDescriptor } from "../processor/context-descriptor.ts"
@@ -176,7 +177,7 @@ class BoundCall implements Call, Model {
 
   #end(reason: string, error?: Error): Promise<boolean> {
     if (this.#ending !== undefined) return this.#ending
-    const value = appendValue(this.#memory, { status: "ended", reason })
+    const value = appendValue(this.#memory, { status: "ended", reason, ...(error instanceof LiveFault ? { code: error.code } : {}) })
     const content = appendContent(this.#memory, [{ kind: "data", address: value, mediaType: "application/json" }])
     // Defer finish until the promise is installed: abort/SDK callbacks may reenter.
     this.#ending = Promise.resolve().then(() => this.#world.finish(this.identity, content))

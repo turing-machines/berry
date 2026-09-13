@@ -19,6 +19,6 @@ const client = new GoogleGenAI({ apiKey: options.key,
   ...(options.endpoint === undefined ? {} : { httpOptions: { baseUrl: options.endpoint } }) })
 void client.live.connect({ model: options.model, config: options.config, callbacks: {
   onmessage: event => port.postMessage({ kind: "event", event }),
-  onerror: () => port.postMessage({ kind: "error", message: "Gemini live transport failed" }),
-  onclose: event => port.postMessage({ kind: "error", message: `Gemini live connection closed (${event.code}): ${diagnostic(event.reason)}` }),
+  onerror: () => port.postMessage({ kind: "error", code: "gemini_transport_failed", message: "Gemini live transport failed" }),
+  onclose: event => port.postMessage({ kind: "error", code: `gemini_ws_${event.code}`, message: `Gemini live connection closed (${event.code}): ${diagnostic(event.reason)}` }),
 } }).then(value => { session = value; port.postMessage({ kind: "ready" }) }, error => port.postMessage({ kind: "error", message: diagnostic(error) }))

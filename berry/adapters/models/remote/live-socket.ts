@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import type WebSocket from "ws"
 import type { Context, LiveOptions, LiveSession } from "../../../model.ts"
+import { LiveFault } from "../../../model.ts"
 import { encodeLive, decodeLive } from "./live-codec.ts"
 
 export type LiveOpener = (operation: string, model: string, options: LiveOptions) => Promise<LiveSession>
@@ -52,7 +53,7 @@ export class LiveSessionSocket {
               return id
             },
             onEvent: event => {
-              if (event.kind === "end") { this.close(event.error ? "live_provider_failed" : undefined); return }
+              if (event.kind === "end") { this.close(event.error instanceof LiveFault ? event.error.code : event.error ? "live_provider_failed" : undefined); return }
               // Financial authority consumes native usage before this projection.
               this.#event({ type: "event", event })
             },
@@ -65,7 +66,7 @@ export class LiveSessionSocket {
             for (const event of this.#early) this.#send(event)
             this.#early = []
             this.#earlyBytes = 0
-          }).catch(error => this.close(typeof error?.code === "string" ? error.code : "live_admission_failed"))
+          }).catch(error => this.close(error instanceof LiveFault ? error.code : "live_admission_failed"))
         } else if (message.type === "audio" && this.#session && message.data instanceof Uint8Array) {
           const now = performance.now()
           if (now - this.#audioSince >= 1000) { this.#audioSince = now; this.#audioBytes = 0 }
@@ -78,7 +79,7 @@ export class LiveSessionSocket {
           void this.#session.generate(message.context, this.#lifetime.signal, message.options).then(value => {
             this.#generating = false
             this.#send({ type: "generation", value })
-          }).catch(() => this.close("live_generation_failed"))
+          }).catch(error => this.close(error instanceof LiveFault ? error.code : "live_generation_failed"))
         } else throw new Error("unexpected live message")
       } catch { this.close("invalid_live_message") }
     })

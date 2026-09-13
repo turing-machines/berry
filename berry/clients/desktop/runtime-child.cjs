@@ -38,7 +38,7 @@ async function boot(configuration) {
     PATH: `${dirname(configuration.executable)}${delimiter}${process.env.PATH ?? ""}`, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP, LANG: process.env.LANG,
   } })
   await runtime.ready
-  server = new BerryServer({ runtime,
+  server = new BerryServer({ runtime, logger: runtime.logger.channel("server"),
     models: { current: () => runtime.modelName, names: () => runtime.modelNames, select: name => runtime.select(name) } })
   await server.listen(port, "127.0.0.1")
   if (!closing && process.connected) process.send({ kind: "ready", origin: `http://127.0.0.1:${port}` })

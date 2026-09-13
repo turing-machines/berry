@@ -34,6 +34,22 @@ test("hangup during a microphone prompt releases the late capture without starti
   assert.equal(wire.closed, 1)
 })
 
+test("provider errors explain the cause and release capture without redial", async () => {
+  const wire = new Wire()
+  let state!: CallState
+  let closed = 0
+  new CallClient("ws://test", { socket: async () => wire as unknown as WebSocket, media: async () => media(() => { closed++ }) }, value => { state = value })
+  await setImmediate()
+  wire.receive({ type: "available", models: ["voice"] })
+  await setImmediate()
+  wire.receive({ type: "ready", frame: "frame" })
+  wire.receive({ type: "ended", code: "gemini_ws_1011" })
+  assert.equal(state.phase, "ended")
+  assert.match(state.error!, /Gemini.*1011/)
+  assert.equal(closed, 1)
+  assert.equal(wire.sent.filter(value => value.type === "start").length, 1)
+})
+
 test("denied microphone is terminal and a later call can connect and hang up", async () => {
   const wire = new Wire()
   let state!: CallState

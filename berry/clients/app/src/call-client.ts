@@ -80,6 +80,10 @@ export class CallClient {
     return error instanceof Error ? error.message : "Could not start the call. Please try again."
   }
   #code(code: string): string {
+    if (code === "gemini_ws_1011") return "Gemini ended the call because of an internal provider error (1011). Please call again and repeat your last request."
+    if (code === "live_duration_expired") return "This call reached the preview time limit. You can start a new call."
+    if (["live_allowance_ended", "budget_exhausted"].includes(code)) return "The call needs more AI allowance. Check Plan & usage before calling again."
+    if (code === "live_access_ended") return "Your account access to this call ended. Sign in again if needed."
     if (code === "call_host_closed") return "The machine closed this call."
     if (code === "call_start_failed") return "The voice model could not start. Check your connection and AI allowance, then call again."
     if (code === "call_model_failed") return "The voice model ended the call. Check your AI allowance and try again."
