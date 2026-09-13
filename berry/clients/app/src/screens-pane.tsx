@@ -5,15 +5,18 @@ import { Api } from "./api.ts"
 import { CastPane } from "./cast-pane"
 import { ScreenPane } from "./screen-pane"
 import { color, themedStyles } from "./theme"
+import { useActive } from "./use-active.ts"
 
 type Entry = Readonly<{ id: string; kind: "screen" | "cast"; title: string }>
 
 export const ScreensPane = ({ server, head }: Readonly<{ server: string; head: string }>) => {
+  const active = useActive()
   const api = useMemo(() => new Api(server), [server])
   const [entries, setEntries] = useState<readonly Entry[]>([])
   const [selected, setSelected] = useState<string>()
   const [error, setError] = useState<string>()
   useEffect(() => {
+    if (!active) return
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout>
     const refresh = async (): Promise<void> => {
@@ -30,7 +33,7 @@ export const ScreensPane = ({ server, head }: Readonly<{ server: string; head: s
     }
     void refresh()
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [api, head])
+  }, [api, head, active])
   const selectedEntry = entries.find(entry => entry.id === selected)
   return <View style={styles.pane}>
     <View style={styles.tabs}>{entries.map(entry => <Pressable key={entry.id} onPress={() => setSelected(entry.id)}><Text style={[styles.tab, entry.id === selected && styles.active]}>{entry.title}</Text></Pressable>)}</View>

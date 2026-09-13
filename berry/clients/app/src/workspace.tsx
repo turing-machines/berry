@@ -81,10 +81,10 @@ export function Workspace({ ui, setUi, onProfile, endpoint }: { ui: UiState; set
           <View style={styles.headerLead}>
             <Text style={styles.brand}>Berry</Text>
             <View style={[styles.dot, { backgroundColor: machine.live ? color.okDot : color.danger }]} />
-            <View style={styles.route}>
+            {!narrow && <View style={styles.route}>
               <Ionicons name="chatbubble-outline" size={15} color={color.accent} />
               <Text style={styles.routeText}>Chat</Text>
-            </View>
+            </View>}
           </View>
           <View style={styles.actions}>
             {(PROFILE || endpoint) && <Pressable role="button" accessibilityLabel="Open profile" onPress={() => {

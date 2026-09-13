@@ -63,7 +63,7 @@ class NativeClientEnvironment {
     }
     const headers = new Headers(init?.headers)
     for (const [name, value] of Object.entries(await this.headers(url.href))) headers.set(name, value)
-    return nativeFetch(url.href, { ...init, headers, credentials: "omit" })
+    return nativeFetch(url.href, { ...init, headers, credentials: "omit", redirect: "error" })
   }
 
   async socket(url: string): Promise<WebSocket> {

@@ -5,6 +5,7 @@ import { errorMessage } from "../../../utils/errors.cjs"
 import { Api } from "./api.ts"
 import { CastPane } from "./cast-pane"
 import { clientEnvironment } from "./client-environment"
+import { useActive } from "./use-active.ts"
 import { CoalescedStore } from "./coalesced-store.ts"
 import { shellOf } from "./shell.ts"
 import { color, themedStyles } from "./theme"
@@ -74,6 +75,7 @@ const BrowserGuest = ({ browser, api }: Readonly<{ browser: WireBrowser; api: Ap
 }
 
 export const BrowserPane = ({ server }: Readonly<{ server: string }>) => {
+  const active = useActive()
   const api = useMemo(() => new Api(server), [server])
   const [browsers, setBrowsers] = useState<readonly WireBrowser[]>([])
   const [selected, setSelected] = useState<string>()
@@ -81,6 +83,7 @@ export const BrowserPane = ({ server }: Readonly<{ server: string }>) => {
   const [error, setError] = useState<string>()
   const [revision, setRevision] = useState(0)
   useEffect(() => {
+    if (!active) return
     const controller = new AbortController()
     let disposed = false
     let timer: ReturnType<typeof setTimeout>
@@ -96,7 +99,7 @@ export const BrowserPane = ({ server }: Readonly<{ server: string }>) => {
     }
     void refresh()
     return () => { disposed = true; controller.abort(); clearTimeout(timer) }
-  }, [api, revision])
+  }, [api, revision, active])
   const act = (action: "open" | "close", args: unknown): void => {
     void api.browserAction(action, args).then(() => setRevision(value => value + 1)).catch(error => setError(errorMessage(error)))
   }

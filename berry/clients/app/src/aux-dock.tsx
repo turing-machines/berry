@@ -1,5 +1,6 @@
 import { Ionicons } from "@expo/vector-icons"
-import { Linking, Pressable, Text, View } from "react-native"
+import { Alert, Pressable, Text, View } from "react-native"
+import { clientEnvironment } from "./client-environment"
 import { downloadUri, MediaPane, type MediaEntry } from "./attachments.tsx"
 import { StatePanel } from "./state-panel.tsx"
 import { ScreenPane } from "./screen-pane"
@@ -22,7 +23,7 @@ export const AuxDock = ({ content, machine, onClose, onContent }: Readonly<{
         <Ionicons name={content.kind === "state" ? "options-outline" : "document-outline"} size={13} color={color.inkSecondary} />
         <Text numberOfLines={1} style={styles.tabText}>{content.kind === "state" ? "State" : content.kind === "screen" || content.kind === "screens" ? "Screens" : content.kind === "browser" ? "Browser" : content.entries[content.index]?.name ?? content.entries[content.index]?.mediaType ?? "Data"}</Text>
       </View>
-      {content.kind === "media" && content.entries[content.index] !== undefined && <Pressable accessibilityLabel="Download file" onPress={() => { const entry = content.entries[content.index]; if (entry !== undefined) void Linking.openURL(downloadUri(entry)) }} hitSlop={7} style={styles.close}>
+      {content.kind === "media" && content.entries[content.index] !== undefined && <Pressable accessibilityLabel="Download file" onPress={() => { const entry = content.entries[content.index]; if (entry !== undefined) void clientEnvironment.download(downloadUri(entry)).catch(error => Alert.alert("Download failed", error instanceof Error ? error.message : "Please try again.")) }} hitSlop={7} style={styles.close}>
         <Ionicons name="download-outline" size={16} color={color.inkSecondary} />
       </Pressable>}
       <Pressable accessibilityLabel="Close side dock" onPress={onClose} hitSlop={7} style={styles.close}>
