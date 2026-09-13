@@ -2278,6 +2278,8 @@ location only; it never changes the session's authority or exposes its host toke
 A session has one reserved host and one driver. It remaps command IDs at that
 boundary and retires pending replies when the driver changes; a late reply
 cannot satisfy a new driver's reuse of the same native ID.
+The workspace owns opening the browser pane. The pane shows the standing
+tabs and their page controls, without a second URL-entry and browser-opening bar.
 Glass keeps inactive Desktop browser tabs laid out at the pane's dimensions; selecting a
 tab changes visibility and input ownership, never collapses its guest viewport.
 A driver rendezvous waits at most 15 seconds and holds at most 1 MiB; after host

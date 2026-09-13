@@ -79,7 +79,6 @@ export const BrowserPane = ({ server }: Readonly<{ server: string }>) => {
   const api = useMemo(() => new Api(server), [server])
   const [browsers, setBrowsers] = useState<readonly WireBrowser[]>([])
   const [selected, setSelected] = useState<string>()
-  const [url, setUrl] = useState("https://example.com")
   const [error, setError] = useState<string>()
   const [revision, setRevision] = useState(0)
   useEffect(() => {
@@ -100,20 +99,16 @@ export const BrowserPane = ({ server }: Readonly<{ server: string }>) => {
     void refresh()
     return () => { disposed = true; controller.abort(); clearTimeout(timer) }
   }, [api, revision, active])
-  const act = (action: "open" | "close", args: unknown): void => {
-    void api.browserAction(action, args).then(() => setRevision(value => value + 1)).catch(error => setError(errorMessage(error)))
+  const close = (id: string): void => {
+    void api.browserAction("close", { id }).then(() => setRevision(value => value + 1)).catch(error => setError(errorMessage(error)))
   }
   return <View style={styles.pane}>
-    <View style={styles.toolbar}>
-      <TextInput accessibilityLabel="New browser URL" style={styles.url} value={url} onChangeText={setUrl} />
-      <Pressable onPress={() => act("open", { id: clientEnvironment.identity(), url })}><Text style={styles.action}>Open browser</Text></Pressable>
-    </View>
     <View style={styles.tabs}>{browsers.map(browser => <View key={browser.id} style={styles.tab}>
       <Pressable onPress={() => setSelected(browser.id)}><Text style={[styles.label, selected === browser.id && styles.active]}>{browser.title}{browser.driving ? " · driving" : ""}</Text></Pressable>
-      <Pressable accessibilityLabel={`Close ${browser.title}`} onPress={() => act("close", { id: browser.id })}><Text style={styles.action}>×</Text></Pressable>
+      <Pressable accessibilityLabel={`Close ${browser.title}`} onPress={() => close(browser.id)}><Text style={styles.action}>×</Text></Pressable>
     </View>)}</View>
     {error !== undefined && <Text style={styles.error}>{error}</Text>}
-    {browsers.length === 0 && <Text style={styles.note}>Open a browser here or ask Berry to open one.</Text>}
+    {browsers.length === 0 && <Text style={styles.note}>Ask Berry to open a browser.</Text>}
     <View style={styles.pages}>
       {browsers.map(browser => <View key={browser.id} pointerEvents={browser.id === selected ? "auto" : "none"} style={[styles.page, browser.id !== selected && styles.hidden]}>
         {browser.error ? <Text style={styles.error}>{browser.error}</Text> : browser.view
