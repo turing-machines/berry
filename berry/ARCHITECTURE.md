@@ -841,9 +841,36 @@ starts paid parent inference. An unbound voice frame never falls back to the
 chat model. A supplied hosted Model factory without `openLive` offers no calls;
 composition cannot bypass it through local provider keys.
 
-These ports do not yet expose product calls: authenticated media admission,
-WebRTC, incremental hosted billing and common Glass call controls remain separate
-composition and transport work.
+Call signaling is an authenticated `/call` WebSocket over the same transport
+access policy as other machine routes. A socket owns one call and one media peer;
+it owns no head or execution loop. It advertises the composed live models and
+ICE servers, accepts one `start` and opaque `signal` messages, and publishes the
+frame after media and model setup. Inference starts only after the media peer is
+connected. Closing the socket, revoking its grant, resetting the machine or
+stopping the server releases both resources. Reset fences new admission before
+waiting for media cleanup; late readiness cannot start work in a new generation.
+The composed generation lifetime also retires unfinished negotiations when a
+host resets or shuts down directly, before any call frame exists.
+Handshake time, signal size and pending count, concurrent handshakes, output
+backpressure and half-open connections have explicit bounds. Usage stays with
+the supplied model authority, never the signaling socket.
+
+The composed MediaPeers port is independent of the call model. Its WebRTC adapter
+uses Werift for ICE/DTLS/SRTP and Libopus through opusscript for mono PCM encoding,
+decoding and native sample-rate conversion. It accepts one duplex Opus audio
+track and preserves the negotiated payload type. PCM queues are bounded rings;
+playout runs at 20 ms with a 48 kHz RTP clock, including silence. A stalled event
+loop advances RTP time without bursting accelerated speech. Interrupted speech
+clears queued audio without resetting the clock. Normal completion may drain at
+most three seconds; transport failures and hangup stop playback immediately.
+Closing releases codec and network resources, including unfinished negotiation.
+ICE/TURN configuration and UDP port ranges are explicit deployment inputs, not
+model or graph values. No third-party STUN server is selected implicitly.
+
+These ports do not yet expose product call controls: incremental hosted admission
+and billing, deployed TURN and shared Glass controls with web/native microphone
+leaves remain required. A hosted factory without live authority still refuses
+calls before creating a media peer.
 
 Connected results and executor failures use bounded Block projection. Normally
 completed context results use the final-message projection described below.

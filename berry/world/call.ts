@@ -1,0 +1,22 @@
+import type { LiveEvent, LiveSession } from "../model.ts"
+
+export type CallOptions = Readonly<{
+  model: string
+  voice?: string
+  maxDurationMs?: number
+  onEvent: (event: LiveEvent) => void
+}>
+
+export interface Call {
+  readonly frame: string
+  readonly ready: Promise<LiveSession["rate"]>
+  input(pcm16: Uint8Array): void
+  close(): Promise<boolean>
+}
+
+export interface CallHost {
+  /** The host generation, including negotiations which have no frame yet. */
+  readonly lifetime?: AbortSignal
+  readonly liveModelNames: readonly string[]
+  startCall(options: CallOptions): Call
+}

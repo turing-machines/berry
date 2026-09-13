@@ -22,7 +22,10 @@ import { Machine } from "../machine.ts"
 import { MessageTool } from "../world/message-tool.ts"
 import { Memory } from "../memory/memory.ts"
 import { importBundle } from "../memory/bundle.ts"
-import { LiveCalls, type Call, type CallOptions, type LiveModels } from "./live-calls.ts"
+import { LiveCalls, type LiveModels } from "./live-calls.ts"
+import type { Call, CallOptions } from "../world/call.ts"
+import type { MediaPeers } from "../world/media.ts"
+import { WebRtcPeers } from "../adapters/media/webrtc-peer.ts"
 import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { ProgramBindings } from "./program-bindings.ts"
@@ -50,6 +53,8 @@ export type CompositionOptions = Readonly<{
   argument?: Json
   catalog?: ModelCatalog
   models?: Pick<ModelFactory, "create"> & Partial<LiveModels>
+  /** Host-selected ICE/TURN configuration or a different physical media adapter. */
+  media?: MediaPeers
   /** Host-owned secrets excluded from the default local Computer's filesystem view. */
   computerHidden?: readonly string[]
   /** Free filesystem capacity retained for head selection and recovery; the host owns hard disk limits. */
@@ -352,6 +357,7 @@ export class Composition {
   readonly #directory: string
   readonly ready: Promise<void>
   readonly identity: string
+  readonly media: MediaPeers
   #linkPreviews = new WebLinkPreviews(new PublicHttp())
   get linkPreviews(): WebLinkPreviews { return this.#linkPreviews }
   #runtime: Runtime | undefined
@@ -359,10 +365,12 @@ export class Composition {
   #closed = false
   #unavailable = false
   #generation: string
+  #lifetime = new AbortController()
 
   constructor(options: CompositionOptions) {
     if ((options.computer === undefined) !== (options.files === undefined)) throw new Error("custom Computer and Files must be supplied together for one workspace")
     this.#options = options
+    this.media = options.media ?? new WebRtcPeers()
     this.#directory = resolve(options.environment.BERRY_DIR ?? join(ROOT, ".berry"))
     mkdirSync(this.#directory, { recursive: true })
     const identity = join(this.#directory, "identity")
@@ -392,6 +400,7 @@ export class Composition {
   get modelNames(): readonly string[] { return this.#current.modelNames }
   get liveModelNames(): readonly string[] { return this.#current.liveModelNames }
   get generation(): string { return this.#generation }
+  get lifetime(): AbortSignal { return this.#lifetime.signal }
   get resetting(): boolean { return this.#unavailable || this.#reset !== undefined || !this.#runtime }
   get activity(): Runtime["activity"] {
     return this.resetting ? { busy: true, processes: 0, browsers: 0, casts: 0 } : this.#current.activity
@@ -423,6 +432,7 @@ export class Composition {
       this.#unavailable = true
       const marker = join(this.#directory, "reset-pending")
       writeFileSync(marker, "reset\n", { mode: 0o600, flush: true })
+      this.#lifetime.abort()
       await held?.shutdown(true)
       this.#runtime = undefined
       await computer.reset()
@@ -439,6 +449,7 @@ export class Composition {
       this.#runtime = fresh
       await rm(marker)
       this.#generation = generation
+      this.#lifetime = new AbortController()
       this.#unavailable = false
     }).finally(() => { this.#reset = undefined })
     return this.#reset
@@ -446,7 +457,10 @@ export class Composition {
 
   async shutdown(): Promise<void> {
     this.#closed = true
+    this.#lifetime.abort()
     await this.#reset?.catch(() => undefined)
+    // A pending reset may have replaced the generation while shutdown waited.
+    this.#lifetime.abort()
     await this.#runtime?.shutdown()
   }
 }

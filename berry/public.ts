@@ -1,6 +1,9 @@
 /** Supported host integration. Private compositions import only this package surface. */
 export { Composition, type CompositionOptions } from "./composition/runtime.ts"
-export type { Call, CallOptions, LiveModels } from "./composition/live-calls.ts"
+export type { LiveModels } from "./composition/live-calls.ts"
+export type { Call, CallOptions, CallHost } from "./world/call.ts"
+export type { MediaPeer, MediaPeers, MediaPeerOptions, AudioRates, IceServer } from "./world/media.ts"
+export { WebRtcPeers, type WebRtcOptions } from "./adapters/media/webrtc-peer.ts"
 export { BerryServer, type ServerOptions } from "./server/server.ts"
 export type { AccessPolicy, AccessRequest, AccessDecision } from "./server/access.ts"
 export { ModelCatalog } from "./adapters/models/model-catalog.ts"

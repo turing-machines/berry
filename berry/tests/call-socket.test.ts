@@ -1,0 +1,193 @@
+import assert from "node:assert/strict"
+import test, { type TestContext } from "node:test"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { once } from "node:events"
+import { WebSocket } from "ws"
+import type { AccessPolicy } from "../public.ts"
+import { BerryServer, Composition, FileSystem, ModelCatalog } from "./fixtures/live-models.ts"
+import type { CallHost, CallOptions } from "../world/call.ts"
+import type { AudioRates, MediaPeerOptions, MediaPeers } from "../world/media.ts"
+import { parseJson } from "../utils/parse-json.cjs"
+
+const deferred = <T>() => {
+  let resolve!: (value: T) => void, reject!: (error: Error) => void
+  const promise = new Promise<T>((accept, refuse) => { resolve = accept; reject = refuse })
+  return { promise, resolve, reject }
+}
+const until = async (predicate: () => boolean) => {
+  const deadline = Date.now() + 3000
+  while (!predicate()) { if (Date.now() > deadline) throw new Error("call observation timed out"); await new Promise(resolve => setTimeout(resolve, 5)) }
+}
+const catalog = ModelCatalog.fromText(`providers:
+  fixture: { protocol: openai, auth_env: UNUSED }
+models:
+  fixture: { provider: fixture, wire: fixture, max_output: 128 }
+`)
+
+async function fixture(t: TestContext, access?: AccessPolicy, offered = true) {
+  const root = mkdtempSync(join(tmpdir(), "berry-call-wire-")), workspace = join(root, "workspace")
+  const ready = deferred<void>(), modelReady = deferred<AudioRates>()
+  let events: MediaPeerOptions | undefined, options: CallOptions | undefined
+  let creates = 0, starts = 0, stops = 0, releases = 0, cuts = 0
+  const output: Uint8Array[] = [], input: Uint8Array[] = [], signals: unknown[] = [], rates: AudioRates[] = [], drains: boolean[] = []
+  const media: MediaPeers = { iceServers: [], create: value => {
+    creates++; events = value
+    return { ready: ready.promise, configure: value => { rates.push(value) },
+      signal: async value => { signals.push(value) }, write: data => { output.push(data) }, cut: () => { cuts++ },
+      close: async drain => { releases++; drains.push(drain ?? false) },
+    }
+  } }
+  const calls: CallHost = { liveModelNames: offered ? ["voice"] : [], startCall: value => {
+    starts++; options = value
+    return { frame: "fixture-frame", ready: modelReady.promise,
+      input: pcm => { input.push(pcm) }, close: async () => { stops++; options?.onEvent({ kind: "end" }); return true },
+    }
+  } }
+  const systemRoot = process.env["SystemRoot"] ?? process.env["SYSTEMROOT"]
+  const runtime = new Composition({ environment: { BERRY_DIR: join(root, "state"), BERRY_WORKSPACE: workspace, BERRY_MODEL: "fixture", LOG: "off", ...(systemRoot ? { SystemRoot: systemRoot } : {}) }, catalog,
+    models: { create: () => ({ generate: async () => ({ items: [{ kind: "text", text: "done" }], finishReason: "stop" }) }) },
+    files: new FileSystem({ root: workspace, create: true }), computer: { spawn: async () => { throw new Error("not used") }, reset: async () => {} },
+    media,
+  })
+  const server = new BerryServer({ runtime, calls, ...(access === undefined ? {} : { access }) })
+  const wires: WebSocket[] = []
+  t.after(async () => { for (const wire of wires) wire.terminate(); await server.close(); await runtime.shutdown(); rmSync(root, { recursive: true, force: true }) })
+  await server.listen(0)
+  const base = `http://127.0.0.1:${server.address()!.port}`
+  const connect = async () => {
+    const wire = new WebSocket(base.replace("http", "ws") + "/call")
+    wires.push(wire)
+    const messages: Record<string, unknown>[] = []
+    wire.on("message", bytes => { messages.push(parseJson(bytes.toString()) as Record<string, unknown>) })
+    await once(wire, "open")
+    await until(() => messages.length > 0)
+    return { wire, messages, send: (value: unknown) => wire.send(JSON.stringify(value)) }
+  }
+  return { base, connect, ready, modelReady, runtime, server, output, input, signals, rates, drains,
+    get events() { return events! }, get options() { return options! },
+    get counts() { return { creates, starts, stops, releases, cuts } },
+  }
+}
+
+test("call wire admits inference after media, forwards rates/audio/cuts, and retires once", { timeout: 10_000 }, async t => {
+  const f = await fixture(t), c = await f.connect()
+  assert.deepEqual(c.messages[0], { type: "available", models: ["voice"], iceServers: [] })
+  c.send({ type: "start", model: "voice" })
+  c.send({ type: "signal", signal: { type: "offer", sdp: "fixture" } })
+  await until(() => f.signals.length === 1)
+  assert.equal(f.counts.starts, 0)
+  f.events.onAudio(new Uint8Array([1, 2]))
+  assert.equal(f.input.length, 0)
+  f.ready.resolve()
+  await until(() => f.counts.starts === 1)
+  f.options.onEvent({ kind: "audio", item: "early", data: new Uint8Array([3, 4]) })
+  assert.equal(f.output.length, 0)
+  f.modelReady.resolve({ input: 16000, output: 24000 })
+  await until(() => c.messages.some(message => message["type"] === "ready"))
+  assert.deepEqual(f.rates, [{ input: 16000, output: 24000 }])
+  assert.deepEqual(f.output, [new Uint8Array([3, 4])])
+  f.events.onAudio(new Uint8Array([5, 6]))
+  assert.deepEqual(f.input, [new Uint8Array([5, 6])])
+  f.options.onEvent({ kind: "cut" })
+  const closed = once(c.wire, "close")
+  c.send({ type: "hangup" })
+  await closed
+  assert.deepEqual(f.counts, { creates: 1, starts: 1, stops: 1, releases: 1, cuts: 1 })
+  f.options.onEvent({ kind: "audio", item: "late", data: new Uint8Array([9, 9]) })
+  assert.equal(f.output.length, 1)
+  assert.deepEqual(f.drains, [false])
+})
+
+for (const phase of ["media", "model"] as const) test(`disconnect during ${phase} setup fences late readiness`, { timeout: 10_000 }, async t => {
+  const f = await fixture(t), c = await f.connect()
+  c.send({ type: "start", model: "voice" })
+  await until(() => f.counts.creates === 1)
+  if (phase === "model") { f.ready.resolve(); await until(() => f.counts.starts === 1) }
+  c.wire.terminate()
+  await until(() => f.counts.releases === 1)
+  f.ready.resolve()
+  f.modelReady.resolve({ input: 24000, output: 24000 })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(f.counts.starts, phase === "model" ? 1 : 0)
+  assert.equal(f.counts.stops, phase === "model" ? 1 : 0)
+  assert.equal(f.rates.length, 0)
+})
+
+test("access revocation closes model and media under the same socket grant", { timeout: 10_000 }, async t => {
+  const grant = new AbortController()
+  let released = 0
+  const f = await fixture(t, { authorize: () => ({ allowed: true, lifetime: grant.signal, release: () => { released++ } }) })
+  const c = await f.connect()
+  c.send({ type: "start", model: "voice" })
+  f.ready.resolve(); f.modelReady.resolve({ input: 24000, output: 24000 })
+  await until(() => c.messages.some(message => message["type"] === "ready"))
+  grant.abort()
+  await until(() => f.counts.releases === 1 && released === 1)
+  assert.equal(f.counts.stops, 1)
+})
+
+test("reset releases media negotiation before replacing the machine generation", { timeout: 10_000 }, async t => {
+  const f = await fixture(t), c = await f.connect()
+  c.send({ type: "start", model: "voice" })
+  await until(() => f.counts.creates === 1)
+  const generation = f.runtime.generation
+  const result = await fetch(f.base + "/reset", { method: "POST", body: JSON.stringify({ generation }) })
+  assert.equal(result.status, 200)
+  assert.notEqual(f.runtime.generation, generation)
+  f.ready.resolve()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(f.counts.starts, 0)
+  assert.equal(f.counts.releases, 1)
+})
+
+for (const scenario of ["denied", "unavailable"] as const) test(`call upgrade ${scenario} has no media or inference effects`, { timeout: 10_000 }, async t => {
+  const f = await fixture(t, scenario === "denied" ? { authorize: () => ({ allowed: false, status: 401 }) } : undefined, scenario !== "unavailable")
+  const wire = new WebSocket(f.base.replace("http", "ws") + "/call")
+  wire.on("error", () => {})
+  const status = await new Promise<number>(resolve => wire.on("unexpected-response", (_, response) => {
+    response.resume(); resolve(response.statusCode!); wire.terminate()
+  }))
+  assert.equal(status, scenario === "denied" ? 401 : 503)
+  assert.equal(f.counts.creates, 0)
+  assert.equal(f.counts.starts, 0)
+})
+
+test("repeated start closes its first negotiation without starting a model", { timeout: 10_000 }, async t => {
+  const f = await fixture(t), c = await f.connect()
+  const closed = once(c.wire, "close")
+  c.send({ type: "start", model: "voice" })
+  c.send({ type: "start", model: "voice" })
+  await closed
+  assert.equal(f.counts.creates, 1)
+  assert.equal(f.counts.releases, 1)
+  assert.equal(f.counts.starts, 0)
+  assert.ok(c.messages.some(message => message["code"] === "invalid_call_message"))
+})
+
+test("provider completion requests bounded playout drain", { timeout: 10_000 }, async t => {
+  const f = await fixture(t), c = await f.connect()
+  c.send({ type: "start", model: "voice" })
+  f.ready.resolve(); f.modelReady.resolve({ input: 16000, output: 24000 })
+  await until(() => c.messages.some(message => message["type"] === "ready"))
+  const closed = once(c.wire, "close")
+  f.options.onEvent({ kind: "end" })
+  await closed
+  assert.deepEqual(f.drains, [true])
+  assert.equal(f.counts.stops, 1)
+})
+
+test("host reset outside HTTP also retires negotiations which have no frame", { timeout: 10_000 }, async t => {
+  const f = await fixture(t), c = await f.connect()
+  c.send({ type: "start", model: "voice" })
+  await until(() => f.counts.creates === 1)
+  const oldLifetime = f.runtime.lifetime
+  await f.runtime.reset()
+  await until(() => f.counts.releases === 1)
+  assert.equal(oldLifetime.aborted, true)
+  assert.equal(f.runtime.lifetime.aborted, false)
+  f.ready.resolve()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(f.counts.starts, 0)
+})

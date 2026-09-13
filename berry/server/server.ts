@@ -24,6 +24,9 @@ import { Conversation } from "./conversation.ts"
 import { SCREEN_SANDBOX, SCREEN_REPORT_BYTES } from "./wire.ts"
 import type { Browsers, BrowserPeer } from "../world/browser.ts"
 import type { Casts } from "../world/cast.ts"
+import type { CallHost } from "../world/call.ts"
+import type { MediaPeers } from "../world/media.ts"
+import { CallSocket } from "./call-socket.ts"
 import { HEARTBEAT_MS, type Notification, type StatePage, type TracePage, type WireContext, type WireTraceContentItem, type WireTraceEvent, type WireTraceItem } from "./wire.ts"
 
 export type ModelSelectionPort = Readonly<{
@@ -41,6 +44,8 @@ export type ServerOptions = Readonly<{
   requestBytes?: number
   browsers?: Browsers
   casts?: Casts
+  calls?: CallHost
+  media?: MediaPeers
 }> & (Readonly<{ world: World; runtime?: never }> | Readonly<{ world?: never; runtime: RuntimePort }>)
 
 /** Composed lifecycle; transport never owns a directory or account. */
@@ -54,7 +59,8 @@ type RuntimePort = Readonly<{
   generation: string
   resetting: boolean
   reset(): Promise<void>
-}>
+  media?: MediaPeers
+}> & Partial<CallHost>
 
 /** HTTP reads accept the graph reference spelling; identity stays a full Address. */
 const queryAddress = (value: string | null): Address => {
@@ -121,6 +127,10 @@ export class BerryServer {
   get #browsers(): Browsers | undefined { return this.#options.runtime?.browsers ?? this.#options.browsers }
   get #casts(): Casts | undefined { return this.#options.runtime?.casts ?? this.#options.casts }
   readonly #browserSockets = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 * 1024 })
+  readonly #callSockets = new WebSocketServer({ noServer: true, maxPayload: 65_536 })
+  readonly #calls = new Set<CallSocket>()
+  #resetting = false
+  #closed = false
   readonly #models: ModelSelectionPort | undefined
   readonly #logger: Logger | undefined
   readonly #origins: readonly string[]
@@ -211,7 +221,32 @@ export class BerryServer {
       return
     }
     const url = new URL(request.url ?? "/", "http://berry")
-    if (this.#options.runtime?.resetting) { socket.destroy(); return }
+    if (this.#closed || this.#resetting || this.#options.runtime?.resetting) { socket.destroy(); return }
+    if (url.pathname === "/call" && this.#originAllowed(request.headers.origin)) {
+      const runtime = this.#options.runtime
+      const selected = this.#options.calls ?? (runtime?.startCall && runtime.liveModelNames ? {
+        liveModelNames: runtime.liveModelNames,
+        startCall: runtime.startCall.bind(runtime),
+      } : undefined)
+      const lifetimes = [runtime?.lifetime, this.#options.calls?.lifetime].filter((value): value is AbortSignal => value !== undefined)
+      const host = selected === undefined ? undefined : {
+        liveModelNames: selected.liveModelNames,
+        startCall: selected.startCall.bind(selected),
+        ...(lifetimes.length === 0 ? {} : { lifetime: AbortSignal.any(lifetimes) }),
+      }
+      const media = runtime?.media ?? this.#options.media
+      if (!host?.liveModelNames.length || !media || this.#calls.size >= 8) {
+        socket.end("HTTP/1.1 503 Calls unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+        return
+      }
+      this.#callSockets.handleUpgrade(request, socket, head, wire => {
+        if (!this.#guard(wire, access)) return
+        const call = new CallSocket(wire, host, media, this.#logger)
+        this.#calls.add(call)
+        void call.finished.then(() => this.#calls.delete(call))
+      })
+      return
+    }
     const cast = /^\/cast\/([^/]+)\/(view|feed)$/.exec(url.pathname)
     if (cast !== null && this.#originAllowed(request.headers.origin)) {
       const side = cast[2] as "view" | "feed"
@@ -318,6 +353,7 @@ export class BerryServer {
   }
 
   async close(): Promise<void> {
+    this.#closed = true
     clearInterval(this.#heartbeat)
     this.#unsubscribeHead()
     this.#unsubscribeActivity()
@@ -325,6 +361,9 @@ export class BerryServer {
     this.#webSockets.close()
     for (const socket of this.#browserSockets.clients) socket.terminate()
     this.#browserSockets.close()
+    await Promise.all([...this.#calls].map(call => call.close()))
+    for (const socket of this.#callSockets.clients) socket.terminate()
+    this.#callSockets.close()
     if (!this.#http.listening) return
     await new Promise<void>((resolve, reject) => this.#http.close((error) => error === undefined ? resolve() : reject(error)))
   }
@@ -363,21 +402,24 @@ export class BerryServer {
       // Confirmation refers to the generation the user actually saw. Retrying
       // after a lost acknowledgement cannot erase a newer machine generation.
       const body = await this.#body(request, 1024, true)
-      if (!isJsonObject(body) || Object.keys(body).length !== 1 || body["generation"] !== runtime.generation) {
+      if (this.#resetting || !isJsonObject(body) || Object.keys(body).length !== 1 || body["generation"] !== runtime.generation) {
         fault(response, 409, "machine_generation_changed", "Refresh the machine before confirming reset.")
         return
       }
       try {
+        this.#resetting = true
         for (const socket of this.#browserSockets.clients) socket.terminate()
+        await Promise.all([...this.#calls].map(call => call.close()))
         await runtime.reset()
         this.#watch()
         this.#broadcast({ kind: "head", head: this.#world.head.toString() })
         answer(response, 200, this.#state())
       } catch (error) { fault(response, 503, "machine_reset_failed", errorMessage(error)) }
+      finally { this.#resetting = false }
       return
     }
-    if (runtime?.resetting) {
-      if (route === "GET /state") answer(response, 200, { head: "", identity: runtime.identity, generation: runtime.generation, resetting: true, busy: true, status: "ready", model: null, models: [] }, { "cache-control": "no-store" })
+    if (this.#resetting || runtime?.resetting) {
+      if (route === "GET /state" && runtime) answer(response, 200, { head: "", identity: runtime.identity, generation: runtime.generation, resetting: true, busy: true, status: "ready", model: null, models: [] }, { "cache-control": "no-store" })
       else fault(response, 503, "machine_resetting", "Machine reset must finish before continuing.")
       return
     }
@@ -600,7 +642,7 @@ export class BerryServer {
       if (size > limit) throw new Error(`request exceeds ${limit} bytes`)
       chunks.push(bytes)
     }
-    if (!resetting && (this.#options.runtime?.resetting || generation !== this.#options.runtime?.generation)) throw new Error("machine generation changed during request")
+    if (!resetting && (this.#resetting || this.#options.runtime?.resetting || generation !== this.#options.runtime?.generation)) throw new Error("machine generation changed during request")
     return parseJson(Buffer.concat(chunks).toString("utf8")) as Json
   }
 

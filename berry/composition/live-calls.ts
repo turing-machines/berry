@@ -1,6 +1,7 @@
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import type { Context, Generation, LiveEvent, LiveOptions, LiveSession, Model } from "../model.ts"
+import type { Context, Generation, LiveOptions, LiveSession, Model } from "../model.ts"
+import type { Call, CallOptions } from "../world/call.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import { appendContent, readEvent } from "../processor/record.ts"
@@ -11,20 +12,6 @@ import type { World } from "../world/world.ts"
 export type LiveModels = Readonly<{
   openLive(name: string, options: LiveOptions): Promise<LiveSession>
 }>
-
-export type CallOptions = Readonly<{
-  model: string
-  voice?: string
-  maxDurationMs?: number
-  onEvent: (event: LiveEvent) => void
-}>
-
-export interface Call {
-  readonly frame: string
-  readonly ready: Promise<LiveSession["rate"]>
-  input(pcm16: Uint8Array): void
-  close(): Promise<boolean>
-}
 
 /** Owns ephemeral media resources, never a second writable computation head. */
 export class LiveCalls {
