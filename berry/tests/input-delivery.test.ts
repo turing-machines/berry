@@ -5,7 +5,7 @@ import { exportBundle } from "../memory/bundle.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { Processor } from "../processor/processor.ts"
-import { contextBytes } from "../processor/context-size.ts"
+import { contextBytes, mediaBytes } from "../processor/context-size.ts"
 import { readEvent } from "../processor/record.ts"
 import { Machine } from "../machine.ts"
 import { World } from "../world/world.ts"
@@ -28,7 +28,7 @@ test("file hints tolerate empty platform MIME and use the same types as observed
   assert.equal(fileMediaType(new TextEncoder().encode("%PDF-1.4"), "download", "application/octet-stream"), "application/pdf")
 })
 
-test("opaque documents stay exact and addressable without filling the text window", () => {
+test("native documents stay exact and addressable without filling the text window", () => {
   const { memory, processor, target, argument } = setup()
   const bytes = new Uint8Array(850_000).fill(42)
   const head = processor.input(processor.origin(target, argument), [{ kind: "text", text: "What is here?" }, { kind: "data", data: bytes, mediaType: "application/pdf" }])
@@ -39,9 +39,11 @@ test("opaque documents stay exact and addressable without filling the text windo
   assert.deepEqual(memory.get(part.address)!.data(), bytes)
   const context = processor.compile(head)
   assert.ok(context.addresses.includes(String(part.address)))
-  assert.ok(contextBytes(context) < 30_000, "document bytes cannot trigger text compaction")
-  assert.match(JSON.stringify(context.messages), /850000 bytes/)
-  assert.match(JSON.stringify(context.messages), /not extracted document text/)
+  assert.equal(mediaBytes(context), bytes.length)
+  assert.ok(contextBytes(context) - mediaBytes(context) < 30_000, "document bytes cannot trigger text compaction")
+  const shown = context.messages.flatMap(message => message.content).find(part => part.kind === "data" && part.mediaType === "application/pdf")
+  assert.ok(shown?.kind === "data")
+  assert.deepEqual(shown.data, bytes)
 })
 
 test("HTTP acceptance precedes generation and survives its failure", async t => {

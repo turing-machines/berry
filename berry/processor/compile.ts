@@ -17,18 +17,17 @@ import { shortSpellings, shortened } from "../utils/reference-text.ts"
 import { spokenGauge } from "./gauge.ts"
 import { PresentationCoverage } from "./coverage.ts"
 import { PROCESSOR_TOOL_NAMES } from "./tools.ts"
-import { imageType } from "../utils/media.ts"
+import { binaryMediaType, isModelMedia } from "../utils/media.ts"
 import type { Window } from "./invocation.ts"
 import { REASONING_WALL_CAUSE, invocationMetadata } from "../model.ts"
 
-/** Image bytes a result carries into the window as a media part; a larger image is named, not carried. */
+/** Native media bytes a result carries; larger files remain addressable through file tools. */
 const MEDIA_BYTES = 5 * 1024 * 1024
 /** The pictures scroll: media (image, video, audio) stands in the window newest first within this many bytes; the
  * newest always rides whole, and an older one past the budget is named in its own message by a stub that states
  * the plain truth, it did not reach the model's eyes in this window, with its reference and size, so load puts it
  * back. The record keeps every picture; the window is a viewport. */
 export const MEDIA_WINDOW_BYTES = 2 * 1024 * 1024
-const MEDIA = /^(image|video|audio)\//
 /** The reasoning a wall cut rides in its rejection: whole for the newest wall, so the generation that follows
  * continues from what the chain concluded and not from its last lines (gpt2-codegolf 2026-09-10: the discarded chain
  * had concluded the file's format rightly, the inlined tail was code, the next generation asserted the opposite and
@@ -53,9 +52,9 @@ const quotedConversation = (messages: readonly ContextMessage[]): string => mess
   return `--- message ${index + 1}, ${head}${message.address === undefined ? "" : `, source ${message.address}`}\n${body}`
 }).join("\n\n")
 
-/** The road back to a picture that left the window: load shows an image as the picture, other bytes as hexadecimal. */
-const mediaRoad = (mediaType: string, bytes: number): string => !mediaType.startsWith("image/") ? "it stands in the record at that address; load shows its bytes as hexadecimal, not the picture"
-  : bytes <= MEDIA_BYTES ? "load it to put it before your eyes" : `it stands in the record at that address; no window shows a picture over ${MEDIA_BYTES} bytes`
+/** Loading restores recognized media; decoding and capability selection remain outside Processor. */
+const mediaRoad = (mediaType: string, bytes: number): string => !mediaType.startsWith("image/") && mediaType !== "application/pdf" ? "it stands in the record at that address; load shows its bytes as hexadecimal, not the picture"
+  : bytes <= MEDIA_BYTES ? "load it to restore its native content for a supporting model" : `it stands in the record at that address; the native media limit is ${MEDIA_BYTES} bytes; use file tools to process selected content`
 
 const shortValue = (spellings: ReadonlyMap<string, string>, value: Json): Json =>
   typeof value === "string" ? shortened(spellings, value)
@@ -80,14 +79,14 @@ const scrolled = (messages: readonly ContextMessage[], mediaBytes: number): read
     let changed = false
     const content = message.content.map((part): MessagePart => {
       if (part.kind !== "data") return part
-      if (!MEDIA.test(part.mediaType)) {
+      if (!isModelMedia(part.mediaType)) {
         if (part.mediaType.startsWith("text/") || part.mediaType === "application/json") return part
         changed = true
         return { kind: "text", text: `[File: ${part.mediaType}, ${part.data.length} bytes, at sha256:${part.address}. These are stored file bytes, not extracted document text. Use the computer descriptor's file tools to write this address to a workspace file, then parse it with a suitable document library. A raw load inspects bytes; it does not extract document contents.]` }
       }
       held += part.data.length
       pictures += 1
-      if (pictures <= MEDIA_PICTURES && (pictures === 1 || held <= mediaBytes)) return part
+      if (part.data.length <= MEDIA_BYTES && pictures <= MEDIA_PICTURES && (pictures === 1 || held <= mediaBytes)) return part
       changed = true
       return { kind: "text", text: `[${part.mediaType.split("/")[0]} did not ride this window: ${part.mediaType}, ${part.data.length} bytes, at sha256:${part.address}; ${mediaRoad(part.mediaType, part.data.length)}]` }
     })
@@ -316,11 +315,11 @@ const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result
     addresses.push(...linked.edges)
     return { ...description, bytes: size, contentShown: true, ...(edges.length === 0 ? {} : { references: edges }) }
   })
-  // The picture is shown: a connected result whose bytes are an image reaches the window as an image part,
-  // with a stub naming its type and size, so an image-reading model sees what read_file or load returned.
-  const image = terminal === undefined ? imageType(block.data()) : undefined
-  const echoed = terminal === undefined && image === undefined && window === undefined && echoedArgument(block, args)
-  const description = loaded?.value ?? (image !== undefined ? { address: reference(block.address), mediaType: image, bytes: block.data().length, ...(block.data().length > MEDIA_BYTES ? { shown: false } : {}) }
+  // Recognized file bytes from load and connected reads share native presentation.
+  // Explicit byte inspection remains raw; only the adapter selects model capabilities.
+  const media = terminal === undefined && window?.kind !== "bytes" ? binaryMediaType(block.data()) : undefined
+  const echoed = terminal === undefined && media === undefined && window === undefined && echoedArgument(block, args)
+  const description = loaded?.value ?? (media !== undefined ? { address: reference(block.address), mediaType: media, bytes: block.data().length, ...(block.data().length > MEDIA_BYTES ? { shown: false } : {}) }
     : echoed ? { address: reference(block.address), bytes: block.data().length, content: "the exact text supplied in this call" }
     : returnedContent === undefined ? describeValue(block, resultBytes, window) : {
     address: reference(block.address),
@@ -336,14 +335,14 @@ const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result
     ...(references.length === 0 ? {} : { references }),
     // A picture read again is the road the window offers when it scrolled, not a repeat to name (video-processing
     // 2026-09-10: 61 receipts in one window named a repeat and said the picture did not ride).
-    ...(repeated === undefined || image !== undefined ? {} : { repeated }),
+    ...(repeated === undefined || media !== undefined ? {} : { repeated }),
   }
   return {
     // Presentation order is deliberate: the answer precedes its linked evidence.
     // This transient message is not the canonical encoding used to identify Blocks.
     content: [
       { kind: "text", text: JSON.stringify(evidence) },
-      ...(image !== undefined && block.data().length <= MEDIA_BYTES ? [{ kind: "data" as const, address: block.address.toString(), data: block.data(), mediaType: image }] : []),
+      ...(media !== undefined && block.data().length <= MEDIA_BYTES ? [{ kind: "data" as const, address: block.address.toString(), data: block.data(), mediaType: media }] : []),
       ...(returnedContent?.filter(part => part.kind === "data") ?? []),
     ],
     addresses,

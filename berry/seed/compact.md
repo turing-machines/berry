@@ -32,8 +32,12 @@ the note. Do not claim to have read linked blocks or ranges you have not read.
 Lead with the task, current facts, constraints and unfinished work. Keep the
 note to a few hundred words when possible; omit repetitive audit detail,
 repeated summaries, your own empty argument and your current machine observation.
-Copy useful explicit sha256: references exactly. Invocation identifiers are
-provenance, not new block references: do not add sha256: to a bare identifier.
+Copy useful explicit sha256: references exactly. Preserve descriptor load
+addresses needed to restore tools, not a
+claim that a descriptor remains loaded after compaction. A summary of a tool
+does not offer that tool; the caller must reload its descriptor when absent.
+Invocation identifiers are provenance, not new block references: do not add
+sha256: to a bare identifier.
 Return the note directly from the snapshot when it contains the needed evidence.
 At most one generation is available for a missing-evidence lookup before the
 final answer. Keep unresolved input conversions and untested acceptance conditions

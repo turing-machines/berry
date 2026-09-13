@@ -38,6 +38,7 @@ export class ModelFactory {
       ...(entry.provider.baseUrl === undefined ? {} : { endpoint: entry.provider.baseUrl }),
       maxOutput: overrides?.maxOutput ?? entry.maxOutput,
       vision: entry.vision,
+      pdf: entry.pdf,
       addressFormat: entry.addressFormat,
       ...((overrides?.reasoningEffort ?? entry.reasoningEffort) === undefined ? {} : { reasoningEffort: overrides?.reasoningEffort ?? entry.reasoningEffort }),
       ...(entry.reasoningFloor === undefined ? {} : { reasoningFloor: entry.reasoningFloor }),

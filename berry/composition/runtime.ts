@@ -189,7 +189,10 @@ class Runtime {
         SystemRoot: this.environment.get("SystemRoot"),
         TEMP: this.environment.get("TEMP"),
         TMP: this.environment.get("TMP"),
-        USERPROFILE: workspace,
+        // Application caches belong to machine-owned, unsurveyed state, never artifacts.
+        USERPROFILE: join(workspace, ".cache"),
+        APPDATA: join(workspace, ".cache", "Roaming"),
+        LOCALAPPDATA: join(workspace, ".cache", "Local"),
       },
     })
     const computerOutputBytes = this.environment.integer("BERRY_COMPUTER_OUTPUT_BYTES", 1_048_576)

@@ -502,7 +502,7 @@ operator input, model output, and a result belonging to an actual invocation.
 The Model has no operation to mint an observation event. The observation is
 data: its preamble carries no conversational framing to echo, only the sample's
 attribution and the execution meaning of ending a turn. The pictures scroll:
-media (image, video, audio) stands in the compiled window newest first within
+media (image, video, audio, PDF) stands in the compiled window newest first within
 `mediaBytes` (the composition ties it to half the byte bound), and by recency:
 a picture rides whole in the two generations after it arrives (the newest of
 them whatever the budget), then it is named in its own
@@ -753,6 +753,16 @@ only in transports and adapters. Provider adapters render addressed UTF-8
 text/plain and application/json data as native text content while preserving
 the addressed content part in Context and the graph. This permits structured
 outside evidence to retain graph edges without requiring a binary-file modality.
+PDF is addressed data in this same algebra. Compilation preserves bounded native
+media and counts its bytes separately from text pressure. Recognized PDF bytes
+returned by `load` or a file read use that same path; an explicit byte window
+still inspects raw bytes. The catalog declares native PDF support independently
+of image support, conservatively false when omitted. Only the Model adapter
+selects native file input or an honest type/size/address notice that the contents
+are unavailable to this model. OpenRouter native PDF requests explicitly require
+its native parser, never an implicit paid OCR fallback. Unsupported documents
+are processed by model-selected Computer programs, described by the ordinary
+document-work descriptor; neither Processor nor load extracts document text.
 Connected results and executor failures use bounded Block projection. Normally
 completed context results use the final-message projection described below.
 An untruncated Block whose JSON notation reconstructs its complete identity,
@@ -2149,11 +2159,13 @@ prose stub. File tiles open a bounded text/media preview and an explicit downloa
 through the immutable data door; the download filename affects Content-Disposition
 only, never the selected bytes. HTML files do not execute in the attachment reader.
 
-Opaque documents travel into the model window as their type, byte size and bound
-address, not their binary encoding. They remain complete in Memory and in Glass;
-file tools can materialize their exact bytes for a document parser. They do not
-fill the text window merely by existing. This rule is format-independent and
-does not introduce a PDF decoder into the Processor.
+Documents without a supported native representation travel to the provider as
+their type, byte size and bound address, not binary text. They remain complete
+in Memory and Glass; file tools can materialize their exact bytes for a parser.
+Documents do not fill the text window merely by existing. Python subprocess
+stdio is UTF-8 across hosts. Windows application caches are placed under the
+machine's unsurveyed cache directory, not retained as user artifacts; full reset
+erases them with the workspace.
 
 Glass uses one bundled PDF.js reader for Desktop, Web and mobile, with platform
 adapters only for its sandboxed document surface. It fetches up to 32 MiB with

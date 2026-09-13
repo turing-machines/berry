@@ -511,7 +511,13 @@ One retry mechanism covers route, rate, server and connection failures with
 capped backoff: `BERRY_MODEL_ATTEMPTS` (12) bounds the count and
 `BERRY_MODEL_PATIENCE_MS` (300000) the wall; the provider SDK retries nothing
 on its own. A catalog row marked `vision: false` receives image parts as
-labels only.
+labels only. Native PDF input is separately declared with `pdf: true`; omitted
+means unsupported, even for image-capable models. Supported models receive exact
+PDF bytes as `input_file`. OpenRouter requests require its native parser and
+never silently enable paid OCR. Other models receive an addressable file notice
+and can load `document-work` to choose extraction tools. `load` and `read_file`
+restore recognized PDF content through this same path. Oversized native media
+remain addressable for processing through Computer tools.
 The complete provider request is bounded by `BERRY_MODEL_REQUEST_BYTES`
 (8388608, 8 MiB), including history, tool schemas and encoded media. Oversized
 requests fail locally before network I/O or retries, preserving the graph for

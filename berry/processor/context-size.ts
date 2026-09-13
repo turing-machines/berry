@@ -1,12 +1,13 @@
 import type { Context } from "../model.ts"
 import { contextContent, contextInstructions, invocationMetadata, toolDescription } from "../model.ts"
+import { isModelMedia } from "../utils/media.ts"
 
 /** Portable projection bytes, not provider tokens or encoded request bytes.
  * Binary content and opaque continuation count in full. */
 /** The bytes of the pictures a window carries whole: they scroll on their own bound and press on nothing else. */
 export const mediaBytes = (context: Pick<Context, "messages">): number => {
   let bytes = 0
-  for (const message of context.messages) for (const part of message.content) if (part.kind === "data" && /^(image|video|audio)\//.test(part.mediaType)) bytes += part.data.length
+  for (const message of context.messages) for (const part of message.content) if (part.kind === "data" && isModelMedia(part.mediaType)) bytes += part.data.length
   return bytes
 }
 

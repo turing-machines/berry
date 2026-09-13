@@ -5,6 +5,8 @@
 # self-hosted Responses server rides the openai protocol with its own base_url.
 #
 # vision false marks a text-only row: a media part reaches it as its label, never its bytes.
+# pdf true enables native PDF input; omitted means false, independently of vision.
+# Verified file input modality: https://openrouter.ai/api/v1/models, 2026-09-13.
 #
 # upstream pins the hosts a router (openrouter) runs the model on, in order,
 # no fallback beyond the list: one wire id is served by several hosts whose
@@ -25,11 +27,13 @@ models:
     provider: openrouter
     # context: the model's window in its own tokens (OpenRouter model list, 2026-09-08); compaction starts at BERRY_CONTEXT_PRESSURE of it
     wire: openai/gpt-5
+    pdf: true
     context: 400000
     max_output: 128000
   gpt-5-mini:
     provider: openrouter
     wire: openai/gpt-5-mini
+    pdf: true
     address_format: line
     context: 400000
     max_output: 128000
@@ -37,6 +41,7 @@ models:
   gpt-4o-mini:
     provider: openrouter
     wire: openai/gpt-4o-mini
+    pdf: true
     context: 128000
     max_output: 16384
   gpt-audio-mini:
@@ -47,11 +52,13 @@ models:
   claude-sonnet:
     provider: openrouter
     wire: anthropic/claude-sonnet-4
+    pdf: true
     context: 1000000
     max_output: 64000
   claude-sonnet-5-high:
     provider: openrouter
     wire: anthropic/claude-sonnet-5
+    pdf: true
     context: 1000000
     max_output: 128000
     reasoning_effort: high

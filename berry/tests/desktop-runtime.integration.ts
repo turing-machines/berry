@@ -27,7 +27,10 @@ test("installed runtime performs a native file task, isolates provider credentia
     } else if (calls === 2) {
       assert.ok(body.tools.some((tool: { name: string }) => tool.name === "exec"))
       output = [{ type: "function_call", name: "exec", call_id: "run_native", arguments: JSON.stringify({ command: `${process.platform === "win32" ? "& " : ""}${quote(executable)} ${quote(join(directory, "workspace", "task.cjs"))}` }) }]
-    } else output = [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "Completed the local file task." }] }]
+    } else {
+      assert.doesNotMatch(JSON.stringify(body), /service-cache\.bin/, "application caches are not retained as workspace artifacts")
+      output = [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "Completed the local file task." }] }]
+    }
     const result = { id: `response_${calls}`, status: "completed", output, usage: { input_tokens: 10, output_tokens: 10, total_tokens: 20 } }
     response.writeHead(200, { "content-type": "text/event-stream" })
     response.end(`data: ${JSON.stringify({ type: "response.completed", response: result })}\n\n`)
@@ -39,7 +42,7 @@ test("installed runtime performs a native file task, isolates provider credentia
     environment: { PATH: process.env["PATH"], SystemRoot: process.env["SystemRoot"], TEMP: process.env["TEMP"], TMP: process.env["TMP"] },
   })
   mkdirSync(join(directory, "workspace"))
-  writeFileSync(join(directory, "workspace", "task.cjs"), 'require("node:fs").writeFileSync("report.txt", "native task: "+(process.env.FIXTURE_KEY ?? "no provider credential")); console.log("saved report.txt")')
+  writeFileSync(join(directory, "workspace", "task.cjs"), 'const fs=require("node:fs"); const path=require("node:path"); fs.mkdirSync(process.env.LOCALAPPDATA,{recursive:true}); fs.writeFileSync(path.join(process.env.LOCALAPPDATA,"service-cache.bin"),"cache"); fs.writeFileSync("report.txt", "native task: "+(process.env.FIXTURE_KEY ?? "no provider credential")); console.log("saved report.txt")')
   const configuration = { directory, executable, model: "fixture", credentials: { FIXTURE_KEY: "fixture-provider-key" },
     catalog: JSON.stringify({ providers: { fixture: { protocol: "openrouter", auth_env: "FIXTURE_KEY", base_url: `http://127.0.0.1:${address.port}` } }, models: { fixture: { provider: "fixture", wire: "fixture/test", max_output: 4096, context: 128000 } } }) }
   try {

@@ -16,13 +16,13 @@ tools:
 ---
 # computer work
 
-For an attached document, its address already names the complete file in Memory.
-Use `write_file {"path":"document.pdf","from":"sha256:..."}` to place those
-bytes in the workspace, then extract text with an established parser (for PDF,
-PyMuPDF or pypdf). A raw `load` shows compressed bytes, not the document text.
-Do not read an invented workspace filename before writing it. Load this
-descriptor's listed address to restore its tools; loading just the instructions
-text does not load the descriptor's tool edges.
+For document extraction, load the focused instructions below. Native document
+input may already be visible; do not extract it again without a task reason.
+
+[[document-work]]
+
+Load this descriptor's listed address to restore its tools; loading just the
+instructions text does not load the descriptor's tool edges.
 
 The attached computer is an outside device reached through `exec`, `spawn`,
 `stdin`, `stop` and the file tools. Its workspace is mutable host state, not
@@ -51,9 +51,9 @@ not become a value merely because it exists.
    output: copy bytes from there (`cp`, `xxd -r`), never retype them. Output
    to a file is buffered and a last stage (`| tail`, `| sort`) holds its input
    to the end, so a long line may say nothing until it ends: write to a file
-   and read it, or `stdbuf -oL` the stage. Installers get `-y` and
-   `< /dev/null` (`DEBIAN_FRONTEND=noninteractive` stands). Wait for a process
-   left by `&` in one line: `tail --pid=PID -f /dev/null`. The journal holds
+   and read it. POSIX-only examples: `stdbuf -oL` changes buffering;
+   `< /dev/null` and `DEBIAN_FRONTEND=noninteractive` suit Unix installers.
+   On Windows use the program's own noninteractive options. The journal holds
    64 MiB; a dataset goes to a file, never to stdout.
 3. Bound every command by its own nature. Past `timeoutMs` the wait ends and
    the line does not: the receipt names it as a process (`outcome: released`,
@@ -99,7 +99,7 @@ not become a value merely because it exists.
    version fails a check an earlier one passed, put the earlier one back with
    `write_file {"path", "from": <its file>, "replace": <the standing one>}`
    and edit from there. A probe run once to answer one question is no file:
-   run it inline in its `exec` line (a heredoc to the interpreter), so the
+   run it inline in its `exec` line using that shell's quoting, so the
    question and its answer cost one generation and leave nothing behind.
 5. A directory is browsed with `exec`; `import_directory` copies a whole tree
    into memory and is for handing a tree on, not for looking around.

@@ -28,6 +28,8 @@ Loading stays in this frame and offers its direct tools while that read is in th
 current window. Follow a partial reading's continuation before relying on unseen
 instructions. If the tools are no longer offered, load the descriptor again.
 
+[[document-work]]
+
 [[computer-work]]
 
 [[screen-work]]

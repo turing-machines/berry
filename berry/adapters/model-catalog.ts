@@ -38,6 +38,8 @@ type ModelEntry = Readonly<{
    * because the router refuses the whole request otherwise (measured 2026-09-07 against the router's own
    * modality list: glm-5.3, deepseek-chat and qwen3-coder are text-only; minimax-m3 and kimi-k3 take images). */
   vision: boolean
+  /** Native PDF input at this endpoint, explicitly reviewed independently of images. */
+  pdf: boolean
   /** Presentation is chosen for the model; it does not change graph identity. */
   addressFormat: AddressFormat
 }>
@@ -119,6 +121,8 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
     }
     const vision = held["vision"] ?? true
     if (typeof vision !== "boolean") refuse(`models.${name}.vision`, "expected true or false")
+    const pdf = held["pdf"] ?? false
+    if (typeof pdf !== "boolean") refuse(`models.${name}.pdf`, "expected true or false")
     const addressFormat = held["address_format"] ?? "line"
     if (!(ADDRESS_FORMATS as readonly unknown[]).includes(addressFormat)) refuse(`models.${name}.address_format`, `expected ${ADDRESS_FORMATS.join(", ")}`)
     models.set(name, {
@@ -127,6 +131,7 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
       maxOutput,
       ...(context === undefined ? {} : { context }),
       vision: vision as boolean,
+      pdf: pdf as boolean,
       addressFormat: addressFormat as AddressFormat,
       ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort as ReasoningEffort }),
       ...(reasoningFloor === undefined ? {} : { reasoningFloor: reasoningFloor as ReasoningEffort }),

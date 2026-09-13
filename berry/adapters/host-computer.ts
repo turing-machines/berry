@@ -93,7 +93,7 @@ export class HostComputer implements Computer {
     }
     // Every program on a line writes to a file, never a terminal: Python's stdio is unbuffered so its words reach the
     // journal as they are said, and Debian's package tools never wait on a prompt a closed stdin cannot answer.
-    this.#environment = { PYTHONUNBUFFERED: "1", DEBIAN_FRONTEND: "noninteractive", ...options.environment }
+    this.#environment = { PYTHONUNBUFFERED: "1", PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8", DEBIAN_FRONTEND: "noninteractive", ...options.environment }
     this.#hidden = (options.hidden ?? []).map((path) => resolve(path)).filter(existsSync)
     this.#isolated = options.isolated ?? true
     this.#grace = options.terminationGraceMs ?? 2_000

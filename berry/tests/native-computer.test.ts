@@ -27,18 +27,31 @@ test("native Computer and Files share paths, Unicode bytes, exit status and port
   const files = new FileSystem({ root, confinement: false })
   const identity = `${"a".repeat(64)}:0`
   try {
-    const process = await computer.spawn({ request: identity, command: node(root, 'require("node:fs").writeFileSync("hello.txt", "Привет 世界"); console.log("Привет 世界"); process.exitCode=7') }, new AbortController().signal)
+    const process = await computer.spawn({ request: identity, command: node(root, 'require("node:fs").writeFileSync("hello.txt", "Unicode \u4e16\u754c"); console.log("Unicode \u4e16\u754c"); process.exitCode=7') }, new AbortController().signal)
     const result = await new Session(process, 1_000_000).observe(15000, undefined, "exit")
     assert.equal(result.state, "exited")
-    assert.match(stdout(result.events), /Привет 世界/)
+    assert.match(stdout(result.events), /Unicode \u4e16\u754c/)
     assert.equal(result.events.find(event => event.kind === "exit")?.code, 7)
-    assert.equal(new TextDecoder().decode((files.read("hello.txt") as { read(): Uint8Array }).read()), "Привет 世界")
-    assert.equal(readFileSync(join(process.journal!, "out"), "utf8").trim(), "Привет 世界")
+    assert.equal(new TextDecoder().decode((files.read("hello.txt") as { read(): Uint8Array }).read()), "Unicode \u4e16\u754c")
+    assert.equal(readFileSync(join(process.journal!, "out"), "utf8").trim(), "Unicode \u4e16\u754c")
     const attached = await computer.attach(identity, new AbortController().signal)
     assert.ok(attached)
     const replay = await new Session(attached, 1_000_000).observe(5000, undefined, "exit")
     assert.equal(stdout(replay.events), stdout(result.events))
     assert.equal(replay.events.find(event => event.kind === "exit")?.code, 7)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test("Python document output retains Unicode independently of the host console codepage", { timeout: 30000 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "berry-python-text-"))
+  const computer = new HostComputer({ root, isolated: false, environment: environment() })
+  try {
+    const command = node(root, `const {spawnSync}=require("node:child_process"); const result=spawnSync(${JSON.stringify(process.platform === "win32" ? "python" : "python3")}, ["-c", "import sys; print('Unicode \u4e16\u754c \u2211'); print('Error \u2211', file=sys.stderr)"], {stdio:"inherit"}); if(result.error) throw result.error; process.exitCode=result.status`)
+    const child = await computer.spawn({ request: "unicode-document", command }, new AbortController().signal)
+    const result = await new Session(child, 1_000_000).observe(15000, undefined, "exit")
+    assert.equal(result.events.find(event => event.kind === "exit")?.code, 0)
+    assert.match(stdout(result.events), /Unicode \u4e16\u754c \u2211/)
+    assert.match(result.events.flatMap(event => event.kind === "stderr" ? [new TextDecoder().decode(event.bytes)] : []).join(""), /Error \u2211/)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 

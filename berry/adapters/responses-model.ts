@@ -20,6 +20,7 @@ export type ResponsesModelOptions = Readonly<{
   maxRequestBytes: number
   /** Whether the model takes image input; default true. */
   vision?: boolean
+  pdf?: boolean
   addressFormat?: AddressFormat
   reasoningEffort?: ReasoningEffort
   reasoningFloor?: ReasoningEffort
@@ -134,7 +135,7 @@ export class ResponsesModel implements Model {
     if (options.reasoningWall !== undefined && (!Number.isSafeInteger(options.reasoningWall) || options.reasoningWall <= 0)) throw new Error("reasoningWall must be a positive integer")
     if (options.streamIdleMs !== undefined && (!Number.isSafeInteger(options.streamIdleMs) || options.streamIdleMs <= 0)) throw new Error("streamIdleMs must be a positive integer")
     this.#options = options
-    this.#identity = { provider: options.provider, model: options.model, endpoint: options.endpoint ?? (options.provider === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.openai.com/v1"), vision: options.vision ?? true }
+    this.#identity = { provider: options.provider, model: options.model, endpoint: options.endpoint ?? (options.provider === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.openai.com/v1"), vision: options.vision ?? true, pdf: options.pdf ?? false }
     this.#client = new OpenAI({ apiKey: options.key, baseURL: this.#identity.endpoint, maxRetries: 0, timeout: options.timeoutMs, fetch: options.fetch, logLevel: "off" })
   }
 
@@ -157,6 +158,9 @@ export class ResponsesModel implements Model {
         ...(context.toolChoice === undefined ? {} : { tool_choice: context.toolChoice }),
         ...(reasoningEffort === undefined ? {} : { reasoning: { effort: reasoningEffort } }),
         ...(options.provider !== "openrouter" || options.upstream === undefined ? {} : { provider: { order: options.upstream, allow_fallbacks: false } }),
+        // Native-only avoids the router silently buying OCR for unsupported PDFs.
+        ...(options.provider === "openrouter" && options.pdf && context.messages.some(message => message.content.some(part => part.kind === "data" && part.mediaType === "application/pdf"))
+          ? { plugins: [{ id: "file-parser", pdf: { engine: "native" } }] } : {}),
       }
       assertRequestBytes(request, options.maxRequestBytes)
       // The retries stand within the generation's wall, the run's remaining clock less the reserve, whatever the
