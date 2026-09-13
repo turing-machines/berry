@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons"
 import { useState } from "react"
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
-import { color, font } from "./theme.ts"
+import { Pressable, ScrollView, Text, View } from "react-native"
+import { color, font, themedStyles } from "./theme"
 import type { MachineHandle } from "./use-machine.ts"
 
 export const ModelBar = ({ machine }: Readonly<{ machine: MachineHandle }>) => {
@@ -39,7 +39,7 @@ export const ModelBar = ({ machine }: Readonly<{ machine: MachineHandle }>) => {
   )
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   floor: { position: "relative" },
   bar: { minHeight: 24, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 3, backgroundColor: color.surface, borderTopWidth: 1, borderTopColor: color.border },
   current: { flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0, flexShrink: 1 },
@@ -53,4 +53,4 @@ const styles = StyleSheet.create({
   model: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 7 },
   hover: { backgroundColor: color.fill },
   modelName: { flex: 1, color: color.ink, fontSize: 12.5 },
-})
+}))

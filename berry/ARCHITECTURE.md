@@ -53,7 +53,18 @@ are released when the response or socket closes, including
 admission that completes after cancellation. Account sessions, tenant
 membership, subscriptions and monetary grants remain outside the machine.
 
-Desktop and hosted web use the same Glass application in `clients/app`. A host
+Desktop, hosted web, Android and iOS use the same Glass application in `clients/app`.
+Mobile connects to the build's fixed HTTPS account origin and the same hosted
+machine as web; it never creates an installation or owns a local runtime. Native
+transport supplies the account's vendor-managed SecureStore session to that origin
+only. Better Auth's Expo adapter owns OAuth callbacks and session persistence.
+Platform components adapt pixels, touch, file sharing and sanitized Markdown;
+account, profile, conversation and machine wire semantics remain shared. A mobile
+screen loads the trusted Glass screen container using a single-use session handoff;
+generated content stays inside the existing screen sandbox without account authority.
+Backgrounding releases native live viewers and foregrounding reconnects them;
+the machine lifecycle remains server-owned.
+A host
 may supply its default machine URL through the `berry-server` HTML meta element;
 that composed endpoint overrides saved UI addresses and removes the endpoint
 editor. Without it Glass retains its standalone loopback default. Browser requests keep

@@ -8,9 +8,10 @@ import { Action, Note, accountStyles } from "./src/account-ui.tsx"
 import { darkMedia, documentOf } from "./src/dom.ts"
 import { tokensOf } from "./src/palette.ts"
 import { shellOf } from "./src/shell.ts"
-import { color, THEME_CSS } from "./src/theme.ts"
+import { color, THEME_CSS } from "./src/theme"
 import { uiStore } from "./src/ui-state.ts"
 import { Workspace } from "./src/workspace.tsx"
+import { EmbeddedScreen } from "./src/embedded-screen.tsx"
 
 const locationURL = () => new URL(documentOf()?.location.href ?? "http://localhost/")
 export default function App() {
@@ -63,7 +64,9 @@ export default function App() {
   return <View style={{ flex: 1, backgroundColor: color.ground }}>
     {Platform.OS === "web" && createElement("style", null, THEME_CSS)}
     <StatusBar style={ui.theme === "dark" ? "light" : ui.theme === "light" ? "dark" : "auto"} />
-    {client && account ? <AccountEntry client={client} route={route} navigate={navigate} />
+    {route.pathname === "/embed/screen" && /^[a-f0-9]{64}$/.test(route.searchParams.get("address") ?? "")
+      ? <EmbeddedScreen route={route} />
+      : client && account ? <AccountEntry client={client} route={route} navigate={navigate} />
       : client && profile ? <AccountProfile client={client} route={route} navigate={navigate} theme={ui.theme} onTheme={theme => setUi(held => ({ ...held, theme }))} />
       : route.pathname === "/billing-return" ? <View style={[accountStyles.content, { justifyContent: "center", gap: 20 }]}>
         <Note>Your plan updates after Stripe confirms payment. Closing checkout does not activate a subscription.</Note>

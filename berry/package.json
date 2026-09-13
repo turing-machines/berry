@@ -41,6 +41,9 @@
     "check": "npm run typecheck && npm test",
     "desktop": "npm --prefix clients/desktop run win",
     "desktop:renderer": "npm --prefix clients/desktop run renderer",
+    "mobile:android": "node scripts/mobile-build.ts android",
+    "mobile:ios": "node scripts/mobile-build.ts ios",
+    "mobile:start": "npm --prefix clients/app start",
     "arch": "node scripts/arch-check.ts",
     "pretest": "npm run arch",
     "predesktop": "npm run arch"

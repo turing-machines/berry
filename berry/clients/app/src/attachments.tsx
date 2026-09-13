@@ -1,9 +1,11 @@
 import { Ionicons } from "@expo/vector-icons"
 import { createElement, useCallback, useEffect, useState } from "react"
-import { Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
+import { Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
+import { ImageView as Image } from "./image-view"
+import { clientEnvironment } from "./client-environment"
 import type { WirePart } from "../../../server/wire.ts"
 import { useKeydown } from "./dom.ts"
-import { color, font } from "./theme.ts"
+import { color, font, themedStyles } from "./theme"
 
 export type DraftAttachment = Readonly<{ name: string; mediaType: string; data: string }>
 
@@ -77,7 +79,7 @@ const TextMedia = ({ entry }: Readonly<{ entry: MediaEntry }>) => {
     const timer = setTimeout(() => { setText("Preview timed out; download the file to read it"); controller.abort() }, 15_000)
     setText("Loading…")
     void (async () => {
-      const response = await fetch(entry.uri, { signal: controller.signal })
+      const response = await clientEnvironment.request(entry.uri, { signal: controller.signal })
       if (!response.ok) throw new Error(`File request failed (${response.status})`)
       const reader = response.body?.getReader()
       if (reader === undefined) throw new Error("Preview is unavailable; download the file to read it")
@@ -103,7 +105,7 @@ const TextMedia = ({ entry }: Readonly<{ entry: MediaEntry }>) => {
 export const MediaPane = ({ entry, tone = "panel" }: Readonly<{ entry: MediaEntry; tone?: "panel" | "overlay" }>) => {
   const mediaFamily = family(entry.mediaType)
   if (entry.mediaType.startsWith("image/")) return <Image source={{ uri: entry.uri }} resizeMode="contain" style={styles.viewerImage} />
-  if (Platform.OS === "web" && (mediaFamily === "text" || entry.mediaType === "application/json")) return <TextMedia key={entry.uri} entry={entry} />
+  if (mediaFamily === "text" || entry.mediaType === "application/json") return <TextMedia key={entry.uri} entry={entry} />
   if (Platform.OS === "web" && (mediaFamily === "audio" || mediaFamily === "video")) return <WebMedia entry={entry} />
   return <Tile entry={entry} large tone={tone} />
 }
@@ -130,7 +132,7 @@ export const Viewer = ({ entries, index, onIndex, onClose }: Readonly<{
             <Text style={styles.viewerName} numberOfLines={1}>{entry.mediaType}</Text>
             <Text selectable style={styles.viewerAddress} numberOfLines={1}>{entry.address}</Text>
           </View>
-          <Pressable accessibilityLabel="Download file" onPress={() => void Linking.openURL(downloadUri(entry))} hitSlop={8}>
+          <Pressable accessibilityLabel="Download file" onPress={() => void clientEnvironment.download(downloadUri(entry)).catch(error => Alert.alert("Download failed", error instanceof Error ? error.message : "Please try again."))} hitSlop={8}>
             <Ionicons name="open-outline" size={18} color={color.overlayInk} />
           </Pressable>
           <Pressable accessibilityLabel="Close viewer" onPress={onClose} hitSlop={8}>
@@ -172,7 +174,7 @@ export const ComposerStrip = ({ attachments, onRemove }: Readonly<{
   </ScrollView>
 )
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   single: { alignSelf: "stretch" },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   singleTile: { width: 300, maxWidth: "100%", height: 190, borderRadius: 14, overflow: "hidden", backgroundColor: color.fill },
@@ -198,4 +200,4 @@ const styles = StyleSheet.create({
   draftText: { flex: 1, minWidth: 0 },
   draftName: { color: color.ink, fontSize: 11, fontWeight: "600" },
   draftType: { color: color.inkMuted, fontSize: 9 },
-})
+}))

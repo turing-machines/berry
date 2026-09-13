@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react"
-import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native"
+import { ActivityIndicator, Image, ScrollView, Text, View, useWindowDimensions } from "react-native"
 import { AccountClient, AccountError, desktopCallback, planNotice, type AccountMethods } from "./account-client.ts"
 import { openExternal, openWorkspace, type Navigate } from "./account-navigation.ts"
 import { Action, Field, Message, Note, WorkspaceLoading, accountStyles as styles } from "./account-ui.tsx"
 import { shellOf } from "./shell.ts"
-import { color } from "./theme.ts"
+import { color, themedStyles } from "./theme"
 
 type Mode = "signin" | "signup" | "forgot" | "reset"
 
@@ -71,6 +71,10 @@ export function AccountEntry({ client, route, navigate }: { client: AccountClien
   }
   const social = async (provider: string) => {
     if (!methods || lock.current || external) return
+    if (client.socialSignIn) {
+      await perform(async () => { await client.socialSignIn!(provider); await enter(methods) })
+      return
+    }
     const shell = shellOf()
     if (shell?.socialSignIn) {
       const current = ++attempt.current
@@ -186,7 +190,7 @@ export function AccountEntry({ client, route, navigate }: { client: AccountClien
     </View>
   </ScrollView>
 }
-const entry = StyleSheet.create({
+const entry = themedStyles(() => ({
   container: { flexGrow: 1, paddingHorizontal: 24, alignItems: "center" },
   body: { width: "100%", maxWidth: 880, paddingVertical: 30 },
   berries: { position: "absolute", top: 0, left: 0, right: 0 },
@@ -195,4 +199,4 @@ const entry = StyleSheet.create({
   headline: { color: color.ink, fontWeight: "800", letterSpacing: -2, textAlign: "center" },
   actions: { width: "100%", maxWidth: 380, gap: 14 },
   recovery: { flex: 1, alignItems: "center", justifyContent: "center", padding: 28 },
-})
+}))

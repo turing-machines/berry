@@ -1,5 +1,5 @@
-import { ScrollView, StyleSheet, Text, View } from "react-native"
-import { color, font } from "./theme.ts"
+import { ScrollView, Text, View } from "react-native"
+import { color, font, themedStyles } from "./theme"
 import type { MachineHandle } from "./use-machine.ts"
 
 const Field = ({ name, value }: Readonly<{ name: string; value: string }>) => (
@@ -35,7 +35,7 @@ export const StatePanel = ({ machine }: Readonly<{ machine: MachineHandle }>) =>
   )
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   body: { paddingHorizontal: 14, paddingVertical: 12, gap: 10 },
   section: { color: color.inkSection, fontSize: 10, fontWeight: "700", letterSpacing: 0.9, marginTop: 5 },
   field: { gap: 3 },
@@ -44,4 +44,4 @@ const styles = StyleSheet.create({
   tool: { gap: 2, paddingVertical: 5, borderBottomWidth: 1, borderBottomColor: color.border },
   toolName: { color: color.ink, fontFamily: font.mono, fontSize: 11, fontWeight: "600" },
   toolDescription: { color: color.inkMuted, fontSize: 11, lineHeight: 15 },
-})
+}))

@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons"
 import { useState } from "react"
-import { Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native"
-import { color, font } from "./theme.ts"
+import { Modal, Pressable, Text, TextInput, View } from "react-native"
+import { color, font, themedStyles } from "./theme"
 import type { UiState } from "./ui-state.ts"
 
 const choices: readonly Readonly<{ value: UiState["theme"]; label: string }>[] = [
@@ -49,7 +49,7 @@ export const SettingsSheet = ({ theme, server, onTheme, onServer, onClose }: Rea
   )
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   backdrop: { flex: 1, backgroundColor: color.scrim, alignItems: "center", justifyContent: "center", padding: 20 },
   card: { width: "100%", maxWidth: 480, backgroundColor: color.surface, borderRadius: 14, borderWidth: 1, borderColor: color.border, padding: 16, gap: 10 },
   head: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
@@ -63,4 +63,4 @@ const styles = StyleSheet.create({
   modeText: { color: color.inkSecondary, fontSize: 12 },
   modeTextOn: { color: color.ink, fontWeight: "600" },
   input: { flex: 1, color: color.ink, backgroundColor: color.fill, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, fontFamily: font.mono, fontSize: 12 },
-})
+}))

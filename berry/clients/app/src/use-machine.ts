@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { Notification, StatePage, WireContext, WireConversation, WireInputPart, WireJson, WireBrowser } from "../../../server/wire.ts"
 import { Api } from "./api.ts"
 import { HEARTBEAT_TIMEOUT_MS } from "../../../server/wire.ts"
+import { clientEnvironment } from "./client-environment"
+import { useActive } from "./use-active.ts"
 
 export type MachineHandle = Readonly<{
   live: boolean
@@ -27,6 +29,7 @@ export type MachineHandle = Readonly<{
 const empty: StatePage = { head: "", busy: false, status: "ready", model: null, models: [] }
 
 export const useMachine = (url: string): MachineHandle => {
+  const active = useActive()
   const api = useMemo(() => new Api(url), [url])
   const [state, setState] = useState<StatePage>(empty)
   const [context, setContext] = useState<WireContext>()
@@ -57,6 +60,7 @@ export const useMachine = (url: string): MachineHandle => {
   }, [api])
 
   useEffect(() => {
+    if (!active) { setLive(false); return }
     let disposed = false
     let retry = 250
     let reconnect: ReturnType<typeof setTimeout> | undefined
@@ -65,9 +69,15 @@ export const useMachine = (url: string): MachineHandle => {
     void refresh()
     const Socket = globalThis.WebSocket
     if (Socket === undefined) return
-    const connect = (): void => {
+    const connect = async (): Promise<void> => {
       if (disposed) return
-      const current = new Socket(api.events())
+      let current: WebSocket
+      try { current = await clientEnvironment.socket(api.events()) }
+      catch (fault) {
+        if (!disposed) { setError(errorMessage(fault)); reconnect = setTimeout(() => void connect(), 2000) }
+        return
+      }
+      if (disposed) { current.close(); return }
       socket = current
       const alive = (): void => {
         clearTimeout(heartbeat)
@@ -107,7 +117,7 @@ export const useMachine = (url: string): MachineHandle => {
       clearTimeout(heartbeat)
       socket?.close()
     }
-  }, [api, refresh])
+  }, [api, refresh, active])
 
   const perform = useCallback(async (operation: () => Promise<void>): Promise<boolean> => {
     setError(undefined)

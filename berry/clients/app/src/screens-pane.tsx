@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react"
-import { Pressable, StyleSheet, Text, View } from "react-native"
+import { Pressable, Text, View } from "react-native"
 import { errorMessage } from "../../../utils/errors.cjs"
 import { Api } from "./api.ts"
-import { CastPane } from "./cast-pane.tsx"
-import { ScreenPane } from "./screen-pane.tsx"
-import { color } from "./theme.ts"
+import { CastPane } from "./cast-pane"
+import { ScreenPane } from "./screen-pane"
+import { color, themedStyles } from "./theme"
 
 type Entry = Readonly<{ id: string; kind: "screen" | "cast"; title: string }>
 
@@ -40,4 +40,4 @@ export const ScreensPane = ({ server, head }: Readonly<{ server: string; head: s
     {selectedEntry?.kind === "cast" && <CastPane key={selectedEntry.id} server={server} token={selectedEntry.id} />}
   </View>
 }
-const styles = StyleSheet.create({ pane: { flex: 1, minHeight: 0 }, tabs: { flexDirection: "row", flexWrap: "wrap", padding: 8, gap: 12 }, tab: { color: color.inkSecondary, fontSize: 12 }, active: { color: color.accent }, error: { color: color.danger, padding: 12 }, note: { color: color.inkMuted, padding: 16 } })
+const styles = themedStyles(() => ({ pane: { flex: 1, minHeight: 0 }, tabs: { flexDirection: "row", flexWrap: "wrap", padding: 8, gap: 12 }, tab: { color: color.inkSecondary, fontSize: 12 }, active: { color: color.accent }, error: { color: color.danger, padding: 12 }, note: { color: color.inkMuted, padding: 16 } }))

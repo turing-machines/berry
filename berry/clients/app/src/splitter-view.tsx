@@ -1,7 +1,7 @@
 import { createElement, useCallback, useEffect, useRef, useState } from "react"
-import { PanResponder, Platform, StyleSheet, View } from "react-native"
+import { PanResponder, Platform, View } from "react-native"
 import { documentOf } from "./dom.ts"
-import { color } from "./theme.ts"
+import { color, themedStyles } from "./theme"
 import { KEYBOARD_STEP_PX, resolveDrag, SPLITTER_HIT_WIDTH } from "./splitter.ts"
 
 type SplitterProps = Readonly<{
@@ -87,7 +87,7 @@ const NativeSplitter = (props: SplitterProps) => {
 
 export const Splitter = (props: SplitterProps) => Platform.OS === "web" ? <WebSplitter {...props} /> : <NativeSplitter {...props} />
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   native: { width: SPLITTER_HIT_WIDTH, alignItems: "center", justifyContent: "center" },
   line: { width: 1, height: "100%", backgroundColor: color.border },
-})
+}))

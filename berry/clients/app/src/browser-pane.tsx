@@ -1,14 +1,15 @@
 import { createElement, useEffect, useMemo, useRef, useState } from "react"
-import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native"
+import { Platform, Pressable, Text, TextInput, View } from "react-native"
 import type { WireBrowser } from "../../../server/wire.ts"
 import { errorMessage } from "../../../utils/errors.cjs"
 import { Api } from "./api.ts"
-import { CastPane } from "./cast-pane.tsx"
+import { CastPane } from "./cast-pane"
+import { clientEnvironment } from "./client-environment"
 import { CoalescedStore } from "./coalesced-store.ts"
 import { shellOf } from "./shell.ts"
-import { color } from "./theme.ts"
+import { color, themedStyles } from "./theme"
 
-const identity = new CoalescedStore<string>("berry.browser.client", value => value ?? crypto.randomUUID(), value => value)
+const identity = new CoalescedStore<string>("berry.browser.client", value => value ?? clientEnvironment.identity(), value => value)
 const client = (): string => {
   const value = identity.held()
   identity.save(value)
@@ -102,7 +103,7 @@ export const BrowserPane = ({ server }: Readonly<{ server: string }>) => {
   return <View style={styles.pane}>
     <View style={styles.toolbar}>
       <TextInput accessibilityLabel="New browser URL" style={styles.url} value={url} onChangeText={setUrl} />
-      <Pressable onPress={() => act("open", { id: crypto.randomUUID(), url })}><Text style={styles.action}>Open browser</Text></Pressable>
+      <Pressable onPress={() => act("open", { id: clientEnvironment.identity(), url })}><Text style={styles.action}>Open browser</Text></Pressable>
     </View>
     <View style={styles.tabs}>{browsers.map(browser => <View key={browser.id} style={styles.tab}>
       <Pressable onPress={() => setSelected(browser.id)}><Text style={[styles.label, selected === browser.id && styles.active]}>{browser.title}{browser.driving ? " · driving" : ""}</Text></Pressable>
@@ -120,7 +121,7 @@ export const BrowserPane = ({ server }: Readonly<{ server: string }>) => {
   </View>
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   pane: { flex: 1, minHeight: 0, backgroundColor: color.surface },
   guest: { flex: 1, minHeight: 0 },
   pages: { flex: 1, minHeight: 0, overflow: "hidden" },
@@ -136,4 +137,4 @@ const styles = StyleSheet.create({
   action: { color: color.accent, fontSize: 12 },
   error: { color: color.danger, padding: 10 },
   note: { color: color.inkMuted, padding: 16 },
-})
+}))

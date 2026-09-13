@@ -12,7 +12,7 @@ import { SettingsSheet } from "./settings-sheet.tsx"
 import { shellOf } from "./shell.ts"
 import { Splitter } from "./splitter-view.tsx"
 import { settleWidth } from "./splitter.ts"
-import { color } from "./theme.ts"
+import { color, themedStyles } from "./theme"
 import { DEFAULT_UI_STATE, type UiState } from "./ui-state.ts"
 import { useMachine } from "./use-machine.ts"
 
@@ -26,11 +26,11 @@ const SHELL_CHROME_CSS = [
   `#berry-titlebar [role="button"]{-webkit-app-region:no-drag;app-region:no-drag}`,
 ].join("\n")
 
-export function Workspace({ ui, setUi, onProfile }: { ui: UiState; setUi: Dispatch<SetStateAction<UiState>>; onProfile(): void }) {
+export function Workspace({ ui, setUi, onProfile, endpoint }: { ui: UiState; setUi: Dispatch<SetStateAction<UiState>>; onProfile(): void; endpoint?: string }) {
   const [container, setContainer] = useState(0)
   const [settings, setSettings] = useState(false)
   const [dockContent, setDockContent] = useState<DockContent>({ kind: "state" })
-  const server = HOST_ENDPOINT ? DEFAULT_URL : ui.server || DEFAULT_URL
+  const server = endpoint ?? (HOST_ENDPOINT ? DEFAULT_URL : ui.server || DEFAULT_URL)
   const machine = useMachine(server)
   const seenBrowsers = useRef(new Set<string>())
   useEffect(() => {
@@ -87,10 +87,10 @@ export function Workspace({ ui, setUi, onProfile }: { ui: UiState; setUi: Dispat
             </View>
           </View>
           <View style={styles.actions}>
-            {PROFILE && <Pressable role="button" accessibilityLabel="Open profile" onPress={() => {
+            {(PROFILE || endpoint) && <Pressable role="button" accessibilityLabel="Open profile" onPress={() => {
               const shell = shellOf()
               if (shell?.openProfile) void shell.openProfile()
-              else if (PROFILE === "/profile") onProfile()
+              else if (PROFILE === "/profile" || endpoint) onProfile()
             }} hitSlop={8}>
               <Ionicons name="person-circle-outline" size={22} color={color.inkSecondary} />
             </Pressable>}
@@ -128,7 +128,7 @@ export function Workspace({ ui, setUi, onProfile }: { ui: UiState; setUi: Dispat
           theme={ui.theme}
           server={server}
           onTheme={(theme) => setUi((held) => ({ ...held, theme }))}
-          {...(!HOST_ENDPOINT ? { onServer: (value: string) => setUi((held) => ({ ...held, server: value === DEFAULT_URL ? "" : value })) } : {})}
+          {...(!HOST_ENDPOINT && !endpoint ? { onServer: (value: string) => setUi((held) => ({ ...held, server: value === DEFAULT_URL ? "" : value })) } : {})}
           onClose={() => setSettings(false)}
         />
       )}
@@ -159,7 +159,7 @@ export function Workspace({ ui, setUi, onProfile }: { ui: UiState; setUi: Dispat
   )
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   screen: { flex: 1, backgroundColor: color.ground },
   header: { backgroundColor: color.surface, borderBottomWidth: 1, borderBottomColor: color.border },
   headerInner: { width: "100%", flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, paddingHorizontal: 16, paddingVertical: 10 },
@@ -174,4 +174,4 @@ const styles = StyleSheet.create({
   dock: { backgroundColor: color.panel },
   backdrop: { ...(StyleSheet.absoluteFill as object), backgroundColor: color.scrim },
   overlay: { position: "absolute", top: 0, right: 0, bottom: 0, backgroundColor: color.panel, borderLeftWidth: 1, borderLeftColor: color.border, boxShadow: `0 8px 24px ${color.shadow}` },
-})
+}))

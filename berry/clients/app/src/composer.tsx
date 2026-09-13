@@ -2,11 +2,12 @@ import { encodeBase64 } from "../../../utils/base64.ts"
 import { Ionicons } from "@expo/vector-icons"
 import * as DocumentPicker from "expo-document-picker"
 import { useCallback, useState } from "react"
-import { ActivityIndicator, Platform, Pressable, StyleSheet, TextInput, View } from "react-native"
+import { ActivityIndicator, Platform, Pressable, TextInput, View } from "react-native"
 import type { WireInputPart } from "../../../server/wire.ts"
 import { ComposerStrip, type DraftAttachment } from "./attachments.tsx"
 import { CoalescedStore } from "./coalesced-store.ts"
-import { color, layout } from "./theme.ts"
+import { color, layout, themedStyles } from "./theme"
+import { clientEnvironment } from "./client-environment"
 
 const INPUT_MIN_HEIGHT = 44
 const INPUT_MAX_HEIGHT = 148
@@ -37,7 +38,7 @@ export const Composer = ({ busy, onSend, onStop, onHeight }: Readonly<{
       const next = await Promise.all(picked.assets.map(async (asset): Promise<DraftAttachment> => ({
         name: asset.name,
         mediaType: asset.mimeType?.toLowerCase() ?? "application/octet-stream",
-        data: encodeBase64(new Uint8Array(await (await fetch(asset.uri)).arrayBuffer())),
+        data: encodeBase64(new Uint8Array(await clientEnvironment.readFile(asset.uri))),
       })))
       setAttachments((held) => [...held, ...next])
     } finally {
@@ -106,7 +107,7 @@ export const Composer = ({ busy, onSend, onStop, onHeight }: Readonly<{
   )
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   float: { position: "absolute", left: 0, right: 0, bottom: 0, alignItems: "center", paddingHorizontal: 16, paddingBottom: 14, pointerEvents: "box-none" },
   card: { width: "100%", maxWidth: layout.contentMaxWidth, backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, borderRadius: 18, paddingHorizontal: 10, paddingVertical: 7, gap: 6, boxShadow: `0 5px 16px ${color.shadowSoft}` },
   row: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
@@ -115,4 +116,4 @@ const styles = StyleSheet.create({
   action: { width: 36, height: 36, borderRadius: 18, backgroundColor: color.accent, alignItems: "center", justifyContent: "center", marginBottom: 4 },
   stop: { backgroundColor: color.danger },
   disabled: { opacity: 0.4 },
-})
+}))

@@ -1,10 +1,10 @@
 import { Ionicons } from "@expo/vector-icons"
 import { useEffect, useState } from "react"
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native"
+import { Pressable, Text, TextInput, View } from "react-native"
 
 import type { WireJson as JsonValue } from "../../../server/wire.ts"
 import type { CardFace, ChoiceSpec, FormSpec } from "./card-spec.ts"
-import { color } from "./theme.ts"
+import { color, themedStyles } from "./theme"
 
 const SENT_WINDOW_MS = 2000
 
@@ -110,7 +110,7 @@ export const CardFaceView = ({ face, onAct }: { face: CardFace; onAct?: (block: 
   return <FormCard spec={face.spec} face={face} onAct={act} />
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   card: {
     alignSelf: "stretch",
     minWidth: 260,
@@ -162,4 +162,4 @@ const styles = StyleSheet.create({
   submitText: { color: color.onAccent, fontSize: 13, fontWeight: "600" },
   answered: { flexDirection: "row", alignItems: "center", gap: 4 },
   answeredText: { color: color.okDot, fontSize: 12 },
-})
+}))

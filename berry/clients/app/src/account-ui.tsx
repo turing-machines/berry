@@ -1,7 +1,7 @@
 import type { ComponentProps, ReactNode } from "react"
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native"
+import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
-import { color } from "./theme.ts"
+import { color, themedStyles } from "./theme"
 
 export function Action({ label, onPress, disabled = false, primary = false, selected = false, id, icon }: { label: string; onPress(): void; disabled?: boolean; primary?: boolean; selected?: boolean; id?: string; icon?: ComponentProps<typeof Ionicons>["name"] }) {
   return <Pressable testID={id} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled, selected }} disabled={disabled} onPress={onPress}
@@ -29,7 +29,7 @@ export const WorkspaceLoading = () => <View testID="workspace-loading" accessibi
   <ActivityIndicator size="large" color={color.accent} />
 </View>
 
-export const accountStyles = StyleSheet.create({
+export const accountStyles = themedStyles(() => ({
   screen: { flex: 1, backgroundColor: color.ground },
   content: { flexGrow: 1, padding: 28, alignItems: "center" },
   frame: { width: "100%", maxWidth: 1060, gap: 28, paddingVertical: 20 },
@@ -47,4 +47,4 @@ export const accountStyles = StyleSheet.create({
   selected: { backgroundColor: color.accentSoft, borderColor: color.accentSoft },
   panel: { backgroundColor: color.surface, padding: 24, borderWidth: 1, borderColor: color.border, borderRadius: 16, gap: 18 },
   message: { color: color.ink, fontSize: 14, lineHeight: 22, paddingVertical: 12 },
-})
+}))

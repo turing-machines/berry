@@ -1,5 +1,5 @@
 import { createElement, useEffect, useMemo, useRef, useState } from "react"
-import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
+import { Linking, Platform, Pressable, ScrollView, Text, View } from "react-native"
 import { SCREEN_SANDBOX, type WireScreen } from "../../../server/wire.ts"
 import { errorMessage } from "../../../utils/errors.cjs"
 import { Api } from "./api.ts"
@@ -8,7 +8,7 @@ import { darkMedia, documentOf } from "./dom.ts"
 import { tokensOf } from "./palette.ts"
 import { renderMarkdown } from "./prose.ts"
 import { ScreenSession } from "./screen-session.ts"
-import { color, font } from "./theme.ts"
+import { color, font, themedStyles } from "./theme"
 
 const ScreenFrame = ({ uri, screen, session, onError }: Readonly<{ uri: string; screen: WireScreen; session: ScreenSession; onError(error: string): void }>) => {
   const frame = useRef<HTMLIFrameElement>(null)
@@ -87,7 +87,7 @@ export const ScreenPane = ({ server, address }: Readonly<{ server: string; addre
   </View>
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   pane: { flex: 1, minHeight: 0, alignSelf: "stretch", backgroundColor: color.surface },
   toolbar: { flexDirection: "row", alignItems: "center", gap: 12, padding: 10, borderBottomWidth: 1, borderBottomColor: color.border },
   title: { flex: 1, color: color.ink, fontSize: 12, fontWeight: "600" },
@@ -96,4 +96,4 @@ const styles = StyleSheet.create({
   source: { color: color.ink, fontFamily: font.mono, fontSize: 12, lineHeight: 18 },
   note: { color: color.inkMuted, padding: 18 },
   error: { color: color.danger, padding: 12 },
-})
+}))

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native"
+import { ScrollView, Text, View, useWindowDimensions } from "react-native"
 import { AccountClient, AccountError, billingDestination, planNotice, type AccountMethods, type AccountPlan, type AccountUser, type Balance, type Installation } from "./account-client.ts"
 import { openExternal, openWorkspace, signOut, type Navigate } from "./account-navigation.ts"
 import { Action, Field, Message, Note, Panel, WorkspaceLoading, accountStyles as styles } from "./account-ui.tsx"
-import { color } from "./theme.ts"
+import { color, themedStyles } from "./theme"
 import type { UiState } from "./ui-state.ts"
 
 const dollars = (nano: string) => (Number(nano) / 1e9).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 })
@@ -171,9 +171,9 @@ export function AccountProfile({ client, route, navigate, theme, onTheme }: {
     </View>
   </ScrollView>
 }
-const profile = StyleSheet.create({
+const profile = themedStyles(() => ({
   navigation: { gap: 14 }, menu: { gap: 6, paddingVertical: 16 },
   main: { flex: 1, minWidth: 0, gap: 18 }, plans: { flexDirection: "row", flexWrap: "wrap", gap: 14 },
   plan: { flexGrow: 1, flexBasis: 210, minWidth: 0 }, amount: { fontSize: 23, fontWeight: "600", color: color.ink },
   current: { color: color.accent, fontWeight: "600" }, installation: { gap: 14, borderTopWidth: 1, borderColor: color.border, paddingTop: 16 },
-})
+}))

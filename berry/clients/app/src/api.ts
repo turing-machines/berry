@@ -1,6 +1,7 @@
 import { parseJson } from "../../../utils/parse-json.cjs"
 import type { StatePage, WireContext, WireConversation, WireFault, WireInputPart, WireScreen, WireJson } from "../../../server/wire.ts"
 import type { WireBrowser } from "../../../server/wire.ts"
+import { clientEnvironment } from "./client-environment"
 
 export class Api {
   readonly #base: string
@@ -44,7 +45,7 @@ export class Api {
 
   async #request(path: string, body?: unknown, cancellation?: AbortSignal): Promise<unknown> {
     const signal = cancellation ?? AbortSignal.timeout(300_000)
-    const response = await fetch(`${this.#base}${path}`, { credentials: "same-origin", ...(body === undefined
+    const response = await clientEnvironment.request(`${this.#base}${path}`, { credentials: "same-origin", ...(body === undefined
       ? { cache: "no-store" }
       : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), signal } as RequestInit)
     const value = parseJson(await response.text())

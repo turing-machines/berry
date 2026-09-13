@@ -1,10 +1,10 @@
 import { Ionicons } from "@expo/vector-icons"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native"
+import { ActivityIndicator, Pressable, ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native"
 import type { MediaEntry } from "./attachments.tsx"
 import { Composer } from "./composer.tsx"
 import { FeedRow } from "./rows.tsx"
-import { color, layout } from "./theme.ts"
+import { color, layout, themedStyles } from "./theme"
 import type { MachineHandle } from "./use-machine.ts"
 import type { WireJson } from "../../../server/wire.ts"
 import { screenReport } from "./screen-report.ts"
@@ -83,7 +83,7 @@ export const ChatPane = ({ machine, onMedia, onScreen }: Readonly<{
   )
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   pane: { flex: 1, minWidth: 0, backgroundColor: color.ground },
   feed: { width: "100%", maxWidth: layout.contentMaxWidth, alignSelf: "center", paddingHorizontal: 18, paddingTop: 26, gap: 10 },
   empty: { color: color.inkMuted, fontSize: 13, textAlign: "center", paddingTop: 36 },
@@ -92,4 +92,4 @@ const styles = StyleSheet.create({
   statusDot: { width: 6, height: 6, borderRadius: 3 },
   statusText: { color: color.inkMuted, fontSize: 10 },
   jump: { position: "absolute", alignSelf: "center", width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, boxShadow: `0 3px 10px ${color.shadowSoft}` },
-})
+}))

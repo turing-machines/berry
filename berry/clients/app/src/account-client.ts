@@ -50,10 +50,12 @@ export class AccountError extends Error {
 export class AccountClient {
   readonly origin: string
   readonly #fetch: typeof fetch
-  constructor(origin: string, transport: typeof fetch = (...args) => fetch(...args)) {
+  readonly socialSignIn: ((provider: string) => Promise<void>) | undefined
+  constructor(origin: string, transport: typeof fetch = (...args) => fetch(...args), socialSignIn?: (provider: string) => Promise<void>) {
     const url = new URL(origin)
     if (!["https:", "http:"].includes(url.protocol) || url.origin !== origin || url.username || url.password) throw new Error("Invalid account origin")
     this.origin = origin; this.#fetch = transport
+    this.socialSignIn = socialSignIn
   }
   async request<T = unknown>(path: string, body?: unknown, method = body === undefined ? "GET" : "POST"): Promise<T> {
     if (!path.startsWith("/api/") || path.includes("\\")) throw new Error("Invalid account route")

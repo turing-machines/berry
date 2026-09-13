@@ -1,15 +1,16 @@
 import { Ionicons } from "@expo/vector-icons"
-import { createElement, useState } from "react"
-import { Platform, Pressable, StyleSheet, Text, View, type TextStyle } from "react-native"
+import { useState } from "react"
+import { Platform, Pressable, Text, View, type TextStyle } from "react-native"
 import type { WireMessage, WirePart, WireJson } from "../../../server/wire.ts"
 import { parseJson } from "../../../utils/parse-json.cjs"
 import { dataEntries, Gallery, type MediaEntry } from "./attachments.tsx"
 import { renderMarkdown } from "./prose.ts"
-import { color, font } from "./theme.ts"
+import { color, font, themedStyles } from "./theme"
 import { readCards, foldAnswers } from "./card-spec.ts"
 import { CardFaceView } from "./cards.tsx"
 import { screenReport } from "./screen-report.ts"
 import { displayParts, resolveFile } from "./message-parts.ts"
+import { ProseView } from "./prose-view"
 
 const breakable: TextStyle & Readonly<{ overflowWrap?: "anywhere"; wordBreak?: "break-word" }> = Platform.OS === "web"
   ? { overflowWrap: "anywhere", wordBreak: "break-word" }
@@ -17,13 +18,7 @@ const breakable: TextStyle & Readonly<{ overflowWrap?: "anywhere"; wordBreak?: "
 
 const TextPart = ({ part, assistant, html, onScreen, onAttachment }: Readonly<{ part: Extract<WirePart, { kind: "text" }>; assistant: boolean; html?: string; onScreen(address: string): void; onAttachment(address: string): void }>) => {
   if (part.text === "") return null
-  if (assistant && Platform.OS === "web") return createElement("div", { className: "doc", onClick: (event: React.MouseEvent) => {
-    const link = (event.target as HTMLElement).closest?.("[data-screen], [data-media]")
-    const address = link?.getAttribute("data-screen")
-    if (address) { event.preventDefault(); onScreen(address) }
-    const media = link?.getAttribute("data-media")
-    if (media) { event.preventDefault(); onAttachment(media) }
-  }, dangerouslySetInnerHTML: { __html: html ?? renderMarkdown(part.text) } })
+  if (assistant) return <ProseView html={html ?? renderMarkdown(part.text)} onScreen={onScreen} onAttachment={onAttachment} />
   return <Text selectable style={[assistant ? styles.assistantText : styles.userText, breakable]}>{part.text}</Text>
 }
 
@@ -73,7 +68,7 @@ const Content = ({ parts, files = [], assistant, source, onMedia, onScreen, addr
   })
   const published = entries.filter(entry => native.some(part => part.address === entry.address) || media.linked.has(entry.address) || media.inline.has(entry.address))
     .map(entry => entry.name !== undefined || !media.names.has(entry.address) ? entry : { ...entry, name: media.names.get(entry.address)! })
-  const shown = published.filter(entry => Platform.OS !== "web" || !media.inline.has(entry.address))
+  const shown = published.filter(entry => !media.inline.has(entry.address))
   return <>{words}<Gallery entries={shown} onOpen={index => { const entry = shown[index]; if (entry !== undefined) openAttachment(entry.address) }} /></>
 }
 
@@ -114,7 +109,7 @@ export const FeedRow = ({ message, results, source, onMedia, onScreen, answers, 
   )
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   userStack: { maxWidth: "86%", minWidth: 0, gap: 6, alignSelf: "flex-end", alignItems: "flex-end", marginBottom: 10 },
   assistantStack: { alignSelf: "stretch", gap: 8 },
   userText: { maxWidth: "100%", minWidth: 0, flexShrink: 1, color: color.accentGroundInk, fontSize: 15, lineHeight: 21, borderRadius: 16, borderBottomRightRadius: 4, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: color.accentGround },
@@ -124,4 +119,4 @@ const styles = StyleSheet.create({
   workLabel: { flex: 1, color: color.inkMuted, fontFamily: font.mono, fontSize: 11 },
   pending: { color: color.inkMuted, fontSize: 10 },
   workDetail: { color: color.inkSecondary, fontFamily: font.mono, fontSize: 11, lineHeight: 16, paddingLeft: 18 },
-})
+}))

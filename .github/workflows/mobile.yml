@@ -1,0 +1,77 @@
+name: Berry mobile builds
+on:
+  push:
+    branches: [main]
+    paths: [berry/clients/app/**, berry/utils/**, berry/server/wire.ts, berry/scripts/mobile-build.ts, berry/scripts/build-inputs.ts, berry/scripts/ci-mobile.ts, .github/workflows/mobile.yml]
+  pull_request:
+    paths: [berry/clients/app/**, berry/utils/**, berry/server/wire.ts, berry/scripts/mobile-build.ts, berry/scripts/build-inputs.ts, berry/scripts/ci-mobile.ts, .github/workflows/mobile.yml]
+  workflow_dispatch:
+permissions: { contents: read, actions: read }
+concurrency:
+  group: berry-mobile-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      android: ${{ steps.plan.outputs.android }}
+      ios: ${{ steps.plan.outputs.ios }}
+      android-hash: ${{ steps.plan.outputs.android-hash }}
+      ios-hash: ${{ steps.plan.outputs.ios-hash }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24.13.1 }
+      - run: npm --prefix berry ci --ignore-scripts --no-audit --no-fund
+      - id: plan
+        run: node berry/scripts/ci-mobile.ts
+        env: { GH_TOKEN: '${{ github.token }}' }
+  android:
+    needs: plan
+    if: needs.plan.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults: { run: { working-directory: berry } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24.13.1, cache: npm, cache-dependency-path: berry/clients/app/package-lock.json }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm --prefix clients/app ci --ignore-scripts --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run mobile:android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: berry-mobile-android-${{ needs.plan.outputs.android-hash }}
+          path: berry/clients/app/build/android/Berry-Android-preview.apk
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+  ios:
+    needs: plan
+    if: needs.plan.outputs.ios == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    defaults: { run: { working-directory: berry } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24.13.1, cache: npm, cache-dependency-path: berry/clients/app/package-lock.json }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm --prefix clients/app ci --ignore-scripts --no-audit --no-fund
+      - run: npm run mobile:ios
+      - run: tar -czf clients/app/build/Berry-iOS-simulator.tgz -C clients/app/build/ios/Build/Products/Release-iphonesimulator BerryPreview.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: berry-mobile-ios-${{ needs.plan.outputs.ios-hash }}
+          path: berry/clients/app/build/Berry-iOS-simulator.tgz
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0

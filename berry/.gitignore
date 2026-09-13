@@ -11,6 +11,14 @@ clients/desktop/renderer/
 clients/desktop/release/
 clients/desktop/runtime/
 clients/desktop/.cache/
+clients/app/android/
+clients/app/ios/
+clients/app/.expo/
+clients/app/dist/
+clients/app/build/
+clients/app/credentials.json
+clients/app/*.keystore
+clients/app/*.jks
 
 # keys live in the environment, never in the record
 .env

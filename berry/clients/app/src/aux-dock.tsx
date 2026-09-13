@@ -1,11 +1,11 @@
 import { Ionicons } from "@expo/vector-icons"
-import { Linking, Pressable, StyleSheet, Text, View } from "react-native"
+import { Linking, Pressable, Text, View } from "react-native"
 import { downloadUri, MediaPane, type MediaEntry } from "./attachments.tsx"
 import { StatePanel } from "./state-panel.tsx"
-import { ScreenPane } from "./screen-pane.tsx"
+import { ScreenPane } from "./screen-pane"
 import { BrowserPane } from "./browser-pane.tsx"
 import { ScreensPane } from "./screens-pane.tsx"
-import { color } from "./theme.ts"
+import { color, themedStyles } from "./theme"
 import type { MachineHandle } from "./use-machine.ts"
 
 export type DockContent = Readonly<{ kind: "state" }> | Readonly<{ kind: "screens"; server: string }> | Readonly<{ kind: "browser"; server: string }> | Readonly<{ kind: "screen"; address: string; server: string }> | Readonly<{ kind: "media"; entries: readonly MediaEntry[]; index: number }>
@@ -44,7 +44,7 @@ export const AuxDock = ({ content, machine, onClose, onContent }: Readonly<{
   </View>
 )
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   pane: { flex: 1, backgroundColor: color.panel },
   tabs: { flexDirection: "row", alignItems: "center", gap: 4, paddingLeft: 8, paddingRight: 7, paddingTop: 6, borderBottomWidth: 1, borderBottomColor: color.border },
   tab: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", borderTopLeftRadius: 8, borderTopRightRadius: 8, borderWidth: 1, borderBottomWidth: 0, borderColor: color.border, backgroundColor: color.surface, paddingHorizontal: 10, paddingVertical: 5 },
@@ -53,4 +53,4 @@ const styles = StyleSheet.create({
   media: { flex: 1, minHeight: 0, alignItems: "center", justifyContent: "center", padding: 14, gap: 12 },
   pager: { flexDirection: "row", alignItems: "center", gap: 18 },
   count: { color: color.inkMuted, fontSize: 11 },
-})
+}))
