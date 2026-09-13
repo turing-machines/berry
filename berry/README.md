@@ -941,6 +941,23 @@ and playable builds remain under each model's output directory.
 ## Diagnostics
 
 `LOG` selects `trace`, `debug`, `info`, `warn` (default), `fault`, or `off`.
+
+To inspect a running dev or staging machine without sending it model input:
+
+```sh
+npm run trace -- --server http://127.0.0.1:8787 --out /tmp/berry-trace
+npm run trace -- --server https://app.stage.strawberry.ai --out /tmp/berry-stage-trace --auth-file /private/diagnostic-auth.json
+```
+
+The optional private auth file contains `email` and `password`. The command uses
+normal account authentication and signs out only the session it creates. An
+existing session can instead be supplied in `BERRY_TRACE_COOKIE`. No diagnostic
+authentication bypass is installed. The output directory must not already exist.
+It contains the public event trace, compiled model context, live browser status,
+and addressed raw blocks (including original provider continuations). Files have
+private permissions and contain conversation data and capabilities; keep them
+outside Git. `summary.json` reports whether the machine remained idle at the same
+head and whether the 512-block / 64 MiB export budget truncated block collection.
 Channel overrides use the same syntax: `LOG=info,memory=off,processor=debug`.
 JSONL records contain `time`, `level`, `channel`, `event`, and `data`.
 In a terminal, stderr shows local time, level, event, and compact fields:

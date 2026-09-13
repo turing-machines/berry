@@ -5,6 +5,7 @@ import { join, isAbsolute } from "node:path"
 import { createRequire } from "node:module"
 import type { Readable, Writable } from "node:stream"
 import { parseJson } from "../utils/parse-json.cjs"
+import { BrowserControls } from "./browser-controls.ts"
 
 const { PageProtocol } = createRequire(import.meta.url)("./page-protocol.cjs")
 const executable = process.argv[2]
@@ -109,7 +110,8 @@ async function boot(url: string): Promise<void> {
   await command("Page.enable")
   // A popup navigates this owned page; it cannot create an unbounded tab tree.
   await command("Page.setWebLifecycleState", { state: "active" })
-  await command("Page.navigate", { url })
+  const navigation = await command("Page.navigate", { url })
+  if (navigation.errorText) throw new Error(`Browser navigation failed: ${navigation.errorText}`)
   send({ kind: "ready" })
   void render()
 }
@@ -129,6 +131,7 @@ async function render(): Promise<void> {
 async function control(kind: string, value: any): Promise<void> {
   if (kind === "geometry") {
     if (![value?.width, value?.height].every(n => Number.isSafeInteger(n) && n >= 1 && n <= 4096)) throw new Error("Invalid browser geometry")
+    if (value.width === geometry.width && value.height === geometry.height) return
     revision += 1
     await cdp("Emulation.setDeviceMetricsOverride", { width: value.width, height: value.height, deviceScaleFactor: 1, mobile: false }, mainSession)
     geometry = { width: value.width, height: value.height }
@@ -152,7 +155,7 @@ async function control(kind: string, value: any): Promise<void> {
   } else if (kind !== "end") throw new Error("Unknown browser control")
 }
 
-let lines = "", started = false, ready: Promise<void>, controls = Promise.resolve(), active = 0
+let lines = "", controls: BrowserControls | undefined, active = 0
 process.stdin.setEncoding("utf8")
 process.stdin.on("data", (chunk: string) => {
   try {
@@ -162,23 +165,19 @@ process.stdin.on("data", (chunk: string) => {
     while ((at = lines.indexOf("\n")) >= 0) {
       const message = parseJson(lines.slice(0, at)) as any; lines = lines.slice(at + 1)
       if (message.kind === "heartbeat") { clearTimeout(lease); lease = setTimeout(close, 15_000); continue }
-      if (!started) {
+      if (!controls) {
         if (message.kind !== "start" || typeof message.url !== "string" || !/^https?:\/\//.test(message.url)) throw new Error("Browser needs an initial HTTP(S) page")
-        started = true; ready = boot(message.url)
-        controls = ready
-        void ready.catch(fault)
+        controls = new BrowserControls(boot(message.url), control, fault)
       } else if (message.kind === "command") {
         if (++active > 32) throw new Error("Browser command limit reached")
         const command = message.value
-        void ready.then(async () => {
+        void controls.barrier().then(async () => {
           if (/^(Emulation\.(set|clear)DeviceMetricsOverride|Page\.(start|stop)Screencast)$/.test(command.method)) throw new Error("Glass owns the browser viewport")
           return protocol.command(command)
         }).then(result => send({ kind: "cdp", value: { id: command.id, result } }), error => send({ kind: "cdp", value: { id: command.id, error: { code: -32000, message: String(error.message) } } }))
           .finally(() => { active -= 1 })
       } else {
-        if (++active > 64) throw new Error("Browser input queue exceeded")
-        controls = controls.then(() => control(message.kind, message.value)).finally(() => { active -= 1 })
-        void controls.catch(fault)
+        controls.push(message.kind, message.value)
       }
     }
   } catch (error) { fault(error) }

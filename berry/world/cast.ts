@@ -79,9 +79,11 @@ export class CastSession {
     if (action === "geometry") {
       const width = Number(value["width"]), height = Number(value["height"])
       if (![width, height].every(n => Number.isSafeInteger(n) && n > 0 && n <= 4096)) throw new Error("cast geometry must be within 1..4096")
-      this.#geometry = { width, height }
-      this.#frame = undefined
-      this.#feeder?.send("geometry", this.#geometry)
+      if (width !== this.#geometry.width || height !== this.#geometry.height) {
+        this.#geometry = { width, height }
+        this.#frame = undefined
+        this.#feeder?.send("geometry", this.#geometry)
+      }
     } else if (action === "ack") {
       const seq = Number(value["seq"])
       if (Number.isSafeInteger(seq) && seq > this.#ack && seq <= this.#sequence) this.#ack = seq

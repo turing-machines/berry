@@ -21,8 +21,11 @@ const CastFrame = ({ server, token }: Readonly<{ server: string; token: string }
     const image = picture.current!
     let width = 0, height = 0
     const geometry = (): void => {
-      width = Math.max(1, Math.min(4096, Math.floor(element.clientWidth)))
-      height = Math.max(1, Math.min(4096, Math.floor(element.clientHeight)))
+      const nextWidth = Math.max(1, Math.min(4096, Math.floor(element.clientWidth)))
+      const nextHeight = Math.max(1, Math.min(4096, Math.floor(element.clientHeight)))
+      if (nextWidth === width && nextHeight === height) return
+      width = nextWidth
+      height = nextHeight
       post("geometry", { width, height })
     }
     const resize = new ResizeObserver(geometry)
@@ -48,7 +51,7 @@ const CastFrame = ({ server, token }: Readonly<{ server: string; token: string }
         moved = now
       }
       if (event.type !== "pointermove") event.preventDefault()
-      element.focus()
+      if (event.type === "pointerdown") element.focus()
       const rect = element.getBoundingClientRect()
       const type = event.type === "pointerdown" ? "mousePressed" : event.type === "pointerup" ? "mouseReleased" : event.type === "wheel" ? "mouseWheel" : "mouseMoved"
       post("input", { kind: "mouse", type, x: event.clientX - rect.left, y: event.clientY - rect.top, button: ["left", "middle", "right"][event.button] ?? "none", buttons: event.buttons, modifiers: modifiers(event), ...(event instanceof WheelEvent ? { deltaX: event.deltaX, deltaY: event.deltaY } : {}) })
@@ -84,7 +87,7 @@ const CastFrame = ({ server, token }: Readonly<{ server: string; token: string }
   return <View style={styles.pane}>
     {status !== "" && <Text style={styles.status}>{status}</Text>}
     {["Disconnected", "Cast connection failed"].includes(status) && <Pressable onPress={() => { setStatus("Connecting…"); setRevision(value => value + 1) }}><Text style={styles.status}>Reconnect display</Text></Pressable>}
-    {createElement("div", { ref: container, tabIndex: 0, style: { flex: 1, minHeight: 0, overflow: "hidden", outline: 0 } }, createElement("img", { ref: picture, alt: "Application display", draggable: false, style: { display: "block" } }))}
+    {createElement("div", { ref: container, tabIndex: 0, style: { flex: 1, minWidth: 0, minHeight: 0, position: "relative", overflow: "hidden", outline: 0 } }, createElement("img", { ref: picture, alt: "Application display", draggable: false, style: { display: "block", position: "absolute", left: 0, top: 0 } }))}
   </View>
 }
 

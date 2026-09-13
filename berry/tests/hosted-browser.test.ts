@@ -49,6 +49,15 @@ test("a process browser serves the same CDP page and cast without Desktop", { sk
   const session = runtime.browsers.open(randomUUID(), `http://127.0.0.1:${sitePort}`)
   const view = session.snapshot().view!
   assert.ok(view)
+  const frames: any[] = []
+  const viewer = new WebSocket(`${base.replace("http", "ws")}/cast/${view}/view`)
+  viewer.on("message", data => { const message = parseJson(data.toString()) as any; if (message.event === "frame") frames.push(message.value) })
+  t.after(() => viewer.terminate())
+  await once(viewer, "open")
+  for (let n = 0; n < 1000; n++) {
+    viewer.send(JSON.stringify({ action: "geometry", value: { width: 640 + n % 64, height: 480 } }))
+    viewer.send(JSON.stringify({ action: "input", value: { kind: "mouse", type: "mouseMoved", x: n % 200, y: 20, buttons: 0 } }))
+  }
   assert.deepEqual(runtime.casts.list(), [], "embedded browser is not duplicated in Screens")
   await until(() => session.snapshot().connected || !!session.snapshot().error)
   assert.equal(session.snapshot().error, undefined)
@@ -80,11 +89,6 @@ test("a process browser serves the same CDP page and cast without Desktop", { sk
     driver.on("message", read)
     driver.send(JSON.stringify({ id, method, params }))
   })
-  const frames: any[] = []
-  const viewer = new WebSocket(`${base.replace("http", "ws")}/cast/${view}/view`)
-  viewer.on("message", data => { const message = parseJson(data.toString()) as any; if (message.event === "frame") frames.push(message.value) })
-  t.after(() => viewer.terminate())
-  await once(viewer, "open")
   const input = async (action: string, body: unknown) => {
     const reply = await fetch(`${base}/cast/${view}/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
     assert.equal(reply.status, 200, await reply.text())

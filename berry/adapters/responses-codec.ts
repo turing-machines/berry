@@ -72,9 +72,33 @@ const whole = (source: string): boolean => {
   return opened && depth === 0 && quote === undefined
 }
 
-const outputItems = (output: readonly Json[], incomplete: Readonly<Record<string, Json>>[]): GenerationItem[] => output.flatMap((value): GenerationItem[] => {
+// MiniMax's router can split the end of a reasoning/tool turn into output_text
+// messages followed by a standalone closing delimiter (staging, 2026-09-13).
+// Recognize only that complete native envelope; never strip markers from prose.
+const reasoningEnvelope = (output: readonly Json[], identity: ResponsesIdentity): boolean => {
+  if (identity.provider !== "openrouter" || !identity.model.startsWith("minimax/")) return false
+  const items = output.map(value => jsonObject(value, "Responses output item"))
+  const first = items[0], last = items.at(-1)
+  if (first?.["type"] !== "reasoning" || first["format"] !== "unknown" || !Array.isArray(first["content"]) ||
+    !first["content"].some(value => jsonObject(value, "reasoning content")["type"] === "reasoning_text")) return false
+  if (last?.["type"] !== "message" || last["role"] !== "assistant" || !Array.isArray(last["content"]) || last["content"].length !== 1) return false
+  const closing = jsonObject(last["content"][0]!, "reasoning delimiter")
+  if (closing["type"] !== "output_text" || closing["text"] !== "</think>") return false
+  let calling = false
+  for (const item of items.slice(1, -1)) {
+    if (item["type"] === "function_call") calling = true
+    else if (calling || item["type"] !== "message" || item["role"] !== "assistant" || !Array.isArray(item["content"]) ||
+      !item["content"].every(value => jsonObject(value, "reasoning tail")["type"] === "output_text")) return false
+  }
+  return calling
+}
+
+const outputItems = (output: readonly Json[], incomplete: Readonly<Record<string, Json>>[], identity: ResponsesIdentity): GenerationItem[] => {
+  const hidden = reasoningEnvelope(output, identity)
+  return output.flatMap((value): GenerationItem[] => {
   const item = jsonObject(value, "Responses output item")
   if (item["type"] === "reasoning") return []
+  if (hidden && item["type"] === "message") return []
   if (item["type"] === "function_call") {
     let args: Json
     try {
@@ -101,6 +125,7 @@ const outputItems = (output: readonly Json[], incomplete: Readonly<Record<string
     throw new Error(`unsupported Responses output content: ${content["type"]}`)
   })
 })
+}
 
 const contentSignature = (parts: readonly (MessagePart | GenerationItem)[], spelling: (text: string) => string): string => jsonText(parts.flatMap((part): Json[] => {
   if (part.kind === "call") return []
@@ -116,7 +141,7 @@ const replay = (message: Extract<ContextMessage, { role: "assistant" }>, identit
   const output = saved["output"]
   if (!Array.isArray(output)) throw new Error("Responses continuation output is invalid")
   const incomplete: Readonly<Record<string, Json>>[] = []
-  const projected = outputItems(output, incomplete)
+  const projected = outputItems(output, incomplete, identity)
   if (incomplete.length > 0) return undefined
   // Source-label removal and visible reference spelling are presentation laws,
   // not edits to the accepted generation. They must not discard its reasoning.
@@ -229,7 +254,7 @@ export const responsesGeneration = (identity: ResponsesIdentity, response: Respo
   // argument, since a cut argument repairs into a whole one that says something else; it is dropped and named. The
   // calls that arrived whole are made: an act the cut did not reach is an act (Codex keeps every completed item).
   const lost: Readonly<Record<string, Json>>[] = []
-  const made = outputItems(items, lost)
+  const made = outputItems(items, lost, identity)
   // One shared byte allowance, including JSON escaping and metadata. The prefix remains exact UTF-8; it is
   // deliberately not repaired into executable JSON. Omitted calls/bytes are named rather than silently lost.
   const draftLimit = 256 * 1024

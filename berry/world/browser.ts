@@ -35,6 +35,7 @@ export class BrowserSession {
   #view: string | undefined
   #error: string | undefined
   #serial = 0
+  readonly #readiness = new Set<() => void>()
   readonly #requests = new Map<number, Readonly<{ id: Json; sessionId?: string }>>()
 
   constructor(id: string, title: string, url: string, options: BrowserOptions) {
@@ -53,6 +54,25 @@ export class BrowserSession {
   }
 
   get managed(): boolean { return this.#options.open !== undefined }
+  ready(signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const finish = (): void => {
+        if (!this.#host && !this.#ended && !signal?.aborted) return
+        this.#readiness.delete(finish)
+        cancel()
+        signal?.removeEventListener("abort", abort)
+        if (signal?.aborted) reject(signal.reason)
+        else if (this.#ended) reject(new Error(this.#error ?? "Browser ended before connecting"))
+        else resolve()
+      }
+      const abort = (): void => { this.close(); finish() }
+      const cancel = this.#options.later(() => this.fail("Browser did not start within 15000 ms"), 15_000)
+      this.#readiness.add(finish)
+      signal?.addEventListener("abort", abort, { once: true })
+      if (signal?.aborted) abort()
+      else finish()
+    })
+  }
   display(view: string): void {
     if (this.#view !== undefined || this.#ended) throw new Error("browser display is already selected or ended")
     this.#view = view
@@ -64,6 +84,7 @@ export class BrowserSession {
     this.#holder = client
     this.#host?.close("host replaced")
     this.#host = peer
+    for (const finish of this.#readiness) finish()
     this.#cancelWait?.()
     this.#cancelWait = undefined
     for (const message of this.#waiting) peer.send(message)
@@ -150,6 +171,7 @@ export class BrowserSession {
   close(): void {
     if (this.#ended) return
     this.#ended = true
+    for (const finish of this.#readiness) finish()
     this.#cancelWait?.()
     this.#host?.close("browser ended")
     this.#driver?.close("browser ended")
@@ -208,7 +230,7 @@ export class Browsers implements Tool {
     this.#sessions.clear()
   }
 
-  async execute(memory: Memory, invocation: ToolInvocation): Promise<Address> {
+  async execute(memory: Memory, invocation: ToolInvocation, signal?: AbortSignal): Promise<Address> {
     const block = memory.get(invocation.argument)
     const args = block === undefined ? undefined : decodeJson(block.data())
     if (!isJsonObject(args)) throw new Error("browser args must be an object")
@@ -219,6 +241,7 @@ export class Browsers implements Tool {
       result = { closed: args["session"] }
     } else if (args["action"] === "open" && typeof args["url"] === "string") {
       const session = this.open(`${invocation.request}:${invocation.slot}`, args["url"], typeof args["title"] === "string" ? args["title"] : "Browser")
+      if (session.managed) await session.ready(signal)
       result = { ...session.snapshot(), driver: `${this.#options.door.replace(/^http/, "ws")}/browser/${session.driveToken}/drive` }
     } else throw new Error("browser requires action open with url, list, or close with session")
     return appendValue(memory, result)

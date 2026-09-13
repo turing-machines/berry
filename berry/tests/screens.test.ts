@@ -212,6 +212,33 @@ test("screen publications replace titles while malformed and historical values s
   assert.throws(() => screens.resolve(invalid), /title/)
 })
 
+test("managed browser readiness resolves only on host attachment and rejects failure, cancellation and timeout", async () => {
+  const time = clock()
+  const browsers = new Browsers({ ...time.options, open: () => {} })
+  const session = browsers.open("ready", "https://example.com")
+  let connected = false
+  const waiting = session.ready().then(() => { connected = true })
+  await Promise.resolve()
+  assert.equal(connected, false)
+  session.host(peer().wire, "process")
+  await waiting
+  const failed = browsers.open("failed", "https://example.com")
+  const failure = assert.rejects(failed.ready(), /navigation failed/)
+  failed.fail("navigation failed")
+  await failure
+  const timeout = browsers.open("timeout", "https://example.com")
+  const timed = assert.rejects(timeout.ready(), /15000 ms/)
+  time.advance(15_000)
+  await timed
+  const cancelled = browsers.open("cancelled", "https://example.com")
+  const controller = new AbortController()
+  const aborted = assert.rejects(cancelled.ready(controller.signal), /cancelled/)
+  controller.abort(new Error("cancelled"))
+  await aborted
+  assert.equal(cancelled.snapshot().connected, false)
+  browsers.shutdown()
+})
+
 test("browser rendezvous, tenancy, focus and host death have bounded ownership", () => {
   const time = clock()
   const browsers = new Browsers(time.options)
@@ -269,6 +296,9 @@ test("casts reject geometry drift, distinguish available from presented, and die
   assert.deepEqual(session.guard("before"), { allow: true })
   assert.deepEqual(session.frame({ data, width: 2, height: 2 }), { accepted: false, geometry: { width: 1, height: 1 } })
   session.frame({ data, width: 1, height: 1 })
+  const count = events.length
+  session.viewer("geometry", { width: 1, height: 1 })
+  assert.equal(events.length, count, "unchanged geometry neither clears the frame nor feeds a resize loop")
   assert.deepEqual(session.guard("after"), { connected: true, frame: "available" })
   session.viewer("ack", { seq: 1 })
   assert.deepEqual(session.guard("after"), { connected: true, frame: "presented" })

@@ -43,7 +43,8 @@ permit("adapters/machine-checkpoint.ts", specifier => specifier.startsWith("node
 permit("adapters/linux-disk.ts", specifier => specifier.startsWith("node:") || specifier === "../utils/parse-json.cjs")
 permit("adapters/linux-resource-pool.ts", specifier => specifier.startsWith("node:"))
 permit("adapters/process-browser.ts", specifier => specifier.startsWith("node:") || pureUtility(specifier) || ["../world/browser.ts", "../world/cast.ts"].includes(specifier))
-permit("adapters/chromium-host.ts", specifier => specifier.startsWith("node:") || specifier === "../utils/parse-json.cjs")
+permit("adapters/chromium-host.ts", specifier => specifier.startsWith("node:") || specifier === "../utils/parse-json.cjs" || specifier === "./browser-controls.ts")
+permit("adapters/browser-controls.ts", () => false)
 permit("adapters/page-protocol.cjs", () => false)
 for (const file of ["adapters/docker-sandbox.ts", "adapters/docker-guardian.ts", "adapters/docker-workspace.ts", "adapters/docker-resolver.ts"]) {
   permit(file, specifier => specifier.startsWith("node:") || specifier === "../utils/parse-json.cjs" || ["./docker-guardian.ts", "./docker-workspace.ts", "./docker-sandbox.ts", "./docker-resolver.ts"].includes(specifier))

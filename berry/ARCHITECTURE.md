@@ -841,6 +841,11 @@ phase and opaque items. Compatibility compares content after the standing
 source-label removal and unambiguous reference-spelling rules: those presentation
 changes do not invalidate reasoning or native call IDs. Actual content or argument
 changes still invalidate replay. Original native items remain byte-for-byte data.
+The adapter recognizes MiniMax/OpenRouter's complete split reasoning/tool envelope:
+native unknown-format reasoning, text tails, calls, then a standalone closing
+thinking delimiter. Its text tails stay opaque, its calls execute normally, and
+its entire original continuation remains exact. Delimiters inside ordinary prose
+or outside that vendor envelope have no special meaning in Memory or Glass.
 Multiple native messages are projections of the same
 Content Block. Invocation metadata travels inside its paired native tool receipt
 and identifies the request, argument and target; it adds no assistant message,
@@ -2199,6 +2204,13 @@ An inactive web tab disconnects its viewer while its browser viewport remains
 standing. The existing cast Focus arbitrates human input and dispatched CDP
 commands, and one ordered viewer WebSocket carries geometry, mouse, keyboard and
 frame acknowledgments. Embedded casts are not also listed as Screens.
+Repeated geometry is inert, and displayed image dimensions cannot influence the
+Glass viewport layout. Pending geometry, viewer presence and hover positions
+coalesce up to the next discrete input or driver barrier. Keys, clicks and drag
+events retain order. Driver commands wait for previously accepted human input;
+their capacity is independent of the control queue. A managed open result waits
+for host startup or its bounded failure. Connection confirms a live host, not
+page content: observations still come from the ordinary browser driver.
 Command queues and frames have explicit byte/count limits. Startup and producer
 heartbeat leases last at most 15 seconds; a lost parent ends Chromium rather
 than leaving an unattended process. Host startup/exit errors remain visible on
