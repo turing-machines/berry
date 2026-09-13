@@ -11,6 +11,7 @@
   },
   "files": [
     "dist",
+    "scripts/vendor",
     "README.md",
     "ARCHITECTURE.md"
   ],
@@ -18,6 +19,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "postinstall": "node scripts/vendor/genai.cjs",
     "build": "node scripts/build.ts",
     "prepack": "npm run build",
     "start": "node main.ts",
@@ -53,11 +55,11 @@
     "mobile:ios": "node scripts/mobile-build.ts ios",
     "mobile:start": "npm --prefix clients/app start",
     "arch": "node scripts/arch-check.ts",
-    "pretest": "npm run arch",
+    "pretest": "node scripts/vendor/genai.cjs && npm run arch",
     "predesktop": "npm run arch"
   },
   "dependencies": {
-    "@google/genai": "^2.22.0",
+    "@google/genai": "2.22.0",
     "@playwright/mcp": "0.0.79",
     "html-to-text": "^10.0.1",
     "htmlparser2": "10.1.0",

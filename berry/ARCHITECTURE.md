@@ -815,7 +815,20 @@ human utterance. Output audio is generated audio, not proof of actual playback.
 Vendor SDKs own their protocols: `openai` Realtime and `@google/genai` Live.
 OpenAI disables automatic responses and uses an explicit input window on each
 response, with native microphone-item references only while they remain visible.
-Gemini has automatic speech turns and a session-level tool table. Its adapter
+Gemini 3.1 has automatic speech turns and a session-level tool table. Its adapter
+seeds historical roles once with the SDK history configuration; subsequent text
+uses realtime input and function receipts use native tool responses. Native
+function schemas declare concrete types. Values outside the vendor's schema
+subset use reversible JSON text, decoded before Processor admission and encoded
+again when projecting historical calls. Original tool schemas remain authoritative;
+no function name or machine tool receives a special provider-side implementation.
+Native call IDs, names and encoded arguments belong to the provider continuation;
+Processor may resolve an addressed call to a differently named target. Receipt
+correlation follows invocation order and native identity, never target-name equality.
+If Processor refuses a native call before admitting its invocation, that call is
+absent from the compiled window. The adapter replaces the stale provider session
+from that window instead of leaving it waiting for a nonexistent tool receipt.
+Its adapter
 retains the conversation prefix and native IDs; changed tools or removed dialogue
 require a fresh SDK connection seeded from the current window. Ephemeral,
 host-enforced execution gauges are excluded from Gemini's persistent dialogue;
@@ -828,7 +841,11 @@ Gemini's SDK setup wait runs in a bounded worker resource because its Session
 handle is unavailable until setup completes. Terminating that resource releases
 even an unfinished handshake; worker placement changes no frame or model
 semantics. PCM queues, response bytes, setup, generation and session durations
-have explicit bounds. Old-connection callbacks are fenced during replacement.
+have explicit bounds. The pinned Google SDK's missing history-field projection
+is corrected by one hash-verified installation patch shared by source installs,
+Desktop packaging and hosted images. It never replaces the SDK's connection,
+authentication or message handling; changing SDK bytes requires reviewing the patch.
+Old-connection callbacks are fenced during replacement.
 Gemini speech settles at `turnComplete`, including trailing usage, rather than
 `generationComplete`; tool batches settle on their structural call event.
 An explicitly completed silent response also releases a pending generation;

@@ -28,6 +28,7 @@ cpSync(join(root, "clients", "desktop", "runtime-child.cjs"), join(runtime, "run
 const require = createRequire(import.meta.url)
 const npm = process.env["npm_execpath"] ?? require.resolve("npm/bin/npm-cli.js")
 run(process.execPath, [npm, "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], runtime)
+run(process.execPath, [join(runtime, "dist", "vendor", "genai.cjs"), runtime], runtime)
 
 // The same vendor Node distribution executes the backend and installed tools.
 // Users do not need Node, npm, a dev checkout, WSL or Docker on their computer.

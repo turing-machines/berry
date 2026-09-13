@@ -4,6 +4,7 @@ import type { AddressFormat, Context, Generation, GenerationItem, GenerationOpti
 import { jsonText, type Json } from "../../../utils/json.ts"
 import { GeminiLiveConnection } from "./live-connection.ts"
 import { GeminiLiveContext, liveContinuation, type NativeCall } from "./live-context.ts"
+import { GeminiLiveInput } from "./live-input.ts"
 
 type Options = LiveOptions & Readonly<{ key: string; model: string; endpoint?: string; maxOutput: number; maxRequestBytes: number; timeoutMs: number; addressFormat: AddressFormat; modalities: ModalityDefinition }>
 type Pending = { resolve: (generation: Generation) => void; reject: (error: Error) => void }
@@ -34,6 +35,8 @@ export class GeminiLiveSession implements LiveSession {
   readonly #heard = new Set<string>()
   readonly #cancelled = new Set<string>()
   #wire: GeminiLiveConnection | undefined
+  #input: GeminiLiveInput | undefined
+  #awaitingCalls: readonly NativeCall[] = []
   #epoch = ""
   #ended: Error | undefined
   #pending: Pending | undefined
@@ -99,7 +102,7 @@ export class GeminiLiveSession implements LiveSession {
     signal?.addEventListener("abort", abort, { once: true })
     try {
       const config = this.#context.configuration(context, this.#options.voice ?? "Aoede", this.#options.maxOutput)
-      if (this.#context.changed(context, config)) {
+      if (this.#context.changed(context, config) || (!this.#queued && !this.#context.contains(context, this.#epoch, this.#awaitingCalls))) {
         this.#emit({ kind: "cut" })
         this.#queued = undefined
         await this.#connect(context)
@@ -137,12 +140,12 @@ export class GeminiLiveSession implements LiveSession {
 
   #dispatch(tail: ReturnType<GeminiLiveContext["tail"]>): Promise<Generation> {
     const responses = tail.responses.filter(response => response.id === undefined || !this.#cancelled.has(response.id))
-    if (!tail.turns.length && !responses.length && !this.#automatic && !this.#dirty) return Promise.resolve({ items: [], finishReason: "yield" })
+    if (!tail.turns.length && !responses.length && !this.#input?.pending && !this.#automatic && !this.#dirty) return Promise.resolve({ items: [], finishReason: "yield" })
     return new Promise<Generation>((resolve, reject) => {
       this.#pending = { resolve, reject }
       try {
-        if (tail.turns.length) this.#wire!.content({ turns: tail.turns, turnComplete: responses.length === 0 })
-        if (responses.length) this.#wire!.tools({ functionResponses: responses })
+        this.#input!.write(tail.turns, responses)
+        if (responses.length) this.#awaitingCalls = []
       } catch (error) { this.#end(error) }
     })
   }
@@ -157,6 +160,7 @@ export class GeminiLiveSession implements LiveSession {
     this.#heard.clear()
     this.#cancelled.clear()
     this.#automatic = false
+    this.#awaitingCalls = []
     this.#clearTurn()
     const config = this.#context.configuration(context, this.#options.voice ?? "Aoede", this.#options.maxOutput)
     this.#context.reset(config)
@@ -167,6 +171,7 @@ export class GeminiLiveSession implements LiveSession {
       fault: error => { if (this.#epoch === epoch) this.#end(error) },
     })
     if (this.#ended) { this.#wire.close(); throw this.#ended }
+    this.#input = new GeminiLiveInput(this.#wire, this.#context.tail(context, epoch, this.#heard).turns)
     for (const pcm16 of this.#backlog) this.#wire.input({ audio: { mimeType: "audio/pcm;rate=16000", data: Buffer.from(pcm16).toString("base64") } })
     this.#backlog = []
     this.#backlogBytes = 0
@@ -223,12 +228,12 @@ export class GeminiLiveSession implements LiveSession {
       const items: GenerationItem[] = this.#outputText ? [{ kind: "text", text: this.#outputText }] : []
       const native: NativeCall[] = []
       for (const call of event.toolCall.functionCalls) {
-        if (call.id !== undefined && this.#cancelled.has(call.id)) continue
+        if (this.#interrupted || (call.id !== undefined && this.#cancelled.has(call.id))) continue
         if (!call.name || !call.id || native.some(held => held.id === call.id)) throw new Error("Invalid Gemini function call identity")
-        const args = call.args ?? {}
+        const args = this.#context.arguments(call.name, (call.args ?? {}) as Json)
         jsonText(args as Json)
         items.push({ kind: "call", tool: call.name, arguments: args as Json })
-        native.push({ name: call.name, id: call.id })
+        native.push({ name: call.name, id: call.id, args: (call.args ?? {}) as Record<string, Json> })
       }
       this.#settle(items, native)
     } else if (content?.turnComplete && (this.#pending || this.#dirty || this.#interrupted || this.#automatic || this.#inputText)) {
@@ -251,6 +256,7 @@ export class GeminiLiveSession implements LiveSession {
   }
 
   #settle(items: readonly GenerationItem[], native: readonly NativeCall[]): void {
+    this.#awaitingCalls = native
     const generation: Generation = { items: this.#interrupted ? [] : items, finishReason: !this.#interrupted && native.length ? "tool" : "yield",
       continuation: liveContinuation(this.#epoch, this.#interrupted ? [] : native), ...(this.#usage === undefined ? {} : { usage: this.#usage }) }
     const pending = this.#pending

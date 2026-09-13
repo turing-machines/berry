@@ -25,10 +25,10 @@ providers:
     auth_env: OPENROUTER_API_KEY
 
 models:
-  # https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash-native-audio-preview-12-2025
+  # https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-live-preview
   gemini-live:
     provider: gemini
-    wire: gemini-2.5-flash-native-audio-preview-12-2025
+    wire: gemini-3.1-flash-live-preview
     interaction: live
     modalities: {input: [text, image, audio, video], output: [text, audio]}
     context: 131072

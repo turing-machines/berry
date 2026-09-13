@@ -32,7 +32,7 @@ export class BuildInputs {
   public(): Readonly<{ runtime: string; glass: string; desktop: Record<string, string> }> {
     const recipe = this.hash("build-inputs", path => ["scripts/build-inputs.ts", "scripts/ci-plan.ts"].includes(path))
     const runtime = this.hash("runtime", path => /^(adapters|compiler|composition|indexer|memory|processor|programs|server|utils|world|seed|catalog)\//.test(path)
-      || /^[^/]+\.(ts|json)$/.test(path) || path === "scripts/build.ts", [recipe])
+      || /^[^/]+\.(ts|json)$/.test(path) || path === "scripts/build.ts" || path.startsWith("scripts/vendor/"), [recipe])
     const glass = this.hash("glass", path => (path.startsWith("clients/app/") && !/\.(md|test\.tsx?|native\.tsx?)$/.test(path) && !path.endsWith("/eas.json"))
       || path === "server/wire.ts" || path.startsWith("utils/"), [recipe])
     const desktop: Record<string, string> = {}

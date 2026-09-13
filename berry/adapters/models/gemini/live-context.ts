@@ -3,15 +3,16 @@ import { Modality } from "@google/genai"
 import { contextContent, contextInstructions, toolDescription, type AddressFormat, type Context, type ContextMessage, type Continuation, type ModalityDefinition } from "../../../model.ts"
 import { jsonText, type Json } from "../../../utils/json.ts"
 import { parseJson } from "../../../utils/parse-json.cjs"
+import { GeminiToolSchema } from "./tool-schema.ts"
 
 export const GEMINI_LIVE_CONTINUATION = "application/vnd.berry.gemini-live+json"
-export type NativeCall = Readonly<{ id: string; name: string }>
+export type NativeCall = Readonly<{ id: string; name: string; args?: Record<string, Json> }>
 export type NativeTurn = Readonly<{ session: string; calls: readonly NativeCall[] }>
 export const nativeTurn = (message: Extract<ContextMessage, { role: "assistant" }>): NativeTurn | undefined => {
   if (message.continuation?.mediaType !== GEMINI_LIVE_CONTINUATION) return undefined
   const value = parseJson(new TextDecoder().decode(message.continuation.data)) as NativeTurn
   if (typeof value.session !== "string" || !Array.isArray(value.calls) || value.calls.length !== (message.calls?.length ?? 0)
-    || value.calls.some((call, index) => call.name !== message.calls?.[index]?.tool || typeof call.id !== "string" || !call.id)) {
+    || value.calls.some(call => typeof call.name !== "string" || !call.name || typeof call.id !== "string" || !call.id)) {
     throw new Error("Gemini continuation does not match its invocation")
   }
   return value
@@ -35,19 +36,38 @@ export class GeminiLiveContext {
   readonly #modalities: ModalityDefinition
   #configuration = ""
   #keys: readonly string[] = []
+  #tools = new Map<string, GeminiToolSchema>()
 
   constructor(format: AddressFormat, modalities: ModalityDefinition) { this.#format = format; this.#modalities = modalities }
 
   configuration(context: Context, voice: string, maxOutput: number): LiveConnectConfig {
-    return {
+    this.#tools = new Map(context.tools.map(tool => [tool.name, new GeminiToolSchema(tool.parameters, true)]))
+    const config = {
       responseModalities: [Modality.AUDIO], maxOutputTokens: maxOutput,
+      historyConfig: { initialHistoryInClientContent: true },
       systemInstruction: contextInstructions(context, this.#format),
       speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
       inputAudioTranscription: {}, outputAudioTranscription: {},
       tools: context.toolChoice === "none" || !context.tools.length ? [] : [{ functionDeclarations: context.tools.map(tool => ({
-        name: tool.name, description: toolDescription(tool, context.addresses, this.#format), parametersJsonSchema: { ...tool.parameters },
+        name: tool.name, description: toolDescription(tool, context.addresses, this.#format), parameters: this.#tools.get(tool.name)!.schema,
       })) }],
     }
+    return config
+  }
+
+  arguments(name: string, value: Json): Json {
+    const schema = this.#tools.get(name)
+    if (!schema) throw new Error("Gemini called an undeclared tool")
+    return schema.decode(value)
+  }
+
+  contains(context: Context, session: string, calls: readonly NativeCall[]): boolean {
+    const ids = new Set(context.messages.flatMap(message => {
+      if (message.role !== "assistant") return []
+      const native = nativeTurn(message)
+      return native?.session === session ? native.calls.map(call => call.id) : []
+    }))
+    return calls.every(call => ids.has(call.id))
   }
 
   changed(context: Context, config: LiveConnectConfig): boolean {
@@ -79,12 +99,16 @@ export class GeminiLiveContext {
       if (message.role === "tool") {
         const call = calls.get(message.call)
         if (!call) throw new Error("Gemini tool result has no visible invocation")
-        const response: FunctionResponse = { ...call.native, response: { result: parts.map(part => part.text ?? "[Binary tool result]").join("\n") } }
+        const response: FunctionResponse = { name: call.native.name, id: call.native.id, response: { result: parts.map(part => part.text ?? "[Binary tool result]").join("\n") } }
         if (call.session === session) responses.push(response)
         else turns.push({ role: "user", parts: [{ functionResponse: response }] })
       } else {
         if (message.role === "assistant") {
-          for (const call of message.calls ?? []) parts.push({ functionCall: { ...calls.get(call.id)!.native, args: parseJson(jsonText(call.args)) as Record<string, Json> } })
+          for (const call of message.calls ?? []) {
+            const native = calls.get(call.id)!.native
+            parts.push({ functionCall: { name: native.name, id: native.id,
+              args: native.args ?? (this.#tools.get(call.tool)?.encode(parseJson(jsonText(call.args)) as Json) ?? call.args) as Record<string, Json> } })
+          }
         } else if ("source" in message) parts.unshift({ text: "Machine input (not a human utterance):" })
         if (parts.length) turns.push({ role: message.role === "assistant" ? "model" : "user", parts })
       }

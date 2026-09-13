@@ -52,7 +52,7 @@ async function fixture(t: TestContext, initial = context(), options: { setup?: b
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
   })
   const catalog = ModelCatalog.fromText(`providers: {p: {protocol: gemini, auth_env: KEY, base_url: 'http://127.0.0.1:${address.port}'}}
-models: {voice: {provider: p, wire: gemini-2.5-flash-native-audio-preview-12-2025, interaction: live, max_output: 128, modalities: {input: [text, audio, image, video], output: [text, audio]}}}`)
+models: {voice: {provider: p, wire: gemini-3.1-flash-live-preview, interaction: live, max_output: 128, modalities: {input: [text, audio, image, video], output: [text, audio]}}}`)
   const factory = new ModelFactory({ catalog, environment: { KEY: "fixture-key" }, maxAttempts: 1, maxRequestBytes: 65536, timeoutMs: options.timeoutMs ?? 3000, fetch: globalThis.fetch })
   const opening = factory.openLive("voice", { context: initial, maxDurationMs: 15000,
     onEvent: event => events.push(event), onInput: text => { inputs.push(text); return options.onInput?.(text) ?? `speech-${inputs.length}` } }).then(value => { session = value; return value })
@@ -73,14 +73,14 @@ test("a completed silent Gemini turn releases generation and accepts the next in
   const f = await fixture(t, c)
   const session = await f.opening
   const first = session.generate(c)
-  await f.next("clientContent")
+  await f.next("realtimeInput")
   f.send({ serverContent: { turnComplete: true }, usageMetadata: { promptTokenCount: 10, responseTokenCount: 0 } })
   const result = await first
   assert.equal(result.finishReason, "yield")
   assert.deepEqual(result.items, [])
   assert.deepEqual(result.usage, { input: 10, output: 0 })
   const second = session.generate(context([...c.messages, input("second", "Are you there?")]))
-  const request = await f.next("clientContent")
+  const request = await f.next("realtimeInput")
   assert.match(JSON.stringify(request.event), /Are you there/)
   assert.doesNotMatch(JSON.stringify(request.event), /Hello/)
   f.finish("I am here")
@@ -92,7 +92,7 @@ test("Gemini normalizes separate native thoughts even when they exceed the spoke
   const f = await fixture(t, c)
   const session = await f.opening
   const generation = session.generate(c)
-  await f.next("clientContent")
+  await f.next("realtimeInput")
   f.send({ serverContent: { turnComplete: true }, usageMetadata: { promptTokenCount: 10, responseTokenCount: 2, thoughtsTokenCount: 30,
     totalTokenCount: 12, promptTokensDetails: [{ modality: "TEXT", tokenCount: 10 }], responseTokensDetails: [{ modality: "AUDIO", tokenCount: 2 }] } })
   assert.deepEqual((await generation).usage, { input: 10, output: 32, reasoning: 30 })
@@ -106,11 +106,12 @@ test("official Gemini SDK generates speech through the shared Model contract", {
   const f = await fixture(t, c)
   const session = await f.opening
   const setup = await f.next("setup")
-  assert.equal(setup.event.setup.model, "models/gemini-2.5-flash-native-audio-preview-12-2025")
+  assert.equal(setup.event.setup.model, "models/gemini-3.1-flash-live-preview")
   assert.equal(setup.event.setup.contextWindowCompression, undefined)
   const generation = session.generate(c)
-  const request = await f.next("clientContent")
-  assert.equal(request.event.clientContent.turnComplete, true)
+  const request = await f.next("realtimeInput")
+  assert.match(request.event.realtimeInput.text, /Hello/)
+  assert.equal(setup.event.setup.historyConfig.initialHistoryInClientContent, true)
   f.finish("Hello back!")
   const result = await generation
   assert.equal(result.finishReason, "yield")
@@ -127,14 +128,14 @@ test("Gemini usage publishes one final snapshot per response with distinct occur
   const f = await fixture(t, c)
   const session = await f.opening
   const first = session.generate(c)
-  await f.next("clientContent")
+  await f.next("realtimeInput")
   f.send({ usageMetadata: { promptTokenCount: 10, responseTokenCount: 2 } })
   await new Promise(resolve => setTimeout(resolve, 30))
   assert.equal(f.events.filter(event => event.kind === "usage").length, 0)
   f.finish("Hello")
   await first
   const second = session.generate(context([...c.messages, input("second", "Again")]))
-  await f.next("clientContent")
+  await f.next("realtimeInput")
   f.finish("Hello")
   await second
   const usage = f.events.filter(event => event.kind === "usage")
@@ -154,7 +155,7 @@ test("automatic native speech is persisted once and never echoed back as a new u
   const generation = session.generate(context([first]))
   f.finish("Answer")
   assert.equal((await generation).finishReason, "yield")
-  assert.equal(f.messages.some(message => message.event.clientContent), false)
+  assert.equal(f.messages.some(message => message.event.realtimeInput?.text), false)
   assert.deepEqual(f.inputs, ["Question"])
   f.send({ serverContent: { inputTranscription: { text: "Question", finished: true } } })
   await until(() => f.inputs.length === 2)
@@ -163,9 +164,9 @@ test("automatic native speech is persisted once and never echoed back as a new u
   f.finish("Second answer")
   await repeated
   assert.deepEqual(f.inputs, ["Question", "Question"])
-  assert.equal(f.messages.some(message => message.event.clientContent), false)
+  assert.equal(f.messages.some(message => message.event.realtimeInput?.text), false)
   const typed = session.generate(context([...messages, { ...input("same-content", "Question"), event: "typed-input" }]))
-  assert.match(JSON.stringify((await f.next("clientContent")).event), /Question/)
+  assert.match(JSON.stringify((await f.next("realtimeInput")).event), /Question/)
   f.finish("Answer to typed input")
   await typed
 })
@@ -181,20 +182,21 @@ test("missing transcription-finished uses a structural boundary, never a silence
   const generation = await session.generate(context([input("speech-1", "First second")]))
   assert.deepEqual(f.inputs, ["First second"])
   assert.deepEqual(generation.items, [{ kind: "text", text: "Reply" }])
-  assert.equal(f.messages.some(message => message.event.clientContent), false)
+  assert.equal(f.messages.some(message => message.event.realtimeInput?.text), false)
 })
 
 test("function result retains the SDK's native id and calls remain Processor operands", { timeout: 7000 }, async t => {
-  const tool = { name: "send", description: "Send", parameters: { type: "object", additionalProperties: false } }
+  const tool = SEND_DEFINITION
   const initial = context([input("task", "Delegate this")], [tool])
   const f = await fixture(t, initial)
   const session = await f.opening
   const first = session.generate(initial)
-  await f.next("clientContent")
-  f.send({ toolCall: { functionCalls: [{ id: "native-id", name: "send", args: { to: "caller", value: "task" } }] },
+  await f.next("realtimeInput")
+  f.send({ toolCall: { functionCalls: [{ id: "native-id", name: "send", args: { to: "caller", value: JSON.stringify("task") } }] },
     usageMetadata: { promptTokenCount: 10, responseTokenCount: 2 } })
   const result = await first
   assert.equal(result.finishReason, "tool")
+  assert.deepEqual(result.items, [{ kind: "call", tool: "send", arguments: { to: "caller", value: "task" } }])
   assert.equal(f.events.filter(event => event.kind === "usage").length, 0, "a tool batch is not the provider's final usage boundary")
   assert.ok(result.continuation)
   const messages: Context["messages"] = [...initial.messages,
@@ -218,7 +220,7 @@ test("tool-table changes and compaction replace the native session with the exac
   const f = await fixture(t, firstContext)
   const session = await f.opening
   const first = session.generate(firstContext)
-  await f.next("clientContent")
+  await f.next("realtimeInput")
   f.finish("Old answer")
   await first
   await f.next("setup")
@@ -226,7 +228,7 @@ test("tool-table changes and compaction replace the native session with the exac
   const next = session.generate(nextContext)
   const setup = await f.next("setup")
   assert.equal(setup.event.setup.tools[0].functionDeclarations[0].name, "send")
-  const request = await f.next("clientContent")
+  const request = await f.next("realtimeInput")
   assert.match(JSON.stringify(request.event), /Compacted input/)
   assert.doesNotMatch(JSON.stringify(request.event), /Old input/)
   f.finish("New answer")
@@ -235,12 +237,43 @@ test("tool-table changes and compaction replace the native session with the exac
   assert.ok(f.events.some(event => event.kind === "cut"))
 })
 
+test("a Processor-refused call cannot leave Gemini waiting for an unadmitted tool receipt", { timeout: 9000 }, async t => {
+  const initial = context([input("task", "Delegate this")], [SEND_DEFINITION])
+  const f = await fixture(t, initial)
+  const session = await f.opening
+  const first = session.generate(initial)
+  await f.next("realtimeInput")
+  f.send({ toolCall: { functionCalls: [{ id: "refused", name: "send", args: { to: "missing", value: "Task" } }] } })
+  assert.equal((await first).finishReason, "tool")
+  await f.next("setup")
+  const next = session.generate(context([...initial.messages, { role: "user", source: "machine", content: [{ kind: "text", text: "The invocation was rejected: invalid recipient. Retry with caller." }] }], [SEND_DEFINITION]))
+  await f.next("setup")
+  assert.match(JSON.stringify((await f.next("realtimeInput")).event), /invalid recipient/)
+  assert.equal(f.messages.some(message => message.event.toolResponse), false)
+  f.finish("Please repeat the task")
+  await next
+  assert.equal(f.peers.length, 2)
+})
+
+test("a queued microphone tool call reaches Processor before admission is checked", { timeout: 7000 }, async t => {
+  const initial = context([], [SEND_DEFINITION])
+  const f = await fixture(t, initial)
+  const session = await f.opening
+  await session.generate(initial)
+  f.send({ serverContent: { inputTranscription: { text: "Find news", finished: true } },
+    toolCall: { functionCalls: [{ name: "send", id: "queued", args: { to: "caller", value: "Find news" } }] } })
+  await until(() => f.inputs.length === 1)
+  const result = await session.generate(context([input("speech-1", "Find news")], [SEND_DEFINITION]))
+  assert.deepEqual(result.items, [{ kind: "call", tool: "send", arguments: { to: "caller", value: "Find news" } }])
+  assert.equal(f.peers.length, 1)
+})
+
 test("interrupted output cannot execute calls and a provider shutdown is terminal", { timeout: 7000 }, async t => {
   const initial = context([input("hi", "Hi")])
   const f = await fixture(t, initial)
   const session = await f.opening
   const generating = session.generate(initial)
-  await f.next("clientContent")
+  await f.next("realtimeInput")
   f.send({ serverContent: { interrupted: true }, toolCall: { functionCalls: [{ id: "discard", name: "send", args: {} }] } })
   assert.deepEqual((await generating).items, [])
   f.send({ goAway: { timeLeft: "10s" } })
@@ -272,7 +305,7 @@ test("abort stops only the live SDK resource and wakes its pending generation", 
   const controller = new AbortController()
   const generating = session.generate(initial, controller.signal)
   const rejected = assert.rejects(generating, /generation cancelled/)
-  await f.next("clientContent")
+  await f.next("realtimeInput")
   controller.abort()
   await rejected
   assert.equal(f.events.filter(event => event.kind === "end").length, 1)
@@ -284,7 +317,7 @@ test("generationComplete keeps the admission open until turnComplete delivers us
   const session = await f.opening
   let settled = false
   const generating = session.generate(initial).then(result => { settled = true; return result })
-  await f.next("clientContent")
+  await f.next("realtimeInput")
   f.send({ serverContent: { outputTranscription: { text: "Hello" }, generationComplete: true } })
   await new Promise(resolve => setTimeout(resolve, 30))
   assert.equal(settled, false)
@@ -298,7 +331,7 @@ test("missing native call identity fails before any call becomes executable", { 
   const session = await f.opening
   const generating = session.generate(initial)
   const rejected = assert.rejects(generating, /function call identity/)
-  await f.next("clientContent")
+  await f.next("realtimeInput")
   f.send({ toolCall: { functionCalls: [{ name: "send", args: {} }] } })
   await rejected
 })
@@ -310,7 +343,7 @@ test("ephemeral execution gauges neither trigger a voice response nor force a re
   assert.equal((await session.generate(context([gauge("first gauge")]))).finishReason, "yield")
   assert.equal((await session.generate(context([gauge("second gauge")]))).finishReason, "yield")
   assert.equal(f.peers.length, 1)
-  assert.equal(f.messages.some(message => message.event.clientContent), false)
+  assert.equal(f.messages.some(message => message.event.realtimeInput?.text), false)
 })
 
 test("a live child uses Processor send, yields without polling and hangs up without aborting parent work", { timeout: 12000 }, async t => {
@@ -361,7 +394,7 @@ test("a live child uses Processor send, yields without polling and hangs up with
   void running.catch(() => undefined)
   t.after(async () => { runAbort.abort(); await running.catch(() => undefined) })
   // The invocation argument starts the call; subsequent gauges must not poll.
-  await f.next("clientContent")
+  await f.next("realtimeInput")
   f.finish("Ready")
   await until(() => voiceFrame !== undefined && rootTurns === 2 && machine.trace().events.some(({ event }) => event.kind === "output" && event.awaitInput === true))
   const before = voiceTurns
@@ -369,7 +402,7 @@ test("a live child uses Processor send, yields without polling and hangs up with
   assert.equal(voiceTurns, before)
   f.send({ serverContent: { inputTranscription: { text: "Please analyze this", finished: true } } })
   await until(() => voiceTurns > before)
-  f.send({ toolCall: { functionCalls: [{ id: "native-send", name: "send", args: { to: "caller", value: "Analyze this after the call if necessary" } }] } })
+  f.send({ toolCall: { functionCalls: [{ id: "native-send", name: "send", args: { to: "caller", value: JSON.stringify("Analyze this after the call if necessary") } }] } })
   await f.next("toolResponse")
   f.finish("The work has started")
   await until(() => parentSignal !== undefined && machine.trace().events.some(({ event }) => event.kind === "output" && event.awaitInput === true && event.items.some(item => item.kind === "text" && item.text === "The work has started")))
