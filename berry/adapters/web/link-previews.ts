@@ -3,6 +3,7 @@ import type { LinkPreviews } from "../../server/link-preview.ts"
 import type { WireLinkPreview } from "../../server/wire.ts"
 import { imageType, dataUrl } from "../../utils/media.ts"
 import type { PublicReader } from "./public-http.ts"
+import { OEmbedMetadata, type PreviewMetadata } from "./oembed.ts"
 
 const clean = (value: string, limit: number): string => value.replace(/[\x00-\x1f\x7f]/g, " ").replace(/\s+/g, " ").trim().slice(0, limit)
 
@@ -28,9 +29,10 @@ export function pageMetadata(html: string): { title: string; description: string
 /** A small per-machine presentation cache. No cookies, graph writes or third-party client requests. */
 export class WebLinkPreviews implements LinkPreviews {
   readonly #http: PublicReader
+  readonly #oembed: OEmbedMetadata
   readonly #cache = new Map<string, { expires: number; value: Promise<WireLinkPreview | null> }>()
   #active = 0
-  constructor(http: PublicReader) { this.#http = http }
+  constructor(http: PublicReader) { this.#http = http; this.#oembed = new OEmbedMetadata(http) }
 
   read(raw: string): Promise<WireLinkPreview | null> {
     let url: URL
@@ -44,7 +46,10 @@ export class WebLinkPreviews implements LinkPreviews {
     if (held && held.expires > Date.now()) return held.value
     if (this.#active >= 4) return Promise.resolve(null)
     this.#active++
-    const value = this.#read(url).catch(() => null).finally(() => { this.#active-- })
+    const value = this.#read(url).catch(() => null).then(result => {
+      if (!result && this.#cache.get(url.href)?.value === value) this.#cache.delete(url.href)
+      return result
+    }).finally(() => { this.#active-- })
     this.#cache.delete(url.href)
     while (this.#cache.size >= 32) this.#cache.delete(this.#cache.keys().next().value!)
     this.#cache.set(url.href, { value, expires: Date.now() + 10 * 60_000 })
@@ -53,18 +58,24 @@ export class WebLinkPreviews implements LinkPreviews {
 
   async #read(url: URL): Promise<WireLinkPreview | null> {
     const signal = AbortSignal.timeout(8_000)
-    const page = await this.#http.read(url, 512 * 1024, signal)
-    if (page.type !== "text/html" && page.type !== "application/xhtml+xml") return null
-    const metadata = pageMetadata(new TextDecoder().decode(page.bytes))
+    let metadata: PreviewMetadata | undefined
+    let base = url.href
+    try { metadata = await this.#oembed.read(url, signal) } catch { /* Ordinary page metadata remains a fallback. */ }
+    if (!metadata?.title) {
+      const page = await this.#http.read(url, 512 * 1024, signal)
+      if (page.type !== "text/html" && page.type !== "application/xhtml+xml") return null
+      base = page.url
+      metadata = pageMetadata(new TextDecoder().decode(page.bytes))
+    }
     if (!metadata.title && !metadata.description) return null
     let image: string | undefined
     if (metadata.image) {
       try {
-        const resource = await this.#http.read(new URL(metadata.image, page.url), 256 * 1024, signal)
+        const resource = await this.#http.read(new URL(metadata.image, base), 256 * 1024, signal)
         const type = imageType(resource.bytes)
         if (resource.complete && type && ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(type)) image = dataUrl({ data: resource.bytes, mediaType: type })
       } catch { /* A missing thumbnail does not discard useful page metadata. */ }
     }
-    return { url: url.href, site: url.hostname, title: metadata.title || url.hostname, description: metadata.description, ...(image ? { image } : {}) }
+    return { url: url.href, site: url.hostname, title: clean(metadata.title, 200) || url.hostname, description: clean(metadata.description, 300), ...(image ? { image } : {}) }
   }
 }

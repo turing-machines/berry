@@ -2174,6 +2174,13 @@ The client uses one Markdown parse to identify publication, displays images inli
 and appends one tile per remaining published address. An inline image is not also
 a tile, including when the file is linked again later in the same message. Native
 data parts use the same attachment reader. No display entity enters Memory.
+Consecutive tool calls across model turns and receipts share one collapsed
+activity row with counts and current status. Operator input, visible assistant
+text and media are ordering boundaries; grouping never moves work across them.
+Expanding the row exposes each call's arguments and exact displayed receipt.
+The first call supplies a stable row identity as work arrives; display grouping
+does not rewrite conversation events or tool lifecycles. Missing receipts after
+the run stops remain incomplete, never implicitly successful.
 The Context wire keeps the model's content unchanged and adds display-only media
 references derived from each standing message value: image bytes or canonical
 Content with bound data edges. The model's image count and byte limits cannot hide
@@ -2278,6 +2285,17 @@ location only; it never changes the session's authority or exposes its host toke
 A session has one reserved host and one driver. It remaps command IDs at that
 boundary and retires pending replies when the driver changes; a late reply
 cannot satisfy a new driver's reuse of the same native ID.
+Preview provider metadata uses bounded anonymous public egress, including oEmbed
+for supported video links whose watch pages may bury metadata beyond the HTML
+budget. Embedded provider HTML is never rendered. Navigation preserves the
+original shared timestamp. A failed preview is not retained as a successful
+cache entry and can be retried on a subsequent read.
+
+Raw calls transport the target's parameter value without changing its schema.
+Connected object-parameter tools refuse positional arrays with their declared
+schema so the next generation can repair the call even after compaction removed
+the named tool. Browser and file tools use the same argument boundary.
+
 The workspace owns opening the browser pane. The pane shows the standing
 tabs and their page controls, without a second URL-entry and browser-opening bar.
 Glass keeps inactive Desktop browser tabs laid out at the pane's dimensions; selecting a

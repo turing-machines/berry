@@ -42,9 +42,12 @@ test("Glass previews documents and plays uploaded media without restoring accept
   const argument = memory.append(new TextEncoder().encode("{}"), [])
   let fail!: (reason: Error) => void
   let generations = 0
-  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 8192, model: () => ({ generate: () => ++generations === 1
-    ? new Promise<never>((_, reject) => { fail = reject })
-    : Promise.resolve({ items: [{ kind: "text" as const, text: "[Shared resource](https://example.org/shared)" }], finishReason: "stop" as const }) }) })
+  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 8192, model: () => ({ generate: () => {
+    const step = ++generations
+    if (step === 1) return new Promise<never>((_, reject) => { fail = reject })
+    if (step === 2 || step === 3) return Promise.resolve({ items: (step === 2 ? ["first", "second"] : ["third"]).map(value => ({ kind: "call" as const, tool: "store", arguments: { value } })), finishReason: "tool" as const })
+    return Promise.resolve({ items: [{ kind: "text" as const, text: "[Shared resource](https://example.org/shared)" }], finishReason: "stop" as const })
+  } }) })
   machine.start(exportBundle(memory, target), argument)
   const world = new World(machine, { maxSteps: 8 })
   let previewReads = 0
@@ -104,6 +107,14 @@ test("Glass previews documents and plays uploaded media without restoring accept
   await page.getByLabel("Send", { exact: true }).click()
   await page.locator("audio").waitFor()
   await page.locator("video").waitFor()
+  const activity = page.getByRole("button", { name: "Show 3 tool calls", exact: true })
+  await activity.waitFor()
+  assert.equal(await page.getByRole("button", { name: "Show store", exact: true }).count(), 0)
+  await activity.click()
+  assert.equal(await page.getByRole("button", { name: "Show store", exact: true }).count(), 3)
+  await page.getByRole("button", { name: "Show store", exact: true }).first().click()
+  await page.getByText('"first"', { exact: false }).first().waitFor()
+  await page.getByRole("button", { name: "Hide 3 tool calls", exact: true }).click()
   for (const selector of ["audio", "video"]) {
     const player = page.locator(selector)
     await page.waitForFunction(element => (element as unknown as PlayingMedia).readyState >= 2, await player.elementHandle())

@@ -1,8 +1,8 @@
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Tool, ToolInvocation } from "../processor/invocation.ts"
-import { appendValue } from "../processor/invocation.ts"
-import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
+import { appendValue, argumentObject } from "../processor/invocation.ts"
+import { isJsonObject, type Json } from "../utils/json.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import { externalHttpUrl } from "../utils/url.cjs"
 
@@ -231,9 +231,7 @@ export class Browsers implements Tool {
   }
 
   async execute(memory: Memory, invocation: ToolInvocation, signal?: AbortSignal): Promise<Address> {
-    const block = memory.get(invocation.argument)
-    const args = block === undefined ? undefined : decodeJson(block.data())
-    if (!isJsonObject(args)) throw new Error("browser args must be an object")
+    const args = argumentObject(memory, invocation.argument, this.definition)
     let result: Json
     if (args["action"] === "list") result = this.list().map(({ host: _host, ...session }) => session)
     else if (args["action"] === "close" && typeof args["session"] === "string") {

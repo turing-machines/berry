@@ -4,6 +4,8 @@ import { ActivityIndicator, Pressable, ScrollView, Text, View, type NativeScroll
 import type { MediaEntry } from "./attachments.tsx"
 import { Composer } from "./composer.tsx"
 import { FeedRow } from "./rows.tsx"
+import { feedRows } from "./feed-rows.ts"
+import { ToolActivity } from "./tool-activity.tsx"
 import { color, layout, themedStyles } from "./theme"
 import type { MachineHandle } from "./use-machine.ts"
 import type { WireJson } from "../../../server/wire.ts"
@@ -22,7 +24,8 @@ export const ChatPane = ({ machine, onMedia, onScreen }: Readonly<{
   const [atTail, setAtTail] = useState(true)
   const [composerHeight, setComposerHeight] = useState(76)
   const messages = machine.conversation?.messages ?? []
-  const results = useMemo(() => new Map(messages.flatMap((message) => "call" in message ? [[message.call, message] as const] : [])), [messages])
+  const results = useMemo(() => new Map(messages.flatMap((message) => message.role === "tool" ? [[message.call, message] as const] : [])), [messages])
+  const entries = useMemo(() => feedRows(messages), [messages])
   const answers = new Map<string, WireJson[]>()
   for (const message of messages) {
     const report = screenReport(message)
@@ -62,7 +65,9 @@ export const ChatPane = ({ machine, onMedia, onScreen }: Readonly<{
       >
         {machine.conversation === undefined && machine.error === undefined && <Text style={styles.empty}>Connecting to the machine…</Text>}
         {machine.conversation !== undefined && messages.length === 0 && <Text style={styles.empty}>The machine is ready.</Text>}
-        {messages.map(message => <FeedRow key={message.id} message={message} results={results} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} answers={answers.get(message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />)}
+        {entries.map(entry => entry.kind === "calls"
+          ? <ToolActivity key={`calls:${entry.id}`} calls={entry.calls} results={results} busy={machine.busy} />
+          : <FeedRow key={`message:${entry.id}`} message={entry.message} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />)}
         {machine.error !== undefined && <Text selectable style={styles.error}>{machine.error}</Text>}
       </ScrollView>
       <View style={styles.status}>

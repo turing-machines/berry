@@ -2,7 +2,6 @@ import { Ionicons } from "@expo/vector-icons"
 import { useState } from "react"
 import { Platform, Pressable, Text, View, type TextStyle } from "react-native"
 import type { WireMessage, WirePart, WireJson } from "../../../server/wire.ts"
-import { parseJson } from "../../../utils/parse-json.cjs"
 import { dataEntries, Gallery, type MediaEntry } from "./attachments.tsx"
 import { renderMarkdown } from "./prose.ts"
 import { color, font, themedStyles } from "./theme"
@@ -74,10 +73,9 @@ const Content = ({ parts, files = [], assistant, source, onMedia, onScreen, addr
   return <>{words}<Gallery entries={shown} onOpen={index => { const entry = shown[index]; if (entry !== undefined) openAttachment(entry.address) }} /><LinkPreviews text={parts.flatMap(part => part.kind === "text" ? [part.text] : []).join("\n")} load={linkPreview} /></>
 }
 
-export const FeedRow = ({ message, results, source, onMedia, onScreen, answers, onReport, linkPreview }: Readonly<{
+export const FeedRow = ({ message, source, onMedia, onScreen, answers, onReport, linkPreview }: Readonly<{
   linkPreview: PreviewLoader
   message: WireMessage
-  results: ReadonlyMap<string, Extract<WireMessage, { call: string }>>
   source(address: string): string
   onMedia(entries: readonly MediaEntry[], index: number): void
   onScreen(address: string): void
@@ -96,18 +94,6 @@ export const FeedRow = ({ message, results, source, onMedia, onScreen, answers, 
   return (
     <View style={styles.assistantStack}>
       <Content parts={displayParts(message)} files={message.files} assistant source={source} onMedia={onMedia} onScreen={onScreen} {...(message.address === undefined ? {} : { address: message.address })} answers={answers} onReport={onReport} linkPreview={linkPreview} />
-      {(message.calls ?? []).map((call) => {
-        const result = results.get(call.id)
-        const returned = result === undefined ? [] : [result.address, ...result.content.map((part) => part.text ?? (part.kind === "data" ? `${part.mediaType} ${part.address}` : ""))]
-        const running = result?.role === "tool" && result.content.some(part => {
-          if (part.kind !== "text") return false
-          try {
-            const receipt = parseJson(part.text) as { invocation?: unknown; status?: unknown } | null
-            return receipt?.invocation === call.id && receipt.status === "running"
-          } catch { return false }
-        })
-        return <Disclosure key={call.id} label={call.tool} detail={[JSON.stringify(call.args, null, 2), ...returned].join("\n→ ")} pending={result === undefined || running} />
-      })}
     </View>
   )
 }

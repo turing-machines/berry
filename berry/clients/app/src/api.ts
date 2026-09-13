@@ -10,7 +10,10 @@ export class Api {
   linkPreview = (url: string): Promise<WireLinkPreview | null> => {
     const held = this.#previews.get(url)
     if (held && held.expires > Date.now()) return held.value
-    const value = this.#request(`/link-preview?url=${encodeURIComponent(url)}`, undefined, AbortSignal.timeout(10_000)).then(value => value as WireLinkPreview | null).catch(() => null)
+    const value = this.#request(`/link-preview?url=${encodeURIComponent(url)}`, undefined, AbortSignal.timeout(10_000)).then(value => value as WireLinkPreview | null).catch(() => null).then(result => {
+      if (!result && this.#previews.get(url)?.value === value) this.#previews.delete(url)
+      return result
+    })
     this.#previews.delete(url)
     while (this.#previews.size >= 32) this.#previews.delete(this.#previews.keys().next().value!)
     this.#previews.set(url, { value, expires: Date.now() + 10 * 60_000 })

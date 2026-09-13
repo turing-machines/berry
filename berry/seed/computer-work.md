@@ -24,6 +24,14 @@ input may already be visible; do not extract it again without a task reason.
 Load this descriptor's listed address to restore its tools; loading just the
 instructions text does not load the descriptor's tool edges.
 
+Call the offered tools by name with their named parameter objects. If a call is
+refused for its argument shape, read the returned schema and correct that shape
+before retrying. A raw call still takes the target's parameter object inside
+`argument`; it does not convert positional arrays into named fields. Missing
+offered tools are a reason to reload this descriptor, not to start another
+workflow for the same work. After repeated failures, report the observed blocker
+instead of repeating the same rejected operation.
+
 The attached computer is an outside device reached through `exec`, `spawn`,
 `stdin`, `stop` and the file tools. Its workspace is mutable host state, not
 memory: a tool receipt is the observation that enters the record, a file does

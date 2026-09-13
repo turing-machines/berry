@@ -229,7 +229,7 @@ export const argumentObject = (memory: Memory, address: Address, definition: Too
     const head = decodeUtf8(block.data().slice(0, 40), false)
     throw new Error(`${name} argument must be a JSON object of its parameters, and this argument Block is not canonical JSON (${block.data().length} bytes beginning ${JSON.stringify(head)}); to hand a Block's content to a tool, name its sha256: reference in the field that takes one`)
   }
-  if (!isJsonObject(value)) throw new Error(`${name} argument must be a JSON object of its parameters, and this argument is ${Array.isArray(value) ? "an array" : `a ${typeof value === "object" ? "null" : typeof value}`}; pass the parameters as an object`)
+  if (!isJsonObject(value)) throw new Error(`${name} argument must be a JSON object of its parameters, and this argument is ${Array.isArray(value) ? "an array" : `a ${typeof value === "object" ? "null" : typeof value}`}; pass the parameters as an object. Parameter schema: ${jsonText(definition.parameters)}. Use the named tool when offered; otherwise load its descriptor to restore its tools. Raw call.argument must still match this parameter schema.`)
   return readThrough(memory, block, name, definition.parameters, value, "") as Readonly<Record<string, Json>>
 }
 

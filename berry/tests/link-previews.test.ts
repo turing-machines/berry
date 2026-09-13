@@ -4,6 +4,37 @@ import { pageMetadata, WebLinkPreviews } from "../adapters/web/link-previews.ts"
 import { publicAddress, PublicHttp } from "../adapters/web/public-http.ts"
 import { previewLinks } from "../clients/app/src/markdown.ts"
 
+test("YouTube oEmbed preserves the shared timestamp and never embeds provider HTML", async () => {
+  const url = "https://www.youtube.com/watch?v=8gJYpkavusw&t=1869s"
+  const calls: string[] = []
+  const previews = new WebLinkPreviews({ read: async address => {
+    calls.push(address.href)
+    if (address.hostname === "i.ytimg.com") return { url: address.href, type: "image/png", complete: true, bytes: Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10) }
+    assert.equal(address.pathname, "/oembed", "the oversized watch page is not fetched")
+    assert.equal(address.searchParams.get("url"), "https://www.youtube.com/watch?v=8gJYpkavusw")
+    return { url: address.href, type: "application/json", complete: true, bytes: new TextEncoder().encode(JSON.stringify({ version: "1.0", title: "time stopped about three hours ago.", author_name: "Ambient Airlines", thumbnail_url: "https://i.ytimg.com/vi/8gJYpkavusw/hqdefault.jpg", html: "<script>unexpected()</script>" })) }
+  } })
+  const card = await previews.read(url)
+  assert.equal(card?.url, url)
+  assert.equal(card?.title, "time stopped about three hours ago.")
+  assert.equal(card?.description, "Ambient Airlines")
+  assert.match(card?.image ?? "", /^data:image\/png;base64,/)
+  assert.equal(JSON.stringify(card).includes("<script>"), false)
+  assert.equal(calls.length, 2)
+})
+
+test("failed oEmbed falls back to page metadata and transient failures are not retained", async () => {
+  let failed = true
+  const previews = new WebLinkPreviews({ read: async url => {
+    if (url.pathname === "/oembed" || failed) throw new Error("temporarily unavailable")
+    return { url: url.href, type: "text/html", complete: true, bytes: new TextEncoder().encode("<title>Recovered</title>") }
+  } })
+  const url = "https://youtu.be/8gJYpkavusw?t=1869"
+  assert.equal(await previews.read(url), null)
+  failed = false
+  assert.equal((await previews.read(url))?.title, "Recovered")
+})
+
 test("preview extraction follows prose links, deduplicates fragments and excludes code and credentials", () => {
   assert.deepEqual(previewLinks('See https://example.org/a#one and [again](https://example.org/a#two). `https://secret.example`\n\n```\nhttps://code.example\n```\n![image](https://image.example/x.png) https://user:pass@example.org/'), ["https://example.org/a"])
   assert.equal(previewLinks("https://a.example https://b.example https://c.example https://d.example").length, 3)
