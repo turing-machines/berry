@@ -38,7 +38,7 @@ for (const file of files("processor")) {
 }
 
 permit("model.ts", pureUtility)
-permit("public.ts", specifier => ["./composition/runtime.ts", "./composition/live-calls.ts", "./world/call.ts", "./world/media.ts", "./adapters/media/webrtc-peer.ts", "./server/server.ts", "./server/access.ts", "./adapters/models/model-catalog.ts", "./adapters/models/model-factory.ts", "./adapters/computer/file-system.ts", "./adapters/computer/docker/docker-sandbox.ts", "./adapters/computer/docker/docker-resources.ts", "./adapters/computer/docker/docker-resolver.ts", "./adapters/computer/docker/docker-workspace.ts", "./adapters/resources/linux-disk.ts", "./adapters/resources/linux-resource-pool.ts", "./adapters/storage/machine-checkpoint.ts", "./model.ts", "./world/computer.ts", "./world/files.ts"].includes(specifier))
+permit("public.ts", specifier => ["./composition/runtime.ts", "./composition/live-calls.ts", "./adapters/models/remote/live-socket.ts", "./world/call.ts", "./world/media.ts", "./adapters/media/webrtc-peer.ts", "./server/server.ts", "./server/access.ts", "./adapters/models/model-catalog.ts", "./adapters/models/model-factory.ts", "./adapters/computer/file-system.ts", "./adapters/computer/docker/docker-sandbox.ts", "./adapters/computer/docker/docker-resources.ts", "./adapters/computer/docker/docker-resolver.ts", "./adapters/computer/docker/docker-workspace.ts", "./adapters/resources/linux-disk.ts", "./adapters/resources/linux-resource-pool.ts", "./adapters/storage/machine-checkpoint.ts", "./model.ts", "./world/computer.ts", "./world/files.ts"].includes(specifier))
 // Resolve adapter grants by target, independent of directory depth. Every
 // concrete adapter must have a law; moving a file cannot hide it from review.
 const checkedAdapters = new Set<string>()
@@ -111,6 +111,7 @@ adapter(`${models}model-catalog.ts`, target => ["model.ts", "node:fs", "yaml"].i
 for (const file of modelAdapters) {
   adapter(file, target => {
     if (target === "model.ts" || target.startsWith("utils/")) return true
+    if (file.startsWith(`${models}remote/`)) return target.startsWith(`${models}remote/`) || target === "ws" || target === "node:crypto"
     if (file === `${models}model-factory.ts`) return modelAdapters.includes(target) || target === `${models}model-catalog.ts`
     if (file.startsWith(`${models}openai/`)) return target.startsWith(`${models}openai/`) || target.startsWith("openai/")
     if (file.startsWith(`${models}gemini/`)) return target.startsWith(`${models}gemini/`) || target === "@google/genai"

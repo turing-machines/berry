@@ -12,19 +12,23 @@ const rate = (value: number): 8000 | 12000 | 16000 | 24000 | 48000 => {
 }
 
 export class WebRtcPeers implements MediaPeers {
-  readonly iceServers: readonly IceServer[]
+  readonly #ice: () => readonly IceServer[]
   readonly #options: WebRtcOptions
-  constructor(options: WebRtcOptions = {}) {
+  constructor(options: WebRtcOptions = {}, ice?: () => readonly IceServer[]) {
     const setupMs = options.setupMs ?? 20_000
     if (!Number.isSafeInteger(setupMs) || setupMs < 1 || setupMs > 60_000) throw new Error("WebRTC setup must be bounded to at most 60 seconds")
     if (options.portRange && (!options.portRange.every(value => Number.isInteger(value) && value >= 1024 && value <= 65535) || options.portRange[0] >= options.portRange[1])) throw new Error("invalid WebRTC UDP port range")
-    this.iceServers = Object.freeze((options.iceServers ?? []).map(server => {
+    this.#ice = ice ?? (() => options.iceServers ?? [])
+    this.#options = { ...options, setupMs }
+    this.iceServers
+  }
+  get iceServers(): readonly IceServer[] {
+    return Object.freeze(this.#ice().map(server => {
       if (!/^(stun|turn|turns):\S+$/.test(server.urls)) throw new Error("invalid ICE server URL")
       return Object.freeze({ ...server })
     }))
-    this.#options = { ...options, iceServers: this.iceServers, setupMs }
   }
-  create(options: MediaPeerOptions): MediaPeer { return new WebRtcPeer(this.#options, options) }
+  create(options: MediaPeerOptions): MediaPeer { return new WebRtcPeer({ ...this.#options, iceServers: this.iceServers }, options) }
 }
 
 /** Werift owns ICE/DTLS/SRTP. Libopus owns encoding and sample-rate conversion. */

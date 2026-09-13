@@ -276,10 +276,15 @@ export class GeminiLiveSession implements LiveSession {
 
   #count(usage: UsageMetadata): void {
     if (usage.promptTokenCount === undefined || usage.responseTokenCount === undefined) return
-    this.#usage = { input: usage.promptTokenCount, output: usage.responseTokenCount,
+    // Native Live counts response candidates separately from hidden text thoughts.
+    // Normalized output includes both, even when a short spoken answer is smaller
+    // than its reasoning. responseTokensDetails describes only the candidates.
+    const output = details(usage.responseTokensDetails)
+    if (usage.thoughtsTokenCount) output.text = (output.text ?? 0) + usage.thoughtsTokenCount
+    this.#usage = { input: usage.promptTokenCount, output: usage.responseTokenCount + (usage.thoughtsTokenCount ?? 0),
       ...(usage.cachedContentTokenCount === undefined ? {} : { cached: usage.cachedContentTokenCount }),
       ...(usage.thoughtsTokenCount === undefined ? {} : { reasoning: usage.thoughtsTokenCount }) }
-    this.#usageEvent = { kind: "usage", id: `${this.#epoch}:${this.#usageTurn}`, source: "response", total: this.#usage, input: details(usage.promptTokensDetails), output: details(usage.responseTokensDetails), cached: details(usage.cacheTokensDetails) }
+    this.#usageEvent = { kind: "usage", id: `${this.#epoch}:${this.#usageTurn}`, source: "response", total: this.#usage, input: details(usage.promptTokensDetails), output, cached: details(usage.cacheTokensDetails) }
   }
 
   #assertOpen(): void { if (this.#ended) throw this.#ended }

@@ -5,6 +5,7 @@
   "main": "index.ts",
   "dependencies": {
     "@better-auth/expo": "1.7.4",
+    "@config-plugins/react-native-webrtc": "15.0.2",
     "@expo/vector-icons": "^15.1.1",
     "better-auth": "1.7.4",
     "expo": "~57.0.14",
@@ -29,6 +30,7 @@
     "react-native": "0.86.2",
     "react-native-safe-area-context": "~5.7.0",
     "react-native-web": "^0.21.2",
+    "react-native-webrtc": "124.0.8",
     "react-native-webview": "13.16.1"
   },
   "devDependencies": {

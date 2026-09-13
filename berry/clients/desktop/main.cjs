@@ -115,6 +115,12 @@ app.whenReady().then(() => {
   session.fromPartition("persist:attach").setPermissionCheckHandler(() => false)
 
   const appSession = DEV ? session.fromPartition("persist:berry-cloud-dev") : session.defaultSession
+  appSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+    const trusted = contents.getURL().startsWith("berry://app/")
+    callback(trusted && permission === "media" && details.mediaTypes?.length === 1 && details.mediaTypes[0] === "audio")
+  })
+  appSession.setPermissionCheckHandler((contents, permission, origin, details) =>
+    !!contents && contents.getURL().startsWith("berry://app/") && origin === "berry://app" && permission === "media" && details.mediaType === "audio")
   appSession.protocol.handle("berry", (request) => {
     const url = new URL(request.url)
     if (url.hostname !== "app") return new Response("Not found", { status: 404 })

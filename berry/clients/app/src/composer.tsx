@@ -9,6 +9,7 @@ import { ComposerStrip, type DraftAttachment } from "./attachments.tsx"
 import { CoalescedStore } from "./coalesced-store.ts"
 import { color, layout, themedStyles } from "./theme"
 import { clientEnvironment } from "./client-environment"
+import { CallControls } from "./call-controls.tsx"
 
 const INPUT_MIN_HEIGHT = 44
 const INPUT_MAX_HEIGHT = 148
@@ -16,7 +17,8 @@ const INPUT_MAX_HEIGHT = 148
 const draftStore = new CoalescedStore<string>("berry.draft", (text) => text ?? "", (text) => text)
 export const clearDraft = (): void => { draftStore.save(""); draftStore.flush() }
 
-export const Composer = ({ busy, onSend, onStop, onHeight }: Readonly<{
+export const Composer = ({ busy, callUrl, onSend, onStop, onHeight }: Readonly<{
+  callUrl: string
   busy: boolean
   onSend(content: readonly WireInputPart[]): Promise<boolean>
   onStop(): Promise<void>
@@ -86,6 +88,7 @@ export const Composer = ({ busy, onSend, onStop, onHeight }: Readonly<{
   const canSend = !submitting && (draft.trim() !== "" || attachments.length > 0)
   return (
     <View style={styles.float} onLayout={(event) => onHeight(event.nativeEvent.layout.height)}>
+      <CallControls url={callUrl} disabled={busy || submitting} />
       <View style={styles.card}>
         <ComposerStrip attachments={attachments} onRemove={(index) => setAttachments((held) => held.filter((_, at) => at !== index))} />
         <View style={styles.row}>

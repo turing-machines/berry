@@ -9,7 +9,7 @@ import { Modalities, REASONING_EFFORTS, ADDRESS_FORMATS, type AddressFormat, typ
  * key — it names the environment variable that does.
  */
 
-type Protocol = "openai" | "openrouter" | "gemini"
+type Protocol = "openai" | "openrouter" | "gemini" | "berry"
 
 type Provider = Readonly<{
   protocol: Protocol
@@ -69,7 +69,7 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
     if (!isRecord(raw)) refuse(`providers.${name}`, "a mapping")
     const held = raw as { [key: string]: unknown }
     const protocol = held["protocol"]
-    if (protocol !== "openai" && protocol !== "openrouter" && protocol !== "gemini") {
+    if (protocol !== "openai" && protocol !== "openrouter" && protocol !== "gemini" && protocol !== "berry") {
       refuse(`providers.${name}.protocol`, `unknown protocol ${String(protocol)} — known: openai, openrouter, gemini`)
     }
     const authEnv = held["auth_env"]

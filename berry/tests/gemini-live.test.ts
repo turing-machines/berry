@@ -87,6 +87,20 @@ test("a completed silent Gemini turn releases generation and accepts the next in
   assert.deepEqual((await second).items, [{ kind: "text", text: "I am here" }])
 })
 
+test("Gemini normalizes separate native thoughts even when they exceed the spoken candidate", { timeout: 7000 }, async t => {
+  const c = context([input("hello", "Say OK")])
+  const f = await fixture(t, c)
+  const session = await f.opening
+  const generation = session.generate(c)
+  await f.next("clientContent")
+  f.send({ serverContent: { turnComplete: true }, usageMetadata: { promptTokenCount: 10, responseTokenCount: 2, thoughtsTokenCount: 30,
+    totalTokenCount: 12, promptTokensDetails: [{ modality: "TEXT", tokenCount: 10 }], responseTokensDetails: [{ modality: "AUDIO", tokenCount: 2 }] } })
+  assert.deepEqual((await generation).usage, { input: 10, output: 32, reasoning: 30 })
+  const usage = f.events.find(event => event.kind === "usage")
+  assert.ok(usage?.kind === "usage")
+  assert.deepEqual(usage.output, { audio: 2, text: 30 })
+})
+
 test("official Gemini SDK generates speech through the shared Model contract", { timeout: 7000 }, async t => {
   const c = context([input("hello", "Hello")])
   const f = await fixture(t, c)

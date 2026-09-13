@@ -18,19 +18,20 @@ const context: Context = {
 let session: LiveSession | undefined
 let audioBytes = 0
 let usageEvents = 0
+const receipts: unknown[] = []
 const started = performance.now()
 try {
   session = await factory.openLive(name, { context, maxDurationMs: 25_000,
     onInput: () => { throw new Error("Unexpected microphone input in provider probe") },
     onEvent: event => {
       if (event.kind === "audio") audioBytes += event.data.byteLength
-      if (event.kind === "usage") usageEvents++
+      if (event.kind === "usage") { usageEvents++; receipts.push(event) }
     },
   }, { maxOutput: 128 })
   const result = await session.generate(context)
   if (!audioBytes || result.finishReason !== "yield" || result.items.some(item => item.kind === "call")) throw new Error("Provider did not complete the expected audio response")
   console.log(JSON.stringify({ model: name, connected: true, finishReason: result.finishReason, audioBytes, usageEvents,
-    text: result.items.filter(item => item.kind === "text").map(item => item.text), usage: result.usage, ms: Math.round(performance.now() - started) }, null, 2))
+    text: result.items.filter(item => item.kind === "text").map(item => item.text), usage: result.usage, receipts, ms: Math.round(performance.now() - started) }, null, 2))
 } catch (error) {
   // SDK diagnostics can include request URLs. Never print credentials.
   const entry = catalog.entry(name)

@@ -1,0 +1,59 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { setImmediate } from "node:timers/promises"
+import { CallClient, type CallState } from "../clients/app/src/call-client.ts"
+import type { CallMedia } from "../clients/app/src/call-media-port.ts"
+
+class Wire {
+  readyState = 1
+  onmessage: ((event: { data: string }) => void) | null = null
+  onclose: (() => void) | null = null
+  onerror: (() => void) | null = null
+  sent: any[] = []
+  closed = 0
+  send(text: string) { this.sent.push(JSON.parse(text)) }
+  close() { this.closed++; this.onclose?.() }
+  receive(value: unknown) { this.onmessage?.({ data: JSON.stringify(value) }) }
+}
+const media = (close: () => void): CallMedia => ({ offer: async () => {}, signal: async () => {}, mute() {}, close })
+
+test("hangup during a microphone prompt releases the late capture without starting inference", async () => {
+  const wire = new Wire()
+  let capture!: (value: CallMedia) => void
+  const states: CallState[] = []
+  let closed = 0
+  const client = new CallClient("ws://test", { socket: async () => wire as unknown as WebSocket, media: () => new Promise(resolve => { capture = resolve }) }, state => states.push(state))
+  await setImmediate()
+  wire.receive({ type: "available", models: ["voice"], iceServers: [] })
+  client.close()
+  capture(media(() => { closed++ }))
+  await setImmediate()
+  assert.equal(closed, 1)
+  assert.equal(wire.sent.some(value => value.type === "start"), false)
+  assert.equal(states.at(-1)?.phase, "ended")
+  assert.equal(wire.closed, 1)
+})
+
+test("denied microphone is terminal and a later call can connect and hang up", async () => {
+  const wire = new Wire()
+  let state!: CallState
+  new CallClient("ws://test", { socket: async () => wire as unknown as WebSocket, media: async () => { throw new DOMException("denied", "NotAllowedError") } }, value => { state = value })
+  await setImmediate()
+  wire.receive({ type: "available", models: ["voice"] })
+  await setImmediate()
+  assert.equal(state.phase, "ended")
+  assert.match(state.error!, /microphone/)
+  const next = new Wire()
+  let closed = 0
+  const client = new CallClient("ws://test", { socket: async () => next as unknown as WebSocket, media: async () => media(() => { closed++ }) }, value => { state = value })
+  await setImmediate()
+  next.receive({ type: "available", models: ["voice"] })
+  await setImmediate()
+  assert.deepEqual(next.sent[0], { type: "start", model: "voice" })
+  next.receive({ type: "ready", frame: "frame" })
+  assert.equal(state.phase, "active")
+  client.close()
+  client.close()
+  assert.equal(closed, 1)
+  assert.equal(state.phase, "ended")
+})

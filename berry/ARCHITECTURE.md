@@ -88,6 +88,20 @@ screens in that same Expo application, sharing its theme tokens and appearance
 preference. Light and dark remain supported. Cloud owns authentication and billing
 authority; Glass consumes their HTTP projections, never prices or grant rules.
 Account artwork and icon fonts belong to that same compiled Expo artifact.
+Glass exposes voice calling in the composer. One call controller owns signaling,
+microphone capture and playback until hangup, denied permission, disconnection or
+unmount. Web and Desktop use browser WebRTC; native Glass supplies vendor WebRTC
+devices to the same media lifecycle. No client runs another Processor. The trusted
+Desktop renderer may capture audio only; foreign screen/browser content cannot.
+
+The catalog's `berry` live protocol transports the existing LiveSession port to
+a trusted inference host. The machine retains tools, head ownership and input
+event addresses. Transport occurrence labels only correlate native speech with
+the caller's graph events; they never create graph values on the inference host.
+Each connection admits one session and one outstanding generate, without replay
+or redial. Disconnect cancels its remote owner. Binary-bearing values retain their
+types without reinterpreting arbitrary tool JSON as transport markers. Host
+authentication, monetary policy and vendor credentials remain outside the machine.
 Session discovery and workspace admission render a centered progress indicator;
 there is no signed-in confirmation step. A plan refusal leads to the plan screen
 with its public reason, while transient failures remain retryable.

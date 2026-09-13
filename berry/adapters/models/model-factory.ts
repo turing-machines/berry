@@ -6,6 +6,7 @@ import { ModelScheduler } from "./model-scheduler.ts"
 import { MiniMaxResponsesDialect } from "./minimax/minimax-responses.ts"
 import { OpenAIRealtimeSession } from "./openai/realtime-session.ts"
 import { GeminiLiveSession } from "./gemini/live-session.ts"
+import { RemoteLiveSession } from "./remote/live-session.ts"
 
 export type ModelFactoryOptions = Readonly<{
   catalog: ModelCatalog
@@ -35,6 +36,7 @@ export class ModelFactory {
     const entry = this.#options.catalog.entry(name)
     if (entry.interaction !== "request") throw new Error(`model ${name} requires a live session`)
     if (entry.provider.protocol === "gemini") throw new Error("Gemini requires the live adapter")
+    if (entry.provider.protocol === "berry") throw new Error("Berry remote protocol requires a live session")
     const key = this.#options.environment[entry.provider.authEnv]
     if (key === undefined || key === "") throw new Error(`model ${name}: set ${entry.provider.authEnv}`)
     const options = {
@@ -69,6 +71,10 @@ export class ModelFactory {
     if (entry.interaction !== "live") throw new Error(`model ${name} does not support live interaction`)
     const key = this.#options.environment[entry.provider.authEnv]
     if (!key) throw new Error(`model ${name}: set ${entry.provider.authEnv}`)
+    if (entry.provider.protocol === "berry") {
+      if (!entry.provider.baseUrl) throw new Error("remote live model requires an endpoint")
+      return RemoteLiveSession.open(entry.provider.baseUrl, key, entry.wire, options)
+    }
     const adapter = entry.provider.protocol === "gemini" ? GeminiLiveSession : OpenAIRealtimeSession
     return adapter.open({ ...options, key, model: entry.wire, maxOutput: Math.min(overrides?.maxOutput ?? entry.maxOutput, entry.maxOutput), modalities: entry.modalities,
       maxRequestBytes: this.#options.maxRequestBytes, timeoutMs: this.#options.timeoutMs, addressFormat: entry.addressFormat,

@@ -8,6 +8,7 @@ import { clientEnvironment } from "./client-environment"
 import { useActive } from "./use-active.ts"
 
 export type MachineHandle = Readonly<{
+  callUrl: string
   identity: string | undefined
   generation: string | undefined
   reset(): Promise<void>
@@ -160,6 +161,7 @@ export const useMachine = (url: string): MachineHandle => {
       void refresh()
     },
     live,
+    callUrl: api.events().replace(/\/events$/, "/call"),
     head: state.head,
     busy: state.busy,
     status: state.status,

@@ -83,7 +83,7 @@ export const ChatPane = ({ machine, onMedia, onScreen }: Readonly<{
           <Ionicons name="arrow-down" size={15} color={color.ink} />
         </Pressable>
       )}
-      <Composer busy={machine.busy} onSend={machine.send} onStop={machine.interrupt} onHeight={setComposerHeight} />
+      <Composer busy={machine.busy} callUrl={machine.callUrl} onSend={machine.send} onStop={machine.interrupt} onHeight={setComposerHeight} />
     </View>
   )
 }

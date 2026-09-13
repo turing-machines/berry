@@ -1,0 +1,88 @@
+import type { CallMedia, CallSignal, CallIceServer } from "./call-media-port.ts"
+import { parseJson } from "../../../utils/parse-json.cjs"
+
+export type CallState = Readonly<{ phase: "connecting" | "active" | "ended"; error?: string; model?: string }>
+export type CallDependencies = Readonly<{
+  socket(url: string): Promise<WebSocket>
+  media(iceServers: CallIceServer[], send: (signal: CallSignal) => void, fail: (error: Error) => void): Promise<CallMedia>
+}>
+
+/** One user gesture owns microphone, media and signaling until terminal cleanup. */
+export class CallClient {
+  readonly #dependencies: CallDependencies
+  readonly #changed: (state: CallState) => void
+  readonly #timer: ReturnType<typeof setTimeout>
+  #wire: WebSocket | undefined
+  #media: CallMedia | undefined
+  #ended = false
+  #started = false
+  #muted = false
+  #signals = Promise.resolve()
+  #pending = 0
+
+  constructor(url: string, dependencies: CallDependencies, changed: (state: CallState) => void) {
+    this.#dependencies = dependencies; this.#changed = changed
+    this.#timer = setTimeout(() => this.close("Could not connect the call. Please try again."), 45_000)
+    changed({ phase: "connecting" })
+    void this.#connect(url).catch(error => this.close(this.#error(error)))
+  }
+  async #connect(url: string): Promise<void> {
+    const wire = await this.#dependencies.socket(url)
+    if (this.#ended) { wire.close(); return }
+    this.#wire = wire
+    wire.onclose = () => this.close("The call connection ended.")
+    wire.onerror = () => this.close("Calls are unavailable on this connection. Please try again.")
+    wire.onmessage = event => {
+      if (this.#ended) return
+      try {
+        if (typeof event.data !== "string" || event.data.length > 65_536) throw new Error("Invalid call response")
+        const message = parseJson(event.data) as Record<string, any>
+        if (message.type === "available" && !this.#started) {
+          this.#started = true
+          if (!Array.isArray(message.models) || !message.models.length) throw new Error("Voice calls are not available on this machine yet.")
+          void this.#start(message.models[0], message.iceServers ?? []).catch(error => this.close(this.#error(error)))
+        } else if (message.type === "signal" && this.#media) {
+          if (++this.#pending > 64) throw new Error("Call signaling capacity exceeded")
+          this.#signals = this.#signals.then(() => this.#ended ? undefined : this.#media!.signal(message.signal)).catch(error => this.close(this.#error(error))).finally(() => { this.#pending-- })
+        } else if (message.type === "ready") {
+          clearTimeout(this.#timer)
+          this.#changed({ phase: "active" })
+        } else if (message.type === "ended") this.close(message.code ? this.#code(message.code) : undefined)
+        else throw new Error("Unexpected call response")
+      } catch (error) { this.close(this.#error(error)) }
+    }
+  }
+  async #start(model: string, iceServers: CallIceServer[]): Promise<void> {
+    const media = await this.#dependencies.media(iceServers, signal => this.#send({ type: "signal", signal }), error => this.close(this.#error(error)))
+    if (this.#ended) { media.close(); return }
+    this.#media = media
+    media.mute(this.#muted)
+    this.#changed({ phase: "connecting", model })
+    this.#send({ type: "start", model })
+    await media.offer()
+  }
+  #send(value: unknown): void {
+    if (!this.#ended && this.#wire?.readyState === 1) this.#wire.send(JSON.stringify(value))
+  }
+  mute(muted: boolean): void { this.#muted = muted; this.#media?.mute(muted) }
+  close(error?: string): void {
+    if (this.#ended) return
+    this.#send({ type: "hangup" })
+    this.#ended = true
+    clearTimeout(this.#timer)
+    this.#media?.close()
+    if (this.#wire) { this.#wire.onclose = null; this.#wire.onerror = null; this.#wire.onmessage = null; this.#wire.close() }
+    this.#changed({ phase: "ended", ...(error ? { error } : {}) })
+  }
+  #error(error: unknown): string {
+    if (error instanceof Error && ["NotAllowedError", "PermissionDeniedError"].includes(error.name)) return "Allow microphone access in system settings to call Berry."
+    if (error instanceof Error && error.name === "NotFoundError") return "No microphone was found. Connect one and try again."
+    return error instanceof Error ? error.message : "Could not start the call. Please try again."
+  }
+  #code(code: string): string {
+    if (code === "call_host_closed") return "The machine closed this call."
+    if (code === "call_start_failed") return "The voice model could not start. Check your connection and AI allowance, then call again."
+    if (code === "call_model_failed") return "The voice model ended the call. Check your AI allowance and try again."
+    return "The call connection was interrupted. Please call again."
+  }
+}
