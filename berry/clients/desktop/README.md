@@ -5,10 +5,12 @@ the selected head, process journals and workspace files live under the native
 application data directory. Closing and reopening the app preserves that data.
 There is no machine selector or file synchronization with hosted web machines.
 
-The initial standalone flow supports BYOK without a Cloud account. The model
-adapter calls the selected provider directly. Settings use Electron safeStorage;
+The distribution opens Berry's account screen at its fixed server address.
+A retained session opens the local workspace automatically; otherwise the user
+signs in. There is no API-key form or server selector in Desktop. Standalone OSS
+compositions retain BYOK. Installation credentials use Electron safeStorage;
 an unavailable OS key store or Linux basic_text backend permits only in-session
-keys, never plaintext persistence. The setup page reports this distinction.
+keys, never plaintext persistence.
 Paid standalone account pairing uses a bounded browser handoff and a renewable
 inference credential. The human session remains in the shell's account partition;
 local and hosted inference share the account allowance. The explicit Cloud
@@ -62,6 +64,9 @@ required after a rebuild. Completed NSIS installers are also copied there when
 explicitly building a distribution. Deployment only stops that exact unpacked
 executable and retires files recorded in its deployment manifest. Other files in
 the destination and native account/machine data are preserved.
+This is the packaged release application: ordinary launch has no Development
+menu and ignores saved development endpoints. Only explicit development arguments
+from the development launcher select the local Cloud harness.
 
 To build a specific architecture, prepare the matching runtime, export Glass,
 and pass the same architecture to electron-builder:

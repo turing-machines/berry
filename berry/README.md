@@ -183,10 +183,11 @@ accounts, linked sign-in methods and sessions survive. Once billing or a real
 trial is used, financial records, hosted resource usage and spent allowance
 survive fresh resets as well. Normal restarts preserve all data.
 `npm run dev:local` keeps standalone development against `.berry`; without the
-private submodule `npm run dev` also remains standalone. Desktop remembers the
-explicit development endpoints so reopening it from the taskbar keeps the same
-account session and local machine. Launch `Berry.exe --berry-standalone` to clear
-that selection and start the packaged local backend with BYOK setup. See
+private submodule `npm run dev` also remains standalone. Packaged Desktop starts
+its own local backend and ignores old development targets when launched without
+arguments. `npm run dev` explicitly selects its development endpoints and menu.
+Unpackaged development launches may restore saved endpoints; `--berry-standalone`
+clears that selection. See
 [Native Desktop](clients/desktop/README.md) for platform support and installers, and the private
 `cloud/docs/development.md` for host requirements and configuration.
 

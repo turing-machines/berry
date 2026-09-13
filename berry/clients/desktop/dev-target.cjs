@@ -17,9 +17,9 @@ function devTargets(args) {
   return { cloud, machine }
 }
 
-// The shell owns its launch configuration. A taskbar/OS relaunch has no development
-// arguments; it must retain the same account partition and local machine endpoint.
-function desktopTarget(args, file) {
+// A packaged launch is local unless this invocation explicitly selects development.
+// Old development settings must never redirect an installed release to a dev stack.
+function desktopTarget(args, file, { packaged = false } = {}) {
   const supplied = devTargets(args)
   if (args.includes("--berry-standalone")) {
     if (supplied) throw new Error("Standalone and Cloud development targets cannot be combined")
@@ -32,6 +32,7 @@ function desktopTarget(args, file) {
     fs.renameSync(`${file}.next`, file)
     return supplied
   }
+  if (packaged) return undefined
   let stored
   try { stored = fs.readFileSync(file, "utf8") }
   catch (error) { if (error.code === "ENOENT") return undefined; throw error }

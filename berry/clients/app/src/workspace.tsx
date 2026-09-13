@@ -17,7 +17,8 @@ import { DEFAULT_UI_STATE, type UiState } from "./ui-state.ts"
 import { useMachine } from "./use-machine.ts"
 
 const entryDocument = documentOf()
-const DEFAULT_URL = defaultEndpoint(entryDocument?.querySelector('meta[name="berry-server"]')?.getAttribute("content"), entryDocument?.baseURI)
+const HOST_ENDPOINT = entryDocument?.querySelector('meta[name="berry-server"]')?.getAttribute("content")
+const DEFAULT_URL = defaultEndpoint(HOST_ENDPOINT, entryDocument?.baseURI)
 const PROFILE = entryDocument?.querySelector('meta[name="berry-profile"]')?.getAttribute("content")
 const NARROW_BREAKPOINT = 700
 const SHELL_CHROME_CSS = [
@@ -29,7 +30,7 @@ export function Workspace({ ui, setUi, onProfile }: { ui: UiState; setUi: Dispat
   const [container, setContainer] = useState(0)
   const [settings, setSettings] = useState(false)
   const [dockContent, setDockContent] = useState<DockContent>({ kind: "state" })
-  const server = ui.server || DEFAULT_URL
+  const server = HOST_ENDPOINT ? DEFAULT_URL : ui.server || DEFAULT_URL
   const machine = useMachine(server)
   const seenBrowsers = useRef(new Set<string>())
   useEffect(() => {
@@ -127,7 +128,7 @@ export function Workspace({ ui, setUi, onProfile }: { ui: UiState; setUi: Dispat
           theme={ui.theme}
           server={server}
           onTheme={(theme) => setUi((held) => ({ ...held, theme }))}
-          onServer={(value) => setUi((held) => ({ ...held, server: value === DEFAULT_URL ? "" : value }))}
+          {...(!HOST_ENDPOINT ? { onServer: (value: string) => setUi((held) => ({ ...held, server: value === DEFAULT_URL ? "" : value })) } : {})}
           onClose={() => setSettings(false)}
         />
       )}
@@ -174,4 +175,3 @@ const styles = StyleSheet.create({
   backdrop: { ...(StyleSheet.absoluteFill as object), backgroundColor: color.scrim },
   overlay: { position: "absolute", top: 0, right: 0, bottom: 0, backgroundColor: color.panel, borderLeftWidth: 1, borderLeftColor: color.border, boxShadow: `0 8px 24px ${color.shadow}` },
 })
-

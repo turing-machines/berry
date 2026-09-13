@@ -14,11 +14,11 @@ export const SettingsSheet = ({ theme, server, onTheme, onServer, onClose }: Rea
   theme: UiState["theme"]
   server: string
   onTheme(theme: UiState["theme"]): void
-  onServer(server: string): void
+  onServer?(server: string): void
   onClose(): void
 }>) => {
   const [draft, setDraft] = useState(server)
-  const commit = (): void => onServer(draft.trim())
+  const commit = (): void => onServer?.(draft.trim())
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
       <Pressable accessibilityLabel="Dismiss settings" style={styles.backdrop} onPress={onClose}>
@@ -38,11 +38,11 @@ export const SettingsSheet = ({ theme, server, onTheme, onServer, onClose }: Rea
               ))}
             </View>
           </View>
-          <Text style={styles.section}>MACHINE</Text>
+          {onServer && <><Text style={styles.section}>MACHINE</Text>
           <View style={styles.row}>
             <Text style={styles.label}>Address</Text>
             <TextInput value={draft} onChangeText={setDraft} onSubmitEditing={commit} onBlur={commit} autoCapitalize="none" autoCorrect={false} style={styles.input} />
-          </View>
+          </View></>}
         </Pressable>
       </Pressable>
     </Modal>

@@ -1,0 +1,71 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { createRequire } from "node:module"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { tmpdir } from "node:os"
+
+const { LocalDesktop } = createRequire(import.meta.url)("../clients/desktop/local-desktop.cjs")
+
+test("Desktop opens only its account server and pairs a local runtime after human admission", async t => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-local-account-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const origin = "https://accounts.example"
+  const id = "12345678-1234-1234-1234-123456789abc"
+  const credential = `berry_i_${id}.${"x".repeat(43)}`
+  const runtime = { model: "fixture", catalog: JSON.stringify({ providers: { cloud: { protocol: "openrouter", auth_env: "BERRY_CLOUD_TOKEN", base_url: origin + "/api/inference" } },
+    models: { fixture: { provider: "cloud", wire: "fixture/model", context: 32768, max_output: 128 } } }) }
+  const frame = { url: "about:blank" }
+  const contents = { mainFrame: frame }
+  const window = { webContents: contents, isDestroyed: () => false, loadURL: async (url: string) => { frame.url = url } }
+  const starts: { directory: string; credentials: Record<string, string> }[] = []
+  let stops = 0, issues = 0, requests = 0
+  const options = { window, directory, resources: directory, environment: {}, accountOrigin: origin,
+    storage: { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => "fixture", encryptString: (value: string) => Buffer.from(value), decryptString: (value: Buffer) => value.toString() },
+    open: () => { throw new Error("email admission requires no external browser") },
+    runtimeFactory: () => ({ origin: "http://127.0.0.1:45678", start: async (value: typeof starts[number]) => { starts.push(value) }, stop: async () => { stops++ } }),
+    fetch: async (url: string, init: RequestInit) => {
+      requests++
+      assert.equal(new URL(url).origin, origin)
+      const path = new URL(url).pathname
+      if (path === "/api/auth/get-session") return Response.json({ user: { id: "owner" } })
+      if (path === "/api/auth/one-time-token/generate") return Response.json({ token: "one-use" })
+      if (path === "/api/auth/one-time-token/verify") return Response.json({ user: { id: "owner", email: "fixture@example.com" } }, { headers: { "set-auth-token": "human-session" } })
+      if (path === "/api/account/trial") return Response.json({})
+      if (path === "/api/installations/disconnect") return new Response(null, { status: 204 })
+      const installation = { id, expiresAt: new Date(Date.now() + 86400000).toISOString() }
+      if (path === "/api/installations") { issues++; return Response.json({ installation, token: credential }) }
+      assert.equal(path, "/api/installations/renew")
+      assert.equal(new Headers(init.headers).get("authorization"), `Bearer ${credential}`)
+      return Response.json({ accountId: "owner", installation, runtime })
+    } }
+  let desktop = new LocalDesktop(options)
+  t.after(() => desktop.stop())
+  writeFileSync(join(directory, "machine", "retained.txt"), "local data")
+  await desktop.restore()
+  assert.equal(frame.url, origin + "/account")
+  assert.equal(starts.length, 0, "opening the login page does not start compute")
+  const event = { sender: contents, senderFrame: frame }
+  assert.deepEqual(await desktop.workspace(event), { ok: true })
+  assert.equal(frame.url, "berry://app/index.html")
+  assert.equal(starts[0]!.directory, join(directory, "machine"))
+  assert.deepEqual(starts[0]!.credentials, { BERRY_CLOUD_TOKEN: credential })
+  assert.ok(!readFileSync(join(directory, "local-credentials.bin"), "utf8").includes("human-session"))
+  await desktop.stop()
+  desktop = new LocalDesktop(options)
+  await desktop.restore()
+  assert.equal(frame.url, origin + "/account")
+  assert.deepEqual(await desktop.workspace(event), { ok: true })
+  assert.equal(issues, 1, "a retained installation is renewed instead of reissued")
+  await desktop.openProfile()
+  assert.equal(frame.url, origin + "/profile")
+  frame.url = "https://other.example/profile"
+  const before = requests
+  assert.deepEqual(await desktop.workspace(event), { ok: false, error: "refused" })
+  assert.equal(requests, before)
+  await desktop.openProfile()
+  assert.deepEqual(await desktop.signOut(event), { ok: true })
+  assert.equal(frame.url, origin + "/account")
+  assert.equal(readFileSync(join(directory, "machine", "retained.txt"), "utf8"), "local data")
+  assert.ok(stops > 0)
+})

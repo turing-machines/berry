@@ -55,12 +55,17 @@ membership, subscriptions and monetary grants remain outside the machine.
 
 Desktop and hosted web use the same Glass application in `clients/app`. A host
 may supply its default machine URL through the `berry-server` HTML meta element;
-without it Glass retains its standalone loopback default. Browser requests keep
+that composed endpoint overrides saved UI addresses and removes the endpoint
+editor. Without it Glass retains its standalone loopback default. Browser requests keep
 same-origin credentials, including browser-managed cookies on media and sockets.
 Account entry, profile categories, plan presentation and security are React Native
 screens in that same Expo application, sharing its theme tokens and appearance
 preference. Light and dark remain supported. Cloud owns authentication and billing
 authority; Glass consumes their HTTP projections, never prices or grant rules.
+Account artwork and icon fonts belong to that same compiled Expo artifact.
+Session discovery and workspace admission render a centered progress indicator;
+there is no signed-in confirmation step. A plan refusal leads to the plan screen
+with its public reason, while transient failures remain retryable.
 The host advertises `/profile` through `berry-profile` metadata and serves the
 same compiled application for account and workspace routes. Native navigation is fixed
 by the shell's configured account origin and callable only by its own Glass.
@@ -90,9 +95,10 @@ explicitly excludes its service-secret paths from the default Computer through
 `computerHidden`. This host policy is independent of package layout; service keys
 also remain absent from the Computer's explicitly composed process environment.
 The shell retains an explicitly selected development target in its native user
-configuration. Relaunching its executable without arguments restores the same
-account origin, session partition and local machine endpoint. A fresh installation
-remains standalone; an explicit standalone launch clears the saved target. This
+configuration. An unpackaged development relaunch can restore that target.
+A packaged release ignores saved development targets and starts its own local
+backend without a Development menu; development requires explicit launch arguments.
+An explicit standalone launch clears the saved target. This
 configuration carries no credentials and does not discover or choose a machine.
 
 An independently installed Desktop owns its local backend through LocalDesktop
@@ -111,7 +117,10 @@ Desktop explicitly composes processLifetime: machine: orderly shutdown stops
 all attached sessions and foreground work through ComputerTools. A shared host
 may instead keep sessions on its computer. This lifecycle policy does not imply
 OS containment or termination of descendants which escaped their attachment.
-Local BYOK setup and restored graphs require no account or online startup check.
+The packaged Desktop opens the shared account screen at its distribution's fixed
+account origin. A retained human session enters the local workspace automatically;
+otherwise it presents sign-in. It exposes no provider-key or server configuration.
+Standalone OSS compositions retain direct BYOK independently of this product flow.
 The OS credential adapter refuses plaintext persistence, including Electron's
 basic_text backend; when protected storage is unavailable keys live for this
 application session only. Account pairing and paid credential renewal remain

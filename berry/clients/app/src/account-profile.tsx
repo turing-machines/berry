@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native"
-import { AccountClient, AccountError, billingDestination, type AccountMethods, type AccountPlan, type AccountUser, type Balance, type Installation } from "./account-client.ts"
+import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native"
+import { AccountClient, AccountError, billingDestination, planNotice, type AccountMethods, type AccountPlan, type AccountUser, type Balance, type Installation } from "./account-client.ts"
 import { openExternal, openWorkspace, signOut, type Navigate } from "./account-navigation.ts"
-import { Action, Field, Message, Note, Panel, accountStyles as styles } from "./account-ui.tsx"
+import { Action, Field, Message, Note, Panel, WorkspaceLoading, accountStyles as styles } from "./account-ui.tsx"
 import { color } from "./theme.ts"
 import type { UiState } from "./ui-state.ts"
 
@@ -24,6 +24,7 @@ export function AccountProfile({ client, route, navigate, theme, onTheme }: {
   const [message, setMessage] = useState("")
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [opening, setOpening] = useState(false)
   const lock = useRef(false)
   const alive = useRef(true)
   const { width } = useWindowDimensions()
@@ -83,20 +84,25 @@ export function AccountProfile({ client, route, navigate, theme, onTheme }: {
   })
   const selected = plan?.plans.find(item => item.id === plan.current)
   const next = plan?.plans.find(item => item.id === plan.nextPlan)
+  if (loading || opening) return <WorkspaceLoading />
   return <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
     <View style={[styles.frame, !narrow && { flexDirection: "row", gap: 48 }]}>
       <View style={[profile.navigation, !narrow && { width: 220 }]}>
         <Text style={styles.brand}>Berry</Text><Note>Your settings</Note>
         <View style={narrow ? styles.row : profile.menu}>
-          {([['account', 'Account'], ['plan', 'Plan & usage'], ['security', 'Security'], ['appearance', 'Appearance']] as const).map(([key, label]) =>
-            <Action key={key} label={label} selected={section === key} onPress={() => { setMessage(""); navigate(`/profile#${key}`) }} />)}
+          {([['account', 'Account', 'person-outline'], ['plan', 'Plan & usage', 'card-outline'], ['security', 'Security', 'shield-checkmark-outline'], ['appearance', 'Appearance', 'color-palette-outline']] as const).map(([key, label, icon]) =>
+            <Action key={key} label={label} icon={icon} selected={section === key} onPress={() => { setMessage(""); navigate(`/profile#${key}`) }} />)}
         </View>
-        <Action label="Back to Berry" disabled={busy} onPress={() => void perform(() => openWorkspace(client, navigate))} />
-        <Action label="Sign out" disabled={busy} onPress={() => void perform(() => signOut(client, navigate))} />
+        <Action label="Back to Berry" icon="arrow-back-outline" disabled={busy} onPress={() => void perform(async () => {
+          setOpening(true)
+          try { await openWorkspace(client, navigate) }
+          finally { if (alive.current) setOpening(false) }
+        })} />
+        <Action label="Sign out" icon="log-out-outline" disabled={busy} onPress={() => void perform(() => signOut(client, navigate))} />
       </View>
       <View style={profile.main}>
-        {loading && <ActivityIndicator color={color.accent} />}
         <Message text={message} />
+        {section === "plan" && !message && <Message text={planNotice(route.searchParams.get("notice")) ?? ""} />}
         {!loading && !user && <Action label="Retry profile" onPress={() => navigate("/account?next=profile", true)} />}
         {user && section === "account" && <>
           <Text style={styles.heading}>Account</Text><Note>Your identity across Berry. Your local and cloud machines keep their own files.</Note>

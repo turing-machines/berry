@@ -13,6 +13,13 @@ export type AccountPlan = Readonly<{
 }>
 
 type Fault = { code?: string; error?: { code?: string }; fault?: { code?: string } }
+export const planNotice = (code: string | null | undefined): string | undefined => ({
+  plan_required: "Your trial or subscription has ended. Choose a plan to continue.",
+  hosting_allowance_exhausted: "Your cloud compute allowance is used up for this period. Choose a plan to reopen your workspace. Your files are safe; Desktop runs locally without using cloud compute.",
+  hosting_period_ending: "Your cloud compute period is ending. Refresh billing or choose a plan to reopen your workspace.",
+  hosting_resource_limit: "Your cloud machine exceeds your current plan’s resource limits. Choose a suitable plan to reopen it.",
+  hosting_storage_limit: "Your cloud disk exceeds your current plan’s storage limit. Your files are safe; restore a suitable plan or contact support to migrate them.",
+} as Readonly<Record<string, string>>)[code ?? ""]
 export function authError(status: number, value?: unknown): string {
   const fault = value as Fault | null
   const messages: Record<string, string> = {
@@ -67,17 +74,12 @@ export class AccountClient {
       const code = (value as Fault | null)?.code || (value as Fault | null)?.error?.code || (value as Fault | null)?.fault?.code
       const messages: Record<string, string> = {
         machine_unavailable: "Your cloud workspace could not start. Please try again shortly. You are still signed in.",
-        plan_required: "Your trial or subscription has expired. Choose a plan in your profile to continue.",
-        hosting_allowance_exhausted: "Your cloud compute allowance is used up for this period. Your files are preserved; local execution uses no cloud compute.",
-        hosting_period_ending: "Your cloud compute period is ending. Refresh billing or choose a plan in your profile.",
-        hosting_resource_limit: "This cloud machine exceeds your current plan's resource limits.",
-        hosting_storage_limit: "Your existing cloud disk is larger than this plan allows. Its data is preserved; restore a suitable plan or contact support to migrate it.",
         subscription_change_unavailable: "This subscription cannot change right now. Check its payment and cancellation status in Manage subscription.",
         subscription_change_requires_review: "A previous plan change needs billing review. Your paid allowance has not been reset.",
         billing_busy_try_again: "Billing is updating. Please try again shortly.",
       }
       throw new AccountError(path.startsWith("/api/auth/") ? authError(response.status, value)
-        : messages[code || ""] || authError(response.status), response.status, code)
+        : planNotice(code) || messages[code || ""] || authError(response.status), response.status, code)
     }
     return value as T
   }

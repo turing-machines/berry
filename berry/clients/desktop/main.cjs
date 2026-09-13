@@ -28,7 +28,7 @@ if (dataDirectory) {
   fs.mkdirSync(dataDirectory, { recursive: true })
   app.setPath("userData", dataDirectory)
 }
-const DEV = desktopTarget(process.argv, path.join(app.getPath("userData"), "development-target.json"))
+const DEV = desktopTarget(process.argv, path.join(app.getPath("userData"), "development-target.json"), { packaged: app.isPackaged })
 const DEV_CLOUD = DEV?.cloud
 const SINGLE = app.requestSingleInstanceLock()
 if (!SINGLE) app.quit()
@@ -120,13 +120,15 @@ app.whenReady().then(() => {
     if (url.hostname !== "app") return new Response("Not found", { status: 404 })
     const file = url.pathname === "/" || url.pathname === "" ? "/index.html" : decodeURIComponent(url.pathname)
     const root = RENDERER
-    const target = path.resolve(root, `.${file === "/setup.html" ? "/index.html" : file}`)
+    const target = path.resolve(root, `.${file}`)
     if (!target.startsWith(`${root}${path.sep}`)) return new Response("Not found", { status: 404 })
     const machine = DEV?.machine ?? localRuntime?.origin
     if (file === "/index.html" && machine) return new Response(fs.readFileSync(target, "utf8").replace("<head>", `<head><meta name="berry-server" content="${machine}"><meta name="berry-profile" content="/profile">`), { headers: { "content-type": "text/html; charset=utf-8" } })
     return net.fetch(pathToFileURL(target).toString())
   })
 
+  if (!DEV) Menu.setApplicationMenu(process.platform === "darwin"
+    ? Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }, { role: "windowMenu" }]) : null)
   const stored = readWindowState()
   nativeTheme.themeSource = stored.theme
   const area = screen.getDisplayMatching({ x: stored.x ?? 0, y: stored.y ?? 0, width: stored.width, height: stored.height }).workArea
@@ -163,7 +165,7 @@ app.whenReady().then(() => {
   app.on("second-instance", () => { if (win.isMinimized()) win.restore(); win.show(); win.focus() })
   if (!DEV) localRuntime = new LocalDesktop({ window: win, directory: app.getPath("userData"), resources: process.resourcesPath,
     environment: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP, LANG: process.env.LANG },
-    storage: safeStorage, ipc: ipcMain, accountOrigin: require("./distribution.json").accountOrigin,
+    storage: safeStorage, accountOrigin: require("./distribution.json").accountOrigin,
     fetch: appSession.fetch.bind(appSession), open: (url, signal) => openAccountBrowser(url, signal, url => shell.openExternal(url)) })
   if (DEV_CLOUD) {
     const menu = Menu.buildFromTemplate([{ label: "Development", submenu: [

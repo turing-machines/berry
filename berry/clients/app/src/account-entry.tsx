@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react"
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native"
-import { AccountClient, desktopCallback, type AccountMethods } from "./account-client.ts"
-import { openExternal, openWorkspace, signOut, type Navigate } from "./account-navigation.ts"
-import { Action, Field, Message, Note, accountStyles as styles } from "./account-ui.tsx"
+import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, View } from "react-native"
+import { AccountClient, AccountError, desktopCallback, planNotice, type AccountMethods } from "./account-client.ts"
+import { openExternal, openWorkspace, type Navigate } from "./account-navigation.ts"
+import { Action, Field, Message, Note, WorkspaceLoading, accountStyles as styles } from "./account-ui.tsx"
 import { shellOf } from "./shell.ts"
 import { color } from "./theme.ts"
 
@@ -17,6 +17,7 @@ export function AccountEntry({ client, route, navigate }: { client: AccountClien
   const [message, setMessage] = useState("")
   const [busy, setBusy] = useState(false)
   const [opening, setOpening] = useState(false)
+  const [checking, setChecking] = useState(true)
   const [external, setExternal] = useState(false)
   const lock = useRef(false)
   const attempt = useRef(0)
@@ -39,7 +40,10 @@ export function AccountEntry({ client, route, navigate }: { client: AccountClien
     if (lock.current) return
     lock.current = true; setBusy(true); setMessage("")
     try { await cancel(); await action() }
-    catch (error) { if (alive.current) setMessage(errorText(error)) }
+    catch (error) {
+      if (alive.current && error instanceof AccountError && planNotice(error.code)) navigate(`/profile?notice=${encodeURIComponent(error.code!)}#plan`, true)
+      else if (alive.current) setMessage(errorText(error))
+    }
     finally { lock.current = false; if (alive.current) setBusy(false) }
   }
   const enter = async (configuration: AccountMethods) => {
@@ -84,7 +88,7 @@ export function AccountEntry({ client, route, navigate }: { client: AccountClien
   }
   useEffect(() => {
     alive.current = true
-    void perform(initialize)
+    void perform(initialize).finally(() => { if (alive.current) setChecking(false) })
     return () => { alive.current = false; attempt.current++; void shellOf()?.cancelSocialSignIn?.() }
   }, [client])
   // Provider-specific native callbacks can start the selected method after discovery.
@@ -118,22 +122,23 @@ export function AccountEntry({ client, route, navigate }: { client: AccountClien
   })
   const title = { signin: "Welcome back", signup: "Create your account", forgot: "Reset your password", reset: "Choose a new password" }[mode]
   const submitLabel = { signin: "Sign in", signup: "Create account", forgot: "Send reset link", reset: "Save password" }[mode]
+  if (checking || (opening && busy)) return <WorkspaceLoading />
+  if (opening) return <View style={[entry.recovery, styles.screen]}>
+    <View style={entry.actions}>
+      <Message text={message} />
+      <Action label="Try again" icon="refresh-outline" onPress={() => void perform(() => enter(methods!))} primary />
+      <Action label="Manage your profile" icon="person-circle-outline" onPress={() => navigate("/profile")} />
+    </View>
+  </View>
   return <ScrollView style={styles.screen} contentContainerStyle={entry.container} keyboardShouldPersistTaps="handled">
     <View style={entry.body}>
-      <Text style={styles.brand}>Berry</Text>
-      {opening ? <View style={entry.actions}>
-        <Text style={styles.heading}>{message ? "Could not open Berry" : "Opening Berry…"}</Text>
-        {busy && <ActivityIndicator color={color.accent} />}
-        <Message text={message} />
-        {!busy && <><Action label="Try again" onPress={() => void perform(() => enter(methods!))} primary />
-          <Action label="Manage your profile" onPress={() => navigate("/profile")} /><Action label="Sign out" onPress={() => void perform(() => signOut(client, navigate))} /></>}
-      </View> : <>
+      <Image source={require("../assets/strawberry.png")} style={{ width: 84, height: 84 }} resizeMode="contain" accessible={false} />
         <Text style={[entry.hero, expanded && { fontSize: 40 }]}>finally,{"\n"}someone{"\n"}who listens.</Text>
         <View style={entry.actions}>
           {(!expanded || mode === "signin" || mode === "signup") && <>
-            {(["apple", "google"] as const).map(provider => <Action key={provider} label={`Continue with ${provider === "apple" ? "Apple" : "Google"}`} disabled={!methods?.providers.includes(provider) || busy || external} onPress={() => void social(provider)} />)}
+            {(["apple", "google"] as const).map(provider => <Action key={provider} icon={provider === "apple" ? "logo-apple" : "logo-google"} label={`Continue with ${provider === "apple" ? "Apple" : "Google"}`} disabled={!methods?.providers.includes(provider) || busy || external} onPress={() => void social(provider)} />)}
           </>}
-          {!expanded && <Action label="Continue with Email" disabled={!methods?.providers.includes("email") || busy} onPress={() => setExpanded(true)} />}
+          {!expanded && <Action label="Continue with Email" icon="mail-outline" disabled={!methods?.providers.includes("email") || busy} onPress={() => setExpanded(true)} />}
           {expanded && <>
             <Text style={styles.subheading}>{title}</Text>
             {mode === "signup" && <Field label="Name" value={name} onChange={setName} disabled={busy} onSubmit={submit} />}
@@ -155,7 +160,6 @@ export function AccountEntry({ client, route, navigate }: { client: AccountClien
           <Message text={message} />
           {!methods && !busy && <Action label="Retry connection" onPress={() => void perform(initialize)} />}
         </View>
-      </>}
     </View>
   </ScrollView>
 }
@@ -164,4 +168,5 @@ const entry = StyleSheet.create({
   body: { width: "100%", maxWidth: 760, alignItems: "center", gap: 28, paddingVertical: 20 },
   hero: { color: color.ink, fontSize: 60, fontWeight: "800", letterSpacing: -2, textAlign: "center", lineHeight: 66, paddingVertical: 28 },
   actions: { width: "100%", maxWidth: 380, gap: 14 },
+  recovery: { flex: 1, alignItems: "center", justifyContent: "center", padding: 28 },
 })

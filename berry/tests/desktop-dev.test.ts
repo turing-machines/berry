@@ -17,7 +17,7 @@ test("the Desktop Cloud harness is explicit, loopback-only and separate from the
   assert.throws(() => devTargets(["--berry-dev-cloud=http://localhost:8788", "--berry-dev-machine=http://localhost:8788"]))
 })
 
-test("Desktop taskbar relaunch restores the selected target; explicit standalone clears it", () => {
+test("unpackaged Desktop restores the selected target; explicit standalone clears it", () => {
   const directory = mkdtempSync(join(tmpdir(), "berry-desktop-target-"))
   const file = join(directory, "development-target.json")
   try {
@@ -28,6 +28,9 @@ test("Desktop taskbar relaunch restores the selected target; explicit standalone
     assert.deepEqual(desktopTarget(args, file), expected)
     assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), expected)
     assert.deepEqual(desktopTarget(["Berry.exe"], file), expected)
+    assert.equal(desktopTarget(["Berry.exe"], file, { packaged: true }), undefined, "release launch ignores a retained development target")
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), expected, "release launch preserves development settings")
+    assert.deepEqual(desktopTarget(args, file, { packaged: true }), expected, "the development script can still explicitly select its stack")
     assert.throws(() => desktopTarget([...args, "--berry-standalone"], file))
     assert.throws(() => desktopTarget(["--berry-dev-cloud=http://evil.example", args[2]], file))
     assert.deepEqual(desktopTarget(["Berry.exe"], file), expected)
@@ -44,6 +47,7 @@ test("Saved Desktop targets are validated before gaining native account authorit
     for (const target of [null, {}, { cloud: "https://evil.example", machine: "http://localhost:8789" }, { cloud: "http://localhost:8788", machine: "http://localhost:8788" }, { cloud: "http://localhost:8788", machine: "http://localhost:8789", token: "unexpected" }]) {
       writeFileSync(file, JSON.stringify(target))
       assert.throws(() => desktopTarget(["Berry.exe"], file))
+      assert.equal(desktopTarget(["Berry.exe"], file, { packaged: true }), undefined)
     }
   } finally { rmSync(directory, { recursive: true, force: true }) }
 })

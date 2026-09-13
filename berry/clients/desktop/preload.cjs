@@ -8,12 +8,6 @@ const { contextBridge, ipcRenderer } = require("electron")
 contextBridge.exposeInMainWorld("berryShell", {
   shell: "berry-desktop",
   themePreference: () => ipcRenderer.invoke("chrome:preference"),
-  localStatus: () => ipcRenderer.invoke("local:status"),
-  localConfigure: configuration => ipcRenderer.invoke("local:configure", configuration),
-  localStart: () => ipcRenderer.invoke("local:start"),
-  localConnect: origin => ipcRenderer.invoke("local:connect", origin),
-  localConnectCancel: () => ipcRenderer.invoke("local:connect-cancel"),
-  localDisconnect: () => ipcRenderer.invoke("local:disconnect"),
   accountWorkspace: () => ipcRenderer.invoke("account:workspace"),
   accountSignOut: () => ipcRenderer.invoke("account:sign-out"),
   devConnect: () => ipcRenderer.invoke("dev:connect"),
