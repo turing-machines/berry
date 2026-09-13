@@ -96,6 +96,8 @@ test("a process browser serves the same CDP page and cast without Desktop", { sk
   await input("geometry", { width: 640, height: 480 })
   await until(() => frames.some(frame => frame.width === 640 && frame.height === 480))
   assert.equal(Buffer.from(frames.at(-1).data, "base64").subarray(0, 2).toString("hex"), "ffd8")
+  const pixels = await call("Runtime.evaluate", { expression: `new Promise(resolve => { const image = new Image(); image.onload = () => resolve([image.naturalWidth, image.naturalHeight]); image.src = ${JSON.stringify(`data:image/jpeg;base64,${frames.at(-1).data}`)} })`, awaitPromise: true, returnByValue: true })
+  assert.deepEqual(pixels.result.value, [640, 480], "encoded pixels match the declared viewport, not the original Chromium window")
   await input("input", { kind: "mouse", type: "mousePressed", x: 30, y: 90, button: "left" })
   await input("input", { kind: "mouse", type: "mouseReleased", x: 30, y: 90, button: "left" })
   await input("input", { kind: "key", type: "keyDown", key: "a", code: "KeyA", text: "a", modifiers: 0 })

@@ -21,6 +21,7 @@ export class CastSession {
   #ack = 0
   #mutation: number | undefined
   #viewer: Sink | undefined
+  readonly #viewers = new Map<Sink, { width: number; height: number }>()
   #feeder: Sink | undefined
   #closed = false
 
@@ -38,8 +39,9 @@ export class CastSession {
   attach(side: "view" | "feed", sink: Sink): () => void {
     if (this.#closed) throw new Error("cast ended")
     if (side === "view") {
-      if (this.#viewer !== undefined) throw new Error("cast already has a viewer controlling its geometry")
-      this.#viewer = sink
+      if (this.#viewers.size >= 8 || this.#viewers.has(sink)) throw new Error("cast viewer limit reached")
+      this.#viewers.set(sink, this.#geometry)
+      this.#viewer ??= sink
       if (this.#frame !== undefined) sink.send("frame", this.#frame)
       this.#feeder?.send("viewers", { count: 1 })
     } else {
@@ -51,10 +53,13 @@ export class CastSession {
     }
     return () => {
       if (side === "feed" && this.#feeder === sink) this.#end()
-      if (side === "view" && this.#viewer === sink) {
-        this.#viewer = undefined
-        this.#focus.release("user")
-        this.#feeder?.send("viewers", { count: 0 })
+      if (side === "view" && this.#viewers.delete(sink)) {
+        if (this.#viewer === sink) {
+          this.#viewer = this.#viewers.keys().next().value
+          if (this.#viewer) this.#resize(this.#viewers.get(this.#viewer)!)
+        }
+        if (!this.#viewer) this.#focus.release("user")
+        this.#feeder?.send("viewers", { count: this.#viewer ? 1 : 0 })
       }
     }
   }
@@ -69,21 +74,18 @@ export class CastSession {
     const type = imageType(decodeBase64(value["data"]))
     if (type === undefined) throw new Error("cast frame must be PNG, JPEG, GIF, WebP or BMP")
     this.#frame = { data: value["data"], ...this.#geometry, seq: ++this.#sequence, mediaType: type }
-    this.#viewer?.send("frame", this.#frame)
+    for (const viewer of this.#viewers.keys()) viewer.send("frame", this.#frame)
     return { accepted: true, seq: this.#sequence }
   }
 
-  viewer(action: string, value: Json): Json {
-    if (this.#viewer === undefined || this.#closed) throw new Error("cast viewer is not connected")
+  viewer(action: string, value: Json, sink = this.#viewer): Json {
+    if (sink === undefined || !this.#viewers.has(sink) || this.#closed) throw new Error("cast viewer is not connected")
     if (!isJsonObject(value)) throw new Error("cast input must be an object")
     if (action === "geometry") {
       const width = Number(value["width"]), height = Number(value["height"])
       if (![width, height].every(n => Number.isSafeInteger(n) && n > 0 && n <= 4096)) throw new Error("cast geometry must be within 1..4096")
-      if (width !== this.#geometry.width || height !== this.#geometry.height) {
-        this.#geometry = { width, height }
-        this.#frame = undefined
-        this.#feeder?.send("geometry", this.#geometry)
-      }
+      this.#viewers.set(sink, { width, height })
+      if (sink === this.#viewer) this.#resize({ width, height })
     } else if (action === "ack") {
       const seq = Number(value["seq"])
       if (Number.isSafeInteger(seq) && seq > this.#ack && seq <= this.#sequence) this.#ack = seq
@@ -118,13 +120,21 @@ export class CastSession {
     if (this.#closed) return
     this.#closed = true
     this.#cancelStart()
-    this.#viewer?.send("end", {})
+    for (const viewer of this.#viewers.keys()) viewer.send("end", {})
     this.#feeder?.send("end", {})
-    this.#viewer?.close()
+    for (const viewer of this.#viewers.keys()) viewer.close()
     this.#feeder?.close()
     this.#viewer = undefined
+    this.#viewers.clear()
     this.#feeder = undefined
     this.#frame = undefined
+  }
+
+  #resize(size: { width: number; height: number }): void {
+    if (size.width === this.#geometry.width && size.height === this.#geometry.height) return
+    this.#geometry = size
+    this.#frame = undefined
+    this.#feeder?.send("geometry", size)
   }
 }
 

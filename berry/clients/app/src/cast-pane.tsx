@@ -1,7 +1,8 @@
 import { createElement, useEffect, useRef, useState } from "react"
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native"
+import { Platform, Pressable, Text, View } from "react-native"
 import { parseJson } from "../../../utils/parse-json.cjs"
-import { color } from "./theme.ts"
+import { color, themedStyles } from "./theme"
+import { framePoint } from "./cast-geometry.ts"
 
 const CastFrame = ({ server, token }: Readonly<{ server: string; token: string }>) => {
   const container = useRef<HTMLDivElement>(null)
@@ -20,6 +21,7 @@ const CastFrame = ({ server, token }: Readonly<{ server: string; token: string }
     const element = container.current!
     const image = picture.current!
     let width = 0, height = 0
+    let frameSize = { width: 0, height: 0 }
     const geometry = (): void => {
       const nextWidth = Math.max(1, Math.min(4096, Math.floor(element.clientWidth)))
       const nextHeight = Math.max(1, Math.min(4096, Math.floor(element.clientHeight)))
@@ -36,7 +38,7 @@ const CastFrame = ({ server, token }: Readonly<{ server: string; token: string }
       if (message.event === "end") { setStatus("Ended"); wire.close() }
       if (message.event !== "frame") return
       const frame = message.value
-      if (frame.width !== width || frame.height !== height) return
+      frameSize = frame
       image.onload = () => requestAnimationFrame(() => { if (!controller.signal.aborted) post("ack", { seq: frame.seq }) })
       image.src = `data:${frame.mediaType};base64,${frame.data}`
     }
@@ -53,8 +55,10 @@ const CastFrame = ({ server, token }: Readonly<{ server: string; token: string }
       if (event.type !== "pointermove") event.preventDefault()
       if (event.type === "pointerdown") element.focus()
       const rect = element.getBoundingClientRect()
+      const point = framePoint({ width: rect.width, height: rect.height }, frameSize, event.clientX - rect.left, event.clientY - rect.top)
+      if (!point) return
       const type = event.type === "pointerdown" ? "mousePressed" : event.type === "pointerup" ? "mouseReleased" : event.type === "wheel" ? "mouseWheel" : "mouseMoved"
-      post("input", { kind: "mouse", type, x: event.clientX - rect.left, y: event.clientY - rect.top, button: ["left", "middle", "right"][event.button] ?? "none", buttons: event.buttons, modifiers: modifiers(event), ...(event instanceof WheelEvent ? { deltaX: event.deltaX, deltaY: event.deltaY } : {}) })
+      post("input", { kind: "mouse", type, x: point.x, y: point.y, button: ["left", "middle", "right"][event.button] ?? "none", buttons: event.buttons, modifiers: modifiers(event), ...(event instanceof WheelEvent ? { deltaX: event.deltaX / point.scale, deltaY: event.deltaY / point.scale } : {}) })
     }
     const key = (event: KeyboardEvent): void => {
       if (event.isComposing || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "v")) return
@@ -87,9 +91,9 @@ const CastFrame = ({ server, token }: Readonly<{ server: string; token: string }
   return <View style={styles.pane}>
     {status !== "" && <Text style={styles.status}>{status}</Text>}
     {["Disconnected", "Cast connection failed"].includes(status) && <Pressable onPress={() => { setStatus("Connecting…"); setRevision(value => value + 1) }}><Text style={styles.status}>Reconnect display</Text></Pressable>}
-    {createElement("div", { ref: container, tabIndex: 0, style: { flex: 1, minWidth: 0, minHeight: 0, position: "relative", overflow: "hidden", outline: 0 } }, createElement("img", { ref: picture, alt: "Application display", draggable: false, style: { display: "block", position: "absolute", left: 0, top: 0 } }))}
+    {createElement("div", { ref: container, tabIndex: 0, style: { flex: 1, minWidth: 0, minHeight: 0, position: "relative", overflow: "hidden", outline: 0 } }, createElement("img", { ref: picture, alt: "Application display", draggable: false, style: { display: "block", position: "absolute", left: 0, top: 0, width: "100%", height: "100%", objectFit: "contain" } }))}
   </View>
 }
 
 export const CastPane = (props: Readonly<{ server: string; token: string }>) => Platform.OS === "web" ? <CastFrame {...props} /> : <Text>Cast screens are available in Web and Desktop.</Text>
-const styles = StyleSheet.create({ pane: { flex: 1, minHeight: 0, backgroundColor: color.surface }, status: { color: color.inkMuted, padding: 8 } })
+const styles = themedStyles(() => ({ pane: { flex: 1, minHeight: 0, backgroundColor: color.surface }, status: { color: color.inkMuted, padding: 8 } }))

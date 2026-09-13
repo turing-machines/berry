@@ -121,7 +121,10 @@ async function render(): Promise<void> {
   try {
     const version = revision, size = geometry
     if (viewers && revision % 2 === 0 && process.stdout.writableLength < 1_048_576) {
-      const frame = await cdp("Page.captureScreenshot", { format: "jpeg", quality: 70, captureBeyondViewport: false }, mainSession)
+      const metrics = await cdp("Page.getLayoutMetrics", {}, mainSession)
+      const viewport = metrics.cssVisualViewport ?? metrics.visualViewport
+      const frame = await cdp("Page.captureScreenshot", { format: "jpeg", quality: 70, captureBeyondViewport: false,
+        clip: { x: viewport.pageX, y: viewport.pageY, ...size, scale: 1 } }, mainSession)
       if (version === revision) send({ kind: "frame", value: { ...size, data: frame.data } })
     }
   } catch (error) { fault(error) }

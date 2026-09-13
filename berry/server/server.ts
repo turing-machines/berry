@@ -204,8 +204,8 @@ export class BerryServer {
           const send = (message: string): void => {
             if (wire.readyState === wire.OPEN) wire.send(message)
           }
-          const detach = session.attach(side, {
-            send: (event, value) => {
+          const peer = {
+            send: (event: string, value: Json) => {
               const message = JSON.stringify({ event, value })
               // A slow viewer holds one newest frame, never a frame queue.
               if (event === "frame" && wire.bufferedAmount > 0) heldFrame = message
@@ -216,7 +216,8 @@ export class BerryServer {
               }
             },
             close: () => wire.close(),
-          })
+          }
+          const detach = session.attach(side, peer)
           const flush = setInterval(() => {
             if (heldFrame !== undefined && wire.bufferedAmount === 0) {
               send(heldFrame)
@@ -232,7 +233,7 @@ export class BerryServer {
               if (Buffer.byteLength(text) > 16_384) throw new Error("cast input exceeds its bound")
               const value = parseJson(text)
               if (!isJsonObject(value) || typeof value["action"] !== "string") throw new Error("invalid cast viewer message")
-              const result = session.viewer(value["action"], value["value"] ?? null)
+              const result = session.viewer(value["action"], value["value"] ?? null, peer)
               if (isJsonObject(result) && result["accepted"] === false) send(JSON.stringify({ event: "refused", value: result }))
             } catch { wire.close(1008, "invalid cast input") }
           })

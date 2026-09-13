@@ -19,6 +19,7 @@ import { Browsers, type BrowserOptions, type BrowserPeer } from "../world/browse
 import { Casts } from "../world/cast.ts"
 import { readCards, foldAnswers } from "../clients/app/src/card-spec.ts"
 import { buildMarkdown } from "../clients/app/src/markdown.ts"
+import { framePoint } from "../clients/app/src/cast-geometry.ts"
 
 const { PageProtocol } = createRequire(import.meta.url)("../adapters/page-protocol.cjs")
 const { capturePage } = createRequire(import.meta.url)("../clients/desktop/page-capture.cjs")
@@ -281,6 +282,34 @@ test("browser replies cannot cross a replaced driver even when CDP ids are reuse
   session.fromHost(host.wire, '{"id":2,"result":{"fresh":true}}')
   assert.deepEqual(parseJson(second.messages[0]!), { id: 7, sessionId: "berry-page", result: { fresh: true } })
   session.close()
+})
+
+test("cast viewers share one page without competing geometry and inherit ownership on disconnect", () => {
+  const session = new Casts(clock().options).open("Shared page")
+  const make = () => {
+    const events: { event: string; value: unknown }[] = []
+    return { events, send: (event: string, value: unknown) => events.push({ event, value }), close() {} }
+  }
+  const feeder = make(), first = make(), second = make()
+  session.attach("feed", feeder)
+  const leave = session.attach("view", first)
+  session.viewer("geometry", { width: 640, height: 480 }, first)
+  session.attach("view", second)
+  session.viewer("geometry", { width: 360, height: 600 }, second)
+  assert.deepEqual(feeder.events.filter(item => item.event === "geometry").at(-1)?.value, { width: 640, height: 480 })
+  const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV1kAAAAASUVORK5CYII="
+  session.frame({ data, width: 640, height: 480 })
+  assert.deepEqual(first.events, second.events)
+  leave()
+  assert.deepEqual(feeder.events.filter(item => item.event === "geometry").at(-1)?.value, { width: 360, height: 600 })
+  assert.throws(() => session.viewer("ack", { seq: 1 }, first), /not connected/)
+  session.close()
+})
+
+test("pointer coordinates follow the displayed frame at different sizes and ignore letterboxing", () => {
+  assert.deepEqual(framePoint({ width: 400, height: 800 }, { width: 800, height: 600 }, 200, 400), { x: 400, y: 300, scale: 0.5 })
+  assert.equal(framePoint({ width: 400, height: 800 }, { width: 800, height: 600 }, 200, 10), undefined)
+  assert.equal(framePoint({ width: 0, height: 800 }, { width: 800, height: 600 }, 0, 0), undefined)
 })
 
 test("casts reject geometry drift, distinguish available from presented, and die with the feeder", () => {

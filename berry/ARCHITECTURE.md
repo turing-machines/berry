@@ -2198,12 +2198,18 @@ capability; neither a viewer token nor account metadata becomes that capability.
 The Chromium host creates one page and a fresh temporary profile per session.
 Popups navigate that page and extra page targets are closed. Closing ends that
 profile; login persistence across browser sessions is not promised. Glass owns
-geometry; automation cannot override it. Only an attached viewer produces periodic
+geometry; automation cannot override it. Up to eight authenticated viewers can
+observe one cast. The first connected viewer owns page geometry until it leaves;
+the next inherits it. Other viewers fit the same frame to their pane and map
+input through that fit, so concurrent windows never fight over page size.
+Only an attached viewer produces periodic
 frames, with one capture in flight, a 250 ms interval and bounded output buffers.
 An inactive web tab disconnects its viewer while its browser viewport remains
 standing. The existing cast Focus arbitrates human input and dispatched CDP
 commands, and one ordered viewer WebSocket carries geometry, mouse, keyboard and
 frame acknowledgments. Embedded casts are not also listed as Screens.
+Captured pixels match the declared viewport, clipped at its current scroll
+offset; a headless Chromium window's original surface is not that viewport.
 Repeated geometry is inert, and displayed image dimensions cannot influence the
 Glass viewport layout. Pending geometry, viewer presence and hover positions
 coalesce up to the next discrete input or driver barrier. Keys, clicks and drag
