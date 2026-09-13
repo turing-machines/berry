@@ -68,9 +68,10 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 24.13.1 }
+      - if: needs.plan.outputs.runtime-id == '' || needs.plan.outputs.glass-id == ''
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - if: needs.plan.outputs.runtime-id == ''
         run: |
-          npm ci --ignore-scripts --no-audit --no-fund
           npm run build
           tar -czf runtime.tgz package.json package-lock.json dist
       - id: runtime
