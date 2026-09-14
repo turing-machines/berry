@@ -45,7 +45,7 @@ def main(value):
         raise ValueError("disk provisioning requires an explicit privileged host runner")
     action = value.get("action")
     fields = {"action", "root", "id", "owner", "guest"} | ({"bytes"} if action == "prepare" else set())
-    if set(value) != fields or action not in {"prepare", "detach"}:
+    if set(value) != fields or action not in {"prepare", "detach", "destroy"}:
         raise ValueError("invalid disk request")
     identity = str(uuid.UUID(value["id"]))
     if identity != value["id"]:
@@ -73,7 +73,19 @@ def main(value):
         mount.mkdir(mode=0o711, exist_ok=True)
         if image.is_symlink() or mount.is_symlink():
             raise ValueError("disk paths cannot be redirected")
-        if action == "detach":
+        retired = directory / "retired"
+        if action == "prepare" and retired.exists():
+            raise ValueError("disk identity has been retired")
+        if action == "destroy":
+            if image.exists() and (not image.is_file() or run("blkid", "-s", "UUID", "-o", "value", str(image)) != identity):
+                raise ValueError("retirement disk identity differs")
+            fd = os.open(retired, os.O_CREAT | os.O_NOFOLLOW | os.O_WRONLY, 0o600)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            sync_directory(directory)
+        if action in {"detach", "destroy"}:
             devices = run("losetup", "--noheadings", "--output", "NAME", "--associated", str(image)).splitlines() if image.exists() else []
             runtime_lock = None
             try:
@@ -93,6 +105,12 @@ def main(value):
                     run("umount", str(mount))
                 for device in devices:
                     run("losetup", "--detach", device)
+                if action == "destroy":
+                    if image.exists() and run("losetup", "--noheadings", "--output", "NAME", "--associated", str(image)):
+                        raise ValueError("retired disk is still referenced by another mount")
+                    image.unlink(missing_ok=True)
+                    sync_directory(directory)
+                    return {"id": identity, "destroyed": True}
                 return {"id": identity, "detached": True}
             finally:
                 if runtime_lock is not None:

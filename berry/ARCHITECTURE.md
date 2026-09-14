@@ -30,6 +30,17 @@ failed or cancelled preparation releases admission. Desktop delegates downloadin
 and installation to its vendor updater, disables installation on ordinary quit,
 and requires explicit restart intent. Window hiding never authorizes an update.
 User state lives outside distribution files; updating is never a reset or logout.
+User downloads transport the existing `MachineCheckpoint` with vendor node-tar.
+Archive paths contain only its manifest and numbered payload files; user paths
+and links remain hashed manifest values. Hosts own stopped-writer admission,
+private staging and download expiry. Archiving introduces no second graph format.
+User exports omit the host-selected browser identity directory without changing
+operator recovery checkpoints. Desktop exports use the same preparation barrier,
+confirm runtime stop, and restart it after success or failure. Temporary copies
+stay in private host storage; downloads never embed service configuration.
+Physical disk retirement is an explicit storage-adapter operation, separate from
+detach. It records an irreversible identity tombstone before removing bytes,
+requires released mounts and locks, and refuses future preparation of that ID.
 
 Glass owns unsent content and view state, outside the machine graph. A single
 workspace presentation owner persists draft text and attachment bytes, addressed

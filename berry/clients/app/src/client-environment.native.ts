@@ -5,8 +5,8 @@ import { expoClient } from "@better-auth/expo/client"
 import { fetch as nativeFetch } from "expo/fetch"
 import { parseJson } from "../../../utils/parse-json.cjs"
 import { randomUUID } from "expo-crypto"
-import { File, Paths } from "expo-file-system"
-import { shareAsync } from "expo-sharing"
+import { File } from "expo-file-system"
+import { saveResponse } from "./save-download.native.ts"
 
 const configuration = Constants.expoConfig?.extra
 export const cloudOrigin = String(configuration?.cloudOrigin ?? "https://app.stage.strawberry.ai")
@@ -25,24 +25,8 @@ class NativeClientEnvironment {
     const url = new URL(uri)
     if (url.origin !== cloudOrigin) throw new Error("The attachment must belong to this cloud workspace")
     const name = (url.searchParams.get("filename") ?? "attachment").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 150)
-    const file = new File(Paths.cache, `${randomUUID()}-${name}`)
-    try {
-      const response = await this.request(uri, { signal: AbortSignal.timeout(60_000) })
-      if (!response.ok || !response.body) throw new Error("Could not download this attachment")
-      file.create()
-      const writer = file.open(), reader = response.body.getReader()
-      let bytes = 0
-      try {
-        for (;;) {
-          const chunk = await reader.read()
-          if (chunk.done) break
-          bytes += chunk.value.length
-          if (bytes > 64 * 1024 * 1024) throw new Error("This attachment exceeds the 64 MiB mobile download limit")
-          writer.writeBytes(chunk.value)
-        }
-      } finally { writer.close(); await reader.cancel() }
-      await shareAsync(file.uri)
-    } finally { if (file.exists) file.delete() }
+    const response = await this.request(uri, { signal: AbortSignal.timeout(60_000) })
+    await saveResponse(name, response, response.headers.get("content-type") ?? "application/octet-stream", 64 * 1024 * 1024)
   }
 
   async headers(url: string): Promise<Record<string, string>> {

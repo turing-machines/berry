@@ -96,4 +96,7 @@ test("one kernel-bounded disk isolates state, reserves bytes/inodes and preserve
   await pool.detach(id)
   assert.equal((await pool.prepare(id, capacity)).id, id)
   assert.equal(new FileHead(grown.state).read()?.toString(), fourth.toString())
+  await pool.destroy(id)
+  await pool.destroy(id)
+  await assert.rejects(pool.prepare(id, capacity), /retired/)
 })

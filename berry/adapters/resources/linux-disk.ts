@@ -29,6 +29,10 @@ export class LinuxDiskPool {
   /** Unmount only after execution and all Docker mounts have been stopped. Never deletes data. */
   async detach(id: string): Promise<void> { await this.#run("detach", id) }
 
+  /** Explicit irreversible retirement. The helper refuses live mounts/writers
+   * and retains an identity tombstone so retries cannot recreate the old disk. */
+  async destroy(id: string): Promise<void> { await this.#run("destroy", id) }
+
   static check(volume: DiskVolume): void {
     const stat = statfsSync(volume.mount, { bigint: true })
     const device = statSync(volume.device)
@@ -39,7 +43,7 @@ export class LinuxDiskPool {
     }
   }
 
-  #run(action: "prepare" | "detach", id: string, bytes?: number): Promise<unknown> {
+  #run(action: "prepare" | "detach" | "destroy", id: string, bytes?: number): Promise<unknown> {
     if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id) || (action === "prepare" && (bytes === undefined || !Number.isSafeInteger(bytes) || bytes < 64 * 1048576 || bytes > 1024 ** 4 || bytes % 1048576))) throw new Error("invalid disk identity or capacity")
     return new Promise((resolve, reject) => {
       const child = execFile(this.#command[0]!, [...this.#command.slice(1), fileURLToPath(new URL("./linux-disk.py", import.meta.url))], {

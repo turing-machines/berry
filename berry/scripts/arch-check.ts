@@ -38,7 +38,7 @@ for (const file of files("processor")) {
 }
 
 permit("model.ts", pureUtility)
-permit("public.ts", specifier => ["./composition/runtime-compatibility.ts", "./world/embedding.ts", "./adapters/embeddings/tei.ts", "./composition/service-access.ts", "./adapters/web/serper-search.ts", "./world/search.ts", "./composition/runtime.ts", "./composition/live-calls.ts", "./adapters/models/remote/live-socket.ts", "./world/call.ts", "./world/media.ts", "./adapters/media/webrtc-peer.ts", "./server/server.ts", "./server/access.ts", "./adapters/models/model-catalog.ts", "./adapters/models/model-factory.ts", "./adapters/computer/file-system.ts", "./adapters/computer/docker/docker-sandbox.ts", "./adapters/computer/docker/docker-resources.ts", "./adapters/computer/docker/docker-resolver.ts", "./adapters/computer/docker/docker-workspace.ts", "./adapters/resources/linux-disk.ts", "./adapters/resources/linux-resource-pool.ts", "./adapters/storage/machine-checkpoint.ts", "./model.ts", "./world/computer.ts", "./world/files.ts"].includes(specifier))
+permit("public.ts", specifier => ["./composition/runtime-compatibility.ts", "./world/embedding.ts", "./adapters/embeddings/tei.ts", "./composition/service-access.ts", "./adapters/web/serper-search.ts", "./world/search.ts", "./composition/runtime.ts", "./composition/live-calls.ts", "./adapters/models/remote/live-socket.ts", "./world/call.ts", "./world/media.ts", "./adapters/media/webrtc-peer.ts", "./server/server.ts", "./server/access.ts", "./adapters/models/model-catalog.ts", "./adapters/models/model-factory.ts", "./adapters/computer/file-system.ts", "./adapters/computer/docker/docker-sandbox.ts", "./adapters/computer/docker/docker-resources.ts", "./adapters/computer/docker/docker-resolver.ts", "./adapters/computer/docker/docker-workspace.ts", "./adapters/resources/linux-disk.ts", "./adapters/resources/linux-resource-pool.ts", "./adapters/storage/machine-checkpoint.ts", "./adapters/storage/checkpoint-archive.ts", "./model.ts", "./world/computer.ts", "./world/files.ts"].includes(specifier))
 // Resolve adapter grants by target, independent of directory depth. Every
 // concrete adapter must have a law; moving a file cannot hide it from review.
 const checkedAdapters = new Set<string>()
@@ -56,6 +56,7 @@ const browser = "adapters/browser/"
 adapter("adapters/media/pcm-pacer.ts", () => false)
 adapter("adapters/media/webrtc-peer.ts", target => ["werift", "opusscript", "world/media.ts", "adapters/media/pcm-pacer.ts"].includes(target) || utility(target))
 adapter(`${storage}machine-checkpoint.ts`, target => node(target) || target.startsWith("memory/") || [ `${storage}file-storage.ts`, "utils/parse-json.cjs" ].includes(target))
+adapter(`${storage}checkpoint-archive.ts`, target => node(target) || ["tar", `${storage}machine-checkpoint.ts`].includes(target))
 for (const name of ["file-storage.ts", "volatile-storage.ts", "volatile-head.ts"]) {
   adapter(`${storage}${name}`, target => node(target) || target.startsWith("memory/") || target === "machine.ts")
 }

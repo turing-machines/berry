@@ -7,6 +7,7 @@ import { color, themedStyles } from "./theme"
 import type { UiState } from "./ui-state.ts"
 import { shellOf } from "./shell.ts"
 import { DesktopUpdates } from "./desktop-updates.tsx"
+import { AccountDataPanel } from "./account-data.tsx"
 
 const dollars = (nano: string) => (Number(nano) / 1e9).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 })
 const date = (value: string) => new Date(value).toLocaleDateString()
@@ -15,7 +16,7 @@ export function AccountProfile({ client, route, navigate, theme, onTheme }: {
   client: AccountClient; route: URL; navigate: Navigate; theme: UiState["theme"]; onTheme(value: UiState["theme"]): void
 }) {
   const desktop = shellOf()?.desktopPreferences
-  const section = ["account", "plan", "security", "appearance", ...(desktop ? ["desktop"] : [])].includes(route.hash.slice(1)) ? route.hash.slice(1) : "account"
+  const section = ["account", "plan", "security", "data", "appearance", ...(desktop ? ["desktop"] : [])].includes(route.hash.slice(1)) ? route.hash.slice(1) : "account"
   const [background, setBackground] = useState<boolean>()
   useEffect(() => { if (desktop && section === "desktop") void desktop().then(value => setBackground(value.background)).catch(() => {}) }, [desktop, section])
   const [user, setUser] = useState<AccountUser>()
@@ -96,6 +97,7 @@ export function AccountProfile({ client, route, navigate, theme, onTheme }: {
           {([['account', 'Account', 'person-outline'], ['plan', 'Plan & usage', 'card-outline'], ['security', 'Security', 'shield-checkmark-outline'], ['appearance', 'Appearance', 'color-palette-outline']] as const).map(([key, label, icon]) =>
             <Action key={key} label={label} icon={icon} selected={section === key} onPress={() => { setMessage(""); navigate(`/profile#${key}`) }} />)}
           {desktop && <Action label="Desktop" icon="desktop-outline" selected={section === "desktop"} onPress={() => { setMessage(""); navigate("/profile#desktop") }} />}
+          {(methods?.data || shellOf()?.exportData) && <Action label="Your data" icon="archive-outline" selected={section === "data"} onPress={() => { setMessage(""); navigate("/profile#data") }} />}
         </View>
         <Action label="Back to Berry" icon="arrow-back-outline" disabled={busy} onPress={() => void perform(async () => {
           setOpening(true)
@@ -108,6 +110,7 @@ export function AccountProfile({ client, route, navigate, theme, onTheme }: {
         <Message text={message} />
         {section === "plan" && !message && <Message text={planNotice(route.searchParams.get("notice")) ?? ""} />}
         {!loading && !user && <Action label="Retry profile" onPress={() => navigate("/account?next=profile", true)} />}
+        {user && section === "data" && <AccountDataPanel client={client} email={user.email} enabled={methods?.data === true} />}
         {user && section === "account" && <>
           <Text style={styles.heading}>Account</Text><Note>Your identity across Berry. Your local and cloud machines keep their own files.</Note>
           <Panel><Field label="Display name" value={name} onChange={setName} disabled={busy} />

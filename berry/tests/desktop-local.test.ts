@@ -20,11 +20,13 @@ test("Desktop opens only its account server and pairs a local runtime after huma
   const window = { webContents: contents, isDestroyed: () => false, loadURL: async (url: string) => { frame.url = url } }
   const starts: { directory: string; credentials: Record<string, string>; catalog: string }[] = []
   let stops = 0, issues = 0, requests = 0
-  let healthy = true
+  let healthy = true, exportReady = false
+  const updates: string[] = []
   const options = { window, directory, resources: directory, environment: {}, accountOrigin: origin,
     storage: { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => "fixture", encryptString: (value: string) => Buffer.from(value), decryptString: (value: Buffer) => value.toString() },
     open: () => { throw new Error("email admission requires no external browser") },
-    runtimeFactory: () => ({ origin: "http://127.0.0.1:45678", healthy: async () => healthy, start: async (value: typeof starts[number]) => { starts.push(value); healthy = true }, stop: async () => { stops++ } }),
+    runtimeFactory: () => ({ origin: "http://127.0.0.1:45678", healthy: async () => healthy, start: async (value: typeof starts[number]) => { starts.push(value); healthy = true }, stop: async () => { stops++; healthy = false },
+      update: async (action: string) => { updates.push(action); return { ready: action === "cancel" || exportReady, reason: "Finish active work before exporting." } } }),
     fetch: async (url: string, init: RequestInit) => {
       requests++
       assert.equal(new URL(url).origin, origin)
@@ -57,6 +59,13 @@ test("Desktop opens only its account server and pairs a local runtime after huma
   healthy = false
   await Promise.all([desktop.ensure(), desktop.ensure()])
   assert.equal(starts.length, 2, "concurrent recovery has one owner")
+  const stoppedBeforeExport = stops
+  await assert.rejects(desktop.exportData(join(directory, "export.tar.gz")), /Finish active work/)
+  assert.equal(stops, stoppedBeforeExport, "busy export cannot stop the machine")
+  exportReady = true
+  await assert.rejects(desktop.exportData(join(directory, "export.tar.gz")), /export could not finish/)
+  assert.equal(healthy, true, "a failed export restarts the local runtime")
+  assert.deepEqual(updates, ["prepare", "prepare", "cancel"])
   await desktop.stop()
   const expanded = JSON.parse(runtime.catalog)
   expanded.providers.live = { protocol: "berry", auth_env: "BERRY_CLOUD_TOKEN", base_url: origin + "/api/inference" }

@@ -6,6 +6,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { symlinkSync } from "node:fs"
 import { MachineCheckpoint } from "../adapters/storage/machine-checkpoint.ts"
+import { CheckpointArchive } from "../adapters/storage/checkpoint-archive.ts"
+import { extract } from "tar"
 import { FileStorage, FileHead } from "../adapters/storage/file-storage.ts"
 import { Memory } from "../memory/memory.ts"
 import { Machine } from "../machine.ts"
@@ -28,6 +30,28 @@ const setup = (t: test.TestContext) => {
   const signal = AbortSignal.timeout(10000)
   return { root, state, workspace, memory, machine, checkpoint, signal }
 }
+
+test("download archive restores through the common checkpoint reader and never overwrites another download", async t => {
+  const f = setup(t)
+  const checkpoint = new MachineCheckpoint({ bytes: 10 * 1048576, entries: 1000, excludeWorkspace: [".berry-browser"] })
+  mkdirSync(join(f.workspace, ".berry-browser"))
+  writeFileSync(join(f.workspace, ".berry-browser", "Cookies"), "private site session")
+  writeFileSync(join(f.workspace, "report.txt"), "portable result")
+  const source = join(f.root, "checkpoint"), archive = join(f.root, "machine.tar.gz")
+  const receipt = await checkpoint.capture(f.state, f.workspace, source, f.signal)
+  const transport = new CheckpointArchive()
+  await transport.write(source, receipt, archive, f.signal)
+  const original = readFileSync(archive)
+  await assert.rejects(transport.write(source, receipt, archive, f.signal), /EEXIST/)
+  assert.deepEqual(readFileSync(archive), original)
+  rmSync(source, { recursive: true }); rmSync(f.state, { recursive: true }); rmSync(f.workspace, { recursive: true })
+  mkdirSync(source)
+  await extract({ file: archive, cwd: source, strict: true })
+  const restored = join(f.root, "restored")
+  assert.deepEqual(await f.checkpoint.restore(source, receipt.manifestHash, restored, f.signal), receipt)
+  assert.equal(readFileSync(join(restored, "workspace/report.txt"), "utf8"), "portable result")
+  assert.equal(existsSync(join(restored, "workspace/.berry-browser")), false)
+})
 
 test("checkpoint restores executable selected history and files after loss of source, excluding service credentials", async t => {
   const f = setup(t)

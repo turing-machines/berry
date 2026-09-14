@@ -12,6 +12,9 @@ class LocalDesktop {
   #runtime
   #directory
   #executable
+  #exportWorker
+  #exportRoot
+  #environment
   #changing = Promise.resolve()
   #closed = false
   #updating = false
@@ -27,6 +30,14 @@ class LocalDesktop {
     this.#window = window
     this.#directory = path.join(directory, "machine")
     this.#executable = path.join(resources, "runtime", "node", ...(process.platform === "win32" ? ["node.exe"] : ["bin", "node"]))
+    this.#exportWorker = path.join(resources, "runtime", "export-worker.cjs")
+    this.#exportRoot = path.join(directory, "exports")
+    fs.mkdirSync(this.#exportRoot, { recursive: true, mode: 0o700 })
+    for (const entry of fs.readdirSync(this.#exportRoot, { withFileTypes: true })) {
+      const target = path.join(this.#exportRoot, entry.name)
+      if (entry.isDirectory() && /^export-[A-Za-z0-9]+$/.test(entry.name) && Date.now() - fs.statSync(target).mtimeMs > 3600_000) fs.rmSync(target, { recursive: true, force: true })
+    }
+    this.#environment = Object.fromEntries(["PATH", "SystemRoot", "TEMP", "TMP", "LANG"].flatMap(key => typeof environment[key] === "string" ? [[key, environment[key]]] : []))
     fs.mkdirSync(this.#directory, { recursive: true, mode: 0o700 })
     this.#settings = new LocalSettings(path.join(directory, "local-credentials.bin"), storage)
     this.#client = new InstallationClient(accountOrigin, fetch)
@@ -122,9 +133,9 @@ class LocalDesktop {
     await this.#runtime.stop()
   }
   async prepareUpdate() {
-    if (this.#closed || this.#login || this.#recovering) return { ready: false, reason: "Berry is connecting to your workspace." }
+    if (this.#closed || this.#login || this.#recovering || this.#updating) return { ready: false, reason: "Berry is preparing your workspace." }
     const task = this.#changing.then(async () => {
-      if (this.#closed) return { ready: false, reason: "Berry is closing." }
+      if (this.#closed || this.#updating) return { ready: false, reason: "Berry is preparing your workspace." }
       this.#updating = true
       try {
         const result = await this.#runtime.update("prepare")
@@ -138,6 +149,21 @@ class LocalDesktop {
   async finishUpdate() {
     if (!this.#updating) throw new Error("Runtime update was not prepared")
     await this.#runtime.stop()
+  }
+  async exportData(destination) {
+    const prepared = await this.prepareUpdate()
+    if (!prepared.ready) throw new Error(prepared.reason || "Finish active work before exporting.")
+    let root
+    try {
+      await this.finishUpdate()
+      root = fs.mkdtempSync(path.join(this.#exportRoot, "export-"))
+      await new Promise((resolve, reject) => require("node:child_process").execFile(this.#executable, [this.#exportWorker, this.#directory, destination, root],
+        { cwd: this.#directory, env: this.#environment, timeout: 300_000, killSignal: "SIGKILL", windowsHide: true, maxBuffer: 65536 },
+        error => error ? reject(new Error("The export could not finish. Choose a new filename and try again. Your source files are safe.")) : resolve()))
+    } finally {
+      try { if (root) fs.rmSync(root, { recursive: true, force: true }) }
+      finally { await this.cancelUpdate() }
+    }
   }
   async cancelUpdate() {
     try { await this.#runtime.update("cancel") }

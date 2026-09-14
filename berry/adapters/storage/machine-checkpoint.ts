@@ -25,9 +25,13 @@ const regular = (path: string): Buffer => {
 export class MachineCheckpoint {
   readonly #bytes: number
   readonly #entries: number
-  constructor(limits: Readonly<{ bytes: number; entries: number }>) {
+  readonly #excluded: ReadonlySet<string>
+  constructor(limits: Readonly<{ bytes: number; entries: number; excludeWorkspace?: readonly string[] }>) {
     if (!Number.isSafeInteger(limits.bytes) || limits.bytes < 1 || limits.bytes > 1024 ** 4 || !Number.isSafeInteger(limits.entries) || limits.entries < 1 || limits.entries > 1_000_000) throw new Error("invalid checkpoint bounds")
     this.#bytes = limits.bytes; this.#entries = limits.entries
+    const excluded = limits.excludeWorkspace ?? []
+    if (excluded.some(path => !path || path === "." || path === ".." || /[\\/\0]/.test(path))) throw new Error("checkpoint exclusions must be workspace root names")
+    this.#excluded = new Set(excluded)
   }
 
   async capture(state: string, workspace: string, destination: string, signal: AbortSignal): Promise<CheckpointReceipt> {
@@ -61,6 +65,7 @@ export class MachineCheckpoint {
       } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error }
       const visit = async (directory: string, prefix: string): Promise<void> => {
         for (const name of readdirSync(directory).sort()) {
+          if (prefix === "workspace" && this.#excluded.has(name)) continue
           signal.throwIfAborted()
           const source = join(directory, name), path = `${prefix}/${name}`, stat = lstatSync(source), mode = stat.mode & 0o777
           if (stat.isSymbolicLink()) add({ path, mode, kind: "link", target: readlinkSync(source) })

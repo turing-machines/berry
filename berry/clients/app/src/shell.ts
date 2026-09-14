@@ -11,6 +11,7 @@ export type UpdateAction = "check" | "download" | "install" | "cancel" | "automa
 
 export type BerryShellApi = Readonly<{
   shell: string
+  exportData?: () => Promise<Readonly<{ saved: boolean }>>
   resetPresentation?: () => Promise<void>
   themePreference?: () => Promise<"system" | "light" | "dark">
   desktopPreferences?: (value?: Readonly<{ background: boolean }>) => Promise<Readonly<{ background: boolean }>>

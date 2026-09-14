@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld("berryShell", {
   resetPresentation: () => ipcRenderer.invoke("machine:reset-presentation"),
   themePreference: () => ipcRenderer.invoke("chrome:preference"),
   desktopPreferences: value => ipcRenderer.invoke("desktop:preferences", value),
+  exportData: () => ipcRenderer.invoke("desktop:export-data"),
   updates: (action, value) => ipcRenderer.invoke("desktop:updates", action, value),
   onUpdatePreparation: listener => {
     const receive = (_event, nonce, action) => {

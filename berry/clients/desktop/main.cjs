@@ -206,6 +206,14 @@ app.whenReady().then(() => {
       resident.refresh()
       return result
     })
+    ipcMain.handle("desktop:export-data", async event => {
+      if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
+        !(event.senderFrame.url.startsWith("berry://app/") || new URL(event.senderFrame.url).origin === localRuntime.accountOrigin)) throw new Error("Export requires the application window")
+      const selected = await dialog.showSaveDialog(win, { title: "Export Berry data", defaultPath: `berry-${Date.now()}.tar.gz`, filters: [{ name: "Berry archive", extensions: ["tar.gz"] }] })
+      if (selected.canceled || !selected.filePath) return { saved: false }
+      await localRuntime.exportData(selected.filePath)
+      return { saved: true }
+    })
   }
   if (DEV_CLOUD) {
     const menu = Menu.buildFromTemplate([{ label: "Development", submenu: [

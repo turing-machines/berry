@@ -1,7 +1,7 @@
 import { parseJson } from "../../../utils/parse-json.cjs"
 
 export type AccountUser = Readonly<{ id: string; name: string; email: string; emailVerified: boolean }>
-export type AccountMethods = Readonly<{ providers: readonly string[]; emailDelivery: boolean; workspace?: string }>
+export type AccountMethods = Readonly<{ providers: readonly string[]; emailDelivery: boolean; workspace?: string; data?: boolean }>
 export type Installation = Readonly<{ id: string; label: string; createdAt: string; expiresAt: string; revokedAt: string | null }>
 export type Balance = Readonly<{ available: string; charged: string; held: string; deficit: string }>
 export type Plan = Readonly<{ id: string; name: string; price: number; allowance: string }>
@@ -75,6 +75,11 @@ export class AccountClient {
         subscription_change_unavailable: "This subscription cannot change right now. Check its payment and cancellation status in Manage subscription.",
         subscription_change_requires_review: "A previous plan change needs billing review. Your paid allowance has not been reset.",
         billing_busy_try_again: "Billing is updating. Please try again shortly.",
+        account_closed: "Account deletion has been requested. Access to this account is disabled.",
+        confirm_account_email: "Enter your account email to confirm deletion.",
+        fresh_sign_in_required: "Sign out and sign in again before deleting your account.",
+        export_unavailable: "This download has expired or is not ready. Prepare another export.",
+        account_data_unavailable: "Your data could not be prepared right now. Please try again shortly.",
       }
       throw new AccountError(path.startsWith("/api/auth/") ? authError(response.status, value)
         : planNotice(code) || messages[code || ""] || authError(response.status), response.status, code)
@@ -82,6 +87,15 @@ export class AccountClient {
     return value as T
   }
   session(): Promise<{ user: AccountUser } | null> { return this.request("/api/auth/get-session") }
+  downloadAddress(path: string): string {
+    if (!/^\/api\/account\/data\/exports\/[a-f0-9-]{36}\/(archive|account)$/.test(path)) throw new Error("Invalid data download")
+    return this.origin + path
+  }
+  async download(path: string): Promise<Response> {
+    const response = await this.#fetch(this.downloadAddress(path), { credentials: "same-origin", signal: AbortSignal.timeout(300_000) })
+    if (!response.ok) throw new AccountError("The download is not available. Refresh your exports and try again.", response.status)
+    return response
+  }
   methods(): Promise<AccountMethods> { return this.request("/api/account/providers") }
   async activate(): Promise<void> {
     try { await this.request("/api/account/trial", {}) }
