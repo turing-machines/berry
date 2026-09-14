@@ -47,7 +47,7 @@ export class OpenAIRealtimeSession implements LiveSession {
   readonly #ready: Promise<void>
   readonly #resolveReady: () => void
   readonly #rejectReady: (error: Error) => void
-  readonly #lifetime: ReturnType<typeof setTimeout>
+  readonly #lifetime: ReturnType<typeof setTimeout> | undefined
   readonly #dial: ReturnType<typeof setTimeout>
   readonly #abort: () => void
   #pending: Pending | undefined
@@ -57,7 +57,7 @@ export class OpenAIRealtimeSession implements LiveSession {
 
   private constructor(options: Options) {
     this.#options = options
-    const duration = positive(options.maxDurationMs ?? 1_800_000, "duration")
+    const duration = options.maxDurationMs === undefined ? undefined : positive(options.maxDurationMs, "duration")
     positive(options.timeoutMs, "timeout")
     positive(options.maxRequestBytes, "request bound")
     positive(options.maxOutput, "output tokens")
@@ -69,7 +69,7 @@ export class OpenAIRealtimeSession implements LiveSession {
     this.#rejectReady = rejectReady
     this.#wire = new OpenAIRealtimeWS({ model: options.model, options: { maxPayload: MAX_BUFFER, handshakeTimeout: Math.min(options.timeoutMs, 20_000) } },
       { apiKey: options.key, baseURL: options.endpoint ?? "https://api.openai.com/v1" })
-    this.#lifetime = setTimeout(() => this.#end(new Error("Realtime session duration exhausted")), duration)
+    if (duration !== undefined) this.#lifetime = setTimeout(() => this.#end(new Error("Realtime session duration exhausted")), duration)
     this.#dial = setTimeout(() => this.#end(new Error("Realtime session setup timed out")), Math.min(options.timeoutMs, 20_000))
     this.#abort = () => this.#end(new Error("Realtime session cancelled", { cause: options.signal?.reason }))
     options.signal?.addEventListener("abort", this.#abort, { once: true })

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import type { LiveServerMessage, ModalityTokenCount, UsageMetadata } from "@google/genai"
 import type { AddressFormat, Context, Generation, GenerationItem, GenerationOptions, LiveEvent, LiveOptions, LiveSession, Modality, Usage, ModalityDefinition } from "../../../model.ts"
 import { jsonText, type Json } from "../../../utils/json.ts"
-import { GeminiLiveConnection } from "./live-connection.ts"
+import { GeminiLiveTransport } from "./live-transport.ts"
 import { GeminiLiveContext, liveContinuation, type NativeCall } from "./live-context.ts"
 import { GeminiLiveInput } from "./live-input.ts"
 
@@ -30,11 +30,11 @@ export class GeminiLiveSession implements LiveSession {
   readonly #options: Options
   readonly #context: GeminiLiveContext
   readonly #lifecycle = new AbortController()
-  readonly #lifetime: ReturnType<typeof setTimeout>
+  readonly #lifetime: ReturnType<typeof setTimeout> | undefined
   readonly #abort: () => void
   readonly #heard = new Set<string>()
   readonly #cancelled = new Set<string>()
-  #wire: GeminiLiveConnection | undefined
+  #wire: GeminiLiveTransport | undefined
   #input: GeminiLiveInput | undefined
   #responseActivity: (() => void) | undefined
   #awaitingCalls: readonly NativeCall[] = []
@@ -66,7 +66,7 @@ export class GeminiLiveSession implements LiveSession {
     bound(options.maxOutput, "output limit")
     options.signal?.throwIfAborted()
     this.#context = new GeminiLiveContext(options.addressFormat, options.modalities)
-    this.#lifetime = setTimeout(() => this.#end(new Error("Gemini live session duration exhausted")), bound(options.maxDurationMs ?? 1_800_000, "duration"))
+    if (options.maxDurationMs !== undefined) this.#lifetime = setTimeout(() => this.#end(new Error("Gemini live session duration exhausted")), bound(options.maxDurationMs, "duration"))
     this.#abort = () => this.#end(new Error("Gemini live session cancelled", { cause: options.signal?.reason }))
     options.signal?.addEventListener("abort", this.#abort, { once: true })
   }
@@ -182,7 +182,7 @@ export class GeminiLiveSession implements LiveSession {
     this.#clearTurn()
     const config = this.#context.configuration(context, this.#options.voice ?? "Aoede", this.#options.maxOutput)
     this.#context.reset(config)
-    this.#wire = await GeminiLiveConnection.open({ key: this.#options.key, model: this.#options.model, config,
+    this.#wire = await GeminiLiveTransport.open({ key: this.#options.key, model: this.#options.model, config,
       ...(this.#options.endpoint === undefined ? {} : { endpoint: this.#options.endpoint }),
       timeoutMs: Math.min(this.#options.timeoutMs, 20_000), signal: this.#lifecycle.signal,
       event: event => { if (this.#epoch === epoch && !this.#ended) this.#receive(event) },
@@ -191,7 +191,7 @@ export class GeminiLiveSession implements LiveSession {
     if (this.#ended) { this.#wire.close(); throw this.#ended }
     // The empty invocation's unaddressed execution directive is setup history,
     // not a spoken request. Do not manufacture an automatic greeting/tool call.
-    const setupOnly = context.argument?.text === "{}" && context.messages.every(message =>
+    const setupOnly = context.argument !== undefined && context.messages.every(message =>
       message.role === "user" && ("observation" in message && message.observation === true || !message.address && !message.event))
     this.#input = new GeminiLiveInput(this.#wire, this.#context.tail(context, epoch, this.#heard).turns, !setupOnly)
     for (const pcm16 of this.#backlog) this.#wire.input({ audio: { mimeType: "audio/pcm;rate=16000", data: Buffer.from(pcm16).toString("base64") } })
@@ -203,7 +203,6 @@ export class GeminiLiveSession implements LiveSession {
     if (event.toolCall?.functionCalls?.length || event.serverContent?.outputTranscription?.text
       || event.serverContent?.modelTurn?.parts?.some(part => part.inlineData?.data || part.text && !part.thought)) this.#responseActivity?.()
     if (Buffer.byteLength(JSON.stringify(event)) > MAX_OUTPUT) throw new Error("Gemini live event byte bound exceeded")
-    if (event.goAway) throw new Error("Gemini live connection is expiring; start a new call")
     if (event.usageMetadata) this.#count(event.usageMetadata)
     for (const id of event.toolCallCancellation?.ids ?? []) {
       if (this.#cancelled.size >= 2048) throw new Error("Gemini cancelled call bound exceeded")

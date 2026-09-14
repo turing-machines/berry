@@ -278,7 +278,7 @@ app.whenReady().then(() => {
       if (guest.hostWebContents === win.webContents && guest.getType() === "webview") guest.close()
     }
     const attached = session.fromPartition("persist:attach")
-    await attached.clearStorageData()
+    // Browser sign-ins belong to the user, outside the reset machine generation.
     await attached.clearCache()
     await win.webContents.session.clearCache()
     nativeTheme.themeSource = "system"

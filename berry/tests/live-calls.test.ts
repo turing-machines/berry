@@ -67,6 +67,58 @@ const fixture = (models?: LiveModels, rootModel: Model = { generate: async () =>
   return { memory, world, calls, machine, heads, voice }
 }
 
+test("redial receives recent chat and spoken history from the graph as setup, without reviving the old frame", { timeout: 5000 }, async () => {
+  const sessions: Session[] = []
+  const f = fixture({ openLive: async (_name, options) => { const session = new Session(options); sessions.push(session); return session } })
+  try {
+    await f.world.input([{ kind: "text", text: "My project is an observatory" }])
+    const first = f.calls.start({ model: "test", onEvent: () => {} })
+    await first.ready
+    await tick()
+    sessions[0]!.respond = async () => ({ items: [{ kind: "text", text: "We chose the northern site" }], finishReason: "yield" })
+    sessions[0]!.options.onInput("Remember our northern site decision")
+    await tick()
+    await first.close()
+    await f.world.resume()
+    const second = f.calls.start({ model: "test", onEvent: () => {} })
+    await second.ready
+    const history = sessions[1]!.options.context.argument!.text
+    assert.match(history, /observatory/)
+    assert.match(history, /northern site decision/)
+    assert.match(history, /We chose the northern site/)
+    assert.notEqual(first.frame, second.frame)
+    assert.equal(sessions[1]!.options.maxDurationMs, undefined, "ordinary calls have no artificial timer")
+    await second.close()
+  } finally { await f.world.shutdown() }
+})
+
+test("chat and voice delivery use the same parent and tools; send exposes its payload without another load", { timeout: 5000 }, async () => {
+  const task = "Inspect the current project and report the result"
+  const contexts: Context[] = []
+  let session!: Session
+  const delivered = deferred<Context>()
+  const f = fixture({ openLive: async (_name, options) => session = new Session(options) }, { generate: async context => {
+    contexts.push(context)
+    if (context.messages.some(message => message.content.some(part => part.kind === "data" && new TextDecoder().decode(part.data) === JSON.stringify(task)))) delivered.resolve(context)
+    return ScriptedModel.say("Acknowledged")
+  } })
+  try {
+    await f.world.input([{ kind: "text", text: task }])
+    const chat = contexts[0]!
+    const call = f.calls.start({ model: "test", onEvent: () => {} })
+    await call.ready
+    await tick()
+    let sent = false
+    session.respond = async () => sent ? parked : (sent = true, ScriptedModel.call("send", { to: "caller", value: task }))
+    session.options.onInput(task)
+    const delegated = await delivered.promise
+    assert.equal(delegated.request, chat.request)
+    assert.deepEqual(delegated.tools.map(tool => tool.name), chat.tools.map(tool => tool.name))
+    assert.ok(delegated.messages.some(message => "source" in message && message.source === "machine" && message.content.some(part => part.kind === "data" && new TextDecoder().decode(part.data) === JSON.stringify(task))))
+    await call.close()
+  } finally { await f.world.shutdown() }
+})
+
 test("call uses one processor frame, addressed speech and no polling; hangup returns to the parent", { timeout: 5000 }, async () => {
   let session!: Session
   const f = fixture({ openLive: async (_name, options) => session = new Session(options) })
@@ -164,7 +216,13 @@ test("provider end closes only the call while work delegated to the parent conti
     assert.ok(returned?.kind === "return")
     const content = decodeContent(f.memory.get(returned.value)!)
     assert.equal(content[0]?.kind, "data")
-    if (content[0]?.kind === "data") assert.deepEqual(JSON.parse(new TextDecoder().decode(f.memory.get(content[0].address)!.data())), { code: "gemini_ws_1011", reason: "provider_ended", status: "ended" })
+    if (content[0]?.kind === "data") {
+      const result = JSON.parse(new TextDecoder().decode(f.memory.get(content[0].address)!.data()))
+      assert.equal(result.code, "gemini_ws_1011")
+      assert.equal(result.reason, "provider_ended")
+      assert.equal(result.status, "ended")
+      assert.ok(result.conversation.messages.some((message: { text: string }) => message.text === "Please analyze it"))
+    }
     assert.equal(parentSignal?.aborted, false)
     completed.resolve(ScriptedModel.say("Analysis complete"))
     await running

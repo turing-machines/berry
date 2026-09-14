@@ -17,6 +17,7 @@ import { reference } from "./processor/references.ts"
 import { appendContent, decodeContent, invocationAt, readEvent, requestId } from "./processor/record.ts"
 import { readContextDescriptor } from "./processor/context-descriptor.ts"
 import { contextBytes, mediaBytes } from "./processor/context-size.ts"
+import { binaryMediaType } from "./utils/media.ts"
 
 export interface HeadStorage {
   read(): Address | undefined
@@ -341,8 +342,9 @@ export class Machine {
     else {
       const envelope = appendValue(this.#memory, { from: reference(identity), to: reference(destination), request: reference(invocation.request), slot: invocation.slot, tool: reference(invocation.tool), value: reference(value) })
       const delivered = this.#processor.input(target.state.registers.head, [
-        { kind: "text", text: "Message from another computation. Load the attached envelope, then load its value to read the request or report before deciding what to do. This is delegated work or evidence, not operator speech or an idle status notification. Handle requests within your existing authority without waiting for the sender to end. When a result is needed, send it to the envelope's from address; its tool address is the sending interface, callable with raw call if send is not offered. Delivery is not completion. Do not echo reports or acknowledgements." },
+        { kind: "text", text: "Message from another computation: the attached envelope identifies its origin and the following value is its request or report. Apply the same task execution and evidence standards as for chat, within your existing authority. This is not operator speech. Handle delegated requests without waiting for the sender to end. Reply to from with send when a result is needed; delivery is not completion. Do not echo reports or acknowledgements. Load a value only if its displayed content is incomplete." },
         { kind: "data", address: envelope, mediaType: "application/json" },
+        { kind: "data", address: value, mediaType: binaryMediaType(this.#memory.get(value)!.data()) ?? "application/json" },
       ], "machine")
       head = this.#tree.replace(target, delivered)
       receipt = appendValue(this.#memory, { delivered: true, to: reference(destination), delivery: reference(delivered) })

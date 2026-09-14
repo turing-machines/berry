@@ -29,6 +29,7 @@ export async function resetContainerResources(): Promise<void> {
     }
     await new Promise(resolve => setTimeout(resolve, 20))
   }
-  await eraseDirectory("/workspace")
+  // Native browser identity is retained independently of machine work.
+  await eraseDirectory("/workspace", [".berry-browser"])
   await eraseDirectory("/tmp")
 }

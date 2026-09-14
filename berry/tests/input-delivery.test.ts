@@ -46,6 +46,19 @@ test("native documents stay exact and addressable without filling the text windo
   assert.deepEqual(shown.data, bytes)
 })
 
+test("large structured input has a bounded visible preview and keeps its full graph value for load", () => {
+  const { memory, processor, target, argument } = setup()
+  const bytes = new TextEncoder().encode(JSON.stringify({ report: "z".repeat(500_000) }))
+  const head = processor.input(processor.origin(target, argument), [{ kind: "data", data: bytes, mediaType: "application/json" }])
+  const event = readEvent(memory, head)
+  assert.ok(event.kind === "input" && event.content[0]?.kind === "data")
+  assert.deepEqual(memory.get(event.content[0].address)!.data(), bytes)
+  const context = processor.compile(head)
+  assert.ok(contextBytes(context) < 30_000)
+  assert.ok(context.addresses.includes(String(event.content[0].address)))
+  assert.match(context.messages.flatMap(message => message.content).map(part => part.kind === "text" ? part.text : "").join("\n"), /showing first.*Load the address/)
+})
+
 test("HTTP acceptance precedes generation and survives its failure", async t => {
   const { memory, target, argument } = setup()
   let fail!: (reason: Error) => void

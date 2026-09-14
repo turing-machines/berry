@@ -83,6 +83,10 @@ Use the browser's ready operations:
 Every call reply names path and bytes for its complete JSON result, including
 small replies. Analyze that file directly: content entries retain their exact
 text; image/audio entries name separate files with path, mimeType and bytes.
+The reply's cwd is the MCP process working directory. With output-dir set to
+that directory, relative artifact links in a tool result resolve there, not
+inside the client's .mcp result directory. Read the named artifact with read_file;
+do not repeat an operation merely to rediscover a file it already saved.
 Use read_file on an image path to inspect it; publish final files as described by
 computer-work. Large
 replies include only a preview; read the saved result before using page references

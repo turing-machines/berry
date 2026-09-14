@@ -52,14 +52,19 @@ machines. It fences transport admission, closes the old World, stops owned work
 and browser sessions, erases the Computer's workspace and temporary state through
 its lifecycle port, and replaces graph, head, journals and runtime diagnostics with
 a freshly seeded generation. It never deletes account identity, credentials or
-subscription authority. A durable reset intent prevents opening partially erased
+subscription authority. Browser profiles and their site authorizations are user
+identity state: reset closes pages and clears work/UI state, but preserves native
+cookies, local storage and other profile data. Native adapters own their physical
+profile directories and exclusive leases; temporary browser profiles remain
+disposable when no persistent profile root is composed.
+A durable reset intent prevents opening partially erased
 state after a crash; recovery repeats the same reset before admitting clients.
 `POST /reset` confirms the observed generation. Stale confirmations cannot erase a
 newer generation, and requests whose bodies span a reset cannot mutate it. Within
 each generation Memory remains append-only. Glass observes the durable generation
 and discards its draft, attachment/viewer state and presentation preferences when
 that generation changes, including after reconnection. Platform adapters only own
-physical cleanup (host files/processes, container resources, native browser storage).
+physical cleanup (host files/processes and container resources).
 
 Transport access is a host-supplied policy over HTTP requests and WebSocket
 upgrades, before route resolution or side effects. Graph addresses, CORS and
@@ -819,13 +824,23 @@ the adapter receives its saved input-event address and never owns Memory or a he
 An audio transcript whose native input already exists is not replayed as another
 human utterance. Output audio is generated audio, not proof of actual playback.
 
+Call composition supplies a bounded recent conversation as an explicit invocation
+argument, derived solely from the standing root and its host-owned voice frames.
+It includes source events and the snapshot head for ordinary addressed recall;
+it is quoted past conversation, never a new request or an inherited tool grant.
+Redial creates a new frame and media owner without resurrecting an old frame.
+Hangup returns a bounded transcript with its history head through the ordinary
+join so the caller can retain the conversation. There is no separate call-memory
+database or implicit history inheritance in Processor. Chat and delegated requests
+use the same receiving frame and capabilities, retaining their distinct provenance.
+
 Vendor SDKs own their protocols: `openai` Realtime and `@google/genai` Live.
 OpenAI disables automatic responses and uses an explicit input window on each
 response, with native microphone-item references only while they remain visible.
 Gemini 3.1 has automatic speech turns and a session-level tool table. Its adapter
 seeds historical roles once with the SDK history configuration; subsequent text
 uses realtime input and function receipts use native tool responses. Native
-setup for an empty invocation does not synthesize a human request: its opening
+setup for a new invocation does not synthesize a human request: its opening
 directive stays in history and the session yields until actual input arrives.
 Native
 function schemas declare concrete types. Values outside the vendor's schema
@@ -851,15 +866,22 @@ retains the conversation prefix and native IDs; changed tools or removed dialogu
 require a fresh SDK connection seeded from the current window. Ephemeral,
 host-enforced execution gauges are excluded from Gemini's persistent dialogue;
 they must not become repeated speech prompts or force a reconnect every step.
-Provider compression and automatic replay of an ambiguous write are disabled.
+Gemini may compact its ephemeral native audio cache; durable transcript history
+and addressed recall remain in the graph. A changed Processor window still
+replaces the native context. A planned GoAway may renew the connection only from
+a current vendor-declared resumable checkpoint, preserving the session and native
+tool IDs. New writes invalidate stale checkpoints. Inputs during renewal have a
+bounded queue. Ambiguous failures never automatically replay tool calls.
 Only structurally complete call operands reach Processor, using the same JSON
 structure check as request/response models. No SDK callback executes tools.
 
 Gemini's SDK setup wait runs in a bounded worker resource because its Session
 handle is unavailable until setup completes. Terminating that resource releases
 even an unfinished handshake; worker placement changes no frame or model
-semantics. PCM queues, response bytes, setup, generation and session durations
-have explicit bounds. The pinned Google SDK's missing history-field projection
+semantics. PCM queues, response bytes, setup and generation have explicit bounds.
+Call lifetime is owned by caller cancellation; an explicitly supplied duration
+remains a hard bound, but ordinary calls have no artificial preview timer.
+The pinned Google SDK's missing history-field projection
 is corrected by one hash-verified installation patch shared by source installs,
 Desktop packaging and hosted images. It never replaces the SDK's connection,
 authentication or message handling; changing SDK bytes requires reviewing the patch.
@@ -1350,7 +1372,8 @@ the tail's observation are byte-identical between consecutive windows of a
 frame, so a provider's cache serves them (tests/cache.test.ts folds the law).
 A model whose length the catalog does not name, or a generation the provider
 did not count, is measured by the projection's bytes instead: compaction starts
-at half of `BERRY_CONTEXT_BYTES`. That byte bound is the Machine's own
+at `BERRY_CONTEXT_PRESSURE` of `BERRY_CONTEXT_BYTES`, the same pressure fraction
+as tokens. That byte bound is the Machine's own
 admission wall over what it can see before sending, system, tools, message
 metadata and opaque continuation included. Binary media uses its separate bounded
 viewport and is excluded from both text pressure and hard text admission; the
@@ -1858,11 +1881,14 @@ edge naming a frame or origin event. An ordinary value, message or moving head
 is an invalid destination, not evidence that a computation has closed. Only a
 structurally valid computation identity can receive a closed acknowledgement.
 The payload and envelope are ordinary graph values. Delivery records input
-with an explicit read instruction, so a restored program without messaging
+with the envelope and delivered value together, so a restored program without messaging
 teaching can discover the request rather than treat it as an idle notification.
 The envelope also links its actual sending tool as invocation provenance; loading
 it grants that address through ordinary edges for an explicit reply via raw call.
-Delivery does not install a direct tool or implicitly execute a payload.
+Delivery does not install a direct tool or implicitly execute a payload. The
+receiving frame uses its normal tools, model and scheduling: message origin is
+provenance, not a different task executor. Complete displayed payloads need no
+additional load; normal window/media bounds still apply.
 Host invocation projections state that the calls have already started and their
 completion does not request another launch.
 Delivery records input

@@ -1,22 +1,24 @@
 import { spawn } from "node:child_process"
-import { mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join, isAbsolute } from "node:path"
+import { isAbsolute } from "node:path"
 import { createRequire } from "node:module"
 import type { Readable, Writable } from "node:stream"
 import { parseJson } from "../../utils/parse-json.cjs"
 import { BrowserControls } from "./browser-controls.ts"
+import { BrowserProfile } from "./browser-profile.ts"
 
 const { PageProtocol } = createRequire(import.meta.url)("./page-protocol.cjs")
 const executable = process.argv[2]
 if (!executable || !isAbsolute(executable)) throw new Error("Pass an absolute Chromium executable")
-if (process.argv.slice(3).some(arg => arg !== "--no-sandbox")) throw new Error("Unknown browser host option")
-const profile = mkdtempSync(join(tmpdir(), "berry-browser-"))
+const args = process.argv.slice(3)
+const profileAt = args.indexOf("--profile-root")
+const profileRoot = profileAt < 0 ? undefined : args.splice(profileAt, 2)[1]
+if (profileAt >= 0 && !profileRoot || args.some(arg => arg !== "--no-sandbox")) throw new Error("Unknown browser host option")
+const profile = new BrowserProfile(profileRoot)
 const chromium = spawn(executable, [
   "--headless=new", "--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check",
   "--disable-dev-shm-usage", "--disable-background-networking", "--disable-extensions",
   "--disable-popup-blocking", "--window-size=1280,800", "--force-device-scale-factor=1",
-  `--user-data-dir=${profile}`, ...process.argv.slice(3), "--no-startup-window",
+  `--user-data-dir=${profile.directory}`, ...args, "--no-startup-window",
 ], { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], detached: true })
 const input = chromium.stdio[3] as Writable, output = chromium.stdio[4] as Readable
 let ended = false, serial = 0, mainSession = "", mainTarget = "", protocol: any
@@ -32,14 +34,15 @@ const send = (value: unknown): void => {
 }
 const close = (): void => {
   if (ended) return
+  // Let Chromium flush cookies and local storage before the terminal bound.
+  try { input.write(JSON.stringify({ id: ++serial, method: "Browser.close" }) + "\0") } catch {}
   ended = true
   clearTimeout(lease); clearTimeout(renderTimer)
   for (const item of pending.values()) { clearTimeout(item.timer); item.reject(new Error("Browser ended")) }
   pending.clear()
-  try { if (chromium.pid) process.kill(-chromium.pid, "SIGKILL") } catch {}
-  const finish = (): void => { try { rmSync(profile, { recursive: true, force: true }) } finally { process.exit(0) } }
+  const finish = (): void => { try { profile.close() } finally { process.exit(0) } }
   if (chromium.exitCode !== null || chromium.signalCode !== null) finish()
-  else { chromium.once("exit", finish); setTimeout(finish, 3000) }
+  else { chromium.once("exit", finish); setTimeout(() => { try { if (chromium.pid) process.kill(-chromium.pid, "SIGKILL") } catch {}; finish() }, 3000) }
 }
 const fault = (error: unknown): void => { send({ kind: "fault", message: error instanceof Error ? error.message : String(error) }); close() }
 let lease = setTimeout(close, 15_000)

@@ -10,7 +10,7 @@ import { lastUsage, line, type Line } from "./registers.ts"
 /** Compaction is a policy over the record, decided here and executed by Machine: nothing in this file invokes,
  * schedules or publishes. Two pressures, each its own: the model's, the provider's own count of the last
  * generation's tokens over the catalog's context length, pressing at contextPressure of it; and the machine's, the
- * projection's bytes over the admission bound, pressing at half of it. Either starts a compactor, and the decision
+ * projection's bytes over the admission bound, using the same pressure fraction. Either starts a compactor, and the decision
  * names which; a record without a token count is pressed by bytes alone. The bytes bound itself is the machine's
  * admission wall over what it can see before sending. */
 export type WindowPolicy = Readonly<{ contextBytes: number; contextTokens?: number; contextPressure: number }>
@@ -40,7 +40,7 @@ export const windowFill = (memory: Memory, head: Address, contextTokens: number 
  * at its picture budget compact its text (video-processing 2026-09-09: two compactions in nine generations with the
  * picture budget equal to the byte wall). */
 export const pressure = (fill: Fill, projectionBytes: number, policy: WindowPolicy): Pressure | undefined =>
-  fill.fill !== undefined && fill.fill >= policy.contextPressure ? "tokens" : projectionBytes > policy.contextBytes * 0.5 ? "bytes" : undefined
+  fill.fill !== undefined && fill.fill >= policy.contextPressure ? "tokens" : projectionBytes > policy.contextBytes * policy.contextPressure ? "bytes" : undefined
 export const pressed = (fill: Fill, projectionBytes: number, policy: WindowPolicy): boolean => pressure(fill, projectionBytes, policy) !== undefined
 
 /** What pressed: the model's token count, the projection's bytes, or the admission wall itself. */

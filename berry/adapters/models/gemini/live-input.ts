@@ -1,13 +1,13 @@
 import type { Content, FunctionResponse } from "@google/genai"
-import type { GeminiLiveConnection } from "./live-connection.ts"
+import type { GeminiLiveTransport } from "./live-transport.ts"
 
 /** Gemini 3.1 accepts historical roles once, then realtime user updates and
  * native tool responses. History never doubles as a newly spoken utterance. */
 export class GeminiLiveInput {
-  readonly #wire: GeminiLiveConnection
+  readonly #wire: Pick<GeminiLiveTransport, "content" | "input" | "tools">
   #pending: Content[]
 
-  constructor(wire: GeminiLiveConnection, turns: Content[], activate = true) {
+  constructor(wire: Pick<GeminiLiveTransport, "content" | "input" | "tools">, turns: Content[], activate = true) {
     this.#wire = wire
     const last = turns.at(-1)
     this.#pending = activate && last?.role === "user" ? [last] : []

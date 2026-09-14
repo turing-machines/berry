@@ -9,6 +9,7 @@ import { appendContent, readEvent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
 import type { Registers } from "../processor/registers.ts"
 import type { World } from "../world/world.ts"
+import { callHistory } from "./call-history.ts"
 
 export type LiveModels = Readonly<{
   openLive(name: string, options: LiveOptions): Promise<LiveSession>
@@ -34,12 +35,12 @@ export class LiveCalls {
   start(options: CallOptions): Call {
     if (this.#models === undefined) throw new Error("live inference is unavailable in this composition")
     if (this.#active !== undefined) throw new Error("a call is already active")
-    const duration = options.maxDurationMs ?? 30 * 60_000
-    if (!Number.isSafeInteger(duration) || duration < 1 || duration > 30 * 60_000) throw new Error("call duration must be between 1 ms and 30 minutes")
-    const selected = this.#world.invoke(this.#target, appendValue(this.#memory, {}))
+    const duration = options.maxDurationMs
+    if (duration !== undefined && (!Number.isSafeInteger(duration) || duration < 1 || duration > 30 * 60_000)) throw new Error("call duration must be between 1 ms and 30 minutes")
+    const selected = this.#world.invoke(this.#target, appendValue(this.#memory, { conversation: callHistory(this.#memory, this.#world.head, target => this.#reserved(target)) }))
     const event = readEvent(this.#memory, selected)
     if (event.kind !== "selection") throw new Error("voice invocation did not select a frame")
-    const call = new BoundCall(this.#memory, this.#world, event.head, this.#models, { ...options, maxDurationMs: duration }, () => {
+    const call = new BoundCall(this.#memory, this.#world, event.head, this.#models, options, () => {
       if (this.#active === call) this.#active = undefined
     })
     this.#active = call
@@ -92,7 +93,7 @@ class BoundCall implements Call, Model {
   readonly #released: () => void
   readonly #controller = new AbortController()
   readonly #unsubscribe: () => void
-  readonly #timer: ReturnType<typeof setTimeout>
+  readonly #timer: ReturnType<typeof setTimeout> | undefined
   #resolve!: (rate: LiveSession["rate"]) => void
   #reject!: (error: Error) => void
   #opening: Promise<LiveSession> | undefined
@@ -115,8 +116,10 @@ class BoundCall implements Call, Model {
       const state = world.execution(identity)
       if (state === undefined || state.status === "terminal") this.#retire()
     })
-    this.#timer = setTimeout(() => { void this.#end("duration_limit").catch(() => undefined) }, options.maxDurationMs!)
-    this.#timer.unref()
+    if (options.maxDurationMs !== undefined) {
+      this.#timer = setTimeout(() => { void this.#end("duration_limit").catch(() => undefined) }, options.maxDurationMs)
+      this.#timer.unref()
+    }
   }
 
   input(pcm16: Uint8Array): void {
@@ -140,7 +143,7 @@ class BoundCall implements Call, Model {
     try {
       const session = await this.#models.openLive(this.#options.model, {
         context, signal: lifetime,
-        maxDurationMs: this.#options.maxDurationMs!,
+        ...(this.#options.maxDurationMs === undefined ? {} : { maxDurationMs: this.#options.maxDurationMs }),
         ...(this.#options.voice === undefined ? {} : { voice: this.#options.voice }),
         onInput: text => {
           if (this.#retired || this.#ending !== undefined) throw new Error("call is closed")
@@ -173,7 +176,8 @@ class BoundCall implements Call, Model {
 
   #end(reason: string, error?: Error): Promise<boolean> {
     if (this.#ending !== undefined) return this.#ending
-    const value = appendValue(this.#memory, { status: "ended", reason, ...(error instanceof LiveFault ? { code: error.code } : {}) })
+    const head = this.#world.execution(this.identity)?.registers.head ?? this.identity
+    const value = appendValue(this.#memory, { status: "ended", reason, conversation: callHistory(this.#memory, head, () => false), ...(error instanceof LiveFault ? { code: error.code } : {}) })
     const content = appendContent(this.#memory, [{ kind: "data", address: value, mediaType: "application/json" }])
     // Defer finish until the promise is installed: abort/SDK callbacks may reenter.
     this.#ending = Promise.resolve().then(() => this.#world.finish(this.identity, content))

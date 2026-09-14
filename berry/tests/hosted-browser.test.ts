@@ -15,6 +15,7 @@ import WebSocket from "ws"
 import { once } from "node:events"
 import { McpClient } from "../seed/mcp/client.ts"
 import { jsonObject } from "../utils/json.ts"
+import { eraseDirectory } from "../adapters/storage/erase-directory.ts"
 
 const { chromium } = createRequire(import.meta.url)("playwright")
 const executable = process.env.BERRY_TEST_CHROMIUM ?? chromium.executablePath()
@@ -36,13 +37,13 @@ test("a process browser serves the same CDP page and cast without Desktop", { sk
   const sitePort = (site.address() as { port: number }).port
   const runtime = new Composition({
     environment: { BERRY_DIR: join(root, "state"), BERRY_WORKSPACE: join(root, "workspace"), BERRY_MODEL: "fixture", LOG: "off" },
-    computer: { spawn: async () => { throw new Error("fixture cannot run machine tools") } },
+    computer: { spawn: async () => { throw new Error("fixture cannot run machine tools") }, reset: () => eraseDirectory(join(root, "workspace")) },
     files: new FileSystem({ root: join(root, "workspace"), create: true }),
     models: { create: () => ({ generate: async () => ({ items: [], finishReason: "stop" }) }) },
     catalog: ModelCatalog.fromText("providers:\n  fixture:\n    protocol: openai\n    auth_env: UNUSED\nmodels:\n  fixture:\n    provider: fixture\n    wire: fixture\n    max_output: 128\n"),
-    browserCommand: [process.execPath, join(import.meta.dirname, "../adapters/browser/chromium-host.ts"), executable, "--no-sandbox"],
+    browserCommand: [process.execPath, join(import.meta.dirname, "../adapters/browser/chromium-host.ts"), executable, "--no-sandbox", "--profile-root", join(root, "browser-profile")],
   })
-  const server = new BerryServer({ world: runtime.world, browsers: runtime.browsers, casts: runtime.casts })
+  const server = new BerryServer({ runtime })
   await server.listen(0)
   t.after(async () => { await runtime.shutdown(); await server.close(); site.closeAllConnections(); await new Promise<void>(resolve => site.close(() => resolve())); rmSync(root, { recursive: true, force: true }) })
   const base = `http://127.0.0.1:${server.address()!.port}`
@@ -105,6 +106,7 @@ test("a process browser serves the same CDP page and cast without Desktop", { sk
   await assert.rejects(call("Runtime.evaluate", { expression: "1" }), /user is controlling/)
   runtime.casts.find(view, "view")!.viewer("focus", { present: false })
   assert.equal((await call("Runtime.evaluate", { expression: "document.querySelector('input').value" })).result.value, "a", "human input reaches the same page the model reads")
+  await call("Runtime.evaluate", { expression: "document.cookie='berry_test=retained; Max-Age=3600; Path=/'; localStorage.setItem('identity-fixture','retained')" })
   await assert.rejects(call("Page.close"), /owns this page/)
   await assert.rejects(call("Emulation.setDeviceMetricsOverride", { width: 2, height: 2, deviceScaleFactor: 1, mobile: false }), /Glass owns/)
   driver.close()
@@ -134,6 +136,15 @@ test("a process browser serves the same CDP page and cast without Desktop", { sk
   await ended
   assert.equal(runtime.casts.find(view, "view"), undefined)
   await until(() => !second.isConnected())
+  await runtime.reset()
+  const reopened = runtime.browsers.open(randomUUID(), `http://127.0.0.1:${sitePort}`)
+  const restored = await chromium.connectOverCDP(`${base.replace("http", "ws")}/browser/${reopened.driveToken}/drive`, { noDefaults: true, timeout: 10_000 })
+  try {
+    const page = restored.contexts()[0].pages()[0]
+    await page.waitForLoadState()
+    assert.match(await page.evaluate("document.cookie"), /berry_test=retained/)
+    assert.equal(await page.evaluate("localStorage.getItem('identity-fixture')"), "retained")
+  } finally { await restored.close() }
 })
 
 test("a missing browser executable reports a bounded failure and retires its display", { timeout: 20_000 }, async () => {

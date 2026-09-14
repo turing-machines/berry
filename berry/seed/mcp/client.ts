@@ -150,7 +150,7 @@ export class McpClient {
     return path
   }
 
-  async #project(value: Json): Promise<Readonly<{ path: string; bytes: number; result: Json }>> {
+  async #project(value: Json): Promise<Readonly<{ path: string; cwd: string; bytes: number; result: Json }>> {
     let result = value
     if (isJsonObject(value) && Array.isArray(value["content"])) {
       const content: Json[] = []
@@ -167,7 +167,7 @@ export class McpClient {
     }
     const bytes = Buffer.from(JSON.stringify(result))
     const path = await this.#save(bytes, "json")
-    return { path, bytes: bytes.length, result: bytes.length <= OUTPUT_BYTES ? result
+    return { path, cwd: this.#root, bytes: bytes.length, result: bytes.length <= OUTPUT_BYTES ? result
       : { note: "Preview only; read the complete JSON at the reply's path before using its contents", preview: bytes.subarray(0, 1000).toString("utf8") } }
   }
 

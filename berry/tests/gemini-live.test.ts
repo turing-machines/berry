@@ -68,9 +68,9 @@ models: {voice: {provider: p, wire: gemini-3.1-flash-live-preview, interaction: 
   return { opening, next, send, finish, events, inputs, peers, messages }
 }
 
-test("opening an empty invocation seeds history without triggering speech or tools", { timeout: 7000 }, async t => {
+for (const argument of ["{}", JSON.stringify({ conversation: { messages: [{ role: "user", text: "Remember the earlier decision" }] } })]) test("opening an invocation seeds its setup history without triggering speech or tools", { timeout: 7000 }, async t => {
   const c: Context = { ...context([{ role: "user", content: [{ kind: "text", text: "Execute this invocation using your instructions." }] }]),
-    argument: { address: "sha256:" + "a".repeat(64), text: "{}", notice: "Argument" } }
+    argument: { address: "sha256:" + "a".repeat(64), text: argument, notice: "Argument" } }
   const f = await fixture(t, c)
   const session = await f.opening
   const seeded = await f.next("clientContent")
@@ -181,7 +181,7 @@ test("official Gemini SDK generates speech through the shared Model contract", {
   const session = await f.opening
   const setup = await f.next("setup")
   assert.equal(setup.event.setup.model, "models/gemini-3.1-flash-live-preview")
-  assert.equal(setup.event.setup.contextWindowCompression, undefined)
+  assert.deepEqual(setup.event.setup.contextWindowCompression, { slidingWindow: {} })
   const generation = session.generate(c)
   const request = await f.next("realtimeInput")
   assert.match(request.event.realtimeInput.text, /Hello/)
@@ -342,7 +342,7 @@ test("a queued microphone tool call reaches Processor before admission is checke
   assert.equal(f.peers.length, 1)
 })
 
-test("interrupted output cannot execute calls and a provider shutdown is terminal", { timeout: 7000 }, async t => {
+test("interrupted output cannot execute calls; planned shutdown waits for a resumable checkpoint", { timeout: 7000 }, async t => {
   const initial = context([input("hi", "Hi")])
   const f = await fixture(t, initial)
   const session = await f.opening
@@ -351,8 +351,14 @@ test("interrupted output cannot execute calls and a provider shutdown is termina
   f.send({ serverContent: { interrupted: true }, toolCall: { functionCalls: [{ id: "discard", name: "send", args: {} }] } })
   assert.deepEqual((await generating).items, [])
   f.send({ goAway: { timeLeft: "10s" } })
-  await until(() => f.events.some(event => event.kind === "end"))
-  await assert.rejects(session.generate(initial), /expiring/)
+  f.send({ sessionResumptionUpdate: { resumable: false } })
+  await new Promise(resolve => setTimeout(resolve, 30))
+  assert.equal(f.peers.length, 1)
+  f.send({ sessionResumptionUpdate: { resumable: true, newHandle: "checkpoint-after-turn" } })
+  await until(() => f.peers.length === 2)
+  await until(() => f.messages.some(message => message.event.setup?.sessionResumption?.handle === "checkpoint-after-turn"))
+  assert.equal(f.events.some(event => event.kind === "end"), false)
+  assert.equal(f.messages.filter(message => message.event.clientContent).length, 1, "renewal does not replay conversation or tool calls")
 })
 
 test("SDK close status survives as a public code without forwarding vendor diagnostics", { timeout: 7000 }, async t => {

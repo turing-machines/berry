@@ -45,6 +45,9 @@ export class GeminiLiveContext {
     const config = {
       responseModalities: [Modality.AUDIO], maxOutputTokens: maxOutput,
       historyConfig: { initialHistoryInClientContent: true },
+      // Native audio is an ephemeral provider cache. Durable transcripts and
+      // addressed recall remain in the Processor's compiled graph window.
+      contextWindowCompression: { slidingWindow: {} },
       systemInstruction: contextInstructions(context, this.#format),
       speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
       inputAudioTranscription: {}, outputAudioTranscription: {},

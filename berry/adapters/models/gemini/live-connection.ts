@@ -2,13 +2,13 @@ import { Worker } from "node:worker_threads"
 import { LiveFault } from "../../../model.ts"
 import type { LiveConnectConfig, LiveServerMessage, Session } from "@google/genai"
 
-type Options = Readonly<{ key: string; model: string; endpoint?: string; config: LiveConnectConfig; timeoutMs: number;
+export type GeminiConnectionOptions = Readonly<{ key: string; model: string; endpoint?: string; config: LiveConnectConfig; timeoutMs: number;
   signal: AbortSignal; event: (event: LiveServerMessage) => void; fault: (error: Error) => void }>
 
 /** Resource boundary around the official SDK, not an alternative API client. */
 export class GeminiLiveConnection {
   readonly #worker: Worker
-  readonly #options: Options
+  readonly #options: GeminiConnectionOptions
   readonly #ready: Promise<void>
   readonly #resolve: () => void
   readonly #reject: (error: Error) => void
@@ -16,7 +16,7 @@ export class GeminiLiveConnection {
   readonly #abort: () => void
   #closed = false
 
-  private constructor(options: Options) {
+  private constructor(options: GeminiConnectionOptions) {
     options.signal.throwIfAborted()
     this.#options = options
     let resolve!: () => void
@@ -46,7 +46,7 @@ export class GeminiLiveConnection {
     this.#worker.on("exit", () => { if (!this.#closed) this.#fail(new Error("Gemini SDK worker exited")) })
   }
 
-  static async open(options: Options): Promise<GeminiLiveConnection> {
+  static async open(options: GeminiConnectionOptions): Promise<GeminiLiveConnection> {
     const connection = new GeminiLiveConnection(options)
     await connection.#ready
     return connection
