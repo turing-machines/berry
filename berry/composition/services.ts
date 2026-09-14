@@ -20,7 +20,7 @@ export class Services {
     this.#access = access
     this.#catalog = catalog
     this.#fetch = (url, options) => fetch(url, { ...options, redirect: "error" })
-    const embeddings = access.embeddings ?? access.default
+    const embeddings = access.embeddings ?? (access.default?.mode === "byok" && !access.default.environment.BERRY_EMBED_MODEL ? undefined : access.default)
     if (embeddings?.mode === "cloud") cloudGateway(embeddings)
     this.embeddings = embeddings ? embeddingService(embeddings, fetch) : undefined
     for (const name of Object.keys(access.models ?? {})) catalog.entry(name)
@@ -31,6 +31,7 @@ export class Services {
     else if (search.mode === "self-host") this.search = new RemoteSearch(search.endpoint, search.key, fetch)
     else {
       const key = search.environment.SERPER_API_KEY
+      if (!key && access.search) throw new Error("search BYOK key is required")
       this.search = key ? new SerperSearch({ key, fetch, timeoutMs: 30_000, maxBytes: 1_048_576 }) : undefined
     }
   }

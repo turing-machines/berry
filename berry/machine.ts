@@ -11,7 +11,7 @@ import { REASONING_WALL_REASON, contextInstructions } from "./model.ts"
 import { Processor, type ExecutionTrace, type InputContent, type ProcessorOptions, type ProcessorStatus, type ProcessorTrace } from "./processor/processor.ts"
 import { computationStart, line, type Registers } from "./processor/registers.ts"
 import { ExecutionTree } from "./processor/execution-tree.ts"
-import { compaction, completedCompaction, windowFill, type Pressure, type WindowPolicy } from "./processor/compaction.ts"
+import { compaction, completedCompaction, maintenanceReturn, windowFill, type Pressure, type WindowPolicy } from "./processor/compaction.ts"
 import { appendValue, encodeValue, type Tool, type ToolInvocation } from "./processor/invocation.ts"
 import { reference } from "./processor/references.ts"
 import { appendContent, decodeContent, invocationAt, readEvent, requestId } from "./processor/record.ts"
@@ -656,14 +656,7 @@ export class Machine {
         this.#observe?.({ kind: "machine.state.begin", head: scope.head().toString() })
         let state = this.#processor.state(scope.head())
         this.#observe?.({ kind: "machine.state.end", head: scope.head().toString(), status: state.status, history: state.historyLength, children: state.children.length, tools: state.tools.length })
-        if (state.status === "terminal") {
-          const decision = this.#compactionTarget ? completedCompaction(this.#memory, this.#processor, scope.head(), this.#compactionTarget) : undefined
-          if (decision?.kind === "adopt") {
-            scope.publish(decision.next, "base")
-            this.#observe?.({ kind: "machine.compaction", head: decision.next.toString(), base: decision.base.toString(), result: decision.result.toString(), beforeBytes: decision.beforeBytes, afterBytes: decision.afterBytes })
-          }
-          return scope.head()
-        }
+        if (state.status === "terminal") return scope.head()
         for (const child of state.children) {
           const { frame, request, slot } = child
           const key = frame.toString()
@@ -717,6 +710,17 @@ export class Machine {
           track(key, running)
         }
         if (state.status === "ready") {
+          const returned = this.#compactionTarget && state.children.length === 0
+            ? maintenanceReturn(this.#memory, scope.head(), this.#compactionTarget) : undefined
+          if (returned) {
+            const decision = completedCompaction(this.#memory, this.#processor, scope.head(), this.#compactionTarget!)
+            if (decision?.kind === "adopt") {
+              scope.publish(decision.next, "base")
+              this.#observe?.({ kind: "machine.compaction", head: decision.next.toString(), base: decision.base.toString(), result: decision.result.toString(), beforeBytes: decision.beforeBytes, afterBytes: decision.afterBytes })
+            }
+            scope.publish(this.#processor.finish(scope.head(), returned), "step")
+            continue
+          }
           // The cycle is measured where it ends: at the next admission's door, before the compactor asks whether
           // one more generation fits, so the pace holds the generation's model time with its tools and the waits.
           const arrived = this.#time()

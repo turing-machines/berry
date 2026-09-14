@@ -24,6 +24,8 @@ test("Cloud authority fences every model and search; provider failure cannot fal
     assert.throws(() => new Services({ default: { mode: "cloud", gateway, token: "account-token" } }, wrong), /outside_service_authority/)
   }
   assert.throws(() => new Services({ default: { mode: "cloud", gateway: "https://cloud.example/api/inference?redirect=elsewhere", token: "account-token" } }, catalog()), /invalid_cloud/)
+  assert.throws(() => new Services({ default: { mode: "cloud", gateway, token: "account-token" }, embeddings: { mode: "byok", environment: {} } }, catalog()), /BYOK model is required/)
+  assert.throws(() => new Services({ default: { mode: "cloud", gateway, token: "account-token" }, search: { mode: "byok", environment: {} } }, catalog()), /BYOK key is required/)
 })
 
 test("BYOK search uses only the operator's provider key and never the Berry account endpoint", async () => {

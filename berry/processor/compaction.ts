@@ -131,3 +131,22 @@ export const compaction = (memory: Memory, processor: Processor, state: Ready, t
   if (!covered) return { kind: "none" }
   return { kind: "start", request: processor.invoke(head, target, appendValue(memory, {})), pressure: pressing }
 }
+
+/** Maintenance can settle after the answer. Preserve that answer without
+ * admitting another Model generation; recorded results retain their ordinary
+ * semantics, including histories produced before this scheduling policy. */
+export const maintenanceReturn = (memory: Memory, head: Address, target: Address): Address | undefined => {
+  let at = head
+  let maintenance = false
+  for (;;) {
+    const event = readEvent(memory, at)
+    if (event.kind === "return") return maintenance ? event.value : undefined
+    if (event.kind === "result") {
+      const request = readEvent(memory, event.request)
+      if (request.kind !== "output" || request.source !== "machine" || !invocationAt(memory, event.request, event.slot).tool.equals(target)) return undefined
+      maintenance = true
+    } else if (!["selection", "session", "base", "observation"].includes(event.kind)) return undefined
+    if (!("predecessor" in event)) return undefined
+    at = event.predecessor
+  }
+}

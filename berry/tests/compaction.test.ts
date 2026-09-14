@@ -20,7 +20,7 @@ import { appendValue } from "../processor/invocation.ts"
 import { isObservation } from "../processor/compile.ts"
 import type { Context, Generation, Model } from "../model.ts"
 import { Processor } from "../processor/processor.ts"
-import { invocationAt } from "../processor/record.ts"
+import { invocationAt, appendContent, readEvent } from "../processor/record.ts"
 import { reference, resolveReference } from "../processor/references.ts"
 import { decodeJson, type Json } from "../utils/json.ts"
 
@@ -52,6 +52,37 @@ const text = (context: Context) => context.messages.filter(message => !isObserva
 /** Words that keep the turn open ride with a call, as a model's ongoing turn does: the cut words makes a limited
  * generation without a call a rejection, never an output. */
 const ongoing = (words: string): Generation => ({ items: [{ kind: "text", text: words }, { kind: "call", tool: "store", arguments: { value: words.slice(0, 64) } }], finishReason: "tool" })
+
+test("restoring a recorded generation after maintenance preserves its admission and completion", async () => {
+  const memory = volatileMemory()
+  const compact = descriptor(memory, "compact")
+  const root = descriptor(memory, "root", [compact])
+  const processor = new Processor(memory, options)
+  const origin = processor.origin(root, appendValue(memory, {}))
+  const requested = processor.invoke(origin, compact, appendValue(memory, {}))
+  const child = processor.execution(requested).children[0]!
+  const answer = processor.step(processor.state(requested), ScriptedModel.say("Already answered."))
+  const summary = processor.step(processor.state(child.head), ScriptedModel.say("Retained summary."))
+  const joined = processor.join(processor.select(answer, summary), summary)
+  assert.equal(processor.status(joined), "ready", "result semantics are stable, independently of scheduling policy")
+  const sampled = processor.observation(joined, appendValue(memory, { utc: "2026-09-14T08:00:00Z" }))
+  const recorded = processor.step(processor.state(sampled), ScriptedModel.say("A previously admitted follow-up."))
+  const replay = volatileMemory()
+  const head = importBundle(replay, exportBundle(memory, recorded))
+  const fresh = new Processor(replay, options)
+  assert.equal(fresh.status(head), "terminal")
+  assert.match(text(fresh.compile(head)), /previously admitted follow-up/)
+
+  const heads = new VolatileHead()
+  heads.compareExchange(undefined, joined)
+  const runtime = new Machine({ memory, heads, ...options, compaction: () => compact, model: () => ({ generate: async () => { throw new Error("maintenance must not admit a new generation") } }) })
+  runtime.start()
+  assert.equal((await runtime.run(2)).steps, 0)
+  assert.equal(runtime.status, "terminal")
+  const event = readEvent(memory, runtime.head)
+  assert.equal(event.kind, "return")
+  if (event.kind === "return") assert.ok(event.value.equals(appendContent(memory, [{ kind: "text", text: "Already answered." }])))
+})
 
 test("manual compaction inherits a frozen window, runs in parallel and returns through the ordinary result path", { timeout: 10_000 }, async () => {
   const memory = volatileMemory()

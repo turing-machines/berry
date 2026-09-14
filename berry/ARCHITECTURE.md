@@ -23,7 +23,9 @@ Public HTTP reads and local computation do not acquire paid-service authority.
 The host samples UTC time as ordinary observation evidence independently of
 the scheduler's monotonic clock. Time-sensitive work uses that observation,
 not a date guessed from model training. Machine-authored maintenance results
-do not reopen a returned answer; model-requested results retain normal resumption.
+retain ordinary graph semantics. When only automatic compaction has settled
+after an answer, the scheduler completes with that standing answer without a
+new Model generation. New input or model-requested results retain normal resumption.
 A completed summary may move a returned computation's window without executing
 another generation; window movement leaves its completion state unchanged.
 Shell offers public search and page retrieval directly when the selected service

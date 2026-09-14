@@ -16,9 +16,9 @@ const index = await SemanticIndex.start({
   door,
   directory,
   port: positive("BERRY_RECALL_PORT", 7787),
-  embedder: embeddingService(process.env.BERRY_CLOUD_GATEWAY
+  ...(process.env.BERRY_CLOUD_GATEWAY || embedUrl || process.env.BERRY_EMBED_MODEL ? { embedder: embeddingService(process.env.BERRY_CLOUD_GATEWAY
     ? { mode: "cloud", gateway: process.env.BERRY_CLOUD_GATEWAY, token: process.env.BERRY_CLOUD_TOKEN ?? "" }
-    : embedUrl ? { mode: "self-host", endpoint: embedUrl } : { mode: "byok", environment: process.env }),
+    : embedUrl ? { mode: "self-host", endpoint: embedUrl } : { mode: "byok", environment: process.env }) } : {}),
   log: {
     info: (message, data) => console.error(JSON.stringify({ level: "info", channel: "indexer", message, data })),
     fault: (message, data) => console.error(JSON.stringify({ level: "fault", channel: "indexer", message, data })),
