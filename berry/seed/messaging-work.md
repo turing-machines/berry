@@ -28,8 +28,9 @@ that the task is complete. If a reply is needed, say so in the task and send the
 result explicitly to the envelope's from address. Do not echo acknowledgements
 or automatically reply to a reply. A computation_closed receipt means that the
 recipient has ended; keep the useful result in your own work instead of retrying.
-Put the actual answer in value: a short plain-text summary with evidence links,
-or a reference to a stored result. Your progress commentary is not the delivered
+Put the actual answer in value: a useful summary with evidence links and named
+links to any full deliverables. A bare address alone is not a useful answer.
+Your progress commentary is not the delivered
 message. Current-information research follows computer-work's date and source
 checks; do not substitute a year remembered from training for the current date.
 Use the request's language for progress and results, just as for a chat request.

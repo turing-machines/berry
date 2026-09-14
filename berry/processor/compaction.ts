@@ -61,9 +61,9 @@ type Ready = Extract<ProcessorState, { status: "ready" }>
 
 /** Whether a delivered compactor result may move the base: the result of a compactor started from this base, with
  * words, and a window that shrinks by more than the result's own message. */
-const adoption = (memory: Memory, processor: Processor, state: Pick<Ready, "registers"> & { compiled: Pick<Ready["compiled"], "context"> }, target: Address, history: Line, recent: Line, beforeBytes: number): Compaction | undefined => {
+const adoption = (memory: Memory, processor: Processor, state: Pick<Ready, "registers"> & { compiled: Pick<Ready["compiled"], "context"> }, targets: readonly Address[], history: Line, recent: Line, beforeBytes: number): Compaction | undefined => {
   for (const { event } of recent.toReversed()) {
-    if (event.kind !== "result" || !invocationAt(memory, event.request, event.slot).tool.equals(target)) continue
+    if (event.kind !== "result" || !targets.some(target => invocationAt(memory, event.request, event.slot).tool.equals(target))) continue
     const request = readEvent(memory, event.request)
     if (request.kind !== "output") throw new Error("result request is not an output")
     const sourceBase = processor.registers(request.predecessor).base
@@ -97,23 +97,23 @@ const adoption = (memory: Memory, processor: Processor, state: Pick<Ready, "regi
 
 /** The decision at a ready boundary of a frame that is not itself the compactor: adopt a delivered summary, start
  * a compactor, or nothing. */
-export const completedCompaction = (memory: Memory, processor: Processor, head: Address, target: Address): Compaction | undefined => {
+export const completedCompaction = (memory: Memory, processor: Processor, head: Address, targets: readonly Address[]): Compaction | undefined => {
   const history = line(memory, head, undefined, "computation")
   const context = processor.compile(head)
-  return adoption(memory, processor, { registers: processor.registers(head), compiled: { context } }, target,
+  return adoption(memory, processor, { registers: processor.registers(head), compiled: { context } }, targets,
     history, history.slice(history.findLastIndex(({ event }) => event.kind === "base") + 1), contextBytes(context))
 }
 
-export const compaction = (memory: Memory, processor: Processor, state: Ready, target: Address, policy: WindowPolicy, { atWall, covered }: Admission): Compaction => {
-  if (state.compiled.target.equals(target)) return { kind: "none" }
+export const compaction = (memory: Memory, processor: Processor, state: Ready, target: Address, policy: WindowPolicy, { atWall, covered }: Admission, targets: readonly Address[] = [target]): Compaction => {
+  if (targets.some(candidate => state.compiled.target.equals(candidate))) return { kind: "none" }
   const head = state.registers.head
   const history = line(memory, head, undefined, "computation")
   const lastBase = history.findLastIndex(({ event }) => event.kind === "base")
   const recent = history.slice(lastBase + 1)
   const beforeBytes = contextBytes(state.compiled.context)
-  const adopted = adoption(memory, processor, state, target, history, recent, beforeBytes)
+  const adopted = adoption(memory, processor, state, targets, history, recent, beforeBytes)
   if (adopted !== undefined) return adopted
-  if (state.children.some(child => child.tool.equals(target))) return { kind: "none" }
+  if (state.children.some(child => targets.some(candidate => child.tool.equals(candidate)))) return { kind: "none" }
   // One attempt per base, one more at the wall: below the hard bound a failed or unhelpful result stays ordinary
   // evidence and the same base is not compacted again, so no retry loop starts. At the hard bound, where the
   // alternative is refusing admission, one more attempt follows each stretch of the frame's own work since the
@@ -134,7 +134,7 @@ export const compaction = (memory: Memory, processor: Processor, state: Ready, t
 /** Maintenance can settle after the answer. Preserve that answer without
  * admitting another Model generation; recorded results retain their ordinary
  * semantics, including histories produced before this scheduling policy. */
-export const maintenanceReturn = (memory: Memory, head: Address, target: Address): Address | undefined => {
+export const maintenanceReturn = (memory: Memory, head: Address, targets: readonly Address[]): Address | undefined => {
   let at = head
   let maintenance = false
   for (;;) {
@@ -142,9 +142,9 @@ export const maintenanceReturn = (memory: Memory, head: Address, target: Address
     if (event.kind === "return") return maintenance ? event.value : undefined
     if (event.kind === "result") {
       const request = readEvent(memory, event.request)
-      if (request.kind !== "output" || request.source !== "machine" || !invocationAt(memory, event.request, event.slot).tool.equals(target)) return undefined
+      if (request.kind !== "output" || request.source !== "machine" || !targets.some(candidate => invocationAt(memory, event.request, event.slot).tool.equals(candidate))) return undefined
       maintenance = true
-    } else if (!["selection", "session", "base", "observation"].includes(event.kind)) return undefined
+    } else if (!["selection", "session", "base", "context", "observation"].includes(event.kind)) return undefined
     if (!("predecessor" in event)) return undefined
     at = event.predecessor
   }

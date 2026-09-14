@@ -59,8 +59,8 @@ document.addEventListener('click',event=>{const link=event.target.closest('a,[da
       try {
         const value = parseJson(event.nativeEvent.data) as { height?: number; screen?: string; media?: string; href?: string }
         if (Number.isFinite(value.height) && value.height! > 0 && value.height! <= 100_000) setHeight(value.height!)
-        else if (value.screen && /^[a-f0-9]{12,64}$/.test(value.screen)) onScreen(value.screen)
-        else if (value.media && /^[a-f0-9]{64}$/.test(value.media)) onAttachment(value.media)
+        else if (value.screen && /^[a-f0-9]{12,64}$/.test(value.screen)) onScreen?.(value.screen)
+        else if (value.media && /^[a-f0-9]{64}$/.test(value.media)) onAttachment?.(value.media)
         else if (value.href && /^https?:\/\//.test(value.href)) void Linking.openURL(value.href)
       } catch { /* Only the bounded presentation bridge is accepted. */ }
     }} />

@@ -121,8 +121,10 @@ their JSON in `result.value`, text in `result.content`, an image as the picture
 with its `mediaType` and `bytes`. Use the presented value or load the address
 when more bytes are needed. Finish with the requested answer as your normal final message, preserving
 exact text when required. Completion automatically delivers your final message
-to the caller. Mention an exact visible sha256 reference to hand off a stored
-artifact; that reference remains usable by the caller.
+to the caller.
+
+{{result-work}}
+
 For extended work, store established results and remaining work with references
 to their evidence, and resume from them after an interruption. A receipt that
 answers an earlier identical call with the same value is named with its count;

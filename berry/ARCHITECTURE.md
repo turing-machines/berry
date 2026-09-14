@@ -57,6 +57,14 @@ declarations, and entry-file conventions are possible source-language layers.
 None of them is a Memory or Processor concept.
 
 The boot source reader collects Markdown definitions from one `seed/` library.
+On every runtime start Composition compiles the installed shell and validates its
+bindings. A fresh machine starts at that descriptor; an existing machine records
+a context selection only when its selected descriptor differs. Updating the
+installed source therefore updates instructions and direct tools without resetting
+history, files, session identity or the message window. There is no second mutable
+instruction registry: the graph records the selected version. Earlier heads and
+already admitted invocations retain their exact descriptors. Source ownership is
+Composition policy; a bare Machine restores its recorded context unchanged.
 Composition selects each entrypoint's source dependency closure using the
 compiler's own traversal, then compiles that closed program. Shell and voice
 have the same source format, loader, compiler and distribution. Adjacent TypeScript
@@ -557,6 +565,7 @@ session(predecessor, head)
 input(predecessor, content, source?)
 observation(predecessor, value)
 base(predecessor, value)
+context(predecessor, target)
 rejection(predecessor, reason)
 output(predecessor, items, continuation?, source?, awaitInput?)
 return(predecessor, value, continuation?, source?)
@@ -665,7 +674,7 @@ Only the selected `head` is mutable outside Memory. All registers are a pure
 fold of its predecessor line:
 
 ```text
-Registers = { head, base, sessid, frame? }
+Registers = { head, base, sessid, frame?, context? }
 ```
 
 - `head` is the selected newest event.
@@ -680,6 +689,23 @@ Registers = { head, base, sessid, frame? }
   work of the current computation.
 - `target` and `argument` of a frame are derived from the invocation at its
   request and slot. Neither is repeated in the frame.
+- `context`, when present, selects a ContextDescriptor for subsequent decisions
+  in this computation. Otherwise its origin or invocation supplies the target.
+  A new frame starts with its own invocation target, not the caller's selection.
+
+`Processor.context(head, target)` appends a context selection, or returns the
+same head when the descriptor is unchanged. It changes neither readiness nor
+pending work and creates no conversation message. It preserves `base`, `sessid`,
+`frame` and the original argument. Old heads still compile their old instructions;
+exporting and restoring the new head retains the selection. Machine exposes this
+through `updateContext(Bundle)` between runs. An admitted generation cannot
+commit across this transition. Previous token usage no longer measures the new
+context; pressure falls back to the current projection until its next generation.
+The scheduler selects future compaction from the current root, while recognizing
+compactors selected by earlier root versions when finishing admitted maintenance.
+That recognition is a disposable projection of recorded context selections;
+changing or removing the installed compactor cannot turn an old maintenance return
+into another user-facing generation.
 
 Machine start appends `origin(target=root, argument)`. Both operands must stand,
 and the target must decode as a ContextDescriptor. Origin has no predecessor and is the zero of its line.
@@ -2555,6 +2581,20 @@ bounded to 256 KiB; unsupported formats expose a bounded byte preview and a
 download, never a blank or apparently successful reader. Downloads retain the
 immutable data door. Known image signatures supply safe image MIME types there;
 arbitrary bytes are never promoted to executable HTML.
+
+Storage, inter-computation delivery and user-facing publication are distinct acts.
+Saving a Block does not publish it. A named Markdown link to a standing content
+edge publishes that exact value through the existing attachment reader; a bare
+address remains technical prose. Request/session/receipt identities are never
+silently substituted with reachable documents. The shared result instructions
+require useful answers and named deliverable links for written results, including
+delegated work, independently of the source of the request or model provider.
+Glass recognizes unnamed UTF-8 and JSON values as display hints only. A complete
+JSON string is decoded once and rendered as safe Markdown; objects retain their
+JSON structure. Markdown files use the same prose renderer. Partial or invalid
+JSON is never repaired into a purported complete document. The immutable data
+door and downloads still return the original bytes; display recognition grants
+no execution authority, remote image loads or implicit graph traversal.
 
 Audio and video published in a message render inline playback controls; images
 retain their inline or thumbnail preview. These presentations do not depend on

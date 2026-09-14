@@ -11,6 +11,7 @@ import { exportBundle } from "../memory/bundle.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { Machine } from "../machine.ts"
 import { World } from "../world/world.ts"
+import { appendValue } from "../processor/invocation.ts"
 import { BerryServer } from "../server/server.ts"
 
 type PlayingMedia = { paused: boolean; controls: boolean; readyState: number; currentTime: number; seeking: boolean; error: unknown; play(): Promise<void>; pause(): void }
@@ -38,7 +39,8 @@ function recording(): Buffer {
 // Run against the actual exported Glass after npm run desktop.
 test("Glass previews documents and plays uploaded media without restoring accepted drafts", { timeout: 45000 }, async t => {
   const memory = volatileMemory()
-  const instructions = memory.append(new TextEncoder().encode("Inspect the file"), [])
+  const report = appendValue(memory, "# Research findings\n\nA readable stored document.\n\n- Evidence one\n- Evidence two")
+  const instructions = memory.append(new TextEncoder().encode(`Inspect the file. Stored report: sha256:${report}`), [report])
   const target = memory.append(contextDescriptorData({ name: "test", description: "test", parameters: { type: "object" } }, 0), [instructions])
   const argument = memory.append(new TextEncoder().encode("{}"), [])
   let fail!: (reason: Error) => void
@@ -47,7 +49,7 @@ test("Glass previews documents and plays uploaded media without restoring accept
     const step = ++generations
     if (step === 1) return new Promise<never>((_, reject) => { fail = reject })
     if (step === 2 || step === 3) return Promise.resolve({ items: (step === 2 ? ["first", "second"] : ["third"]).map(value => ({ kind: "call" as const, tool: "store", arguments: { value } })), finishReason: "tool" as const })
-    return Promise.resolve({ items: [{ kind: "text" as const, text: "[Shared resource](https://example.org/shared)" }], finishReason: "stop" as const })
+    return Promise.resolve({ items: [{ kind: "text" as const, text: `[Shared resource](https://example.org/shared)\n\nThe research is ready: [Research report](sha256:${report}).` }], finishReason: "stop" as const })
   } }) })
   machine.start(exportBundle(memory, target), argument)
   const world = new World(machine, { maxSteps: 8 })
@@ -149,4 +151,8 @@ test("Glass previews documents and plays uploaded media without restoring accept
   await reopened.waitForFunction(image => { const decoded = image as unknown as { complete: boolean; naturalWidth: number }; return decoded.complete && decoded.naturalWidth > 0 }, await picture.elementHandle())
   assert.equal(previewRequests, 0)
   assert.equal(previewReads, 1)
+  await reopened.getByRole("button", { name: "Open Research report", exact: true }).click()
+  await reopened.getByRole("heading", { name: "Research findings", exact: true }).waitFor()
+  await reopened.getByText("A readable stored document.", { exact: true }).waitFor()
+  assert.equal(await reopened.getByText("File bytes (hex):", { exact: false }).count(), 0)
 })

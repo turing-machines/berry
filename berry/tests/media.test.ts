@@ -25,6 +25,7 @@ import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { encodeJson } from "../utils/json.ts"
 import { inputContent } from "../server/input.ts"
 import { playbackType, fileMediaType } from "../utils/media.ts"
+import { fileText } from "../clients/app/src/file-preview.ts"
 
 const bytes = (...values: number[]): Uint8Array => Uint8Array.from(values)
 const processorOptions = Object.freeze({ resultBytes: 1_000_000 })
@@ -385,6 +386,42 @@ test("Markdown publishes addressed images inline and links files once without ex
   assert.equal(resolveFile("plot.png", [image, other]), undefined)
   assert.equal(resolveFile("/workspace/plot.png", [image, other]), image)
   for (const path of ["../plot.png", "file:///workspace/plot.png", "attachment://plot.png", "%zz"]) assert.equal(resolveFile(path, files), undefined)
+})
+
+test("named stored values publish readable documents; bookkeeping addresses do not publish attachments", () => {
+  const memory = volatileMemory()
+  const report = "# Findings\n\nUseful answer.\n\n- First finding\n- Second finding"
+  const value = appendValue(memory, report)
+  const receipt = appendValue(memory, { delivered: true })
+  const text = `The result is ready. [Research report](sha256:${value}). Receipt: \`sha256:${receipt}\`.`
+  const address = appendContent(memory, [{ kind: "text", text }])
+  const [message] = new MessageMedia({ read: address => memory.get(address) }).project([{ role: "assistant" as const, address: address.toString(), content: [{ kind: "text" as const, text }] } as WireMessage])
+  const files = message!.files!.map(part => { assert.equal(part.kind, "data"); return { ...part as Extract<typeof part, { kind: "data" }>, uri: "https://berry.test/data" } })
+  const media = { resolve: (target: string) => resolveFile(target, files), inline: new Set<string>(), linked: new Set<string>(), names: new Map<string, string>() }
+  const html = buildMarkdown(() => "").render(text, media)
+  assert.deepEqual([...media.linked], [value.toString()])
+  assert.equal(media.names.get(value.toString()), "Research report")
+  assert.match(html, /Research report<\/a>/)
+  const document = files.find(file => file.address === value.toString())!
+  assert.equal(document.mediaType, "application/json")
+  assert.deepEqual(fileText(memory.get(value)!.data(), document.mediaType, false), { text: report, prose: true })
+  assert.equal(new TextDecoder().decode(memory.get(value)!.data()), JSON.stringify(report), "display never rewrites the stored bytes")
+})
+
+test("document display preserves structured values, partial reads and literal escapes without granting execution", () => {
+  const encode = (text: string) => new TextEncoder().encode(text)
+  assert.equal(fileMediaType(encode('"# Report\\n\\nText"')), "application/json")
+  assert.equal(fileMediaType(encode("Readable unnamed text")), "text/plain")
+  assert.equal(fileMediaType(bytes(0, 1, 2)), "application/octet-stream")
+  assert.equal(fileMediaType(bytes(0xff, 0xfe)), "application/octet-stream")
+  assert.deepEqual(fileText(encode('{"count":2}'), "application/json", false), { text: '{\n  "count": 2\n}', prose: false })
+  for (const truncated of [false, true]) assert.deepEqual(fileText(encode('"incomplete'), "application/json", truncated), { text: '"incomplete', prose: false })
+  assert.deepEqual(fileText(encode(JSON.stringify("literal \\n stays literal")), "application/json", false), { text: "literal \\n stays literal", prose: true })
+  const markdown = buildMarkdown(() => "")
+  const document = fileText(encode(JSON.stringify('# Result\n\n<script>alert(1)</script>\n\n![tracker](https://tracker.invalid/image)\n\n[app](screen:sha256:' + "a".repeat(64) + ')')), "application/json", false)
+  const html = markdown.render(document.text, { resolve: () => undefined, inline: new Set(), linked: new Set(), screens: false })
+  assert.match(html, /<h1>Result<\/h1>/)
+  assert.doesNotMatch(html, /<script|<img|data-screen=/)
 })
 
 test("tool image display reads bytes even above model limits; paths and prose grant no attachment", () => {

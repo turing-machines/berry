@@ -9,7 +9,7 @@ import type { Context, Generation, Usage, GenerationItem } from "../model.ts"
 import { REASONING_WALL_REASON, REASONING_WALL_CAUSE, EMPTY_STOP_CAUSE, CUT_WORDS_CAUSE, bareContent } from "../model.ts"
 import { compile as compileContext, MEDIA_WINDOW_BYTES, type Compiled } from "./compile.ts"
 import { appendContent, appendEvent, decodeContent, eventReader, isInvocation, isOutputContent, requestId, type Content, type Data, type EventReader, type Invocation, type OutputItem } from "./record.ts"
-import { line, predecessor, registers, type Line, type Registers } from "./registers.ts"
+import { contextInvocation, line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { ExecutionIndex, standingReturn, type Child, type Session, type PendingTool, type ProcessorStatus } from "./execution.ts"
 export type { Child, PendingTool, ProcessorStatus } from "./execution.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
@@ -128,6 +128,16 @@ export class Processor {
   selectSession(root: Address, head: Address): Address {
     if (this.registers(head).frame !== undefined) throw new Error("session selection requires a session head, not a nested frame")
     const selected = appendEvent(this.#memory, { kind: "session", predecessor: root, head })
+    this.execution(selected)
+    return selected
+  }
+
+  /** Selecting instructions is not input, a return, or a change of computation identity. */
+  context(head: Address, target: Address): Address {
+    readContextDescriptor(this.#memory, target)
+    const current = this.registers(head)
+    if (contextInvocation(this.#memory, current).target.equals(target)) return head
+    const selected = appendEvent(this.#memory, { kind: "context", predecessor: head, target })
     this.execution(selected)
     return selected
   }

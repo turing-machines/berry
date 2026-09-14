@@ -110,6 +110,7 @@ const traceItem = (item: OutputItem): WireTraceItem => item.kind === "invoke"
 const traceEvent = (event: Event): WireTraceEvent => {
   if (event.kind === "origin") return { kind: event.kind, target: event.target.toString(), argument: event.argument.toString(), ...(event.parent === undefined ? {} : { parent: event.parent.toString() }) }
   if (event.kind === "frame") return { kind: event.kind, request: event.request.toString(), slot: event.slot }
+  if (event.kind === "context") return { kind: event.kind, predecessor: event.predecessor.toString(), target: event.target.toString() }
   if (event.kind === "selection" || event.kind === "session") return { kind: event.kind, predecessor: event.predecessor.toString(), head: event.head.toString() }
   if (event.kind === "input") return { kind: event.kind, predecessor: event.predecessor.toString(), content: event.content.map(traceContentItem), ...(event.contentAddress === undefined ? {} : { contentAddress: event.contentAddress.toString() }), ...(event.source === undefined ? {} : { source: event.source }) }
   if (event.kind === "observation" || event.kind === "base") return { kind: event.kind, predecessor: event.predecessor.toString(), value: event.value.toString() }

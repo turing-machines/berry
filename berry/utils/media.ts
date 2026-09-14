@@ -1,4 +1,5 @@
 import { encodeBase64 } from "./base64.ts"
+import { parseJson } from "./parse-json.cjs"
 const MEDIA_TYPE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/
 
 export const extension = (mediaType: string): string => {
@@ -65,5 +66,17 @@ export const fileMediaType = (bytes: Uint8Array, path?: string, supplied?: strin
   const hint = supplied?.split(";")[0]?.trim().toLowerCase()
   if (hint && hint !== "application/octet-stream" && MEDIA_TYPE.test(hint)) return hint
   const types: Readonly<Record<string, string>> = { json: "application/json", csv: "text/csv", txt: "text/plain", md: "text/markdown", py: "text/plain", js: "text/javascript", ts: "text/plain", html: "text/html", pdf: "application/pdf", mp3: "audio/mpeg", mp4: "video/mp4", wav: "audio/wav", m4a: "audio/mp4", flac: "audio/flac", ogg: "audio/ogg", opus: "audio/ogg", webm: "video/webm", mov: "video/quicktime" }
-  return types[path?.split(".").at(-1)?.toLowerCase() ?? ""] ?? binary ?? "application/octet-stream"
+  const named = types[path?.split(".").at(-1)?.toLowerCase() ?? ""] ?? binary
+  if (named) return named
+  if (bytes.length === 0) return "application/octet-stream"
+  // A display hint can recognize text without granting HTTP execution authority.
+  const sample = bytes.subarray(0, 4096)
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(sample, { stream: sample.length < bytes.length })
+    if (/[\u0000-\u0008\u000b\u000e-\u001f\u007f]/.test(text)) return "application/octet-stream"
+    if (bytes.length <= 256 * 1024) {
+      try { parseJson(new TextDecoder().decode(bytes), { repair: false }); return "application/json" } catch { /* Plain text has no JSON envelope. */ }
+    }
+    return "text/plain"
+  } catch { return "application/octet-stream" }
 }

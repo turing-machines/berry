@@ -95,8 +95,11 @@ caller history or Computer tools. They return ordinary JSON; the caller performs
 the proposed check or action and owns completion. Seed policy teaches when to
 call the relevant routine, without automatic scheduler hooks or repeated calls
 on unchanged evidence. The existing shared step/time bounds still apply.
-Updated seed definitions are compiled on a fresh machine start; an existing
-head retains its immutable program closure and is not silently rewritten.
+Seed definitions are compiled on every runtime start. If the installed shell
+has changed, Composition appends a context selection to the existing machine.
+Its next decision uses the new instructions and direct tools; history, files,
+session identity and already admitted invocations remain intact. An unchanged
+version adds no event. A bare Machine restores its recorded context unchanged.
 At the Model boundary `sha256:<64 lowercase hex>` is a reference literal and
 must name a visible Block. The `sha256:` prefix is reserved: malformed references
 are errors when supplied as standalone operands. Complete reference tokens inside

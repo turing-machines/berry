@@ -25,7 +25,7 @@ export const standingReturn = (memory: Memory, head: Address, read: EventReader 
   while (cursor !== undefined) {
     const event = read(cursor)
     if (event.kind === "return") return event
-    if (event.kind !== "result" && event.kind !== "selection" && event.kind !== "session") return undefined
+    if (event.kind !== "result" && event.kind !== "selection" && event.kind !== "session" && event.kind !== "context") return undefined
     cursor = predecessor(memory, event, read)
   }
   return undefined
@@ -119,6 +119,7 @@ export class ExecutionIndex {
   }
 
   #verify(projection: Projection, read: EventReader, targets: Set<string>): void {
+    if (projection.current.context !== undefined) readContextDescriptor(this.#memory, projection.current.context)
     // Verify a reused prefix before a result can remove its request from the
     // derived pending set. Resolved ancestors remain the full trace's concern.
     for (const request of projection.requests.values()) read.verify(request.address)

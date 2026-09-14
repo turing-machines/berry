@@ -32,7 +32,6 @@ import { WebRtcPeers } from "../adapters/media/webrtc-peer.ts"
 import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { ProgramBindings } from "./program-bindings.ts"
-import { readEvent } from "../processor/record.ts"
 import { readContextDescriptor, routinesOf } from "../processor/context-descriptor.ts"
 import type { Json } from "../utils/json.ts"
 import { REASONING_EFFORTS, type ReasoningEffort, type Model } from "../model.ts"
@@ -249,7 +248,14 @@ class Runtime {
     // name, so a descriptor may declare it wherever the key stands.
     const offered: ReadonlyMap<string, ToolDefinition> = new Map([...offeredBy(connected), [WEB_SEARCH_DEFINITION.name, WEB_SEARCH_DEFINITION] as const])
     const source = readSource(join(ROOT, "seed"))
-    const bundle = heads.read() === undefined ? compileSeed(source, "shell", offered) : undefined
+    const restored = heads.read() !== undefined
+    const bundle = compileSeed(source, "shell", offered)
+    const shell = importBundle(memory, bundle)
+    try { new ProgramBindings(memory, offered.values()).validate(shell) }
+    catch (error) {
+      void this.#computerTools.revived.then(() => this.#computerTools.shutdown()).catch(() => undefined)
+      throw error
+    }
     const voice = importBundle(memory, compileSeed(source, "voice", offered))
     if (services.search) connected.push(new WebSearch(services.search))
     const contextBytes = this.environment.integer("BERRY_CONTEXT_BYTES", 0) > 0 ? this.environment.integer("BERRY_CONTEXT_BYTES", 0) : ((tokens) => tokens === undefined ? 256 * 1024 : 4 * tokens)(catalog.entry(this.#modelName).context)
@@ -299,15 +305,8 @@ class Runtime {
       returnReserveMs,
       live: () => this.#computerTools.ledger(),
     })
-    if (bundle === undefined) machine.start()
+    if (restored) { machine.start(); machine.updateContext(bundle) }
     else machine.start(bundle, appendValue(memory, options.argument === undefined ? {} : options.argument, "origin argument"))
-    const origin = readEvent(memory, machine.registers.sessid)
-    if (origin.kind !== "origin") throw new Error("machine sessid is not an origin")
-    try { new ProgramBindings(memory, offered.values()).validate(origin.target) }
-    catch (error) {
-      void this.#computerTools.revived.then(() => this.#computerTools.shutdown()).catch(() => undefined)
-      throw error
-    }
     this.world = new World(machine, {
       maxSteps: this.environment.integer("BERRY_STEPS", 256),
       observe: diagnostics.observe,

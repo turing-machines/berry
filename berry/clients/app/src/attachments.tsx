@@ -6,7 +6,9 @@ import { clientEnvironment } from "./client-environment"
 import type { WirePart } from "../../../server/wire.ts"
 import { useKeydown } from "./dom.ts"
 import { color, font, themedStyles } from "./theme"
-import { fileBytes } from "./file-preview.ts"
+import { fileBytes, fileText } from "./file-preview.ts"
+import { renderMarkdown } from "./prose.ts"
+import { ProseView } from "./prose-view"
 import { DocumentFrame } from "./document-frame"
 import { pdfDocument } from "./pdf-document.ts"
 import { extension } from "../../../utils/media.ts"
@@ -75,21 +77,23 @@ export const Gallery = ({ entries, onOpen }: Readonly<{ entries: readonly MediaE
 }
 
 const TextMedia = ({ entry, binary = false }: Readonly<{ entry: MediaEntry; binary?: boolean }>) => {
-  const [text, setText] = useState("Loading…")
+  const [document, setDocument] = useState({ text: "Loading…", prose: false })
   useEffect(() => {
     const controller = new AbortController()
-    const timer = setTimeout(() => { setText("Preview timed out; download the file to read it"); controller.abort() }, 15_000)
-    setText("Loading…")
+    const timer = setTimeout(() => { setDocument({ text: "Preview timed out; download the file to read it", prose: false }); controller.abort() }, 15_000)
+    setDocument({ text: "Loading…", prose: false })
     void (async () => {
       const { bytes, truncated } = await fileBytes(clientEnvironment.request, entry.uri, controller.signal, binary ? 4096 : 256 * 1024, true)
       const result = binary
-        ? `No formatted preview is available for ${entry.mediaType}. Download the file to open it in a compatible app.\n\nFile bytes (hex):\n${Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join(" ")}`
-        : new TextDecoder().decode(bytes, { stream: truncated })
-      if (!controller.signal.aborted) setText(result + (truncated ? "\n\nPreview limited. Download the complete file." : ""))
-    })().catch(error => { if (!controller.signal.aborted) setText(String(error)) }).finally(() => clearTimeout(timer))
+        ? { text: `No formatted preview is available for ${entry.mediaType}. Download the file to open it in a compatible app.\n\nFile bytes (hex):\n${Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join(" ")}`, prose: false }
+        : fileText(bytes, entry.mediaType, truncated)
+      if (!controller.signal.aborted) setDocument({ ...result, text: result.text + (truncated ? "\n\nPreview limited. Download the complete file." : "") })
+    })().catch(error => { if (!controller.signal.aborted) setDocument({ text: String(error), prose: false }) }).finally(() => clearTimeout(timer))
     return () => { clearTimeout(timer); controller.abort() }
-  }, [entry.uri, binary])
-  return <ScrollView style={styles.textReader}><Text selectable style={styles.fileText}>{text}</Text></ScrollView>
+  }, [entry.uri, entry.mediaType, binary])
+  const html = useMemo(() => document.prose ? renderMarkdown(document.text, { resolve: () => undefined, inline: new Set(), linked: new Set(), screens: false }) : undefined, [document])
+  return <ScrollView style={styles.textReader}>{html === undefined ? <Text selectable style={styles.fileText}>{document.text}</Text>
+    : <ProseView html={html} />}</ScrollView>
 }
 
 const PdfMedia = ({ entry }: Readonly<{ entry: MediaEntry }>) => {

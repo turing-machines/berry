@@ -40,7 +40,7 @@ conflated with call arguments.
 | `berry/indexer/` | Disposable recall projection over public machine doors. |
 | `berry/clients/app/` | Universal Expo/React Native Glass UI. |
 | `berry/clients/desktop/` | Electron desktop shell. |
-| `berry/seed/` | Operating-system source read into a Bundle on first start. |
+| `berry/seed/` | Operating-system source compiled on each runtime start; changed instructions are selected in the graph. |
 | `berry/tests/` | Behavioral and architectural witnesses using `node:test`. |
 | `berry/scripts/arch-check.ts` | Executable dependency and ownership walls. |
 

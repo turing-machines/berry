@@ -9,7 +9,7 @@ import { closure } from "./memory/graph.ts"
 import type { Context, Model } from "./model.ts"
 import { REASONING_WALL_REASON, contextInstructions } from "./model.ts"
 import { Processor, type ExecutionTrace, type InputContent, type ProcessorOptions, type ProcessorStatus, type ProcessorTrace } from "./processor/processor.ts"
-import { computationStart, line, type Registers } from "./processor/registers.ts"
+import { computationStart, contextInvocation, line, type Registers } from "./processor/registers.ts"
 import { ExecutionTree } from "./processor/execution-tree.ts"
 import { compaction, completedCompaction, maintenanceReturn, windowFill, type Pressure, type WindowPolicy } from "./processor/compaction.ts"
 import { appendValue, encodeValue, type Tool, type ToolInvocation } from "./processor/invocation.ts"
@@ -32,7 +32,7 @@ export type Facts = Readonly<Record<string, number | boolean | null>>
 
 export type MachineTrace =
   | Readonly<{ kind: "machine.start"; head: string; restored: boolean }>
-  | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "origin" | "input" | "observation" | "step" | "selection" | "result" | "base" }>
+  | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "origin" | "input" | "observation" | "step" | "selection" | "result" | "base" | "context" }>
   | Readonly<{ kind: "machine.compaction"; head: string; base: string; result: string; beforeBytes: number; afterBytes: number }>
   | Readonly<{ kind: "machine.compaction.start"; head: string; request: string; pressure: Pressure }>
   | Readonly<{ kind: "machine.model"; head: string; target: string; sessid: string; frame?: string; request: string; turn: number; step: number; frameSteps: number; elapsedMs?: number; remainingMs?: number }>
@@ -211,6 +211,7 @@ export class Machine {
   readonly #contextTokens: MachineOptions["contextTokens"]
   readonly #contextPressure: number
   #compactionTarget: Address | undefined
+  #compactionTargets: readonly Address[] = []
 
   constructor(options: MachineOptions) {
     this.#maxSessions = options.maxSessions ?? 32
@@ -249,9 +250,7 @@ export class Machine {
     let restored = false
     if (standing !== undefined) {
       if (bundle !== undefined || argument !== undefined) throw new Error("restored start takes neither Bundle nor argument")
-      const origin = readEvent(this.#memory, this.#processor.registers(standing).sessid)
-      if (origin.kind !== "origin") throw new Error("machine sessid is not an origin")
-      this.#selectCompaction(origin.target)
+      this.#selectCompaction(contextInvocation(this.#memory, this.#processor.registers(standing)).target, standing)
       this.#head = standing
       restored = true
     } else {
@@ -268,6 +267,16 @@ export class Machine {
   stop(): void {
     if (this.#driving) throw new Error("cannot stop a running machine")
     this.#head = undefined
+  }
+
+  /** The host installs a context between runs; prior decisions and open children keep their own targets. */
+  updateContext(bundle: Bundle): Registers {
+    if (this.#driving) throw new Error("cannot update context while the machine is running")
+    const target = importBundle(this.#memory, bundle)
+    const head = this.#processor.context(this.head, target)
+    this.#selectCompaction(target, head)
+    if (!head.equals(this.head)) this.#commit(head, "context")
+    return this.registers
   }
 
   get head(): Address {
@@ -645,7 +654,7 @@ export class Machine {
     }
     try {
       const initial = readEvent(this.#memory, scope.head())
-      if (initial.kind === "frame" && this.#compactionTarget?.equals(invocationAt(this.#memory, initial.request, initial.slot).tool)) {
+      if (initial.kind === "frame" && this.#isCompaction(invocationAt(this.#memory, initial.request, initial.slot).tool)) {
         const request = readEvent(this.#memory, initial.request)
         if (request.kind !== "output") throw new Error("frame request is not an output")
         scope.publish(this.#processor.setBase(scope.head(), this.#processor.registers(request.predecessor).base), "base")
@@ -710,10 +719,10 @@ export class Machine {
           track(key, running)
         }
         if (state.status === "ready") {
-          const returned = this.#compactionTarget && state.children.length === 0
-            ? maintenanceReturn(this.#memory, scope.head(), this.#compactionTarget) : undefined
+          const returned = state.children.length === 0
+            ? maintenanceReturn(this.#memory, scope.head(), this.#compactionTargets) : undefined
           if (returned) {
-            const decision = completedCompaction(this.#memory, this.#processor, scope.head(), this.#compactionTarget!)
+            const decision = completedCompaction(this.#memory, this.#processor, scope.head(), this.#compactionTargets)
             if (decision?.kind === "adopt") {
               scope.publish(decision.next, "base")
               this.#observe?.({ kind: "machine.compaction", head: decision.next.toString(), base: decision.base.toString(), result: decision.result.toString(), beforeBytes: decision.beforeBytes, afterBytes: decision.afterBytes })
@@ -737,7 +746,7 @@ export class Machine {
           // derived from base, through the same bounded admission path.
           const inherited = state.registers.frame !== undefined && !line(this.#memory, state.registers.head, undefined, "computation").some(entry => entry.address.equals(state.registers.base))
           const limitBytes = this.#contextBytes * (inherited ? 2 : 1)
-          const compacting = this.#compactionTarget?.equals(state.compiled.target) === true
+          const compacting = this.#isCompaction(state.compiled.target)
           // The supplied snapshot needs a note, with room for one missing-evidence lookup before the final answer.
           // Recovery uses the same bounded final-admission rule as every other computation.
           const frameLimit = state.registers.frame === undefined ? undefined : compacting ? Math.min(this.#frameSteps ?? 2, 2) : this.#frameSteps
@@ -795,7 +804,7 @@ export class Machine {
           // and hard admission must measure the same text/continuation window.
           const size = contextBytes(state.compiled.context) - mediaBytes(state.compiled.context)
           if (size > limitBytes) {
-            if (state.children.some(child => this.#compactionTarget?.equals(child.tool))) { await wait(); continue }
+            if (state.children.some(child => this.#isCompaction(child.tool))) { await wait(); continue }
             if (this.#compact(scope, true)) continue
             throw new InvocationFailure(new Error(`frame ${state.compiled.context.request} (${readContextDescriptor(this.#memory, state.compiled.target).name}) needs a window of ${size} bytes, over its limit of ${limitBytes}, and no compaction could shrink it, so it ended without a return; give it a smaller argument or split its work, calling the routine again starts a fresh child`))
           }
@@ -862,13 +871,25 @@ export class Machine {
     }
   }
 
-  #selectCompaction(root: Address): void {
+  #isCompaction(target: Address): boolean {
+    return this.#compactionTargets.some(candidate => candidate.equals(target))
+  }
+
+  #selectCompaction(root: Address, head?: Address): void {
     const target = this.#compaction?.(root)
-    if (target !== undefined) {
-      if (!closure(this.#memory, root).some(block => block.address.equals(target))) throw new Error("compaction descriptor is outside the imported root closure")
-      readContextDescriptor(this.#memory, target)
+    // A version change affects future maintenance, not already admitted work.
+    // This disposable projection is reconstructed from the root's recorded selections.
+    const roots = head === undefined ? [] : line(this.#memory, head, undefined, "computation").flatMap(({ event }) => event.kind === "origin" || event.kind === "context" ? [event.target] : [])
+    const targets = new Map<string, Address>()
+    for (const descriptor of [...roots, root]) {
+      const candidate = descriptor.equals(root) ? target : this.#compaction?.(descriptor)
+      if (candidate === undefined || targets.has(candidate.toString())) continue
+      if (!closure(this.#memory, descriptor).some(block => block.address.equals(candidate))) throw new Error("compaction descriptor is outside the imported root closure")
+      readContextDescriptor(this.#memory, candidate)
+      targets.set(candidate.toString(), candidate)
     }
     this.#compactionTarget = target
+    this.#compactionTargets = [...targets.values()]
   }
 
   /** Compaction is decided by processor/compaction.ts over the record and executed here: the base write or the
@@ -882,7 +903,7 @@ export class Machine {
     // and one more generation at the measured pace can its summary land before the deadline.
     const remaining = this.#remainingMs()
     const covered = remaining === undefined || remaining > this.#reserveMs() + this.#paceMedianMs()
-    const decision = compaction(this.#memory, this.#processor, state, target, this.#windowPolicy(state.compiled.target, state.registers), { atWall, covered })
+    const decision = compaction(this.#memory, this.#processor, state, target, this.#windowPolicy(state.compiled.target, state.registers), { atWall, covered }, this.#compactionTargets)
     if (decision.kind === "adopt") {
       scope.publish(decision.next, "base")
       this.#observe?.({ kind: "machine.compaction", head: decision.next.toString(), base: decision.base.toString(), result: decision.result.toString(), beforeBytes: decision.beforeBytes, afterBytes: decision.afterBytes })

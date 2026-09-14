@@ -33,6 +33,7 @@ export type Event =
   | Readonly<{ kind: "input"; predecessor: Address; content: Content; contentAddress?: Address; source?: "machine" }>
   | Readonly<{ kind: "observation"; predecessor: Address; value: Address }>
   | Readonly<{ kind: "base"; predecessor: Address; value: Address }>
+  | Readonly<{ kind: "context"; predecessor: Address; target: Address }>
   /** the cut rests: a rejected generation's words that streamed before a cut stand as data at value, never as a decision. */
   | Readonly<{ kind: "rejection"; predecessor: Address; reason: string; cause?: string; value?: Address; usage?: Usage }>
   /** limit: the words of a cut that ended the generation after these items were complete, so the calls are made and the loss is named. */
@@ -52,6 +53,7 @@ const eventEdges = (event: Event): readonly Address[] => {
     case "input": values = [event.predecessor, ...(event.contentAddress === undefined ? contentEdges(event.content) : [event.contentAddress])]; break
     case "observation": values = [event.predecessor, event.value]; break
     case "base": values = [event.predecessor, event.value]; break
+    case "context": values = [event.predecessor, event.target]; break
     case "rejection": values = event.value === undefined ? [event.predecessor] : [event.predecessor, event.value]; break
     case "output": values = [event.predecessor, ...(event.contentAddress === undefined ? [] : [event.contentAddress]), ...event.items.flatMap((item) => isInvocation(item) ? [item.tool, item.argument] : event.contentAddress === undefined ? contentEdges([item]) : [])]; break
     case "return": values = [event.predecessor, event.value]; break
@@ -91,6 +93,7 @@ const eventJson = (event: Event, edges: readonly Address[]): Json => {
     case "input": return { event: "input", predecessor: edge(event.predecessor), content: event.contentAddress === undefined ? event.content.map((part) => contentJson(part, edge)) : edge(event.contentAddress), ...(event.source === undefined ? {} : { source: event.source }) }
     case "observation": return { event: "observation", predecessor: edge(event.predecessor), value: edge(event.value) }
     case "base": return { event: "base", predecessor: edge(event.predecessor), value: edge(event.value) }
+    case "context": return { event: "context", predecessor: edge(event.predecessor), target: edge(event.target) }
     case "rejection": return { event: "rejection", predecessor: edge(event.predecessor), reason: event.reason, ...(event.cause === undefined ? {} : { cause: event.cause }), ...(event.value === undefined ? {} : { value: edge(event.value) }), ...usage }
     case "output": {
       let part = 0
@@ -168,6 +171,7 @@ const parseEvent = (value: Json, edges: readonly Address[], get: (address: Addre
   if (kind === "input") return { kind, predecessor: edgeAt(edges, event["predecessor"], "input predecessor"), ...(typeof event["content"] === "number" ? heldContent(event["content"]) : { content: parseContent(event["content"], edges) }), ...source }
   if (kind === "observation") return { kind, predecessor: edgeAt(edges, event["predecessor"], "observation predecessor"), value: edgeAt(edges, event["value"], "observation value") }
   if (kind === "base") return { kind, predecessor: edgeAt(edges, event["predecessor"], "base predecessor"), value: edgeAt(edges, event["value"], "base value") }
+  if (kind === "context") return { kind, predecessor: edgeAt(edges, event["predecessor"], "context predecessor"), target: edgeAt(edges, event["target"], "context target") }
   if (kind === "rejection" && typeof event["reason"] === "string") {
     return { kind, predecessor: edgeAt(edges, event["predecessor"], "rejection predecessor"), reason: event["reason"], ...(typeof event["cause"] === "string" ? { cause: event["cause"] } : {}), ...(event["value"] === undefined ? {} : { value: edgeAt(edges, event["value"], "rejection value") }), ...parseUsage(event["usage"]) }
   }

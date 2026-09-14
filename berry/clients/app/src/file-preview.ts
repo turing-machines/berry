@@ -1,3 +1,17 @@
+import { parseJson } from "../../../utils/parse-json.cjs"
+
+/** Stored strings are values, not JSON quoting for the reader to interpret. */
+export function fileText(bytes: Uint8Array, mediaType: string, truncated: boolean): Readonly<{ text: string; prose: boolean }> {
+  const text = new TextDecoder().decode(bytes, { stream: truncated })
+  if (mediaType === "application/json" && !truncated) {
+    try {
+      const value = parseJson(text, { repair: false })
+      return typeof value === "string" ? { text: value, prose: true } : { text: JSON.stringify(value, null, 2), prose: false }
+    } catch { /* Invalid or partial JSON remains exact visible text, never repaired content. */ }
+  }
+  return { text, prose: mediaType === "text/markdown" }
+}
+
 /** One bounded authenticated read for every attachment consumer. */
 export async function fileBytes(request: typeof fetch, uri: string, signal: AbortSignal, limit: number, partial = false): Promise<{ bytes: Uint8Array; truncated: boolean }> {
   const response = await request(uri, { signal })

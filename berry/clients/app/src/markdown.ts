@@ -8,6 +8,7 @@ export type MarkdownMedia = Readonly<{
   inline: Set<string>
   linked: Set<string>
   names?: Map<string, string>
+  screens?: boolean
 }>
 
 const linkParser = new MarkdownIt({ linkify: true })
@@ -59,7 +60,7 @@ export const buildMarkdown = (color: FenceColorer) => {
           child.content = child.content.trim() || source
         } else if (child.type === "code_inline") {
           const file = media?.resolve?.(child.content)
-          if (file !== undefined) {
+          if (file !== undefined && !child.content.startsWith("sha256:")) {
             child.type = "berry_file"
             child.attrSet("data-media", file.address)
             media!.linked.add(file.address)
@@ -67,7 +68,7 @@ export const buildMarkdown = (color: FenceColorer) => {
         } else if (child.type === "link_open") {
           const rawHref = child.attrGet("href")
           const outside = externalHttpUrl(rawHref === null ? "" : String(rawHref)) !== undefined
-          const screen = screenAddress(String(rawHref ?? ""))
+          const screen = media?.screens === false ? undefined : screenAddress(String(rawHref ?? ""))
           const file = media?.resolve?.(String(rawHref ?? ""))
           closeTags.push(outside || screen !== undefined || file !== undefined ? "a" : "span")
           if (file !== undefined) {
