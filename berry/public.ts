@@ -2,7 +2,7 @@
 export { Composition, type CompositionOptions } from "./composition/runtime.ts"
 export type { ServiceAccess } from "./composition/service-access.ts"
 export { SerperSearch } from "./adapters/web/serper-search.ts"
-export { searchQuery, type Search, type SearchQuery, type SearchResponse } from "./adapters/web/search.ts"
+export { searchQuery, type Search, type SearchQuery, type SearchResponse } from "./world/search.ts"
 export type { Embedder } from "./world/embedding.ts"
 export { TeiEmbedder } from "./adapters/embeddings/tei.ts"
 export type { LiveModels } from "./composition/live-calls.ts"

@@ -1,9 +1,9 @@
-import { encodeJson } from "../../utils/json.ts"
-import type { Address } from "../../memory/address.ts"
-import type { Memory } from "../../memory/memory.ts"
-import { argumentObject, type Tool, type ToolInvocation } from "../../processor/invocation.ts"
-import type { ToolDefinition } from "../../model.ts"
-import { requestId } from "../../processor/record.ts"
+import { encodeJson } from "../utils/json.ts"
+import type { Address } from "../memory/address.ts"
+import type { Memory } from "../memory/memory.ts"
+import { argumentObject, type Tool, type ToolInvocation } from "../processor/invocation.ts"
+import type { ToolDefinition } from "../model.ts"
+import { requestId } from "../processor/record.ts"
 import { searchQuery, type Search } from "./search.ts"
 
 /** The tool's definition, the Block a descriptor names to hold it, whether or not a key lets the composition run it. */

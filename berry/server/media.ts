@@ -49,7 +49,7 @@ export class MessageMedia {
     return invocation === undefined ? undefined : this.#reader.read(invocation.argument)
   }
 
-  project(messages: readonly WireMessage[]): readonly WireMessage[] {
+  project<T extends WireMessage>(messages: readonly T[]): readonly T[] {
     const calls = new Map<string, Readonly<{ tool: string; path: string }>>()
     const files = new Map<string, Media>()
     return messages.map(message => {

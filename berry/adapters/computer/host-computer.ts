@@ -267,6 +267,56 @@ export class HostComputer implements Computer {
 
 type Stream = { readonly kind: "stdout" | "stderr"; readonly handle: FileHandle; offset: number }
 
+/** One journal reader owns file cursors and event delivery for both new and revived processes. */
+class ProcessOutput {
+  readonly #streams: Stream[] = []
+  readonly #queue: ComputerEvent[] = []
+  #notify: (() => void) | undefined
+  #done = false
+  get done(): boolean { return this.#done }
+  get delivered(): number { return this.#streams.reduce((sum, stream) => sum + stream.offset, 0) }
+  async open(directory: string): Promise<void> {
+    for (const [kind, name] of [["stdout", JOURNAL.out], ["stderr", JOURNAL.err]] as const) this.#streams.push({ kind, handle: await open(join(directory, name), "r"), offset: 0 })
+  }
+  async size(): Promise<number> {
+    let total = 0
+    for (const stream of this.#streams) total += (await stream.handle.stat()).size
+    return total
+  }
+  async drain(released: () => boolean): Promise<void> {
+    for (const stream of this.#streams) {
+      for (;;) {
+        const size = (await stream.handle.stat()).size
+        if (size <= stream.offset || released()) break
+        const length = Math.min(size - stream.offset, READ_CHUNK)
+        const buffer = new Uint8Array(length)
+        const { bytesRead } = await stream.handle.read(buffer, 0, length, stream.offset)
+        if (bytesRead === 0) break
+        stream.offset += bytesRead
+        this.push({ kind: stream.kind, bytes: bytesRead === length ? buffer : buffer.subarray(0, bytesRead) })
+      }
+    }
+  }
+  push(event: ComputerEvent): void { this.#queue.push(event); this.#notify?.() }
+  async *events(): AsyncIterable<ComputerEvent> {
+    for (;;) {
+      while (this.#queue.length > 0) {
+        const event = this.#queue.shift() as ComputerEvent
+        yield event
+        if (event.kind === "exit") return
+      }
+      if (this.#done) return
+      await new Promise<void>((resolve) => { this.#notify = resolve })
+      this.#notify = undefined
+    }
+  }
+  async close(): Promise<void> {
+    this.#done = true
+    await Promise.all(this.#streams.map((stream) => stream.handle.close().catch(() => undefined)))
+    this.#notify?.()
+  }
+}
+
 class HostProcess implements ComputerProcess {
   readonly cwd: string
   readonly journal: string | undefined
@@ -277,18 +327,15 @@ class HostProcess implements ComputerProcess {
   #overflow: number | undefined
   /** Whether the process group outlives the line: in a sandbox the namespace ends with it and the epilogue counts. */
   readonly #groupOutlives: boolean
-  readonly #streams: Stream[] = []
-  readonly #queue: ComputerEvent[] = []
   readonly #closed: Promise<void>
   readonly #grace: number
   readonly #lifetime: AbortSignal
   readonly #abort = (): void => this.terminate()
   /** Resolves once the child runs; rejects when it never started, and the process then ends as exited. */
   readonly spawned: Promise<void>
-  #notify: (() => void) | undefined
   #wake: (() => void) | undefined
   #exit: Extract<ComputerEvent, { kind: "exit" }> | undefined
-  #done = false
+  readonly #reader = new ProcessOutput()
   #released = false
   #terminating = false
   /** Resolves once termination's grace has run and the group was killed; absent while the process lives untouched. */
@@ -311,7 +358,7 @@ class HostProcess implements ComputerProcess {
       child.once("error", reject)
     })
     child.on("error", (error) => {
-      this.#push({ kind: "stderr", bytes: encodeUtf8(`${String(error)}\n`) })
+      this.#reader.push({ kind: "stderr", bytes: encodeUtf8(`${String(error)}\n`) })
       if (child.pid === undefined && this.#exit === undefined) {
         this.#exit = { kind: "exit", code: null, signal: null }
         this.#wake?.()
@@ -334,21 +381,10 @@ class HostProcess implements ComputerProcess {
     this.#closed = this.#drive()
   }
 
-  async *events(): AsyncIterable<ComputerEvent> {
-    for (;;) {
-      while (this.#queue.length > 0) {
-        const event = this.#queue.shift() as ComputerEvent
-        yield event
-        if (event.kind === "exit") return
-      }
-      if (this.#done) return
-      await new Promise<void>((resolve) => { this.#notify = resolve })
-      this.#notify = undefined
-    }
-  }
+  events(): AsyncIterable<ComputerEvent> { return this.#reader.events() }
 
   write(bytes: Uint8Array, signal?: AbortSignal): Promise<number> {
-    if (this.#done) return Promise.reject(new Error("the process has exited; nothing can be written to it"))
+    if (this.#reader.done) return Promise.reject(new Error("the process has exited; nothing can be written to it"))
     if (this.#stdinClosed) return Promise.reject(new Error("stdin of this process was closed by an earlier end; stop ends the process, or spawn it again"))
     signal?.throwIfAborted()
     return new Promise((resolve, reject) => {
@@ -363,7 +399,7 @@ class HostProcess implements ComputerProcess {
   }
 
   close(): Promise<void> {
-    if (this.#stdinClosed || this.#done || this.#child.stdin.destroyed) return Promise.resolve()
+    if (this.#stdinClosed || this.#reader.done || this.#child.stdin.destroyed) return Promise.resolve()
     this.#stdinClosed = true
     // A process can exit while stdin is being ended; a destroyed pipe need not
     // invoke its end callback. Process closure also completes the operation.
@@ -372,7 +408,7 @@ class HostProcess implements ComputerProcess {
 
   /** The group's status as /proc shows it: the child leads its own group, so the group is its pid. */
   status(): ProcessStatus | undefined {
-    return this.#done || this.#child.pid === undefined ? undefined : this.#platform.status(this.#child.pid)
+    return this.#reader.done || this.#child.pid === undefined ? undefined : this.#platform.status(this.#child.pid)
   }
 
   async stop(): Promise<void> {
@@ -383,7 +419,7 @@ class HostProcess implements ComputerProcess {
 
   /** The machine lets go: its input closes, no further output is read, and the process stays as the computer keeps it. */
   release(): void {
-    if (this.#done || this.#released) return
+    if (this.#reader.done || this.#released) return
     this.#released = true
     this.#stdinClosed = true
     this.#child.stdin.destroy()
@@ -392,7 +428,7 @@ class HostProcess implements ComputerProcess {
   }
 
   terminate(): void {
-    if (this.#done || this.#released || this.#terminating) return
+    if (this.#reader.done || this.#released || this.#terminating) return
     this.#terminating = true
     this.#signal("SIGTERM")
     // The wall ends the group: past the grace, whatever the line's group still holds is killed, whether or not the
@@ -401,7 +437,7 @@ class HostProcess implements ComputerProcess {
     this.#ended = new Promise<void>((resolve) => {
       const timer = setTimeout(() => {
         const pid = this.#child.pid
-        if (!this.#done || (this.#groupOutlives && pid !== undefined && this.#platform.survivors(pid, pid).length > 0)) this.#signal("SIGKILL")
+        if (!this.#reader.done || (this.#groupOutlives && pid !== undefined && this.#platform.survivors(pid, pid).length > 0)) this.#signal("SIGKILL")
         // Signal delivery is asynchronous. Observe live descendants settling before
         // publishing the exit; a bounded deadline still reports genuinely stuck work.
         const deadline = performance.now() + KILL_SETTLE_MS
@@ -418,23 +454,21 @@ class HostProcess implements ComputerProcess {
   /** Reads the output files while the process lives and once more after it exits; a release ends the reading. */
   async #drive(): Promise<void> {
     try {
-      for (const [kind, name] of [["stdout", "out"], ["stderr", "err"]] as const) this.#streams.push({ kind, handle: await open(join(this.#output, name), "r"), offset: 0 })
+      await this.#reader.open(this.#output)
       while (!this.#released) {
         await this.#drain()
         if (this.#exit !== undefined) {
           await this.#drain()
-          this.#push(this.#exit)
+          this.#reader.push(this.#exit)
           return
         }
         await this.#pause()
       }
     } finally {
-      this.#done = true
       this.#lifetime.removeEventListener("abort", this.#abort)
-      await Promise.all(this.#streams.map((stream) => stream.handle.close().catch(() => undefined)))
+      await this.#reader.close()
       // The journal is kept: a temporary output ends with the attachment; a journal stays on the computer.
       if (!this.#released && this.journal === undefined) rmSync(this.#output, { recursive: true, force: true })
-      this.#notify?.()
     }
   }
 
@@ -442,22 +476,10 @@ class HostProcess implements ComputerProcess {
     // The bound of a journal: a process that says more than the journal holds is stopped, since nothing can read
     // what nobody keeps; the exit says at which byte.
     if (this.#overflow === undefined && !this.#terminating) {
-      let total = 0
-      for (const stream of this.#streams) total += (await stream.handle.stat()).size
+      const total = await this.#reader.size()
       if (total > this.#bound) { this.#overflow = total; this.terminate() }
     }
-    for (const stream of this.#streams) {
-      for (;;) {
-        const size = (await stream.handle.stat()).size
-        if (size <= stream.offset || this.#released) break
-        const length = Math.min(size - stream.offset, READ_CHUNK)
-        const buffer = new Uint8Array(length)
-        const { bytesRead } = await stream.handle.read(buffer, 0, length, stream.offset)
-        if (bytesRead === 0) break
-        stream.offset += bytesRead
-        this.#push({ kind: stream.kind, bytes: bytesRead === length ? buffer : buffer.subarray(0, bytesRead) })
-      }
-    }
+    await this.#reader.drain(() => this.#released)
   }
 
   /** Waits one poll interval, or less when the process exits or is released. */
@@ -466,11 +488,6 @@ class HostProcess implements ComputerProcess {
       const timer = setTimeout(() => { this.#wake = undefined; resolve() }, POLL_MS)
       this.#wake = (): void => { clearTimeout(timer); this.#wake = undefined; resolve() }
     })
-  }
-
-  #push(event: ComputerEvent): void {
-    this.#queue.push(event)
-    this.#notify?.()
   }
 
   #signal(signal: NodeJS.Signals): void {
@@ -493,11 +510,8 @@ class AttachedProcess implements ComputerProcess {
   readonly #platform: HostPlatform
   readonly #grace: number
   readonly #bound: number
-  readonly #queue: ComputerEvent[] = []
-  readonly #streams: Stream[] = []
-  #notify: (() => void) | undefined
   #wake: (() => void) | undefined
-  #done = false
+  readonly #reader = new ProcessOutput()
   #released = false
   #terminating = false
   readonly #closed: Promise<void>
@@ -513,18 +527,7 @@ class AttachedProcess implements ComputerProcess {
     this.#closed = this.#drive()
   }
 
-  async *events(): AsyncIterable<ComputerEvent> {
-    for (;;) {
-      while (this.#queue.length > 0) {
-        const event = this.#queue.shift() as ComputerEvent
-        yield event
-        if (event.kind === "exit") return
-      }
-      if (this.#done) return
-      await new Promise<void>((resolve) => { this.#notify = resolve })
-      this.#notify = undefined
-    }
-  }
+  events(): AsyncIterable<ComputerEvent> { return this.#reader.events() }
 
   write(): Promise<number> {
     return Promise.reject(new Error("this process was attached through its journal after the machine that launched it let go; its stdin is not held: read it, stop it, or spawn it again"))
@@ -535,7 +538,7 @@ class AttachedProcess implements ComputerProcess {
   }
 
   status(): ProcessStatus | undefined {
-    return this.#done ? undefined : this.#platform.status(this.#pid)
+    return this.#reader.done ? undefined : this.#platform.status(this.#pid)
   }
 
   async stop(): Promise<void> {
@@ -544,13 +547,13 @@ class AttachedProcess implements ComputerProcess {
   }
 
   release(): void {
-    if (this.#done || this.#released) return
+    if (this.#reader.done || this.#released) return
     this.#released = true
     this.#wake?.()
   }
 
   terminate(): void {
-    if (this.#done || this.#released || this.#terminating) return
+    if (this.#reader.done || this.#released || this.#terminating) return
     this.#terminating = true
     this.#platform.signal(this.#pid, "SIGTERM")
     const timer = setTimeout(() => { if (alive(this.#pid)) this.#platform.signal(this.#pid, "SIGKILL") }, this.#grace)
@@ -559,7 +562,7 @@ class AttachedProcess implements ComputerProcess {
 
   async #drive(): Promise<void> {
     try {
-      for (const [kind, name] of [["stdout", JOURNAL.out], ["stderr", JOURNAL.err]] as const) this.#streams.push({ kind, handle: await open(join(this.journal, name), "r"), offset: 0 })
+      await this.#reader.open(this.journal)
       while (!this.#released) {
         await this.#drain()
         const ended = existsSync(join(this.journal, JOURNAL.exit)) || !alive(this.#pid)
@@ -567,35 +570,18 @@ class AttachedProcess implements ComputerProcess {
           await this.#drain()
           const recorded = (() => { try { return readFileSync(join(this.journal, JOURNAL.exit), "utf8").trim().split(" ") } catch { return undefined } })()
           const code = recorded?.[0] !== undefined && recorded[0] !== "" ? Number(recorded[0]) : null
-          this.#queue.push({ kind: "exit", code: Number.isInteger(code) ? code : null, signal: recorded?.[1] !== undefined && recorded[1] !== "" ? recorded[1] : null, ...(recorded === undefined ? { unknown: true } : {}) })
-          this.#notify?.()
+          this.#reader.push({ kind: "exit", code: Number.isInteger(code) ? code : null, signal: recorded?.[1] !== undefined && recorded[1] !== "" ? recorded[1] : null, ...(recorded === undefined ? { unknown: true } : {}) })
           return
         }
         await new Promise<void>((resolve) => { const timer = setTimeout(() => { this.#wake = undefined; resolve() }, POLL_MS); this.#wake = (): void => { clearTimeout(timer); this.#wake = undefined; resolve() } })
       }
     } finally {
-      this.#done = true
-      await Promise.all(this.#streams.map((stream) => stream.handle.close().catch(() => undefined)))
-      this.#notify?.()
+      await this.#reader.close()
     }
   }
 
   async #drain(): Promise<void> {
-    let total = 0
-    for (const stream of this.#streams) {
-      for (;;) {
-        const size = (await stream.handle.stat()).size
-        if (size <= stream.offset || this.#released) break
-        const length = Math.min(size - stream.offset, READ_CHUNK)
-        const buffer = new Uint8Array(length)
-        const { bytesRead } = await stream.handle.read(buffer, 0, length, stream.offset)
-        if (bytesRead === 0) break
-        stream.offset += bytesRead
-        this.#queue.push({ kind: stream.kind, bytes: bytesRead === length ? buffer : buffer.subarray(0, bytesRead) })
-        this.#notify?.()
-      }
-      total += stream.offset
-    }
-    if (total > this.#bound && !this.#terminating) this.terminate()
+    await this.#reader.drain(() => this.#released)
+    if (this.#reader.delivered > this.#bound && !this.#terminating) this.terminate()
   }
 }

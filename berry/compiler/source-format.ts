@@ -15,6 +15,18 @@ export type ContextDescriptorSource = ToolDefinition & Readonly<{
 
 export type SourceSet = ReadonlyMap<string, ContextDescriptorSource>
 
+export type SourceFence = Readonly<{ marker: string; length: number }>
+
+/** Definition boundaries and transclusions share the same literal-code boundary. */
+export const sourceFence = (line: string, fence: SourceFence | undefined): SourceFence | undefined => {
+  if (fence !== undefined) {
+    const closing = line.trim()
+    return closing.length >= fence.length && [...closing].every(character => character === fence.marker) ? undefined : fence
+  }
+  const opening = /^(`{3,}|~{3,})/.exec(line)?.[1]
+  return opening === undefined ? undefined : { marker: opening[0] as string, length: opening.length }
+}
+
 const mapping = (value: unknown, origin: string): Readonly<Record<string, unknown>> => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${origin}: frontmatter must be a mapping`)
   return value as Readonly<Record<string, unknown>>
@@ -22,20 +34,14 @@ const mapping = (value: unknown, origin: string): Readonly<Record<string, unknow
 
 const starts = (text: string): readonly number[] => {
   const found = [0]
-  let fence: Readonly<{ marker: string; length: number }> | undefined
+  let fence: SourceFence | undefined
   for (let at = 0; at < text.length;) {
     const end = text.indexOf("\n", at)
     const next = end < 0 ? text.length : end + 1
     const line = text.slice(at, end < 0 ? text.length : end)
-    if (fence === undefined) {
-      const opening = /^(`{3,}|~{3,})/.exec(line)?.[1]
-      if (opening !== undefined) fence = { marker: opening[0] as string, length: opening.length }
-      else if (at > 0 && line === "---" && text.startsWith("name:", next)) found.push(at)
-    } else {
-      const active = fence
-      const closing = line.trim()
-      if (closing.length >= active.length && [...closing].every((character) => character === active.marker)) fence = undefined
-    }
+    const before = fence
+    fence = sourceFence(line, fence)
+    if (before === undefined && fence === undefined && at > 0 && line === "---" && text.startsWith("name:", next)) found.push(at)
     at = next
   }
   return Object.freeze(found)

@@ -2,7 +2,7 @@ import { encodeUtf8 } from "../utils/utf8.ts"
 import type { RelocatableBlock, RelocatableGraph } from "./link.ts"
 import type { ToolDefinition } from "../model.ts"
 import { toolDefinitionData } from "../processor/context-descriptor.ts"
-import type { ContextDescriptorSource, SourceSet } from "./source-format.ts"
+import { sourceFence, type SourceFence, type ContextDescriptorSource, type SourceSet } from "./source-format.ts"
 
 const systemSymbol = (name: string): string => `${name}\u0000system`
 /** The symbol of a world tool's definition Block: linked once, named by every descriptor that holds the tool. */
@@ -43,21 +43,12 @@ const resolve = (descriptor: ContextDescriptorSource, source: SourceSet, spellin
   throw new Error(`${descriptor.name}: ${form} names no definition`)
 }
 
-const fenced = (line: string, fence: Readonly<{ marker: string; length: number }> | undefined): Readonly<{ marker: string; length: number }> | undefined => {
-  if (fence !== undefined) {
-    const closing = line.trim()
-    return closing.length >= fence.length && [...closing].every((character) => character === fence.marker) ? undefined : fence
-  }
-  const opening = /^(`{3,}|~{3,})/.exec(line)?.[1]
-  return opening === undefined ? undefined : { marker: opening[0] as string, length: opening.length }
-}
-
 const expanded = (descriptor: ContextDescriptorSource, source: SourceSet, stack: readonly string[] = []): Readonly<{ body: string; inclusions: readonly string[] }> => {
   const inclusions: string[] = []
-  let fence: Readonly<{ marker: string; length: number }> | undefined
+  let fence: SourceFence | undefined
   const lines = descriptor.body.split("\n").map((line) => {
     const before = fence
-    fence = fenced(line, fence)
+    fence = sourceFence(line, fence)
     const name = before === undefined && fence === undefined ? INCLUSION.exec(line)?.[1] : undefined
     if (name === undefined) return before !== undefined || fence !== undefined ? line : line.replace(REFERENCE, (_, spelling: string) => {
       const referred = resolve(descriptor, source, spelling, `[[${spelling}]]`)
@@ -78,12 +69,12 @@ const bodyParts = (descriptor: ContextDescriptorSource, source: SourceSet): Read
   const references: string[] = []
   const { body, inclusions } = expanded(descriptor, source)
   let text = ""
-  let fence: Readonly<{ marker: string; length: number }> | undefined
+  let fence: SourceFence | undefined
   const flush = (): void => { if (text !== "") { parts.push(encodeUtf8(text)); text = "" } }
   for (const [index, line] of body.split("\n").entries()) {
     const separator = index === 0 ? "" : "\n"
     const before = fence
-    fence = fenced(line, fence)
+    fence = sourceFence(line, fence)
     if (before !== undefined || fence !== undefined) {
       text += separator + line
       continue

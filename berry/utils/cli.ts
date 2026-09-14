@@ -1,3 +1,13 @@
+/** Consume one option pair, leaving positional arguments in their original order. */
+export function takeOption(args: string[], name: string, fallback: string): string {
+  const at = args.indexOf(name)
+  if (at < 0) return fallback
+  const value = args[at + 1]
+  if (value === undefined || value.startsWith("--")) throw new Error(`${name} requires a value`)
+  args.splice(at, 2)
+  return value
+}
+
 export class CommandLine {
   readonly #args: readonly string[]
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { WebFetch } from "../adapters/web/web-fetch.ts"
-import { WebSearch } from "../adapters/web/web-search.ts"
+import { WebSearch } from "../world/search-tool.ts"
 import { SerperSearch } from "../adapters/web/serper-search.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import type { Address } from "../memory/address.ts"

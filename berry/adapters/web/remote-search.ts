@@ -1,6 +1,6 @@
 import { readResponseBytes } from "../../utils/http.ts"
 import { parseJson } from "../../utils/parse-json.cjs"
-import { searchResponse, type Search, type SearchQuery, type SearchResponse } from "./search.ts"
+import { searchResponse, type Search, type SearchQuery, type SearchResponse } from "../../world/search.ts"
 
 /** The account token is confined to the selected Cloud endpoint; redirects cannot forward it. */
 export class RemoteSearch implements Search {

@@ -1,4 +1,4 @@
-import { isJsonObject } from "../../utils/json.ts"
+import { isJsonObject } from "../utils/json.ts"
 
 export type SearchQuery = Readonly<{ query: string; limit: number }>
 export type SearchResult = Readonly<{ title: string; url: string; snippet?: string; date?: string }>

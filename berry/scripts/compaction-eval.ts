@@ -1,3 +1,4 @@
+import { takeOption } from "../utils/cli.ts"
 import assert from "node:assert/strict"
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -30,20 +31,12 @@ import { checkCompactionAnswer, compactionHistory, compactionScenarios, prepareC
 const environment = new URL("../../.env", import.meta.url)
 if (existsSync(environment)) loadEnvFile(environment)
 const argv = process.argv.slice(2)
-const option = (name: string, fallback: string): string => {
-  const at = argv.indexOf(name)
-  if (at < 0) return fallback
-  const value = argv[at + 1]
-  if (value === undefined || value.startsWith("--")) throw new Error(`${name} requires a value`)
-  argv.splice(at, 2)
-  return value
-}
-const runs = Number(option("--runs", "1"))
-const selected = option("--scenario", "all")
-const contextLimit = Number(option("--context-bytes", "36000"))
-const windowOption = option("--window-bytes", "")
+const runs = Number(takeOption(argv, "--runs", "1"))
+const selected = takeOption(argv, "--scenario", "all")
+const contextLimit = Number(takeOption(argv, "--context-bytes", "36000"))
+const windowOption = takeOption(argv, "--window-bytes", "")
 const windowLimit = windowOption === "" ? undefined : Number(windowOption)
-const launch = option("--launch", "auto")
+const launch = takeOption(argv, "--launch", "auto")
 if (!Number.isSafeInteger(runs) || runs < 1 || runs > 10) throw new Error("runs must be 1 through 10")
 if (!Number.isSafeInteger(contextLimit) || contextLimit < 16_000 || contextLimit > 1_000_000) throw new Error("context bytes must be 16000 through 1000000")
 if (windowLimit !== undefined && (!Number.isSafeInteger(windowLimit) || windowLimit < 8000 || windowLimit > contextLimit)) throw new Error("window bytes must be 8000 through the context limit")

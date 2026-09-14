@@ -1,3 +1,4 @@
+import { takeOption } from "../utils/cli.ts"
 import assert from "node:assert/strict"
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -153,27 +154,19 @@ if (import.meta.main) {
   const environment = new URL("../../.env", import.meta.url)
   if (existsSync(environment)) loadEnvFile(environment)
   const argv = process.argv.slice(2)
-  const option = (name: string, fallback: string): string => {
-    const at = argv.indexOf(name)
-    if (at < 0) return fallback
-    const value = argv[at + 1]
-    if (value === undefined || value.startsWith("--")) throw new Error(`${name} requires a value`)
-    argv.splice(at, 2)
-    return value
-  }
   const integer = (name: string, fallback: number, min: number, max: number) => {
-    const value = Number(option(name, String(fallback)))
+    const value = Number(takeOption(argv, name, String(fallback)))
     if (!Number.isSafeInteger(value) || value < min || value > max) throw new Error(`${name} must be ${min} through ${max}`)
     return value
   }
   const runs = integer("--runs", 1, 1, 20)
-  const sizeOption = option("--sizes", "8")
+  const sizeOption = takeOption(argv, "--sizes", "8")
   const sizes = sizeOption.split(",").map(Number)
   if (new Set(sizes).size !== sizes.length || sizes.some(n => !Number.isSafeInteger(n) || n < 4 || n > 2048)) throw new Error("sizes must be distinct integers from 4 through 2048")
-  const modeOption = option("--modes", "baseline,history,diff,referrers,all")
+  const modeOption = takeOption(argv, "--modes", "baseline,history,diff,referrers,all")
   const modes = modeOption.split(",") as InspectionMode[]
   if (new Set(modes).size !== modes.length || modes.some(mode => !inspectionModes.includes(mode))) throw new Error("unknown or duplicate modes")
-  const selected = option("--scenario", "all")
+  const selected = takeOption(argv, "--scenario", "all")
   const scenarios = inspectionScenarios.filter(scenario => selected === "all" || scenario === selected)
   if (scenarios.length === 0) throw new Error(`unknown scenario ${selected}`)
   const limits = { ...inspectionEvalLimits,

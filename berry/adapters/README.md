@@ -11,7 +11,7 @@ account policy or import private Cloud code.
 | `computer/docker/` | Optional container transport using the same Computer and Files ports. |
 | `browser/` | Browser process, page controls and the shared CDP page protocol. |
 | `resources/` | Optional Linux disk and resource-pool observations. |
-| `web/` | HTTP search and retrieval tools. |
+| `web/` | HTTP implementations of World search, retrieval and presentation ports. |
 | `scheduling/` | Host event-loop yielding. |
 | `models/` | Catalog, factory, concurrency, diagnostics and scripted execution. |
 | `models/responses/` | Shared Responses transport, codec and default text dialect. |

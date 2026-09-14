@@ -1,3 +1,4 @@
+import { takeOption } from "../utils/cli.ts"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
@@ -18,16 +19,8 @@ import { scriptedDeep } from "./deep-scripted.ts"
 const environment = new URL("../../.env", import.meta.url)
 if (existsSync(environment)) loadEnvFile(environment)
 const argv = process.argv.slice(2)
-const option = (name: string, fallback: string): string => {
-  const at = argv.indexOf(name)
-  if (at < 0) return fallback
-  const value = argv[at + 1]
-  if (value === undefined || value.startsWith("--")) throw new Error(`${name} requires a value`)
-  argv.splice(at, 2)
-  return value
-}
-const runs = Number(option("--runs", "1"))
-const scenarioName = option("--scenario", "all")
+const runs = Number(takeOption(argv, "--runs", "1"))
+const scenarioName = takeOption(argv, "--scenario", "all")
 if (!Number.isSafeInteger(runs) || runs < 1 || runs > 10) throw new Error("runs must be 1 through 10")
 const scenarios = deepScenarios.filter(scenario => scenarioName === "all" || scenario.name === scenarioName)
 if (scenarios.length === 0) throw new Error(`unknown scenario: ${scenarioName}`)

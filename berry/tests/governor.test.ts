@@ -28,7 +28,7 @@ test("the gauge is read back: the median generation the observation states is th
 })
 
 test("the walls: hidden reasoning takes the share of what remains under the ceiling and never below the pace; the generation ends before the reserve", () => {
-  const policy = { reasoningShare: 0.2, reasoningCeilingMs: 120_000, returnReserveMs: 15_000 }
+  const policy = { reasoningShare: 0.2, reasoningCeilingMs: 120_000 }
   assert.deepEqual(walls(3_600_000, 4_000, 19_000, policy), { reasoningWallMs: 120_000, generationWallMs: 3_581_000 }, "an hour's share would be twelve minutes: the ceiling binds")
   assert.deepEqual(walls(400_000, 4_000, 19_000, policy), { reasoningWallMs: 80_000, generationWallMs: 381_000 }, "under the ceiling the share binds")
   assert.deepEqual(walls(100_000, 54_000, 69_000, policy), { reasoningWallMs: 54_000, generationWallMs: 31_000 }, "the wall stands above the pace")

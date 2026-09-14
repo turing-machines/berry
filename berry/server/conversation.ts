@@ -23,8 +23,7 @@ export class Conversation {
       cursor = event.predecessor
     }
     const calls = new Map<string, string>()
-    const ids: string[] = []
-    const messages: WireMessage[] = []
+    const messages: (WireMessage & Readonly<{ id: string }>)[] = []
     const addresses = new Set<string>()
     const launches = new Set<string>()
     const content = (parts: Content): readonly WirePart[] => parts.map(part => {
@@ -44,8 +43,7 @@ export class Conversation {
         : text + (block.data().length > 16_384 ? `\n[Read the complete value at sha256:${address}]` : "") }]
     }
     const add = (id: Address, message: WireMessage): void => {
-      ids.push(id.toString())
-      messages.push(message)
+      messages.push({ ...message, id: id.toString() })
       if (message.address !== undefined) {
         addresses.add(message.address)
         for (const edge of this.#world.read(Address.parse(message.address))?.edges ?? []) addresses.add(edge.toString())
@@ -78,6 +76,6 @@ export class Conversation {
         add(address, { role: "tool", call: requestId(event.request, event.slot), address: event.value.toString(), content: value(event.value) })
       }
     }
-    return { head: head.toString(), addresses: [...addresses], messages: new MessageMedia(this.#world).project(messages).map((message, index) => ({ ...message, id: ids[index]! })) }
+    return { head: head.toString(), addresses: [...addresses], messages: new MessageMedia(this.#world).project(messages) }
   }
 }

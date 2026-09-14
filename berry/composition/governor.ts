@@ -5,10 +5,6 @@ import { REASONING_WALL_CAUSE, EMPTY_STOP_CAUSE } from "../model.ts"
 import { rejectionCause } from "../processor/record.ts"
 import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
 
-/** The wall governor: composition policy over the record, timeless in the processor. The effort switch after a
- * spiral is gone (2026-09-09): two benchmarked results put lower effort at more overthinking, not less, and a
- * request-field change is a cache miss on both edges; the rejection's own words ask for short reasoning, and the
- * wall stands above the measured pace. */
 /** the gauge is read back: the median generation the observation at the head states, in milliseconds, when it
  * states one; the record is the one measure of this machine's pace. */
 const sampledRun = (memory: Memory, head: Address): Readonly<Record<string, Json>> | undefined => {
@@ -33,9 +29,8 @@ export const pace = (memory: Memory, head: Address): number | undefined => sampl
  * reserved 19 s by the return, and a generation admitted at 23 s was cut at 0.6 s). */
 export const reserveOf = (memory: Memory, head: Address): number | undefined => sampledNumber(sampledRun(memory, head), "wallClock", "reserveMilliseconds")
 
-/** The wall policy: the share of the remaining clock one generation may spend on hidden reasoning, its ceiling,
- * and the return's constant reserve, all in milliseconds. */
-export type WallPolicy = Readonly<{ reasoningShare: number; reasoningCeilingMs: number; returnReserveMs: number }>
+/** Composition bounds hidden reasoning; Machine owns and supplies the return reserve. */
+export type WallPolicy = Readonly<{ reasoningShare: number; reasoningCeilingMs: number }>
 
 /** The walls of one generation under a clock. Hidden reasoning is bounded by the share of what remains, under
  * the ceiling, and never below the machine's median generation (the wall stands above the pace: a wall under the
@@ -44,7 +39,6 @@ export type WallPolicy = Readonly<{ reasoningShare: number; reasoningCeilingMs: 
  * reserve, at the clock itself. */
 export const walls = (remainingMs: number, medianMs: number, reserveMs: number, policy: WallPolicy, wallsBefore = 0): Readonly<{ reasoningWallMs: number; generationWallMs: number; reasoningEffort?: "low" | "none" }> => {
   const afterWall = wallsBefore > 0
-  const reserve = reserveMs
   // The wall after a wall stands at half the ceiling: the generation that follows a walled one recovers in 3.5 s
   // median and 59 s at the 90th percentile when it recovers, and spirals again in two of five cases (rounds g, h and
   // the failing set, 2026-09-09: 49 recoveries, 31 second spirals), so the second spiral is cut at half the cost.
@@ -56,7 +50,7 @@ export const walls = (remainingMs: number, medianMs: number, reserveMs: number, 
   return {
     ...(wallsBefore >= 2 ? { reasoningEffort: "none" as const } : afterWall ? { reasoningEffort: "low" as const } : {}),
     reasoningWallMs: Math.max(1, Math.round(Math.max(Math.min(policy.reasoningShare * remainingMs, ceiling), medianMs))),
-    generationWallMs: Math.max(1, Math.round(remainingMs <= reserve ? remainingMs : remainingMs - reserve)),
+    generationWallMs: Math.max(1, Math.round(remainingMs <= reserveMs ? remainingMs : remainingMs - reserveMs)),
   }
 }
 

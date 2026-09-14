@@ -15,7 +15,7 @@ class LocalDesktop {
   #changing = Promise.resolve()
   #closed = false
   #accountOrigin
-  #fetch
+  #client
   #open
   #login
   #renewal
@@ -28,9 +28,8 @@ class LocalDesktop {
     this.#executable = path.join(resources, "runtime", "node", ...(process.platform === "win32" ? ["node.exe"] : ["bin", "node"]))
     fs.mkdirSync(this.#directory, { recursive: true, mode: 0o700 })
     this.#settings = new LocalSettings(path.join(directory, "local-credentials.bin"), storage)
-    new InstallationClient(accountOrigin, fetch)
+    this.#client = new InstallationClient(accountOrigin, fetch)
     this.#accountOrigin = accountOrigin
-    this.#fetch = fetch
     this.#open = open
     this.#runtime = runtimeFactory({ directory: this.#directory, executable: this.#executable, environment,
       module: path.join(resources, "runtime", "runtime-child.cjs"),
@@ -88,8 +87,8 @@ class LocalDesktop {
     clearTimeout(this.#renewal)
     if (!InstallationClient.valid(configuration) || configuration.origin !== this.#accountOrigin) throw new Error("Sign in to reconnect this installation.")
     try {
-      configuration = await new InstallationClient(configuration.origin, this.#fetch).renew(configuration, this.#lifetime.signal)
-      this.#save(configuration)
+      configuration = await this.#client.renew(configuration, this.#lifetime.signal)
+      this.#settings.write(configuration)
     } catch (error) {
       if (error instanceof InstallationConfigurationError || error.status === 401 || error.status === 403 || this.#closed) throw error
       // Local history and files remain usable during a Cloud outage. Inference still needs Cloud.
@@ -123,15 +122,14 @@ class LocalDesktop {
   }
   async #pair(provider) {
     if (this.#login) throw new Error("Sign-in is already open in your browser.")
-    const client = new InstallationClient(this.#accountOrigin, this.#fetch)
     let configuration
     this.#login = new AccountLogin({ origin: this.#accountOrigin, open: this.#open,
-      redeem: async (token, signal) => { configuration = await client.pair(token, this.#read(), signal) } })
+      redeem: async (token, signal) => { configuration = await this.#client.pair(token, this.#read(), signal) } })
     try {
       await this.#login.run(provider)
       if (this.#closed) throw new Error("Berry is closing")
       await this.#runtime.stop()
-      this.#save(configuration)
+      this.#settings.write(configuration)
       await this.#start(configuration)
     } finally { this.#login = undefined }
   }
@@ -143,21 +141,20 @@ class LocalDesktop {
   }
   workspace(event) {
     return this.#change(event, async () => {
-      const client = new InstallationClient(this.#accountOrigin, this.#fetch)
       let value = this.#read()
-      const account = await client.identity(this.#lifetime.signal)
+      const account = await this.#client.identity(this.#lifetime.signal)
       if (!account) throw new Error("Sign in to open your local workspace.")
       if (!InstallationClient.valid(value) || value.origin !== this.#accountOrigin || value.accountId !== account) {
-        value = await client.fromSession(this.#read(), this.#lifetime.signal)
+        value = await this.#client.fromSession(this.#read(), this.#lifetime.signal)
         await this.#runtime.stop()
-        this.#save(value)
+        this.#settings.write(value)
       }
       try { await this.#start(value) }
       catch (error) {
         if (![401, 403].includes(error.status)) throw error
-        value = await client.fromSession(value, this.#lifetime.signal)
+        value = await this.#client.fromSession(value, this.#lifetime.signal)
         await this.#runtime.stop()
-        this.#save(value)
+        this.#settings.write(value)
         await this.#start(value)
       }
     })
@@ -166,7 +163,7 @@ class LocalDesktop {
     return this.#change(event, async () => {
       const value = this.#read()
       if (InstallationClient.valid(value)) {
-        try { await new InstallationClient(value.origin, this.#fetch).disconnect(value, this.#lifetime.signal) }
+        try { await this.#client.disconnect(value, this.#lifetime.signal) }
         catch (error) { if (error.status !== 401) throw error }
       }
       clearTimeout(this.#renewal)
@@ -181,8 +178,8 @@ class LocalDesktop {
       const task = this.#changing.then(async () => {
         if (this.#closed || this.#read()?.token !== configuration.token) return
         try {
-          const next = await new InstallationClient(configuration.origin, this.#fetch).renew(configuration, this.#lifetime.signal)
-          this.#save(next)
+          const next = await this.#client.renew(configuration, this.#lifetime.signal)
+          this.#settings.write(next)
           this.#schedule(next)
         } catch (error) {
           if (error.status === 401 || error.status === 403) { await this.#runtime.stop(); if (!this.#closed) await this.setup() }
@@ -197,9 +194,6 @@ class LocalDesktop {
     const stored = this.#settings.read()
     const value = stored?.kind === "desktop" ? stored.cloud : stored
     return InstallationClient.valid(value) && value.origin === this.#accountOrigin ? value : undefined
-  }
-  #save(configuration) {
-    this.#settings.write(configuration)
   }
 }
 

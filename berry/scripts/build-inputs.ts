@@ -30,7 +30,7 @@ export class BuildInputs {
   }
 
   public(): Readonly<{ runtime: string; glass: string; desktop: Record<string, string> }> {
-    const recipe = this.hash("build-inputs", path => ["scripts/build-inputs.ts", "scripts/ci-plan.ts"].includes(path))
+    const recipe = this.hash("build-inputs", path => ["scripts/build-inputs.ts", "scripts/build-artifacts.ts", "scripts/ci-plan.ts"].includes(path))
     const runtime = this.hash("runtime", path => /^(adapters|compiler|composition|indexer|memory|processor|server|utils|world|seed|catalog)\//.test(path)
       || /^[^/]+\.(ts|json)$/.test(path) || path === "scripts/build.ts" || path.startsWith("scripts/vendor/"), [recipe])
     const glass = this.hash("glass", path => (path.startsWith("clients/app/") && !/\.(md|test\.tsx?|native\.tsx?)$/.test(path) && !path.endsWith("/eas.json"))
@@ -51,7 +51,7 @@ export class BuildInputs {
     const recipe = (platform: string): string => JSON.stringify({ env: workflow?.env, defaults: workflow?.defaults, job: workflow?.jobs[platform] })
     const overridden = new Set(this.#files.filter(file => /\.native\.tsx?$/.test(file.path)).map(file => file.path.replace(".native.", ".")))
     const sources = (path: string): boolean => (path.startsWith("clients/app/") && !overridden.has(path) && !/\.(md|test\.tsx?)$/.test(path))
-      || path.startsWith("utils/") || ["server/wire.ts", "scripts/mobile-build.ts", "scripts/build-inputs.ts", "scripts/ci-mobile.ts"].includes(path)
+      || path.startsWith("utils/") || ["server/wire.ts", "scripts/mobile-build.ts", "scripts/build-inputs.ts", "scripts/build-artifacts.ts", "scripts/ci-mobile.ts"].includes(path)
     return { android: this.hash("android-preview", sources, [recipe("android")]), ios: this.hash("ios-simulator", sources, [recipe("ios")]) }
   }
 }

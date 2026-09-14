@@ -2,7 +2,7 @@ import { decodeUtf8 } from "../../utils/utf8.ts"
 import { parseJson } from "../../utils/parse-json.cjs"
 import { isJsonObject, type Json } from "../../utils/json.ts"
 import { readResponseBytes } from "../../utils/http.ts"
-import { searchResponse, type Search, type SearchQuery, type SearchResponse, type SearchResult } from "./search.ts"
+import { searchResponse, type Search, type SearchQuery, type SearchResponse, type SearchResult } from "../../world/search.ts"
 
 export class SerperSearch implements Search {
   readonly #options: Readonly<{ key: string; fetch?: typeof globalThis.fetch; timeoutMs: number; maxBytes: number }>
@@ -21,19 +21,16 @@ export class SerperSearch implements Search {
     if (!response.ok) { await response.body?.cancel(); throw new Error(`search_provider_http_${response.status}`) }
     const body: unknown = parseJson(decodeUtf8(await readResponseBytes(response, this.#options.maxBytes)))
     if (!isJsonObject(body) || !Array.isArray(body.organic)) throw new Error("invalid_search_provider_response")
-    const organic = body["organic"]
     const results: SearchResult[] = []
-    if (Array.isArray(organic)) {
-      for (const held of organic) {
-        if (!isJsonObject(held) || typeof held["link"] !== "string") continue
-        results.push(Object.freeze({
-          title: typeof held["title"] === "string" ? held["title"] : held["link"],
-          url: held["link"],
-          ...(typeof held["snippet"] === "string" ? { snippet: held["snippet"] } : {}),
-          ...(typeof held["date"] === "string" ? { date: held["date"] } : {}),
-        }))
-        if (results.length === limit) break
-      }
+    for (const held of body.organic) {
+      if (!isJsonObject(held) || typeof held["link"] !== "string") continue
+      results.push(Object.freeze({
+        title: typeof held["title"] === "string" ? held["title"] : held["link"],
+        url: held["link"],
+        ...(typeof held["snippet"] === "string" ? { snippet: held["snippet"] } : {}),
+        ...(typeof held["date"] === "string" ? { date: held["date"] } : {}),
+      }))
+      if (results.length === limit) break
     }
     const value: Record<string, Json> = { results }
     const box = body["answerBox"]

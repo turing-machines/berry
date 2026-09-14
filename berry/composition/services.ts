@@ -2,7 +2,7 @@ import { ModelFactory, type ModelFactoryOptions } from "../adapters/models/model
 import type { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import { SerperSearch } from "../adapters/web/serper-search.ts"
 import { RemoteSearch } from "../adapters/web/remote-search.ts"
-import type { Search } from "../adapters/web/search.ts"
+import type { Search } from "../world/search.ts"
 import type { Embedder } from "../world/embedding.ts"
 import { embeddingService } from "./embeddings.ts"
 

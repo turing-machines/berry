@@ -28,6 +28,21 @@ import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 
 const context = (request: string): Context => ({ request, system: "PRIVATE_PROMPT", messages: [], tools: [], addresses: [] })
 
+test("overlapping sessions with the same step number retain independent generation timings", () => {
+  let now = 0
+  const diagnostics = new Diagnostics(Logger.silent(), () => now)
+  const begin = (head: string) => diagnostics.observe({ kind: "machine.model", head, target: "target", sessid: head, request: head, turn: 1, step: 1, frameSteps: 1 })
+  begin("first")
+  now = 10
+  begin("second")
+  now = 30
+  diagnostics.observe({ kind: "machine.model.failed", head: "second", step: 1, cancelled: false })
+  now = 50
+  diagnostics.observe({ kind: "machine.model.end", head: "first", step: 1, finishReason: "stop", items: 1 })
+  assert.deepEqual(diagnostics.summary().timings["machine.model.failed"], { count: 1, totalMs: 20, maxMs: 20 })
+  assert.deepEqual(diagnostics.summary().timings["machine.model.end"], { count: 1, totalMs: 50, maxMs: 50 })
+})
+
 test("terminal diagnostics are readable while files and pipes retain complete JSONL", () => {
   const directory = mkdtempSync(join(tmpdir(), "berry-log-"))
   try {

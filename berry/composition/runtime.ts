@@ -17,7 +17,7 @@ import { ModelFactory } from "../adapters/models/model-factory.ts"
 import { WebFetch } from "../adapters/web/web-fetch.ts"
 import { PublicHttp } from "../adapters/web/public-http.ts"
 import { WebLinkPreviews } from "../adapters/web/link-previews.ts"
-import { WEB_SEARCH_DEFINITION, WebSearch } from "../adapters/web/web-search.ts"
+import { WEB_SEARCH_DEFINITION, WebSearch } from "../world/search-tool.ts"
 import { Services } from "./services.ts"
 import type { ServiceAccess } from "./service-access.ts"
 import { Machine } from "../machine.ts"
@@ -266,7 +266,7 @@ class Runtime {
         // above the pace).
         const wall = (): Readonly<{ reasoningWallMs?: number; generationWallMs?: number }> => {
           if (this.#deadlineAt === undefined) return {}
-          return walls(Math.max(0, this.#deadlineAt - performance.now()), pace(memory, registers.head) ?? 0, reserveOf(memory, registers.head) ?? returnReserveMs, { reasoningShare: this.#reasoningShare, reasoningCeilingMs: this.#reasoningCeilingMs, returnReserveMs }, wallsInARow(memory, registers.head))
+          return walls(Math.max(0, this.#deadlineAt - performance.now()), pace(memory, registers.head) ?? 0, reserveOf(memory, registers.head) ?? returnReserveMs, { reasoningShare: this.#reasoningShare, reasoningCeilingMs: this.#reasoningCeilingMs }, wallsInARow(memory, registers.head))
         }
         return { generate: (context, signal) => model.generate(context, signal, wall()) }
       },

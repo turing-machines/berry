@@ -95,9 +95,15 @@ class LocalRuntime {
     this.#closing = (async () => {
       if (child.connected) child.send({ kind: "stop" }, () => {})
       const timer = setTimeout(() => child.kill("SIGKILL"), 10_000)
-      try { await this.#exited } finally {
-        clearTimeout(timer); clearInterval(this.#heartbeat)
+      let deadline
+      try {
+        await Promise.race([this.#exited, new Promise((_, reject) => {
+          deadline = setTimeout(() => reject(new Error("Could not confirm that the local runtime stopped. Retry after the operating system releases it.")), 15_000)
+        })])
+        // An unconfirmed stop retains ownership; it cannot admit a second writer.
         if (this.#child === child) { this.#child = undefined; this.#origin = undefined }
+      } finally {
+        clearTimeout(timer); clearTimeout(deadline); clearInterval(this.#heartbeat)
       }
     })().finally(() => { this.#closing = undefined })
     return this.#closing

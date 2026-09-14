@@ -38,7 +38,7 @@ for (const file of files("processor")) {
 }
 
 permit("model.ts", pureUtility)
-permit("public.ts", specifier => ["./world/embedding.ts", "./adapters/embeddings/tei.ts", "./composition/service-access.ts", "./adapters/web/serper-search.ts", "./adapters/web/search.ts", "./composition/runtime.ts", "./composition/live-calls.ts", "./adapters/models/remote/live-socket.ts", "./world/call.ts", "./world/media.ts", "./adapters/media/webrtc-peer.ts", "./server/server.ts", "./server/access.ts", "./adapters/models/model-catalog.ts", "./adapters/models/model-factory.ts", "./adapters/computer/file-system.ts", "./adapters/computer/docker/docker-sandbox.ts", "./adapters/computer/docker/docker-resources.ts", "./adapters/computer/docker/docker-resolver.ts", "./adapters/computer/docker/docker-workspace.ts", "./adapters/resources/linux-disk.ts", "./adapters/resources/linux-resource-pool.ts", "./adapters/storage/machine-checkpoint.ts", "./model.ts", "./world/computer.ts", "./world/files.ts"].includes(specifier))
+permit("public.ts", specifier => ["./world/embedding.ts", "./adapters/embeddings/tei.ts", "./composition/service-access.ts", "./adapters/web/serper-search.ts", "./world/search.ts", "./composition/runtime.ts", "./composition/live-calls.ts", "./adapters/models/remote/live-socket.ts", "./world/call.ts", "./world/media.ts", "./adapters/media/webrtc-peer.ts", "./server/server.ts", "./server/access.ts", "./adapters/models/model-catalog.ts", "./adapters/models/model-factory.ts", "./adapters/computer/file-system.ts", "./adapters/computer/docker/docker-sandbox.ts", "./adapters/computer/docker/docker-resources.ts", "./adapters/computer/docker/docker-resolver.ts", "./adapters/computer/docker/docker-workspace.ts", "./adapters/resources/linux-disk.ts", "./adapters/resources/linux-resource-pool.ts", "./adapters/storage/machine-checkpoint.ts", "./model.ts", "./world/computer.ts", "./world/files.ts"].includes(specifier))
 // Resolve adapter grants by target, independent of directory depth. Every
 // concrete adapter must have a law; moving a file cannot hide it from review.
 const checkedAdapters = new Set<string>()
@@ -88,7 +88,7 @@ for (const file of files("adapters/web")) {
   if (file === "adapters/web/link-previews.ts") { adapter(file, target => utility(target) || ["htmlparser2", "server/link-preview.ts", "server/wire.ts", "adapters/web/public-http.ts", "adapters/web/oembed.ts"].includes(target)); continue }
   if (file === "adapters/web/oembed.ts") { adapter(file, target => utility(target) || target === "adapters/web/public-http.ts"); continue }
   adapter(file, target => utility(target) || target.startsWith("adapters/web/") || target.startsWith("memory/") || target.startsWith("processor/")
-    || ["model.ts", "world/files.ts", "html-to-text"].includes(target))
+    || ["model.ts", "world/files.ts", "world/search.ts", "html-to-text"].includes(target))
 }
 
 permit("composition/governor.ts", specifier => ["../memory/address.ts", "../memory/memory.ts", "../model.ts", "../processor/record.ts", "../processor/registers.ts", "../processor/processor.ts"].includes(specifier) || pureUtility(specifier))

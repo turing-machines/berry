@@ -2,9 +2,9 @@ name: Berry mobile builds
 on:
   push:
     branches: [main]
-    paths: [berry/clients/app/**, berry/utils/**, berry/server/wire.ts, berry/scripts/mobile-build.ts, berry/scripts/build-inputs.ts, berry/scripts/ci-mobile.ts, .github/workflows/mobile.yml]
+    paths: [berry/clients/app/**, berry/utils/**, berry/server/wire.ts, berry/scripts/mobile-build.ts, berry/scripts/build-inputs.ts, berry/scripts/build-artifacts.ts, berry/scripts/ci-mobile.ts, .github/workflows/mobile.yml]
   pull_request:
-    paths: [berry/clients/app/**, berry/utils/**, berry/server/wire.ts, berry/scripts/mobile-build.ts, berry/scripts/build-inputs.ts, berry/scripts/ci-mobile.ts, .github/workflows/mobile.yml]
+    paths: [berry/clients/app/**, berry/utils/**, berry/server/wire.ts, berry/scripts/mobile-build.ts, berry/scripts/build-inputs.ts, berry/scripts/build-artifacts.ts, berry/scripts/ci-mobile.ts, .github/workflows/mobile.yml]
   workflow_dispatch:
     inputs:
       ios:

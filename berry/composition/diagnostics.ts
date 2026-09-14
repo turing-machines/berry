@@ -42,8 +42,8 @@ export class Diagnostics {
       case "machine.run.end": case "machine.run.cancelled": case "machine.fault": key = "run"; break
       case "machine.state.begin": key = `state:${event.head}`; begin = true; break
       case "machine.state.end": key = `state:${event.head}`; break
-      case "machine.model": key = `model:${event.step}`; begin = true; break
-      case "machine.model.end": case "machine.model.failed": key = `model:${event.step}`; break
+      case "machine.model": case "machine.model.end": case "machine.model.failed":
+        key = `model:${event.head}`; begin = event.kind === "machine.model"; break
       case "machine.tool.begin": key = `tool:${event.request}:${event.slot}`; begin = true; break
       case "machine.tool.end": key = `tool:${event.request}:${event.slot}`; break
       case "machine.wait": key = `wait:${event.head}`; begin = true; break
