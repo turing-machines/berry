@@ -13,8 +13,9 @@ const stop = () => {
     const wall = setTimeout(() => process.exit(1), 8000)
     try {
       await starting?.catch(() => {})
-      const closed = server?.close()
-      try { await runtime?.shutdown() } finally { await closed }
+      // Drain the outside door while its graph is still readable. Glass may
+      // have an in-flight state request when an explicit Quit begins.
+      try { await server?.close() } finally { await runtime?.shutdown() }
     } finally { clearTimeout(wall); process.exit(0) }
   })()
   return closing
