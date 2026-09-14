@@ -6,7 +6,7 @@ import { reference } from "../processor/references.ts"
 
 /** A bounded, reproducible argument over standing events, never another history store. */
 export function callHistory(memory: Memory, head: Address, accepts: (target: Address) => boolean) {
-  const messages: { event: string; role: "user" | "assistant"; text: string }[] = []
+  const messages: { event: string; role: "user" | "assistant"; text: string; truncated?: true }[] = []
   const seen = new Set<string>()
   let bytes = 0, visited = 0, truncated = false
   const walk = (start: Address, child = false): void => {
@@ -28,7 +28,21 @@ export function callHistory(memory: Memory, head: Address, accepts: (target: Add
       if (text) {
         const message = { event: reference(cursor), role: event.kind === "input" ? "user" as const : "assistant" as const, text }
         const size = Buffer.byteLength(JSON.stringify(message))
-        if (bytes + size > 6500) { truncated = true; return }
+        if (bytes + size > 6500) {
+          // Keep an explicitly partial recent message instead of losing all
+          // recent context when one report alone exceeds the history window.
+          const points = Array.from(text)
+          let low = 0, high = Math.min(points.length, 6500)
+          while (low < high) {
+            const count = Math.ceil((low + high) / 2)
+            const candidate = { ...message, text: points.slice(0, count).join(""), truncated: true as const }
+            if (bytes + Buffer.byteLength(JSON.stringify(candidate)) <= 6500) low = count
+            else high = count - 1
+          }
+          if (low) messages.push({ ...message, text: points.slice(0, low).join(""), truncated: true })
+          truncated = true
+          return
+        }
         messages.push(message)
         bytes += size
       }

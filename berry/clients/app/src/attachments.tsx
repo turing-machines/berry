@@ -13,17 +13,7 @@ import { DocumentFrame } from "./document-frame"
 import { pdfDocument } from "./pdf-document.ts"
 import { extension } from "../../../utils/media.ts"
 import { MediaPlayer } from "./media-player"
-
-export type DraftAttachment = Readonly<{ name: string; mediaType: string; data: string }>
-
-export type MediaEntry = Readonly<{
-  address: string
-  mediaType: string
-  uri: string
-  name?: string
-  path?: string
-  bytes?: number
-}>
+import type { DraftAttachment, MediaEntry } from "./presentation-types.ts"
 
 export const downloadUri = (entry: MediaEntry): string => {
   const url = new URL(entry.uri)

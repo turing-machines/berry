@@ -8,6 +8,7 @@ import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { LiveCalls, type LiveModels } from "../composition/live-calls.ts"
+import { callHistory } from "../composition/call-history.ts"
 import { Machine } from "../machine.ts"
 import { edgeSet } from "../memory/block.ts"
 import { exportBundle } from "../memory/bundle.ts"
@@ -66,6 +67,23 @@ const fixture = (models?: LiveModels, rootModel: Model = { generate: async () =>
   calls = new LiveCalls(memory, world, voice, models)
   return { memory, world, calls, machine, heads, voice }
 }
+
+test("call setup retains an explicit bounded Unicode excerpt of an oversized recent message", { timeout: 5000 }, async () => {
+  const text = 'Report: 🌍 "\\\n'.repeat(2000)
+  const f = fixture(undefined, { generate: async () => ScriptedModel.say(text) })
+  try {
+    await f.world.input([{ kind: "text", text: "Read the report" }])
+    const history = callHistory(f.memory, f.machine.head, () => false)
+    assert.equal(history.truncated, true)
+    assert.equal(history.messages.length, 1)
+    const message = history.messages[0]!
+    assert.equal(message.truncated, true)
+    assert.ok(message.text.length > 100)
+    assert.ok(text.startsWith(message.text))
+    assert.equal(Buffer.from(message.text).toString("utf8"), message.text)
+    assert.ok(Buffer.byteLength(JSON.stringify(message)) <= 6500)
+  } finally { await f.world.shutdown() }
+})
 
 test("redial receives recent chat and spoken history from the graph as setup, without reviving the old frame", { timeout: 5000 }, async () => {
   const sessions: TestLiveSession[] = []

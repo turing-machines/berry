@@ -1,10 +1,6 @@
 import type { WireLinkPreview } from "../../../server/wire.ts"
 import { parseJson } from "../../../utils/parse-json.cjs"
-
-export interface PreviewStorage {
-  read(): Promise<string | null>
-  write(value: string): Promise<void>
-}
+import type { TextStorage } from "./text-storage.ts"
 
 export interface PreviewLoader {
   readonly ready: Promise<void>
@@ -40,7 +36,7 @@ function preview(value: unknown, url: string): value is WireLinkPreview {
 /** Anonymous presentation bytes belong to Glass, independently of runtime ports or sessions. */
 export class PreviewCache {
   readonly ready: Promise<void>
-  readonly #storage: PreviewStorage
+  readonly #storage: TextStorage
   readonly #now: () => number
   readonly #entries = new Map<string, { entry: Entry; size: number }>()
   readonly #pending = new Map<string, Promise<WireLinkPreview | null>>()
@@ -48,7 +44,7 @@ export class PreviewCache {
   #generation = 0
   #writes: Promise<void> = Promise.resolve()
 
-  constructor(storage: PreviewStorage, now: () => number) {
+  constructor(storage: TextStorage, now: () => number) {
     this.#storage = storage
     this.#now = now
     this.ready = this.#restore()

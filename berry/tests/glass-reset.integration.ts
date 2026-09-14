@@ -33,10 +33,16 @@ test("Glass fully resets the current machine and presentation in every connected
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
   const a = await context.newPage(), b = await context.newPage()
   const url = `http://127.0.0.1:${(glass.address() as { port: number }).port}`
-  await runtime.world.input([{ kind: "text", text: "Private conversation" }])
+  await runtime.world.input([{ kind: "text", text: "Private conversation\n\n" + "Earlier context for scrolling. ".repeat(240) }])
   writeFileSync(join(directory, "workspace", "private.txt"), "private file")
   for (const page of [a, b]) {
     page.on("pageerror", error => errors.push(error.message))
+    await page.addInitScript(() => {
+      Object.assign(globalThis, { berryShell: { shell: "berry-desktop", onUpdatePreparation: (listener: (action: string) => Promise<{ ready: boolean }>) => {
+        Object.assign(globalThis, { prepareUpdate: () => listener("prepare") })
+        return () => {}
+      } } })
+    })
     await page.goto(url)
     await page.getByText("Private conversation reply", { exact: true }).waitFor()
     await page.getByRole("textbox", { name: "Message", exact: true }).fill("Private unsent draft")
@@ -47,6 +53,18 @@ test("Glass fully resets the current machine and presentation in every connected
     await (await picker).setFiles({ name: "private.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-fixture") })
     await page.getByLabel("Remove private.pdf", { exact: true }).waitFor()
   }
+  // The same persistence path serves ordinary reloads and installer restarts.
+  await a.getByLabel("Open screens", { exact: true }).click()
+  const feed = "[...document.querySelectorAll('div')].find(element => element.scrollHeight > element.clientHeight + 500 && getComputedStyle(element).overflowY === 'auto')"
+  await a.evaluate(`(${feed}).scrollTop = 600`)
+  await a.getByLabel("Jump to latest", { exact: true }).waitFor()
+  assert.equal(await a.evaluate(async () => (await (globalThis as unknown as { prepareUpdate(): Promise<{ ready: boolean }> }).prepareUpdate()).ready), true)
+  await a.reload()
+  await a.getByText("Private conversation reply", { exact: true }).waitFor()
+  await a.getByLabel("Remove private.pdf", { exact: true }).waitFor()
+  assert.equal(await a.getByRole("textbox", { name: "Message", exact: true }).inputValue(), "Private unsent draft")
+  await a.getByText("Screens", { exact: true }).first().waitFor()
+  await a.waitForFunction(`Math.abs((${feed})?.scrollTop - 600) < 3`)
   await a.evaluate(() => localStorage.setItem("account-fixture", "signed in"))
   await a.getByLabel("Open settings", { exact: true }).click()
   await a.getByText("Dark", { exact: true }).click()

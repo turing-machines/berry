@@ -22,6 +22,11 @@ const { openAccountBrowser } = require("./account-browser.cjs")
 const { LocalDesktop } = require("./local-desktop.cjs")
 const { DesktopPreferences } = require("./desktop-preferences.cjs")
 const { ResidentDesktop } = require("./resident-desktop.cjs")
+const { DesktopUpdates } = require("./desktop-updates.cjs")
+const { DesktopPresentation } = require("./desktop-presentation.cjs")
+const { UpdateCommand } = require("./updates/command.cjs")
+const { packageArchive } = require("./updates/archives.cjs")
+const { UpdateCandidate } = require("./updates/candidate.cjs")
 // Honor an explicit native profile directory before selecting credentials,
 // instance ownership or runtime state (also permits isolated acceptance runs).
 const dataDirectory = app.commandLine.getSwitchValue("user-data-dir")
@@ -176,6 +181,24 @@ app.whenReady().then(() => {
     if (process.platform === "darwin") icon.setTemplateImage(true)
     resident = new ResidentDesktop({ app, window: win, Tray, Menu, icon, preferences,
       ensure: () => localRuntime.ensure(), stop: () => localRuntime.stop(), profile: () => localRuntime.openProfile("desktop") })
+    const command = new UpdateCommand(process.env)
+    const archive = packageArchive({ platform: process.platform, arch: process.arch, command,
+      tool: path.join(process.resourcesPath, "runtime", "archive", process.platform === "win32" ? "7z.exe" : "7zz"), installed: path.resolve(process.resourcesPath, "..", "..") })
+    const updates = new DesktopUpdates({ updater: require("electron-updater").autoUpdater, runtime: localRuntime,
+      candidate: new UpdateCandidate({ archive, command, directory: path.join(app.getPath("userData"), "updates"), platform: process.platform, arch: process.arch }),
+      presentation: new DesktopPresentation({ contents: win.webContents, ipc: ipcMain }),
+      version: app.getVersion(), enabled: app.isPackaged && require("./distribution.json").updatesEnabled === true && (process.platform !== "linux" || !!process.env.APPIMAGE),
+      automatic: preferences.read().automaticUpdates, save: automaticUpdates => preferences.write({ automaticUpdates }),
+      notify: state => { if (!win.webContents.isDestroyed()) win.webContents.send("desktop:update-state", state) } })
+    ipcMain.handle("desktop:updates", (event, action, value) => {
+      if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
+          !(event.senderFrame.url.startsWith("berry://app/") || new URL(event.senderFrame.url).origin === localRuntime.accountOrigin)) throw new Error("Updates require the application window")
+      if (action === undefined) return updates.state
+      if (!["check", "download", "install", "cancel", "automatic"].includes(action)) throw new Error("Unknown update action")
+      return updates.action(action, value)
+    })
+    app.once("before-quit", () => updates.close())
+    updates.start()
     ipcMain.handle("desktop:preferences", (event, value) => {
       if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
           !(event.senderFrame.url.startsWith("berry://app/") || new URL(event.senderFrame.url).origin === localRuntime.accountOrigin)) throw new Error("Desktop settings require the application window")

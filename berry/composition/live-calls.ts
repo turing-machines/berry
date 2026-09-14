@@ -24,6 +24,8 @@ export class LiveCalls {
   readonly #name: string
   #active: BoundCall | undefined
 
+  get active(): boolean { return this.#active !== undefined }
+
   constructor(memory: Memory, world: World, target: Address, models?: LiveModels) {
     this.#memory = memory
     this.#world = world

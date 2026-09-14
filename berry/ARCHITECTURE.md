@@ -14,6 +14,59 @@ Provider, browser and account sessions retain their qualified protocol names.
 
 ## 1. Machine boundary
 
+Runtime updates are host lifecycle, never Processor atoms or model tools.
+Composition checks the stored runtime format before boot can mutate a machine.
+Compatibility inspection reads graph closure and execution lines without running
+models or installing tools. Participating writers establish their format requirement
+before writes; checkpoints preserve that requirement. Unsupported formats fail
+without resetting history. This guard cannot make older, nonparticipating binaries
+safe downgrade targets.
+
+Update preparation is shared by local and hosted Composition. It refuses active
+calls, generations, Computer processes and unsettled executable work. Once ready,
+World closes admission synchronously without cancelling work or creating another
+input queue. The host must confirm the old writer stopped before installation;
+failed or cancelled preparation releases admission. Desktop delegates downloading
+and installation to its vendor updater, disables installation on ordinary quit,
+and requires explicit restart intent. Window hiding never authorizes an update.
+User state lives outside distribution files; updating is never a reset or logout.
+
+Glass owns unsent content and view state, outside the machine graph. A single
+workspace presentation owner persists draft text and attachment bytes, addressed
+dock selection and per-session scroll anchors under the stable machine identity.
+Generation changes discard that record; runtime port changes do not. Restoring a
+viewer resolves its graph references through the current transport, never a saved
+loopback URL. Storage adapters use IndexedDB on Web/Desktop and the application
+document directory on native clients. A failed save stays visible and prevents
+update readiness rather than silently treating unsent content as a disposable cache.
+Bare World transports without a host identity remain usable with volatile view
+state; Glass never invents a persistent machine identity from their URL, and they
+cannot acknowledge restoration readiness for an installer.
+Before an installer can stop the writer, the exact application frame acknowledges
+its saved presentation and fences editing. File selection and pending send
+acknowledgements defer this barrier. Cancellation releases both owners; a timed-out,
+replaced or crashed renderer cannot authorize installation with a late reply.
+
+Candidate inspection uses the reader shipped inside the downloaded release,
+not the installed reader. Desktop delegates package delivery to electron-updater;
+its package adapter checks the delivered checksum, extracts into separate staging,
+and verifies release/platform identity. Windows accepts only full NSIS payloads;
+macOS verifies the installed application's designated signing requirement before
+running code from the extracted ZIP. A pinned vendor 7-Zip handles archive formats;
+the machine knows none of them. The common `berry-machine/probe` entrypoint reads
+the standing graph without booting Composition. Hosts execute it with Node's
+filesystem permission boundary, no write grant, no inherited service credentials,
+a cancellation signal and a wall limit. Its receipt must match the prepared head.
+An incompatible reader or interrupted probe releases admission and keeps the old
+writer. The installer checksum is checked again before activation. FileHead reads
+are side-effect free; only compareExchange creates its physical directory.
+
+Cloud rollout policy consumes these same public preparation and probe boundaries.
+It cannot infer readiness from client disconnection or replace the graph reader
+with a SQL-schema comparison. A host confirms all former writers stopped before
+candidate inspection and release activation; rollback must pass that same reader
+compatibility gate against the state that actually remains.
+
 Supporting services have explicit per-service connections: Berry Cloud, a
 self-hosted endpoint, or an external provider with the operator's own key (BYOK).
 This is a composition boundary, never a Memory or Processor atom. Machine
@@ -85,7 +138,8 @@ composition supplies their installed paths explicitly in the Computer environmen
 Hosted integrations consume the versioned `berry-machine` package through
 `public.ts`; package exports do not expose internal module subpaths. Its emitted
 JavaScript, declarations and installed seed/catalog assets form one distribution.
-Public machine code never imports a private hosted composition.
+The additional `berry-machine/probe` export is an executable host entrypoint, not
+an import of machine internals. Public machine code never imports a private hosted composition.
 
 Composition receives an explicit environment and optional model/catalog/Computer
 dependencies. It never discovers or loads a host `.env`; CLI entrypoints own that
@@ -907,6 +961,8 @@ Call composition supplies a bounded recent conversation as an explicit initial
 argument, derived solely from the standing root and its host-owned voice sessions.
 It includes source events and the snapshot head for ordinary addressed recall;
 it is quoted past conversation, never a new request or an inherited tool grant.
+An oversized recent message contributes an explicitly marked UTF-8-safe excerpt
+within that same byte window; it cannot erase the entire recent conversation.
 Redial creates a new `sessid` and media owner without resurrecting an old session.
 Hangup records a bounded transcript with its history head in the session return.
 The selected session remains reachable for recall, without joining or waking its
@@ -980,8 +1036,10 @@ Usage events also preserve text/audio/image token details for hosted reconciliat
 Usage reports carry an occurrence identity: OpenAI response/item IDs and Gemini
 connection-epoch/response ordinals. Equal counts never imply equal occurrences.
 Gemini metadata updates replace the current response snapshot; its final snapshot
-is published once at native `turnComplete`, not charged once per metadata update
-or intermediate Processor tool batch.
+is published once at native `turnComplete`. Closing or replacing a connection
+flushes its last received, unpublished snapshot even without that boundary.
+Metadata updates and intermediate Processor tool batches are never separately
+charged as additional occurrences.
 These identities describe observations, not money or proof of a fully settled
 session. Closing media does not prove that every billable provider effect has
 reported usage. Incomplete reports remain incomplete rather than guessed zeros.
@@ -1042,13 +1100,16 @@ loop advances RTP time without bursting accelerated speech. Interrupted speech
 clears queued audio without resetting the clock. Normal completion may drain at
 most three seconds; transport failures and hangup stop playback immediately.
 Closing releases codec and network resources, including unfinished negotiation.
+Both media endpoints use the same bounded connection-grace owner. A transient
+disconnect allows ten seconds for ICE to recover; repeated disconnect events do
+not renew that deadline. A connected event cancels it; terminal failure and
+explicit closure release it. Recovery never starts another Model or replays tools.
 ICE/TURN configuration and UDP port ranges are explicit deployment inputs, not
 model or graph values. No third-party STUN server is selected implicitly.
 
-These ports do not yet expose product call controls: incremental hosted admission
-and billing, deployed TURN and shared Glass controls with web/native microphone
-leaves remain required. A hosted factory without live authority still refuses
-calls before creating a media peer.
+Shared Glass controls and web/native microphone leaves consume these ports;
+Cloud composes incremental admission and deployed TURN. A hosted factory without
+live authority still refuses calls before creating a media peer.
 
 Connected results and executor failures use bounded Block projection. Normally
 completed context results use the final-message projection described below.

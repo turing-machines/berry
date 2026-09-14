@@ -1,4 +1,5 @@
 import type { CallMedia, CallSignal } from "./call-media-port.ts"
+import { ConnectionGrace } from "../../../utils/connection-grace.ts"
 
 /** The WebRTC lifecycle is common; platforms supply capture, peer and playback. */
 export class RtcCallMedia implements CallMedia {
@@ -10,10 +11,11 @@ export class RtcCallMedia implements CallMedia {
   #playback: (() => void) | undefined
   #candidates: RTCIceCandidateInit[] = []
   #closed = false
-  #disconnected: ReturnType<typeof setTimeout> | undefined
+  readonly #connection: ConnectionGrace
 
   constructor(peer: RTCPeerConnection, stream: MediaStream, send: (signal: CallSignal) => void, play: (stream: MediaStream) => () => void, fail: (error: Error) => void) {
     this.#peer = peer; this.#stream = stream; this.#send = send; this.#play = play; this.#fail = fail
+    this.#connection = new ConnectionGrace(() => fail(new Error("The call connection was lost. Please call again.")))
     for (const track of stream.getAudioTracks()) peer.addTrack(track, stream)
     peer.addEventListener("icecandidate", event => { if (event.candidate && !this.#closed) send({ type: "candidate", candidate: event.candidate.toJSON() }) })
     peer.addEventListener("track", event => {
@@ -22,10 +24,8 @@ export class RtcCallMedia implements CallMedia {
       this.#playback = this.#play(event.streams[0])
     })
     peer.addEventListener("connectionstatechange", () => {
-      clearTimeout(this.#disconnected)
       if (this.#closed) return
-      if (peer.connectionState === "failed" || peer.connectionState === "closed") fail(new Error("The call connection was lost. Please call again."))
-      if (peer.connectionState === "disconnected") this.#disconnected = setTimeout(() => fail(new Error("The call connection was lost. Please call again.")), 10_000)
+      this.#connection.observe(peer.connectionState)
     })
     for (const track of stream.getAudioTracks()) track.addEventListener("ended", () => { if (!this.#closed) this.#fail(new Error("Microphone access ended.")) })
   }
@@ -53,7 +53,7 @@ export class RtcCallMedia implements CallMedia {
   close(): void {
     if (this.#closed) return
     this.#closed = true
-    clearTimeout(this.#disconnected)
+    this.#connection.close()
     for (const track of this.#stream.getTracks()) track.stop()
     this.#playback?.()
     this.#peer.close()

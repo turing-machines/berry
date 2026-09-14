@@ -3,6 +3,7 @@ import { MediaStreamTrack, RTCPeerConnection, RTCRtpCodecParameters, RtpHeader, 
 import { isJsonObject, type Json } from "../../utils/json.ts"
 import type { AudioRates, IceServer, MediaPeer, MediaPeerOptions, MediaPeers } from "../../world/media.ts"
 import { PcmPacer } from "./pcm-pacer.ts"
+import { ConnectionGrace } from "../../utils/connection-grace.ts"
 
 export type WebRtcOptions = Readonly<{ iceServers?: readonly IceServer[]; setupMs?: number; portRange?: readonly [number, number] }>
 
@@ -39,6 +40,7 @@ class WebRtcPeer implements MediaPeer {
   readonly #resolve: () => void
   readonly #reject: (error: Error) => void
   readonly #setup: ReturnType<typeof setTimeout>
+  readonly #connection: ConnectionGrace
   #tick: ReturnType<typeof setInterval> | undefined
   #encoder: OpusScript | undefined
   #decoder: OpusScript | undefined
@@ -56,6 +58,7 @@ class WebRtcPeer implements MediaPeer {
 
   constructor(config: WebRtcOptions, events: MediaPeerOptions) {
     this.#events = events
+    this.#connection = new ConnectionGrace(() => this.#fail(new Error("WebRTC connection lost")))
     let resolve!: () => void, reject!: (error: Error) => void
     this.ready = new Promise((accept, refuse) => { resolve = accept; reject = refuse })
     void this.ready.catch(() => undefined)
@@ -75,8 +78,8 @@ class WebRtcPeer implements MediaPeer {
     })
     this.#peer.connectionStateChange.subscribe(state => {
       if (this.#stopped) return
+      this.#connection.observe(state)
       if (state === "connected") { clearTimeout(this.#setup); this.#resolve(); this.#start() }
-      else if (state === "failed" || state === "disconnected" || state === "closed") this.#fail(new Error(`WebRTC ${state}`))
     })
     this.#peer.onTrack.subscribe(track => {
       if (track.kind !== "audio") return
@@ -168,6 +171,7 @@ class WebRtcPeer implements MediaPeer {
   close(drain = false): Promise<void> {
     if (this.#closing) return this.#closing
     this.#stopped = true
+    this.#connection.close()
     clearTimeout(this.#setup)
     this.#reject(new Error("media peer is closed"))
     this.#closing = Promise.resolve().then(async () => {

@@ -25,9 +25,12 @@ rmSync(runtime, { recursive: true, force: true })
 mkdirSync(runtime, { recursive: true })
 for (const file of ["package.json", "package-lock.json", "dist"]) cpSync(join(source, file), join(runtime, file), { recursive: true })
 cpSync(join(root, "clients", "desktop", "runtime-child.cjs"), join(runtime, "runtime-child.cjs"))
+run(process.execPath, [join(root, "clients", "desktop", "prepare-archive.cjs"), platform, arch, join(runtime, "archive")], root)
 const require = createRequire(import.meta.url)
 const npm = process.env["npm_execpath"] ?? require.resolve("npm/bin/npm-cli.js")
-run(process.execPath, [npm, "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], runtime)
+// Runtime tools use their module entrypoints. Host-generated .bin links are not
+// portable when preparing a distribution for another operating system.
+run(process.execPath, [npm, "ci", "--omit=dev", "--ignore-scripts", "--bin-links=false", "--no-audit", "--no-fund"], runtime)
 run(process.execPath, [join(runtime, "dist", "vendor", "genai.cjs"), runtime], runtime)
 
 // The same vendor Node distribution executes the backend and installed tools.

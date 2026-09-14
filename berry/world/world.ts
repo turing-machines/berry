@@ -30,6 +30,24 @@ export class World {
   readonly #activity = new Set<(busy: boolean) => void>()
   #active: Readonly<{ controller: AbortController; result: Promise<RunResult> }> | undefined
   #failure: string | undefined
+  #settling = 0
+  #quiescent = false
+
+  get quiescent(): boolean { return this.#quiescent }
+
+  /** Synchronous admission barrier. No accepted work is cancelled or put in another queue. */
+  quiesce(): boolean {
+    if (this.#closed || this.busy) return false
+    this.#quiescent = true
+    return true
+  }
+
+  release(): void { this.#quiescent = false }
+
+  #admit(): void {
+    if (this.#closed) throw new Error("machine is closed")
+    if (this.#quiescent) throw Object.assign(new Error("Berry is preparing to restart. Please try again shortly."), { code: "machine_updating" })
+  }
 
   constructor(machine: Machine, options: WorldOptions) {
     if (!Number.isSafeInteger(options.maxSteps) || options.maxSteps <= 0) throw new Error("maxSteps must be a positive integer")
@@ -44,7 +62,7 @@ export class World {
   }
 
   get busy(): boolean {
-    return this.#active !== undefined
+    return this.#active !== undefined || this.#settling > 0
   }
 
   get failure(): string | undefined { return this.#failure }
@@ -66,7 +84,7 @@ export class World {
   working(identity?: Address) { return this.#machine.working(identity) }
 
   launch(target: Address, argument: Address): Address {
-    if (this.#closed) throw new Error("machine is closed")
+    this.#admit()
     const sessid = this.#machine.launch(target, argument)
     void this.resume().catch(() => undefined)
     return sessid
@@ -74,7 +92,7 @@ export class World {
 
   /** An explicit outside invocation, never fabricated operator speech. */
   invoke(tool: Address, argument: Address): Address {
-    if (this.#closed) throw new Error("machine is closed")
+    this.#admit()
     if (this.busy) throw new Error("cannot invoke while the machine is running")
     const head = this.#machine.invoke(tool, argument)
     void this.resume().catch(() => undefined)
@@ -106,7 +124,7 @@ export class World {
 
   /** Acceptance is the durable input event, independent of its subsequent execution. */
   accept(content: InputContent): Address {
-    if (this.#closed) throw new Error("machine is closed")
+    this.#admit()
     const head = this.#machine.input(content)
     this.#observe?.({ kind: "world.input", head: head.toString() })
     void this.resume().catch(() => undefined) // #run owns fault reporting; acceptance cannot be undone.
@@ -114,7 +132,7 @@ export class World {
   }
 
   acceptTo(identity: Address, content: InputContent): Address {
-    if (this.#closed) throw new Error("machine is closed")
+    this.#admit()
     const delivered = this.#machine.inputTo(identity, content)
     this.#observe?.({ kind: "world.input", head: this.#machine.head.toString() })
     void this.resume().catch(() => undefined)
@@ -122,15 +140,19 @@ export class World {
   }
 
   async finish(identity: Address, value: Address, options: Readonly<{ resume?: boolean }> = {}): Promise<boolean> {
-    if (this.#closed) throw new Error("machine is closed")
-    const finished = await this.#machine.finish(identity, value)
-    if (finished && options.resume !== false) void this.resume().catch(() => undefined)
-    return finished
+    this.#admit()
+    this.#settling++
+    this.#notifyActivity(true)
+    try {
+      const finished = await this.#machine.finish(identity, value)
+      if (finished && options.resume !== false) void this.resume().catch(() => undefined)
+      return finished
+    } finally { this.#settling--; this.#notifyActivity(this.busy) }
   }
 
   /** Resume standing open work without fabricating an input event. */
   resume(): Promise<RunResult> {
-    if (this.#closed) return Promise.reject(new Error("machine is closed"))
+    try { this.#admit() } catch (error) { return Promise.reject(error) }
     return this.#active?.result ?? this.#run()
   }
 
@@ -175,7 +197,7 @@ export class World {
         throw error
       } finally {
         this.#active = undefined
-        this.#notifyActivity(false)
+        this.#notifyActivity(this.busy)
       }
     })
     this.#active = { controller, result }

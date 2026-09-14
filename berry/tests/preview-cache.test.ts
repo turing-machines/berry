@@ -1,13 +1,14 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { PreviewCache, type PreviewStorage } from "../clients/app/src/preview-cache.ts"
+import { PreviewCache } from "../clients/app/src/preview-cache.ts"
+import type { TextStorage } from "../clients/app/src/text-storage.ts"
 import type { WireLinkPreview } from "../server/wire.ts"
 
 const DAY = 24 * 60 * 60_000
 const url = "https://example.org/article"
 const card: WireLinkPreview = { url, title: "An article", site: "example.org", description: "Its description", image: "data:image/png;base64,iVBORw0KGgo=" }
 
-class Storage implements PreviewStorage {
+class Storage implements TextStorage {
   value: string | null = null
   async read(): Promise<string | null> { return this.value }
   async write(value: string): Promise<void> { this.value = value }

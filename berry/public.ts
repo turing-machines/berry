@@ -1,5 +1,6 @@
 /** Supported host integration. Private compositions import only this package surface. */
 export { Composition, type CompositionOptions } from "./composition/runtime.ts"
+export { RuntimeCompatibility, RUNTIME_COMPATIBILITY } from "./composition/runtime-compatibility.ts"
 export type { ServiceAccess } from "./composition/service-access.ts"
 export { SerperSearch } from "./adapters/web/serper-search.ts"
 export { searchQuery, type Search, type SearchQuery, type SearchResponse } from "./world/search.ts"

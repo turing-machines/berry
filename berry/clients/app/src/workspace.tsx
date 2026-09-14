@@ -1,16 +1,19 @@
 import { Ionicons } from "@expo/vector-icons"
-import { createElement, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react"
+import { createElement, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react"
 import { Platform, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native"
-import { AuxDock, type DockContent } from "./aux-dock.tsx"
-import type { MediaEntry } from "./attachments.tsx"
+import { AuxDock } from "./aux-dock.tsx"
+import type { DockContent, MediaEntry } from "./presentation-types.ts"
 import { ChatPane } from "./chat-pane.tsx"
-import { clearDraft } from "./composer.tsx"
+import { DeviceStorage } from "./device-storage"
+import { resolveDock, WorkspacePresentation } from "./workspace-presentation.ts"
+import { PresentationLifecycleContext, WorkspacePresentationContext, usePresentationSnapshot } from "./presentation-context.tsx"
 import { CoalescedStore } from "./coalesced-store.ts"
 import { documentOf, useKeydown } from "./dom.ts"
 import { defaultEndpoint } from "./endpoint.ts"
 import { ModelBar } from "./model-bar.tsx"
 import { PROSE_CSS } from "./prose.ts"
 import { SettingsSheet } from "./settings-sheet.tsx"
+import { DesktopUpdates } from "./desktop-updates.tsx"
 import { shellOf } from "./shell.ts"
 import { Splitter } from "./splitter-view.tsx"
 import { settleWidth } from "./splitter.ts"
@@ -31,17 +34,29 @@ const SHELL_CHROME_CSS = [
 export function Workspace({ ui, setUi, onProfile, endpoint }: { ui: UiState; setUi: Dispatch<SetStateAction<UiState>>; onProfile(): void; endpoint?: string }) {
   const [container, setContainer] = useState(0)
   const [settings, setSettings] = useState(false)
-  const [dockContent, setDockContent] = useState<DockContent>({ kind: "state" })
   const server = endpoint ?? (HOST_ENDPOINT ? DEFAULT_URL : ui.server || DEFAULT_URL)
   const machine = useMachine(server)
+  const lifecycle = useContext(PresentationLifecycleContext)
+  const persistent = !!(machine.identity && machine.generation)
+  const scope = persistent ? machine.identity : machine.conversation ? server : undefined
+  const saved = useMemo(() => scope ? new WorkspacePresentation(persistent ? new DeviceStorage(`workspace:${scope}`) : undefined, machine.generation ?? "") : undefined, [scope, persistent])
+  const snapshot = usePresentationSnapshot(saved)
+  useEffect(() => {
+    if (!saved) return
+    const remove = lifecycle?.add(saved) ?? (() => saved.close())
+    void saved.load()
+    return remove
+  }, [saved, lifecycle])
+  const dockContent = resolveDock(snapshot.dock, server, machine.data)
+  const setDockContent = (content: DockContent): void => saved?.dock(content)
   const generationStore = useMemo(() => new CoalescedStore<string>(`berry.generation:${machine.identity ?? server}`, text => text ?? "", text => text), [machine.identity, server])
   const [presentation, setPresentation] = useState(0)
   useEffect(() => {
     const generation = machine.generation
     if (!generation) return
+    saved?.reset(generation)
     const previous = generationStore.held()
     if (previous && previous !== generation) {
-      clearDraft()
       const defaults = { ...DEFAULT_UI_STATE, server: ui.server }
       uiStore.save(defaults)
       uiStore.flush()
@@ -53,15 +68,17 @@ export function Workspace({ ui, setUi, onProfile, endpoint }: { ui: UiState; set
     }
     generationStore.save(generation)
     generationStore.flush()
-  }, [machine.generation, generationStore])
+  }, [machine.generation, generationStore, saved])
   const seenBrowsers = useRef(new Set<string>())
   useEffect(() => {
+    if (!snapshot.ready) return
+    const initialized = seenBrowsers.current.size > 0
     const fresh = machine.browsers.some(browser => !seenBrowsers.current.has(`${server}/${browser.id}`))
     for (const browser of machine.browsers) seenBrowsers.current.add(`${server}/${browser.id}`)
-    if (!fresh) return
+    if (!fresh || (!initialized && snapshot.dock.kind !== "state")) return
     setDockContent({ kind: "browser", server })
     setUi(held => ({ ...held, dock: { ...held.dock, open: true } }))
-  }, [server, machine.browsers])
+  }, [server, machine.browsers, snapshot.ready])
   const narrow = container > 0 && container < NARROW_BREAKPOINT
   const dockWidth = container > 0 ? settleWidth(ui.dock.width, container) : ui.dock.width
 
@@ -109,10 +126,13 @@ export function Workspace({ ui, setUi, onProfile, endpoint }: { ui: UiState; set
             </View>}
           </View>
           <View style={styles.actions}>
+            <DesktopUpdates compact onOpen={() => setSettings(true)} />
             {(PROFILE || endpoint) && <Pressable role="button" accessibilityLabel="Open profile" onPress={() => {
-              const shell = shellOf()
-              if (shell?.openProfile) void shell.openProfile()
-              else if (PROFILE === "/profile" || endpoint) onProfile()
+              void saved?.flush().then(() => {
+                const shell = shellOf()
+                if (shell?.openProfile) void shell.openProfile()
+                else if (PROFILE === "/profile" || endpoint) onProfile()
+              }).catch(() => {})
             }} hitSlop={8}>
               <Ionicons name="person-circle-outline" size={22} color={color.inkSecondary} />
             </Pressable>}
@@ -155,6 +175,8 @@ export function Workspace({ ui, setUi, onProfile, endpoint }: { ui: UiState; set
           {...(machine.generation ? { onReset: machine.reset } : {})}
         />
       )}
+      {snapshot.error && <Pressable accessibilityRole="button" accessibilityLabel="Retry saving workspace" onPress={() => void (snapshot.ready ? saved?.flush().catch(() => {}) : saved?.load())}><Text style={{ color: color.noticeText, padding: 12 }}>{snapshot.error}</Text></Pressable>}
+      <WorkspacePresentationContext.Provider value={saved}>
       <View key={presentation} style={styles.row} onLayout={(event) => setContainer(event.nativeEvent.layout.width)}>
         <View style={styles.center}><ChatPane machine={machine} onMedia={openMedia} onSession={sessid => {
           setDockContent({ kind: "session", sessid, server })
@@ -180,6 +202,7 @@ export function Workspace({ ui, setUi, onProfile, endpoint }: { ui: UiState; set
           </View>
         )}
       </View>
+      </WorkspacePresentationContext.Provider>
       <ModelBar machine={machine} />
     </SafeAreaView>
   )

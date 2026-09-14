@@ -12,11 +12,11 @@ class TextStorage {
     try { return local.getItem(this.#key) } catch { return this.#memory }
   }
 
-  write(text: string): void {
+  write(text: string): boolean {
     this.#memory = text
     const local = (globalThis as { localStorage?: Storage }).localStorage
-    if (local === undefined) return
-    try { local.setItem(this.#key, text) } catch { /* presentation state may remain volatile */ }
+    if (local === undefined) return false
+    try { local.setItem(this.#key, text); return true } catch { return false }
   }
 }
 
@@ -42,9 +42,9 @@ export class CoalescedStore<T> {
     this.#pending = setTimeout(() => this.flush(), SAVE_DELAY_MS)
   }
 
-  flush(): void {
+  flush(required = false): void {
     if (this.#pending !== undefined) clearTimeout(this.#pending)
     this.#pending = undefined
-    if (this.#latest !== undefined) this.#storage.write(this.#encode(this.#latest))
+    if (this.#latest !== undefined && !this.#storage.write(this.#encode(this.#latest)) && required) throw new Error("Presentation preferences could not be saved")
   }
 }

@@ -89,7 +89,7 @@ jobs:
           npx expo export -p web --output-dir ../../web-export
           cd ../..
           npx --no-install playwright install --with-deps chromium
-          BERRY_GLASS_EXPORT=web-export LOG=off node --test tests/glass-files.integration.ts tests/glass-reset.integration.ts
+          BERRY_GLASS_EXPORT=web-export LOG=off node --test tests/glass-files.integration.ts tests/glass-reset.integration.ts tests/glass-updates.integration.ts
           tar -czf glass.tgz -C web-export .
       - id: glass
         if: needs.plan.outputs.glass-id == ''
@@ -135,6 +135,12 @@ jobs:
       - run: node scripts/desktop-test.ts
       - run: npm exec -- electron-builder --${{ matrix.target }} --${{ matrix.arch }} --publish never
         working-directory: berry/clients/desktop
+      - name: Inspect the packaged runtime against preserved machine state
+        if: matrix.platform != 'darwin'
+        env:
+          BERRY_VERIFY_DESKTOP_UPDATE: '1'
+          LOG: 'off'
+        run: node --test tests/desktop-candidate.integration.ts
       - uses: actions/upload-artifact@v4
         with:
           name: berry-desktop-${{ matrix.key }}-${{ matrix.hash }}

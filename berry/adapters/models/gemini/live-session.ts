@@ -168,6 +168,7 @@ export class GeminiLiveSession implements LiveSession {
   }
 
   async #connect(context: Context): Promise<void> {
+    this.#flushUsage()
     const epoch = randomUUID()
     this.#epoch = epoch
     this.#usageEvent = undefined
@@ -213,8 +214,7 @@ export class GeminiLiveSession implements LiveSession {
       this.#playoutUntil = 0
       // A tool batch settles a Processor generation before the provider turn
       // ends. Only the native boundary closes its financial usage snapshot.
-      if (this.#usageEvent) this.#emit(this.#usageEvent)
-      this.#usageEvent = undefined
+      this.#flushUsage()
       this.#usageTurn++
       if (this.#ended) return
     }
@@ -324,12 +324,20 @@ export class GeminiLiveSession implements LiveSession {
   }
 
   #assertOpen(): void { if (this.#ended) throw this.#ended }
+  #flushUsage(): void {
+    const event = this.#usageEvent
+    this.#usageEvent = undefined
+    if (event) this.#options.onEvent(event)
+  }
   #emit(event: LiveEvent): void { if (!this.#ended) this.#options.onEvent(event) }
 
   #end(cause?: unknown): void {
     if (this.#ended) return
     const error = cause instanceof Error ? cause : new Error(cause === undefined ? "Gemini live session closed" : String(cause))
+    // Preserve the last actual metadata even when the native turn was interrupted.
+    // This remains a partial observation, never a final session-cost assertion.
     this.#ended = error
+    try { this.#flushUsage() } catch { /* Observer failure cannot retain the SDK resource. */ }
     clearTimeout(this.#lifetime)
     this.#options.signal?.removeEventListener("abort", this.#abort)
     this.#lifecycle.abort()

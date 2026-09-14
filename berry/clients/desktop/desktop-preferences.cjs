@@ -5,17 +5,24 @@ const path = require("node:path")
 class DesktopPreferences {
   #file
   #background = true
+  #automaticUpdates = true
   constructor(file) {
     this.#file = file
-    try { this.#background = JSON.parse(fs.readFileSync(file, "utf8")).background !== false } catch {}
+    try {
+      const value = JSON.parse(fs.readFileSync(file, "utf8"))
+      this.#background = value.background !== false
+      this.#automaticUpdates = value.automaticUpdates !== false
+    } catch {}
   }
-  read() { return { background: this.#background } }
+  read() { return { background: this.#background, automaticUpdates: this.#automaticUpdates } }
   write(value) {
-    if (typeof value?.background !== "boolean") throw new Error("background must be boolean")
+    if (!value || typeof value !== "object" || Object.keys(value).some(key => !["background", "automaticUpdates"].includes(key)) || Object.values(value).some(item => typeof item !== "boolean")) throw new Error("Desktop preferences must be boolean settings")
+    const next = { ...this.read(), ...value }
     fs.mkdirSync(path.dirname(this.#file), { recursive: true })
-    fs.writeFileSync(this.#file + ".next", JSON.stringify({ background: value.background }))
+    fs.writeFileSync(this.#file + ".next", JSON.stringify(next), { mode: 0o600, flush: true })
     fs.renameSync(this.#file + ".next", this.#file)
-    this.#background = value.background
+    this.#background = next.background
+    this.#automaticUpdates = next.automaticUpdates
     return this.read()
   }
 }

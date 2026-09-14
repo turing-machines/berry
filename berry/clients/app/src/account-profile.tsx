@@ -6,6 +6,7 @@ import { Action, Field, Message, Note, Panel, WorkspaceLoading, accountStyles as
 import { color, themedStyles } from "./theme"
 import type { UiState } from "./ui-state.ts"
 import { shellOf } from "./shell.ts"
+import { DesktopUpdates } from "./desktop-updates.tsx"
 
 const dollars = (nano: string) => (Number(nano) / 1e9).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 })
 const date = (value: string) => new Date(value).toLocaleDateString()
@@ -126,6 +127,7 @@ export function AccountProfile({ client, route, navigate, theme, onTheme }: {
         </>}
         {user && section === "desktop" && desktop && <>
           <Text style={styles.heading}>Desktop</Text>
+          <DesktopUpdates />
           <Panel><Text style={styles.subheading}>Background activity</Text>
             <Note>Keep Berry running when you close its window. Tasks continue on this computer. Use Quit Berry in the tray menu to stop the runtime and exit.</Note>
             <Action label={background === false ? "Keep running in background" : "Stop Berry when closing the window"} disabled={busy || background === undefined} onPress={() => void perform(async () => {

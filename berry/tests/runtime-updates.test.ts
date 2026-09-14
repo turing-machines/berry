@@ -1,0 +1,88 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, readdirSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { Composition, BerryServer, ModelCatalog, FileSystem, RuntimeCompatibility } from "../public.ts"
+import { World } from "../world/world.ts"
+import type { Machine } from "../machine.ts"
+import { Address } from "../memory/address.ts"
+import { spawnSync } from "node:child_process"
+import { fileURLToPath } from "node:url"
+
+const catalog = ModelCatalog.fromText(`providers:
+  fixture:
+    protocol: openai
+    auth_env: UNUSED
+models:
+  fixture:
+    provider: fixture
+    wire: fixture
+    max_output: 128
+`)
+
+test("update barrier preserves history, refuses new admission and releases through the public host API", async t => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-update-"))
+  const state = join(directory, "state"), workspace = join(directory, "workspace")
+  const runtime = new Composition({ catalog, environment: { BERRY_DIR: state, BERRY_WORKSPACE: workspace, BERRY_MODEL: "fixture", LOG: "off" },
+    files: new FileSystem({ root: workspace, create: true }), computer: { spawn: async () => { throw new Error("unused") } },
+    models: { create: () => ({ generate: async () => ({ items: [{ kind: "text", text: "saved" }], finishReason: "stop" }) }) } })
+  const server = new BerryServer({ runtime })
+  t.after(async () => { await server.close(); await runtime.shutdown(); rmSync(directory, { recursive: true, force: true }) })
+  await runtime.ready
+  assert.deepEqual(await runtime.prepareUpdate(), { ready: true }, "an untouched machine can update")
+  runtime.cancelUpdate()
+  await runtime.world.input([{ kind: "text", text: "keep my history" }])
+  await server.listen(0)
+  const head = runtime.world.head.toString(), identity = runtime.identity
+  const format = readFileSync(join(state, "runtime-format.json"), "utf8")
+  const files = readdirSync(join(state, "blocks"))
+  assert.equal(new RuntimeCompatibility(state).inspect().head, head)
+  const root = fileURLToPath(new URL("..", import.meta.url))
+  const probe = spawnSync(process.execPath, ["--permission", `--allow-fs-read=${root}`, `--allow-fs-read=${state}`, join(root, "composition", "runtime-probe.ts"), state], { env: {}, encoding: "utf8", timeout: 10_000 })
+  assert.equal(probe.status, 0, probe.stderr)
+  assert.deepEqual(JSON.parse(probe.stdout), { version: 1, compatible: true, storage: 1, head })
+  assert.deepEqual(readdirSync(join(state, "blocks")), files)
+  assert.deepEqual(await runtime.prepareUpdate(), { ready: true })
+  assert.equal(runtime.activity.busy, true, "idle parking cannot retire a runtime held for an update")
+  assert.throws(() => runtime.world.accept([{ kind: "text", text: "not admitted" }]), /preparing to restart/)
+  const base = `http://127.0.0.1:${server.address()!.port}`
+  const rejected = await fetch(base + "/send", { method: "POST", body: "{}" })
+  assert.equal(rejected.status, 503)
+  await rejected.body?.cancel()
+  assert.equal(runtime.world.head.toString(), head)
+  runtime.cancelUpdate()
+  await runtime.world.input([{ kind: "text", text: "continue" }])
+  assert.equal(runtime.identity, identity)
+  assert.equal(readFileSync(join(state, "runtime-format.json"), "utf8"), format)
+  assert.notEqual(runtime.world.head.toString(), head)
+})
+
+test("an incompatible stored format is refused before identity or graph mutation", t => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-new-format-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  writeFileSync(join(directory, "runtime-format.json"), '{"storage":999}')
+  assert.throws(() => new Composition({ environment: { BERRY_DIR: directory } }), /compatible Berry version/)
+  assert.deepEqual(readdirSync(directory), ["runtime-format.json"])
+  assert.equal(readFileSync(join(directory, "runtime-format.json"), "utf8"), '{"storage":999}')
+  const root = fileURLToPath(new URL("..", import.meta.url))
+  const probe = spawnSync(process.execPath, ["--permission", `--allow-fs-read=${root}`, `--allow-fs-read=${directory}`, join(root, "composition", "runtime-probe.ts"), directory], { env: {}, encoding: "utf8", timeout: 10_000 })
+  assert.equal(probe.status, 1)
+  assert.deepEqual(JSON.parse(probe.stdout), { version: 1, compatible: false })
+  assert.deepEqual(readdirSync(directory), ["runtime-format.json"])
+})
+
+test("a finishing session blocks activation until its asynchronous result has settled", async () => {
+  let finish!: (value: boolean) => void
+  const machine = { finish: () => new Promise<boolean>(resolve => { finish = resolve }) } as unknown as Machine
+  const world = new World(machine, { maxSteps: 1 })
+  const address = Address.hash(new Uint8Array())
+  const pending = world.finish(address, address, { resume: false })
+  assert.equal(world.busy, true)
+  assert.equal(world.quiesce(), false)
+  finish(false)
+  await pending
+  assert.equal(world.busy, false)
+  assert.equal(world.quiesce(), true)
+  await assert.rejects(world.finish(address, address), /preparing to restart/)
+})

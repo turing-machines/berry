@@ -1,5 +1,9 @@
 appId: dev.berry.machine
 productName: Berry
+publish:
+  provider: github
+  owner: turing-machines
+  repo: berry
 asarUnpack:
   - account-browser.ps1
 directories:
@@ -10,6 +14,9 @@ files:
   - local-desktop.cjs
   - local-settings.cjs
   - desktop-preferences.cjs
+  - desktop-updates.cjs
+  - desktop-presentation.cjs
+  - updates/**
   - resident-desktop.cjs
   - from: ../app/assets
     to: assets

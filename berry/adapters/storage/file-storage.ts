@@ -67,7 +67,6 @@ export class FileHead implements HeadStorage {
 
   constructor(directory: string) {
     this.#directory = join(directory, "heads")
-    mkdirSync(this.#directory, { recursive: true })
   }
 
   read(): Address | undefined {
@@ -91,6 +90,7 @@ export class FileHead implements HeadStorage {
     const equal = expected === undefined ? current === undefined : current?.equals(expected) === true
     if (!equal) return false
     if (current?.equals(replacement) === true) return true
+    mkdirSync(this.#directory, { recursive: true })
     const staging = temporary(this.#directory)
     const descriptor = openSync(staging, "wx")
     try {

@@ -14,6 +14,7 @@ class LocalDesktop {
   #executable
   #changing = Promise.resolve()
   #closed = false
+  #updating = false
   #accountOrigin
   #client
   #open
@@ -43,7 +44,7 @@ class LocalDesktop {
   setup() { return this.#window.loadURL(`${this.#accountOrigin}/account`) }
   openProfile(section = "") { return this.#window.loadURL(`${this.#accountOrigin}/profile${section ? "#" + section : ""}`) }
   ensure() {
-    if (this.#closed) return Promise.resolve()
+    if (this.#closed || this.#updating) return Promise.resolve()
     if (this.#recovering) return this.#recovering
     this.#recovering = this.#changing.then(async () => {
       const configuration = this.#read()
@@ -70,7 +71,7 @@ class LocalDesktop {
     return this.#recovering
   }
   #trusted(event) {
-    return !this.#closed && event.sender === this.#window.webContents && event.senderFrame === this.#window.webContents.mainFrame &&
+    return !this.#closed && !this.#updating && event.sender === this.#window.webContents && event.senderFrame === this.#window.webContents.mainFrame &&
       new URL(event.senderFrame.url).origin === this.#accountOrigin
   }
   #change(event, action) {
@@ -119,6 +120,29 @@ class LocalDesktop {
     await this.#runtime.stop()
     await this.#changing
     await this.#runtime.stop()
+  }
+  async prepareUpdate() {
+    if (this.#closed || this.#login || this.#recovering) return { ready: false, reason: "Berry is connecting to your workspace." }
+    const task = this.#changing.then(async () => {
+      if (this.#closed) return { ready: false, reason: "Berry is closing." }
+      this.#updating = true
+      try {
+        const result = await this.#runtime.update("prepare")
+        if (!result.ready) this.#updating = false
+        return { ...result, directory: path.join(this.#directory, "state") }
+      } catch (error) { this.#updating = false; throw error }
+    })
+    this.#changing = task.catch(() => {})
+    return task
+  }
+  async finishUpdate() {
+    if (!this.#updating) throw new Error("Runtime update was not prepared")
+    await this.#runtime.stop()
+  }
+  async cancelUpdate() {
+    try { await this.#runtime.update("cancel") }
+    finally { this.#updating = false }
+    await this.ensure()
   }
   async #pair(provider) {
     if (this.#login) throw new Error("Sign-in is already open in your browser.")
@@ -177,6 +201,7 @@ class LocalDesktop {
     this.#renewal = setTimeout(() => {
       const task = this.#changing.then(async () => {
         if (this.#closed || this.#read()?.token !== configuration.token) return
+        if (this.#updating) { this.#schedule(configuration); return }
         try {
           const next = await this.#client.renew(configuration, this.#lifetime.signal)
           this.#settings.write(next)

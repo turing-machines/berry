@@ -3,6 +3,7 @@ import { useState } from "react"
 import { Modal, Pressable, Text, TextInput, View } from "react-native"
 import { color, font, themedStyles } from "./theme"
 import type { UiState } from "./ui-state.ts"
+import { DesktopUpdates } from "./desktop-updates.tsx"
 
 const choices: readonly Readonly<{ value: UiState["theme"]; label: string }>[] = [
   { value: "system", label: "System" },
@@ -41,6 +42,7 @@ export const SettingsSheet = ({ theme, server, onTheme, onServer, onClose, onRes
             <Pressable accessibilityLabel="Close settings" disabled={resetting} onPress={close} hitSlop={8}><Ionicons name="close" size={18} color={color.inkSecondary} /></Pressable>
           </View>
           <Text style={styles.section}>APPEARANCE</Text>
+          <DesktopUpdates />
           <View style={styles.row}>
             <Text style={styles.label}>Theme</Text>
             <View style={styles.modes}>

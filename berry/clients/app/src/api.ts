@@ -3,9 +3,9 @@ import type { StatePage, WireContext, WireConversation, WireFault, WireInputPart
 import type { WireBrowser } from "../../../server/wire.ts"
 import { clientEnvironment } from "./client-environment"
 import { PreviewCache, type PreviewLoader } from "./preview-cache.ts"
-import { DevicePreviewStorage } from "./preview-storage"
+import { DeviceStorage } from "./device-storage"
 
-const previews = new PreviewCache(new DevicePreviewStorage(), Date.now)
+const previews = new PreviewCache(new DeviceStorage("previews"), Date.now)
 
 export class Api {
   readonly #base: string

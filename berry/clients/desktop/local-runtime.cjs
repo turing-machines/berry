@@ -73,7 +73,7 @@ class LocalRuntime {
           this.#origin = url.origin
           resolve(this.#origin)
         } else if (message?.kind === "failed") {
-          failed(message.code === "runtime_incompatible" ? "Berry's instructions require tools this runtime does not provide. Update or reinstall Berry. Your history and files are safe." : "The local runtime could not initialize. Check the Desktop runtime diagnostics and try again.", message.code)
+          failed(message.code === "runtime_incompatible" ? "This machine needs a compatible version of Berry. Update or repair the installation. Your history and files are safe." : "The local runtime could not initialize. Check the Desktop runtime diagnostics and try again.", message.code)
           child.kill("SIGKILL")
         }
       })
@@ -86,6 +86,24 @@ class LocalRuntime {
   stop() {
     this.#epoch++
     return this.#stop()
+  }
+
+  update(action) {
+    const child = this.#child
+    if (!child) return Promise.resolve({ ready: true })
+    if (!child.connected || this.#closing || this.#starting) return Promise.resolve({ ready: false, reason: "The local runtime is restarting." })
+    const nonce = require("node:crypto").randomUUID()
+    return new Promise((resolve, reject) => {
+      const finish = (error, value) => { clearTimeout(timer); child.off("message", receive); child.off("exit", exited); error ? reject(error) : resolve(value) }
+      const receive = message => { if (message?.kind === "update" && message.nonce === nonce) finish(undefined, { ready: message.ready === true, ...(typeof message.reason === "string" ? { reason: message.reason } : {}), ...(typeof message.head === "string" ? { head: message.head } : {}) }) }
+      const exited = () => finish(new Error("Runtime stopped while preparing the update."))
+      const timer = setTimeout(() => {
+        if (child.connected) child.send({ kind: "update", nonce: require("node:crypto").randomUUID(), action: "cancel" }, () => {})
+        finish(new Error("Runtime update preparation timed out."))
+      }, 10_000)
+      child.on("message", receive); child.once("exit", exited)
+      child.send({ kind: "update", nonce, action }, error => { if (error) finish(error) })
+    })
   }
 
   #stop() {

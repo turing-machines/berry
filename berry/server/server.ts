@@ -60,6 +60,7 @@ type RuntimePort = Readonly<{
   casts: Casts
   generation: string
   resetting: boolean
+  updating?: boolean
   reset(): Promise<void>
   media?: MediaPeers
 }> & Partial<CallHost>
@@ -155,8 +156,11 @@ export class BerryServer {
     this.#http = createServer((request, response) => {
       this.#handle(request, response).catch((error: unknown) => {
         const hint = errorMessage(error)
-        this.#logger?.fault("request", { hint })
-        if (!response.headersSent) fault(response, 400, "request_failed", hint)
+        const updating = error instanceof Error && "code" in error && error.code === "machine_updating"
+        if (!updating) this.#logger?.fault("request", { hint })
+        if (!response.headersSent) {
+          fault(response, updating ? 503 : 400, updating ? "machine_updating" : "request_failed", hint)
+        }
         else response.end()
       })
     })
@@ -224,7 +228,7 @@ export class BerryServer {
       return
     }
     const url = new URL(request.url ?? "/", "http://berry")
-    if (this.#closed || this.#resetting || this.#options.runtime?.resetting) { socket.destroy(); return }
+    if (this.#closed || this.#resetting || this.#options.runtime?.resetting || this.#options.runtime?.updating) { socket.destroy(); return }
     if (url.pathname === "/call" && this.#originAllowed(request.headers.origin)) {
       const runtime = this.#options.runtime
       const selected = this.#options.calls ?? (runtime?.startCall && runtime.liveModelNames ? {
@@ -400,6 +404,10 @@ export class BerryServer {
     }
     const route = `${request.method} ${url.pathname}`
     const runtime = this.#options.runtime
+    if (runtime?.updating && request.method !== "GET" && request.method !== "HEAD") {
+      fault(response, 503, "machine_updating", "Berry is preparing to restart. Please try again shortly.")
+      return
+    }
     if (route === "POST /reset") {
       if (!runtime) { fault(response, 409, "reset_unavailable"); return }
       // Confirmation refers to the generation the user actually saw. Retrying
@@ -664,6 +672,7 @@ export class BerryServer {
       chunks.push(bytes)
     }
     if (!resetting && (this.#resetting || this.#options.runtime?.resetting || generation !== this.#options.runtime?.generation)) throw new Error("machine generation changed during request")
+    if (this.#options.runtime?.updating) throw Object.assign(new Error("Berry is preparing to restart. Please try again shortly."), { code: "machine_updating" })
     return parseJson(Buffer.concat(chunks).toString("utf8")) as Json
   }
 

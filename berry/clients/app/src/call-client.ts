@@ -84,6 +84,7 @@ export class CallClient {
     if (code === "live_duration_expired") return "Your scheduled call time has ended. Your conversation is saved."
     if (["live_allowance_ended", "budget_exhausted"].includes(code)) return "The call needs more AI allowance. Check Plan & usage before calling again."
     if (code === "live_access_ended") return "Your account access to this call ended. Sign in again if needed."
+    if (code === "live_usage_stalled") return "The voice service stopped responding reliably. Your conversation is saved. Please call again."
     if (code === "call_host_closed") return "The machine closed this call."
     if (code === "call_start_failed") return "The voice model could not start. Check your connection and AI allowance, then call again."
     if (code === "call_model_failed") return "The voice model ended the call. Check your AI allowance and try again."

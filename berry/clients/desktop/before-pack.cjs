@@ -7,4 +7,6 @@ exports.default = async context => {
   if (target.platform !== context.electronPlatformName || target.arch !== Arch[context.arch]) {
     throw new Error("Prepare the Desktop runtime for this exact OS and architecture before packaging")
   }
+  if (!fs.existsSync(path.join(__dirname, "runtime", "dist", "composition", "runtime-probe.js"))) throw new Error("Prepare a runtime with compatibility inspection before packaging")
+  fs.writeFileSync(path.join(__dirname, "runtime", "release.json"), JSON.stringify({ version: context.packager.appInfo.version, platform: target.platform, arch: target.arch }))
 }

@@ -12,9 +12,12 @@ import { color, THEME_CSS } from "./src/theme"
 import { uiStore } from "./src/ui-state.ts"
 import { Workspace } from "./src/workspace.tsx"
 import { EmbeddedScreen } from "./src/embedded-screen.tsx"
+import { PresentationLifecycle, PresentationLifecycleContext, usePresentationUpdate } from "./src/presentation-context.tsx"
 
 const locationURL = () => new URL(documentOf()?.location.href ?? "http://localhost/")
 export default function App() {
+  const presentation = useMemo(() => new PresentationLifecycle(), [])
+  const updating = usePresentationUpdate(presentation)
   const [ui, setUi] = useState(() => uiStore.held())
   const [appearanceReady, setAppearanceReady] = useState(() => !shellOf()?.themePreference)
   const [route, setRoute] = useState(locationURL)
@@ -61,7 +64,7 @@ export default function App() {
   const account = ["/account", "/reset-password"].includes(route.pathname)
   const profile = route.pathname === "/profile"
   useEffect(() => { if (documentOf() && (account || profile)) documentOf()!.title = `${profile ? "Profile" : "Welcome"} · Berry` }, [account, profile])
-  return <View style={{ flex: 1, backgroundColor: color.ground }}>
+  return <PresentationLifecycleContext.Provider value={presentation}><View style={{ flex: 1, backgroundColor: color.ground }}>
     {Platform.OS === "web" && createElement("style", null, THEME_CSS)}
     <StatusBar style={ui.theme === "dark" ? "light" : ui.theme === "light" ? "dark" : "auto"} />
     {route.protocol === "berry:" && route.searchParams.has("startup") ? <WorkspaceLoading />
@@ -73,5 +76,6 @@ export default function App() {
         <Note>Your plan updates after Stripe confirms payment. Closing checkout does not activate a subscription.</Note>
         <Action label="Back to your plan" onPress={() => navigate("/profile#plan", true)} />
       </View> : <Workspace ui={ui} setUi={setUi} onProfile={() => navigate("/profile")} />}
-  </View>
+    {updating && <View style={{ position: "absolute", inset: 0, backgroundColor: color.ground }}><WorkspaceLoading /></View>}
+  </View></PresentationLifecycleContext.Provider>
 }

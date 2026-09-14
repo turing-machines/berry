@@ -1,7 +1,8 @@
 import { Ionicons } from "@expo/vector-icons"
 import { Alert, Pressable, Text, View } from "react-native"
 import { clientEnvironment } from "./client-environment"
-import { downloadUri, MediaPane, type MediaEntry } from "./attachments.tsx"
+import { downloadUri, MediaPane } from "./attachments.tsx"
+import type { DockContent } from "./presentation-types.ts"
 import { StatePanel } from "./state-panel.tsx"
 import { ScreenPane } from "./screen-pane"
 import { BrowserPane } from "./browser-pane.tsx"
@@ -9,8 +10,6 @@ import { ScreensPane } from "./screens-pane.tsx"
 import { SessionPane } from "./session-pane.tsx"
 import { color, themedStyles } from "./theme"
 import type { MachineHandle } from "./use-machine.ts"
-
-export type DockContent = Readonly<{ kind: "state" }> | Readonly<{ kind: "session"; sessid: string; server: string }> | Readonly<{ kind: "screens"; server: string }> | Readonly<{ kind: "browser"; server: string }> | Readonly<{ kind: "screen"; address: string; server: string }> | Readonly<{ kind: "media"; entries: readonly MediaEntry[]; index: number }>
 
 export const AuxDock = ({ content, machine, onClose, onContent }: Readonly<{
   content: DockContent

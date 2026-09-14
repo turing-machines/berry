@@ -7,6 +7,7 @@
   "author": "Turing Machines",
   "main": "main.cjs",
   "scripts": {
+    "release": "node release.cjs",
     "runtime": "node ../../scripts/desktop-runtime.ts",
     "renderer": "cd ../app && npx expo export -p web --output-dir ../desktop/renderer",
     "win": "npm run runtime -- win32 x64 && npm run renderer && electron-builder --win --x64 --dir",
@@ -19,6 +20,7 @@
     "electron-builder": "^26.0.12"
   },
   "dependencies": {
+    "electron-updater": "6.8.9",
     "jsonrepair": "3.15.0"
   }
 }

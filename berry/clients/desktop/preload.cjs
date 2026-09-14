@@ -10,6 +10,22 @@ contextBridge.exposeInMainWorld("berryShell", {
   resetPresentation: () => ipcRenderer.invoke("machine:reset-presentation"),
   themePreference: () => ipcRenderer.invoke("chrome:preference"),
   desktopPreferences: value => ipcRenderer.invoke("desktop:preferences", value),
+  updates: (action, value) => ipcRenderer.invoke("desktop:updates", action, value),
+  onUpdatePreparation: listener => {
+    const receive = (_event, nonce, action) => {
+      Promise.resolve().then(() => listener(action)).then(
+        result => ipcRenderer.send("desktop:update-prepared", nonce, result),
+        () => ipcRenderer.send("desktop:update-prepared", nonce, { ready: false, reason: "The workspace could not be saved. Please try again." }),
+      )
+    }
+    ipcRenderer.on("desktop:update-prepare", receive)
+    return () => ipcRenderer.removeListener("desktop:update-prepare", receive)
+  },
+  onUpdate: listener => {
+    const receive = (_event, value) => listener(value)
+    ipcRenderer.on("desktop:update-state", receive)
+    return () => ipcRenderer.removeListener("desktop:update-state", receive)
+  },
   accountWorkspace: () => ipcRenderer.invoke("account:workspace"),
   accountSignOut: () => ipcRenderer.invoke("account:sign-out"),
   devConnect: () => ipcRenderer.invoke("dev:connect"),

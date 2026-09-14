@@ -5,17 +5,15 @@ import * as DocumentPicker from "expo-document-picker"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { ActivityIndicator, Alert, Platform, Pressable, TextInput, View } from "react-native"
 import type { WireInputPart } from "../../../server/wire.ts"
-import { ComposerStrip, type DraftAttachment } from "./attachments.tsx"
-import { CoalescedStore } from "./coalesced-store.ts"
+import { ComposerStrip } from "./attachments.tsx"
+import type { DraftAttachment } from "./presentation-types.ts"
+import { usePresentationSnapshot, useWorkspacePresentation } from "./presentation-context.tsx"
 import { color, layout, themedStyles } from "./theme"
 import { clientEnvironment } from "./client-environment"
 import { CallControls } from "./call-controls.tsx"
 
 const INPUT_MIN_HEIGHT = 44
 const INPUT_MAX_HEIGHT = 148
-
-const draftStore = new CoalescedStore<string>("berry.draft", (text) => text ?? "", (text) => text)
-export const clearDraft = (): void => { draftStore.save(""); draftStore.flush() }
 
 export const Composer = ({ busy, callUrl, onSend, onStop, onHeight }: Readonly<{
   callUrl: string
@@ -24,8 +22,9 @@ export const Composer = ({ busy, callUrl, onSend, onStop, onHeight }: Readonly<{
   onStop(): Promise<void>
   onHeight(height: number): void
 }>) => {
-  const [draft, setDraft] = useState(() => draftStore.held())
-  const [attachments, setAttachments] = useState<readonly DraftAttachment[]>([])
+  const store = useWorkspacePresentation()
+  const state = usePresentationSnapshot(store)
+  const { text: draft, attachments } = state.draft
   const [inputHeight, setInputHeight] = useState(INPUT_MIN_HEIGHT)
   const [picking, setPicking] = useState(false)
   const sending = useRef(false)
@@ -34,11 +33,13 @@ export const Composer = ({ busy, callUrl, onSend, onStop, onHeight }: Readonly<{
   const [submitting, setSubmitting] = useState(false)
 
   const holdDraft = useCallback((text: string) => {
-    setDraft(text)
-    draftStore.save(text)
-  }, [])
+    if (store) store.draft({ ...store.snapshot().draft, text })
+  }, [store])
 
   const attach = useCallback(async () => {
+    const done = store?.begin()
+    if (!done || !store) return
+    const generation = store.snapshot().generation
     setPicking(true)
     try {
       const picked = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true, multiple: true, type: "*/*" })
@@ -49,54 +50,64 @@ export const Composer = ({ busy, callUrl, onSend, onStop, onHeight }: Readonly<{
           return { name: asset.name, mediaType: fileMediaType(bytes, asset.name, asset.mimeType), data: encodeBase64(bytes) }
         } finally { clientEnvironment.releaseFile(asset.uri) }
       }))
-      setAttachments((held) => [...held, ...next])
+      if (mounted.current && generation === store.snapshot().generation) {
+        const held = store.snapshot().draft
+        store.draft({ ...held, attachments: [...held.attachments, ...next] })
+        await store.flush()
+      }
     } catch (error) {
       Alert.alert("Could not attach files", error instanceof Error ? error.message : "Please try again.")
     } finally {
+      done()
       setPicking(false)
     }
-  }, [])
+  }, [store])
 
   const submit = useCallback(async () => {
     if (sending.current) return
+    if (!store) return
     const heldDraft = draft
     const text = heldDraft.trim()
     const heldAttachments = attachments
     if (text === "" && attachments.length === 0) return
+    const done = store.begin()
+    if (!done) return
+    const generation = store.snapshot().generation
     sending.current = true
     setSubmitting(true)
     const content: WireInputPart[] = [
       ...(text === "" ? [] : [{ kind: "text" as const, text }]),
       ...heldAttachments.map((attachment) => ({ kind: "data" as const, data: attachment.data, mediaType: attachment.mediaType })),
     ]
-    holdDraft("")
-    draftStore.flush()
-    setAttachments([])
+    store.draft({ text: "", attachments: [] })
     setInputHeight(INPUT_MIN_HEIGHT)
     let accepted = false
-    try { accepted = await onSend(content) }
-    finally { sending.current = false; setSubmitting(false) }
-    if (accepted || !mounted.current) return
-    setDraft((current) => {
-      const restored = current === "" ? heldDraft : current
-      draftStore.save(restored)
-      return restored
-    })
-    setAttachments((current) => [...heldAttachments, ...current])
-  }, [attachments, draft, holdDraft, onSend])
+    try { await store.flush(); accepted = await onSend(content) }
+    catch { /* Unacknowledged input returns to the composer, never auto-resends. */ }
+    finally {
+      if (!accepted && mounted.current && generation === store.snapshot().generation) {
+        const current = store.snapshot().draft
+        store.draft({ text: current.text || heldDraft, attachments: [...heldAttachments, ...current.attachments] })
+        await store.flush().catch(() => {})
+      }
+      done(); sending.current = false; setSubmitting(false)
+    }
+  }, [attachments, draft, store, onSend])
 
-  const canSend = !submitting && (draft.trim() !== "" || attachments.length > 0)
+  const editable = state.ready && !state.locked
+  const canSend = editable && !submitting && (draft.trim() !== "" || attachments.length > 0)
   return (
     <View style={styles.float} onLayout={(event) => onHeight(event.nativeEvent.layout.height)}>
-      <CallControls url={callUrl} disabled={busy || submitting} />
+      <CallControls url={callUrl} disabled={!editable || busy || submitting} />
       <View style={styles.card}>
-        <ComposerStrip attachments={attachments} onRemove={(index) => setAttachments((held) => held.filter((_, at) => at !== index))} />
+        <ComposerStrip attachments={attachments} onRemove={(index) => store?.draft({ text: draft, attachments: attachments.filter((_, at) => at !== index) })} />
         <View style={styles.row}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Attach files" disabled={picking} onPress={() => void attach()} style={styles.attach}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Attach files" disabled={!editable || picking} onPress={() => void attach()} style={styles.attach}>
             {picking ? <ActivityIndicator size="small" color={color.inkSecondary} /> : <Ionicons name="add" size={22} color={color.inkSecondary} />}
           </Pressable>
           <TextInput
             accessibilityLabel="Message"
+            editable={editable}
             multiline
             onChangeText={holdDraft}
             onContentSizeChange={(event) => setInputHeight(Math.min(INPUT_MAX_HEIGHT, Math.max(INPUT_MIN_HEIGHT, event.nativeEvent.contentSize.height)))}

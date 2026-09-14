@@ -32,6 +32,7 @@ import { WebRtcPeers } from "../adapters/media/webrtc-peer.ts"
 import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { ContextBindings } from "./context-bindings.ts"
+import { RuntimeCompatibility } from "./runtime-compatibility.ts"
 import { readContextDescriptor, routinesOf } from "../processor/context-descriptor.ts"
 import type { Json } from "../utils/json.ts"
 import { REASONING_EFFORTS, type ReasoningEffort, type Model } from "../model.ts"
@@ -344,7 +345,23 @@ class Runtime {
   }
 
   get activity(): Readonly<{ busy: boolean; processes: number; browsers: number; casts: number }> {
-    return { busy: this.world.busy, processes: this.#computerTools.running, browsers: this.browsers.list().length, casts: this.casts.list().length }
+    return { busy: this.world.busy || this.#calls.active, processes: this.#computerTools.running, browsers: this.browsers.list().length, casts: this.casts.list().length }
+  }
+
+  prepareUpdate(): Readonly<{ ready: boolean; reason?: string }> {
+    if (this.#calls.active) return { ready: false, reason: "Your call is still active." }
+    if (this.world.busy) return { ready: false, reason: "Berry is finishing your work." }
+    if (this.#computerTools.running) return { ready: false, reason: "Commands are still running on this computer." }
+    const trace = this.world.trace()
+    const untouched = trace.events.every(({ event }) => event.kind === "origin" || event.kind === "context")
+    const pending = this.world.sessions().map(session => session.sessid)
+    while (pending.length) {
+      const state = this.world.execution(pending.pop()!)
+      if (!state) continue
+      if (state.tools.length || (state.status === "ready" && !(untouched && state.registers.sessid.equals(trace.registers.sessid)))) return { ready: false, reason: "Unfinished work needs to settle before restarting." }
+      pending.push(...state.children.map(child => child.frame))
+    }
+    return { ready: this.world.quiesce() }
   }
 }
 
@@ -370,6 +387,7 @@ export class Composition {
     this.media = options.media ?? new WebRtcPeers()
     this.#directory = resolve(options.environment.BERRY_DIR ?? join(ROOT, ".berry"))
     mkdirSync(this.#directory, { recursive: true })
+    new RuntimeCompatibility(this.#directory).open()
     const identity = join(this.#directory, "identity")
     this.identity = existsSync(identity) ? readFileSync(identity, "utf8").trim() : randomUUID()
     if (!existsSync(identity)) writeFileSync(identity, this.identity, { mode: 0o600, flush: true })
@@ -399,17 +417,25 @@ export class Composition {
   get generation(): string { return this.#generation }
   get lifetime(): AbortSignal { return this.#lifetime.signal }
   get resetting(): boolean { return this.#unavailable || this.#reset !== undefined || !this.#runtime }
-  get activity(): Runtime["activity"] {
-    return this.resetting ? { busy: true, processes: 0, browsers: 0, casts: 0 } : this.#current.activity
+  get updating(): boolean { return this.#runtime?.world.quiescent ?? false }
+  async prepareUpdate(): Promise<Readonly<{ ready: boolean; reason?: string }>> {
+    await this.ready
+    if (this.#closed || this.resetting) return { ready: false, reason: "The machine is not ready to restart." }
+    return this.#current.prepareUpdate()
   }
-  select(name: string): void { if (this.resetting) throw new Error("machine is resetting"); this.#current.select(name) }
+  cancelUpdate(): void { this.#runtime?.world.release() }
+  get activity(): Runtime["activity"] {
+    return this.resetting || this.updating ? { busy: true, processes: 0, browsers: 0, casts: 0 } : this.#current.activity
+  }
+  select(name: string): void { if (this.resetting || this.updating) throw new Error("machine is unavailable"); this.#current.select(name) }
   startCall(options: CallOptions): Call {
-    if (this.#closed || this.resetting) throw new Error("machine is unavailable")
+    if (this.#closed || this.resetting || this.updating) throw new Error("machine is unavailable")
     return this.#current.startCall(options)
   }
 
   reset(): Promise<void> {
     if (this.#closed) return Promise.reject(new Error("machine is closed"))
+    if (this.updating) return Promise.reject(new Error("machine is preparing to restart"))
     if (this.#reset) return this.#reset
     this.#reset = Promise.resolve().then(async () => {
       this.#linkPreviews = new WebLinkPreviews(new PublicHttp())
@@ -436,6 +462,7 @@ export class Composition {
       // Preserve only the durable intent until all physical resources and the
       // fresh seed are ready. Account credentials are outside these owned paths.
       await eraseDirectory(this.#directory, ["reset-pending", "identity"])
+      new RuntimeCompatibility(this.#directory).open()
       if (wire) await eraseDirectory(wire)
       const log = options.environment.LOG_FILE
       if (log) await rm(log, { force: true })

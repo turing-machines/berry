@@ -10,8 +10,8 @@ import { FileStorage, FileHead } from "./file-storage.ts"
 import { parseJson } from "../../utils/parse-json.cjs"
 
 type Entry = { path: string; mode: number } & ({ kind: "directory" } | { kind: "link"; target: string } | { kind: "file"; bytes: number; hash: string })
-type Manifest = { version: 1; head: string; entries: Entry[] }
-export type CheckpointReceipt = Readonly<{ version: 1; head: string; manifestHash: string; bytes: number; entries: number }>
+type Manifest = { version: 1 | 2; head: string; entries: Entry[] }
+export type CheckpointReceipt = Readonly<{ version: 1 | 2; head: string; manifestHash: string; bytes: number; entries: number }>
 const hash = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex")
 const sync = (path: string): void => { const fd = openSync(path, "r"); try { fsyncSync(fd) } finally { closeSync(fd) } }
 const contained = (parent: string, child: string): boolean => { const path = relative(parent, child); return path === "" || (!path.startsWith("..") && !isAbsolute(path)) }
@@ -54,6 +54,11 @@ export class MachineCheckpoint {
         add({ path: `state/blocks/${block.address}`, kind: "file", mode: 0o600, bytes: bytes.length, hash: hash(bytes) })
         writeFileSync(join(destination, "files", String(index)), bytes, { mode: 0o600, flag: "wx", flush: true })
       }
+      try {
+        const bytes = regular(join(state, "runtime-format.json")), index = entries.length
+        add({ path: "state/runtime-format.json", kind: "file", mode: 0o600, bytes: bytes.length, hash: hash(bytes) })
+        writeFileSync(join(destination, "files", String(index)), bytes, { mode: 0o600, flag: "wx", flush: true })
+      } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error }
       const visit = async (directory: string, prefix: string): Promise<void> => {
         for (const name of readdirSync(directory).sort()) {
           signal.throwIfAborted()
@@ -71,7 +76,7 @@ export class MachineCheckpoint {
       }
       await visit(workspace, "workspace")
       if (!new FileHead(state).read()?.equals(head)) throw new Error("machine changed during checkpoint")
-      const manifest: Manifest = { version: 1, head: head.toString(), entries }
+      const manifest: Manifest = { version: entries.some(entry => entry.path === "state/runtime-format.json") ? 2 : 1, head: head.toString(), entries }
       const encoded = Buffer.from(JSON.stringify(manifest))
       if (encoded.length > 64 * 1048576) throw new Error("checkpoint manifest exceeds its bound")
       sync(join(destination, "files"))
@@ -102,7 +107,7 @@ export class MachineCheckpoint {
       const memory = new Memory(new FileStorage(join(state, "blocks"))), head = Address.parse(manifest.head)
       let blocks = 0
       for (const _ of walk(memory, head)) { signal.throwIfAborted(); blocks++ }
-      if (blocks !== manifest.entries.filter(entry => entry.path.startsWith("state/")).length) throw new Error("checkpoint contains graph data outside the selected closure")
+      if (blocks !== manifest.entries.filter(entry => entry.path.startsWith("state/blocks/")).length) throw new Error("checkpoint contains graph data outside the selected closure")
       for (const entry of manifest.entries) if (entry.kind === "link") symlinkSync(entry.target, join(destination, entry.path))
       for (const entry of [...manifest.entries].reverse()) if (entry.kind === "directory") { sync(join(destination, entry.path)); chmodSync(join(destination, entry.path), entry.mode) }
       sync(join(state, "blocks")); sync(workspace)
@@ -123,7 +128,7 @@ export class MachineCheckpoint {
     const encoded = regular(join(source, "manifest.json"))
     if (hash(encoded) !== expectedHash) throw new Error("checkpoint manifest checksum differs")
     const manifest = parseJson(encoded.toString()) as Manifest
-    if (JSON.stringify(manifest) !== encoded.toString() || Object.keys(manifest).sort().join(",") !== "entries,head,version" || manifest.version !== 1 || !/^[a-f0-9]{64}$/.test(manifest.head) || !Array.isArray(manifest.entries) || manifest.entries.length > this.#entries) throw new Error("invalid checkpoint manifest")
+    if (JSON.stringify(manifest) !== encoded.toString() || Object.keys(manifest).sort().join(",") !== "entries,head,version" || ![1, 2].includes(manifest.version) || !/^[a-f0-9]{64}$/.test(manifest.head) || !Array.isArray(manifest.entries) || manifest.entries.length > this.#entries) throw new Error("invalid checkpoint manifest")
     const seen = new Map<string, string>()
     let bytes = 0
     for (const entry of manifest.entries) {
@@ -132,7 +137,7 @@ export class MachineCheckpoint {
       const fields = entry.kind === "file" ? "bytes,hash,kind,mode,path" : entry.kind === "link" ? "kind,mode,path,target" : "kind,mode,path"
       if (Object.keys(entry).sort().join(",") !== fields) throw new Error("invalid checkpoint entry fields")
       if (entry.path.startsWith("state/")) {
-        if (!/^state\/blocks\/[a-f0-9]{64}$/.test(entry.path) || entry.kind !== "file") throw new Error("checkpoint state includes service configuration")
+        if ((!/^state\/blocks\/[a-f0-9]{64}$/.test(entry.path) && !(manifest.version === 2 && entry.path === "state/runtime-format.json")) || entry.kind !== "file") throw new Error("checkpoint state includes service configuration")
       } else if (!entry.path.startsWith("workspace/")) throw new Error("checkpoint path escapes its roots")
       else {
         const parent = entry.path.slice(0, entry.path.lastIndexOf("/"))
@@ -146,7 +151,7 @@ export class MachineCheckpoint {
       else if (entry.kind !== "directory") throw new Error("invalid checkpoint entry kind")
       seen.set(entry.path, entry.kind)
     }
-    return { manifest, receipt: { version: 1, head: manifest.head, manifestHash: expectedHash, bytes, entries: manifest.entries.length } }
+    return { manifest, receipt: { version: manifest.version, head: manifest.head, manifestHash: expectedHash, bytes, entries: manifest.entries.length } }
   }
 
   #newDirectory(path: string): void {

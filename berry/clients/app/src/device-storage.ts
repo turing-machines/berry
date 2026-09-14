@@ -1,7 +1,9 @@
-import type { PreviewStorage } from "./preview-cache.ts"
+import type { TextStorage } from "./text-storage.ts"
 
 /** IndexedDB avoids synchronous multi-megabyte writes on the rendering thread. */
-export class DevicePreviewStorage implements PreviewStorage {
+export class DeviceStorage implements TextStorage {
+  readonly #key: string
+  constructor(key: string) { this.#key = key }
   read(): Promise<string | null> { return this.#transaction() }
   async write(value: string): Promise<void> { await this.#transaction(value) }
 
@@ -19,7 +21,7 @@ export class DevicePreviewStorage implements PreviewStorage {
         if (error) reject(error)
         else resolve(result)
       }
-      const timer = setTimeout(() => finish(new Error("Preview storage timed out")), 3000)
+      const timer = setTimeout(() => finish(new Error("Device storage timed out")), 10_000)
       try {
         const open = indexedDB.open("berry.link-previews", 1)
         open.onupgradeneeded = () => { open.result.createObjectStore("cache") }
@@ -31,9 +33,9 @@ export class DevicePreviewStorage implements PreviewStorage {
           try {
             transaction = database.transaction("cache", value === undefined ? "readonly" : "readwrite")
             const store = transaction.objectStore("cache")
-            const request = value === undefined ? store.get("previews") : store.put(value, "previews")
+            const request = value === undefined ? store.get(this.#key) : store.put(value, this.#key)
             transaction.oncomplete = () => finish(undefined, value === undefined && typeof request.result === "string" ? request.result : null)
-            transaction.onabort = () => finish(transaction?.error ?? new Error("Preview storage aborted"))
+            transaction.onabort = () => finish(transaction?.error ?? new Error("Device storage aborted"))
           } catch (error) { finish(error) }
         }
       } catch (error) { finish(error) }

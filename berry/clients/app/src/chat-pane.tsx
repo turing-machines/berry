@@ -1,7 +1,8 @@
 import { Ionicons } from "@expo/vector-icons"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ActivityIndicator, Pressable, ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native"
-import type { MediaEntry } from "./attachments.tsx"
+import type { MediaEntry } from "./presentation-types.ts"
+import { useWorkspacePresentation } from "./presentation-context.tsx"
 import { Composer } from "./composer.tsx"
 import { FeedRow } from "./rows.tsx"
 import { feedRows } from "./feed-rows.ts"
@@ -13,21 +14,28 @@ import { screenReport } from "./screen-report.ts"
 
 const TAIL_GAP = 64
 
-export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = false }: Readonly<{
+export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = false, session = "root" }: Readonly<{
   machine: MachineHandle
   onMedia(entries: readonly MediaEntry[], index: number): void
   onScreen(address: string): void
   onSession?(sessid: string): void
   readOnly?: boolean
+  session?: string
 }>) => {
+  const presentation = useWorkspacePresentation()
+  const anchor = useRef(presentation?.snapshot().scroll[session] ?? null)
+  const positions = useRef(new Map<string, number>())
+  const restored = useRef(false)
   const scroll = useRef<ScrollView>(null)
-  const following = useRef(true)
+  const following = useRef(anchor.current === null)
   const lastOffset = useRef(0)
   const [atTail, setAtTail] = useState(true)
   const [composerHeight, setComposerHeight] = useState(readOnly ? 0 : 76)
   const messages = machine.conversation?.messages ?? []
   const results = useMemo(() => new Map(messages.flatMap((message) => message.role === "tool" ? [[message.call, message] as const] : [])), [messages])
   const entries = useMemo(() => feedRows(messages), [messages])
+  const available = useRef(new Set<string>())
+  available.current = new Set(entries.map(entry => entry.id))
   const answers = new Map<string, WireJson[]>()
   for (const message of messages) {
     const report = screenReport(message)
@@ -35,12 +43,27 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = fal
   }
 
   const pin = useCallback(() => {
+    if (!restored.current && presentation?.snapshot().ready) {
+      anchor.current = presentation.snapshot().scroll[session] ?? null
+      following.current = anchor.current === null
+      if (anchor.current) {
+        if (available.current.size && !available.current.has(anchor.current.entry)) { anchor.current = null; following.current = true }
+      }
+      if (anchor.current) {
+        const y = positions.current.get(anchor.current.entry)
+        if (y === undefined) return
+        scroll.current?.scrollTo({ y: Math.max(0, y + anchor.current.offset), animated: false })
+        setAtTail(false)
+      }
+      restored.current = true
+    }
     if (following.current) scroll.current?.scrollToEnd({ animated: false })
-  }, [])
+  }, [presentation, session])
 
-  useEffect(pin, [messages.length, pin])
+  useEffect(pin, [messages.length, pin, presentation?.snapshot().ready])
 
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>): void => {
+    if (!restored.current) return
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
     const tail = contentOffset.y + layoutMeasurement.height >= contentSize.height - 24
     const movedUp = contentOffset.y < lastOffset.current - 2
@@ -48,6 +71,9 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = fal
     if (movedUp && !tail) following.current = false
     if (tail) following.current = true
     setAtTail(following.current)
+    const entry = [...positions.current].filter(([, y]) => y <= contentOffset.y).sort((a, b) => b[1] - a[1])[0]
+    if (following.current) presentation?.scroll(session, null)
+    else if (entry) presentation?.scroll(session, { entry: entry[0], offset: contentOffset.y - entry[1] })
   }
 
   const status = machine.busy ? "working" : machine.status
@@ -67,9 +93,11 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = fal
       >
         {machine.conversation === undefined && machine.error === undefined && <Text style={styles.empty}>Connecting to the machine…</Text>}
         {machine.conversation !== undefined && messages.length === 0 && <Text style={styles.empty}>The machine is ready.</Text>}
-        {entries.map(entry => entry.kind === "calls"
-          ? <ToolActivity key={`calls:${entry.id}`} calls={entry.calls} results={results} busy={machine.busy} />
-          : <FeedRow key={`message:${entry.id}`} message={entry.message} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />)}
+        {entries.map(entry => <View key={`${entry.kind}:${entry.id}`} onLayout={event => { positions.current.set(entry.id, event.nativeEvent.layout.y); pin() }}>
+          {entry.kind === "calls"
+            ? <ToolActivity calls={entry.calls} results={results} busy={machine.busy} />
+            : <FeedRow message={entry.message} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />}
+        </View>)}
         {machine.error !== undefined && <Text selectable style={styles.error}>{machine.error}</Text>}
       </ScrollView>
       <View style={styles.status}>

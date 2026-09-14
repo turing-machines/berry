@@ -68,6 +68,25 @@ models: {voice: {provider: p, wire: gemini-3.1-flash-live-preview, interaction: 
   return { opening, next, send, finish, events, inputs, peers, messages }
 }
 
+for (const reason of ["hangup", "provider-failure"]) test(`Gemini preserves the last received usage on ${reason} without a turnComplete`, { timeout: 7000 }, async t => {
+  const f = await fixture(t)
+  const session = await f.opening
+  await f.next("clientContent")
+  f.send({ usageMetadata: { promptTokenCount: 10, responseTokenCount: 2 } })
+  // An ordered content event witnesses that the worker delivered the preceding metadata.
+  f.send({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: "AQACAA==" } }] } } })
+  await until(() => f.events.some(event => event.kind === "audio"))
+  assert.equal(f.events.filter(event => event.kind === "usage").length, 0)
+  if (reason === "hangup") session.close()
+  else f.peers.at(-1)!.close(1011, "fixture")
+  await until(() => f.events.some(event => event.kind === "end"))
+  session.close()
+  const usage = f.events.filter(event => event.kind === "usage")
+  assert.equal(usage.length, 1)
+  assert.deepEqual(usage[0]!.total, { input: 10, output: 2 })
+  assert.equal(f.events.filter(event => event.kind === "end").length, 1)
+})
+
 for (const argument of ["{}", JSON.stringify({ conversation: { messages: [{ role: "user", text: "Remember the earlier decision" }] } })]) test("opening an invocation seeds its setup history without triggering speech or tools", { timeout: 7000 }, async t => {
   const c: Context = { ...context([{ role: "user", content: [{ kind: "text", text: "Execute this invocation using your instructions." }] }]),
     argument: { address: "sha256:" + "a".repeat(64), text: argument, notice: "Argument" } }
