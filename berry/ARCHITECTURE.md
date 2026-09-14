@@ -2786,13 +2786,17 @@ standing browser session and embeds one CastSession in its Glass browser tab.
 These display bytes bypass process journals and Memory. The installed Chromium
 host uses the same PageProtocol as Desktop, with Chromium's screenshot operation
 instead of Electron's native compositor capture. Its private CDP pipe is never
-a public browser-control port. Browser host sockets cannot replace a composed
+a public browser-control port. Pipe decoding preserves causal reply/event order:
+the full command-reply promise chain drains before later events are forwarded,
+including when Chromium coalesces a frame-tree reply and execution-context events
+into one read. Browser host sockets cannot replace a composed
 process host. MCP remains an ordinary Computer process using the existing drive
 capability; neither a viewer token nor account metadata becomes that capability.
 
-The Chromium host creates one page and a fresh temporary profile per session.
-Popups navigate that page and extra page targets are closed. Closing ends that
-profile; login persistence across browser sessions is not promised. Glass owns
+The Chromium host creates one page. An explicitly composed profile root retains
+browser identity across sessions and machine reset; without that root the profile
+is temporary. Popups navigate the owned page and extra page targets are closed.
+Closing waits for Chromium to flush profile changes under a terminal bound. Glass owns
 geometry; automation cannot override it. Up to eight authenticated viewers can
 observe one cast. The first connected viewer owns page geometry until it leaves;
 the next inherits it. Other viewers fit the same frame to their pane and map

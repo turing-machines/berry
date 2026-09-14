@@ -65,6 +65,8 @@ test("a process browser serves the same CDP page and cast without Desktop", { sk
   const attached = await chromium.connectOverCDP(`${base.replace("http", "ws")}/browser/${session.driveToken}/drive`, { noDefaults: true, timeout: 10_000 })
   t.after(() => attached.close())
   const page = attached.contexts()[0].pages()[0]
+  await page.waitForLoadState("domcontentloaded", { timeout: 5000 })
+  assert.equal(await page.evaluate("document.title"), "Hosted fixture", "frame initialization precedes its main execution context")
   assert.equal(await page.title(), "Hosted fixture")
   assert.equal((await page.screenshot()).subarray(1, 4).toString(), "PNG")
   await page.getByRole("button").click()
@@ -113,6 +115,8 @@ test("a process browser serves the same CDP page and cast without Desktop", { sk
   await once(driver, "close")
   const second = await chromium.connectOverCDP(`${base.replace("http", "ws")}/browser/${session.driveToken}/drive`, { noDefaults: true, timeout: 10_000 })
   t.after(() => second.close())
+  await second.contexts()[0].pages()[0].waitForLoadState("domcontentloaded", { timeout: 5000 })
+  assert.equal(await second.contexts()[0].pages()[0].evaluate("document.title"), "Hosted fixture", "reconnection preserves reply/event ordering")
   assert.equal(await second.contexts()[0].pages()[0].title(), "Hosted fixture", "a new driver can read the standing page")
   await second.close()
   const mcp = new McpClient(process.execPath, [join(dirname(createRequire(import.meta.url).resolve("@playwright/mcp/package.json")), "cli.js"),

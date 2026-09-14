@@ -72,8 +72,8 @@ function cdp(method: string, params: unknown = {}, sessionId?: string): Promise<
 }
 let buffer = ""
 output.setEncoding("utf8")
-output.on("data", (chunk: string) => {
-  try {
+async function receive(): Promise<void> {
+  for await (const chunk of output) {
     buffer += chunk
     if (Buffer.byteLength(buffer) > 16 * 1024 * 1024) throw new Error("Chromium output exceeds its bound")
     let at: number
@@ -86,6 +86,10 @@ output.on("data", (chunk: string) => {
         pending.delete(message.id); clearTimeout(item.timer)
         if (message.error) item.reject(new Error(String(message.error.message)))
         else item.resolve(message.result)
+        // A pipe chunk can contain a command reply followed by dependent events.
+        // Drain the complete protocol promise chain before forwarding those events;
+        // otherwise clients see execution contexts before their frame-tree reply.
+        await new Promise<void>(resolve => setImmediate(resolve))
       } else if (!message.sessionId && message.method === "Target.targetCreated" && mainTarget && message.params.targetInfo.type === "page" && message.params.targetInfo.targetId !== mainTarget) {
         void cdp("Target.closeTarget", { targetId: message.params.targetInfo.targetId }).catch(fault)
       } else if (message.sessionId && protocol) {
@@ -95,8 +99,9 @@ output.on("data", (chunk: string) => {
         protocol.event(message.method, message.params, message.sessionId === mainSession ? undefined : message.sessionId)
       }
     }
-  } catch (error) { fault(error) }
-})
+  }
+}
+void receive().catch(fault)
 
 async function boot(url: string): Promise<void> {
   mainTarget = (await cdp("Target.createTarget", { url: "about:blank" })).targetId
