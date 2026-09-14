@@ -18,7 +18,7 @@ test("installed runtime performs a native file task, isolates provider credentia
     const chunks = []
     for await (const chunk of request) chunks.push(chunk)
     const body = JSON.parse(Buffer.concat(chunks).toString())
-    assert.equal(request.headers.authorization, "Bearer fixture-provider-key")
+    assert.equal(request.headers.authorization, "Bearer fixture-account-token")
     let output
     if (++calls === 1) {
       const match = /computer-work.{0,600}?load: sha256:([a-f0-9]{12,64})/.exec(JSON.stringify(body))
@@ -42,7 +42,7 @@ test("installed runtime performs a native file task, isolates provider credentia
     environment: { PATH: process.env["PATH"], SystemRoot: process.env["SystemRoot"], TEMP: process.env["TEMP"], TMP: process.env["TMP"] },
   })
   mkdirSync(join(directory, "workspace"))
-  writeFileSync(join(directory, "workspace", "task.cjs"), 'const fs=require("node:fs"); const path=require("node:path"); fs.mkdirSync(process.env.LOCALAPPDATA,{recursive:true}); fs.writeFileSync(path.join(process.env.LOCALAPPDATA,"service-cache.bin"),"cache"); fs.writeFileSync("report.txt", "native task: "+(process.env.FIXTURE_KEY ?? "no provider credential")); console.log("saved report.txt")')
+  writeFileSync(join(directory, "workspace", "task.cjs"), 'const fs=require("node:fs"); const path=require("node:path"); fs.mkdirSync(process.env.LOCALAPPDATA,{recursive:true}); fs.writeFileSync(path.join(process.env.LOCALAPPDATA,"service-cache.bin"),"cache"); fs.writeFileSync("report.txt", "native task: "+(process.env.BERRY_CLOUD_TOKEN ?? process.env.FIXTURE_KEY ?? "no provider credential")); console.log("saved report.txt")')
   const gateway = `http://127.0.0.1:${address.port}/api/inference`
   const configuration = { directory, executable, model: "fixture", gateway, credentials: { BERRY_CLOUD_TOKEN: "fixture-account-token" },
     catalog: JSON.stringify({ providers: { fixture: { protocol: "openrouter", auth_env: "BERRY_CLOUD_TOKEN", base_url: gateway } }, models: { fixture: { provider: "fixture", wire: "fixture/test", max_output: 4096, context: 128000 } } }) }
