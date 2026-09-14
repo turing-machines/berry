@@ -63,6 +63,7 @@ test("Docker resource pair reuses local adapters for files, stdin, exit, reattac
   cpSync(new URL("../dist/adapters", import.meta.url), join(directory, "app", "adapters"), { recursive: true })
   cpSync(new URL("../dist/utils", import.meta.url), join(directory, "app", "utils"), { recursive: true })
   cpSync(new URL("../node_modules/jsonrepair", import.meta.url), join(directory, "app", "node_modules", "jsonrepair"), { recursive: true })
+  writeFileSync(join(directory, "app", "slow-bridge.mjs"), 'await new Promise(resolve => setTimeout(resolve, 750)); await import("./adapters/computer/docker/docker-bridge.js")\n')
   writeFileSync(join(directory, "app", "package.json"), '{"type":"module"}')
   docker(["image", "inspect", "node:24-slim"])
   writeFileSync(join(directory, "Dockerfile"), "FROM node:24-slim\nCOPY app /opt/berry\n")
@@ -88,14 +89,44 @@ test("Docker resource pair reuses local adapters for files, stdin, exit, reattac
     return { text, exit }
   }
   const bytes = Buffer.from("file tool bytes")
-  resources.files.write("/workspace/input.txt", { kind: "file", size: bytes.length, read: () => bytes })
+  await resources.files.write("/workspace/input.txt", { kind: "file", size: bytes.length, read: () => bytes })
+  const latency = { cold: [] as number[], warm: [] as number[] }
+  for (let index = 0; index < 12; index++) {
+    const freshLifetime = new AbortController()
+    const began = performance.now()
+    try {
+      const fresh = await DockerResources.open(sandbox, id, "/opt/berry/adapters/computer/docker/docker-bridge.js", freshLifetime.signal)
+      assert.equal((await fresh.files.read("/workspace/input.txt"))?.kind, "file")
+      latency.cold.push(performance.now() - began)
+    } finally { freshLifetime.abort() }
+    const warm = performance.now()
+    assert.equal((await resources.files.read("/workspace/input.txt"))?.kind, "file")
+    latency.warm.push(performance.now() - warm)
+  }
+  t.diagnostic(JSON.stringify({ fileReadLatencyMs: latency }))
+  // A slow capsule must not stall the shared executor's timers or another resource port.
+  const slowLifetime = new AbortController()
+  const slow = await DockerResources.open(sandbox, id, "/opt/berry/slow-bridge.mjs", slowLifetime.signal)
+  let ticks = 0
+  let completed = false
+  const heartbeat = setInterval(() => { ticks++ }, 10)
+  const reading = Promise.resolve(slow.files.read("/workspace/input.txt")).then(value => { completed = true; return value })
+  try {
+    assert.equal((await resources.files.read("/workspace/input.txt"))?.kind, "file")
+    assert.equal(completed, false, "an unrelated file read completes while the slow port is waiting")
+    assert.equal((await reading)?.kind, "file")
+    assert.ok(ticks >= 5, "physical I/O leaves the event loop available")
+    const pending = Promise.resolve(slow.files.read("/workspace/input.txt"))
+    slowLifetime.abort()
+    await assert.rejects(pending, /abort/i)
+  } finally { clearInterval(heartbeat); slowLifetime.abort(); await reading.catch(() => {}) }
   const reader = await launch("cat /workspace/input.txt; printf ' changed' >> /workspace/input.txt")
   await reader.close()
   assert.equal((await output(reader)).text, "file tool bytes")
-  const file = resources.files.read("/workspace/input.txt")
+  const file = await resources.files.read("/workspace/input.txt")
   assert.ok(file?.kind === "file")
-  assert.equal(Buffer.from(file.read()).toString(), "file tool bytes changed")
-  assert.ok(resources.files.survey!(100).files.some(file => file.path === "input.txt"))
+  assert.equal(Buffer.from(await file.read()).toString(), "file tool bytes changed")
+  assert.ok((await resources.files.survey!(100)).files.some(file => file.path === "input.txt"))
   const echo = await launch("cat")
   assert.equal(await echo.write(Buffer.from("stdin works\n")), 12)
   await echo.close()
@@ -113,23 +144,23 @@ test("Docker resource pair reuses local adapters for files, stdin, exit, reattac
   const original = { request: request(), command: "printf once >> /workspace/count; sleep 20" }
   const detached = await resources.spawn(original, lifetime.signal)
   await detached.close()
-  assert.ok(detached.status?.(), "liveness is observed inside the container")
+  assert.ok(await detached.status?.(), "liveness is observed inside the container")
   detached.release()
   const reopened = await DockerResources.open(sandbox, id, "/opt/berry/adapters/computer/docker/docker-bridge.js", lifetime.signal)
-  assert.ok(reopened.attached().includes(original.request), "a new runtime can discover surviving processes")
+  assert.ok((await reopened.attached()).includes(original.request), "a new runtime can discover surviving processes")
   const attached = await reopened.attach(original.request, lifetime.signal)
   assert.ok(attached)
   assert.equal(attached.attached, true)
   await assert.rejects(attached.write(Buffer.from("x")))
   await attached.stop()
   await output(attached)
-  const count = resources.files.read("/workspace/count")
+  const count = await resources.files.read("/workspace/count")
   assert.ok(count?.kind === "file")
-  assert.equal(Buffer.from(count.read()).toString(), "once")
+  assert.equal(Buffer.from(await count.read()).toString(), "once")
   const replay = await resources.spawn({ command: original.command, request: original.request }, lifetime.signal)
   assert.equal(replay.attached, true, "reordered launch keys still identify the original effect")
   await output(replay)
-  assert.equal(Buffer.from((resources.files.read("/workspace/count") as { read(): Uint8Array }).read()).toString(), "once")
+  assert.equal(Buffer.from(await (await resources.files.read("/workspace/count") as { read(): Uint8Array | Promise<Uint8Array> }).read()).toString(), "once")
   await assert.rejects(resources.spawn({ ...original, command: "echo different" }, lifetime.signal), /different launch/)
   assert.equal(await resources.attach(request(), lifetime.signal), undefined)
   const cancel = new AbortController()
@@ -142,6 +173,9 @@ test("Docker resource pair reuses local adapters for files, stdin, exit, reattac
   const catalog = ModelCatalog.fromText("providers:\n  fixture:\n    protocol: openai\n    auth_env: UNUSED_FIXTURE_KEY\nmodels:\n  fixture:\n    provider: fixture\n    wire: fixture\n    max_output: 128\n")
   let step = 0
   const model: Model = { generate: async context => {
+    for (const message of context.messages.slice(-2)) for (const part of message.content) {
+      if (part.kind === "text" && /"error"\s*:/.test(part.text)) t.diagnostic(`step ${step} receipt: ${part.text.slice(-1200)}`)
+    }
     const call = (tool: string, args: Record<string, string>) => ({ items: [{ kind: "call" as const, tool, arguments: args }], finishReason: "tool" as const })
     switch (step++) {
       case 0: {
@@ -153,12 +187,16 @@ test("Docker resource pair reuses local adapters for files, stdin, exit, reattac
       case 2: return call("exec", { command: "printf ' changed inside Docker' >> /workspace/report.txt" })
       case 3: return call("read_file", { path: "/workspace/report.txt" })
       default:
-        assert.match(JSON.stringify(context.messages), /tool content changed inside Docker/)
+        if (!/tool content changed inside Docker/.test(JSON.stringify(context.messages.slice(-4)))) {
+          t.diagnostic(docker(["exec", sandboxName(id), "cat", "/sys/fs/cgroup/pids.events", "/sys/fs/cgroup/memory.events"]))
+        }
+        assert.match(JSON.stringify(context.messages.slice(-4)), /tool content changed inside Docker/)
         return { items: [{ kind: "text", text: "Docker resource pair verified" }], finishReason: "stop" }
     }
   } }
   const runtime = new Composition({ environment, catalog, models: { create: () => model }, computer: resources, files: resources.files })
   try {
+    await runtime.ready
     await runtime.world.input([{ kind: "text", text: "Write, change and read one file" }])
     assert.equal(step, 5)
     assert.equal(existsSync(environment.BERRY_WORKSPACE), false, "no fallback host workspace")
@@ -168,16 +206,16 @@ test("Docker resource pair reuses local adapters for files, stdin, exit, reattac
     await output(detached)
     await runtime.reset()
     assert.notEqual(runtime.generation, generation)
-    assert.equal(resources.files.read("/workspace/report.txt"), undefined)
-    assert.equal(resources.files.read("/tmp/reset-secret"), undefined)
-    assert.equal(resources.files.read("/tmp/berry-claims"), undefined)
+    assert.equal(await resources.files.read("/workspace/report.txt"), undefined)
+    assert.equal(await resources.files.read("/tmp/reset-secret"), undefined)
+    assert.equal(await resources.files.read("/tmp/berry-claims"), undefined)
     assert.equal(await sandbox.running(id), true, "reset preserves the guardian and placement lease")
     const after = await launch("printf 'fresh runtime'; ps -eo args | sed -n '/^sleep 120$/p'")
     await after.close()
     assert.equal((await output(after)).text, "fresh runtime")
   } finally { await runtime.shutdown() }
   lifetime.abort()
-  assert.throws(() => resources.files.read("/workspace/input.txt"))
+  await assert.rejects(async () => await resources.files.read("/workspace/input.txt"))
   await assert.rejects(launch("true"))
   await sandbox.stop(id)
 })

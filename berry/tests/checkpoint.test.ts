@@ -14,6 +14,7 @@ import { Machine } from "../machine.ts"
 import { exportBundle } from "../memory/bundle.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
+import { setImmediate as yieldHost } from "node:timers/promises"
 
 const setup = (t: test.TestContext) => {
   const root = mkdtempSync(join(tmpdir(), "berry-checkpoint-"))
@@ -30,6 +31,25 @@ const setup = (t: test.TestContext) => {
   const signal = AbortSignal.timeout(10000)
   return { root, state, workspace, memory, machine, checkpoint, signal }
 }
+
+test("checkpoint capture yields during payload writes and cancellation removes only its incomplete destination", async t => {
+  const f = setup(t)
+  const head = f.machine.head.toString()
+  const destination = join(f.root, "interrupted")
+  const cancellation = new AbortController()
+  const capture = f.checkpoint.capture(f.state, f.workspace, destination, cancellation.signal)
+  const rejected = assert.rejects(capture, /stop checkpoint|aborted/)
+  const deadline = AbortSignal.timeout(5000)
+  while (!existsSync(join(destination, "files")) || !readdirSync(join(destination, "files")).length) {
+    await yieldHost(undefined, { signal: deadline })
+  }
+  assert.equal(existsSync(join(destination, "manifest.json")), false, "the manifest cannot publish before payload writes finish")
+  cancellation.abort(new Error("stop checkpoint"))
+  await rejected
+  assert.equal(existsSync(destination), false)
+  assert.equal(new FileHead(f.state).read()?.toString(), head)
+  assert.ok(f.memory.get(f.machine.head))
+})
 
 test("download archive restores through the common checkpoint reader and never overwrites another download", async t => {
   const f = setup(t)

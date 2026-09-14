@@ -1,7 +1,8 @@
-import { execFile, execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { isAbsolute } from "node:path"
 import { DockerSandbox, sandboxName } from "./docker-sandbox.ts"
 import { DOCKER_WIRE_BYTES, packFile, unpackFile } from "./docker-file-value.ts"
+import { DockerFileChannel, FILE_CHANNEL_LIFETIME_MS } from "./docker-file-channel.ts"
 import { parseJson } from "../../../utils/parse-json.cjs"
 import type { Computer, ComputerLaunch, ComputerProcess, ComputerEvent, ProcessStatus } from "../../../world/computer.ts"
 import type { Files, FileStat } from "../../../world/files.ts"
@@ -15,15 +16,19 @@ export class DockerResources implements Computer {
   readonly #bridge: string
   readonly #lifetime: AbortSignal
   readonly #active = new Map<string, DockerProcess>()
+  readonly #fileChannel: DockerFileChannel
 
   private constructor(sandbox: DockerSandbox, id: string, bridge: string, lifetime: AbortSignal) {
     this.#sandbox = sandbox; this.#id = id; this.#bridge = bridge; this.#lifetime = lifetime
+    this.#fileChannel = new DockerFileChannel(() => spawn("docker", this.#args("files"), {
+      env: { PATH: "/usr/local/bin:/usr/bin:/bin" }, stdio: ["pipe", "pipe", "pipe"],
+    }), lifetime)
     this.files = {
-      read: path => { const value = this.#file({ op: "read", path }); return value === null ? undefined : unpackFile(value) },
-      write: (path, value) => { this.#file({ op: "write", path, value: packFile(value) }) },
-      stat: path => { const value = this.#file({ op: "stat", path }); return value === null ? undefined : fileStat(value) },
-      survey: entries => {
-        const value = this.#file({ op: "survey", entries }) as { files: unknown[]; partial: boolean }
+      read: async path => { const value = await this.#file({ op: "read", path }); return value === null ? undefined : unpackFile(value) },
+      write: async (path, value) => { await this.#file({ op: "write", path, value: await packFile(value) }) },
+      stat: async path => { const value = await this.#file({ op: "stat", path }); return value === null ? undefined : fileStat(value) },
+      survey: async entries => {
+        const value = await this.#file({ op: "survey", entries }) as { files: unknown[]; partial: boolean }
         if (!value || !Array.isArray(value.files) || value.files.length > entries || typeof value.partial !== "boolean") throw new Error("invalid Docker survey")
         return { files: value.files.map(fileStat), partial: value.partial }
       },
@@ -38,26 +43,14 @@ export class DockerResources implements Computer {
     return new DockerResources(sandbox, id, bridge, lifetime)
   }
 
-  #args(mode: string, timeoutMs = 5000): string[] {
+  #args(mode: string): string[] {
     this.#lifetime.throwIfAborted()
     return ["--host", `unix://${this.#sandbox.control.socket}`, "exec", "--interactive", "--user", "65534:65534", "--workdir", "/workspace", sandboxName(this.#id),
-      ...(mode === "files" ? ["/usr/bin/timeout", "--signal=KILL", `${Math.ceil(timeoutMs / 1000)}s`] : []), "/usr/local/bin/node", this.#bridge, mode]
+      ...(mode === "files" ? ["/usr/bin/timeout", "--signal=KILL", `${FILE_CHANNEL_LIFETIME_MS / 1000}s`] : []), "/usr/local/bin/node", this.#bridge, mode]
   }
 
-  #file(args: unknown): unknown {
-    const input = JSON.stringify(args) + "\n"
-    if (Buffer.byteLength(input) > DOCKER_WIRE_BYTES) throw new Error("Docker file request exceeds its bound")
-    const result = execFileSync("docker", this.#args("files"), { input, encoding: "utf8", timeout: 7000, maxBuffer: DOCKER_WIRE_BYTES, env: { PATH: "/usr/local/bin:/usr/bin:/bin" }, stdio: ["pipe", "pipe", "pipe"] })
-    return this.#reply(result)
-  }
-
-  #reply(result: string): unknown {
-    this.#lifetime.throwIfAborted()
-    const reply = parseJson(result) as { value?: unknown; error?: string }
-    if (!reply || typeof reply !== "object") throw new Error("invalid Docker file response")
-    if (reply.error !== undefined) throw new Error(String(reply.error))
-    if (!("value" in reply)) throw new Error("invalid Docker file response")
-    return reply.value
+  async #file(args: unknown, timeoutMs = 7000): Promise<unknown> {
+    return this.#fileChannel.request(args, timeoutMs)
   }
 
   async spawn(launch: ComputerLaunch, lifetime: AbortSignal): Promise<ComputerProcess> {
@@ -67,18 +60,11 @@ export class DockerResources implements Computer {
   async reset(): Promise<void> {
     await Promise.all([...this.#active.values()].map(process => process.stop()))
     // The trusted guardian and its lease stay alive; only tenant resources reset.
-    // Erasing a large tree must not block the runtime's IPC or admission loop.
-    const result = await new Promise<string>((resolve, reject) => {
-      const child = execFile("docker", this.#args("files", 30_000), { encoding: "utf8", timeout: 32_000, maxBuffer: DOCKER_WIRE_BYTES,
-        signal: this.#lifetime, env: { PATH: "/usr/local/bin:/usr/bin:/bin" } }, (error, stdout) => error ? reject(error) : resolve(stdout))
-      child.stdin!.on("error", () => {})
-      child.stdin!.end('{"op":"reset"}\n')
-    })
-    this.#reply(result)
+    await this.#file({ op: "reset" }, 32_000)
   }
 
-  attached(): readonly string[] {
-    const value = this.#file({ op: "attached" })
+  async attached(): Promise<readonly string[]> {
+    const value = await this.#file({ op: "attached" })
     if (!Array.isArray(value) || value.length > 10_000 || value.some(id => typeof id !== "string" || !identity.test(id))) throw new Error("invalid Docker process inventory")
     return value
   }
@@ -86,7 +72,7 @@ export class DockerResources implements Computer {
   async attach(request: string, lifetime: AbortSignal): Promise<ComputerProcess | undefined> {
     lifetime.throwIfAborted()
     if (!identity.test(request)) throw new Error("invalid Docker process identity")
-    if (!this.files.stat!(`/tmp/berry-journal/${request}/pid`)) return undefined
+    if (!await this.files.stat!(`/tmp/berry-journal/${request}/pid`)) return undefined
     return this.#connect({ request, attach: true }, lifetime)
   }
 
@@ -99,7 +85,7 @@ export class DockerResources implements Computer {
     const input = JSON.stringify(launch) + "\n"
     if (Buffer.byteLength(input) > DOCKER_WIRE_BYTES) throw new Error("Docker launch exceeds its bound")
     const child = spawn("docker", this.#args("process"), { env: { PATH: "/usr/local/bin:/usr/bin:/bin" }, stdio: ["pipe", "pipe", "pipe"] })
-    const held = new DockerProcess(child, launch.request, signal, () => this.#active.delete(launch.request), () => this.#sandbox.stop(this.#id), () => processStatus(this.#file({ op: "status", request: launch.request })))
+    const held = new DockerProcess(child, launch.request, signal, () => this.#active.delete(launch.request), () => this.#sandbox.stop(this.#id))
     this.#active.set(launch.request, held)
     child.stdin.write(input)
     try { await held.ready; signal.throwIfAborted(); return held } catch (error) { try { await held.stop() } finally { held.release() }; throw error }
@@ -123,7 +109,6 @@ class DockerProcess implements ComputerProcess {
   readonly #signal: AbortSignal
   readonly #detached: () => void
   readonly #fallback: () => Promise<void>
-  readonly #status: () => ProcessStatus | undefined
   readonly #queue: ComputerEvent[] = []
   readonly #pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>()
   #serial = 0
@@ -134,9 +119,8 @@ class DockerProcess implements ComputerProcess {
   #stop: Promise<void> | undefined
   readonly #abort = (): void => { void this.stop().finally(() => this.release()).catch(() => {}) }
 
-  constructor(child: ChildProcessWithoutNullStreams, identity: string, signal: AbortSignal, detached: () => void, fallback: () => Promise<void>, status: () => ProcessStatus | undefined) {
+  constructor(child: ChildProcessWithoutNullStreams, identity: string, signal: AbortSignal, detached: () => void, fallback: () => Promise<void>) {
     this.#child = child; this.#identity = identity; this.#signal = signal; this.#detached = detached; this.#fallback = fallback
-    this.#status = status
     child.stderr.resume()
     child.stdin.on("error", () => {})
     this.ready = new Promise<void>((resolve, reject) => {
@@ -221,7 +205,10 @@ class DockerProcess implements ComputerProcess {
     return Number(result)
   }
   async close(): Promise<void> { if (!this.#ended) await this.#request("close") }
-  status(): ProcessStatus | undefined { return this.#ended || this.#released ? undefined : this.#status() }
+  async status(): Promise<ProcessStatus | undefined> {
+    if (this.#ended || this.#released) return undefined
+    return processStatus(await this.#request("status"))
+  }
   async *events(): AsyncIterable<ComputerEvent> {
     while (!this.#released) {
       const event = this.#queue.shift()

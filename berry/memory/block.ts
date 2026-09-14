@@ -13,11 +13,18 @@ export const edgeSet = (edges: Iterable<Address>): readonly Address[] => {
 /** One immutable memory value: uninterpreted bytes and graph edges. */
 export class Block {
   readonly edges: readonly Address[]
-  readonly #data: Uint8Array
+  readonly #encoded: Uint8Array
+  readonly #dataOffset: number
+  #address: Address | undefined
 
   constructor(data: Uint8Array, edges: Iterable<Address>) {
-    this.#data = data.slice()
     this.edges = edgeSet(edges)
+    if (this.edges.length > 0xffffffff) throw new Error("block has too many edges")
+    this.#dataOffset = HEADER + this.edges.length * ADDRESS_BYTES
+    this.#encoded = new Uint8Array(this.#dataOffset + data.length)
+    new DataView(this.#encoded.buffer).setUint32(0, this.edges.length)
+    for (const [at, edge] of this.edges.entries()) this.#encoded.set(edge.bytes(), HEADER + at * ADDRESS_BYTES)
+    this.#encoded.set(data, this.#dataOffset)
     Object.freeze(this)
   }
 
@@ -27,29 +34,28 @@ export class Block {
     const body = HEADER + count * ADDRESS_BYTES
     if (body > encoded.length) throw new Error("block edge table is truncated")
     const edges = Array.from({ length: count }, (_, at) => new Address(encoded.subarray(HEADER + at * ADDRESS_BYTES, HEADER + (at + 1) * ADDRESS_BYTES)))
-    const block = new Block(encoded.slice(body), edges)
+    const block = new Block(encoded.subarray(body), edges)
     if (!Address.same(block.edges, edges)) throw new Error("block edges are not a canonical set")
     return block
   }
 
   get address(): Address {
-    return Address.hash(this.bytes())
+    return this.#address ??= Address.hash(this.#encoded)
+  }
+
+  get dataSize(): number {
+    return this.#encoded.length - this.#dataOffset
   }
 
   data(): Uint8Array {
-    return this.#data.slice()
+    return this.#encoded.slice(this.#dataOffset)
   }
 
   bytes(): Uint8Array {
-    if (this.edges.length > 0xffffffff) throw new Error("block has too many edges")
-    const out = new Uint8Array(HEADER + this.edges.length * ADDRESS_BYTES + this.#data.length)
-    new DataView(out.buffer).setUint32(0, this.edges.length)
-    for (const [at, edge] of this.edges.entries()) out.set(edge.bytes(), HEADER + at * ADDRESS_BYTES)
-    out.set(this.#data, HEADER + this.edges.length * ADDRESS_BYTES)
-    return out
+    return this.#encoded.slice()
   }
 
   equals(other: Block): boolean {
-    return equalBytes(this.bytes(), other.bytes())
+    return this === other || equalBytes(this.#encoded, other.#encoded)
   }
 }

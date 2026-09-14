@@ -29,7 +29,7 @@ export interface ComputerProcess {
   /** A reader over a journal another machine launched: its stdin is not held, so a write is refused. */
   readonly attached?: true
   /** The process's status as the computer sees it now; absent when the computer cannot see its processes. */
-  status?(): ProcessStatus | undefined
+  status?(): ProcessStatus | undefined | Promise<ProcessStatus | undefined>
   write(bytes: Uint8Array, signal?: AbortSignal): Promise<number>
   close(): Promise<void>
   events(): AsyncIterable<ComputerEvent>
@@ -46,6 +46,6 @@ export interface Computer {
   /** The attached command language and environment, projected by the connected tools. */
   readonly description?: string
   spawn(launch: ComputerLaunch, lifetime: AbortSignal): Promise<ComputerProcess>
-  attached?(): readonly string[]
+  attached?(): readonly string[] | Promise<readonly string[]>
   attach?(identity: string, lifetime: AbortSignal): Promise<ComputerProcess | undefined>
 }

@@ -44,7 +44,64 @@ const directory = (...entries: readonly (readonly [string, FileValue])[]): FileV
   entries: Object.freeze(entries.map(([name, value]) => Object.freeze({ name, value }))),
 })
 
-test("FileSystem confines paths, rejects symbolic links, and atomically replaces files", () => {
+test("asynchronous file completion preserves edit ordering and does not block another machine", async () => {
+  const memory = volatileMemory()
+  let content = file("alpha\nbeta\n")
+  let entered!: () => void
+  let release!: () => void
+  const writing = new Promise<void>(resolve => { entered = resolve })
+  const released = new Promise<void>(resolve => { release = resolve })
+  let writes = 0
+  const tools = new FileTools({
+    read: async () => content,
+    write: async (_path, value) => {
+      if (++writes === 1) { entered(); await released }
+      content = value
+    },
+  }, limits)
+  const call = (owner: FileTools, name: string, args: Json, visible: readonly Address[] = []) => {
+    const tool = selected(owner, name)
+    return tool.execute(memory, invocation(memory, tool, materialize(memory, context(visible), args, name)))
+  }
+  const before = await call(tools, "read_file", { path: "note.txt" })
+  const first = call(tools, "edit_file", { path: "note.txt", from: reference(before), edits: [{ old: "alpha", new: "ALPHA" }] }, [before])
+  await writing
+  const second = call(tools, "edit_file", { path: "note.txt", from: reference(before), edits: [{ old: "beta", new: "BETA" }] }, [before])
+  const stale = assert.rejects(second, /from does not name the standing content/)
+  try {
+    const other = new FileTools({ read: async () => file("independent"), write: async () => {} }, limits)
+    const read = await call(other, "read_file", { path: "note.txt" })
+    assert.equal(text(memory.get(read)!.data()), "independent")
+    assert.equal(writes, 1, "the second edit cannot observe an uncommitted predecessor")
+  } finally { release() }
+  await Promise.all([first, stale])
+  assert.equal(content.kind === "file" && text(await content.read()), "ALPHA\nbeta\n")
+  const current = await call(tools, "read_file", { path: "note.txt" })
+  await call(tools, "edit_file", { path: "note.txt", from: reference(current), edits: [{ old: "beta", new: "BETA" }] }, [current])
+  assert.equal(content.kind === "file" && text(await content.read()), "ALPHA\nBETA\n")
+})
+
+test("a rejected asynchronous write is not acknowledged and does not poison the file queue", async () => {
+  const memory = volatileMemory()
+  let content: FileValue | undefined
+  let fail = true
+  const tools = new FileTools({ read: async () => content, write: async (_path, value) => {
+    await Promise.resolve()
+    if (fail) throw new Error("physical write failed")
+    content = value
+  } }, limits)
+  const write = selected(tools, "write_file")
+  const call = () => write.execute(memory, invocation(memory, write, materialize(memory, context(), { path: "note.txt", text: "durable" }, "write")))
+  await assert.rejects(call(), /physical write failed/)
+  assert.equal(content, undefined)
+  fail = false
+  await call()
+  const read = selected(tools, "read_file")
+  const address = await read.execute(memory, invocation(memory, read, materialize(memory, context(), { path: "note.txt" }, "read")))
+  assert.equal(text(memory.get(address)!.data()), "durable")
+})
+
+test("FileSystem confines paths, rejects symbolic links, and atomically replaces files", async () => {
   const root = mkdtempSync(join(tmpdir(), "berry-files-"))
   const outside = mkdtempSync(join(tmpdir(), "berry-outside-"))
   try {
@@ -52,25 +109,25 @@ test("FileSystem confines paths, rejects symbolic links, and atomically replaces
     symlinkSync(outside, join(root, "escape"))
     const files = new FileSystem({ root, spellings: { "/workspace": root } })
 
-    assert.throws(() => files.read("../secret"), /escapes its root/)
-    assert.throws(() => files.read("escape/secret"), /parent is not a directory/)
+    await assert.rejects(async () => await files.read("../secret"), /escapes its root/)
+    await assert.rejects(async () => await files.read("escape/secret"), /parent is not a directory/)
     const unconfined = new FileSystem({ root, confinement: "/" })
-    const secret = unconfined.read(join(outside, "secret"))
-    assert.equal(secret?.kind === "file" ? text(secret.read()) : undefined, "outside", "the host as sandbox: the file port reaches what the shell reaches")
-    unconfined.write("relative.txt", file("in the workspace"))
-    assert.equal(unconfined.read(join(root, "relative.txt"))?.kind, "file", "relative paths still resolve in the workspace")
+    const secret = await unconfined.read(join(outside, "secret"))
+    assert.equal(secret?.kind === "file" ? text(await secret.read()) : undefined, "outside", "the host as sandbox: the file port reaches what the shell reaches")
+    await unconfined.write("relative.txt", file("in the workspace"))
+    assert.equal((await unconfined.read(join(root, "relative.txt")))?.kind, "file", "relative paths still resolve in the workspace")
     assert.throws(() => new FileSystem({ root, confinement: outside }), /root must lie within its confinement/)
-    files.write("/workspace/nested/value.txt", file("first"))
-    files.write("nested/value.txt", file("second"))
-    const observed = files.read("nested/value.txt")
+    await files.write("/workspace/nested/value.txt", file("first"))
+    await files.write("nested/value.txt", file("second"))
+    const observed = await files.read("nested/value.txt")
     assert.equal(observed?.kind, "file")
-    assert.equal(observed?.kind === "file" ? text(observed.read()) : undefined, "second")
+    assert.equal(observed?.kind === "file" ? text(await observed.read()) : undefined, "second")
 
     const changed: FileValue = { kind: "file", size: 1, read: () => bytes("changed") }
-    assert.throws(() => files.write("nested/value.txt", changed), /file changed while writing/)
-    assert.equal(text((files.read("nested/value.txt") as Extract<FileValue, { kind: "file" }>).read()), "second")
-    assert.throws(() => files.write("rejected", directory(["child", changed])), /file changed while writing/)
-    assert.equal(files.read("rejected"), undefined)
+    await assert.rejects(async () => await files.write("nested/value.txt", changed), /file changed while writing/)
+    assert.equal(text(await (await files.read("nested/value.txt") as Extract<FileValue, { kind: "file" }>).read()), "second")
+    await assert.rejects(async () => await files.write("rejected", directory(["child", changed])), /file changed while writing/)
+    assert.equal(await files.read("rejected"), undefined)
   } finally {
     rmSync(root, { recursive: true, force: true })
     rmSync(outside, { recursive: true, force: true })
@@ -125,13 +182,13 @@ test("file tools admit exact bytes, compare edits, and round-trip directory grap
     const { replaced: _stood, note: _road, ...same } = receipt
     assert.deepEqual(replayed, { ...same, note: "every edit already stood; note.txt was not written" }, "a replay names the same file and says nothing changed, and names nothing replaced")
 
-    files.write("note.txt", file("concurrent"))
+    await files.write("note.txt", file("concurrent"))
     const standing = reference(memory.append(bytes("concurrent"), []))
     await assert.rejects(edit.execute(memory, invocation(memory, edit, editArgument)), new RegExp(`edit_file refused: from does not name the standing content of note\\.txt; the standing content is "${standing}" \\(10 bytes\\): pass that reference as from, with old copied from the lines this window shows of the file; read_file the region again only when no window of it stands here`), "a stale from is refused with the standing reference, the literal repair")
     const receiptAsFrom = materialize(memory, context([edited]), { path: "note.txt", from: reference(edited), edits: [{ old: "beta", new: "BETA" }] }, "edit_file arguments")
     await assert.rejects(edit.execute(memory, invocation(memory, edit, receiptAsFrom)), new RegExp(`refused: from does not name the standing content of note\\.txt; the standing content is "${standing}" \\(10 bytes\\)`), "a from that is not the file names the stale compare value, not a copying error")
 
-    files.write("source", directory(
+    await files.write("source", directory(
       ["a.txt", file("A")],
       ["nested", directory(["b.txt", file("B")])],
     ))
@@ -149,12 +206,12 @@ test("file tools admit exact bytes, compare edits, and round-trip directory grap
     const copyArgument = materialize(memory, context([graph]), { path: "copy", from: reference(graph) }, "export_directory arguments")
     assert.equal((await exportDirectory.execute(memory, invocation(memory, exportDirectory, copyArgument))).toString(), graph.toString())
     assert.equal((await exportDirectory.execute(memory, invocation(memory, exportDirectory, copyArgument))).toString(), graph.toString())
-    const copied = files.read("copy")
+    const copied = await files.read("copy")
     assert.equal(copied?.kind, "directory")
     const nested = copied?.kind === "directory" ? copied.entries.find((entry) => entry.name === "nested")?.value : undefined
     const nestedFile = nested?.kind === "directory" ? nested.entries[0]?.value : undefined
-    assert.equal(nestedFile?.kind === "file" ? text(nestedFile.read()) : undefined, "B")
-    files.write("copy/extra.txt", file("extra"))
+    assert.equal(nestedFile?.kind === "file" ? text(await nestedFile.read()) : undefined, "B")
+    await files.write("copy/extra.txt", file("extra"))
     await assert.rejects(exportDirectory.execute(memory, invocation(memory, exportDirectory, copyArgument)), /export_directory refused: copy already stands with different content; remove it with exec using the attached shell or export to another path/)
     const fileAsGraph = materialize(memory, context([observed]), { path: "elsewhere", from: reference(observed) }, "export_directory arguments")
     await assert.rejects(exportDirectory.execute(memory, invocation(memory, exportDirectory, fileAsGraph)), new RegExp(`export_directory\\.from must name a directory graph as import_directory returned it; ${reference(observed)} is not one \\(11 bytes, 0 edges\\)`))
@@ -313,7 +370,7 @@ test("edit_file climbs the anchor ladder: line endings, trailing whitespace, ind
   const memory = volatileMemory()
   const source = "function f() {\n    if (ready) {\n        run();   \n    }\n}\nconst s = “quoted” — done\n"
   let standing = source
-  const files: Files = { read: () => file(standing), write: (_path, value) => { if (value.kind === "file") standing = text(value.read()) } }
+  const files: Files = { read: () => file(standing), write: async (_path, value) => { if (value.kind === "file") standing = text(await value.read()) } }
   assert.equal(await applied(files, memory, "a.ts", [{ old: "if (ready) {\r\n        run();   \r\n    }", new: "if (ready) { go(); }" }]), "function f() {\n    if (ready) { go(); }\n}\nconst s = “quoted” — done\n", "CRLF in old matches LF in the file")
   standing = source
   assert.equal(await applied(files, memory, "a.ts", [{ old: "        run();", new: "        stop();" }]), source.replace("run();", "stop();"), "an exact substring wins before any forgiving pass")
@@ -331,12 +388,12 @@ test("edit_file refusals teach: the closest lines for an absent anchor, the site
   const memory = volatileMemory()
   const source = "alpha one\nbeta two\ngamma three\nbeta two\n"
   let standing = source
-  const files: Files = { read: () => file(standing), write: (_path, value) => { if (value.kind === "file") standing = text(value.read()) } }
+  const files: Files = { read: () => file(standing), write: async (_path, value) => { if (value.kind === "file") standing = text(await value.read()) } }
   await assert.rejects(applied(files, memory, "b.txt", [{ old: "gamma tree", new: "x" }]), /old text does not occur; the closest text is at line 3, column 1: "gamma three" \(the file has "h" where old has nothing\); copy the file's text exactly/)
   await assert.rejects(applied(files, memory, "b.txt", [{ old: "alpha one\nbeta tw0", new: "x" }]), /the closest lines are lines 1-2 \(they hold \d+% of old's text\); they part first at line 2: the file has "beta two", old has "beta tw0", copy them exactly:\n1\talpha one\n2\tbeta two/)
   const paragraph = "He said no more, but we have always been unusually communicative in a reserved way, and I understood that he meant a great deal more than that. " + "In consequence I am inclined to reserve all judgments. ".repeat(20)
   let longLine = paragraph
-  const prose: Files = { read: () => file(longLine), write: (_path, value) => { if (value.kind === "file") longLine = text(value.read()) } }
+  const prose: Files = { read: () => file(longLine), write: async (_path, value) => { if (value.kind === "file") longLine = text(await value.read()) } }
   await assert.rejects(applied(prose, memory, "p.tex", [{ old: "unusually open in a reserved way", new: "x" }]), /closest text is at line 1, column 42: "unusually communicative in a reserved way" \(old says "open" where the file says "communicative"\)/)
   // A long old that begins mid-line is aligned within the line that holds it, whatever its length: the refusal names
   // the column and the one place it parts, never two line heads (overfull-hbox 2026-09-10: a 614-character old).
@@ -362,7 +419,7 @@ test("overlapping edits refuse atomically and teach a combined replacement again
   const original = "head\nalpha\nbeta\ntail\n"
   let standing = original
   let writes = 0
-  const files: Files = { read: () => file(standing), write: (_path, value) => { if (value.kind === "file") { standing = text(value.read()); writes += 1 } } }
+  const files: Files = { read: () => file(standing), write: async (_path, value) => { if (value.kind === "file") { standing = text(await value.read()); writes += 1 } } }
   await assert.rejects(applied(files, memory, "batch.txt", [
     { old: "alpha\nbeta", new: "ALPHA\nbeta" },
     { old: "beta", new: "BETA" },
@@ -468,7 +525,7 @@ test("an image a connected result returns reaches the window as an image part wi
 test("a write_file receipt names the file Block, its path, size and outcome, and edit_file takes that Block as its compare value", async () => {
   const memory = volatileMemory()
   let standing = ""
-  const files: Files = { read: (path) => path === "note.txt" && standing !== "" ? file(standing) : undefined, write: (_path, value) => { if (value.kind === "file") standing = text(value.read()) } }
+  const files: Files = { read: (path) => path === "note.txt" && standing !== "" ? file(standing) : undefined, write: async (_path, value) => { if (value.kind === "file") standing = text(await value.read()) } }
   const tools = new FileTools(files, limits)
   const processor = new Processor(memory, { resultBytes: 1_000_000, tools: tools.tools })
   const origin = processor.origin(descriptor(memory, tools.tools), memory.append(bytes("value"), []))
@@ -512,7 +569,7 @@ const receiptOf = (memory: Memory, address: Address): Record<string, Json> => de
 test("write_file creates: a standing file is changed by edit_file or replaced whole by naming its standing content, and every refusal carries the literal reference", async () => {
   const memory = volatileMemory()
   let standing = "one\n"
-  const files: Files = { read: (path) => path === "note.txt" && standing !== "" ? file(standing) : undefined, write: (_path, value) => { if (value.kind === "file") standing = text(value.read()) } }
+  const files: Files = { read: (path) => path === "note.txt" && standing !== "" ? file(standing) : undefined, write: async (_path, value) => { if (value.kind === "file") standing = text(await value.read()) } }
   const write = selected(new FileTools(files, limits), "write_file")
   const call = (args: Json, visible: readonly Address[] = []) => write.execute(memory, invocation(memory, write, materialize(memory, context(visible), args, "write_file arguments")))
   const one = memory.append(bytes("one\n"), [])
@@ -537,7 +594,7 @@ test("write_file creates: a standing file is changed by edit_file or replaced wh
 test("the author's own content needs no standing proof: a path standing with what this tool last wrote there is replaced without replace", async () => {
   const memory = volatileMemory()
   let standing = ""
-  const files: Files = { read: (path) => path === "note.txt" && standing !== "" ? file(standing) : undefined, write: (_path, value) => { if (value.kind === "file") standing = text(value.read()) } }
+  const files: Files = { read: (path) => path === "note.txt" && standing !== "" ? file(standing) : undefined, write: async (_path, value) => { if (value.kind === "file") standing = text(await value.read()) } }
   const tools = new FileTools(files, limits)
   const write = selected(tools, "write_file")
   const edit = selected(tools, "edit_file")
@@ -570,7 +627,7 @@ test("a refusal for an absent path names what stands nearest, and a placeholder 
   await assert.rejects(call(read, { path: "src/kno.py" }), /filesystem value does not stand: src\/kno\.py; src holds knot\.py, kn_util\.py, README/, "the directory's entries, those sharing the name's beginning first")
   await assert.rejects(call(read, { path: "elsewhere/x.py" }), /does not stand: elsewhere\/x\.py; its directory elsewhere does not stand either/)
   let standing = "one\n"
-  const files: Files = { read: (path) => path === "note.txt" && standing !== "" ? file(standing) : undefined, write: (_path, value) => { if (value.kind === "file") standing = text(value.read()) } }
+  const files: Files = { read: (path) => path === "note.txt" && standing !== "" ? file(standing) : undefined, write: async (_path, value) => { if (value.kind === "file") standing = text(await value.read()) } }
   const write = selected(new FileTools(files, limits), "write_file")
   await assert.rejects(call(write, { path: "note.txt", text: "two\n", replace: null }), /already stands/, "a null replace is no replace")
   assert.equal(receiptOf(memory, await call(write, { path: "note.txt", text: "one\n", from: "" }))["outcome"], "stood", "an empty from is no from")
@@ -583,7 +640,7 @@ test("a refusal for an absent path names what stands nearest, and a placeholder 
 test("from names content: a write receipt or a call argument given as from is refused with the content it names", async () => {
   const memory = volatileMemory()
   let standing = ""
-  const files: Files = { read: (path) => path === "note.txt" && standing !== "" ? file(standing) : undefined, write: (_path, value) => { if (value.kind === "file") standing = text(value.read()) } }
+  const files: Files = { read: (path) => path === "note.txt" && standing !== "" ? file(standing) : undefined, write: async (_path, value) => { if (value.kind === "file") standing = text(await value.read()) } }
   const write = selected(new FileTools(files, limits), "write_file")
   const call = (args: Json, visible: readonly Address[] = []) => write.execute(memory, invocation(memory, write, materialize(memory, context(visible), args, "write_file arguments")))
   const content = memory.append(bytes("hello\n"), [])

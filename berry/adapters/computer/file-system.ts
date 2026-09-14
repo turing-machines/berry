@@ -1,7 +1,10 @@
 import { compareText } from "../../utils/text.ts"
-import { closeSync, constants, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeSync } from "node:fs"
+import { constants, lstatSync, mkdirSync, realpathSync, type Stats } from "node:fs"
+import { lstat, mkdir, mkdtemp, open, opendir, rename, rm } from "node:fs/promises"
 import { dirname, isAbsolute, relative, resolve, sep, join, parse } from "node:path"
-import type { Files, FileStat, FileValue } from "../../world/files.ts"
+import type { Files, FileLimits, FileStat, FileValue } from "../../world/files.ts"
+import { FileIo } from "../resources/file-io.ts"
+import { readFileSnapshot } from "../resources/file-snapshot.ts"
 
 export type FileSystemOptions = Readonly<{
   /** Where relative paths resolve: the workspace. */
@@ -10,6 +13,10 @@ export type FileSystemOptions = Readonly<{
   spellings?: Readonly<Record<string, string>>
   /** The directory no path may leave; the root itself unless the host is the sandbox, when it is the host's root. */
   confinement?: string | false
+  /** Physical traversal bounds, applied before returning a directory value. */
+  limits?: Pick<FileLimits, "entries" | "depth">
+  /** Share one admission owner across adapters in the same physical executor. */
+  io?: FileIo
 }>
 
 
@@ -23,9 +30,13 @@ export class FileSystem implements Files {
   readonly #root: string
   readonly #confinement: string | false
   readonly #spellings: readonly (readonly [string, string])[]
-  #temporary = 0
+  readonly #limits: Pick<FileLimits, "entries" | "depth">
+  readonly #io: FileIo
 
   constructor(options: FileSystemOptions) {
+    this.#io = options.io ?? new FileIo()
+    this.#limits = Object.freeze({ entries: 10_000, depth: 64, ...options.limits })
+    if (Object.values(this.#limits).some(value => !Number.isSafeInteger(value) || value < 1)) throw new Error("filesystem traversal bounds must be positive")
     const root = resolve(options.root)
     if (options.create === true) mkdirSync(root, { recursive: true })
     const stat = lstatSync(root)
@@ -41,61 +52,56 @@ export class FileSystem implements Files {
     }).sort(([left], [right]) => right.length - left.length))
   }
 
-  read(path: string): FileValue | undefined {
+  async read(path: string): Promise<FileValue | undefined> {
     const target = this.#target(path)
-    try { return this.#read(target, path) } catch (error) {
+    try { return await this.#io.observe(this, () => this.#read(target, path)) } catch (error) {
       if (FileSystem.#missing(error)) return undefined
       throw error
     }
   }
 
-  write(path: string, value: FileValue): void {
+  async write(path: string, value: FileValue): Promise<void> {
     const target = this.#target(path)
     const parent = dirname(target)
-    this.#parents(parent, path)
-    const standing = existsSync(target) ? lstatSync(target) : undefined
-    if (standing?.isSymbolicLink() === true) throw new Error(`filesystem destination is a symbolic link: ${path}`)
-    if (value.kind === "file") {
-      if (standing !== undefined && !standing.isFile()) throw new Error(`filesystem destination is not a file: ${path}`)
-      const temporary = this.#temporaryPath(parent)
-      try {
-        this.#writeFile(temporary, value)
-        renameSync(temporary, target)
-      } catch (error) {
-        rmSync(temporary, { force: true })
-        throw error
-      }
-      return
-    }
-    if (standing !== undefined) throw new Error(`filesystem directory destination already stands: ${path}`)
-    const temporary = this.#temporaryPath(parent)
+    // mkdtemp gives each writer its own staging namespace. A collision or a
+    // failed open can never cause cleanup to unlink another writer's staging file.
+    const staging = await this.#io.observe(this, async () => {
+      await this.#parents(parent, path)
+      const standing = await lstat(target).catch(error => { if (FileSystem.#missing(error)) return undefined; throw error })
+      if (standing?.isSymbolicLink() === true) throw new Error(`filesystem destination is a symbolic link: ${path}`)
+      if (value.kind === "file" && standing !== undefined && !standing.isFile()) throw new Error(`filesystem destination is not a file: ${path}`)
+      if (value.kind === "directory" && standing !== undefined) throw new Error(`filesystem directory destination already stands: ${path}`)
+      return mkdtemp(join(parent, ".berry-write-"))
+    })
+    const temporary = join(staging, "value")
     try {
-      mkdirSync(temporary)
-      this.#writeDirectory(temporary, value)
-      renameSync(temporary, target)
-    } catch (error) {
-      rmSync(temporary, { recursive: true, force: true })
-      throw error
-    }
+      if (value.kind === "file") await this.#writeFile(temporary, value)
+      else { await mkdir(temporary); await this.#writeDirectory(temporary, value) }
+      await this.#ancestors(target, path)
+      await rename(temporary, target)
+    } finally { await rm(staging, { recursive: true, force: true }) }
   }
 
-  #read(path: string, spoken: string): FileValue {
-    this.#ancestors(path, spoken)
-    const stat = lstatSync(path)
+  async #read(path: string, spoken: string, budget = { entries: this.#limits.entries }, depth = 0): Promise<FileValue> {
+    if (depth > this.#limits.depth) throw new Error("filesystem tree exceeds its depth bound")
+    await this.#ancestors(path, spoken)
+    const stat = await lstat(path)
     if (stat.isSymbolicLink()) throw new Error(`filesystem value is a symbolic link: ${spoken}`)
     if (stat.isFile()) {
-      return Object.freeze({ kind: "file", size: stat.size, read: () => this.#readBytes(path, spoken, stat.size) })
+      return Object.freeze({ kind: "file", size: stat.size, read: () => this.#readBytes(path, spoken, stat) })
     }
     if (!stat.isDirectory()) throw new Error(`filesystem value has unsupported kind: ${spoken}`)
-    const entries = readdirSync(path, { withFileTypes: true }).sort((left, right) => compareText(left.name, right.name)).map((entry) => {
+    const entries: { name: string; value: FileValue }[] = []
+    for await (const entry of await opendir(path)) {
+      if (--budget.entries < 0) throw new Error("filesystem tree exceeds its entries bound")
       this.#segment(entry.name)
       const child = `${spoken.replace(/\/$/, "")}/${entry.name}`
-      return Object.freeze({ name: entry.name, value: this.#read(resolve(path, entry.name), child) })
-    })
-    return Object.freeze({ kind: "directory", entries: Object.freeze(entries) })
+      entries.push(Object.freeze({ name: entry.name, value: await this.#read(resolve(path, entry.name), child, budget, depth + 1) }))
+    }
+    return Object.freeze({ kind: "directory", entries: Object.freeze(entries.sort((left, right) => compareText(left.name, right.name))) })
   }
 
-  #writeDirectory(path: string, value: Extract<FileValue, { kind: "directory" }>): void {
+  async #writeDirectory(path: string, value: Extract<FileValue, { kind: "directory" }>): Promise<void> {
     const names = new Set<string>()
     for (const entry of [...value.entries].sort((left, right) => compareText(left.name, right.name))) {
       this.#segment(entry.name)
@@ -103,84 +109,92 @@ export class FileSystem implements Files {
       names.add(entry.name)
       const target = resolve(path, entry.name)
       if (entry.value.kind === "file") {
-        this.#writeFile(target, entry.value)
+        await this.#writeFile(target, entry.value)
       }
       else {
-        mkdirSync(target)
-        this.#writeDirectory(target, entry.value)
+        await mkdir(target)
+        await this.#writeDirectory(target, entry.value)
       }
     }
   }
 
-  #writeFile(path: string, value: Extract<FileValue, { kind: "file" }>): void {
-    const bytes = value.read()
+  async #writeFile(path: string, value: Extract<FileValue, { kind: "file" }>): Promise<void> {
+    // Sources may themselves read through this admission owner. Resolve them
+    // before taking a destination slot; nested leases would deadlock a copy.
+    this.#io.assertTransferSize(value.size)
+    const bytes = await value.read()
     if (bytes.length !== value.size) throw new Error(`filesystem file changed while writing: expected ${value.size} bytes, read ${bytes.length}`)
-    const handle = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)
+    await this.#io.transfer(this, bytes.length, () => this.#writeBytes(path, bytes))
+  }
+
+  async #writeBytes(path: string, bytes: Uint8Array): Promise<void> {
+    const handle = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)
     try {
       let at = 0
-      while (at < bytes.length) at += writeSync(handle, bytes, at)
-      fsyncSync(handle)
+      while (at < bytes.length) {
+        const { bytesWritten } = await handle.write(bytes, at, Math.min(256 * 1024, bytes.length - at), at)
+        if (!bytesWritten) throw new Error("filesystem write made no progress")
+        at += bytesWritten
+      }
+      await handle.sync()
     } finally {
-      closeSync(handle)
+      await handle.close()
     }
   }
 
-  #readBytes(path: string, spoken: string, size: number): Uint8Array {
-    this.#ancestors(path, spoken)
-    const stat = lstatSync(path)
-    if (stat.isSymbolicLink() || !stat.isFile()) throw new Error(`filesystem value is no longer a file: ${spoken}`)
-    if (stat.size !== size) throw new Error(`filesystem file changed before reading: ${spoken}`)
-    const handle = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW)
-    try {
-      const bytes = new Uint8Array(readFileSync(handle))
-      if (bytes.length !== size) throw new Error(`filesystem file changed while reading: ${spoken}`)
-      return bytes
-    } finally {
-      closeSync(handle)
-    }
+  async #readBytes(path: string, spoken: string, observed: Stats): Promise<Uint8Array> {
+    return this.#io.transfer(this, observed.size, () => this.#readObservedBytes(path, spoken, observed))
   }
 
-  #temporaryPath(parent: string): string {
-    let path: string
-    do {
-      this.#temporary += 1
-      path = resolve(parent, `.berry-write-${process.pid}-${this.#temporary}`)
-    } while (existsSync(path))
-    return path
+  async #readObservedBytes(path: string, spoken: string, observed: Stats): Promise<Uint8Array> {
+    await this.#ancestors(path, spoken)
+    return readFileSnapshot(path, observed)
   }
 
   /** The workspace's regular files, paths relative to the root, within the entries bound; symbolic links and the
    * directories a machine never treats as its work (.git, node_modules, .tmp, .berry) are not entered. */
-  survey(entries: number): Readonly<{ files: readonly FileStat[]; partial: boolean }> {
+  async survey(entries: number): Promise<Readonly<{ files: readonly FileStat[]; partial: boolean }>> {
+    return this.#io.observe(this, () => this.#survey(entries))
+  }
+
+  async #survey(entries: number): Promise<Readonly<{ files: readonly FileStat[]; partial: boolean }>> {
+    if (!Number.isSafeInteger(entries) || entries < 1) throw new Error("filesystem survey bound must be positive")
     const files: FileStat[] = []
     let seen = 0
     let partial = false
-    const walk = (directory: string, spoken: string): void => {
-      let names: import("node:fs").Dirent[]
-      try { names = readdirSync(directory, { withFileTypes: true }) } catch { partial = true; return }
-      for (const entry of names.sort((left, right) => compareText(left.name, right.name))) {
-        if ((seen += 1) > entries) { partial = true; return }
-        const path = spoken === "" ? entry.name : `${spoken}/${entry.name}`
-        if (entry.isSymbolicLink()) continue
-        if (entry.isDirectory()) { if (!UNSURVEYED.has(entry.name)) walk(join(directory, entry.name), path); continue }
-        if (!entry.isFile()) continue
-        try {
-          const stat = lstatSync(join(directory, entry.name))
-          if (stat.isFile()) files.push({ path, size: stat.size, mtimeMs: stat.mtimeMs })
-          else partial = true
-        } catch { partial = true }
-      }
+    const walk = async (directory: string, spoken: string, depth = 0): Promise<void> => {
+      if (depth > this.#limits.depth || seen >= entries) { partial = true; return }
+      try {
+        for await (const entry of await opendir(directory)) {
+          if ((seen += 1) > entries) { partial = true; return }
+          const path = spoken === "" ? entry.name : `${spoken}/${entry.name}`
+          if (entry.isSymbolicLink()) continue
+          if (entry.name.startsWith(".berry-write-")) continue
+          if (entry.isDirectory()) { if (!UNSURVEYED.has(entry.name)) await walk(join(directory, entry.name), path, depth + 1); continue }
+          if (!entry.isFile()) continue
+          try {
+            const stat = await lstat(join(directory, entry.name))
+            if (stat.isFile()) files.push({ path, size: stat.size, mtimeMs: stat.mtimeMs })
+            else partial = true
+          } catch { partial = true }
+        }
+      } catch { partial = true }
     }
-    walk(this.#root, "")
-    return { files: Object.freeze(files), partial }
+    await walk(this.#root, "")
+    return { files: Object.freeze(files.sort((left, right) => compareText(left.path, right.path))), partial }
   }
 
   /** One file as it stands, its path spelled relative to the root when it lies under it, else as given. */
-  stat(path: string): FileStat | undefined {
+  async stat(path: string): Promise<FileStat | undefined> {
+    return this.#io.observe(this, () => this.#stat(path))
+  }
+
+  async #stat(path: string): Promise<FileStat | undefined> {
     let target: string
     try { target = this.#target(path) } catch { return undefined }
     try {
-      const stat = lstatSync(target)
+      await this.#ancestors(target, path)
+      const stat = await lstat(target)
       if (!stat.isFile()) return undefined
       const under = relative(this.#root, target)
       return { path: under.startsWith("..") || isAbsolute(under) ? path : under.split(sep).join("/"), size: stat.size, mtimeMs: stat.mtimeMs }
@@ -202,26 +216,26 @@ export class FileSystem implements Files {
     if (process.platform === "win32") for (const part of target.slice(parse(target).root.length).split(sep)) this.#segment(part)
   }
 
-  #ancestors(target: string, spoken: string): void {
+  async #ancestors(target: string, spoken: string): Promise<void> {
     const root = this.#confinement === false ? parse(target).root : this.#confinement
     const trail = relative(root, target).split(sep).filter((part) => part !== "")
     let cursor = root
     for (const part of trail.slice(0, -1)) {
       cursor = resolve(cursor, part)
-      const stat = lstatSync(cursor)
+      const stat = await lstat(cursor)
       if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(`filesystem parent is not a directory: ${spoken}`)
     }
   }
 
-  #parents(target: string, spoken: string): void {
+  async #parents(target: string, spoken: string): Promise<void> {
     const root = this.#confinement === false ? parse(target).root : this.#confinement
     const trail = relative(root, target).split(sep).filter((part) => part !== "")
     let cursor = root
     for (const part of trail) {
       this.#segment(part)
       cursor = resolve(cursor, part)
-      if (!existsSync(cursor)) mkdirSync(cursor)
-      const stat = lstatSync(cursor)
+      try { await mkdir(cursor) } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error }
+      const stat = await lstat(cursor)
       if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(`filesystem parent is not a directory: ${spoken}`)
     }
   }

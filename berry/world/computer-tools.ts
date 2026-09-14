@@ -155,7 +155,7 @@ export class ComputerTools {
   /** The attachment survives through the journal: at birth every process the computer still keeps under a journal
    * is attached again under its own identity, so a machine that restarts reads on from what it left running. */
   async #revive(): Promise<void> {
-    const identities = this.#computer.attached?.() ?? []
+    const identities = await this.#computer.attached?.() ?? []
     for (const identity of identities) {
       if (this.#attachments.has(identity)) continue
       try {
@@ -199,10 +199,12 @@ export class ComputerTools {
     return pending
   }
 
-  async #launch(id: string, tool: "exec" | "spawn", launch: Omit<ComputerLaunch, "request">, signal?: AbortSignal, survey = this.#workspace?.survey()): Promise<ProcessAttachment> {
+  async #launch(id: string, tool: "exec" | "spawn", launch: Omit<ComputerLaunch, "request">, signal?: AbortSignal, survey?: ProcessAttachment["survey"]): Promise<ProcessAttachment> {
+    const before = survey ?? await this.#workspace?.survey()
+    signal?.throwIfAborted()
     const process = await this.#computer.spawn({ request: id, ...launch }, signal ?? new AbortController().signal)
     const attachment = new ProcessAttachment(process, this.#outputBytes, tool === "exec", launch.command)
-    attachment.survey = survey
+    attachment.survey = before
     if (this.#observe !== undefined) {
       const observe = this.#observe
       observe({ kind: "computer.launch", process: id, tool })
@@ -218,13 +220,15 @@ export class ComputerTools {
    * the ledger, so a death is never an absence the model must infer (caffe-cifar-10 2026-09-09: a build died 5 s
    * after its spawn and the model probed ps for 400 s; over rounds h and i, 16 of 27 ends were never delivered and
    * the model stood blind for 660 s on median). */
-  ledger(): readonly Json[] {
+  async ledger(): Promise<readonly Json[]> {
     const entries: Json[] = []
     for (const [process, attachment] of this.#attachments) {
       const named = { process, ...(attachment.command === undefined ? {} : { command: attachment.command }) }
-      if (!attachment.exited) { entries.push({ ...named, state: "running", ...attachment.standing() }); continue }
+      const standing = await attachment.standing()
+      if (this.#attachments.get(process) !== attachment) continue
+      if (!attachment.exited) { entries.push({ ...named, state: "running", ...standing }); continue }
       const exit = attachment.exit
-      const { ms, outputBytes } = attachment.standing()
+      const { ms, outputBytes } = standing
       entries.push({ ...named, state: "exited", ...(exit === undefined ? {} : { code: exit.code, signal: exit.signal }), ms, outputBytes, ...(attachment.journal === undefined ? {} : { journal: attachment.journal }) })
       this.#settle(process, "exited")
     }
@@ -296,14 +300,14 @@ export class ComputerTools {
         const id = requestId(invocation.request, invocation.slot)
         // The world's files are observed at the boundary: a survey before and after the line, so the receipt names
         // what the line created, changed or removed, with the address of what stood when the machine had seen it.
-        const before = this.#workspace?.survey()
+        const before = await this.#workspace?.survey()
         const attachment = await this.#launch(id, "exec", launch, signal, before)
         this.#foreground.add(attachment)
         try {
           await attachment.write(input === undefined ? new Uint8Array() : encodeUtf8(input), true, signal)
           const run = await attachment.run(wall, signal)
-          const after = before === undefined ? undefined : this.#workspace?.survey()
-          const changes = before !== undefined && after !== undefined ? this.#workspace!.absorb(memory, before, after) : undefined
+          const after = before === undefined ? undefined : await this.#workspace?.survey()
+          const changes = before !== undefined && after !== undefined ? await this.#workspace!.absorb(memory, before, after) : undefined
           // A line let go keeps writing: its stop names what it wrote from here on.
           attachment.survey = after
           const moved = changes !== undefined && changes.created.length + changes.changed.length + changes.removed.length > 0
@@ -460,8 +464,8 @@ export class ComputerTools {
         const observation = await attachment.stop()
         this.#settle(id, "exited")
         // The stop's receipt names the files the process wrote since its launch or release, as a line's does.
-        const after = this.#workspace?.survey()
-        const changes = attachment.survey !== undefined && after !== undefined ? this.#workspace!.absorb(memory, attachment.survey, after) : undefined
+        const after = await this.#workspace?.survey()
+        const changes = attachment.survey !== undefined && after !== undefined ? await this.#workspace!.absorb(memory, attachment.survey, after) : undefined
         const moved = changes !== undefined && changes.created.length + changes.changed.length + changes.removed.length > 0
         return observed(memory, id, observation, moved ? { files: filesJson(changes!), note: filesWords(changes!).replace(/^the line /, "the process ") } : {}, fileEdges(changes))
       }),

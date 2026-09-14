@@ -11,7 +11,7 @@ export class VolatileStorage implements ByteStorage {
   }
 
   write(address: Address, bytes: Uint8Array): void {
-    if (!this.#bytes.has(address.toString())) this.#bytes.set(address.toString(), bytes.slice())
+    if (!this.#bytes.has(address.toString())) this.#bytes.set(address.toString(), Uint8Array.from(bytes))
   }
 }
 

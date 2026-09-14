@@ -30,7 +30,7 @@ export class Memory {
   append(data: Uint8Array, edges: Iterable<Address>): Address {
     const block = new Block(data, edges)
     const bytes = block.bytes()
-    const address = Address.hash(bytes)
+    const address = block.address
     try {
       for (const edge of block.edges) {
         if (this.get(edge) === undefined) throw new Error(`edge does not stand: ${edge}`)
@@ -65,7 +65,7 @@ export class Memory {
       }
       const block = Block.decode(bytes)
       if (!block.address.equals(address)) throw new Error(`block bytes do not hash to ${address}`)
-      this.#observe?.({ kind: "memory.get", address: address.toString(), outcome: "standing", dataBytes: block.data().length, edges: block.edges.length })
+      this.#observe?.({ kind: "memory.get", address: address.toString(), outcome: "standing", dataBytes: block.dataSize, edges: block.edges.length })
       return block
     } catch (error) {
       this.#observe?.({ kind: "memory.fault", operation: "get", address: address.toString(), reason: errorMessage(error) })

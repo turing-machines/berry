@@ -1,9 +1,12 @@
-import OpusScript from "opusscript"
-import { MediaStreamTrack, RTCPeerConnection, RTCRtpCodecParameters, RtpHeader, RtpPacket, SessionDescription, type RTCIceCandidateInit, type RTCRtpSender } from "werift"
+import { createRequire } from "node:module"
+import type OpusScript from "opusscript"
+import type { MediaStreamTrack, RTCPeerConnection, RTCIceCandidateInit, RTCRtpSender } from "werift"
 import { isJsonObject, type Json } from "../../utils/json.ts"
 import type { AudioRates, IceServer, MediaPeer, MediaPeerOptions, MediaPeers } from "../../world/media.ts"
 import { PcmPacer } from "./pcm-pacer.ts"
 import { ConnectionGrace } from "../../utils/connection-grace.ts"
+
+const require = createRequire(import.meta.url)
 
 export type WebRtcOptions = Readonly<{ iceServers?: readonly IceServer[]; setupMs?: number; portRange?: readonly [number, number] }>
 
@@ -34,6 +37,9 @@ export class WebRtcPeers implements MediaPeers {
 
 /** Werift owns ICE/DTLS/SRTP. Libopus owns encoding and sample-rate conversion. */
 class WebRtcPeer implements MediaPeer {
+  // Idle machines share the media interface without loading a voice stack.
+  // Node's module cache owns reuse after the first actual peer on this executor.
+  readonly #rtc: typeof import("werift") = require("werift")
   readonly ready: Promise<void>
   readonly #peer: RTCPeerConnection
   readonly #events: MediaPeerOptions
@@ -64,8 +70,8 @@ class WebRtcPeer implements MediaPeer {
     void this.ready.catch(() => undefined)
     this.#resolve = resolve
     this.#reject = reject
-    this.#peer = new RTCPeerConnection({
-      codecs: { audio: [new RTCRtpCodecParameters({ mimeType: "audio/opus", clockRate: 48000, channels: 2, payloadType: 111 })], video: [] },
+    this.#peer = new this.#rtc.RTCPeerConnection({
+      codecs: { audio: [new this.#rtc.RTCRtpCodecParameters({ mimeType: "audio/opus", clockRate: 48000, channels: 2, payloadType: 111 })], video: [] },
       iceServers: [...config.iceServers ?? []],
       ...(config.portRange === undefined ? {} : { icePortRange: [...config.portRange] as [number, number] }),
     })
@@ -112,7 +118,7 @@ class WebRtcPeer implements MediaPeer {
     }
     if (message["type"] !== "offer" || typeof message["sdp"] !== "string" || message["sdp"].length > 65_536 || this.#offered) throw new Error("expected one bounded WebRTC offer")
     this.#offered = true
-    const description = SessionDescription.parse(message["sdp"])
+    const description = this.#rtc.SessionDescription.parse(message["sdp"])
     const media = description.media[0]
     if (description.media.length !== 1 || media?.kind !== "audio" || media.direction !== "sendrecv" || !media.rtcpMux
       || !media.rtp.codecs.some(codec => codec.mimeType.toLowerCase() === "audio/opus" && codec.clockRate === 48000)) throw new Error("call requires one duplex Opus audio track")
@@ -122,7 +128,7 @@ class WebRtcPeer implements MediaPeer {
     for (const candidate of this.#candidates.splice(0)) await this.#peer.addIceCandidate(candidate)
     if (this.#stopped) return
     // Remote offer first: Werift must create the duplex transceiver before addTrack.
-    this.#track = new MediaStreamTrack({ kind: "audio" })
+    this.#track = new this.#rtc.MediaStreamTrack({ kind: "audio" })
     this.#sender = this.#peer.addTrack(this.#track)
     await this.#peer.setLocalDescription(await this.#peer.createAnswer())
     if (!this.#stopped) this.#events.onSignal({ type: "answer", sdp: this.#peer.localDescription!.sdp })
@@ -131,6 +137,7 @@ class WebRtcPeer implements MediaPeer {
   configure(rates: AudioRates): void {
     if (this.#stopped || this.#pacer) throw new Error("media rates can be configured once on an open peer")
     const input = rate(rates.input), output = rate(rates.output)
+    const OpusScript: typeof import("opusscript") = require("opusscript")
     this.#decoder = new OpusScript(input, 1, OpusScript.Application.VOIP)
     this.#encoder = new OpusScript(output, 1, OpusScript.Application.VOIP)
     this.#encoder.setBitrate(32_000)
@@ -154,7 +161,7 @@ class WebRtcPeer implements MediaPeer {
         const payload = this.#encoder!.encode(Buffer.from(frame.data), this.#pacer!.frameSamples)
         const payloadType = this.#sender?.codec?.payloadType
         if (payloadType === undefined) throw new Error("Opus payload type was not negotiated")
-        this.#track!.writeRtp(new RtpPacket(new RtpHeader({ payloadType, sequenceNumber: frame.sequence, timestamp: frame.timestamp, ssrc: this.#sender!.ssrc }), payload))
+        this.#track!.writeRtp(new this.#rtc.RtpPacket(new this.#rtc.RtpHeader({ payloadType, sequenceNumber: frame.sequence, timestamp: frame.timestamp, ssrc: this.#sender!.ssrc }), payload))
       } catch (error) { this.#fail(error) }
     }, 10)
     this.#tick.unref()

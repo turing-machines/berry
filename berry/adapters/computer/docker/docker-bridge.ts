@@ -25,31 +25,35 @@ const send = async (value: unknown): Promise<void> => {
   await new Promise<void>((resolve, reject) => process.stdout.write(line, error => error ? reject(error) : resolve()))
 }
 const input = lines()
-const first = await input.next()
-if (first.done) throw new Error("Docker bridge request absent")
-const args = parseJson(first.value) as Record<string, unknown>
 const computer = () => new HostComputer({ root: "/workspace", isolated: false, environment: { HOME: "/workspace", TMPDIR: "/tmp", PATH: "/usr/local/bin:/usr/bin:/bin",
   BERRY_NODE: process.execPath, BERRY_MCP_CLIENT: process.env.BERRY_MCP_CLIENT, BERRY_BROWSER_SERVER: process.env.BERRY_BROWSER_SERVER,
 }, journal: "/tmp/berry-journal", journalBytes: 4 * 1024 * 1024 })
 if (process.argv[2] === "files") {
   const files = new FileSystem({ root: "/workspace", confinement: "/" })
-  let result: unknown
-  try {
-    if (args.op === "reset") { await resetContainerResources(); result = null }
-    else if (args.op === "attached") result = computer().attached()
-    else if (args.op === "status" && typeof args.request === "string" && /^[0-9a-f]{64}:\d{1,16}$/.test(args.request)) {
-      const held = await computer().attach(args.request, new AbortController().signal)
-      try { result = held?.status?.() ?? null } finally { held?.release() }
-    }
-    else if (args.op === "survey" && Number.isSafeInteger(args.entries) && Number(args.entries) > 0 && Number(args.entries) <= 10_000) result = files.survey(Number(args.entries))
-    else if (typeof args.path !== "string" || !args.path || args.path.length > 4096) throw new Error("invalid Docker file path")
-    else if (args.op === "read") { const value = files.read(args.path); result = value ? packFile(value) : null }
-    else if (args.op === "write") { files.write(args.path, unpackFile(args.value)); result = null }
-    else if (args.op === "stat") result = files.stat(args.path) ?? null
-    else throw new Error("invalid Docker file operation")
-    await send({ value: result })
-  } catch (error) { await send({ error: error instanceof Error ? error.message : "Docker file operation failed" }) }
+  await send({ ready: true })
+  let previous = 0
+  for await (const line of input) {
+    const request = parseJson(line, { repair: false }) as { id: number; args: Record<string, unknown> }
+    if (!request || !Number.isSafeInteger(request.id) || request.id <= previous || !request.args || typeof request.args !== "object") throw new Error("invalid Docker file request")
+    previous = request.id
+    const args = request.args
+    let result: unknown
+    try {
+      if (args.op === "reset") { await resetContainerResources(); result = null }
+      else if (args.op === "attached") result = computer().attached()
+      else if (args.op === "survey" && Number.isSafeInteger(args.entries) && Number(args.entries) > 0 && Number(args.entries) <= 10_000) result = await files.survey(Number(args.entries))
+      else if (typeof args.path !== "string" || !args.path || args.path.length > 4096) throw new Error("invalid Docker file path")
+      else if (args.op === "read") { const value = await files.read(args.path); result = value ? await packFile(value) : null }
+      else if (args.op === "write") { await files.write(args.path, unpackFile(args.value)); result = null }
+      else if (args.op === "stat") result = await files.stat(args.path) ?? null
+      else throw new Error("invalid Docker file operation")
+      await send({ id: request.id, value: result })
+    } catch (error) { await send({ id: request.id, error: error instanceof Error ? error.message : "Docker file operation failed" }) }
+  }
 } else if (process.argv[2] === "process") {
+  const first = await input.next()
+  if (first.done) throw new Error("Docker bridge request absent")
+  const args = parseJson(first.value) as Record<string, unknown>
   const launch = args as unknown as ComputerLaunch
   if (typeof launch.request !== "string" || !/^[0-9a-f]{64}:\d{1,16}$/.test(launch.request)) throw new Error("invalid Docker process identity")
   if (args.attach !== true && (typeof launch.command !== "string" || launch.command.length > 1_048_576)) throw new Error("invalid Docker launch")
@@ -86,6 +90,7 @@ if (process.argv[2] === "files") {
           if (message.op === "write" && typeof message.base64 === "string") value = await held!.write(Buffer.from(message.base64, "base64"), lifetime.signal)
           else if (message.op === "close") await held!.close()
           else if (message.op === "stop") await held!.stop()
+          else if (message.op === "status") value = await held!.status?.() ?? null
           else throw new Error("invalid Docker process operation")
           await send({ id: message.id, value })
         } catch (error) { await send({ id: message.id, error: error instanceof Error ? error.message : "Docker process operation failed" }) }

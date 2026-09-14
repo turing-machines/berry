@@ -216,6 +216,20 @@ uses this one supplied port; no local filesystem adapter is created in that mode
 Omitting both selects the stock local pair. Assign independent state/workspace
 resources to independent machines.
 
+`FileIo` is the public physical-executor admission owner for native workspace
+I/O. A host placing multiple native machines in one executor supplies one instance
+through `Composition({ ..., fileIo })`, or through `new FileSystem({ root, io })`
+when supplying its own Computer/Files pair. Omitting it gives the adapter its own
+bounded admission; no global singleton joins unrelated machines implicitly.
+Defaults allow two bulk transfers and one metadata observation, at most one of
+each per adapter, 64 MiB of active transfer bytes, 128 pending operations (eight
+per adapter), 256 MiB of pending declared bytes and five seconds of admission wait.
+Hosts can override these with `FileIoOptions`; file tool and transport limits
+remain independent. Source declarations exceeding the active byte bound fail
+before allocation. Completed buffers belong to consumers, so these limits are
+not an RSS quota. The shared object coordinates one executor, not separate Docker
+bridge processes or arbitrary shell I/O on the host.
+
 The optional public `DockerSandbox` adapter manages bounded execution containers
 without a Cloud dependency. `Computer` is the process port, `HostComputer` is its
 stock local implementation, and `DockerSandbox` is the lower-level container

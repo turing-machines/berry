@@ -24,11 +24,42 @@ import { type Tool } from "../processor/invocation.ts"
 import { reference } from "../processor/references.ts"
 import type { Computer, ComputerEvent, ComputerProcess } from "../world/computer.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
+import { ProcessAttachment } from "../world/process-attachment.ts"
 
 const encoder = new TextEncoder()
 const resultBytes = 1_000_000
 const decoder = new TextDecoder()
 const schema = Object.freeze({ type: "object" as const, additionalProperties: true })
+
+test("failed asynchronous liveness does not consume output and an exit during a look is delivered", async () => {
+  let exit!: () => void
+  const exited = new Promise<void>(resolve => { exit = resolve })
+  let fail = true
+  const process: ComputerProcess = {
+    cwd: "/",
+    write: async () => 0, close: async () => {}, release: () => {}, stop: async () => { exit() },
+    status: async () => {
+      if (fail) throw new Error("observation unavailable")
+      exit()
+      await exited
+      return { cpuMs: 1, writtenBytes: 0 }
+    },
+    events: async function* () {
+      yield { kind: "stdout", bytes: encoder.encode("retained output") }
+      await exited
+      yield { kind: "exit", code: 0, signal: null }
+    },
+  }
+  const attachment = new ProcessAttachment(process, resultBytes)
+  try {
+    await assert.rejects(attachment.observe(0), /observation unavailable/)
+    fail = false
+    const observed = await attachment.observe(0)
+    assert.equal(observed.state, "exited")
+    assert.equal(observed.events.map(event => event.kind === "stdout" ? decoder.decode(event.bytes) : "").join(""), "retained output")
+    assert.equal(observed.events.at(-1)?.kind, "exit")
+  } finally { exit(); attachment.release() }
+})
 
 class Process implements ComputerProcess {
   readonly cwd = "/"
@@ -645,21 +676,21 @@ test("a process that ends unasked is delivered once by the ledger: the observati
     const started = await observe(tools, memory, "spawn", { command: "sleep 0.3; echo bye; exit 2", waitMs: 50 })
     assert.equal(started["state"], "running")
     assert.equal(tools.running, 1)
-    const living = tools.ledger() as readonly Readonly<Record<string, unknown>>[]
+    const living = await tools.ledger() as readonly Readonly<Record<string, unknown>>[]
     assert.equal(living.length, 1)
     assert.equal(living[0]!["state"], "running")
     assert.equal(living[0]!["command"], "sleep 0.3; echo bye; exit 2", "the ledger names the line the process runs")
     assert.ok(typeof living[0]!["liveness"] === "object" && living[0]!["liveness"] !== null, "a live entry carries its liveness since the last look")
     await new Promise((resolve) => setTimeout(resolve, 900))
     assert.equal(tools.running, 0, "activity counting must leave the pending exit observation intact")
-    const ended = tools.ledger() as readonly Readonly<Record<string, unknown>>[]
+    const ended = await tools.ledger() as readonly Readonly<Record<string, unknown>>[]
     assert.equal(ended.length, 1, "the end is delivered by the observation that follows it, unasked")
     assert.equal(ended[0]!["state"], "exited")
     assert.equal(ended[0]!["code"], 2)
     assert.equal(ended[0]!["process"], started["process"])
     assert.equal(ended[0]!["outputBytes"], 4)
     assert.equal(ended[0]!["journal"], started["journal"], "the ledger names the journal the receipt named")
-    assert.deepEqual(tools.ledger(), [], "an end is delivered once: a delivered end leaves the ledger")
+    assert.deepEqual(await tools.ledger(), [], "an end is delivered once: a delivered end leaves the ledger")
     await assert.rejects(observe(tools, memory, "stdin", { process: String(started["process"]), waitMs: 10 }), /it exited and its exit was delivered/, "a delivered end takes no stdin")
   } finally {
     await tools.shutdown()

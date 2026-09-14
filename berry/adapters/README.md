@@ -10,7 +10,7 @@ account policy or import private Cloud code.
 | `computer/` | Host processes and workspace files; platform-specific execution. |
 | `computer/docker/` | Optional container transport using the same Computer and Files ports. |
 | `browser/` | Browser process, page controls and the shared CDP page protocol. |
-| `resources/` | Optional Linux disk and resource-pool observations. |
+| `resources/` | Physical executor I/O admission, telemetry and optional Linux disk/resource-pool observations. |
 | `web/` | HTTP implementations of World search, retrieval and presentation ports. |
 | `scheduling/` | Host event-loop yielding. |
 | `models/` | Catalog, factory, concurrency, diagnostics and scripted execution. |

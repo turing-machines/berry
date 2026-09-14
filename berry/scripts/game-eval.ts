@@ -75,7 +75,8 @@ const run = async (name: string) => {
   const graphRoot = importBundle(memory, bundle)
   const host = new HostComputer({ root: workspace, temporary: join(workspace, ".tmp"), hidden: [root, environment, state], environment: { PATH: process.env["PATH"], LANG: "C.UTF-8" } })
   const computer = new ComputerTools(host, 24_000)
-  const files = new FileTools(new FileSystem({ root: workspace, create: true, spellings: { "/workspace": workspace } }), { bytes: 32 * 1024 * 1024, entries: 20_000, depth: 64 })
+  const fileLimits = { bytes: 32 * 1024 * 1024, entries: 20_000, depth: 64 }
+  const files = new FileTools(new FileSystem({ root: workspace, create: true, spellings: { "/workspace": workspace }, limits: fileLimits }), fileLimits)
   const factory = new ModelFactory({ wire: WireDirectory.fromEnvironment(process.env), maxRequestBytes: 8 * 1024 * 1024, catalog, authority: () => ({ environment: process.env }), maxAttempts: 2, timeoutMs: limits.requestTimeoutMs, maxConcurrency: limits.maxConcurrency, fetch: globalThis.fetch, log: log.channel("model") })
   const reviewers = { visual: factory.create(process.env["EVAL_VISUAL_MODEL"] ?? "gpt-5-mini", { maxOutput: 6000 }), audio: factory.create(process.env["EVAL_AUDIO_MODEL"] ?? "gpt-audio-mini", { maxOutput: 3000 }) }
   const browserTools = new GameBrowserTools({ workspace, evidence: join(output, "browser"), chromium, reviewers, brief })

@@ -24,14 +24,14 @@ const run = async (tool: Tool, memory: Memory, args: Json, visible: readonly Add
 }
 const named = (tools: readonly Tool[], name: string): Tool => tools.find((tool) => tool.definition.name === name)!
 
-test("partial surveys cannot establish absence, but changes observed on both sides remain facts", () => {
+test("partial surveys cannot establish absence, but changes observed on both sides remain facts", async () => {
   const files: Files = { read: () => undefined, write: () => undefined }
   const workspace = new Workspace(files, { bytes: 1024, fileBytes: 1024, entries: 2 })
   const memory = volatileMemory()
   const before = [{ path: "hidden-after", size: 1, mtimeMs: 1 }, { path: "both", size: 1, mtimeMs: 1 }]
   const after = [{ path: "hidden-before", size: 1, mtimeMs: 1 }, { path: "both", size: 2, mtimeMs: 2 }]
   for (const beforePartial of [false, true]) for (const afterPartial of [false, true]) {
-    const result = workspace.absorb(memory, { files: before, partial: beforePartial }, { files: after, partial: afterPartial })
+    const result = await workspace.absorb(memory, { files: before, partial: beforePartial }, { files: after, partial: afterPartial })
     assert.deepEqual(result.created.map((file) => file.path), beforePartial ? [] : ["hidden-before"])
     assert.deepEqual(result.removed.map((file) => file.path), afterPartial ? [] : ["hidden-after"])
     assert.deepEqual(result.changed, [{ path: "both", size: 2 }])
@@ -39,7 +39,7 @@ test("partial surveys cannot establish absence, but changes observed on both sid
   }
 })
 
-test("retention skips external read races and excess bytes, but does not hide a Memory failure", () => {
+test("retention skips external read races and excess bytes, but does not hide a Memory failure", async () => {
   const stats: FileStat[] = ["lookup-race", "read-race", "grown", "small"].map((path) => ({ path, size: 1, mtimeMs: 1 }))
   const files: Files = {
     read: (path) => {
@@ -56,19 +56,19 @@ test("retention skips external read races and excess bytes, but does not hide a 
   const memory = volatileMemory()
   for (const birth of [false, true]) {
     const workspace = new Workspace(files, { bytes: 1024, fileBytes: 1024, entries: 10 })
-    if (birth) assert.deepEqual(workspace.retain(memory), { files: 1, bytes: 1, skipped: 3, partial: false })
-    else workspace.absorb(memory, { files: [], partial: false }, files.survey!(10))
-    for (const path of ["lookup-race", "read-race", "grown"]) assert.equal(workspace.seen(path), undefined)
-    assert.ok(workspace.seen("small"))
+    if (birth) assert.deepEqual(await workspace.retain(memory), { files: 1, bytes: 1, skipped: 3, partial: false })
+    else await workspace.absorb(memory, { files: [], partial: false }, await files.survey!(10))
+    for (const path of ["lookup-race", "read-race", "grown"]) assert.equal(await workspace.seen(path), undefined)
+    assert.ok(await workspace.seen("small"))
   }
   const broken = volatileMemory()
   broken.append = () => { throw new Error("storage failure") }
   const workspace = new Workspace(files, { bytes: 1024, fileBytes: 1024, entries: 10 })
-  assert.throws(() => workspace.retain(broken), /storage failure/)
-  assert.throws(() => workspace.absorb(broken, { files: [], partial: false }, files.survey!(10)), /storage failure/)
+  await assert.rejects(async () => await workspace.retain(broken), /storage failure/)
+  await assert.rejects(async () => await workspace.absorb(broken, { files: [], partial: false }, await files.survey!(10)), /storage failure/)
 })
 
-test("a known oversized candidate does not starve a later small new file", () => {
+test("a known oversized candidate does not starve a later small new file", async () => {
   const mib = 1024 * 1024
   const before = [{ path: "large", size: 9 * mib, mtimeMs: 1 }]
   const after = [{ path: "large", size: 9 * mib, mtimeMs: 2 }, { path: "small", size: 1, mtimeMs: 2 }]
@@ -79,16 +79,16 @@ test("a known oversized candidate does not starve a later small new file", () =>
   }
   const memory = volatileMemory()
   const workspace = new Workspace(files, { bytes: 20 * mib, fileBytes: 10 * mib, entries: 10 })
-  workspace.saw("large", memory.append(new Uint8Array(9 * mib), []))
-  workspace.absorb(memory, { files: before, partial: false }, { files: after, partial: false })
-  assert.ok(workspace.seen("small"))
+  await workspace.saw("large", memory.append(new Uint8Array(9 * mib), []))
+  await workspace.absorb(memory, { files: before, partial: false }, { files: after, partial: false })
+  assert.ok(await workspace.seen("small"))
 })
 
-test("a survey that cannot read its root is partial, not an empty complete workspace", () => {
+test("a survey that cannot read its root is partial, not an empty complete workspace", async () => {
   const root = mkdtempSync(join(tmpdir(), "berry-survey-"))
   const files = new FileSystem({ root })
   rmSync(root, { recursive: true })
-  assert.deepEqual(files.survey(10), { files: [], partial: true })
+  assert.deepEqual(await files.survey(10), { files: [], partial: true })
 })
 
 test("the world at birth and the file receipt: a line that removes or changes a file the machine saw names it with the address of what stood, and write_file {from} puts it back", { timeout: 20_000 }, async () => {
@@ -105,7 +105,7 @@ test("the world at birth and the file receipt: a line that removes or changes a 
     const files = new FileSystem({ root })
     const workspace = new Workspace(files, { bytes: 8 * 1024 * 1024, fileBytes: 1024 * 1024, entries: 1_000 })
     const memory = volatileMemory()
-    const retained = workspace.retain(memory)
+    const retained = await workspace.retain(memory)
     assert.deepEqual(retained, { files: 2, bytes: 11, skipped: 1, partial: false }, "the two small files are retained at birth, the big one is surveyed and skipped, .git is not entered")
     const computer = new HostComputer({ root, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 200 })
     const tools = new ComputerTools(computer, 1_048_576, undefined, true, workspace)
@@ -170,7 +170,7 @@ test("a text parameter takes the address of a text Block in place of the text, f
     const files = new FileSystem({ root })
     const workspace = new Workspace(files, { bytes: 8 * 1024 * 1024, fileBytes: 1024 * 1024, entries: 1_000 })
     const memory = volatileMemory()
-    workspace.retain(memory)
+    await workspace.retain(memory)
     const computer = new HostComputer({ root, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 200 })
     const tools = new ComputerTools(computer, 1_048_576, undefined, true, workspace)
     const fileTools = new FileTools(files, { bytes: 16 * 1024 * 1024, entries: 1_000, depth: 32 }, workspace)
@@ -180,7 +180,7 @@ test("a text parameter takes the address of a text Block in place of the text, f
       assert.equal(ran["stdout"], "through-the-address", "exec ran the Block's text as its line")
       const receipt = memory.append(encodeJson(ran), [])
       await assert.rejects(run(named(fileTools.tools, "write_file"), memory, { path: "receipt.txt", from: `sha256:${receipt}` }, [receipt]), /from names a tool receipt, not content/, "a real current exec receipt cannot masquerade as the stream's bytes")
-      assert.equal(files.read("receipt.txt"), undefined)
+      assert.equal(await files.read("receipt.txt"), undefined)
       const text = memory.append(new TextEncoder().encode("alpha\nbeta\n"), [])
       const written = await run(named(fileTools.tools, "write_file"), memory, { path: "a.txt", text: `sha256:${text}` }, [text])
       assert.equal(written["outcome"], "created")

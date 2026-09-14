@@ -1,4 +1,4 @@
-import type { ComputerEvent, ComputerProcess } from "./computer.ts"
+import type { ComputerEvent, ComputerProcess, ProcessStatus } from "./computer.ts"
 import type { Liveness } from "../processor/liveness.ts"
 import { concat, type Observation } from "./receipt.ts"
 import type { FileStat } from "./files.ts"
@@ -51,6 +51,7 @@ export class ProcessAttachment {
   #cpuMs: number | undefined
   #writtenBytes = 0
   #lookedAt: number | undefined
+  #status: Promise<ProcessStatus | undefined> | undefined
   #bytes = 0
   #done = false
   #exit: Extract<ComputerEvent, { kind: "exit" }> | undefined
@@ -92,8 +93,8 @@ export class ProcessAttachment {
    * lives, and that its stdin is not held when the process was attached through its journal, so a write to it is
    * known refused before it is tried. A look moves the cursor: the receipt's "since the last look" and the
    * observation's are one cursor. */
-  standing(): Readonly<{ ms: number; outputBytes: number; liveness?: Liveness; stdin?: "not held" }> {
-    const liveness = this.look()
+  async standing(): Promise<Readonly<{ ms: number; outputBytes: number; liveness?: Liveness; stdin?: "not held" }>> {
+    const liveness = await this.look()
     return { ms: Math.round(performance.now() - this.#launched), outputBytes: this.#bytes, ...(liveness === undefined ? {} : { liveness }), ...(this.#process.attached ? { stdin: "not held" as const } : {}) }
   }
 
@@ -135,7 +136,7 @@ export class ProcessAttachment {
       await this.#wait(remaining, signal)
     }
     const timedOut = !this.#done
-    const { events, liveness } = this.#deliver()
+    const { events, liveness } = await this.#deliver()
     return { events, timedOut, ms: Math.round(performance.now() - started), truncated: this.#bytes > this.#limit, produced: this.#bytes, ...(liveness === undefined ? {} : { liveness }) }
   }
 
@@ -150,7 +151,10 @@ export class ProcessAttachment {
     this.#process.release()
   }
 
-  #deliver(): Observation {
+  async #deliver(): Promise<Observation> {
+    // Await external observation before consuming output: a failed look cannot lose bytes,
+    // and an exit received while it waits belongs to this same receipt.
+    const liveness = await this.look()
     const events = coalesce(this.#events.splice(0))
     const last = events.at(-1)
     if (!this.#done && last !== undefined && last.kind !== "exit") {
@@ -163,15 +167,19 @@ export class ProcessAttachment {
       }
     }
     for (const event of events) if (event.kind !== "exit") this.#delivered[event.kind] += event.bytes.length
-    const liveness = this.look()
     return { state: this.#done ? "exited" : "running", events, truncated: this.#bytes > this.#limit, delivered: { ...this.#delivered }, ...(liveness === undefined ? {} : { liveness }) }
   }
 
   /** One look at the live process: the computer's totals against the cursor, the cursor moved to them. */
-  look(): Liveness | undefined {
+  async look(): Promise<Liveness | undefined> {
     if (this.#done) return undefined
-    const status = this.#process.status?.()
-    if (status === undefined) return undefined
+    // Overlapping readers share the physical look, then each advances the one
+    // cursor. No old response can arrive after a newer one and move it backwards.
+    const pending = this.#status ??= Promise.resolve().then(() => this.#process.status?.())
+    let status: ProcessStatus | undefined
+    try { status = await pending }
+    finally { if (this.#status === pending) this.#status = undefined }
+    if (this.#done || status === undefined) return undefined
     const now = performance.now()
     const liveness: Liveness = {
       cpuMs: Math.max(0, status.cpuMs - (this.#cpuMs ?? 0)),

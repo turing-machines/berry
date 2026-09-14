@@ -38,7 +38,7 @@ for (const file of files("processor")) {
 }
 
 permit("model.ts", pureUtility)
-permit("public.ts", specifier => ["./composition/runtime-compatibility.ts", "./world/embedding.ts", "./adapters/embeddings/tei.ts", "./composition/service-access.ts", "./adapters/web/serper-search.ts", "./world/search.ts", "./composition/runtime.ts", "./composition/live-calls.ts", "./adapters/models/remote/live-socket.ts", "./world/call.ts", "./world/media.ts", "./adapters/media/webrtc-peer.ts", "./server/server.ts", "./server/access.ts", "./adapters/models/model-catalog.ts", "./adapters/models/model-factory.ts", "./adapters/computer/file-system.ts", "./adapters/computer/docker/docker-sandbox.ts", "./adapters/computer/docker/docker-resources.ts", "./adapters/computer/docker/docker-resolver.ts", "./adapters/computer/docker/docker-workspace.ts", "./adapters/resources/linux-disk.ts", "./adapters/resources/linux-resource-pool.ts", "./adapters/storage/machine-checkpoint.ts", "./adapters/storage/checkpoint-archive.ts", "./model.ts", "./world/computer.ts", "./world/files.ts"].includes(specifier))
+permit("public.ts", specifier => ["./composition/runtime-compatibility.ts", "./world/embedding.ts", "./adapters/embeddings/tei.ts", "./composition/service-access.ts", "./adapters/web/serper-search.ts", "./world/search.ts", "./composition/runtime.ts", "./composition/live-calls.ts", "./adapters/models/remote/live-socket.ts", "./world/call.ts", "./world/media.ts", "./adapters/media/webrtc-peer.ts", "./server/server.ts", "./server/access.ts", "./adapters/models/model-catalog.ts", "./adapters/models/model-factory.ts", "./adapters/computer/file-system.ts", "./adapters/computer/docker/docker-sandbox.ts", "./adapters/computer/docker/docker-resources.ts", "./adapters/computer/docker/docker-resolver.ts", "./adapters/computer/docker/docker-workspace.ts", "./adapters/resources/linux-disk.ts", "./adapters/resources/linux-resource-pool.ts", "./adapters/resources/runtime-usage.ts", "./adapters/resources/file-io.ts", "./adapters/storage/machine-checkpoint.ts", "./adapters/storage/checkpoint-archive.ts", "./model.ts", "./world/computer.ts", "./world/files.ts"].includes(specifier))
 // Resolve adapter grants by target, independent of directory depth. Every
 // concrete adapter must have a law; moving a file cannot hide it from review.
 const checkedAdapters = new Set<string>()
@@ -54,8 +54,8 @@ const computer = "adapters/computer/"
 const docker = `${computer}docker/`
 const browser = "adapters/browser/"
 adapter("adapters/media/pcm-pacer.ts", () => false)
-adapter("adapters/media/webrtc-peer.ts", target => ["werift", "opusscript", "world/media.ts", "adapters/media/pcm-pacer.ts"].includes(target) || utility(target))
-adapter(`${storage}machine-checkpoint.ts`, target => node(target) || target.startsWith("memory/") || [ `${storage}file-storage.ts`, "utils/parse-json.cjs" ].includes(target))
+adapter("adapters/media/webrtc-peer.ts", target => ["node:module", "werift", "opusscript", "world/media.ts", "adapters/media/pcm-pacer.ts"].includes(target) || utility(target))
+adapter(`${storage}machine-checkpoint.ts`, target => node(target) || target.startsWith("memory/") || [ `${storage}file-storage.ts`, "utils/parse-json.cjs", "adapters/resources/file-snapshot.ts" ].includes(target))
 adapter(`${storage}checkpoint-archive.ts`, target => node(target) || ["tar", `${storage}machine-checkpoint.ts`].includes(target))
 for (const name of ["file-storage.ts", "volatile-storage.ts", "volatile-head.ts"]) {
   adapter(`${storage}${name}`, target => node(target) || target.startsWith("memory/") || target === "machine.ts")
@@ -63,6 +63,9 @@ for (const name of ["file-storage.ts", "volatile-storage.ts", "volatile-head.ts"
 adapter(`${storage}erase-directory.ts`, node)
 adapter("adapters/resources/linux-disk.ts", target => node(target) || target === "utils/parse-json.cjs")
 adapter("adapters/resources/linux-resource-pool.ts", node)
+adapter("adapters/resources/runtime-usage.ts", target => target === "node:perf_hooks")
+adapter("adapters/resources/file-io.ts", () => false)
+adapter("adapters/resources/file-snapshot.ts", node)
 adapter(`${browser}process-browser.ts`, target => node(target) || utility(target) || ["world/browser.ts", "world/cast.ts"].includes(target))
 adapter(`${browser}chromium-host.ts`, target => node(target) || ["utils/parse-json.cjs", `${browser}browser-controls.ts`, `${browser}browser-profile.ts`, `${browser}page-protocol.cjs`].includes(target))
 adapter(`${browser}browser-profile.ts`, target => node(target) || target === "utils/parse-json.cjs")
@@ -72,16 +75,16 @@ for (const name of ["docker-sandbox.ts", "docker-guardian.ts", "docker-workspace
   adapter(`${docker}${name}`, target => node(target) || target === "utils/parse-json.cjs"
     || ["docker-guardian.ts", "docker-workspace.ts", "docker-sandbox.ts", "docker-resolver.ts"].some(name => target === `${docker}${name}`))
 }
-for (const name of ["docker-resources.ts", "docker-bridge.ts", "docker-file-value.ts", "docker-reset.ts"]) {
+for (const name of ["docker-resources.ts", "docker-bridge.ts", "docker-file-value.ts", "docker-file-channel.ts", "docker-reset.ts"]) {
   adapter(`${docker}${name}`, target => node(target)
-    || ["docker-sandbox.ts", "docker-file-value.ts", "docker-reset.ts"].some(name => target === `${docker}${name}`)
+    || ["docker-sandbox.ts", "docker-file-value.ts", "docker-file-channel.ts", "docker-reset.ts"].some(name => target === `${docker}${name}`)
     || [`${storage}erase-directory.ts`, `${computer}host-computer.ts`, `${computer}file-system.ts`, "utils/parse-json.cjs", "world/files.ts", "world/computer.ts"].includes(target))
 }
 adapter(`${computer}host-computer.ts`, target => node(target) || utility(target)
   || ["world/computer.ts", `${computer}host-platform.ts`, `${storage}erase-directory.ts`].includes(target))
 adapter(`${computer}host-platform.ts`, target => node(target) || ["world/computer.ts", `${computer}linux-processes.ts`].includes(target))
 adapter(`${computer}linux-processes.ts`, target => node(target) || target === "world/computer.ts")
-adapter(`${computer}file-system.ts`, target => node(target) || utility(target) || target === "world/files.ts")
+adapter(`${computer}file-system.ts`, target => node(target) || utility(target) || ["world/files.ts", "adapters/resources/file-io.ts", "adapters/resources/file-snapshot.ts"].includes(target))
 for (const file of files("adapters/embeddings")) adapter(file, target => node(target) || utility(target) || ["world/embedding.ts", "openai"].includes(target))
 adapter("adapters/scheduling/host-yield.ts", node)
 for (const file of files("adapters/web")) {

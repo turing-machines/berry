@@ -2,27 +2,43 @@ import type { Address } from "./address.ts"
 import type { Block } from "./block.ts"
 import type { Memory } from "./memory.ts"
 
-/** The finite down-set of root, with every target before its referrer. */
-export function* walk(memory: Pick<Memory, "get">, root: Address): Generator<Block> {
+/** An undefined step exposes descent work before any postorder value exists. */
+function* steps(memory: Pick<Memory, "get">, root: Address): Generator<Block | undefined> {
   const seen = new Set<string>()
   const pending: { block: Block; edge: number }[] = []
-  const visit = (address: Address): void => {
+  const visit = (address: Address): boolean => {
     const key = address.toString()
-    if (seen.has(key)) return
+    if (seen.has(key)) return false
     seen.add(key)
     const block = memory.get(address)
     if (block === undefined) throw new Error(`closure reaches absent block ${address}`)
     pending.push({ block, edge: 0 })
+    return true
   }
   visit(root)
+  yield undefined
   while (pending.length > 0) {
     const current = pending.at(-1)!
     const edge = current.block.edges[current.edge++]
-    if (edge !== undefined) visit(edge)
+    if (edge !== undefined) { if (visit(edge)) yield undefined }
     else {
       pending.pop()
       yield current.block
     }
+  }
+}
+
+/** The finite down-set of root, with every target before its referrer. */
+export function* walk(memory: Pick<Memory, "get">, root: Address): Generator<Block> {
+  for (const block of steps(memory, root)) if (block !== undefined) yield block
+}
+
+/** Same traversal and verification; the host can yield or cancel during descent,
+ * including a deep chain before its first postorder Block can be returned. */
+export async function* walkAsync(memory: Pick<Memory, "get">, root: Address, pause: () => Promise<void>): AsyncGenerator<Block> {
+  for (const block of steps(memory, root)) {
+    if (block === undefined) await pause()
+    else yield block
   }
 }
 

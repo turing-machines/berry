@@ -33,8 +33,10 @@ export class FileStorage implements ByteStorage {
 
   read(address: Address): Uint8Array | undefined {
     const path = join(this.#directory, address.toString())
-    if (!existsSync(path)) return undefined
-    return readFileSync(path)
+    try { return readFileSync(path) } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined
+      throw error
+    }
   }
 
   write(address: Address, bytes: Uint8Array): void {

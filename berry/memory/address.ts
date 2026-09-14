@@ -11,7 +11,7 @@ export class Address {
 
   constructor(bytes: Uint8Array) {
     if (bytes.length !== ADDRESS_BYTES) throw new Error(`an address is ${ADDRESS_BYTES} bytes`)
-    this.#bytes = bytes.slice()
+    this.#bytes = Uint8Array.from(bytes)
     Object.freeze(this)
   }
 

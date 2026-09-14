@@ -35,12 +35,12 @@ export class Workspace {
   }
 
   /** The world at birth: every regular file within the bounds is appended to the record, seen as it stands. */
-  retain(memory: Memory): Readonly<{ files: number; bytes: number; skipped: number; partial: boolean }> {
-    const surveyed = this.survey()
+  async retain(memory: Memory): Promise<Readonly<{ files: number; bytes: number; skipped: number; partial: boolean }>> {
+    const surveyed = await this.survey()
     if (surveyed === undefined) return { files: 0, bytes: 0, skipped: 0, partial: false }
     let bytes = 0, files = 0, skipped = 0
     for (const stat of surveyed.files) {
-      const data = this.#read(stat, this.#bounds.bytes - bytes)
+      const data = await this.#read(stat, this.#bounds.bytes - bytes)
       if (data === undefined) { skipped += 1; continue }
       this.#seen.set(stat.path, { address: memory.append(data, []), size: stat.size, mtimeMs: stat.mtimeMs })
       bytes += data.length
@@ -51,25 +51,25 @@ export class Workspace {
 
   /** The address a file's bytes were last seen at, when the machine has seen them; the road the file's own tools
    * take to know a write is not blind. */
-  seen(path: string): Address | undefined {
-    const stat = this.#files.stat?.(path)
+  async seen(path: string): Promise<Address | undefined> {
+    const stat = await this.#files.stat?.(path)
     return stat === undefined ? undefined : this.#seen.get(stat.path)?.address
   }
 
   /** A file the machine read or wrote stands at this address, as of now. */
-  saw(path: string, address: Address): void {
-    const stat = this.#files.stat?.(path)
+  async saw(path: string, address: Address): Promise<void> {
+    const stat = await this.#files.stat?.(path)
     if (stat !== undefined) this.#seen.set(stat.path, { address, size: stat.size, mtimeMs: stat.mtimeMs })
   }
 
   /** The files of the workspace now, by path, size and time; absent where the computer cannot survey. */
-  survey(): Readonly<{ files: readonly FileStat[]; partial: boolean }> | undefined {
+  async survey(): Promise<Readonly<{ files: readonly FileStat[]; partial: boolean }> | undefined> {
     return this.#files.survey?.(this.#bounds.entries)
   }
 
   /** What a line did to the files: created, changed (size or time moved) and removed, each change and removal with
    * the address of what stood when the machine had seen it. */
-  absorb(memory: Memory, before: Readonly<{ files: readonly FileStat[]; partial: boolean }>, after: Readonly<{ files: readonly FileStat[]; partial: boolean }>): Changes {
+  async absorb(memory: Memory, before: Readonly<{ files: readonly FileStat[]; partial: boolean }>, after: Readonly<{ files: readonly FileStat[]; partial: boolean }>): Promise<Changes> {
     const was = new Map(before.files.map((stat) => [stat.path, stat] as const))
     const is = new Map(after.files.map((stat) => [stat.path, stat] as const))
     const version = (stat: FileStat): Readonly<{ stood?: Address; earlier?: Address }> => {
@@ -90,7 +90,7 @@ export class Workspace {
     const stood = new Set<string>()
     for (const candidate of candidates) {
       if (files >= LINE_FILES) break
-      const data = this.#read(candidate.stat, LINE_BYTES - bytes)
+      const data = await this.#read(candidate.stat, LINE_BYTES - bytes)
       if (data === undefined) continue
       const address = memory.append(data, [])
       const seen = this.#seen.get(candidate.path)
@@ -104,13 +104,13 @@ export class Workspace {
   }
 
   /** A survey is not a file lock. External races skip retention; Memory append remains outside this boundary. */
-  #read(stat: FileStat, remaining: number): Uint8Array | undefined {
+  async #read(stat: FileStat, remaining: number): Promise<Uint8Array | undefined> {
     const limit = Math.min(this.#bounds.fileBytes, remaining)
     if (stat.size > limit) return undefined
     try {
-      const value = this.#files.read(stat.path)
+      const value = await this.#files.read(stat.path)
       if (value === undefined || value.kind !== "file" || value.size !== stat.size) return undefined
-      const data = value.read()
+      const data = await value.read()
       return data.length === stat.size && data.length <= limit ? data : undefined
     } catch { return undefined }
   }

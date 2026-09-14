@@ -32,7 +32,7 @@ test("native Computer and Files share paths, Unicode bytes, exit status and port
     assert.equal(result.state, "exited")
     assert.match(stdout(result.events), /Unicode \u4e16\u754c/)
     assert.equal(result.events.find(event => event.kind === "exit")?.code, 7)
-    assert.equal(new TextDecoder().decode((files.read("hello.txt") as { read(): Uint8Array }).read()), "Unicode \u4e16\u754c")
+    assert.equal(new TextDecoder().decode(await (await files.read("hello.txt") as { read(): Promise<Uint8Array> }).read()), "Unicode \u4e16\u754c")
     assert.equal(readFileSync(join(process.journal!, "out"), "utf8").trim(), "Unicode \u4e16\u754c")
     const attached = await computer.attach(identity, new AbortController().signal)
     assert.ok(attached)

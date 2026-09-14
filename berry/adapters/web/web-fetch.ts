@@ -121,10 +121,10 @@ export class WebFetch implements Tool {
     const args = fetchArguments(argumentObject(memory, invocation.argument, this.definition))
     // The standing file: a fetch to a standing path obeys write_file's law; what can be refused before the door is
     // knocked on is, and the rest waits for the bytes, so a replay finds its own content standing and stands.
-    const current = args.to === undefined ? undefined : this.#files.read(args.to)
+    const current = args.to === undefined ? undefined : await this.#files.read(args.to)
     if (current !== undefined && current.kind !== "file") throw new Error(`web_fetch.to writes one file and ${args.to} is a directory; name a file under it`)
     if (current === undefined && args.replace !== undefined) throw new Error(`web_fetch.replace names standing content, but nothing stands at ${args.to}; fetch without replace`)
-    const standing = current === undefined ? undefined : memory.append(current.read(), [])
+    const standing = current === undefined ? undefined : memory.append(await current.read(), [])
     const timeout = AbortSignal.timeout(this.#timeoutMs)
     const combined = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
     const timedOut = (): Address => memory.append(encodeJson({ outcome: "timeout", timeoutMs: this.#timeoutMs }), [])
@@ -162,7 +162,7 @@ export class WebFetch implements Tool {
       const outcome = standing === undefined ? "created" : standing.equals(source) ? "stood" : "replaced"
       if (outcome === "replaced" && args.replace === undefined) throw new Error(`web_fetch refused: ${args.to} already stands (${current!.size} bytes) and the fetched bytes differ; repeat this call with replace: "${reference(standing!)}", the reference of its standing content, or write to another path`)
       if (outcome === "replaced" && !standing!.equals(argumentEdge(memory, invocation.argument, args.replace, "web_fetch.replace"))) throw new Error(`web_fetch refused: replace does not name the standing content of ${args.to}; the standing content is "${reference(standing!)}" (${current!.size} bytes): repeat this call with replace: that reference, or read_file it first`)
-      if (outcome !== "stood") this.#files.write(args.to, Object.freeze({ kind: "file", size: bytes.length, read: () => bytes.slice() }))
+      if (outcome !== "stood") await this.#files.write(args.to, Object.freeze({ kind: "file", size: bytes.length, read: () => bytes.slice() }))
       return appendValue(memory, { status: response.status, mediaType, size: bytes.length, path: args.to, file: reference(source), outcome, ...redirected }, "web_fetch receipt")
     }
     const source = memory.append(bytes, [])

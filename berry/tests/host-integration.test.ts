@@ -155,11 +155,11 @@ test("custom resource ports share one durable workspace across tools, commands a
   const files = new FileSystem({ root: attached, create: true, spellings: { "/workspace": attached } })
   const computers: Computer = { spawn: async launch => {
     assert.equal(launch.command, "fixture-append")
-    const file = files.read("/workspace/report.txt")
+    const file = await files.read("/workspace/report.txt")
     assert.ok(file?.kind === "file")
-    assert.equal(new TextDecoder().decode(file.read()), "written by the file tool")
+    assert.equal(new TextDecoder().decode(await file.read()), "written by the file tool")
     const bytes = new TextEncoder().encode("updated on the attached computer")
-    files.write("/workspace/report.txt", { kind: "file", size: bytes.length, read: () => bytes })
+    await files.write("/workspace/report.txt", { kind: "file", size: bytes.length, read: () => bytes })
     return { cwd: "/workspace", write: async () => 0, close: async () => {}, stop: async () => {}, release: () => {},
       events: async function* () { yield { kind: "exit" as const, code: 0, signal: null } } }
   } }
@@ -192,9 +192,9 @@ test("custom resource ports share one durable workspace across tools, commands a
     computer: computers, files: new FileSystem({ root: attached, spellings: { "/workspace": attached } }) })
   assert.equal(runtime.world.head.toString(), head)
   assert.match(JSON.stringify(runtime.world.compile()), /updated on the attached computer/)
-  const stored = files.read("/workspace/report.txt")
+  const stored = await files.read("/workspace/report.txt")
   assert.ok(stored?.kind === "file")
-  assert.equal(new TextDecoder().decode(stored.read()), "updated on the attached computer")
+  assert.equal(new TextDecoder().decode(await stored.read()), "updated on the attached computer")
   assert.equal(existsSync(unused), false)
 })
 

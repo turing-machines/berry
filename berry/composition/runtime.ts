@@ -11,6 +11,7 @@ import { ProcessBrowserHost } from "../adapters/browser/process-browser.ts"
 import { Casts } from "../world/cast.ts"
 import { FileHead, FileStorage } from "../adapters/storage/file-storage.ts"
 import { FileSystem } from "../adapters/computer/file-system.ts"
+import type { FileIo } from "../adapters/resources/file-io.ts"
 import { HostComputer } from "../adapters/computer/host-computer.ts"
 import { createHostYield } from "../adapters/scheduling/host-yield.ts"
 import { ModelFactory } from "../adapters/models/model-factory.ts"
@@ -68,7 +69,7 @@ export type CompositionOptions = Readonly<{
   browserCommand?: readonly string[]
   /** Whether attached sessions stay on the computer or stop at orderly machine shutdown. */
   processLifetime?: "computer" | "machine"
-}> & (Readonly<{ computer?: never; files?: never }> | Readonly<{ computer: Computer; files: Files }>)
+}> & (Readonly<{ computer?: never; files?: never; fileIo?: FileIo }> | Readonly<{ computer: Computer; files: Files; fileIo?: never }>)
 
 const doorHost = (bind: string): string =>
   bind === "0.0.0.0" ? "127.0.0.1" : bind === "::" ? "[::1]" : bind.includes(":") && !bind.startsWith("[") ? `[${bind}]` : bind
@@ -179,9 +180,14 @@ class Runtime {
     // /workspace and /tmp spellings exist only where the sandbox binds them.
     const isolated = this.environment.get("BERRY_COMPUTER_UNSAFE") !== "1"
     const temporary = join(workspace, ".tmp")
+    const fileBytes = this.environment.integer("BERRY_FILE_BYTES", 16 * 1024 * 1024)
+    const fileEntries = this.environment.integer("BERRY_FILE_ENTRIES", 10_000)
+    const fileDepth = this.environment.integer("BERRY_FILE_DEPTH", 64)
     const files = options.files ?? new FileSystem({
       root: workspace,
       create: true,
+      limits: { entries: fileEntries, depth: fileDepth },
+      ...(options.fileIo ? { io: options.fileIo } : {}),
       ...(isolated ? { spellings: { "/workspace": workspace, "/tmp": temporary } } : { confinement: false }),
     })
     // The process journal: every process's output rests under the record's own directory, kept after it ends, so a
@@ -214,18 +220,18 @@ class Runtime {
     })
     const computerOutputBytes = this.environment.integer("BERRY_COMPUTER_OUTPUT_BYTES", 1_048_576)
     this.computer = computer
-    const fileBytes = this.environment.integer("BERRY_FILE_BYTES", 16 * 1024 * 1024)
-    const fileEntries = this.environment.integer("BERRY_FILE_ENTRIES", 10_000)
     // The world at birth: the workspace's files within the bounds are appended to the record at every power-on
     // (content-addressed, so an unchanged file costs nothing), and every exec line's receipt names what it created,
     // changed or removed with the address of what stood, so no act on the files is irreversible from the record.
     const worldFiles = new Workspace(files, { bytes: this.environment.integer("BERRY_WORLD_BYTES", 64 * 1024 * 1024), fileBytes, entries: fileEntries })
-    diagnostics.observe({ kind: "computer.files", ...worldFiles.retain(memory) })
+    const retained = worldFiles.retain(memory).then(value => { diagnostics.observe({ kind: "computer.files", ...value }) })
+    // Attach a rejection handler immediately; ready remains the authoritative startup barrier.
+    void retained.catch(() => {})
     this.#computerTools = new ComputerTools(computer, computerOutputBytes, diagnostics.observe, options.processLifetime === undefined ? !isolated : options.processLifetime === "computer", worldFiles)
     const fileTools = new FileTools(files, {
       bytes: fileBytes,
       entries: fileEntries,
-      depth: this.environment.integer("BERRY_FILE_DEPTH", 64),
+      depth: fileDepth,
     }, worldFiles)
     const connected: Tool[] = [
       new MessageTool((...args) => machine.send(...args)),
@@ -316,7 +322,7 @@ class Runtime {
     this.#calls = new LiveCalls(memory, this.world, voice, this.#factory.openLive === undefined ? undefined : {
       openLive: (name, options) => this.#factory.openLive!(name, options),
     })
-    this.ready = this.#calls.recover()
+    this.ready = Promise.all([retained, this.#computerTools.revived, this.#calls.recover()]).then(() => {})
   }
 
   startCall(options: CallOptions): Call {

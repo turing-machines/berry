@@ -212,6 +212,9 @@ microphone capture and playback until hangup, denied permission, disconnection o
 unmount. Web and Desktop use browser WebRTC; native Glass supplies vendor WebRTC
 devices to the same media lifecycle. No client runs another Processor. The trusted
 Desktop renderer may capture audio only; foreign screen/browser content cannot.
+Constructing the media capability does not load its codec or WebRTC engine.
+The physical adapter loads vendor implementations when a peer needs them;
+idle machines retain the same capability without paying its resident code cost.
 
 The catalog's `berry` live protocol transports the existing LiveSession port to
 a trusted inference host. The machine retains tools, head ownership and input
@@ -366,6 +369,12 @@ edges semantic order. A decoder rejects duplicates and any other order.
 
 A Block is immutable. Its address is derived from its complete canonical
 encoding and reverified on every read.
+The value owns one canonical byte representation. Data/byte projections return
+independent copies, including when construction or decoding receives a Node
+Buffer or an offset view. Address owns its bytes under the same rule. A Block may
+memoize its derived address only within that immutable value; Memory still reads,
+decodes and verifies storage on every get. This is not a cache of storage presence
+or integrity. Data size is a byte count and does not require materializing a copy.
 
 Content addressing identifies a representation, not its interpretation.
 Different representations that a Model understands alike may have different
@@ -420,6 +429,12 @@ target)` selects Blocks in that closure whose direct edges contain target.
 These are finite compositions of `get`, not additional Memory primitives.
 They never enumerate storage or interpret data. Traversal order is deterministic,
 not chronological, and a reference does not establish truth or endorsement.
+`walkAsync` uses the same traversal steps and accepts a host-owned pause. Pauses
+occur during descent as well as between completed subtrees: a deep chain must
+not require reading every ancestor before the host can yield or cancel. This
+changes scheduling, not graph order or verification. A single get remains the
+synchronous Memory atom; the host pause does not turn that atom into asynchronous
+physical storage.
 
 ## 5. Bundle
 
@@ -2400,9 +2415,64 @@ claim precedes dispatch: equal request and launch values reconnect, conflicting
 values or uncertain dispatch refuse to rerun. This is recovery within the same
 capsule while its claims/journals stand, not durable exactly-once execution across
 container replacement or tenant modification of those files. Files transfer
-observed byte snapshots with entry/depth/byte bounds. Since Files and process
-observations are synchronous ports, their bounded Docker calls block the runtime
-thread; the lease supervisor must run in a separate OS process. DockerWorkspace
+observed byte snapshots with entry/depth/byte bounds. Files and process observations
+are awaited ports: immediate values and asynchronous physical completion obey the
+same consumer path. Docker files use a lazy sequential channel with at most eight
+pending requests and one aggregate wire-sized request budget. The bridge greets
+before any effect is dispatched, and replies carry the active request identity.
+Ordinary refusal completes that request; malformed, lost or late replies never
+authorize replay. Idle EOF releases the bridge after two seconds. An external
+60-second watchdog bounds its lifetime independently of its JavaScript thread;
+healthy channels rotate between requests before that deadline. Request deadlines
+include queue wait (seven seconds normally, 32 for reset). A sent effect whose
+completion is unknown fences that resource pair's file operations until the old bridge's
+maximum lifetime plus cleanup grace expires. Unsent requests can expire without
+poisoning the active channel; no request is automatically retried. A fence retains
+its initial failure; peer-exit diagnostics include exit status and a bounded stderr
+tail, so subsequent refusals do not conceal the transport failure. Process status
+uses its existing attachment channel.
+Native Files operations and lazy FileValue byte reads await physical I/O. A
+directory is traversed incrementally under entry/depth bounds before publication;
+an incomplete survey is marked partial. A file read allocates only its observed
+size, reads bounded chunks, and checks identity, size and modification metadata
+before and after reading. A changed observation fails instead of silently
+importing a larger or replaced file. These checks are not filesystem snapshot
+isolation. Each write owns a unique staging directory, syncs its completed file
+before rename, and cleans up only that staging directory. Rename publishes the
+complete value; it does not promise parent-directory crash durability or exclude
+external writers. Native root construction and graph storage retain their
+separate synchronous contracts; awaited workspace I/O does not change ByteStorage.
+FileIo is an explicitly shared physical-executor admission owner. Native adapters
+use distinct owners within it; observations and bulk transfers have separate
+bounded capacity, with one active operation per adapter in each lane. Waiting
+owners rotate after dispatch; a large next allocation is not bypassed by a stream
+of smaller transfers. Aggregate active bytes, pending work, per-owner pending work,
+and pending declared bytes are bounded. An absolute admission deadline refuses
+undispatched work even if its timer fires late. Bulk work cannot consume the
+pending slots reserved for observations. Active effects retain capacity until
+physical settlement, never until a synthetic timeout. Completion does not
+authorize automatic replay. Closing handles, publishing and cleaning owned staging
+are completion work and cannot be refused by new-work admission.
+Lazy source reads resolve before destination admission to avoid recursive lease
+deadlock; oversized declarations are refused before requesting source bytes.
+Active byte admission covers transfer buffers until the transfer returns, not
+consumer retention, graph storage, source producers, V8 GC delay or kernel cache.
+This is not a process RSS limit or an OS-wide disk scheduler. Standalone adapters
+own a default admission instance; an executor hosting several machines must supply
+one shared instance explicitly. Separate Docker bridge processes do not acquire
+cross-process coordination by sharing this class's implementation.
+FileTools serializes its read/compare/write operations per machine so suspension
+cannot turn concurrent edits into lost updates. This does not lock external shell
+writers. Startup readiness includes bounded workspace retention and reattachment;
+receipts consume output only after asynchronous liveness observation succeeds.
+The lease supervisor remains a separate OS process, independent of an executor's
+CPU work, garbage collection and failures. RuntimeUsage belongs to the physical
+executor, not to a Composition: CPU deltas, RSS, V8 memory, GC and event-loop delay
+describe that executor once even when it hosts several machines. These interval
+observations are disposable diagnostics, never graph state, admission reservations
+or account charges. ArrayBuffer memory is included in external memory; RSS is not
+summed with either. Sampling and observer lifetime have an explicit host owner.
+DockerWorkspace
 names a preprovisioned, labelled local volume independently of execution identity.
 Container removal never removes this data. A literal volume subdirectory may be
 selected instead of its root; the same directory reaches both Computer and Files.
@@ -2449,6 +2519,17 @@ symlink values and ordinary permission bits. It does not copy runtime configurat
 installation credentials, disposable indexes, open processes or unselected graph
 blocks. This is a filesystem checkpoint, not a new Memory primitive or Bundle
 encoding. Existing Block bytes, addresses and FileHead remain authoritative.
+Checkpoint metadata and payload copying await physical I/O, including each file
+flush and the containing directory flushes. Workspace and checkpoint metadata
+share the bounded observed-file reader. Graph walks yield during descent using
+the common traversal. Cancellation before publication removes only the newly
+created destination and cannot select its head. Restore flushes verified graph
+and workspace data before the existing FileHead CAS, then flushes the destination
+ancestry before returning its receipt. The participating directories must be
+disjoint and owned by a stopped runtime; this is not a live snapshot. On Windows,
+file data is flushed but Node exposes no POSIX directory-fsync equivalent.
+Live Machine transitions and the FileHead CAS itself remain synchronous; this
+checkpoint boundary does not authorize speculative heads or deferred live writes.
 
 A versioned manifest names payloads and SHA-256 digests; payloads in the transport
 directory are regular files. The manifest is written and synced last. Explicit

@@ -7,11 +7,15 @@ const count = (budget: Budget, depth: number): void => {
   if (++budget.entries > 10_000 || depth > 64 || budget.bytes > 16 * 1024 * 1024) throw new Error("Docker file transfer exceeds its bounds")
 }
 
-export function packFile(value: FileValue, budget: Budget = { bytes: 0, entries: 0 }, depth = 0): WireFile {
+export async function packFile(value: FileValue, budget: Budget = { bytes: 0, entries: 0 }, depth = 0): Promise<WireFile> {
   count(budget, depth)
-  if (value.kind === "directory") return { kind: "directory", entries: value.entries.map(entry => ({ name: entry.name, value: packFile(entry.value, budget, depth + 1) })) }
+  if (value.kind === "directory") {
+    const entries: { name: string; value: WireFile }[] = []
+    for (const entry of value.entries) entries.push({ name: entry.name, value: await packFile(entry.value, budget, depth + 1) })
+    return { kind: "directory", entries }
+  }
   if (!Number.isSafeInteger(value.size) || value.size < 0 || (budget.bytes += value.size) > 16 * 1024 * 1024) throw new Error("Docker file transfer exceeds its bounds")
-  const bytes = value.read()
+  const bytes = await value.read()
   if (bytes.length !== value.size) throw new Error("file changed during Docker transfer")
   return { kind: "file", base64: Buffer.from(bytes).toString("base64") }
 }

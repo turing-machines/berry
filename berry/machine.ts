@@ -87,7 +87,7 @@ export type MachineOptions = Readonly<{
   returnReserveMs?: number
   /** The observation names what lives: what the composition holds alive outside the record (attached processes),
    * sampled into the observation before each generation. */
-  live?: () => readonly Json[]
+  live?: () => readonly Json[] | Promise<readonly Json[]>
   /** Portable working-window bound. An inherited frame also reserves one frozen
    * source window; automatic compaction starts at half the working bound. */
   contextBytes?: number
@@ -758,6 +758,8 @@ export class Machine {
           // The step cap ends the run as the clock's zero does: nothing more is admitted and what stands is the head,
           // never a fault with clock to spare (schemelike-metacircular-eval 2026-09-09: the cap threw with 3 min 57 s
           // left and the run was scored as infrastructure); the generation before it is the last, tool-less one.
+          const processes = await this.#live?.() ?? []
+          cancellation.throwIfAborted()
           if (budget.steps >= budget.maxSteps) { this.#observe?.({ kind: "machine.exhausted", head: state.registers.head.toString() }); throw new Exhausted() }
           const step = budget.steps + 1
           const now = this.#time()
@@ -774,7 +776,6 @@ export class Machine {
           const reserveMs = this.#reserveMs()
           const atReserve = remainingMilliseconds !== undefined && remainingMilliseconds <= reserveMs
           const lastGeneration = finalAttempts > 0 || (frameLimit !== undefined && frameSteps + 1 === frameLimit) || atReserve || (step === budget.maxSteps && this.#deadlineAt !== undefined)
-          const processes = this.#live?.() ?? []
           const value = this.#memory.append(encodeJson({
             ...(this.#utcNow ? { utc: this.#utcNow() } : {}),
             run: {
