@@ -94,12 +94,16 @@ test("stdio framing preserves split UTF-8 and rejects unterminated or oversized 
 test("Computer spawn and stdin drive MCP without adding a machine operation", async t => {
   const root = await mkdtemp(join(tmpdir(), "berry-mcp-computer-"))
   t.after(() => rm(root, { recursive: true, force: true }))
-  const computer = new HostComputer({ root, isolated: true, environment: {
-    PATH: process.env["PATH"], HOME: root,
+  const computer = new HostComputer({ root, isolated: process.platform === "linux", environment: {
+    PATH: process.env["PATH"], HOME: root, SystemRoot: process.env["SystemRoot"],
+    BERRY_NODE: process.execPath,
     BERRY_MCP_CLIENT: join(import.meta.dirname, "../seed/mcp/client.ts"),
     BERRY_MCP_SERVER: join(import.meta.dirname, "fixtures/mcp-server.mjs"),
   } })
-  const processHandle = await computer.spawn({ request: "mcp-atoms", command: 'node "$BERRY_MCP_CLIENT" node "$BERRY_MCP_SERVER"' }, AbortSignal.timeout(15_000))
+  const command = process.platform === "win32"
+    ? '& $env:BERRY_NODE $env:BERRY_MCP_CLIENT $env:BERRY_NODE $env:BERRY_MCP_SERVER'
+    : '"$BERRY_NODE" "$BERRY_MCP_CLIENT" "$BERRY_NODE" "$BERRY_MCP_SERVER"'
+  const processHandle = await computer.spawn({ request: "mcp-atoms", command }, AbortSignal.timeout(15_000))
   t.after(() => processHandle.stop())
   await processHandle.write(Buffer.from('{"id":1,"tool":"echo","args":{"value":42}}\n{"id":2,"tool":"image"}\n'))
   await processHandle.close()

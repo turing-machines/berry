@@ -141,7 +141,8 @@ test("a process browser serves the same CDP page and cast without Desktop", { sk
   const restored = await chromium.connectOverCDP(`${base.replace("http", "ws")}/browser/${reopened.driveToken}/drive`, { noDefaults: true, timeout: 10_000 })
   try {
     const page = restored.contexts()[0].pages()[0]
-    await page.waitForLoadState()
+    // A late CDP attachment may miss lifecycle events; observe the standing DOM.
+    await page.getByRole("button", { name: "Click me", exact: true }).waitFor()
     assert.match(await page.evaluate("document.cookie"), /berry_test=retained/)
     assert.equal(await page.evaluate("localStorage.getItem('identity-fixture')"), "retained")
   } finally { await restored.close() }
