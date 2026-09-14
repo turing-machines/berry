@@ -107,7 +107,7 @@ test("send commits delivery with acknowledgement, preserves one tag and replies 
   assert.deepEqual(new Processor(cold, { resultBytes: 10_000, tools: [messageTool] }).compile(restored), machine.compile())
 })
 
-test("a caller without messaging instructions can load the delivery and use its sending interface to reply", { timeout: 5000 }, async () => {
+for (const wrongDestination of [false, true]) test(`a caller can reply through the envelope's interface${wrongDestination ? " after correcting a message address used as the destination" : " without messaging instructions"}`, { timeout: 5000 }, async () => {
   const memory = volatileMemory()
   const sendAddress = toolDefinitionAddress(memory, SEND_DEFINITION)
   const child = descriptor(memory, "child", [sendAddress])
@@ -136,6 +136,13 @@ test("a caller without messaging instructions can load the delivery and use its 
     }
     if (phase === 3) {
       phase++
+      if (wrongDestination) return ScriptedModel.call("call", { tool: envelope.tool, argument: { to: reference(part.address), value: "Verified result" } })
+      return ScriptedModel.call("call", { tool: envelope.tool, argument: { to: envelope.from, value: "Verified result" } })
+    }
+    if (phase === 4 && wrongDestination) {
+      phase++
+      assert.match(JSON.stringify(context.messages), /send.to must name a frame or origin event/)
+      assert.doesNotMatch(JSON.stringify(context.messages), /computation_closed/)
       return ScriptedModel.call("call", { tool: envelope.tool, argument: { to: envelope.from, value: "Verified result" } })
     }
     return ScriptedModel.say("Handled request")

@@ -1854,7 +1854,10 @@ selected tree and carries no independently writable child head.
 operation. The shell offers it directly from startup; messaging teaching is
 optional guidance, not a prerequisite for replying. Its sender is derived from the pending invocation; `caller` resolves
 through the sender's frame request. An explicit destination must be an argument
-edge. The payload and envelope are ordinary graph values. Delivery records input
+edge naming a frame or origin event. An ordinary value, message or moving head
+is an invalid destination, not evidence that a computation has closed. Only a
+structurally valid computation identity can receive a closed acknowledgement.
+The payload and envelope are ordinary graph values. Delivery records input
 with an explicit read instruction, so a restored program without messaging
 teaching can discover the request rather than treat it as an idle notification.
 The envelope also links its actual sending tool as invocation provenance; loading

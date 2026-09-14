@@ -324,7 +324,12 @@ export class Machine {
       const event = readEvent(this.#memory, frame)
       if (event.kind !== "frame") throw new Error("computation identity is not a frame")
       destination = computationStart(this.#processor.registers(event.request))
-    } else destination = to
+    } else {
+      let kind: string | undefined
+      try { kind = readEvent(this.#memory, to).kind } catch { /* Ordinary values are not computation identities. */ }
+      if (kind !== "frame" && kind !== "origin") throw new Error("send.to must name a frame or origin event. Load the destination value and use its actual computation identity; a message address is not its sender. No delivery was attempted.")
+      destination = to
+    }
     if (destination.equals(identity)) throw new Error("send requires a different computation")
     const target = this.#tree.locate(this.head, destination)
     // Any caller resting while its children run remains their owner, including
