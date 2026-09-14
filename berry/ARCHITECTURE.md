@@ -119,6 +119,8 @@ declarations, and entry-file conventions are possible source-language layers.
 None of them is a Memory or Processor concept.
 
 The boot source reader collects Markdown definitions from one `seed/` library.
+The source parser canonicalizes CRLF to LF before parsing definitions and their
+bodies, so platform checkout conventions cannot change the compiled graph.
 On every runtime start Composition compiles the installed shell and validates its
 bindings. A fresh machine starts at that descriptor; an existing machine records
 a context selection only when its selected descriptor differs. Updating the

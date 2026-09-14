@@ -82,6 +82,7 @@ const definition = (text: string, origin: string): ContextDescriptorSource => {
 
 /** Parse every top-level Markdown definition in one source Block. */
 export const parseSourceBlock = (text: string, origin: string): readonly ContextDescriptorSource[] => {
+  text = text.replace(/\r\n/g, "\n")
   const offsets = starts(text)
   return Object.freeze(offsets.map((start, index) => definition(text.slice(start, offsets[index + 1]), `${origin}:${index + 1}`)))
 }

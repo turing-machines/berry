@@ -75,6 +75,14 @@ test("omitted source parameters and tools link identically to an explicit zero-p
   assert.throws(() => parseSourceBlock("---\nname: main\n---\nTeaching", "source"), /missing frontmatter field description/)
 })
 
+test("source line endings do not change definition boundaries or compiled graph identity", () => {
+  const lf = `${source("main", "[[guide]]\n```\n---\nname: literal\n```\n", ["guide"])}\n${source("guide", "First line\nSecond line\n")}`
+  const compile = (text: string) => compileSeed(new Map(parseSourceBlock(text, "fixture").map(value => [value.name, value])), "main")
+  const expected = compile(lf)
+  assert.deepEqual(compile(lf.replaceAll("\n", "\r\n")), expected)
+  assert.deepEqual(compile(lf.replace("\n", "\r\n")), expected)
+})
+
 test("source paths resolve from their own container and erase to the same graph as names", t => {
   const directory = mkdtempSync(join(tmpdir(), "berry-source-paths-"))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
