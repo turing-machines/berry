@@ -3,6 +3,15 @@
 This file is the implementation contract. The core is rebuilt from these laws,
 not from former APIs or their names.
 
+Names follow the entity's role. A source definition compiles to a
+`ContextDescriptor`; its body supplies system instructions, and its dependency
+closure is a descriptor graph. A compiled `Context` is the model's current view.
+A Berry session is an independent computation identified by `sessid`; a frame
+is a child invocation within that session. Programs, executables and processes
+refer to software running on the attached Computer or infrastructure host.
+`ProcessAttachment` reads and controls one such process; it is not a Berry session.
+Provider, browser and account sessions retain their qualified protocol names.
+
 ## 1. Machine boundary
 
 Supporting services have explicit per-service connections: Berry Cloud, a
@@ -30,7 +39,7 @@ A completed summary may move a returned computation's window without executing
 another generation; window movement leaves its completion state unchanged.
 Shell offers public search and page retrieval directly when the selected service
 authority connects them. Persisted descriptors remain immutable; connecting a
-previously unavailable tool does not rewrite the running program.
+previously unavailable tool does not rewrite a selected context descriptor.
 
 Berry crosses these boundaries:
 
@@ -66,7 +75,7 @@ instruction registry: the graph records the selected version. Earlier heads and
 already admitted invocations retain their exact descriptors. Source ownership is
 Composition policy; a bare Machine restores its recorded context unchanged.
 Composition selects each entrypoint's source dependency closure using the
-compiler's own traversal, then compiles that closed program. Shell and voice
+compiler's own traversal, then compiles that closed definition graph. Shell and voice
 have the same source format, loader, compiler and distribution. Adjacent TypeScript
 programs and their compiled JavaScript distribution are installed Computer software, executed as ordinary processes rather
 than descriptor bodies. They have no machine-layer imports or graph authority.
@@ -237,11 +246,11 @@ Development deployment updates the unpacked Desktop distribution independently
 of native account and machine data. It may retire only files in its previous
 delivery manifest, never erase the shared destination directory recursively.
 
-At composition admission, every external tool definition in the saved boot
-program must still match the offered host interface by its exact Address.
+At composition admission, every external tool definition in the installed boot
+descriptor closure must still match the offered host interface by its exact Address.
 Unavailable optional capabilities may remain declared when their definition is
-still offered by policy. An incompatible saved program is refused before any
-model generation; it is never silently rebound by name or rewritten. Descriptor
+still offered by policy. An incompatible descriptor closure is refused before any
+model generation; it is never silently rebound by name or treated as a reason to erase the machine. Descriptor
 reads explicitly report unavailable tool addresses rather than implying that
 repeated reads can connect missing host code.
 
@@ -294,7 +303,7 @@ encoding and reverified on every read.
 Content addressing identifies a representation, not its interpretation.
 Different representations that a Model understands alike may have different
 Addresses. Memory never decides semantic equivalence. Fixed operand formats
-belong to deterministic operations; application meaning belongs to the program
+belong to deterministic operations; application meaning belongs to the context instructions
 that consumes the value.
 
 ## 4. Memory and graph
@@ -447,7 +456,7 @@ named `main`, and every supplied definition must be reachable from it. `build`
 parses those exact values,
 compiles a RelocatableGraph, links it directly into the standing Memory, and
 returns only its root ContextDescriptor Address. It does not create a registry,
-Bundle, mutable program identity, or second execution path. The returned Address
+Bundle, mutable descriptor identity, or second execution path. The returned Address
 is visible to the caller and therefore immediately invocable. Rebuilding equal
 sources derives the same root; changed sources derive a new root while the old
 closure continues to stand.
@@ -531,10 +540,10 @@ discovery propagates Memory failures instead of silently hiding their addresses.
 Every other
 edge is a directly available ContextDescriptor. Their ToolDefinitions supply their names,
 descriptions, and JSON Schemas. Direct tool names are unique and cannot equal
-a connected tool name or the Processor's `call` projection. There is no separate Program, Scope,
+a connected tool name or the Processor's `call` projection. There is no separate context registry, Scope,
 Environment, Namespace, Gate, function table, or named edge in Memory.
 
-The program denoted by a root ContextDescriptor is exactly its graph closure. Sharing is
+A root ContextDescriptor and its dependencies are exactly its graph closure. Sharing is
 ordinary DAG sharing. Lexical visibility is the finite direct tool set of the
 currently selected ContextDescriptor. A called descriptor starts with its own
 direct tools; retained explicit descriptor reads can add direct bindings to its
@@ -822,7 +831,7 @@ survives a base move. The first user message is a derived execution directive,
 not an `input` event. It begins with `Execute this invocation using your instructions.`,
 then names the pinned argument's address or states that the argument is empty.
 The same execution directive applies to every origin and child frame: the
-program has already been invoked. Even an empty-object argument names its Block
+context has already been invoked. Even an empty-object argument names its Block
 in the system region. This changes only
 the Context presentation, never the argument Block or its identity. Input becomes
 its user content, output becomes an assistant message with optional calls, and a
@@ -1680,7 +1689,7 @@ the value materialization law in section 9 and returns that Address. The model
 never independently supplies encoded data and edges. Structured values preserve
 operand roles, sequence order, and repetitions in canonical JSON; Memory still
 holds an unordered edge set. Raw bytes enter through file or media operations,
-and source programs use `build` to resolve their dependencies. Memory's
+and source definitions use `build` to resolve their dependencies. Memory's
 `append(data, edges)` remains available to deterministic host protocols.
 Neither operation creates a destination. `spawn`,
 `stdin`, and `stop` are independently connected World tools over `Computer`.
@@ -1997,7 +2006,7 @@ edge naming a frame or origin event. An ordinary value, message or moving head
 is an invalid destination, not evidence that a computation has closed. Only a
 structurally valid computation identity can receive a closed acknowledgement.
 The payload and envelope are ordinary graph values. Delivery records input
-with the envelope and delivered value together, so a restored program without messaging
+with the envelope and delivered value together, so a restored context without messaging
 teaching can discover the request rather than treat it as an idle notification.
 The envelope also links its actual sending tool as invocation provenance; loading
 it grants that address through ordinary edges for an explicit reply via raw call.
@@ -2384,7 +2393,7 @@ again) (the
 composition names `BERRY_JOURNAL_DIR`, default the record directory's
 `journal`), kept after the process ends, so any reader can read what a
 process said and is saying: this machine, this machine after a restart, or a
-shell line. One attachment, one reader: a `Session` (world/session.ts) reads
+shell line. One attachment, one reader: a `ProcessAttachment` (world/process-attachment.ts) reads
 one journal onto the machine's road with a cursor per stream, the bytes
 delivered so far, which every receipt carries as `delivered`, a bound on what
 it holds, and the process's end; it knows nothing of tools or receipts. A
@@ -2412,11 +2421,11 @@ world/computer-tools.ts; the host's journal, group and priority in
 adapters/computer/host-computer.ts.
 
 The process is the computer's. A process the machine starts belongs to the
-computer it runs on, as a file the machine writes does; a session is the
-machine's attachment to it, its input and its held output. `stop` ends the
+computer it runs on, as a file the machine writes does; a ProcessAttachment owns
+this machine's access to it, its input and its held output. `stop` ends the
 process. The machine's shutdown stops the foreground lines it interrupts and
-lets every session go, and a spawned process stays as the computer keeps it,
-until it exits or something on the computer ends it. A session's lifetime is
+lets every attachment go, and a spawned process stays as the computer keeps it,
+until it exits or something on the computer ends it. An attachment's lifetime is
 not the run's: a cancelled run cancels the observation in flight, never the
 process. The host computer gives every launch its output as files on the
 computer and reads them, never as pipes the machine holds, so letting a process
@@ -2431,10 +2440,10 @@ names its identity and everything it said, and no wait outlives the run: under a
 the lesser of what was asked and the run's remaining wall clock, which the
 machine hands each invocation as `remainingMs`. `spawn` starts a persistent process, `stdin` writes typed text or bytes
 from an argument edge and observes bounded output, and `stop` terminates it.
-A session observation ends when the process exits, when its output has been
+An attachment observation ends when the process exits, when its output has been
 quiet for a settle interval, or at its bound: an explicit `waitMs`, the tool's
 default, caller cancellation, or process termination. A delivered exit ends the
-session; its identity is remembered as ended so a later `stop` or `stdin` is
+attachment; its identity is remembered as ended so a later `stop` or `stdin` is
 refused with that fact. A process identity is `request:slot`; spelled without
 its slot it resolves when exactly one live process carries that request, and
 every other refusal lists the live processes. Output is projected under the same
@@ -2833,7 +2842,7 @@ scheduling follow the production path. An evaluator must not silently replace
 shell with a teaching, remove routines or inject scripted generations and claim
 production task performance. Isolated mechanism witnesses remain explicitly
 separate. Evaluation artifacts preserve the graph closure identifying the actual
-program; focused task evaluations also export its Bundle and initial Context.
+descriptor; focused task evaluations also export its Bundle and initial Context.
 Benchmark installation pins one immutable project subtree and takes its runner
 from that same archive. Host dependencies require a lockfile equal to the pinned
 tree's; reported dependency identity is captured at installation, never inferred
@@ -2860,7 +2869,7 @@ must be replayed on the independently rebuilt artifact, with identical content
 identity, before they can establish progression acceptance.
 
 Independent acceptance observations enter through ordinary input with addressed
-evidence. Rejection automatically resumes the program within shared step, time,
+evidence. Rejection automatically resumes the computation within shared step, time,
 and round bounds. Missing evidence or exhausted bounds yields incomplete;
 neither a Model's declaration nor a successful Machine return overrides it.
 Session handles are disposable host capabilities and explicitly expire or fail

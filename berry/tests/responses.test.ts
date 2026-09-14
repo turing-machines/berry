@@ -12,7 +12,7 @@ const call = { type: "function_call", call_id: "native", status: "completed", na
 const response = (value: unknown) => responsesGeneration(identity, value as Response)
 
 test("generation transport retries preserve an operation ID and explicit non-retryable errors stop", async () => {
-  const context: Context = { request: "identity", system: "program", messages: [], tools: [], addresses: [] }
+  const context: Context = { request: "identity", system: "instructions", messages: [], tools: [], addresses: [] }
   for (const streaming of [false, true]) {
     const keys: string[] = []
     let refuse = false
@@ -80,7 +80,7 @@ test("Responses statuses cannot turn provider failure or a partial batch into su
 })
 
 test("a text-only model receives a media part's label, never its bytes", () => {
-  const context: Context = { request: "request", system: "program", tools: [], addresses: [], messages: [
+  const context: Context = { request: "request", system: "instructions", tools: [], addresses: [], messages: [
     { role: "user", content: [{ kind: "text", text: "what is this" }, { kind: "data", address: "picture", mediaType: "image/png", data: new Uint8Array([1, 2, 3]) }] },
   ] }
   const seeing = responsesInput(context, identity)
@@ -96,7 +96,7 @@ test("a text-only model receives a media part's label, never its bytes", () => {
 })
 
 test("Responses pairs addressed media results with their actual function call", () => {
-  const context: Context = { request: "request", system: "program", tools: [], addresses: [], messages: [
+  const context: Context = { request: "request", system: "instructions", tools: [], addresses: [], messages: [
     { role: "assistant", content: [], calls: [{ id: "request:0", tool: "capture", args: {} }] },
     { role: "tool", call: "request:0", address: "sha256:result", content: [
       { kind: "text", text: '{"address":"sha256:result"}' },
@@ -119,7 +119,7 @@ test("Responses replay drops incompatible content and preserves native phase for
   const output = [{ type: "message", id: "msg_native", role: "assistant", phase: "final_answer", status: "completed", content: [{ type: "output_text", text: "done", annotations: [] }] }]
   const generation = response({ status: "completed", output })
   assert.ok(generation.continuation)
-  const context: Context = { request: "request", system: "program", tools: [], addresses: [], messages: [
+  const context: Context = { request: "request", system: "instructions", tools: [], addresses: [], messages: [
     { role: "assistant", content: [{ kind: "text", text: "done" }], continuation: { ...generation.continuation, address: "state" } },
     { role: "user", content: [{ kind: "text", text: "continue" }] },
   ] }
@@ -131,7 +131,7 @@ test("Responses replay drops incompatible content and preserves native phase for
     requests++
     assert.equal(String(url), `${identity.endpoint}/responses`)
     const body = JSON.parse(String(init?.body))
-    assert.equal(body.instructions, "program")
+    assert.equal(body.instructions, "instructions")
     assert.equal(body.messages, undefined)
     assert.equal(body.previous_response_id, undefined)
     assert.equal(body.store, false)

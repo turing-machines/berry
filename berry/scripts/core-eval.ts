@@ -27,7 +27,7 @@ import { ComputerTools } from "../world/computer-tools.ts"
 const resultBytes = 1_000_000
 const schema = Object.freeze({ type: "object" as const, additionalProperties: true })
 const unit = (memory: Memory) => memory.append(encodeJson({}), [])
-const programSource = (name: string, body: string): string => `---
+const descriptorSource = (name: string, body: string): string => `---
 name: ${name}
 description: ${name} context
 parameters:
@@ -78,7 +78,7 @@ const cases: readonly Case[] = [
     run: async () => {
       const memory = volatileMemory()
       const build = new Build({ sources: 8, bytes: 100_000 })
-      const source = memory.append(encodeUtf8(programSource("main", "PROGRAM")), [])
+      const source = memory.append(encodeUtf8(descriptorSource("main", "DESCRIPTOR")), [])
       const root = descriptor(memory, "root", `ROOT ${reference(source)}`, [toolDefinitionAddress(memory, build.definition)], [source])
       const processor = new Processor(memory, { resultBytes, tools: [build] })
       let head = processor.origin(root, unit(memory))
@@ -86,15 +86,15 @@ const cases: readonly Case[] = [
       const waiting = processor.state(head)
       const pending = waiting.status === "waiting" ? waiting.tools[0] : undefined
       assert.ok(pending !== undefined)
-      const program = await pending.execute(memory, pending)
-      assert.equal((await pending.execute(memory, pending)).toString(), program.toString())
-      head = processor.result(head, pending.request, pending.slot, program)
-      assert.ok(processor.compile(head).addresses.includes(program.toString()))
-      head = processor.step(processor.state(head), ScriptedModel.call("call", { tool: reference(program), argument: { job: "smoke" } }))
+      const builtDescriptor = await pending.execute(memory, pending)
+      assert.equal((await pending.execute(memory, pending)).toString(), builtDescriptor.toString())
+      head = processor.result(head, pending.request, pending.slot, builtDescriptor)
+      assert.ok(processor.compile(head).addresses.includes(builtDescriptor.toString()))
+      head = processor.step(processor.state(head), ScriptedModel.call("call", { tool: reference(builtDescriptor), argument: { job: "smoke" } }))
       const running = processor.state(head)
       const child = running.children[0]?.head
       assert.ok(child !== undefined)
-      assert.equal(systemOf(processor.compile(child)), "PROGRAM")
+      assert.equal(systemOf(processor.compile(child)), "DESCRIPTOR")
       assert.equal(pinnedArgument(processor.compile(child)), '{"job":"smoke"}', "the argument is pinned in its own source boundary")
     },
   },
@@ -278,23 +278,23 @@ const cases: readonly Case[] = [
     },
   },
   {
-    name: "returned-program-fanout-invokes-results",
+    name: "returned-descriptor-fanout-invokes-results",
     run: async () => {
       const source = volatileMemory()
-      const sourceA = source.append(encodeUtf8(`---\nname: main\ndescription: program a\nparameters: ${JSON.stringify(schema)}\ntools: []\n---\nPROGRAM_A`), [])
+      const sourceA = source.append(encodeUtf8(`---\nname: main\ndescription: descriptor a\nparameters: ${JSON.stringify(schema)}\ntools: []\n---\nDESCRIPTOR_A`), [])
       const build = new Build({ sources: 8, bytes: 10000 })
       const factoryA = descriptor(source, "factory_a", `FACTORY_A ${reference(sourceA)}`, [toolDefinitionAddress(source, build.definition)], [sourceA])
-      const sourceB = source.append(encodeUtf8(`---\nname: main\ndescription: program b\nparameters: ${JSON.stringify(schema)}\ntools: []\n---\nPROGRAM_B`), [])
+      const sourceB = source.append(encodeUtf8(`---\nname: main\ndescription: descriptor b\nparameters: ${JSON.stringify(schema)}\ntools: []\n---\nDESCRIPTOR_B`), [])
       const factoryB = descriptor(source, "factory_b", `FACTORY_B ${reference(sourceB)}`, [toolDefinitionAddress(source, build.definition)], [sourceB])
       const root = descriptor(source, "root", "ROOT", [factoryA, factoryB])
-      const programTextA = new Block(encodeUtf8("PROGRAM_A"), []).address
-      const programTextB = new Block(encodeUtf8("PROGRAM_B"), []).address
-      const programEdgesA = edgeSet([programTextA])
-      const programEdgesB = edgeSet([programTextB])
-      const programDataA = contextDescriptorData({ name: "main", description: "program a", parameters: schema }, programEdgesA.findIndex((edge) => edge.equals(programTextA)))
-      const programDataB = contextDescriptorData({ name: "main", description: "program b", parameters: schema }, programEdgesB.findIndex((edge) => edge.equals(programTextB)))
-      const programA = new Block(programDataA, programEdgesA).address
-      const programB = new Block(programDataB, programEdgesB).address
+      const descriptorTextA = new Block(encodeUtf8("DESCRIPTOR_A"), []).address
+      const descriptorTextB = new Block(encodeUtf8("DESCRIPTOR_B"), []).address
+      const descriptorEdgesA = edgeSet([descriptorTextA])
+      const descriptorEdgesB = edgeSet([descriptorTextB])
+      const descriptorDataA = contextDescriptorData({ name: "main", description: "descriptor a", parameters: schema }, descriptorEdgesA.findIndex((edge) => edge.equals(descriptorTextA)))
+      const descriptorDataB = contextDescriptorData({ name: "main", description: "descriptor b", parameters: schema }, descriptorEdgesB.findIndex((edge) => edge.equals(descriptorTextB)))
+      const descriptorA = new Block(descriptorDataA, descriptorEdgesA).address
+      const descriptorB = new Block(descriptorDataB, descriptorEdgesB).address
       const kinds: string[] = []
       const invocationNames: string[] = []
       const forks: string[] = []
@@ -303,19 +303,19 @@ const cases: readonly Case[] = [
           if (pendingCalls(context).length > 0) return { items: [], finishReason: "stop" }
           const results = resultMessages(context).length
           const current = systemOf(context)
-          if (current === "PROGRAM_A") return ScriptedModel.say("PROGRAM_A_OK")
-          if (current === "PROGRAM_B") return ScriptedModel.say("PROGRAM_B_OK")
+          if (current === "DESCRIPTOR_A") return ScriptedModel.say("DESCRIPTOR_A_OK")
+          if (current === "DESCRIPTOR_B") return ScriptedModel.say("DESCRIPTOR_B_OK")
           if (current.startsWith("FACTORY_A ") && results === 0) return ScriptedModel.call("build", { sources: [reference(sourceA)] })
           if (current.startsWith("FACTORY_B ") && results === 0) return ScriptedModel.call("build", { sources: [reference(sourceB)] })
-          if (current.startsWith("FACTORY_A ")) return ScriptedModel.say(JSON.stringify(reference(programA)))
-          if (current.startsWith("FACTORY_B ")) return ScriptedModel.say(JSON.stringify(reference(programB)))
+          if (current.startsWith("FACTORY_A ")) return ScriptedModel.say(JSON.stringify(reference(descriptorA)))
+          if (current.startsWith("FACTORY_B ")) return ScriptedModel.say(JSON.stringify(reference(descriptorB)))
           if (results === 0) return ScriptedModel.bundle({ tool: "factory_a", args: {} }, { tool: "factory_b", args: {} })
           if (results === 2) return ScriptedModel.bundle(
-            { tool: "call", args: { tool: reference(programA), argument: {} } },
-            { tool: "call", args: { tool: reference(programB), argument: {} } },
+            { tool: "call", args: { tool: reference(descriptorA), argument: {} } },
+            { tool: "call", args: { tool: reference(descriptorB), argument: {} } },
           )
-          assert.match(context.messages.flatMap((message) => message.content).flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n"), /PROGRAM_A_OK/)
-          assert.match(context.messages.flatMap((message) => message.content).flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n"), /PROGRAM_B_OK/)
+          assert.match(context.messages.flatMap((message) => message.content).flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n"), /DESCRIPTOR_A_OK/)
+          assert.match(context.messages.flatMap((message) => message.content).flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n"), /DESCRIPTOR_B_OK/)
           return ScriptedModel.say("FACTORY_FANOUT_OK")
         },
       }

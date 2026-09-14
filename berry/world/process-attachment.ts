@@ -35,10 +35,10 @@ const incompleteTail = (bytes: Uint8Array): number => {
   return 0
 }
 
-/** One attachment, one reader: a session reads one process's journal onto the machine's road, holding a cursor per
+/** One attachment, one reader: an attachment reads one process's journal onto the machine's road, holding a cursor per
  * stream (the bytes delivered so far), a bound on what it will hold, and the process's end when it comes. It knows
  * nothing of tools or receipts: the tools ask it to run, observe, write, stop or let go. */
-export class Session {
+export class ProcessAttachment {
   readonly #process: ComputerProcess
   readonly #limit: number
   readonly #events: ComputerEvent[] = []
@@ -55,7 +55,7 @@ export class Session {
   #done = false
   #exit: Extract<ComputerEvent, { kind: "exit" }> | undefined
 
-  /** Whether the session began as a foreground line: past its wall such a line is read to its end by default. */
+  /** Whether the attachment began as a foreground line: past its wall such a line is read to its end by default. */
   readonly line: boolean
   /** The shell line the process runs, when this machine launched it; a process attached through its journal has none. */
   readonly command: string | undefined
@@ -88,7 +88,7 @@ export class Session {
     return this.#exit
   }
 
-  /** What the ledger says of a session: its age, how much it has said, its liveness since the last look while it
+  /** What the ledger says of an attachment: its age, how much it has said, its liveness since the last look while it
    * lives, and that its stdin is not held when the process was attached through its journal, so a write to it is
    * known refused before it is tried. A look moves the cursor: the receipt's "since the last look" and the
    * observation's are one cursor. */
@@ -125,7 +125,7 @@ export class Session {
   }
 
   /** A foreground run: to termination, or to the wall, where the wait ends and the process goes on (the wall
-   * releases the line: the caller keeps the session as a process). Everything it said so far is delivered. */
+   * releases the line: the caller keeps the attachment as a process). Everything it said so far is delivered. */
   async run(wallMs: number, signal?: AbortSignal): Promise<Run> {
     const started = performance.now()
     const deadline = started + wallMs

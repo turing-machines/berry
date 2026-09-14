@@ -210,7 +210,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   assert.deepEqual(context.tools.map((tool) => tool.name), ["compact", "language", "workflow", "load", "store", "history", "diff", "referrers", "call"])
   assert.equal(messageText(context.messages[0]), "Execute this invocation using your instructions. The argument is empty: the work is stated in the messages that follow.", "an empty argument pins nothing and names no address")
   assert.ok(context.addresses.includes(supplied.toString()), "the argument Block stays visible")
-  const caller = processor.step(processor.state(origin), ScriptedModel.call("language", { task: "create a program" }))
+  const caller = processor.step(processor.state(origin), ScriptedModel.call("language", { task: "create a descriptor" }))
   const waiting = processor.state(caller)
   const child = waiting.children[0]?.head
   assert.ok(child !== undefined)
@@ -414,7 +414,7 @@ test("loading a graph exposes callable references without promoting data or hidd
   const hidden = descriptor(memory, "hidden", "HIDDEN")
   const child = descriptor(memory, "child", "CHILD", [hidden])
   const data = appendValue(memory, { n: 3 })
-  const directory = appendValue(memory, { program: reference(child), data: reference(data) })
+  const directory = appendValue(memory, { descriptor: reference(child), data: reference(data) })
   const root = descriptor(memory, "root", "ROOT")
   const processor = new Processor(memory, processorOptions)
   const origin = processor.origin(root, appendValue(memory, { directory: reference(directory) }))
@@ -432,7 +432,7 @@ test("loading a graph exposes callable references without promoting data or hidd
   const wire = responsesInput(context).at(-1)
   assert.ok(wire?.type === "function_call_output" && typeof wire.output === "string")
   assert.deepEqual(JSON.parse(blockPayload(wire.output)).result, spoken(context, {
-    address: reference(directory), value: { data: reference(data), program: reference(child) },
+    address: reference(directory), value: { data: reference(data), descriptor: reference(child) },
   }))
   const waiting = processor.state(processor.step(processor.state(head), ScriptedModel.call("call", { tool: reference(child), argument: { n: 3 } })))
   assert.ok(waiting.status === "ready" && waiting.children.length === 1)
@@ -666,7 +666,7 @@ test("a generation that carried nothing is a rejection that teaches, not an empt
 
 test("stop hands off visible artifact references and never grants a hidden address", async () => {
   const memory = volatileMemory()
-  const source = memory.append(bytes("---\nname: main\ndescription: program\nparameters: {type: object}\ntools: []\n---\nPROGRAM"), [])
+  const source = memory.append(bytes("---\nname: main\ndescription: descriptor\nparameters: {type: object}\ntools: []\n---\nDESCRIPTOR"), [])
   const build = new Build({ sources: 8, bytes: 10000 })
   const compiler = descriptor(memory, "compiler", `COMPILER ${reference(source)}`, [toolDefinitionAddress(memory, build.definition)], [source])
   const payload = argument(memory, "payload")
@@ -690,22 +690,22 @@ test("stop hands off visible artifact references and never grants a hidden addre
   child = await executeResult(processor, memory, child)
   const built = readEvent(memory, child)
   assert.ok(built.kind === "result")
-  const program = built.value
+  const builtDescriptor = built.value
   caller = processor.select(caller, child)
 
-  child = processor.step(processor.state(child), ScriptedModel.say(`PROGRAM_BUILT ${reference(program)}`))
+  child = processor.step(processor.state(child), ScriptedModel.say(`DESCRIPTOR_BUILT ${reference(builtDescriptor)}`))
   caller = processor.select(caller, child)
   const joined = processor.join(caller, child)
   const context = processor.compile(joined)
-  const returnedProgram = context.messages.at(-1)
-  assert.equal(messageText(returnedProgram), `PROGRAM_BUILT ${spelled(context, program)}`)
+  const returnedDescriptor = context.messages.at(-1)
+  assert.equal(messageText(returnedDescriptor), `DESCRIPTOR_BUILT ${spelled(context, builtDescriptor)}`)
   const terminal = readEvent(memory, child)
   assert.ok(terminal.kind === "return")
-  assert.equal(returnedProgram !== undefined && "address" in returnedProgram ? returnedProgram.address : undefined, reference(terminal.value))
-  assert.deepEqual(memory.get(terminal.value)!.edges.map(String), [program.toString()])
-  assert.ok(context.addresses.includes(program.toString()))
+  assert.equal(returnedDescriptor !== undefined && "address" in returnedDescriptor ? returnedDescriptor.address : undefined, reference(terminal.value))
+  assert.deepEqual(memory.get(terminal.value)!.edges.map(String), [builtDescriptor.toString()])
+  assert.ok(context.addresses.includes(builtDescriptor.toString()))
 
-  const launched = processor.step(processor.state(joined), ScriptedModel.call("call", { tool: reference(program), argument: reference(payload) }))
+  const launched = processor.step(processor.state(joined), ScriptedModel.call("call", { tool: reference(builtDescriptor), argument: reference(payload) }))
   const running = processor.state(launched)
   assert.equal(running.status, "ready")
   assert.equal(running.status === "ready" ? pinnedArgument(processor.compile(running.children[0]!.head)) : "", "payload", "the child's task, a raw text argument, is pinned as it is")

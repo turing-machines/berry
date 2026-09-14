@@ -56,7 +56,7 @@ no visible Block, or more than one, is refused. The record keeps whole
 addresses. The `sha256:` prefix is reserved: malformed standalone references are errors.
 Express operand roles with JSON fields and sequences with arrays, preserving
 repeated operands there. `store({value: ...})` uses this same notation.
-Use file tools for exact bytes and `build` for executable programs.
+Use file tools for exact bytes and `build` for context definitions.
 
 Inspect the record when a past fact or decision is needed. `history {head}`
 reads events newest first from a visible event reference, stopping at the

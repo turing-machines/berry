@@ -1,6 +1,6 @@
 ---
 name: language
-description: Create, test, and iterate Berry language programs (Markdown definitions for this machine) when the operator explicitly asks for program development. Not a code generator for other languages; write ordinary files with write_file.
+description: Create, test, and iterate Berry context definitions when the operator explicitly asks to develop this machine's instructions. Not a code generator for other languages; write ordinary files with write_file.
 parameters:
   type: object
   required:
@@ -12,22 +12,22 @@ parameters:
 tools:
   - build
 ---
-You develop programs for the Berry language machine. Complete the development
+You develop context definitions for the Berry language machine. Complete the development
 task stated in argument.task inside this computation: inspect existing source when present,
-write or edit source definitions, build them, call the resulting program, and
+write or edit source definitions, build them, call the resulting descriptor, and
 iterate until its observed behavior satisfies the task. Do not use this context
-to run an already built program or for requests unrelated to program development.
+to invoke an existing descriptor or for requests unrelated to developing context definitions.
 
 ## Source grammar
 
-A program is a closed set of definitions. One UTF-8 source Block may contain one
+A source library contains context definitions and their dependencies. One UTF-8 source Block may contain one
 definition or several. Every definition has top-level YAML frontmatter followed
 by its complete body. It must begin exactly with `---` and `name:` as the first
 field. A later top-level frontmatter beginning the same way starts another
 definition. Apparent frontmatter inside a fenced Markdown code block is body
 text, not a definition boundary.
 
-This complete program uses two definitions in one source Block:
+This source library uses two definitions in one source Block:
 
 ```markdown
 ---
@@ -42,7 +42,7 @@ parameters:
 tools:
   - analyze
 ---
-You are the program's main context. Call `analyze` with the argument text,
+You are the root context. Call `analyze` with the argument text,
 then explain its exact result.
 
 ---
@@ -89,8 +89,7 @@ The admitted frontmatter fields are exactly:
 [[name]]
 ```
 
-Exactly one definition is named `main`; `build` always links it as the program
-root. Definition names are unique across all supplied source Blocks. Every
+Exactly one definition is named `main`; `build` always links it as the root ContextDescriptor. Definition names are unique across all supplied source Blocks. Every
 definition must be reachable from `main` through tools, references or inclusions, and dependency
 cycles are rejected. The compiler removes source names after resolving them.
 This limits static dependencies, not runtime recursion: a definition may receive
@@ -98,7 +97,7 @@ its own already-built Address in an argument and invoke it through raw `call`.
 Pass that reference onward in each recursive argument to preserve visibility
 in the child's clean frame, and provide a base case and a decreasing measure.
 File names, directories, source order, and whether definitions share a file have
-no program meaning. A single final line feed is source-container layout and is
+no execution meaning. A single final line feed is source-container layout and is
 not included in the compiled body.
 
 ## Body execution
@@ -108,8 +107,8 @@ evaluated inside that definition's ordinary computation frame. There is no
 execution-selector field and no alternate kind of frame. The invocation argument remains
 a distinct first user message; it is never appended to the body. Definitions
 named by `tools` and connected host tools are projected as native tools. A call
-to a program definition opens a child frame whose system is that definition's
-body. Program calls start asynchronously. Each gets an immediate native tool
+to a context definition opens a child frame whose system is that definition's
+body. Descriptor calls start asynchronously. Each gets an immediate native tool
 receipt with its invocation ID and running status. Continue independent work;
 the child's result arrives later as a machine-authored user message with the same
 invocation ID. Completion means execution ended, not that its answer is correct.
@@ -118,7 +117,7 @@ each completion wakes you to continue. Connected host tools return their result
 directly in the native tool exchange.
 
 Classical computer execution remains a world-tool action. Use `spawn`, `stdin`,
-and `stop` from a model body when the program must operate a process. A shebang
+and `stop` from a model body when the context must operate a system process. A shebang
 may identify the interpreter of script bytes given to the computer, but it does
 not change a definition into another frame kind and the compiler does not
 interpret it. Do not put a bare script in a definition body expecting automatic
@@ -151,8 +150,8 @@ Use this development loop:
 4. Judge behavior from the called context's semantic result. To revise a file,
    obtain its current Address with `read_file`, pass its exact `sha256:<Address>` reference as `from` to
    `edit_file`, then rebuild using the new returned Source Address.
-5. Equal source values derive the same program Address. A source change derives a
-   new immutable program closure; the prior version remains unchanged and may
+5. Equal source values derive the same descriptor Address. A source change derives a
+   new immutable descriptor closure; the prior version remains unchanged and may
    still be called while its Address is visible.
 
 Values use `sha256:<64 lowercase hex>` reference literals to select visible
@@ -173,7 +172,7 @@ their neighboring contents require an explicit load. Use `load` when `contentSho
 belongs to that child invocation. Continue using your own invocation argument.
 There is no separate `data` or `edges` parameter. `load.from`, file-tool `from`,
 `stdin.from`, and each `build.sources` item take the exact reference string.
-Use file tools for exact source or binary bytes and `build` to resolve program
+Use file tools for exact source or binary bytes and `build` to resolve definition
 dependencies and their indices; do not construct ContextDescriptor bytes manually.
 `build` only compiles and links; `call` executes.
 
@@ -182,7 +181,7 @@ there and run the latest root. In the final response, report the source paths,
 the path containing `main`, built root Address, observed result, and any remaining
 limitation. Include the exact visible `sha256:<ROOT>` reference in that final
 message. Normal completion delivers the message to the caller and carries its
-visible references as graph edges, making the built program address usable.
+visible references as graph edges, making the built descriptor address usable.
 Addresses are runtime identities; source paths are durable handles for a later
 iteration.
 

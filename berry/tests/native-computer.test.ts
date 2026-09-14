@@ -7,7 +7,7 @@ import { HostComputer } from "../adapters/computer/host-computer.ts"
 import { FileSystem } from "../adapters/computer/file-system.ts"
 import { FileStorage, FileHead } from "../adapters/storage/file-storage.ts"
 import { Memory } from "../memory/memory.ts"
-import { Session } from "../world/session.ts"
+import { ProcessAttachment } from "../world/process-attachment.ts"
 import { hostPlatform } from "../adapters/computer/host-platform.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 
@@ -28,7 +28,7 @@ test("native Computer and Files share paths, Unicode bytes, exit status and port
   const identity = `${"a".repeat(64)}:0`
   try {
     const process = await computer.spawn({ request: identity, command: node(root, 'require("node:fs").writeFileSync("hello.txt", "Unicode \u4e16\u754c"); console.log("Unicode \u4e16\u754c"); process.exitCode=7') }, new AbortController().signal)
-    const result = await new Session(process, 1_000_000).observe(15000, undefined, "exit")
+    const result = await new ProcessAttachment(process, 1_000_000).observe(15000, undefined, "exit")
     assert.equal(result.state, "exited")
     assert.match(stdout(result.events), /Unicode \u4e16\u754c/)
     assert.equal(result.events.find(event => event.kind === "exit")?.code, 7)
@@ -36,7 +36,7 @@ test("native Computer and Files share paths, Unicode bytes, exit status and port
     assert.equal(readFileSync(join(process.journal!, "out"), "utf8").trim(), "Unicode \u4e16\u754c")
     const attached = await computer.attach(identity, new AbortController().signal)
     assert.ok(attached)
-    const replay = await new Session(attached, 1_000_000).observe(5000, undefined, "exit")
+    const replay = await new ProcessAttachment(attached, 1_000_000).observe(5000, undefined, "exit")
     assert.equal(stdout(replay.events), stdout(result.events))
     assert.equal(replay.events.find(event => event.kind === "exit")?.code, 7)
   } finally { rmSync(root, { recursive: true, force: true }) }
@@ -48,7 +48,7 @@ test("Python document output retains Unicode independently of the host console c
   try {
     const command = node(root, `const {spawnSync}=require("node:child_process"); const result=spawnSync(${JSON.stringify(process.platform === "win32" ? "python" : "python3")}, ["-c", "import sys; print('Unicode \u4e16\u754c \u2211'); print('Error \u2211', file=sys.stderr)"], {stdio:"inherit"}); if(result.error) throw result.error; process.exitCode=result.status`)
     const child = await computer.spawn({ request: "unicode-document", command }, new AbortController().signal)
-    const result = await new Session(child, 1_000_000).observe(15000, undefined, "exit")
+    const result = await new ProcessAttachment(child, 1_000_000).observe(15000, undefined, "exit")
     assert.equal(result.events.find(event => event.kind === "exit")?.code, 0)
     assert.match(stdout(result.events), /Unicode \u4e16\u754c \u2211/)
     assert.match(result.events.flatMap(event => event.kind === "stderr" ? [new TextDecoder().decode(event.bytes)] : []).join(""), /Error \u2211/)
@@ -58,19 +58,19 @@ test("Python document output retains Unicode independently of the host console c
 test("native process input and stop work without a POSIX-only command dependency", { timeout: 30000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "berry-native-input-"))
   const computer = new HostComputer({ root, isolated: false, terminationGraceMs: 100, environment: environment() })
-  const sessions: Session[] = []
+  const attachments: ProcessAttachment[] = []
   try {
     const input = await computer.spawn({ request: "input", command: node(root, 'process.stdin.pipe(process.stdout)') }, new AbortController().signal)
-    const session = new Session(input, 1_000_000)
-    sessions.push(session)
+    const attachment = new ProcessAttachment(input, 1_000_000)
+    attachments.push(attachment)
     await input.write(new TextEncoder().encode("typed bytes\n"))
     await input.close()
-    const echoed = await session.observe(15000, undefined, "exit")
+    const echoed = await attachment.observe(15000, undefined, "exit")
     assert.equal(echoed.state, "exited")
     assert.equal(stdout(echoed.events).trim(), "typed bytes")
     const running = await computer.spawn({ request: "tree", command: node(root, 'const p=require("node:child_process").spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{stdio:"ignore"}); require("node:fs").writeFileSync("child.pid",String(p.pid)); setInterval(()=>{},1000)') }, new AbortController().signal)
-    const held = new Session(running, 1_000_000)
-    sessions.push(held)
+    const held = new ProcessAttachment(running, 1_000_000)
+    attachments.push(held)
     const until = performance.now() + 15000
     while (!existsSync(join(root, "child.pid")) && performance.now() < until) await new Promise(resolve => setTimeout(resolve, 50))
     const pid = Number(readFileSync(join(root, "child.pid"), "utf8"))
@@ -87,7 +87,7 @@ test("native process input and stop work without a POSIX-only command dependency
     while (live() && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50))
     assert.equal(live(), false, "stop ends the child tree, not only the command shell")
   } finally {
-    await Promise.all(sessions.map(session => session.stop()))
+    await Promise.all(attachments.map(attachment => attachment.stop()))
     rmSync(root, { recursive: true, force: true })
   }
 })

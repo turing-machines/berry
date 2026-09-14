@@ -338,7 +338,7 @@ test("resuming after an interrupted generation retains the sample and resets run
 
 test("the machine observation annotates the final receipt and counts toward request admission", () => {
   const context: Context = {
-    request: "invocation", system: "program", tools: [], addresses: [],
+    request: "invocation", system: "instructions", tools: [], addresses: [],
     messages: [
       { role: "user", content: [{ kind: "text", text: "argument" }] },
       { role: "assistant", content: [], calls: [{ id: "c1", tool: "read", args: {} }] },
@@ -361,7 +361,7 @@ test("the machine observation annotates the final receipt and counts toward requ
 
 test("only a sampling marker annotates receipts; machine events retain their own turn and media stay intact", () => {
   const context: Context = {
-    request: "invocation", system: "program", tools: [], addresses: [],
+    request: "invocation", system: "instructions", tools: [], addresses: [],
     messages: [
       { role: "user", content: [{ kind: "text", text: "task" }] },
       { role: "assistant", content: [], calls: [{ id: "c1", tool: "capture", args: {} }] },

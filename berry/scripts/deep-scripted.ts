@@ -16,7 +16,7 @@ export const deepArgument = (context: Context): Readonly<Record<string, Json>> =
   return jsonObject(parseJson(canonicalized(context.addresses, value)), "argument")
 }
 
-// A small reference program consumes only the same projected messages as an LLM.
+// A scripted model consumes only the same projected messages as an LLM.
 // It has no Memory access and no mutable per-frame state to conceal restoration bugs.
 export const scriptedDeep = (context: Context): Generation => {
   const args = deepArgument(context)

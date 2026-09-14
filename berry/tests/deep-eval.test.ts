@@ -23,7 +23,7 @@ import { parseJson } from "../utils/parse-json.cjs"
 
 const options = { resultBytes: 1_000_000, frameSteps: 24 }
 
-test("a pipeline program reports a missing dependency and retries only the rejected stage", async () => {
+test("a pipeline descriptor reports a missing dependency and retries only the rejected stage", async () => {
   const scenario = resultScenarios.find(scenario => scenario.name === "pipeline-perspective")!
   const memory = volatileMemory()
   const prepared = prepareDeep(memory, scenario)
@@ -56,7 +56,7 @@ test("a pipeline program reports a missing dependency and retries only the rejec
     return isJsonObject(value) && value.error !== undefined ? [value.error] : []
   })
   assert.deepEqual(errors, ["missing argument: previous; retry this stage with the preceding successful result address"])
-  assert.equal(report.failures.length, 0, "a program's input error is its own result, not an executor fault")
+  assert.equal(report.failures.length, 0, "a descriptor's input error is its own result, not an executor fault")
 })
 
 test("result failure fixtures resume from only their Bundle and visible evidence", async () => {
@@ -79,7 +79,7 @@ test("result failure fixtures resume from only their Bundle and visible evidence
   }
 })
 
-test("deep asymmetric, recursive, dependent and aliased programs retain the same artifact across settlement schedules", { timeout: 30_000 }, async () => {
+test("deep asymmetric, recursive, dependent and aliased descriptors retain the same artifact across settlement schedules", { timeout: 30_000 }, async () => {
   for (const scenario of deepScenarios) {
     let expected: string | undefined
     for (const schedule of [0, 1, 2]) {
@@ -198,7 +198,7 @@ test("an accurate root total cannot disguise missing calls or fabricated artifac
   assert.equal(report.answerOk, true)
   assert.equal(report.artifactOk, false)
   assert.equal(report.coverageOk, false)
-  // The independent cold fold still agrees even for this incorrect program.
+  // The independent cold fold still agrees even for this incorrect descriptor.
   assert.equal(new Processor(memory, options).status(machine.head), "terminal")
 })
 

@@ -50,10 +50,10 @@ final message + provider stop -> addressed caller result
 ```
 
 `build` links directly into the standing append-only Memory. It creates no
-runtime Bundle or program registry. Equal sources derive the same root Address;
+runtime Bundle or descriptor registry. Equal sources derive the same root Address;
 an edit derives a new closure, and both versions remain callable while reachable.
 The seed's `shell` keeps `language` as a callable ContextDescriptor, the
-on-demand guide for program development. Shell, workflow and language list
+on-demand guide for developing context definitions. Shell, workflow and language list
 `computer-work`, `screen-work`, `routine-work` and `terminal-work` by description
 and load address. These are ordinary compiled descriptors, not a runtime kind.
 Choose a relevant reading and load its listed address to see its instructions
@@ -109,7 +109,7 @@ references grant no authority. The rule applies at every nesting depth.
 materialization: references derive the unordered edge set, fields preserve roles,
 and arrays preserve order and repetitions. Strings and numbers remain distinct.
 A top-level reference selects the existing Block. Use file tools for exact bytes
-and `build` for programs.
+and `build` for context definitions.
 
 There is no model-facing `return` tool. Finish with an ordinary final message.
 Its exact text and media become the result; complete visible sha256 references
@@ -763,7 +763,7 @@ per-case grades, `summary.json` and `REPORT.md`. Expectations are never sent to 
 model. Rates from this small matrix are descriptive; checks within one answer
 are correlated and cannot be treated as independent trials.
 
-`eval:deep` exercises four addressed artifact programs: asymmetric branches of
+`eval:deep` exercises four addressed artifact contexts: asymmetric branches of
 depth seven, dynamic recursion of depth six, dependent pipeline stages of depth
 five, and a shared DAG with repeated calls at depth five. Depth counts calls below
 the root. Task values, artifact references and ordering, call-tree coverage,
@@ -771,7 +771,7 @@ parallel batch conformance, repetitions, and graph integrity are reported
 separately. Every Model decision is reconstructed from the exported root Bundle
 and checked for frame isolation and complete call/result pairing. Results and
 failures retain their Bundle, diagnostic log, trace, and summary under `EVAL_DIR`
-(a temporary directory by default). `--scenario NAME` selects one program;
+(a temporary directory by default). `--scenario NAME` selects one context;
 `scripted` selects the deterministic reference executor without provider calls.
 Parallel operand permutations preserve graph correctness; requested array order
 is reported separately as `orderOk`. Pipeline dependencies remain ordered.
@@ -802,12 +802,12 @@ perspective, an explicitly loaded child artifact, a completed parallel batch,
 and dependent-stage provenance. Each run
 restores a deterministic prefix and evaluates the resumed parent with the chosen
 Model; descendants remain scripted. These `parentOnly` results measure the
-handoff boundary, not full-model deep-program success. `EVAL_DIR`, Bundles, traces,
+handoff boundary, not full-model deep-context success. `EVAL_DIR`, Bundles, traces,
 summaries and `deep-inspect.ts` provide the same inspection path as deep runs.
 Pipeline stages that always consume a previous result declare it required in
-their tool schema and task value. The program returns an input error if it is
+their tool schema and task value. The context returns an input error if it is
 missing; the caller retries that stage with corrected arguments. This is a
-program contract, not a Processor rule that guesses dependencies or arithmetic.
+context contract, not a Processor rule that guesses dependencies or arithmetic.
 
 `eval:core` is deterministic and includes runtime source compilation followed
 by an addressed call and an addressed Computer tool that is never mistaken for
@@ -815,13 +815,13 @@ a Model. `eval:processor` additionally exercises configured live models. The see
 frontend compiles the explicit `shell` root and its direct OS ContextDescriptor
 dependencies into the initial closed Bundle; source symbols and file locations
 do not enter runtime Memory. `eval:workflow` separately compiles the isolated
-`tests/fixtures/workflow` program and starts its `workflow` root in a fresh
+`tests/fixtures/workflow` context and starts its `workflow` root in a fresh
 Machine for every selected model. It verifies the final artifact, terminal state,
 and machine invariants while measuring fanout, joins, load, and store without
 requiring a particular stochastic execution path or changing the OS seed.
 
 `eval:recursion` uses the same runner and diagnostics with the isolated
-`tests/fixtures/recursion` program. Its single definition has `tools: []` and
+`tests/fixtures/recursion` context. Its single definition has `tools: []` and
 receives its own already-built Address in `{self, n: 4}`. It computes factorial
 through raw `call` with the same target and a decreasing argument. Acceptance
 requires the semantic numeric result 24, terminal state, exactly one result
@@ -910,7 +910,7 @@ and Bundle export retain their full traversal and integrity checks.
 ## Game evaluation
 
 The single-file recursive game studio is
-`tests/fixtures/platformer/program.md`. Run its Mario task on three Models in
+`tests/fixtures/platformer/main.md`. Run its Mario task on three Models in
 parallel with `LOG=trace npm run eval:game -- minimax-m3 gpt-5-mini glm-5.3`.
 Each Model receives the same compiled Bundle, its exact root reference for
 runtime recursion, and an independent durable machine and workspace. Outputs
@@ -928,9 +928,9 @@ EVAL_STEPS to 384, EVAL_FRAME_STEPS to 128, and EVAL_MODEL_CONCURRENCY to 6 per
 Model. EVAL_BRIEF overrides the game task. `--resume` restores each selected
 Model in EVAL_DIR; EVAL_FEEDBACK_FILE optionally supplies an ordinary input
 message before resuming. Source changes require a fresh run: resumption uses
-the already standing program.
+the already standing descriptor.
 
-The program receives `browser_check` plus persistent `browser_open`,
+The context receives `browser_check` plus persistent `browser_open`,
 `browser_act`, and `browser_close`. Each session serves captured artifact bytes
 and returns actual game state, all console levels, exceptions, network events,
 DOM/accessibility, PNG screenshots and WAV destination audio. Complete observations

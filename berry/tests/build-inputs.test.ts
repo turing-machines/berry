@@ -59,7 +59,7 @@ test("build identities follow subsystem dependencies and platform payloads, excl
   for (const key of Object.keys(runtime.desktop)) assert.notEqual(runtime.desktop[key], glass.desktop[key])
   put("seed/voice/voice.md", "Updated voice instructions")
   const voice = read()
-  assert.notEqual(voice.runtime, runtime.runtime, "executable Markdown programs are runtime inputs, not documentation")
+  assert.notEqual(voice.runtime, runtime.runtime, "Markdown context definitions are runtime inputs, not documentation")
   assert.equal(voice.glass, runtime.glass)
   for (const key of Object.keys(voice.desktop)) assert.notEqual(voice.desktop[key], runtime.desktop[key])
   const beforeDiscovery = new BuildInputs(root).mobile()

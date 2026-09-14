@@ -15,7 +15,7 @@ export interface Call {
 }
 
 export interface CallHost {
-  /** The host generation, including negotiations which have no process yet. */
+  /** The host generation, including negotiations which have no Berry session yet. */
   readonly lifetime?: AbortSignal
   readonly liveModelNames: readonly string[]
   startCall(options: CallOptions): Call

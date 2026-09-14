@@ -39,7 +39,7 @@ does the operation contain a CHOICE someone must own?**
 - A choice inside → policy → it rises to the supervisor/monitor (the
   slice, the backoff, eviction, scheduling).
 - A choice about MEANING → it goes to the semantics owner (the model,
-  the program, the operator) — and only its mechanical part hardens
+  the context instructions, the operator) — and only its mechanical part hardens
   downward.
 
 ## The three-way split every resource story converges on
@@ -50,7 +50,7 @@ entities. Apply the same split to any "not everything fits" problem:
 1. **Physical residency** (where the bytes are) — TRANSPARENT by law: an
    evicted page returns bit-identical. Became OS and stayed OS forever
    (CTSS swapping 1961; Atlas replacement policy 1962; Berry: the
-   monitor's eviction program, §12.9 pins the invisibility).
+   monitor's eviction policy, §12.9 pins the invisibility).
 2. **Translation + fault detection** — the ONLY part that became the
    processor (Atlas 1962 → S/370 DAT/TLB 1970–72; Berry: bindings as the
    software-managed TLB, ContextOverflow as the page fault, the loop's
@@ -76,7 +76,7 @@ An operation becomes primitive only by passing ALL of:
 
 - inexpressible as a composition of the existing words;
 - inexpressible as a tool of the world;
-- inexpressible as a program of the monitor (data + programs over the
+- inexpressible as a computation of the monitor (data + instructions over the
   tape);
 - no choice inside (the policy razor);
 - cannot hang — bounded, or async by the trap-pair (the pair IS a
@@ -87,7 +87,7 @@ An operation becomes primitive only by passing ALL of:
 
 "Expressible but only as a fragile multi-step ritual" is a REAL
 admission ticket — Wheeler's jump was a convention until the dropped
-ritual hardened into call; Berry's return program exists because a live
+ritual hardened into call; Berry's return context exists because a live
 model dropped the switch-back. Measured dropped rituals harden into
 mechanism; imagined ones do not.
 

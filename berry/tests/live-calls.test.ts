@@ -28,7 +28,7 @@ const deferred = <T>() => {
 }
 const parked: Generation = { items: [], finishReason: "yield" }
 
-class Session implements LiveSession {
+class TestLiveSession implements LiveSession {
   readonly rate = { input: 16_000, output: 24_000 }
   readonly options: LiveOptions
   closed = 0
@@ -68,8 +68,8 @@ const fixture = (models?: LiveModels, rootModel: Model = { generate: async () =>
 }
 
 test("redial receives recent chat and spoken history from the graph as setup, without reviving the old frame", { timeout: 5000 }, async () => {
-  const sessions: Session[] = []
-  const f = fixture({ openLive: async (_name, options) => { const session = new Session(options); sessions.push(session); return session } })
+  const sessions: TestLiveSession[] = []
+  const f = fixture({ openLive: async (_name, options) => { const session = new TestLiveSession(options); sessions.push(session); return session } })
   try {
     await f.world.input([{ kind: "text", text: "My project is an observatory" }])
     const first = f.calls.start({ model: "test", onEvent: () => {} })
@@ -95,9 +95,9 @@ test("redial receives recent chat and spoken history from the graph as setup, wi
 test("chat and voice delivery use the same parent and tools; send exposes its payload without another load", { timeout: 5000 }, async () => {
   const task = "Inspect the current project and report the result"
   const contexts: Context[] = []
-  let session!: Session
+  let session!: TestLiveSession
   const delivered = deferred<Context>()
-  const f = fixture({ openLive: async (_name, options) => session = new Session(options) }, { generate: async context => {
+  const f = fixture({ openLive: async (_name, options) => session = new TestLiveSession(options) }, { generate: async context => {
     contexts.push(context)
     if (context.messages.some(message => message.content.some(part => part.kind === "data" && new TextDecoder().decode(part.data) === JSON.stringify(task)))) delivered.resolve(context)
     return ScriptedModel.say("Acknowledged")
@@ -120,8 +120,8 @@ test("chat and voice delivery use the same parent and tools; send exposes its pa
 })
 
 test("call uses an independent sessid, addressed speech and no polling; hangup preserves the chat", { timeout: 5000 }, async () => {
-  let session!: Session
-  const f = fixture({ openLive: async (_name, options) => session = new Session(options) })
+  let session!: TestLiveSession
+  const f = fixture({ openLive: async (_name, options) => session = new TestLiveSession(options) })
   try {
     await f.world.resume() // A phone button can start after the last chat answer.
     const sessid = f.machine.registers.sessid
@@ -177,7 +177,7 @@ test("hangup during SDK setup closes a late handle and fences late microphone in
     await assert.rejects(call.ready, /closed/)
     assert.ok(options.signal!.aborted)
     assert.throws(() => options.onInput("Late"), /closed/)
-    const session = new Session(options)
+    const session = new TestLiveSession(options)
     opening.resolve(session)
     await closing
     await f.world.resume()
@@ -187,11 +187,11 @@ test("hangup during SDK setup closes a late handle and fences late microphone in
 })
 
 test("provider end closes only the call while work delegated to the parent continues", { timeout: 5000 }, async () => {
-  let session!: Session
+  let session!: TestLiveSession
   const working = deferred<void>()
   const completed = deferred<Generation>()
   let parentSignal: AbortSignal | undefined
-  const f = fixture({ openLive: async (_name, options) => session = new Session(options) }, {
+  const f = fixture({ openLive: async (_name, options) => session = new TestLiveSession(options) }, {
     generate: async (context, signal) => {
       if (context.messages.some(message => message.role === "user" && "source" in message && message.source === "machine" && message.content.some(part => part.kind === "text" && part.text.includes("Message from another")))) {
         parentSignal = signal
@@ -239,7 +239,7 @@ test("unavailable live authority and concurrent launch are refused without new g
   assert.throws(() => unavailable.calls.start({ model: "test", onEvent: () => undefined }), /unavailable/)
   assert.ok(unavailable.world.head.equals(head))
   await unavailable.world.shutdown()
-  const f = fixture({ openLive: async (_name, options) => new Session(options) })
+  const f = fixture({ openLive: async (_name, options) => new TestLiveSession(options) })
   try {
     const call = f.calls.start({ model: "test", onEvent: () => undefined })
     await call.ready
@@ -253,8 +253,8 @@ test("unavailable live authority and concurrent launch are refused without new g
 
 test("an interrupted call cannot redial from its saved graph", { timeout: 5000 }, async () => {
   let opens = 0
-  let session!: Session
-  const f = fixture({ openLive: async (_name, options) => { opens++; return session = new Session(options) } })
+  let session!: TestLiveSession
+  const f = fixture({ openLive: async (_name, options) => { opens++; return session = new TestLiveSession(options) } })
   try {
     const call = f.calls.start({ model: "test", onEvent: () => undefined })
     await call.ready
@@ -293,10 +293,10 @@ test("an interrupted call cannot redial from its saved graph", { timeout: 5000 }
 
 test("setup failures and throwing media sinks retire the resource and return the call", { timeout: 5000 }, async () => {
   for (const failure of ["setup", "sink"] as const) {
-    let session!: Session
+    let session!: TestLiveSession
     const f = fixture({ openLive: async (_name, options) => {
       if (failure === "setup") throw new Error("SDK connection refused")
-      return session = new Session(options)
+      return session = new TestLiveSession(options)
     } })
     try {
       const call = f.calls.start({ model: "test", onEvent: () => { throw new Error("media transport closed") } })
@@ -321,7 +321,7 @@ test("an independent call can start during a chat decision without replacing its
   const entered = deferred<void>()
   const answer = deferred<Generation>()
   let opens = 0
-  const f = fixture({ openLive: async (_name, options) => { opens++; return new Session(options) } }, {
+  const f = fixture({ openLive: async (_name, options) => { opens++; return new TestLiveSession(options) } }, {
     generate: async () => { entered.resolve(); return answer.promise },
   })
   try {
@@ -340,7 +340,7 @@ test("an independent call can start during a chat decision without replacing its
 })
 
 test("composition shutdown before the first voice admission releases the call", { timeout: 5000 }, async () => {
-  const f = fixture({ openLive: async (_name, options) => new Session(options) })
+  const f = fixture({ openLive: async (_name, options) => new TestLiveSession(options) })
   let ended = 0
   const call = f.calls.start({ model: "test", onEvent: event => { if (event.kind === "end") ended++ } })
   await f.calls.shutdown()
@@ -350,8 +350,8 @@ test("composition shutdown before the first voice admission releases the call", 
 })
 
 test("call duration includes setup and closes a parked session without polling", { timeout: 5000 }, async () => {
-  let session!: Session
-  const f = fixture({ openLive: async (_name, options) => session = new Session(options) })
+  let session!: TestLiveSession
+  const f = fixture({ openLive: async (_name, options) => session = new TestLiveSession(options) })
   try {
     const head = f.world.head
     assert.throws(() => f.calls.start({ model: "test", maxDurationMs: 0, onEvent: () => undefined }), /duration/)
@@ -385,12 +385,12 @@ models:
 
 for (const remote of [false, true]) test(`public composition binds calls with ${remote ? "hosted" : "local"} computer resources`, { timeout: 10_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "berry-call-"))
-  let session!: Session
+  let session!: TestLiveSession
   const environment = { BERRY_DIR: join(root, "state"), BERRY_WORKSPACE: join(root, "workspace"), BERRY_MODEL: "text", BERRY_COMPUTER_UNSAFE: "1", LOG: "off", SystemRoot: process.env["SystemRoot"] ?? process.env["SYSTEMROOT"] }
   mkdirSync(environment.BERRY_WORKSPACE)
   const runtime = new Composition({ environment, catalog, models: {
     create: () => ({ generate: async () => ScriptedModel.say("Parent ready") }),
-    openLive: async (name, options) => { assert.equal(name, "voice"); return session = new Session(options) },
+    openLive: async (name, options) => { assert.equal(name, "voice"); return session = new TestLiveSession(options) },
   }, ...(remote ? {
     files: new FileSystem({ root: environment.BERRY_WORKSPACE }),
     computer: { spawn: async () => { throw new Error("unused remote process adapter") }, reset: async () => undefined },

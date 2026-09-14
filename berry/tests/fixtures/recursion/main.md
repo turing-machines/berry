@@ -30,5 +30,5 @@ as your final message. Use load on the returned reference if necessary to read i
 
 Pass self unchanged as a nested reference in every child's argument so it
 remains visible in that child's clean frame. Each child follows this same
-program. Do not compute the factorial directly or delegate to a different tool.
+context. Do not compute the factorial directly or delegate to a different tool.
 Your final message is delivered automatically as the result of this invocation.

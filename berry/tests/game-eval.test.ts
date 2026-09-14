@@ -102,9 +102,9 @@ test("browser cancellation and a missing executable release resources", { skip: 
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
-test("the complete platformer program compiles from one source and admits its exact recursive root argument", () => {
+test("the complete platformer context compiles from one source and admits its exact recursive root argument", () => {
   const directory = new URL("./fixtures/platformer", import.meta.url).pathname
-  const definitions = parseSourceBlock(readFileSync(`${directory}/program.md`, "utf8"), "program.md")
+  const definitions = parseSourceBlock(readFileSync(`${directory}/main.md`, "utf8"), "main.md")
   const source = new Map(definitions.map((definition) => [definition.name, definition]))
   const bundle = compileSeed(source, "main")
   assert.deepEqual(bundle, compileSeed(readSource(directory), "main"))

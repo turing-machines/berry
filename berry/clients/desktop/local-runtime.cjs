@@ -73,7 +73,7 @@ class LocalRuntime {
           this.#origin = url.origin
           resolve(this.#origin)
         } else if (message?.kind === "failed") {
-          failed(message.code === "runtime_incompatible" ? "This saved machine requires an earlier runtime interface. Its history and files are safe. Restore a compatible Berry version or archive this machine and start fresh." : "The local runtime could not initialize. Check the Desktop runtime diagnostics and try again.", message.code)
+          failed(message.code === "runtime_incompatible" ? "Berry's instructions require tools this runtime does not provide. Update or reinstall Berry. Your history and files are safe." : "The local runtime could not initialize. Check the Desktop runtime diagnostics and try again.", message.code)
           child.kill("SIGKILL")
         }
       })

@@ -10,11 +10,11 @@ import { requestId } from "../processor/record.ts"
 import { argumentEdge, argumentObject, exactArguments, type Tool, type ToolInvocation, argumentOwners, type ArgumentOwners } from "../processor/invocation.ts"
 import { REFERENCE_PATTERN } from "../utils/reference-text.ts"
 import type { Computer, ComputerLaunch } from "./computer.ts"
-import { Session, type Until } from "./session.ts"
+import { ProcessAttachment, type Until } from "./process-attachment.ts"
 import { livenessWords, sizeWords } from "../processor/liveness.ts"
 import { INLINE_BYTES, concat, observed, appendReceipt, type Observation } from "./receipt.ts"
 
-/** Bounds for a wait the caller did not spell: typed input is expected to echo, a session to show its first words. */
+/** Bounds for a wait the caller did not spell: typed input is expected to echo, an attachment to show its first words. */
 const SPAWN_WAIT_MS = 10_000
 const STDIN_WAIT_MS = 2_000
 /** The foreground wall bounds waiting, never the lifetime of the process. */
@@ -36,7 +36,7 @@ export type ComputerTrace =
   | Readonly<{ kind: "computer.launch"; process: string; tool: "exec" | "spawn" }>
   | Readonly<{ kind: "computer.exit"; process: string; code: number | null; signal: string | null; outputBytes: number; truncated: boolean }>
   | Readonly<{ kind: "computer.release"; process: string; outputBytes: number }>
-  | Readonly<{ kind: "computer.shutdown"; sessions: number; foreground: number }>
+  | Readonly<{ kind: "computer.shutdown"; attachments: number; foreground: number }>
 
 /** A wait never outlives the run: a wait stands at the lesser of what was asked and the run's remaining wall clock. */
 const withinRun = (ms: number, invocation: ToolInvocation): number => invocation.remainingMs === undefined ? ms : Math.max(1, Math.min(ms, invocation.remainingMs))
@@ -129,8 +129,8 @@ export class ComputerTools {
   readonly #owners: ArgumentOwners
   readonly #computer: Computer
   readonly #outputBytes: number
-  readonly #sessions = new Map<string, Session>()
-  readonly #foreground = new Set<Session>()
+  readonly #attachments = new Map<string, ProcessAttachment>()
+  readonly #foreground = new Set<ProcessAttachment>()
   readonly #ended = new Set<string>()
   readonly #effects = new Map<string, Promise<Address>>()
   readonly #observe: ((event: ComputerTrace) => void) | undefined
@@ -157,12 +157,12 @@ export class ComputerTools {
   async #revive(): Promise<void> {
     const identities = this.#computer.attached?.() ?? []
     for (const identity of identities) {
-      if (this.#sessions.has(identity)) continue
+      if (this.#attachments.has(identity)) continue
       try {
         const process = await this.#computer.attach?.(identity, new AbortController().signal)
         if (process === undefined) continue
-        const session = new Session(process, this.#outputBytes)
-        this.#sessions.set(identity, session)
+        const attachment = new ProcessAttachment(process, this.#outputBytes)
+        this.#attachments.set(identity, attachment)
         this.#observe?.({ kind: "computer.launch", process: identity, tool: "spawn" })
       } catch { /* a journal whose process is gone is not an attachment */ }
     }
@@ -173,21 +173,21 @@ export class ComputerTools {
     return this.#revived
   }
 
-  /** The process is the computer's: shutdown stops the foreground lines it interrupts and lets every session go; a
+  /** The process is the computer's: shutdown stops the foreground lines it interrupts and lets every attachment go; a
    * spawned process stays as the computer keeps it, like a file the machine wrote. */
   async shutdown(force = false): Promise<void> {
     await this.#revived
-    this.#observe?.({ kind: "computer.shutdown", sessions: this.#sessions.size, foreground: this.#foreground.size })
-    if (this.#persistent && !force) for (const session of this.#sessions.values()) session.release()
-    const ending = new Set([...this.#foreground, ...(this.#persistent && !force ? [] : this.#sessions.values())])
-    await Promise.all([...ending].map((session) => session.stop()))
-    this.#sessions.clear()
+    this.#observe?.({ kind: "computer.shutdown", attachments: this.#attachments.size, foreground: this.#foreground.size })
+    if (this.#persistent && !force) for (const attachment of this.#attachments.values()) attachment.release()
+    const ending = new Set([...this.#foreground, ...(this.#persistent && !force ? [] : this.#attachments.values())])
+    await Promise.all([...ending].map((attachment) => attachment.stop()))
+    this.#attachments.clear()
     this.#foreground.clear()
   }
 
   /** A read-only count; unlike the model ledger it consumes no exit observations. */
   get running(): number {
-    return [...new Set([...this.#sessions.values(), ...this.#foreground])].filter(session => !session.exited).length
+    return [...new Set([...this.#attachments.values(), ...this.#foreground])].filter(attachment => !attachment.exited).length
   }
 
   #once(invocation: ToolInvocation, effect: () => Promise<Address>): Promise<Address> {
@@ -199,18 +199,18 @@ export class ComputerTools {
     return pending
   }
 
-  async #launch(id: string, tool: "exec" | "spawn", launch: Omit<ComputerLaunch, "request">, signal?: AbortSignal, survey = this.#workspace?.survey()): Promise<Session> {
+  async #launch(id: string, tool: "exec" | "spawn", launch: Omit<ComputerLaunch, "request">, signal?: AbortSignal, survey = this.#workspace?.survey()): Promise<ProcessAttachment> {
     const process = await this.#computer.spawn({ request: id, ...launch }, signal ?? new AbortController().signal)
-    const session = new Session(process, this.#outputBytes, tool === "exec", launch.command)
-    session.survey = survey
+    const attachment = new ProcessAttachment(process, this.#outputBytes, tool === "exec", launch.command)
+    attachment.survey = survey
     if (this.#observe !== undefined) {
       const observe = this.#observe
       observe({ kind: "computer.launch", process: id, tool })
-      void session.ended.then(({ exit, bytes, truncated }) => observe(exit === undefined
+      void attachment.ended.then(({ exit, bytes, truncated }) => observe(exit === undefined
         ? { kind: "computer.release", process: id, outputBytes: bytes }
         : { kind: "computer.exit", process: id, code: exit.code, signal: exit.signal, outputBytes: bytes, truncated }))
     }
-    return session
+    return attachment
   }
 
   /** The observation names what lives and what ended: every process attached to this machine with its liveness, and
@@ -220,12 +220,12 @@ export class ComputerTools {
    * the model stood blind for 660 s on median). */
   ledger(): readonly Json[] {
     const entries: Json[] = []
-    for (const [process, session] of this.#sessions) {
-      const named = { process, ...(session.command === undefined ? {} : { command: session.command }) }
-      if (!session.exited) { entries.push({ ...named, state: "running", ...session.standing() }); continue }
-      const exit = session.exit
-      const { ms, outputBytes } = session.standing()
-      entries.push({ ...named, state: "exited", ...(exit === undefined ? {} : { code: exit.code, signal: exit.signal }), ms, outputBytes, ...(session.journal === undefined ? {} : { journal: session.journal }) })
+    for (const [process, attachment] of this.#attachments) {
+      const named = { process, ...(attachment.command === undefined ? {} : { command: attachment.command }) }
+      if (!attachment.exited) { entries.push({ ...named, state: "running", ...attachment.standing() }); continue }
+      const exit = attachment.exit
+      const { ms, outputBytes } = attachment.standing()
+      entries.push({ ...named, state: "exited", ...(exit === undefined ? {} : { code: exit.code, signal: exit.signal }), ms, outputBytes, ...(attachment.journal === undefined ? {} : { journal: attachment.journal }) })
       this.#settle(process, "exited")
     }
     return entries
@@ -233,17 +233,17 @@ export class ComputerTools {
 
   /** A process identity is the process field of a spawn receipt, <request>:<slot>; an identity spelled without its
    * slot resolves when exactly one live process carries that request. Anything else is refused with the live list. */
-  async #session(name: string): Promise<Session> {
-    const exact = this.#sessions.get(name)
+  async #attachment(name: string): Promise<ProcessAttachment> {
+    const exact = this.#attachments.get(name)
     if (exact !== undefined) return exact
     // The attachment survives through the journal: an identity this machine never held may stand on the computer
     // from an earlier life; its journal is attached on demand, live or ended.
     if (IDENTITY.test(name.split(":")[0] ?? "") && !this.#ended.has(name)) {
       const process = await this.#computer.attach?.(name, new AbortController().signal).catch(() => undefined)
       if (process !== undefined) {
-        const session = new Session(process, this.#outputBytes)
-        this.#sessions.set(name, session)
-        return session
+        const attachment = new ProcessAttachment(process, this.#outputBytes)
+        this.#attachments.set(name, attachment)
+        return attachment
       }
     }
     // The window speaks short for processes as for blocks: a request's prefix of twelve characters or more, with or
@@ -251,18 +251,18 @@ export class ComputerTools {
     // identity retyped with a duplicated chunk sent the model from stdin to ps and kill).
     const [request, slot] = name.split(":")
     if (/^[0-9a-f]{12,64}$/.test(request ?? "")) {
-      const matches = [...this.#sessions.keys()].filter((key) => key.startsWith(request!) && (slot === undefined || key.endsWith(`:${slot}`)))
-      if (matches.length === 1) return this.#sessions.get(matches[0]!)!
+      const matches = [...this.#attachments.keys()].filter((key) => key.startsWith(request!) && (slot === undefined || key.endsWith(`:${slot}`)))
+      if (matches.length === 1) return this.#attachments.get(matches[0]!)!
     }
     const ended = this.#ended.has(name) || (IDENTITY.test(name) && [...this.#ended].some((key) => key.startsWith(`${name}:`)))
-    const live = [...this.#sessions.keys()]
+    const live = [...this.#attachments.keys()]
     throw new Error(`process does not stand: ${name}${ended ? " (it exited and its exit was delivered; a delivered exit needs no stop, and to talk to such a program again, spawn it again)" : ""}. A child invocation listed in the observation is not a process: it delivers its result on its own and is not stopped. ${live.length === 0 ? "No process is attached to this machine" : `Attached: ${live.slice(0, 5).join(", ")}${live.length > 5 ? ` and ${live.length - 5} more` : ""}`}. A process identity is the process field of a spawn receipt, <request>:<slot>, its first 12 characters and the slot suffice; a finished command needs no stop.`)
   }
 
-  /** A delivered exit ends the session: its output was handed over, its identity is remembered as ended. */
+  /** A delivered exit ends the attachment: its output was handed over, its identity is remembered as ended. */
   #settle(id: string, state: Observation["state"]): void {
     if (state !== "exited") return
-    this.#sessions.delete(id)
+    this.#attachments.delete(id)
     this.#ended.add(id)
     if (this.#ended.size > ENDED_REMEMBERED) this.#ended.delete(this.#ended.values().next().value as string)
   }
@@ -297,15 +297,15 @@ export class ComputerTools {
         // The world's files are observed at the boundary: a survey before and after the line, so the receipt names
         // what the line created, changed or removed, with the address of what stood when the machine had seen it.
         const before = this.#workspace?.survey()
-        const session = await this.#launch(id, "exec", launch, signal, before)
-        this.#foreground.add(session)
+        const attachment = await this.#launch(id, "exec", launch, signal, before)
+        this.#foreground.add(attachment)
         try {
-          await session.write(input === undefined ? new Uint8Array() : encodeUtf8(input), true, signal)
-          const run = await session.run(wall, signal)
+          await attachment.write(input === undefined ? new Uint8Array() : encodeUtf8(input), true, signal)
+          const run = await attachment.run(wall, signal)
           const after = before === undefined ? undefined : this.#workspace?.survey()
           const changes = before !== undefined && after !== undefined ? this.#workspace!.absorb(memory, before, after) : undefined
           // A line let go keeps writing: its stop names what it wrote from here on.
-          session.survey = after
+          attachment.survey = after
           const moved = changes !== undefined && changes.created.length + changes.changed.length + changes.removed.length > 0
           const exit = run.events.find((event) => event.kind === "exit")
           const words = exit?.kind === "exit" && exit.signal !== null ? `signal ${exit.signal} ended the line${SIGNAL_WORDS[exit.signal] ?? ""}` : undefined
@@ -323,11 +323,11 @@ export class ComputerTools {
           const road = spawnRoad(this.#persistent)
           // The wall releases the line: past its wall the line is not killed but let go as a process the machine
           // holds, so no work is lost and the model reads on with stdin or ends it with stop.
-          if (run.timedOut) this.#sessions.set(id, session)
+          if (run.timedOut) this.#attachments.set(id, attachment)
           const notes = [
             words,
             ...(silent ? ["nothing reached the journal before the wall; silence alone does not distinguish buffering, waiting and computation. Read the process liveness and journal, or observe it with stdin."] : []),
-            ...(run.timedOut ? [`the foreground wall stood at ${wall} ms${wall < asked ? ` (the run's remaining wall clock less the return's reserve, less than the ${asked} ms asked)` : ""}: the wait ended, the line did not; it continues on the computer as process ${id}${session.journal === undefined ? "" : ` (journal ${session.journal})`}, and its stdout and stderr so far hold ${out.length} and ${err.length} bytes${run.truncated ? ` of ${run.produced} produced before the ${this.#outputBytes}-byte bound` : ""}. stdin {process, until: "exit", waitMs} returns the rest of its output and its exit; stop ends it. ${road}`] : []),
+            ...(run.timedOut ? [`the foreground wall stood at ${wall} ms${wall < asked ? ` (the run's remaining wall clock less the return's reserve, less than the ${asked} ms asked)` : ""}: the wait ended, the line did not; it continues on the computer as process ${id}${attachment.journal === undefined ? "" : ` (journal ${attachment.journal})`}, and its stdout and stderr so far hold ${out.length} and ${err.length} bytes${run.truncated ? ` of ${run.produced} produced before the ${this.#outputBytes}-byte bound` : ""}. stdin {process, until: "exit", waitMs} returns the rest of its output and its exit; stop ends it. ${road}`] : []),
             ...(left === undefined ? [] : [`left alive after the shell exited: ${left.join(", ")}; ${this.#persistent ? "they stay on the computer untracked, their output going where the line sent it" : "they end with the line's sandbox"}. ${road}`]),
             ...(run.truncated ? [`the line said more than the ${sizeWords(this.#outputBytes)} bound: the first ${sizeWords(this.#outputBytes)} of a stream stand at its address and the journal on the computer holds the whole`] : []),
             // Lines that ran together share one survey span: a change in it is any of theirs, and the note says so
@@ -338,7 +338,7 @@ export class ComputerTools {
             exitCode: exit?.kind === "exit" ? exit.code : null,
             signal: exit?.kind === "exit" ? exit.signal : null,
             ms: run.ms,
-            cwd: session.cwd,
+            cwd: attachment.cwd,
             ...(invocation.batch !== undefined && invocation.batch > 1 ? { concurrent: invocation.batch } : {}),
             stdout: stream(out, inline),
             stderr: stream(err, inline),
@@ -348,12 +348,12 @@ export class ComputerTools {
             ...(run.liveness === undefined ? {} : { liveness: livenessWords(run.liveness) }),
             // the receipt names the journal: every line's whole output rests on the computer, so bytes the receipt showed
             // are copied from there and never retyped (db-wal-recovery 2026-09-08: 11 of 50 xxd lines retyped, 176 bytes typed and 624 omitted).
-            ...(session.journal === undefined ? {} : { journal: session.journal }),
+            ...(attachment.journal === undefined ? {} : { journal: attachment.journal }),
             ...(run.timedOut ? { outcome: "released", process: id, delivered: { stdout: out.length, stderr: err.length } } : {}),
             ...(moved ? { files: filesJson(changes!) } : {}),
           }), fileEdges(changes))
         } finally {
-          this.#foreground.delete(session)
+          this.#foreground.delete(attachment)
         }
       }),
     }
@@ -386,11 +386,11 @@ export class ComputerTools {
         const id = requestId(invocation.request, invocation.slot)
         await this.#revived
         // The process is the computer's: a cancelled run cancels this observation, never the process.
-        const session = await this.#launch(id, "spawn", launch)
-        this.#sessions.set(id, session)
-        const observation = await session.observe(waitMs, signal, until)
+        const attachment = await this.#launch(id, "spawn", launch)
+        this.#attachments.set(id, attachment)
+        const observation = await attachment.observe(waitMs, signal, until)
         this.#settle(id, observation.state)
-        return observed(memory, id, observation, { cwd: session.cwd, ...(session.journal === undefined ? {} : { journal: session.journal }) })
+        return observed(memory, id, observation, { cwd: attachment.cwd, ...(attachment.journal === undefined ? {} : { journal: attachment.journal }) })
       }),
     }
   }
@@ -418,8 +418,8 @@ export class ComputerTools {
       execute: (memory, invocation, signal) => this.#once(invocation, async () => {
         const args = stdinArguments(memory, invocation.argument, argumentObject(memory, invocation.argument, definition), this.#owners)
         await this.#revived
-        const session = await this.#session(args.process)
-        const id = [...this.#sessions.entries()].find(([, held]) => held === session)![0]
+        const attachment = await this.#attachment(args.process)
+        const id = [...this.#attachments.entries()].find(([, held]) => held === attachment)![0]
         let bytes: Uint8Array = new Uint8Array()
         let newlineAppended = false
         if (args.text !== undefined) {
@@ -431,12 +431,12 @@ export class ComputerTools {
           if (block === undefined) throw new Error(`stdin source does not stand: ${args.from}`)
           bytes = block.data()
         }
-        const exited = session.exited
-        const written = await session.write(bytes, args.end, signal)
+        const exited = attachment.exited
+        const written = await attachment.write(bytes, args.end, signal)
         // A released line is a job whose end is wanted: read it to its exit by default, within the foreground wall.
         // A wait to the exit waits the run's clock by default, for a released line and a spawned process alike: one
         // call reads a job to its end (caffe-cifar-10 2026-09-09: 48 ls and ps probes after one stdin returned running).
-        const observation = await session.observe(withinRun(args.waitMs ?? (session.line || args.until === "exit" ? invocation.remainingMs ?? COMMAND_WALL_MS : STDIN_WAIT_MS), invocation), signal, args.until ?? (session.line ? "exit" : "output"))
+        const observation = await attachment.observe(withinRun(args.waitMs ?? (attachment.line || args.until === "exit" ? invocation.remainingMs ?? COMMAND_WALL_MS : STDIN_WAIT_MS), invocation), signal, args.until ?? (attachment.line ? "exit" : "output"))
         this.#settle(id, observation.state)
         return observed(memory, id, observation, { written, ...(newlineAppended && written > 0 ? { newlineAppended: true } : {}), ...(exited && bytes.length > 0 ? { note: "the process had exited before this input; nothing was written, and its exit is delivered here" } : {}) })
       }),
@@ -455,13 +455,13 @@ export class ComputerTools {
         const args = argumentObject(memory, invocation.argument, definition)
         exactArguments(args, ["process"], [], "stop", this.#owners)
         await this.#revived
-        const session = await this.#session(processName(args["process"]))
-        const id = [...this.#sessions.entries()].find(([, held]) => held === session)![0]
-        const observation = await session.stop()
+        const attachment = await this.#attachment(processName(args["process"]))
+        const id = [...this.#attachments.entries()].find(([, held]) => held === attachment)![0]
+        const observation = await attachment.stop()
         this.#settle(id, "exited")
         // The stop's receipt names the files the process wrote since its launch or release, as a line's does.
         const after = this.#workspace?.survey()
-        const changes = session.survey !== undefined && after !== undefined ? this.#workspace!.absorb(memory, session.survey, after) : undefined
+        const changes = attachment.survey !== undefined && after !== undefined ? this.#workspace!.absorb(memory, attachment.survey, after) : undefined
         const moved = changes !== undefined && changes.created.length + changes.changed.length + changes.removed.length > 0
         return observed(memory, id, observation, moved ? { files: filesJson(changes!), note: filesWords(changes!).replace(/^the line /, "the process ") } : {}, fileEdges(changes))
       }),

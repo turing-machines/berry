@@ -143,7 +143,7 @@ export const invocationMetadata = (call: NonNullable<Extract<ContextMessage, { r
 
 export type Context = Readonly<{
   request: string
-  /** Raw program and argument; only a model adapter renders their address labels. */
+  /** Raw system instructions and argument; only a model adapter renders their address labels. */
   system: string
   systemAddress?: string
   argument?: Readonly<{ address: string; text: string; notice: string }>

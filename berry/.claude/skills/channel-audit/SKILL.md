@@ -20,7 +20,7 @@ and the procedure.
 
 | Channel | Direction | What it carries | Berry organ |
 |---|---|---|---|
-| Exteroception | afferent | what the world did in answer to an act: exit words, streams, the journal, liveness, replaced content | `world/computer-tools.ts`, `world/receipt.ts`, `world/session.ts`, `world/files.ts`, `adapters/computer/host-computer.ts` |
+| Exteroception | afferent | what the world did in answer to an act: exit words, streams, the journal, liveness, replaced content | `world/computer-tools.ts`, `world/receipt.ts`, `world/process-attachment.ts`, `world/files.ts`, `adapters/computer/host-computer.ts` |
 | Interoception | afferent | the body's own state before each generation: seconds and generations left, the pace, the closing stretch, live processes, the window's fill | `processor/gauge.ts`, the observation in `machine.ts`, `composition/governor.ts` (`pace`) |
 | Nociception | afferent | pain with a road: the cut and its channel, the wall, the loop guard, a refused write, the last generation's call | `processor/processor.ts` (the reasons), `adapters/models/responses/responses-codec.ts` (`limit`), the refusals in every tool |
 | Attention and working memory | afferent | what reaches the brain at all, in what spelling and order: the task in the system region, the observation at the tail, short references, folds, pictures by recency, the summary's place | `processor/compile.ts`, `processor/compaction.ts` |

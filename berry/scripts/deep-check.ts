@@ -234,7 +234,7 @@ export const checkDeep = (memory: Memory, machine: Machine, trace: readonly Para
     const visit = (plan: Plan): void => { required[plan.id] = (required[plan.id] ?? 0) + 1; plan.children.forEach(visit) }
     scenario.plan.children.forEach(visit)
     for (const [id, count] of Object.entries(required)) assert.ok((counts[id] ?? 0) >= count, `${id}: expected at least ${count} invocation(s), saw ${counts[id] ?? 0}`)
-    assert.ok(depth >= planDepth(scenario.plan), "actual invocation depth must exercise the intended program")
+    assert.ok(depth >= planDepth(scenario.plan), "actual invocation depth must exercise the intended invocation structure")
     return { expectedFrames: planSize(scenario.plan) - 1, actualFrames: frames.length, repeatedFrames: frames.length - planSize(scenario.plan) + 1 }
   })
   const repeats = new Map<string, number>()

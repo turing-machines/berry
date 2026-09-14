@@ -772,7 +772,7 @@ test("a long stream rests as its own Block the receipt names with size and head"
   }
 })
 
-test("a process identity without its slot resolves when unique; a wrong one is refused with the live list; a delivered exit ends the session", async () => {
+test("a process identity without its slot resolves when unique; a wrong one is refused with the live list; a delivered exit ends the attachment", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-identity-"))
   const tools = hostTools(workspace)
   const memory = volatileMemory()
@@ -828,7 +828,7 @@ test("diagnostics carry a receipt's numeric face and the process lifecycle, neve
     assert.equal(generation.frameSteps, 1)
     assert.ok(!JSON.stringify(events).includes("SECRETWORD") && !JSON.stringify(events).includes("printf"), "words of the argument and the receipt stay in the record")
     await tools.shutdown()
-    assert.deepEqual((events.at(-1) as { kind: string; sessions: number }).kind, "computer.shutdown")
+    assert.deepEqual((events.at(-1) as { kind: string; attachments: number }).kind, "computer.shutdown")
   } finally {
     rmSync(workspace, { recursive: true, force: true })
   }
@@ -957,7 +957,7 @@ test("the process journal: output rests under a known directory with pid and exi
     const again = new ComputerTools(later, 1_000_000)
     await again.revived
     const rest = await observe(again, memory, "stdin", { process: id, waitMs: 8_000, until: "exit" })
-    assert.equal(rest["state"], "exited", "the attached session reads on to the exit")
+    assert.equal(rest["state"], "exited", "the attachment reads on to the exit")
     const out = JSON.stringify(rest["events"])
     assert.ok(out.includes("hello") && out.includes("bye"), `the journal is read from its first byte: ${out}`)
     assert.equal(existsSync(join(journal, id, "out")), true, "the journal stays after the end")

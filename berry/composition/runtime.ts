@@ -31,7 +31,7 @@ import type { MediaPeers } from "../world/media.ts"
 import { WebRtcPeers } from "../adapters/media/webrtc-peer.ts"
 import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import { appendValue } from "../processor/invocation.ts"
-import { ProgramBindings } from "./program-bindings.ts"
+import { ContextBindings } from "./context-bindings.ts"
 import { readContextDescriptor, routinesOf } from "../processor/context-descriptor.ts"
 import type { Json } from "../utils/json.ts"
 import { REASONING_EFFORTS, type ReasoningEffort, type Model } from "../model.ts"
@@ -251,7 +251,7 @@ class Runtime {
     const restored = heads.read() !== undefined
     const bundle = compileSeed(source, "shell", offered)
     const shell = importBundle(memory, bundle)
-    try { new ProgramBindings(memory, offered.values()).validate(shell) }
+    try { new ContextBindings(memory, offered.values()).validate(shell) }
     catch (error) {
       void this.#computerTools.revived.then(() => this.#computerTools.shutdown()).catch(() => undefined)
       throw error

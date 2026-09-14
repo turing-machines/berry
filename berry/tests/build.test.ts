@@ -115,7 +115,7 @@ test("build links visible source Blocks reproducibly and preserves prior version
   const memory = volatileMemory()
   const build = new Build(limits)
   const right = memory.append(encoder.encode(source("right", "RIGHT")), [])
-  const rootV1 = memory.append(encoder.encode(`${source("main", "PROGRAM_V1", ["left", "right"])}\n${source("left", "LEFT")}`), [])
+  const rootV1 = memory.append(encoder.encode(`${source("main", "ROOT_CONTEXT_V1", ["left", "right"])}\n${source("left", "LEFT")}`), [])
   const argumentV1 = materialize(memory, context([rootV1, right]), { sources: [reference(right), reference(rootV1)] }, "build arguments")
   const encoded = memory.get(argumentV1)
   assert.ok(encoded !== undefined)
@@ -123,15 +123,15 @@ test("build links visible source Blocks reproducibly and preserves prior version
   assert.equal(encoded.edges.length, 2)
   const invocation = Object.freeze({ request: memory.append(encoder.encode("request"), []), slot: 0, tool: memory.append(encodeJson(build.definition), []), argument: argumentV1 })
 
-  const programV1 = await build.execute(memory, invocation)
-  assert.equal((await build.execute(memory, invocation)).toString(), programV1.toString())
-  assert.equal(readContextDescriptor(memory, programV1).name, "main")
-  assert.equal(system(memory, programV1), "PROGRAM_V1")
-  assert.deepEqual(routinesOf(memory, readContextDescriptor(memory, programV1)).map((tool) => readContextDescriptor(memory, tool).name).sort(), ["left", "right"])
+  const descriptorV1 = await build.execute(memory, invocation)
+  assert.equal((await build.execute(memory, invocation)).toString(), descriptorV1.toString())
+  assert.equal(readContextDescriptor(memory, descriptorV1).name, "main")
+  assert.equal(system(memory, descriptorV1), "ROOT_CONTEXT_V1")
+  assert.deepEqual(routinesOf(memory, readContextDescriptor(memory, descriptorV1)).map((tool) => readContextDescriptor(memory, tool).name).sort(), ["left", "right"])
 
-  const combined = memory.append(encoder.encode(`${source("main", "PROGRAM_V1", ["left", "right"])}\n${source("left", "LEFT")}\n${source("right", "RIGHT")}`), [])
+  const combined = memory.append(encoder.encode(`${source("main", "ROOT_CONTEXT_V1", ["left", "right"])}\n${source("left", "LEFT")}\n${source("right", "RIGHT")}`), [])
   const combinedArgument = materialize(memory, context([combined]), { sources: [reference(combined)] }, "build arguments")
-  assert.equal((await build.execute(memory, { ...invocation, argument: combinedArgument })).toString(), programV1.toString())
+  assert.equal((await build.execute(memory, { ...invocation, argument: combinedArgument })).toString(), descriptorV1.toString())
 
   const noMain = memory.append(encoder.encode(source("worker", "WORKER")), [])
   const noMainArgument = materialize(memory, context([noMain]), { sources: [reference(noMain)] }, "build arguments")
@@ -140,12 +140,12 @@ test("build links visible source Blocks reproducibly and preserves prior version
   const malformedArgument = materialize(memory, context([malformed]), { sources: [reference(malformed)] }, "build arguments")
   await assert.rejects(build.execute(memory, { ...invocation, argument: malformedArgument }), new RegExp(`^Error: ${reference(malformed)}(:\\d+)?: definition must begin with frontmatter`), "a source fault names its Block as the sha256: reference the model copies")
 
-  const rootV2 = memory.append(encoder.encode(`${source("main", "PROGRAM_V2", ["left", "right"])}\n${source("left", "LEFT")}`), [])
+  const rootV2 = memory.append(encoder.encode(`${source("main", "ROOT_CONTEXT_V2", ["left", "right"])}\n${source("left", "LEFT")}`), [])
   const argumentV2 = materialize(memory, context([rootV2, right]), { sources: [reference(rootV2), reference(right)] }, "build arguments")
-  const programV2 = await build.execute(memory, { ...invocation, argument: argumentV2 })
-  assert.equal(programV2.equals(programV1), false)
-  assert.equal(system(memory, programV1), "PROGRAM_V1")
-  assert.equal(system(memory, programV2), "PROGRAM_V2")
+  const descriptorV2 = await build.execute(memory, { ...invocation, argument: argumentV2 })
+  assert.equal(descriptorV2.equals(descriptorV1), false)
+  assert.equal(system(memory, descriptorV1), "ROOT_CONTEXT_V1")
+  assert.equal(system(memory, descriptorV2), "ROOT_CONTEXT_V2")
 })
 
 const descriptor = (memory: Memory, held: readonly Tool[] = []): Address => {
@@ -171,12 +171,12 @@ class VolatileFiles implements Files {
   }
 }
 
-test("a running shell builds and immediately calls a nested fanout program", async () => {
+test("a running shell builds and immediately calls a nested fanout context", async () => {
   const memory = volatileMemory()
   const build = new Build(limits)
   const files = new FileTools(new VolatileFiles(), { bytes: 1_000_000, entries: 32, depth: 8 })
   const definitions = Object.freeze({
-    "/program.md": `${source("main", "PROGRAM", ["left", "right"])}\n${source("left", "LEFT")}\n${source("right", "RIGHT")}`,
+    "/main.md": `${source("main", "ROOT_CONTEXT", ["left", "right"])}\n${source("left", "LEFT")}\n${source("right", "RIGHT")}`,
   })
   let built: Address | undefined
   const model: Model = {
@@ -187,10 +187,10 @@ test("a running shell builds and immediately calls a nested fanout program", asy
       const current = systemOf(compiled)
       if (current === "LEFT") return ScriptedModel.say("LEFT_OK")
       if (current === "RIGHT") return ScriptedModel.say("RIGHT_OK")
-      if (current === "PROGRAM") {
+      if (current === "ROOT_CONTEXT") {
         assert.equal(pinnedArgument(compiled), '{"job":"smoke"}')
         if (results.length === 0) return ScriptedModel.bundle({ tool: "left", args: {} }, { tool: "right", args: {} })
-        return ScriptedModel.say("PROGRAM_OK")
+        return ScriptedModel.say("ROOT_CONTEXT_OK")
       }
       const writes = calls.filter((call) => call.tool === "write_file")
       if (writes.length === 0) {
@@ -213,14 +213,14 @@ test("a running shell builds and immediately calls a nested fanout program", asy
         return receipt["file"]
       }
       const builds = calls.filter((call) => call.tool === "build")
-      if (builds.length === 0) return ScriptedModel.call("build", { sources: [addressAt("/program.md")] })
+      if (builds.length === 0) return ScriptedModel.call("build", { sources: [addressAt("/main.md")] })
       const rawCalls = calls.filter((call) => call.tool === "call")
       if (rawCalls.length === 0) {
         const value = result((builds[0] as typeof builds[number]).id)
         built = parseReference(value, "build result")
         assert.ok(compiled.addresses.includes(built.toString()))
         const selector = compiled.tools.find((tool) => tool.name === "call")
-        assert.deepEqual(selector?.parameters["properties"], { tool: { type: "string", pattern: REFERENCE_PATTERN }, argument: {} }, "the tool list is fixed at birth: a built program widens visibility, never the tool list")
+        assert.deepEqual(selector?.parameters["properties"], { tool: { type: "string", pattern: REFERENCE_PATTERN }, argument: {} }, "the tool list is fixed at birth: a built descriptor widens visibility, never the tool list")
         return ScriptedModel.call("call", { tool: value, argument: { job: "smoke" } })
       }
       return ScriptedModel.say("SHELL_OK")
@@ -241,10 +241,10 @@ test("a running shell builds and immediately calls a nested fanout program", asy
   assert.equal(machine.status, "terminal")
   assert.equal(messageText(machine.compile()), "SHELL_OK")
   assert.ok(built !== undefined)
-  assert.equal(system(memory, built), "PROGRAM")
+  assert.equal(system(memory, built), "ROOT_CONTEXT")
   const restored = volatileMemory()
   importBundle(restored, machine.export())
-  assert.equal(system(restored, built), "PROGRAM")
+  assert.equal(system(restored, built), "ROOT_CONTEXT")
 })
 
 test("the seed language context receives the live development tools on demand", async () => {
@@ -253,7 +253,7 @@ test("the seed language context receives the live development tools on demand", 
   const files = new FileTools(new VolatileFiles(), { bytes: 1_000_000, entries: 32, depth: 8 })
   const model: Model = {
     generate: async (compiled) => {
-      if (compiled.system.includes("You develop programs for the Berry language machine")) {
+      if (compiled.system.includes("You develop context definitions for the Berry language machine")) {
         const names = compiled.tools.map((tool) => tool.name)
         if (!names.includes("read_file")) {
           const address = /computer-work — [^\n]*\(load: (sha256:[0-9a-f]+)\)/.exec(compiled.system)?.[1]
@@ -264,7 +264,7 @@ test("the seed language context receives the live development tools on demand", 
         return ScriptedModel.say("LANGUAGE_READY")
       }
       if (compiled.messages.some((message) => message.role === "tool")) return ScriptedModel.say("SHELL_OK")
-      return ScriptedModel.call("language", { task: "create a program" })
+      return ScriptedModel.call("language", { task: "create context definitions" })
     },
   }
   const machine = new Machine({

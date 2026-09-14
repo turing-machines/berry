@@ -11,8 +11,8 @@ import type { Json } from "../utils/json.ts"
 import type { ToolDefinition } from "../model.ts"
 import { decodeText } from "../processor/text.ts"
 
-/** The bounds of a build, and the world's tools a program may name as the composition offers them; absent, a
- * program names definitions of its own source alone. */
+/** The bounds of a build, and the world's tools a source definition may name as the composition offers them; absent, a
+ * definition names only others in its source library. */
 type BuildLimits = Readonly<{ sources: number; bytes: number; offered?: () => ReadonlyMap<string, ToolDefinition> }>
 
 const buildSources = (memory: Memory, argument: Address, args: Readonly<Record<string, Json>>, maximum: number): readonly Address[] => {
@@ -36,7 +36,7 @@ export class Build implements Tool {
     this.#limits = Object.freeze({ ...limits })
     this.definition = Object.freeze({
       name: "build",
-      description: `Developer operation used only when the operator asks to create or rebuild a language program; never use it to run an existing ContextDescriptor. Compile and link one closed set of visible UTF-8 source Blocks containing at most ${limits.bytes} total bytes into the current graph Memory. Each Block contains one or more top-level Markdown definitions with frontmatter fields name, description, parameters, and tools followed by system text. Exactly one definition is named main; it becomes the returned root ContextDescriptor Address, immediately callable through call.`,
+      description: `Developer operation used only when the operator asks to create or rebuild Berry context definitions; never use it to run an existing ContextDescriptor. Compile and link one closed set of visible UTF-8 source Blocks containing at most ${limits.bytes} total bytes into the current graph Memory. Each Block contains one or more top-level Markdown definitions with frontmatter fields name, description, parameters, and tools followed by system text. Exactly one definition is named main; it becomes the returned root ContextDescriptor Address, immediately callable through call.`,
       parameters: {
         type: "object",
         required: ["sources"],

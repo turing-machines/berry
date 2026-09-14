@@ -14,7 +14,7 @@ at `shell`, including its transcluded teachings and all offered routines. The
 runner supplies the task and deployment bounds through ordinary public inputs;
 it does not assemble a benchmark prompt or a reduced tool surface. Seed changes
 must be included in the archived revision to reach the container; an already
-running attempt retains its immutable program closure.
+running attempt retains its immutable descriptor closure.
 
 The continuation uses the `terminal-work` seed policy; the runner does not infer
 artifact paths from prose. `firstReturn` preserves the first phase's head, status,

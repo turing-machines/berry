@@ -31,8 +31,8 @@ models:
   let writes = 0
   const memory = new Memory(new VolatileStorage(), event => { if (event.kind === "memory.append") writes++ })
   const processor = new Processor(memory, { resultBytes: 4096 })
-  const program = "Follow the user's request."
-  const system = memory.append(new TextEncoder().encode(program), [])
+  const instructions = "Follow the user's request."
+  const system = memory.append(new TextEncoder().encode(instructions), [])
   const root = memory.append(contextDescriptorData({ name: "root", description: "root", parameters: { type: "object" } }, 0), [system])
   const origin = processor.origin(root, appendValue(memory, { task: "Copy the note" }))
   const input = processor.input(origin, [{ kind: "text", text: "A real note." }, { kind: "data", data: new Uint8Array([1, 2, 3]), mediaType: "image/png" }])
@@ -41,7 +41,7 @@ models:
   ] })
   const head = processor.result(output, output, 0, appendValue(memory, 17))
   const context = processor.compile(head)
-  assert.equal(context.system, program)
+  assert.equal(context.system, instructions)
   assert.equal(context.systemAddress, reference(system))
   assert.equal(context.argument?.text, '{"task":"Copy the note"}')
   const before = structuredClone(context)

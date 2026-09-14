@@ -36,7 +36,7 @@ export const planDepth = (plan: Plan): number => Math.max(0, ...plan.children.ma
 export const planSize = (plan: Plan): number => 1 + plan.children.reduce((total, child) => total + planSize(child), 0)
 
 const instructions = (dynamic: boolean): string => `Evaluate the addressed task in this invocation's argument.
-Argument fields: task is a task Block address; ${dynamic ? "self is this program's address; " : ""}previous, when present, is an earlier result Block address.
+Argument fields: task is a task Block address; ${dynamic ? "self is this context descriptor's address; " : ""}previous, when present, is an earlier result Block address.
 Load task to obtain {id,bias,mode,children}. Each child entry contains its task address${dynamic ? "" : " and tool name"}. Load previous if supplied to obtain its total.
 If task.requiresPrevious is true and argument.previous is absent, finish with {"error":"missing argument: previous; retry this stage with the preceding successful result address"}. Do not compute a stage result from a missing required input.
 For mode parallel: invoke every listed child in one response, including repeated entries. Each child receives {task:child.task${dynamic ? ",self:argument.self" : ""}}. Keep the original child list order when assembling results, regardless of completion order. total = bias + previous.total (or 0) + sum of child totals.
