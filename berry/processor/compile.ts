@@ -570,6 +570,14 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     if (event.kind === "input") {
       addresses.add((event.contentAddress ?? address).toString())
       for (const visible of contentEdges(event.content)) addresses.add(visible.toString())
+      // Input bytes already shown as text are a read. Only their actual graph
+      // edges can grant referenced values; arbitrary address-shaped text cannot.
+      for (const part of event.content) if (part.kind === "data" && ["application/json", "text/plain"].includes(part.mediaType)) {
+        const block = memory.get(part.address)!
+        let text: string
+        try { text = decodeUtf8(block.data()) } catch { continue }
+        for (const edge of block.edges) if (text.includes(reference(edge))) addresses.add(edge.toString())
+      }
       deliver({ role: "user", address: reference(event.contentAddress ?? address), event: reference(address), content: contentParts(memory, event.content), ...(event.source === undefined ? {} : { source: event.source }) })
     }
     if (event.kind === "rejection") {
@@ -610,7 +618,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
         const argument = argumentBlock(item.argument)
         const args = argument.data().length <= resultBytes ? inlineValue(argument) : undefined
         return { invocation: requestId(address, slot), request: reference(address), tool: descriptorName(item.tool), target: reference(item.tool), argumentAddress: reference(item.argument), ...(args === undefined ? {} : { args }) }
-      }))}` }] })
+      }))}. These invocations have already started; this is not a request to call them again. Their completion is not a request to restart them.` }] })
       else messages.push({ role: "assistant", ...(words.length === 0 ? {} : { address: reference(event.contentAddress ?? address) }), content: contentParts(memory, words), ...(calls.length === 0 ? {} : { calls }), ...continuationProjection(memory, event) })
       // A cut that ended the generation after complete calls: the calls were made, and the loss is stated after their
       // receipts, where the deferred delivery lands it.

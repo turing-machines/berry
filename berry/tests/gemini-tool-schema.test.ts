@@ -16,6 +16,9 @@ test("Gemini declarations preserve arbitrary machine values through a typed nati
   }
   assert.throws(() => codec.decode({ to: "caller", value: { task: "unencoded" } }), /JSON text/)
   assert.deepEqual(codec.decode({ to: "caller", value: "Find news. Return a brief report." }), { to: "caller", value: "Find news. Return a brief report." })
+  for (const value of ["Find news, then send a report.", "1. First story\n2. More news, with links: https://example.com/a,b", "{unfinished", "[a, b]"]) {
+    assert.deepEqual(codec.decode({ to: "caller", value }), { to: "caller", value }, "prose must not be repaired into an array or object")
+  }
 })
 
 test("Gemini nested values and unconstrained root arguments round-trip without schema keywords leaking", () => {

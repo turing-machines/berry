@@ -4,7 +4,7 @@ import type { Context, Generation, LiveOptions, LiveSession, Model } from "../mo
 import { LiveFault } from "../model.ts"
 import type { Call, CallOptions } from "../world/call.ts"
 import { appendValue } from "../processor/invocation.ts"
-import { readContextDescriptor } from "../processor/context-descriptor.ts"
+import { contextDescriptorAt, readContextDescriptor } from "../processor/context-descriptor.ts"
 import { appendContent, readEvent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
 import type { Registers } from "../processor/registers.ts"
@@ -47,12 +47,11 @@ export class LiveCalls {
   }
 
   select(target: Address, registers: Registers): Model | undefined {
-    const origin = readEvent(this.#memory, registers.frame ?? registers.tag)
-    if (!target.equals(this.#target) && !(origin.kind === "frame" && this.#historical(target, origin.request))) return undefined
+    if (!this.#reserved(target)) return undefined
     const call = this.#active
     if (call !== undefined && registers.frame?.equals(call.identity)) return call
     // Restoring graph state cannot resurrect a microphone or spend a new grant.
-    return { generate: async () => { throw new Error("live computation has no active media owner; start a new call") } }
+    return { generate: async () => { throw new Error("live computation has no active media owner; only the user's Call control can open media. Do not invoke this descriptor again. Continue any delegated work in its owning computation") } }
   }
 
   modelName(registers: Registers): string | undefined {
@@ -60,10 +59,7 @@ export class LiveCalls {
     return call !== undefined && registers.frame?.equals(call.identity) ? call.modelName : undefined
   }
 
-  #historical(target: Address, request: Address): boolean {
-    const event = readEvent(this.#memory, request)
-    return event.kind === "output" && event.source === "machine" && readContextDescriptor(this.#memory, target).name === this.#name
-  }
+  #reserved(target: Address): boolean { return target.equals(this.#target) || contextDescriptorAt(this.#memory, target)?.name === this.#name }
 
   /** A durable frame can survive its socket; recovery never recreates that socket. */
   async recover(): Promise<void> {
@@ -72,7 +68,7 @@ export class LiveCalls {
     const orphaned: Address[] = []
     while (pending.length > 0) {
       const child = pending.pop()!
-      if (child.tool.equals(this.#target) || this.#historical(child.tool, child.request)) orphaned.push(child.frame)
+      if (this.#reserved(child.tool)) orphaned.push(child.frame)
       else pending.push(...(this.#world.execution(child.frame)?.children ?? []))
     }
     if (!orphaned.length) return

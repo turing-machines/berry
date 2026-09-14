@@ -31,11 +31,14 @@ export async function exportTrace(client: MachineClient, directory: string): Pro
   mkdirSync(join(directory, "blocks"), { mode: 0o700 })
   let blocks = 0, bytes = 0
   for (const address of addresses) {
-    if (blocks >= 512 || bytes >= 64 * 1024 * 1024) break
+    if (blocks >= 4096 || bytes >= 64 * 1024 * 1024) break
     const block = await client.inspect(`/memory?address=${address}`)
     if (bytes + Buffer.byteLength(JSON.stringify(block, null, 2)) + 1 > 64 * 1024 * 1024) break
     bytes += save(`blocks/${address}.json`, block)
     blocks++
+    // Follow immutable edges as well: a message envelope or Content container
+    // can name the task/result absent from the event's immediate fields.
+    collect((block as { edges?: unknown }).edges)
   }
   const summary = { events: trace.events.length, blocks, stable: trace.head === after.head && !trace.busy && !after.busy, truncated: blocks < addresses.size }
   save("summary.json", { ...summary, head: trace.head, observedHead: after.head, capturedAt: new Date().toISOString() })

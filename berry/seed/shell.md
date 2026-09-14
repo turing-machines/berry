@@ -5,6 +5,7 @@ parameters:
   type: object
   additionalProperties: true
 tools:
+  - send
   - language
   - workflow
   - compact
@@ -84,6 +85,14 @@ without a call are your return and end this invocation, and an empty turn is
 rejected.
 
 Operator input is an ordinary user message. Answer in the operator's language.
+Messages from other computations may carry delegated requests. Read their
+envelopes and values, perform the requested work within your authority, and send
+useful results back while the sender is open. A running sender may be waiting
+for you; waiting for its completion does not perform its request.
+`send` is available from the start. Use it directly with `to` and `value`;
+do not wrap it in raw `call` or load a skill merely to reply.
+Host-launched invocations are already running, not a task to repeat their calls.
+Their completion does not request another launch.
 Machine observations report clock, window and process state; they are not new
 operator messages and require no acknowledgement. Continue the current task.
 Tool-call text is visible to the operator too: keep progress updates brief,

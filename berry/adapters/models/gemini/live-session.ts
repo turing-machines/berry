@@ -36,6 +36,7 @@ export class GeminiLiveSession implements LiveSession {
   readonly #cancelled = new Set<string>()
   #wire: GeminiLiveConnection | undefined
   #input: GeminiLiveInput | undefined
+  #responseActivity: (() => void) | undefined
   #awaitingCalls: readonly NativeCall[] = []
   #epoch = ""
   #ended: Error | undefined
@@ -56,6 +57,7 @@ export class GeminiLiveSession implements LiveSession {
   #backlogBytes = 0
   #audioAt = performance.now()
   #audioAllowance = 64_000
+  #playoutUntil = 0
 
   private constructor(options: Options) {
     this.#options = options
@@ -95,9 +97,22 @@ export class GeminiLiveSession implements LiveSession {
     signal?.throwIfAborted()
     if (this.#generating) throw new Error("Gemini live session already has an admitted response")
     if (Buffer.byteLength(JSON.stringify(context)) > this.#options.maxRequestBytes) throw new Error("Gemini live context exceeds request byte bound")
-    const wall = bound(Math.min(options?.generationWallMs ?? this.#options.timeoutMs, this.#options.timeoutMs), "response wall")
+    const wallMs = options?.generationWallMs === undefined ? undefined : bound(options.generationWallMs, "response wall")
     this.#generating = true
-    const timer = setTimeout(() => this.#end(new Error("Gemini live response timed out")), wall)
+    // Spoken output can last longer than a request timeout. Substantive native
+    // output renews the idle bound; the session lifetime and an explicit caller
+    // wall still bound the whole response. Usage/heartbeat traffic is not progress.
+    let timer: ReturnType<typeof setTimeout>
+    this.#responseActivity = () => {
+      clearTimeout(timer)
+      // Gemini may generate PCM faster than playback and defer turnComplete
+      // until it has played. These observed bytes grant only their exact duration.
+      const remaining = Math.max(0, this.#playoutUntil - performance.now())
+      timer = setTimeout(() => this.#end(new Error("Gemini live response stalled")), this.#options.timeoutMs + remaining)
+    }
+    this.#responseActivity()
+    const wall = wallMs === undefined ? undefined
+      : setTimeout(() => this.#end(new Error("Gemini live response exceeded its caller wall")), wallMs)
     const abort = () => this.#end(new Error("Gemini live generation cancelled", { cause: signal?.reason }))
     signal?.addEventListener("abort", abort, { once: true })
     try {
@@ -129,7 +144,9 @@ export class GeminiLiveSession implements LiveSession {
       throw error
     } finally {
       this.#generating = false
-      clearTimeout(timer)
+      this.#responseActivity = undefined
+      clearTimeout(timer!)
+      clearTimeout(wall)
       signal?.removeEventListener("abort", abort)
     }
   }
@@ -161,6 +178,7 @@ export class GeminiLiveSession implements LiveSession {
     this.#cancelled.clear()
     this.#automatic = false
     this.#awaitingCalls = []
+    this.#playoutUntil = 0
     this.#clearTurn()
     const config = this.#context.configuration(context, this.#options.voice ?? "Aoede", this.#options.maxOutput)
     this.#context.reset(config)
@@ -171,13 +189,19 @@ export class GeminiLiveSession implements LiveSession {
       fault: error => { if (this.#epoch === epoch) this.#end(error) },
     })
     if (this.#ended) { this.#wire.close(); throw this.#ended }
-    this.#input = new GeminiLiveInput(this.#wire, this.#context.tail(context, epoch, this.#heard).turns)
+    // The empty invocation's unaddressed execution directive is setup history,
+    // not a spoken request. Do not manufacture an automatic greeting/tool call.
+    const setupOnly = context.argument?.text === "{}" && context.messages.every(message =>
+      message.role === "user" && ("observation" in message && message.observation === true || !message.address && !message.event))
+    this.#input = new GeminiLiveInput(this.#wire, this.#context.tail(context, epoch, this.#heard).turns, !setupOnly)
     for (const pcm16 of this.#backlog) this.#wire.input({ audio: { mimeType: "audio/pcm;rate=16000", data: Buffer.from(pcm16).toString("base64") } })
     this.#backlog = []
     this.#backlogBytes = 0
   }
 
   #receive(event: LiveServerMessage): void {
+    if (event.toolCall?.functionCalls?.length || event.serverContent?.outputTranscription?.text
+      || event.serverContent?.modelTurn?.parts?.some(part => part.inlineData?.data || part.text && !part.thought)) this.#responseActivity?.()
     if (Buffer.byteLength(JSON.stringify(event)) > MAX_OUTPUT) throw new Error("Gemini live event byte bound exceeded")
     if (event.goAway) throw new Error("Gemini live connection is expiring; start a new call")
     if (event.usageMetadata) this.#count(event.usageMetadata)
@@ -187,6 +211,7 @@ export class GeminiLiveSession implements LiveSession {
     }
     const content = event.serverContent
     if (content?.turnComplete) {
+      this.#playoutUntil = 0
       // A tool batch settles a Processor generation before the provider turn
       // ends. Only the native boundary closes its financial usage snapshot.
       if (this.#usageEvent) this.#emit(this.#usageEvent)
@@ -195,6 +220,8 @@ export class GeminiLiveSession implements LiveSession {
       if (this.#ended) return
     }
     if (content?.interrupted) {
+      this.#playoutUntil = 0
+      this.#responseActivity?.()
       this.#interrupted = true
       this.#emit({ kind: "cut" })
     }
@@ -217,7 +244,11 @@ export class GeminiLiveSession implements LiveSession {
         this.#bytes += data.byteLength
         this.#dirty = true
         if (data.byteLength % 2) throw new Error("Invalid Gemini PCM16 output")
-        if (!this.#interrupted) this.#emit({ kind: "audio", item: `${this.#epoch}:${this.#turn}`, data })
+        if (!this.#interrupted) {
+          if (!content?.turnComplete) this.#playoutUntil = Math.max(performance.now(), this.#playoutUntil) + data.byteLength / 48
+          this.#responseActivity?.()
+          this.#emit({ kind: "audio", item: `${this.#epoch}:${this.#turn}`, data })
+        }
       }
       // Spoken text has one witness: outputTranscription. Text parts can be
       // provider reasoning or duplicate transcripts and are not a second voice.

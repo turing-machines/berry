@@ -29,7 +29,10 @@ The same Bundle is independent of the Model that later executes it.
 declarations, and entry-file conventions are possible source-language layers.
 None of them is a Memory or Processor concept.
 
-The boot source reader collects Markdown definitions. Adjacent TypeScript
+The boot source reader collects Markdown definitions from one `seed/` library.
+Composition selects each entrypoint's source dependency closure using the
+compiler's own traversal, then compiles that closed program. Shell and voice
+have the same source format, loader, compiler and distribution. Adjacent TypeScript
 programs and their compiled JavaScript distribution are installed Computer software, executed as ordinary processes rather
 than descriptor bodies. They have no machine-layer imports or graph authority.
 Their dependencies are installation dependencies pinned by the lockfile, and
@@ -703,6 +706,10 @@ response ahead of it. An in-flight generation cannot commit across a base write;
 its original snapshot no longer describes the selected window. Opaque provider
 continuation preceding the write is dropped, while later continuation remains.
 Direct address visibility comes only from the selected messages, system and tool descriptions;
+text and JSON input already displayed to the Model grant references that are
+backed by their own graph edges. Hidden edges and unbound address-like literals
+grant nothing; reading an envelope a second time is not required to use a link
+already shown in its native text. This does not install direct tools.
 displaced blocks remain immutable in the execution closure. Replaying that
 closure restores the same base and window. Window validation may inspect the
 earlier execution prefix to reconstruct pairing and delivery order; that prefix
@@ -818,10 +825,21 @@ response, with native microphone-item references only while they remain visible.
 Gemini 3.1 has automatic speech turns and a session-level tool table. Its adapter
 seeds historical roles once with the SDK history configuration; subsequent text
 uses realtime input and function receipts use native tool responses. Native
+setup for an empty invocation does not synthesize a human request: its opening
+directive stays in history and the session yields until actual input arrives.
+Native
 function schemas declare concrete types. Values outside the vendor's schema
 subset use reversible JSON text, decoded before Processor admission and encoded
 again when projecting historical calls. Original tool schemas remain authoritative;
 no function name or machine tool receives a special provider-side implementation.
+MiniMax's schema-dependent tool grammar uses the same reversible JSON-value codec
+for unconstrained operands. Each Responses request binds its own immutable tool
+schemas; concurrent frames cannot change one another's argument interpretation.
+That value grammar decodes valid JSON exactly and preserves other text verbatim;
+repair must not turn prose containing commas into a fabricated array.
+Decode precedes Processor admission, and replay uses the original native
+continuation or re-encodes the recorded value. Arrays are never guessed into
+parameter objects and model-generated tool-like prose is never executed.
 Native call IDs, names and encoded arguments belong to the provider continuation;
 Processor may resolve an addressed call to a differently named target. Receipt
 correlation follows invocation order and native identity, never target-name equality.
@@ -846,6 +864,12 @@ is corrected by one hash-verified installation patch shared by source installs,
 Desktop packaging and hosted images. It never replaces the SDK's connection,
 authentication or message handling; changing SDK bytes requires reviewing the patch.
 Old-connection callbacks are fenced during replacement.
+Gemini's response timeout measures stalled output, not the length of speech.
+Substantive output renews the idle deadline; usage-only messages cannot renew it.
+Received PCM grants its exact remaining realtime playback duration before that
+idle deadline: Gemini can generate audio faster than playback and defer the
+native turn boundary until playback ends. Interruption discards that allowance.
+An explicit generation wall and the session lifetime remain absolute bounds.
 Gemini speech settles at `turnComplete`, including trailing usage, rather than
 `generationComplete`; tool batches settle on their structural call event.
 An explicitly completed silent response also releases a pending generation;
@@ -874,10 +898,12 @@ work sent to the parent continues under its own owner. Setup callbacks arriving
 after closure cannot deliver speech or retain a late SDK handle. The complete
 call, including setup, is bounded to at most thirty minutes.
 
-`programs/voice` is a separate source program compiled by the same compiler as
-the boot seed, reusing the seed's messaging instructions by transclusion. Its
+`seed/voice` belongs to the same source set as the shell and every other LLM
+program, reusing messaging instructions by ordinary transclusion. Its
 `voice` entry is an ordinary descriptor with the existing `send` tool. The
 composition reserves that source name for host-launched voice invocations.
+The reservation includes historical descriptors with that name, even when a
+Model attempts to invoke one itself; none may fall back to request inference.
 Recovery closes selected voice frames whose media owner was lost, including a
 host invocation of an older version of that descriptor. It neither redials nor
 starts paid parent inference. An unbound voice frame never falls back to the
@@ -1825,9 +1851,18 @@ fabricated operator message. Scoped execution inspection derives from the same
 selected tree and carries no independently writable child head.
 
 `send` is a connected tool over this shared Machine door, not a provider or voice
-operation. Its sender is derived from the pending invocation; `caller` resolves
+operation. The shell offers it directly from startup; messaging teaching is
+optional guidance, not a prerequisite for replying. Its sender is derived from the pending invocation; `caller` resolves
 through the sender's frame request. An explicit destination must be an argument
 edge. The payload and envelope are ordinary graph values. Delivery records input
+with an explicit read instruction, so a restored program without messaging
+teaching can discover the request rather than treat it as an idle notification.
+The envelope also links its actual sending tool as invocation provenance; loading
+it grants that address through ordinary edges for an explicit reply via raw call.
+Delivery does not install a direct tool or implicitly execute a payload.
+Host invocation projections state that the calls have already started and their
+completion does not request another launch.
+Delivery records input
 on the receiver, with source identity and request provenance; it is not operator
 speech. Receiver advancement and the sender's exact result become reachable in
 one root compare-and-swap. A restart sees either the pending invocation or the

@@ -438,6 +438,29 @@ test("loading a graph exposes callable references without promoting data or hidd
   assert.ok(waiting.status === "ready" && waiting.children.length === 1)
 })
 
+test("displayed input references grant their actual edges, never unbound literals or hidden edges", () => {
+  const memory = volatileMemory()
+  const linked = appendValue(memory, "linked evidence")
+  const unbound = appendValue(memory, "unbound evidence")
+  const hidden = appendValue(memory, "hidden evidence")
+  const payload = memory.append(encodeJson({ linked: reference(linked), unbound: reference(unbound) }), edgeSet([linked, hidden]))
+  const root = descriptor(memory, "root", "ROOT")
+  const processor = new Processor(memory, processorOptions)
+  const origin = processor.origin(root, appendValue(memory, {}))
+  for (const mediaType of ["application/json", "text/plain", "application/octet-stream"]) {
+    const head = processor.input(origin, [{ kind: "data", address: payload, mediaType }])
+    const context = processor.compile(head)
+    assert.equal(context.addresses.includes(linked.toString()), mediaType !== "application/octet-stream")
+    assert.ok(!context.addresses.includes(unbound.toString()))
+    assert.ok(!context.addresses.includes(hidden.toString()))
+    const cold = volatileMemory()
+    const restored = importBundle(cold, exportBundle(memory, head))
+    assert.deepEqual(new Processor(cold, processorOptions).compile(restored), context)
+  }
+  const head = processor.input(origin, [{ kind: "text", text: `Evidence: ${reference(linked)}` }])
+  assert.ok(!processor.compile(head).addresses.includes(linked.toString()), "operator text has no bound edge")
+})
+
 test("store observations retain structured values and opaque Blocks retain their byte presentation", async () => {
   const memory = volatileMemory()
   const data = appendValue(memory, "evidence")

@@ -1,6 +1,7 @@
-import { bareContent } from "../../../model.ts"
+import { bareContent, type ToolDefinition } from "../../../model.ts"
 import { jsonObject, type Json } from "../../../utils/json.ts"
 import { ResponsesDialect } from "../responses/responses-dialect.ts"
+import { JsonToolValues } from "../json-tool-values.ts"
 
 /** MiniMax's interleaved thinking envelope, including router-split prefixes.
  * Decode after assembly: delimiters may span parts and surround native calls.
@@ -8,6 +9,15 @@ import { ResponsesDialect } from "../responses/responses-dialect.ts"
  * https://platform.minimax.io/docs/api-reference/text-openai-api
  * https://github.com/vllm-project/vllm/issues/45687 */
 export class MiniMaxResponsesDialect extends ResponsesDialect {
+  readonly #values: ReadonlyMap<string, JsonToolValues>
+  constructor(tools: readonly ToolDefinition[] = []) {
+    super()
+    this.#values = new Map(tools.map(tool => [tool.name, new JsonToolValues(tool.parameters, true)]))
+  }
+  override bind(tools: readonly ToolDefinition[]): ResponsesDialect { return new MiniMaxResponsesDialect(tools) }
+  override parameters(tool: ToolDefinition): Readonly<Record<string, Json>> { return this.#values.get(tool.name)?.schema ?? tool.parameters }
+  override decode(tool: string, value: Json): Json { return this.#values.has(tool) ? this.#values.get(tool)!.decode(value) : value }
+  override encode(tool: string, value: Json): Json { return this.#values.has(tool) ? this.#values.get(tool)!.encode(value) : value }
   override text(output: readonly Json[]): ReadonlyMap<Json, string> {
     const parts = [...super.text(output)]
     // Source notation cannot turn a native thinking prefix into public prose.

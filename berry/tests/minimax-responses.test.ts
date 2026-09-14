@@ -10,6 +10,8 @@ import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { decodeJson, type Json } from "../utils/json.ts"
 import type { Context } from "../model.ts"
+import { SEND_DEFINITION } from "../world/message-tool.ts"
+import { ResponsesDialect } from "../adapters/models/responses/responses-dialect.ts"
 
 const identity = { provider: "openrouter" as const, model: "minimax/minimax-m3", endpoint: "https://provider.invalid/v1" }
 const dialect = new MiniMaxResponsesDialect()
@@ -17,6 +19,31 @@ const message = (...text: string[]) => ({ type: "message", role: "assistant", co
 const call = { type: "function_call", call_id: "native", name: "store", arguments: '{"value":1}' }
 const reasoning = { type: "reasoning", format: "unknown", content: [{ type: "reasoning_text", text: "I need to" }] }
 const generation = (output: Json[]) => responsesGeneration(identity, { status: "completed", output } as never, dialect)
+
+test("MiniMax JSON values preserve types and native continuations without changing other dialects", () => {
+  const scoped = dialect.bind([SEND_DEFINITION])
+  const plain = new ResponsesDialect().bind([SEND_DEFINITION])
+  assert.deepEqual(plain.parameters(SEND_DEFINITION), SEND_DEFINITION.parameters)
+  assert.equal((scoped.parameters(SEND_DEFINITION).properties as Record<string, Record<string, Json>>).value?.type, "string")
+  for (const value of [null, false, 0, "news", "null", "[1]", [1, null], { result: "News", sources: ["https://example.com"] }]) {
+    const args = { to: "caller", value }
+    const native = scoped.encode("send", args)
+    const output = [{ type: "function_call", call_id: "reply", name: "send", arguments: JSON.stringify(native) }]
+    const g = responsesGeneration(identity, { status: "completed", output } as never, scoped)
+    assert.deepEqual(g.items, [{ kind: "call", tool: "send", arguments: args }])
+    const c: Context = { request: "test", system: "test", addresses: [], tools: [SEND_DEFINITION], messages: [
+      { role: "assistant", content: [], calls: [{ id: "machine:0", tool: "send", args }],
+        continuation: { ...g.continuation!, address: "native" } },
+      { role: "tool", call: "machine:0", address: "result", content: [{ kind: "text", text: "Delivered" }] },
+    ] }
+    assert.deepEqual(responsesInput(c, identity, "line", scoped).find(item => item.type === "function_call"), output[0])
+    const { continuation: _, ...without } = c.messages[0] as Extract<Context["messages"][number], { role: "assistant" }>
+    const replayed = responsesInput({ ...c, messages: [without, c.messages[1]!] }, identity, "line", scoped).find(item => item.type === "function_call")
+    assert.equal(replayed?.arguments, JSON.stringify(native))
+  }
+  assert.throws(() => scoped.decode("send", { to: "caller", value: [] }), /JSON text/)
+  assert.deepEqual(scoped.decode("send", ["caller", "news"]), ["caller", "news"], "Processor refuses malformed parameter shapes")
+})
 
 test("MiniMax envelopes remain opaque across message, part and call boundaries", () => {
   const cases: Json[][] = [

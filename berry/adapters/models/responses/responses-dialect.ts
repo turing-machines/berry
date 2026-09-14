@@ -1,8 +1,13 @@
 import { jsonObject, type Json } from "../../../utils/json.ts"
+import type { ToolDefinition } from "../../../model.ts"
 
 /** Stateless interpretation of visible text in an assembled Responses output.
  * Keys retain native part identity; continuation bytes are never mutated. */
 export class ResponsesDialect {
+  bind(_tools: readonly ToolDefinition[]): ResponsesDialect { return this }
+  parameters(tool: ToolDefinition): Readonly<Record<string, Json>> { return tool.parameters }
+  decode(_tool: string, value: Json): Json { return value }
+  encode(_tool: string, value: Json): Json { return value }
   text(output: readonly Json[]): ReadonlyMap<Json, string> {
     const shown = new Map<Json, string>()
     for (const value of output) {

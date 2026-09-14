@@ -223,6 +223,11 @@ test("an interrupted call cannot redial from its saved graph", { timeout: 5000 }
       assert.equal(opens, 1)
       assert.equal(world.status, "terminal")
       assert.equal(world.failure, undefined)
+      // A model-authored reuse of the old descriptor must not fall through to
+      // request inference just because it no longer has a host-authored request.
+      const stale = recovery.select(f.voice, restored.registers)
+      assert.ok(stale)
+      await assert.rejects(stale.generate({ request: "stale", system: "", tools: [], messages: [], addresses: [] }), /only the user's Call control/)
     } finally { await world.shutdown() }
   } finally { await f.world.shutdown() }
 })
@@ -333,6 +338,7 @@ for (const remote of [false, true]) test(`public composition binds calls with ${
     assert.deepEqual(runtime.modelNames, ["text"])
     assert.deepEqual(runtime.liveModelNames, ["voice"])
     const head = runtime.world.head
+    assert.ok(runtime.world.compile().tools.some(tool => tool.name === "send"), "the shell offers send before any descriptor is loaded")
     assert.throws(() => runtime.startCall({ model: "text", onEvent: () => undefined }), /unavailable/)
     assert.ok(runtime.world.head.equals(head))
     const call = runtime.startCall({ model: "voice", onEvent: () => undefined })

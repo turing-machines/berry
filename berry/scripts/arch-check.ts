@@ -114,6 +114,7 @@ for (const file of modelAdapters) {
     if (file.startsWith(`${models}remote/`)) return target.startsWith(`${models}remote/`) || target === "ws" || target === "node:crypto"
     if (file === `${models}model-factory.ts`) return modelAdapters.includes(target) || target === `${models}model-catalog.ts`
     if (file.startsWith(`${models}openai/`)) return target.startsWith(`${models}openai/`) || target.startsWith("openai/")
+    if ([`${models}gemini/tool-schema.ts`, `${models}minimax/minimax-responses.ts`].includes(file) && target === `${models}json-tool-values.ts`) return true
     if (file.startsWith(`${models}gemini/`)) return target.startsWith(`${models}gemini/`) || target === "@google/genai"
       || (file.endsWith("live-session.ts") && target === "node:crypto")
       || ([`${models}gemini/live-worker.ts`, `${models}gemini/live-connection.ts`].includes(file) && target === "node:worker_threads")

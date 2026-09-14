@@ -20,6 +20,9 @@ test("shared JSON parsing repairs boundary syntax and preserves already valid va
   }
   assert.throws(() => parseJson(""))
   assert.throws(() => parseJson('{"value":"unterminated\\uZZZZ"}'))
+  assert.throws(() => parseJson("First story, then another.", { repair: false }))
+  assert.throws(() => parseJson("{value: 'hello'}", { repair: false }))
+  assert.deepEqual(parseJson('{"value":null}', { repair: false }), { value: null })
 })
 
 test("repair never admits noncanonical standing JSON or changes immutable Block bytes", () => {

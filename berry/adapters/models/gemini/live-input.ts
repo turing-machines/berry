@@ -7,10 +7,10 @@ export class GeminiLiveInput {
   readonly #wire: GeminiLiveConnection
   #pending: Content[]
 
-  constructor(wire: GeminiLiveConnection, turns: Content[]) {
+  constructor(wire: GeminiLiveConnection, turns: Content[], activate = true) {
     this.#wire = wire
     const last = turns.at(-1)
-    this.#pending = last?.role === "user" ? [last] : []
+    this.#pending = activate && last?.role === "user" ? [last] : []
     const history = this.#pending.length ? turns.slice(0, -1) : turns
     wire.content({ ...(history.length ? { turns: history } : {}), turnComplete: true })
   }

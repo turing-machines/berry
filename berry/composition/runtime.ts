@@ -246,11 +246,7 @@ class Runtime {
     const offered: ReadonlyMap<string, ToolDefinition> = new Map([...offeredBy(connected), [WEB_SEARCH_DEFINITION.name, WEB_SEARCH_DEFINITION] as const])
     const source = readSource(join(ROOT, "seed"))
     const bundle = heads.read() === undefined ? compileSeed(source, "shell", offered) : undefined
-    const voiceSource = new Map(readSource(join(ROOT, "programs", "voice")))
-    const messaging = source.get("messaging-work")
-    if (messaging === undefined) throw new Error("voice program requires messaging-work")
-    voiceSource.set(messaging.name, messaging)
-    const voice = importBundle(memory, compileSeed(voiceSource, "voice", offered))
+    const voice = importBundle(memory, compileSeed(source, "voice", offered))
     if (searchKey !== undefined && searchKey !== "") connected.push(new WebSearch({
       key: searchKey,
       timeoutMs: this.environment.integer("BERRY_WEB_TIMEOUT_MS", 30_000),

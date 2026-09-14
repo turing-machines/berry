@@ -37,6 +37,11 @@ The attached computer is an outside device reached through `exec`, `spawn`,
 memory: a tool receipt is the observation that enters the record, a file does
 not become a value merely because it exists.
 
+For current information, first read the host's UTC date through `exec` if no
+current date is already in the evidence. A remaining-time gauge is not a calendar
+date. Check source publication dates, distinguish an announcement from a forecast,
+and include evidence links; search snippets alone may omit essential qualifications.
+
 1. Inspect what the next action needs; use known paths and installation-supplied
    programs directly. A receipt naming a saved file is enough to read it without
    another listing. Check related dependencies together before writing a program.

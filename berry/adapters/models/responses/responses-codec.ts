@@ -49,7 +49,7 @@ const outputItems = (output: readonly Json[], incomplete: Readonly<Record<string
       let args: Json
       try {
         if (!jsonStructureComplete(text(item["arguments"], "arguments"))) throw new Error("Responses argument structure is incomplete")
-        args = parsedArguments(item["arguments"])
+        args = dialect.decode(text(item["name"], "function name"), parsedArguments(item["arguments"]))
       } catch {
         incomplete.push(item)
         return []
@@ -173,7 +173,7 @@ export const responsesInput = (context: Context, identity?: ResponsesIdentity, f
       if (ids.has(id) || pending.has(call.id)) throw new Error("Responses history has a duplicate call ID")
       ids.add(id)
       pending.set(call.id, { id, metadata: invocationMetadata(call) })
-      if (continued === undefined) input.push({ type: "function_call", call_id: id, name: call.tool, arguments: jsonText(call.args) })
+      if (continued === undefined) input.push({ type: "function_call", call_id: id, name: call.tool, arguments: jsonText(dialect.encode(call.tool, call.args)) })
     }
   }
   if (pending.size > 0) throw new Error("provider context has an incomplete tool-call batch")

@@ -80,6 +80,7 @@ test("send commits delivery with acknowledgement, preserves one tag and replies 
       const data = event.content[1]
       assert.ok(data?.kind === "data")
       const envelope = JSON.parse(new TextDecoder().decode(memory.get(data.address)!.data()))
+      assert.equal(envelope.tool, reference(sendAddress))
       assert.ok(trace.events.some(({ event }) => event.kind === "result" && reference(event.request) === envelope.request && event.slot === envelope.slot), "no observer sees delivery without its acknowledgement")
       atomicObservations++
     }
@@ -104,6 +105,48 @@ test("send commits delivery with acknowledgement, preserves one tag and replies 
   const cold = volatileMemory()
   const restored = importBundle(cold, machine.export())
   assert.deepEqual(new Processor(cold, { resultBytes: 10_000, tools: [messageTool] }).compile(restored), machine.compile())
+})
+
+test("a caller without messaging instructions can load the delivery and use its sending interface to reply", { timeout: 5000 }, async () => {
+  const memory = volatileMemory()
+  const sendAddress = toolDefinitionAddress(memory, SEND_DEFINITION)
+  const child = descriptor(memory, "child", [sendAddress])
+  const root = descriptor(memory, "old-root", [child])
+  let machine!: Machine
+  let phase = 0, childTurns = 0, answered = false
+  let envelope!: { from: string; value: string; tool: string }
+  const model: Model = { generate: async context => {
+    if (systemOf(context) === "child") {
+      if (++childTurns === 1) return ScriptedModel.call("send", { to: "caller", value: "Please analyze and reply" })
+      if (!context.messages.some(message => message.role === "user" && message.content.some(part => part.kind === "text" && part.text.startsWith("Message from another")))) return { items: [], finishReason: "yield" }
+      answered = true
+      return ScriptedModel.say("Answer received")
+    }
+    assert.ok(!context.tools.some(tool => tool.name === "send"), "delivery must not silently install tools")
+    if (phase === 0) { phase++; return ScriptedModel.call("child", {}) }
+    const delivery = machine.trace().events.find(({ event }) => event.kind === "input" && event.source === "machine")?.event
+    if (!delivery || delivery.kind !== "input") return { items: [], finishReason: "stop" }
+    const part = delivery.content[1]
+    assert.ok(part?.kind === "data")
+    if (phase === 1) { phase++; return ScriptedModel.call("load", { from: reference(part.address) }) }
+    if (phase === 2) {
+      phase++
+      envelope = JSON.parse(new TextDecoder().decode(memory.get(part.address)!.data()))
+      return ScriptedModel.call("load", { from: envelope.value })
+    }
+    if (phase === 3) {
+      phase++
+      return ScriptedModel.call("call", { tool: envelope.tool, argument: { to: envelope.from, value: "Verified result" } })
+    }
+    return ScriptedModel.say("Handled request")
+  } }
+  machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, inputTimeoutMs: 500,
+    tools: [new MessageTool((...args) => machine.send(...args))], model: () => model })
+  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.run(30)
+  assert.equal(answered, true)
+  assert.equal(machine.status, "terminal")
+  assert.equal(machine.trace().events.filter(({ event }) => event.kind === "rejection").length, 0)
 })
 
 test("late send does not revive a joined child or cancel independent parent work", { timeout: 5000 }, async () => {

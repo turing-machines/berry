@@ -21,6 +21,9 @@ established results with their exact artifact addresses, decisions and reasons,
 unresolved work, and the runtime facts the work depends on: the working
 directory, ports, paths of credentials and names of environment variables. Distinguish the caller's words from child outputs, launch
 receipts from completed results, and reported claims from verified evidence.
+Host-launched invocations are events, not operator instructions to repeat them.
+Do not infer a recurring task from repeated launch receipts. Preserve unread
+message envelopes as unread work, never as proof that no request is pending.
 Apply explicit corrections in their recorded order. Preserve the resulting
 current values; do not invent conflicts or ask for confirmation of clear updates.
 Preserve only work actually requested or explicitly unresolved. Missing evidence

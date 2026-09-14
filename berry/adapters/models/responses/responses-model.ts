@@ -149,6 +149,7 @@ export class ResponsesModel implements Model {
     const options = this.#options
     // One logical generation, including transport retries. No identity is reused by a new generation.
     const operation = randomUUID()
+    const dialect = this.#dialect.bind(context.tools)
     const requested = generation?.reasoningEffort ?? options.reasoningEffort
     // A protocol is not a capability. Unknown floors cannot establish that
     // disabling reasoning is legal; mandatory endpoints clamp to their floor.
@@ -158,8 +159,8 @@ export class ResponsesModel implements Model {
     return observeGeneration({ ...options, context, ...(signal === undefined ? {} : { signal }) }, async (fetch, log) => {
       log.debug("model.reasoning.effort", { requested: requested ?? "default", applied: reasoningEffort ?? "default", floor: options.reasoningFloor ?? "unknown" })
       const request: ResponseCreateParamsNonStreaming & Readonly<{ provider?: Readonly<{ order: readonly string[]; allow_fallbacks: false }> }> = {
-        model: options.model, instructions: contextInstructions(context, options.addressFormat), input: responsesInput(context, this.#identity, options.addressFormat, this.#dialect),
-        tools: context.tools.map(tool => responsesTool(tool, options.provider === "openrouter" ? explicitSchema(tool.parameters) as Readonly<Record<string, Json>> : tool.parameters, context.addresses, options.addressFormat)),
+        model: options.model, instructions: contextInstructions(context, options.addressFormat), input: responsesInput(context, this.#identity, options.addressFormat, dialect),
+        tools: context.tools.map(tool => responsesTool(tool, options.provider === "openrouter" ? explicitSchema(dialect.parameters(tool)) as Readonly<Record<string, Json>> : dialect.parameters(tool), context.addresses, options.addressFormat)),
         ...(options.provider === "openrouter" ? { modalities: this.#identity.modalities!.output } : {}),
         store: false, truncation: "disabled", include: ["reasoning.encrypted_content"], max_output_tokens: options.maxOutput,
         ...(context.toolChoice === undefined ? {} : { tool_choice: context.toolChoice }),
@@ -183,9 +184,9 @@ export class ResponsesModel implements Model {
           // clock does, since two walls fell every long thought at the shorter one whatever the budget held
           // (circuit-fibsqrt 2026-09-08: six character walls at 84 to 96 s while the clock allowed 152 to 358 s).
           const clocked = generation?.reasoningWallMs !== undefined || generation?.generationWallMs !== undefined
-          if (options.reasoningWall !== undefined || options.streamIdleMs !== undefined || clocked) return await this.#walled(client, request, clocked ? { ms: generation?.reasoningWallMs, totalMs: generation?.generationWallMs } : { chars: options.reasoningWall }, log, signal, started, operation)
+          if (options.reasoningWall !== undefined || options.streamIdleMs !== undefined || clocked) return await this.#walled(client, request, clocked ? { ms: generation?.reasoningWallMs, totalMs: generation?.generationWallMs } : { chars: options.reasoningWall }, log, signal, started, operation, dialect)
           const completion = await client.responses.create(request, requestOptions)
-          return { completion, generation: withUsage(responsesGeneration(this.#identity, completion, this.#dialect), completion) }
+          return { completion, generation: withUsage(responsesGeneration(this.#identity, completion, dialect), completion) }
         } catch (error) {
           const reason = retryReason(error, options.provider)
           const waitMs = Math.min(500 * 2 ** (attempt - 1), BACKOFF_CAP_MS)
@@ -208,7 +209,7 @@ export class ResponsesModel implements Model {
    * the events that carry it. A body that ends before its final event is a broken connection the retry loop outlives,
    * whether it ends at an event boundary or inside an event, which the SDK, parsing each event as it arrives, surfaces
    * as a syntax error. */
-  async #walled(client: OpenAI, request: ResponseCreateParamsNonStreaming, wall: Readonly<{ chars?: number | undefined; ms?: number | undefined; totalMs?: number | undefined }>, log: Logger, signal: AbortSignal | undefined, admitted: number, operation: string): Promise<Readonly<{ completion: Response; generation: Generation }>> {
+  async #walled(client: OpenAI, request: ResponseCreateParamsNonStreaming, wall: Readonly<{ chars?: number | undefined; ms?: number | undefined; totalMs?: number | undefined }>, log: Logger, signal: AbortSignal | undefined, admitted: number, operation: string, dialect: ResponsesDialect): Promise<Readonly<{ completion: Response; generation: Generation }>> {
     const began = performance.now()
     let hidden = 0
     let visible = false
@@ -239,7 +240,7 @@ export class ResponsesModel implements Model {
       log.warn("model.generation.wall", { wallMs: wall.totalMs, hidden, visible, completed: done.length, spentMs: spent() })
       streamEnd(reason)
       const completion = { id, status: "incomplete", incomplete_details: { reason }, output: [...done, ...inFlight.values()] } as unknown as Response
-      return { completion, generation: responsesGeneration(this.#identity, completion, this.#dialect) }
+      return { completion, generation: responsesGeneration(this.#identity, completion, dialect) }
     }
     // The clocks: whichever wall falls first names itself and aborts the request, headers and body alike.
     const clock = new AbortController()
@@ -303,7 +304,7 @@ export class ResponsesModel implements Model {
       for (const timer of timers) clearTimeout(timer)
       clearTimeout(idle!)
     }
-    if (final !== undefined) return { completion: final, generation: withUsage(responsesGeneration(this.#identity, final, this.#dialect), final) }
+    if (final !== undefined) return { completion: final, generation: withUsage(responsesGeneration(this.#identity, final, dialect), final) }
     if (fell === "reasoning") return reasoningWalled()
     if (fell === "generation" || fell === "idle") return generationWalled(fell === "idle" ? STREAM_IDLE : GENERATION_WALL)
     streamEnd("ended")

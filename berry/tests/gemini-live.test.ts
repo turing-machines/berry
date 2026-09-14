@@ -68,6 +68,80 @@ models: {voice: {provider: p, wire: gemini-3.1-flash-live-preview, interaction: 
   return { opening, next, send, finish, events, inputs, peers, messages }
 }
 
+test("opening an empty invocation seeds history without triggering speech or tools", { timeout: 7000 }, async t => {
+  const c: Context = { ...context([{ role: "user", content: [{ kind: "text", text: "Execute this invocation using your instructions." }] }]),
+    argument: { address: "sha256:" + "a".repeat(64), text: "{}", notice: "Argument" } }
+  const f = await fixture(t, c)
+  const session = await f.opening
+  const seeded = await f.next("clientContent")
+  assert.match(JSON.stringify(seeded.event), /Execute this invocation/)
+  assert.deepEqual(await session.generate(c), { items: [], finishReason: "yield" })
+  assert.ok(!f.messages.some(message => "realtimeInput" in message.event))
+  const spoken = session.generate({ ...c, messages: [...c.messages, input("actual-input", "Find news")] })
+  const request = await f.next("realtimeInput")
+  assert.match(JSON.stringify(request.event), /Find news/)
+  assert.doesNotMatch(JSON.stringify(request.event), /Execute this invocation/)
+  f.finish("Looking up news")
+  assert.deepEqual((await spoken).items, [{ kind: "text", text: "Looking up news" }])
+})
+
+test("ongoing speech outlives the idle timeout while explicit walls and idle stalls stay bounded", { timeout: 10000 }, async t => {
+  const c = context([input("hello", "Read a detailed report")])
+  const f = await fixture(t, c, { timeoutMs: 1500 })
+  const session = await f.opening
+  const response = session.generate(c)
+  await f.next("realtimeInput")
+  for (let i = 0; i < 5; i++) {
+    await new Promise(resolve => setTimeout(resolve, 350))
+    f.send({ serverContent: { outputTranscription: { text: "More. " } } })
+  }
+  f.finish("Done")
+  assert.match(JSON.stringify((await response).items), /More.*Done/)
+  const next = session.generate(context([...c.messages, input("next", "Continue")]), undefined, { generationWallMs: 500 })
+  const rejected = assert.rejects(next, /caller wall/)
+  const timer = setInterval(() => f.send({ serverContent: { outputTranscription: { text: "Continuing. " } } }), 100)
+  try { await rejected } finally { clearInterval(timer) }
+})
+
+test("buffered PCM outlives the idle timeout until native playback completes", { timeout: 7000 }, async t => {
+  const c = context([input("report", "Read the report")])
+  const f = await fixture(t, c, { timeoutMs: 1500 })
+  const session = await f.opening
+  let settled = false
+  const response = session.generate(c).finally(() => { settled = true })
+  await f.next("realtimeInput")
+  f.send({ serverContent: {
+    modelTurn: { parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: Buffer.alloc(96_000).toString("base64") } }] },
+    outputTranscription: { text: "The report" }, generationComplete: true,
+  } })
+  await new Promise(resolve => setTimeout(resolve, 2100))
+  assert.equal(settled, false)
+  f.send({ serverContent: { turnComplete: true }, usageMetadata: { promptTokenCount: 10, responseTokenCount: 50 } })
+  assert.deepEqual((await response).items, [{ kind: "text", text: "The report" }])
+  assert.equal(f.events.filter(event => event.kind === "usage").length, 1)
+})
+
+test("interruption discards buffered playback time without extending a stalled admission", { timeout: 7000 }, async t => {
+  const c = context([input("report", "Read the report")])
+  const f = await fixture(t, c, { timeoutMs: 1500 })
+  const session = await f.opening
+  const rejected = assert.rejects(session.generate(c), /stalled/)
+  await f.next("realtimeInput")
+  f.send({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: Buffer.alloc(480_000).toString("base64") } }] } } })
+  f.send({ serverContent: { interrupted: true } })
+  await rejected
+})
+
+test("usage-only traffic cannot keep a stalled Gemini response alive", { timeout: 7000 }, async t => {
+  const c = context([input("hello", "Find news")])
+  const f = await fixture(t, c, { timeoutMs: 1500 })
+  const session = await f.opening
+  const rejected = assert.rejects(session.generate(c), /stalled/)
+  await f.next("realtimeInput")
+  const timer = setInterval(() => f.send({ usageMetadata: { promptTokenCount: 1, responseTokenCount: 0 } }), 200)
+  try { await rejected } finally { clearInterval(timer) }
+})
+
 test("a completed silent Gemini turn releases generation and accepts the next input", { timeout: 7000 }, async t => {
   const c = context([input("first", "Hello")])
   const f = await fixture(t, c)
@@ -393,9 +467,7 @@ test("a live child uses Processor send, yields without polling and hangs up with
   const running = machine.run(30, runAbort.signal)
   void running.catch(() => undefined)
   t.after(async () => { runAbort.abort(); await running.catch(() => undefined) })
-  // The invocation argument starts the call; subsequent gauges must not poll.
-  await f.next("realtimeInput")
-  f.finish("Ready")
+  // Empty setup parks without synthesizing a human utterance or polling.
   await until(() => voiceFrame !== undefined && rootTurns === 2 && machine.trace().events.some(({ event }) => event.kind === "output" && event.awaitInput === true))
   const before = voiceTurns
   await new Promise(resolve => setTimeout(resolve, 30))

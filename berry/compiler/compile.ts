@@ -134,6 +134,13 @@ const reachable = (source: SourceSet, root: string): ReadonlySet<string> => {
   return found
 }
 
+/** A source library may contain several entrypoints. Select one closed program
+ * using the same dependency law as compilation, without filesystem conventions. */
+export const selectSource = (source: SourceSet, root: string): SourceSet => {
+  const selected = reachable(source, root)
+  return new Map([...source].filter(([name]) => selected.has(name)))
+}
+
 /** Erase one closed source program into a relocatable graph. `offered` holds the world's tools the composition
  * offers, by name; a descriptor naming a tool that is neither a definition of this source nor offered is refused
  * here, at birth, never silently unoffered. */

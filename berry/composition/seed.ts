@@ -1,5 +1,5 @@
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
-import { compileSource } from "../compiler/compile.ts"
+import { compileSource, selectSource } from "../compiler/compile.ts"
 import { link } from "../compiler/link.ts"
 import type { SourceSet } from "../compiler/source-format.ts"
 import type { ToolDefinition } from "../model.ts"
@@ -10,7 +10,7 @@ import { exportBundle, type Bundle } from "../memory/bundle.ts"
  * world's tools the composition offers, linked as definition Blocks, so a descriptor naming any other is refused at birth. */
 export const compileSeed = (source: SourceSet, root: string, offered?: ReadonlyMap<string, ToolDefinition>): Bundle => {
   const memory = volatileMemory()
-  const rootAddress = link(memory, compileSource(source, root, offered))
+  const rootAddress = link(memory, compileSource(selectSource(source, root), root, offered))
   return exportBundle(memory, rootAddress)
 }
 

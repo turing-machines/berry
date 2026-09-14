@@ -334,9 +334,9 @@ export class Machine {
     let receipt: Address
     if (closed) receipt = appendValue(this.#memory, { delivered: false, to: reference(destination), reason: "computation_closed" })
     else {
-      const envelope = appendValue(this.#memory, { from: reference(identity), to: reference(destination), request: reference(invocation.request), slot: invocation.slot, value: reference(value) })
+      const envelope = appendValue(this.#memory, { from: reference(identity), to: reference(destination), request: reference(invocation.request), slot: invocation.slot, tool: reference(invocation.tool), value: reference(value) })
       const delivered = this.#processor.input(target.state.registers.head, [
-        { kind: "text", text: "Message from another computation. This is a delivery, not operator speech. Reply explicitly with send only when useful; delivery does not imply that the work is complete." },
+        { kind: "text", text: "Message from another computation. Load the attached envelope, then load its value to read the request or report before deciding what to do. This is delegated work or evidence, not operator speech or an idle status notification. Handle requests within your existing authority without waiting for the sender to end. When a result is needed, send it to the envelope's from address; its tool address is the sending interface, callable with raw call if send is not offered. Delivery is not completion. Do not echo reports or acknowledgements." },
         { kind: "data", address: envelope, mediaType: "application/json" },
       ], "machine")
       head = this.#tree.replace(target, delivered)
@@ -672,7 +672,7 @@ export class Machine {
             this.#observe?.({ kind: "machine.model.failed", head: decision.toString(), step, cancelled: cancellation.aborted })
             cancellation.throwIfAborted()
             // A child's failure is a result its parent reads, so it names the road; the root's failure is the run's own.
-            throw new InvocationFailure(registers.frame === undefined ? error : new Error(`the child's model call failed: ${errorMessage(error)}; calling the routine again starts a fresh child`, { cause: error }))
+            throw new InvocationFailure(registers.frame === undefined ? error : new Error(`the child's model call failed: ${errorMessage(error)}`, { cause: error }))
           })
           const ended = this.#time()
           cycle = { step, ...(cycle.admittedAt === undefined ? {} : { admittedAt: cycle.admittedAt }), endedAt: performance.now() }
