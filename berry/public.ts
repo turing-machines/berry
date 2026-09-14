@@ -1,5 +1,10 @@
 /** Supported host integration. Private compositions import only this package surface. */
 export { Composition, type CompositionOptions } from "./composition/runtime.ts"
+export type { ServiceAccess } from "./composition/service-access.ts"
+export { SerperSearch } from "./adapters/web/serper-search.ts"
+export { searchQuery, type Search, type SearchQuery, type SearchResponse } from "./adapters/web/search.ts"
+export type { Embedder } from "./world/embedding.ts"
+export { TeiEmbedder } from "./adapters/embeddings/tei.ts"
 export type { LiveModels } from "./composition/live-calls.ts"
 export type { Call, CallOptions, CallHost } from "./world/call.ts"
 export type { MediaPeer, MediaPeers, MediaPeerOptions, AudioRates, IceServer } from "./world/media.ts"

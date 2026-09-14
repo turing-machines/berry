@@ -11,6 +11,7 @@ import { RemoteLiveSession } from "./remote/live-session.ts"
 export type ModelFactoryOptions = Readonly<{
   catalog: ModelCatalog
   environment: Readonly<Record<string, string | undefined>>
+  authentication?: "required" | "none"
   maxAttempts: number
   maxRequestBytes: number
   timeoutMs: number
@@ -38,9 +39,10 @@ export class ModelFactory {
     if (entry.provider.protocol === "gemini") throw new Error("Gemini requires the live adapter")
     if (entry.provider.protocol === "berry") throw new Error("Berry remote protocol requires a live session")
     const key = this.#options.environment[entry.provider.authEnv]
-    if (key === undefined || key === "") throw new Error(`model ${name}: set ${entry.provider.authEnv}`)
+    if (!key && this.#options.authentication !== "none") throw new Error(`model ${name}: set ${entry.provider.authEnv}`)
     const options = {
-      key,
+      key: key ?? "",
+      ...(this.#options.authentication === "none" ? { authentication: "none" as const } : {}),
       model: entry.wire,
       ...(entry.provider.baseUrl === undefined ? {} : { endpoint: entry.provider.baseUrl }),
       maxOutput: overrides?.maxOutput ?? entry.maxOutput,

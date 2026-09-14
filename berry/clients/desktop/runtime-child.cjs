@@ -22,17 +22,16 @@ const stop = () => {
 }
 
 async function boot(configuration) {
-  const { Composition, BerryServer, ModelCatalog, ModelFactory } = await import(pathToFileURL(join(__dirname, "dist", "public.js")).href)
+  const { Composition, BerryServer, ModelCatalog } = await import(pathToFileURL(join(__dirname, "dist", "public.js")).href)
   const catalog = ModelCatalog.fromText(configuration.catalog)
-  const models = new ModelFactory({ catalog, environment: configuration.credentials,
-    maxAttempts: 3, maxRequestBytes: 8 * 1024 * 1024, timeoutMs: 300_000, patienceMs: 30_000, fetch: globalThis.fetch })
   // No connection to another process is inferred from a remembered port. A bind
   // race fails startup; the shell receives an origin only after this server owns it.
   const reservation = createServer()
   await new Promise((resolve, reject) => { reservation.once("error", reject); reservation.listen(0, "127.0.0.1", resolve) })
   const port = reservation.address().port
   await new Promise((resolve, reject) => reservation.close(error => error ? reject(error) : resolve()))
-  runtime = new Composition({ catalog, models, processLifetime: "machine", environment: {
+  runtime = new Composition({ catalog, services: { default: { mode: "cloud", gateway: configuration.gateway, token: configuration.credentials.BERRY_CLOUD_TOKEN } }, processLifetime: "machine", environment: {
+    BERRY_MODEL_ATTEMPTS: "3", BERRY_MODEL_TIMEOUT_MS: "300000", BERRY_MODEL_PATIENCE_MS: "30000",
     BERRY_DIR: join(configuration.directory, "state"), BERRY_WORKSPACE: join(configuration.directory, "workspace"),
     BERRY_MODEL: configuration.model, BERRY_PORT: String(port), BERRY_WEB: "off", BERRY_COMPUTER_UNSAFE: "1",
     LOG: "info", LOG_FILE: join(configuration.directory, "runtime.log"),

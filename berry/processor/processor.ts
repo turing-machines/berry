@@ -163,7 +163,7 @@ export class Processor {
   /** A window move changes visibility, never invocation ownership or execution.
    * Admission against a prior snapshot cannot cross this recorded transition. */
   setBase(head: Address, base: Address): Address {
-    if (this.status(head) !== "ready") throw new Error("base change requires a ready computation")
+    if (this.status(head) === "waiting") throw new Error("base change requires a ready computation or a returned computation")
     const next = appendEvent(this.#memory, { kind: "base", predecessor: head, value: base })
     this.compile(next)
     return next

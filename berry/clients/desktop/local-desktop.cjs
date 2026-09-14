@@ -54,7 +54,7 @@ class LocalDesktop {
       for (let attempt = 0; attempt < 3; attempt++) {
         if (this.#closed) return
         try {
-          await this.#runtime.start({ ...configuration.runtime, credentials: { BERRY_CLOUD_TOKEN: configuration.token }, directory: this.#directory, executable: this.#executable })
+          await this.#runtime.start({ ...configuration.runtime, gateway: `${configuration.origin}/api/inference`, credentials: { BERRY_CLOUD_TOKEN: configuration.token }, directory: this.#directory, executable: this.#executable })
           this.#schedule(configuration)
           if (workspace && !this.#closed) await this.#window.loadURL("berry://app/index.html")
           return
@@ -94,7 +94,7 @@ class LocalDesktop {
       if (error instanceof InstallationConfigurationError || error.status === 401 || error.status === 403 || this.#closed) throw error
       // Local history and files remain usable during a Cloud outage. Inference still needs Cloud.
     }
-    await this.#runtime.start({ ...configuration.runtime, credentials: { BERRY_CLOUD_TOKEN: configuration.token }, directory: this.#directory, executable: this.#executable })
+    await this.#runtime.start({ ...configuration.runtime, gateway: `${configuration.origin}/api/inference`, credentials: { BERRY_CLOUD_TOKEN: configuration.token }, directory: this.#directory, executable: this.#executable })
     this.#schedule(configuration)
     if (!this.#closed) await this.#window.loadURL("berry://app/index.html")
   }

@@ -62,7 +62,7 @@ type Ready = Extract<ProcessorState, { status: "ready" }>
 
 /** Whether a delivered compactor result may move the base: the result of a compactor started from this base, with
  * words, and a window that shrinks by more than the result's own message. */
-const adoption = (memory: Memory, processor: Processor, state: Ready, target: Address, history: Line, recent: Line, beforeBytes: number): Compaction | undefined => {
+const adoption = (memory: Memory, processor: Processor, state: Pick<Ready, "registers"> & { compiled: Pick<Ready["compiled"], "context"> }, target: Address, history: Line, recent: Line, beforeBytes: number): Compaction | undefined => {
   for (const { event } of recent.toReversed()) {
     if (event.kind !== "result" || !invocationAt(memory, event.request, event.slot).tool.equals(target)) continue
     const request = readEvent(memory, event.request)
@@ -98,6 +98,13 @@ const adoption = (memory: Memory, processor: Processor, state: Ready, target: Ad
 
 /** The decision at a ready boundary of a frame that is not itself the compactor: adopt a delivered summary, start
  * a compactor, or nothing. */
+export const completedCompaction = (memory: Memory, processor: Processor, head: Address, target: Address): Compaction | undefined => {
+  const history = line(memory, head, undefined, "computation")
+  const context = processor.compile(head)
+  return adoption(memory, processor, { registers: processor.registers(head), compiled: { context } }, target,
+    history, history.slice(history.findLastIndex(({ event }) => event.kind === "base") + 1), contextBytes(context))
+}
+
 export const compaction = (memory: Memory, processor: Processor, state: Ready, target: Address, policy: WindowPolicy, { atWall, covered }: Admission): Compaction => {
   if (state.compiled.target.equals(target)) return { kind: "none" }
   const head = state.registers.head

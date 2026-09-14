@@ -17,6 +17,7 @@ import { ResponsesDialect } from "./responses-dialect.ts"
 export type ResponsesModelOptions = Readonly<{
   provider: ResponsesIdentity["provider"]
   key: string
+  authentication?: "none"
   model: string
   endpoint?: string
   maxOutput: number
@@ -142,7 +143,11 @@ export class ResponsesModel implements Model {
     this.#dialect = options.dialect ?? new ResponsesDialect()
     this.#identity = { provider: options.provider, model: options.model, endpoint: options.endpoint ?? (options.provider === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.openai.com/v1"), modalities: new ResponsesMedia(options).modalities }
     if (!this.#identity.modalities!.input.includes("text") || !this.#identity.modalities!.output.includes("text")) throw new Error("the Responses machine requires text input and output modalities")
-    this.#client = new OpenAI({ apiKey: options.key, baseURL: this.#identity.endpoint, maxRetries: 0, timeout: options.timeoutMs, fetch: options.fetch, logLevel: "off" })
+    // The SDK requires a key at construction even for an unauthenticated local
+    // endpoint. Explicitly omitting Authorization prevents its sentinel escaping.
+    this.#client = new OpenAI({ apiKey: options.authentication === "none" ? "unused" : options.key,
+      ...(options.authentication === "none" ? { defaultHeaders: { Authorization: null } } : {}),
+      baseURL: this.#identity.endpoint, maxRetries: 0, timeout: options.timeoutMs, fetch: options.fetch, logLevel: "off" })
   }
 
   generate(context: Context, signal?: AbortSignal, generation?: GenerationOptions): Promise<Generation> {

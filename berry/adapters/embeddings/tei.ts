@@ -1,44 +1,7 @@
-import { normalizeVector } from "../utils/vector.ts"
-import { errorMessage } from "../utils/errors.cjs"
-import { parseJson } from "../utils/parse-json.cjs"
-export interface Embedder {
-  readonly id: string
-  embed(texts: readonly string[], signal?: AbortSignal): Promise<readonly Float32Array[]>
-  embedBatches?(texts: readonly string[], receive: (offset: number, vectors: readonly Float32Array[]) => void, signal?: AbortSignal): Promise<void>
-}
-
-export class EmbedderFault extends Error {
-  readonly retryable: boolean
-
-  constructor(message: string, retryable: boolean) {
-    super(message)
-    this.retryable = retryable
-  }
-}
-
-/** Deterministic lexical projection used when no vector service is seated. */
-export class TrigramEmbedder implements Embedder {
-  readonly #dimensions = 256
-  readonly id = `trigram-${this.#dimensions}`
-
-  embed(texts: readonly string[], signal?: AbortSignal): Promise<readonly Float32Array[]> {
-    return Promise.resolve(texts.map((text) => {
-      signal?.throwIfAborted()
-      const vector = new Float32Array(this.#dimensions)
-      const source = ` ${text.toLowerCase().replace(/\s+/g, " ")} `
-      for (let at = 0; at + 3 <= source.length; at += 1) {
-        let hash = 0x811c9dc5
-        for (let held = at; held < at + 3; held += 1) {
-          hash ^= source.charCodeAt(held)
-          hash = Math.imul(hash, 0x01000193)
-        }
-        const index = (hash >>> 0) % this.#dimensions
-        vector[index] = (vector[index] as number) + 1
-      }
-      return normalizeVector(vector)
-    }))
-  }
-}
+import { normalizeVector } from "../../utils/vector.ts"
+import { errorMessage } from "../../utils/errors.cjs"
+import { parseJson } from "../../utils/parse-json.cjs"
+import { EmbedderFault, type Embedder } from "../../world/embedding.ts"
 
 /** Text Embeddings Inference adapter. Its identity owns one vector space. */
 export class TeiEmbedder implements Embedder {
@@ -52,7 +15,7 @@ export class TeiEmbedder implements Embedder {
 
   constructor(url: string, fetcher: typeof globalThis.fetch = globalThis.fetch, maxBatch?: number, timeoutMs = 5 * 60_000) {
     const parsed = new URL(url)
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("embedder URL must be HTTP(S)")
+    if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) throw new Error("embedder URL must be HTTP(S) without embedded credentials or query")
     if (maxBatch !== undefined && (!Number.isSafeInteger(maxBatch) || maxBatch <= 0)) throw new Error("embedder batch size must be a positive integer")
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw new Error("embedder timeout must be a positive integer")
     this.#url = parsed.href
@@ -87,7 +50,7 @@ export class TeiEmbedder implements Embedder {
     const timeout = AbortSignal.timeout(Math.min(this.#timeoutMs, 5_000))
     const combined = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
     try {
-      const response = await this.#fetch(this.#infoUrl, { signal: combined })
+      const response = await this.#fetch(this.#infoUrl, { signal: combined, redirect: "error" })
       if (!response.ok) return true
       const value = parseJson(await response.text())
       if (typeof value !== "object" || value === null || Array.isArray(value)) return true
@@ -115,6 +78,7 @@ export class TeiEmbedder implements Embedder {
     try {
       response = await this.#fetch(this.#url, {
         method: "POST",
+        redirect: "error",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ inputs: texts, truncate: true }),
         signal: combined,

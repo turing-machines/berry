@@ -5,6 +5,31 @@ not from former APIs or their names.
 
 ## 1. Machine boundary
 
+Supporting services have explicit per-service connections: Berry Cloud, a
+self-hosted endpoint, or an external provider with the operator's own key (BYOK).
+This is a composition boundary, never a Memory or Processor atom. Machine
+placement does not select service placement. Product installations default every
+service to Berry Cloud and present no routing choices during ordinary sign-in.
+Advanced host configuration may override individual services or model entries;
+changing embeddings cannot reroute search or inference. A Cloud-bound service
+receives only a scoped account credential; provider keys stay behind that boundary.
+Self-hosting does not require a provider key; BYOK does not imply local hosting.
+Catalog destinations and connection authority are validated before boot, and
+unavailable capabilities never fall back to another route or ambient keys.
+Each service retains its typed protocol. Request/live models, search and embeddings
+use shared selection rules; future ASR/TTS adapters must join those same rules.
+Public HTTP reads and local computation do not acquire paid-service authority.
+
+The host samples UTC time as ordinary observation evidence independently of
+the scheduler's monotonic clock. Time-sensitive work uses that observation,
+not a date guessed from model training. Machine-authored maintenance results
+do not reopen a returned answer; model-requested results retain normal resumption.
+A completed summary may move a returned computation's window without executing
+another generation; window movement leaves its completion state unchanged.
+Shell offers public search and page retrieval directly when the selected service
+authority connects them. Persisted descriptors remain immutable; connecting a
+previously unavailable tool does not rewrite the running program.
+
 Berry crosses these boundaries:
 
 ```text

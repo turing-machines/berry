@@ -146,6 +146,7 @@ test("automatic compaction uses the loaded seed descriptor and records machine a
   const launches = machine.trace().events.filter(({ event }) => event.kind === "output" && event.source === "machine")
   assert.equal(launches.length, 1)
   assert.equal(machine.status, "terminal")
+  assert.equal(parents.length, 1, "a late maintenance result cannot generate a second answer after return")
 })
 
 test("a failed compactor keeps base and does not trigger automatic retries", { timeout: 10_000 }, async () => {
@@ -305,7 +306,7 @@ test("successive compactions move base forward and retain original blocks in the
   }, model: () => ({ generate: async context => {
     if (systemOf(context) === "compact") { summaries += 1; return ScriptedModel.say(`NOTE ${summaries}`) }
     if (accepted.length > rounds && rounds < 2) { rounds += 1; return ongoing(`ROUND ${rounds} ` + "new ".repeat(20_000)) }
-    return ScriptedModel.say("done")
+    return accepted.length < 3 ? ongoing("Continuing current work.") : ScriptedModel.say("done")
   } }) })
   machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const original = machine.input([{ kind: "text", text: "ORIGINAL " + "old ".repeat(20_000) }])
@@ -380,7 +381,7 @@ test("inherited windows preserve automatic launch descriptions and exclude only 
         }
         return ScriptedModel.say(`Summary ${summaries}`)
       }
-      return accepted === 1 ? ongoing("new ".repeat(5000)) : ScriptedModel.say("done")
+      return accepted === 0 ? ongoing("Continuing current work.") : accepted === 1 ? ongoing("new ".repeat(5000)) : ScriptedModel.say("done")
     } }),
   })
   machine.start(exportBundle(memory, root), appendValue(memory, {}))

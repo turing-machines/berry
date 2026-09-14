@@ -154,7 +154,7 @@ export class ExecutionIndex {
     if (event.kind === "origin" || event.kind === "frame") return new Projection(current, event.kind === "origin" ? 1 : prior!.length + 1)
     if (prior === undefined) throw new Error("execution line has no origin")
     if (event.kind === "observation" && prior.status !== "ready") throw new Error(`observation requires a ready computation, received ${prior.status}`)
-    if (event.kind === "base" && prior.status !== "ready") throw new Error(`base change requires a ready computation, received ${prior.status}`)
+    if (event.kind === "base" && prior.status === "waiting") throw new Error("base change requires a ready computation or a returned computation")
     this.#heads.delete(prior.current.head.toString())
     if (event.kind === "output") {
       const calls = event.items.filter(isInvocation)
@@ -213,8 +213,12 @@ export class ExecutionIndex {
     prior.current = current
     prior.length += 1
     if (event.kind === "observation") prior.final = statesLastGeneration(this.#memory.get(event.value))
+    // Maintenance results remain evidence but cannot reopen an already returned
+    // answer. Results requested by the model still resume its ordinary work.
+    const request = event.kind === "result" ? read(event.request) : undefined
+    const activeResult = request?.kind === "output" && request.source !== "machine"
     if (event.kind === "return") prior.standing = true
-    else if (event.kind === "output" || event.kind === "rejection" || event.kind === "input" || (event.kind === "result" && !prior.final)) prior.standing = false
+    else if (event.kind === "output" || event.kind === "rejection" || event.kind === "input" || (event.kind === "result" && !prior.final && activeResult)) prior.standing = false
     if (event.kind === "output") prior.awaitingInput = event.awaitInput === true
     else if (event.kind === "input" || event.kind === "result" || event.kind === "return" || event.kind === "rejection") prior.awaitingInput = false
     return prior

@@ -16,6 +16,7 @@ export const spokenGauge = (sample: Json): string | undefined => {
   const context = object(sample["context"])
   const processes = Array.isArray(sample["processes"]) ? sample["processes"] : []
   const lines: string[] = []
+  if (typeof sample["utc"] === "string") lines.push(`**Current time (UTC).** ${sample["utc"]}`)
   const wall = object(run?.["wallClock"])
   const remaining = number(wall?.["remainingMilliseconds"])
   const reserve = number(wall?.["reserveMilliseconds"])

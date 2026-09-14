@@ -33,6 +33,13 @@ const fixture = (t: { after(fn: () => Promise<void>): void }, access?: AccessPol
   return { runtime, server, environment }
 }
 
+test("a fresh shell offers configured search and page reads without loading a descriptor", async t => {
+  const { runtime } = fixture(t, undefined, { SERPER_API_KEY: "isolated-search-fixture" })
+  const tools = runtime.world.compile().tools.map(tool => tool.name)
+  assert.ok(tools.includes("web_search"))
+  assert.ok(tools.includes("web_fetch"))
+})
+
 test("a hosted browser receipt uses its composed driver door without exposing the host capability", async t => {
   const { runtime } = fixture(t, undefined, { BERRY_BROWSER_DOOR: "https://driver.example/machine/fixture/" })
   const memory = volatileMemory()

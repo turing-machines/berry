@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { WebFetch } from "../adapters/web/web-fetch.ts"
 import { WebSearch } from "../adapters/web/web-search.ts"
+import { SerperSearch } from "../adapters/web/serper-search.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
@@ -41,7 +42,7 @@ test("web_search lowers arguments and returns one normalized immutable value", a
     }), { status: 200, headers: { "content-type": "application/json" } })
   }
   const memory = volatileMemory()
-  const tool = new WebSearch({ key: "key", fetch: fetcher, timeoutMs: 1_000, maxBytes: 10_000 })
+  const tool = new WebSearch(new SerperSearch({ key: "key", fetch: fetcher, timeoutMs: 1_000, maxBytes: 10_000 }))
   const argument = argumentsFor(memory, { query: "berry", limit: 1 })
   const result = await tool.execute(memory, invocation(memory, tool, argument))
   assert.deepEqual(decodeJson(memory.get(result)!.data()), {

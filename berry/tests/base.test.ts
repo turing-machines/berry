@@ -14,7 +14,7 @@ import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import type { Context, Generation } from "../model.ts"
 import { Processor } from "../processor/processor.ts"
-import { appendEvent, readEvent } from "../processor/record.ts"
+import { readEvent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
 
 const options = { resultBytes: 4096 }
@@ -121,9 +121,9 @@ test("base cannot split native tool pairs, select unrelated blocks or revive a s
   const foreign = processor.origin(descriptor(memory, "foreign"), appendValue(memory, {}))
   assert.throws(() => processor.setBase(whole, foreign), /current computation line/)
   const terminal = processor.step(processor.state(whole), ScriptedModel.say("done"))
-  assert.throws(() => processor.setBase(terminal, requested), /ready computation/)
-  const forged = appendEvent(memory, { kind: "base", predecessor: terminal, value: requested })
-  assert.throws(() => new Processor(memory, options).state(forged), /ready computation/)
+  const compacted = processor.setBase(terminal, requested)
+  assert.equal(processor.status(compacted), "terminal", "moving the completed window never revives the computation")
+  assert.equal(new Processor(memory, options).state(compacted).status, "terminal", "replay derives the same completed state")
 })
 
 test("base cannot separate a deferred input from the generation preceding its delivery", () => {

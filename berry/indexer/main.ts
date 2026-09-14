@@ -1,5 +1,5 @@
 import { resolve } from "node:path"
-import { TeiEmbedder } from "./embed.ts"
+import { embeddingService } from "../composition/embeddings.ts"
 import { SemanticIndex } from "./semantic.ts"
 
 const positive = (name: string, fallback: number): number => {
@@ -16,7 +16,9 @@ const index = await SemanticIndex.start({
   door,
   directory,
   port: positive("BERRY_RECALL_PORT", 7787),
-  ...(embedUrl === undefined || embedUrl === "" ? {} : { embedder: new TeiEmbedder(embedUrl) }),
+  embedder: embeddingService(process.env.BERRY_CLOUD_GATEWAY
+    ? { mode: "cloud", gateway: process.env.BERRY_CLOUD_GATEWAY, token: process.env.BERRY_CLOUD_TOKEN ?? "" }
+    : embedUrl ? { mode: "self-host", endpoint: embedUrl } : { mode: "byok", environment: process.env }),
   log: {
     info: (message, data) => console.error(JSON.stringify({ level: "info", channel: "indexer", message, data })),
     fault: (message, data) => console.error(JSON.stringify({ level: "fault", channel: "indexer", message, data })),

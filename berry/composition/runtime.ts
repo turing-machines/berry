@@ -18,6 +18,8 @@ import { WebFetch } from "../adapters/web/web-fetch.ts"
 import { PublicHttp } from "../adapters/web/public-http.ts"
 import { WebLinkPreviews } from "../adapters/web/link-previews.ts"
 import { WEB_SEARCH_DEFINITION, WebSearch } from "../adapters/web/web-search.ts"
+import { Services } from "./services.ts"
+import type { ServiceAccess } from "./service-access.ts"
 import { Machine } from "../machine.ts"
 import { MessageTool } from "../world/message-tool.ts"
 import { LaunchTool } from "../world/launch-tool.ts"
@@ -54,6 +56,8 @@ export type CompositionOptions = Readonly<{
   argument?: Json
   catalog?: ModelCatalog
   models?: Pick<ModelFactory, "create"> & Partial<LiveModels>
+  /** One authority for every paid capability, independent of machine placement. Omitted means OSS BYOK. */
+  services?: ServiceAccess
   /** Host-selected ICE/TURN configuration or a different physical media adapter. */
   media?: MediaPeers
   /** Host-owned secrets excluded from the default local Computer's filesystem view. */
@@ -130,16 +134,15 @@ class Runtime {
     // faulted on with time to spare (caffe-cifar-10 2026-09-09: five server errors in 300 s, the run faulted with
     // 1100 s left); without a deadline the patience is five minutes.
     const deadlineS = this.environment.integer("BERRY_DEADLINE_S", 0)
-    this.#factory = options.models ?? new ModelFactory({
-      catalog,
-      environment: this.environment.snapshot(),
+    if (options.services && options.models) throw new Error("configured_services_cannot_override_models")
+    const services = new Services(options.services ?? { default: { mode: "byok", environment: this.environment.snapshot() } }, catalog)
+    this.#factory = options.models ?? services.models({
       maxAttempts: this.environment.integer("BERRY_MODEL_ATTEMPTS", deadlineS > 0 ? 60 : 12),
       maxRequestBytes: this.environment.integer("BERRY_MODEL_REQUEST_BYTES", 8 * 1024 * 1024),
       timeoutMs: this.environment.integer("BERRY_MODEL_TIMEOUT_MS", 600_000),
       streamIdleMs: this.environment.integer("BERRY_MODEL_STREAM_IDLE_MS", 60_000),
       patienceMs: this.environment.integer("BERRY_MODEL_PATIENCE_MS", deadlineS > 0 ? deadlineS * 1000 : 300_000),
       maxConcurrency: this.environment.integer("BERRY_MODEL_CONCURRENCY", 64),
-      fetch: globalThis.fetch,
       log: this.logger.channel("model"),
       wire: WireDirectory.fromEnvironment(this.environment.snapshot()),
     })
@@ -241,7 +244,6 @@ class Runtime {
         maxBytes: this.environment.integer("BERRY_WEB_BYTES", 16 * 1024 * 1024),
       }),
     ]
-    const searchKey = this.environment.get("SERPER_API_KEY")
     // The tool list is the surface: the seed's descriptors name what they hold, and a name the composition never
     // offers is refused at birth; a tool the composition holds back for want of its key (web_search) is still a
     // name, so a descriptor may declare it wherever the key stands.
@@ -249,11 +251,7 @@ class Runtime {
     const source = readSource(join(ROOT, "seed"))
     const bundle = heads.read() === undefined ? compileSeed(source, "shell", offered) : undefined
     const voice = importBundle(memory, compileSeed(source, "voice", offered))
-    if (searchKey !== undefined && searchKey !== "") connected.push(new WebSearch({
-      key: searchKey,
-      timeoutMs: this.environment.integer("BERRY_WEB_TIMEOUT_MS", 30_000),
-      maxBytes: this.environment.integer("BERRY_WEB_BYTES", 16 * 1024 * 1024),
-    }))
+    if (services.search) connected.push(new WebSearch(services.search))
     const contextBytes = this.environment.integer("BERRY_CONTEXT_BYTES", 0) > 0 ? this.environment.integer("BERRY_CONTEXT_BYTES", 0) : ((tokens) => tokens === undefined ? 256 * 1024 : 4 * tokens)(catalog.entry(this.#modelName).context)
     const returnReserveMs = this.environment.integer("BERRY_RETURN_RESERVE_MS", 15_000)
     const machine = new Machine({
@@ -296,6 +294,7 @@ class Runtime {
       maxSessions: this.environment.integer("BERRY_MAX_SESSIONS", 32),
       clock: () => performance.now(),
       // One clock: BERRY_DEADLINE_S counts from the composition's birth; every run under it sees the same instant.
+      utcNow: () => new Date().toISOString(),
       ...(this.#deadlineAt === undefined ? {} : { deadlineAt: this.#deadlineAt }),
       returnReserveMs,
       live: () => this.#computerTools.ledger(),

@@ -43,8 +43,9 @@ test("installed runtime performs a native file task, isolates provider credentia
   })
   mkdirSync(join(directory, "workspace"))
   writeFileSync(join(directory, "workspace", "task.cjs"), 'const fs=require("node:fs"); const path=require("node:path"); fs.mkdirSync(process.env.LOCALAPPDATA,{recursive:true}); fs.writeFileSync(path.join(process.env.LOCALAPPDATA,"service-cache.bin"),"cache"); fs.writeFileSync("report.txt", "native task: "+(process.env.FIXTURE_KEY ?? "no provider credential")); console.log("saved report.txt")')
-  const configuration = { directory, executable, model: "fixture", credentials: { FIXTURE_KEY: "fixture-provider-key" },
-    catalog: JSON.stringify({ providers: { fixture: { protocol: "openrouter", auth_env: "FIXTURE_KEY", base_url: `http://127.0.0.1:${address.port}` } }, models: { fixture: { provider: "fixture", wire: "fixture/test", max_output: 4096, context: 128000 } } }) }
+  const gateway = `http://127.0.0.1:${address.port}/api/inference`
+  const configuration = { directory, executable, model: "fixture", gateway, credentials: { BERRY_CLOUD_TOKEN: "fixture-account-token" },
+    catalog: JSON.stringify({ providers: { fixture: { protocol: "openrouter", auth_env: "BERRY_CLOUD_TOKEN", base_url: gateway } }, models: { fixture: { provider: "fixture", wire: "fixture/test", max_output: 4096, context: 128000 } } }) }
   try {
     const [origin, same] = await Promise.all([runtime.start(configuration), runtime.start(configuration)])
     assert.equal(origin, same, "concurrent startup owns one backend")

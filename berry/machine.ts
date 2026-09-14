@@ -11,7 +11,7 @@ import { REASONING_WALL_REASON, contextInstructions } from "./model.ts"
 import { Processor, type ExecutionTrace, type InputContent, type ProcessorOptions, type ProcessorStatus, type ProcessorTrace } from "./processor/processor.ts"
 import { computationStart, line, type Registers } from "./processor/registers.ts"
 import { ExecutionTree } from "./processor/execution-tree.ts"
-import { compaction, windowFill, type Pressure, type WindowPolicy } from "./processor/compaction.ts"
+import { compaction, completedCompaction, windowFill, type Pressure, type WindowPolicy } from "./processor/compaction.ts"
 import { appendValue, encodeValue, type Tool, type ToolInvocation } from "./processor/invocation.ts"
 import { reference } from "./processor/references.ts"
 import { appendContent, decodeContent, invocationAt, readEvent, requestId } from "./processor/record.ts"
@@ -77,6 +77,8 @@ export type MachineOptions = Readonly<{
   /** A yielded computation retains its owner and has a bounded input wait. */
   inputTimeoutMs?: number
   clock?: () => number
+  /** UTC wall time is evidence for time-sensitive work, separate from monotonic scheduling. */
+  utcNow?: () => string
   /** One clock: the deadline is an instant on the machine's clock, not a span from each run's start, so every run
    * opened under it observes the same remaining wall clock the operator quotes; the observation counts it down. */
   deadlineAt?: number
@@ -179,6 +181,7 @@ export class Machine {
   readonly #maxSessions: number
   readonly #inputTimeoutMs: number
   readonly #clock: MachineOptions["clock"]
+  readonly #utcNow: MachineOptions["utcNow"]
   readonly #processor: Processor
   readonly #tree: ExecutionTree
   readonly #listeners = new Set<(head: Address) => void>()
@@ -233,6 +236,7 @@ export class Machine {
     this.#yield = options.yield
     this.#frameSteps = options.frameSteps
     this.#clock = options.clock
+    this.#utcNow = options.utcNow
     this.#processor = new Processor(options.memory, { resultBytes: options.resultBytes, ...(options.inspection === undefined ? {} : { inspection: options.inspection }), ...(options.mediaBytes === undefined ? {} : { mediaBytes: options.mediaBytes }), ...(options.tools === undefined ? {} : { tools: options.tools }), ...(options.observe === undefined ? {} : { observe: options.observe }) })
     this.#tree = new ExecutionTree(this.#processor)
   }
@@ -652,7 +656,14 @@ export class Machine {
         this.#observe?.({ kind: "machine.state.begin", head: scope.head().toString() })
         let state = this.#processor.state(scope.head())
         this.#observe?.({ kind: "machine.state.end", head: scope.head().toString(), status: state.status, history: state.historyLength, children: state.children.length, tools: state.tools.length })
-        if (state.status === "terminal") return scope.head()
+        if (state.status === "terminal") {
+          const decision = this.#compactionTarget ? completedCompaction(this.#memory, this.#processor, scope.head(), this.#compactionTarget) : undefined
+          if (decision?.kind === "adopt") {
+            scope.publish(decision.next, "base")
+            this.#observe?.({ kind: "machine.compaction", head: decision.next.toString(), base: decision.base.toString(), result: decision.result.toString(), beforeBytes: decision.beforeBytes, afterBytes: decision.afterBytes })
+          }
+          return scope.head()
+        }
         for (const child of state.children) {
           const { frame, request, slot } = child
           const key = frame.toString()
@@ -752,6 +763,7 @@ export class Machine {
           const lastGeneration = finalAttempts > 0 || (frameLimit !== undefined && frameSteps + 1 === frameLimit) || atReserve || (step === budget.maxSteps && this.#deadlineAt !== undefined)
           const processes = this.#live?.() ?? []
           const value = this.#memory.append(encodeJson({
+            ...(this.#utcNow ? { utc: this.#utcNow() } : {}),
             run: {
               start: budget.start.toString(),
               modelSteps: { admitted: step, limit: budget.maxSteps, remaining: budget.maxSteps - step, shared: true },

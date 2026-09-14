@@ -38,7 +38,7 @@ for (const file of files("processor")) {
 }
 
 permit("model.ts", pureUtility)
-permit("public.ts", specifier => ["./composition/runtime.ts", "./composition/live-calls.ts", "./adapters/models/remote/live-socket.ts", "./world/call.ts", "./world/media.ts", "./adapters/media/webrtc-peer.ts", "./server/server.ts", "./server/access.ts", "./adapters/models/model-catalog.ts", "./adapters/models/model-factory.ts", "./adapters/computer/file-system.ts", "./adapters/computer/docker/docker-sandbox.ts", "./adapters/computer/docker/docker-resources.ts", "./adapters/computer/docker/docker-resolver.ts", "./adapters/computer/docker/docker-workspace.ts", "./adapters/resources/linux-disk.ts", "./adapters/resources/linux-resource-pool.ts", "./adapters/storage/machine-checkpoint.ts", "./model.ts", "./world/computer.ts", "./world/files.ts"].includes(specifier))
+permit("public.ts", specifier => ["./world/embedding.ts", "./adapters/embeddings/tei.ts", "./composition/service-access.ts", "./adapters/web/serper-search.ts", "./adapters/web/search.ts", "./composition/runtime.ts", "./composition/live-calls.ts", "./adapters/models/remote/live-socket.ts", "./world/call.ts", "./world/media.ts", "./adapters/media/webrtc-peer.ts", "./server/server.ts", "./server/access.ts", "./adapters/models/model-catalog.ts", "./adapters/models/model-factory.ts", "./adapters/computer/file-system.ts", "./adapters/computer/docker/docker-sandbox.ts", "./adapters/computer/docker/docker-resources.ts", "./adapters/computer/docker/docker-resolver.ts", "./adapters/computer/docker/docker-workspace.ts", "./adapters/resources/linux-disk.ts", "./adapters/resources/linux-resource-pool.ts", "./adapters/storage/machine-checkpoint.ts", "./model.ts", "./world/computer.ts", "./world/files.ts"].includes(specifier))
 // Resolve adapter grants by target, independent of directory depth. Every
 // concrete adapter must have a law; moving a file cannot hide it from review.
 const checkedAdapters = new Set<string>()
@@ -81,12 +81,13 @@ adapter(`${computer}host-computer.ts`, target => node(target) || utility(target)
 adapter(`${computer}host-platform.ts`, target => node(target) || ["world/computer.ts", `${computer}linux-processes.ts`].includes(target))
 adapter(`${computer}linux-processes.ts`, target => node(target) || target === "world/computer.ts")
 adapter(`${computer}file-system.ts`, target => node(target) || utility(target) || target === "world/files.ts")
+for (const file of files("adapters/embeddings")) adapter(file, target => node(target) || utility(target) || ["world/embedding.ts", "openai"].includes(target))
 adapter("adapters/scheduling/host-yield.ts", node)
 for (const file of files("adapters/web")) {
   if (file === "adapters/web/public-http.ts") { adapter(file, node); continue }
   if (file === "adapters/web/link-previews.ts") { adapter(file, target => utility(target) || ["htmlparser2", "server/link-preview.ts", "server/wire.ts", "adapters/web/public-http.ts", "adapters/web/oembed.ts"].includes(target)); continue }
   if (file === "adapters/web/oembed.ts") { adapter(file, target => utility(target) || target === "adapters/web/public-http.ts"); continue }
-  adapter(file, target => utility(target) || target.startsWith("memory/") || target.startsWith("processor/")
+  adapter(file, target => utility(target) || target.startsWith("adapters/web/") || target.startsWith("memory/") || target.startsWith("processor/")
     || ["model.ts", "world/files.ts", "html-to-text"].includes(target))
 }
 

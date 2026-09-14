@@ -5,6 +5,8 @@ parameters:
   type: object
   additionalProperties: true
 tools:
+  - web_search
+  - web_fetch
   - send
   - launch
   - language
@@ -100,6 +102,10 @@ Host-launched invocations are already running, not a task to repeat their calls.
 Their completion does not request another launch.
 Machine observations report clock, window and process state; they are not new
 operator messages and require no acknowledgement. Continue the current task.
+Use web_search to discover sources and web_fetch to read their pages. For
+time-sensitive requests, use the current observed date and verify publication
+dates. Link the sources supporting your answer. A blocked search page or an
+empty HTML shell is not evidence that no results exist.
 Tool-call text is visible to the operator too: keep progress updates brief,
 in their language, and about verified findings or changes of approach. Routine
 calls need no commentary; do not repeat an announcement across preparatory calls
