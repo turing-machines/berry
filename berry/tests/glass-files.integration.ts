@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { createServer } from "node:http"
-import { readFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { resolve, extname } from "node:path"
 import { chromium } from "playwright"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
@@ -51,7 +52,8 @@ test("Glass previews documents and plays uploaded media without restoring accept
   machine.start(exportBundle(memory, target), argument)
   const world = new World(machine, { maxSteps: 8 })
   let previewReads = 0
-  const server = new BerryServer({ world, linkPreviews: { read: async url => { previewReads++; return { url, site: "example.org", title: "Shared link title", description: "A bounded preview from the shared machine." } } } })
+  const thumbnail = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aS1sAAAAASUVORK5CYII="
+  const server = new BerryServer({ world, linkPreviews: { read: async url => { previewReads++; return { url, site: "example.org", title: "Shared link title", description: "A bounded preview from the shared machine.", image: thumbnail } } } })
   await server.listen(0)
   const base = `http://127.0.0.1:${server.address()!.port}`
   const root = resolve(process.env.BERRY_GLASS_EXPORT ?? "clients/desktop/renderer")
@@ -67,9 +69,11 @@ test("Glass previews documents and plays uploaded media without restoring accept
     } catch { response.writeHead(404); response.end() }
   })
   await new Promise<void>(resolve => glass.listen(0, "127.0.0.1", resolve))
-  const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] })
-  t.after(async () => { fail?.(new Error("fixture cleanup")); await browser.close(); await world.shutdown(); await server.close(); glass.closeAllConnections(); await new Promise<void>(resolve => glass.close(() => resolve())) })
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+  const profile = mkdtempSync(resolve(tmpdir(), "berry-preview-cache-"))
+  const open = () => chromium.launchPersistentContext(profile, { headless: true, args: ["--no-sandbox"], viewport: { width: 1280, height: 900 } })
+  let browser = await open()
+  t.after(async () => { fail?.(new Error("fixture cleanup")); await browser.close(); rmSync(profile, { recursive: true, force: true }); await world.shutdown(); await server.close(); glass.closeAllConnections(); await new Promise<void>(resolve => glass.close(() => resolve())) })
+  const page = await browser.newPage()
   const errors: string[] = []
   page.on("pageerror", error => errors.push(error.message))
   await page.goto(`http://127.0.0.1:${(glass.address() as { port: number }).port}`)
@@ -130,4 +134,19 @@ test("Glass previews documents and plays uploaded media without restoring accept
   await page.getByRole("link", { name: "Open Shared link title", exact: true }).nth(1).waitFor()
   assert.equal(previewReads, 1)
   assert.deepEqual(errors, [])
+  // A fresh browser process must restore both metadata and image bytes from disk.
+  const location = page.url()
+  await browser.close()
+  browser = await open()
+  const reopened = await browser.newPage()
+  let previewRequests = 0
+  reopened.on("request", request => { if (new URL(request.url()).pathname === "/link-preview") previewRequests++ })
+  await reopened.goto(location)
+  await reopened.getByRole("link", { name: "Open Shared link title", exact: true }).nth(1).waitFor()
+  const picture = reopened.getByRole("link", { name: "Open Shared link title", exact: true }).first().locator("img")
+  await picture.waitFor({ state: "attached" })
+  assert.equal(await picture.getAttribute("src"), thumbnail)
+  await reopened.waitForFunction(image => { const decoded = image as unknown as { complete: boolean; naturalWidth: number }; return decoded.complete && decoded.naturalWidth > 0 }, await picture.elementHandle())
+  assert.equal(previewRequests, 0)
+  assert.equal(previewReads, 1)
 })

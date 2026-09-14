@@ -2575,8 +2575,15 @@ and pins that DNS result to the connection. Preview requests never carry account
 cookies, follow private-network redirects or execute page content. Only bounded,
 recognized raster thumbnails reach Glass, as inline bytes; Glass makes no direct
 thumbnail requests to outside sites. Four concurrent reads, eight seconds, three
-redirects and a 32-entry, ten-minute cache bound presentation work. Reset discards
-the cache. Missing metadata leaves an ordinary clickable URL, never a machine
+redirects and a 32-entry, ten-minute server cache bound presentation work.
+One Glass-owned cache persists complete cards, including inline thumbnail bytes,
+across client restarts and runtime port changes. Its shared policy retains at most
+64 entries and 12 Mi characters of serialized data. Cards are fresh for one day;
+older cards remain visible during refresh or network failure for up to 30 days.
+Web/Desktop use IndexedDB and native clients use an application cache file; only
+storage differs. Session panes share pending reads and cached values. Full reset
+discards this cache and fences unfinished reads from repopulating it. Cache damage
+or storage failure never blocks the workspace. Missing metadata leaves an ordinary clickable URL, never a machine
 fault or a fabricated page description. Preview metadata never enters Memory or
 the model context.
 

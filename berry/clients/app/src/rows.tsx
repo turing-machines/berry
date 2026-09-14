@@ -10,7 +10,8 @@ import { CardFaceView } from "./cards.tsx"
 import { screenReport } from "./screen-report.ts"
 import { displayParts, resolveFile } from "./message-parts.ts"
 import { ProseView } from "./prose-view"
-import { LinkPreviews, type PreviewLoader } from "./link-previews"
+import { LinkPreviews } from "./link-previews"
+import type { PreviewLoader } from "./preview-cache.ts"
 
 const breakable: TextStyle & Readonly<{ overflowWrap?: "anywhere"; wordBreak?: "break-word" }> = Platform.OS === "web"
   ? { overflowWrap: "anywhere", wordBreak: "break-word" }

@@ -1,24 +1,19 @@
 import { parseJson } from "../../../utils/parse-json.cjs"
-import type { StatePage, WireContext, WireConversation, WireFault, WireInputPart, WireScreen, WireJson, WireLinkPreview } from "../../../server/wire.ts"
+import type { StatePage, WireContext, WireConversation, WireFault, WireInputPart, WireScreen, WireJson } from "../../../server/wire.ts"
 import type { WireBrowser } from "../../../server/wire.ts"
 import { clientEnvironment } from "./client-environment"
+import { PreviewCache, type PreviewLoader } from "./preview-cache.ts"
+import { DevicePreviewStorage } from "./preview-storage"
+
+const previews = new PreviewCache(new DevicePreviewStorage(), Date.now)
 
 export class Api {
   readonly #base: string
   readonly #scope: string
-  readonly #previews = new Map<string, { expires: number; value: Promise<WireLinkPreview | null> }>()
-
-  linkPreview = (url: string): Promise<WireLinkPreview | null> => {
-    const held = this.#previews.get(url)
-    if (held && held.expires > Date.now()) return held.value
-    const value = this.#request(`/link-preview?url=${encodeURIComponent(url)}`, undefined, AbortSignal.timeout(10_000)).then(value => value as WireLinkPreview | null).catch(() => null).then(result => {
-      if (!result && this.#previews.get(url)?.value === value) this.#previews.delete(url)
-      return result
-    })
-    this.#previews.delete(url)
-    while (this.#previews.size >= 32) this.#previews.delete(this.#previews.keys().next().value!)
-    this.#previews.set(url, { value, expires: Date.now() + 10 * 60_000 })
-    return value
+  readonly linkPreview: PreviewLoader = {
+    ready: previews.ready,
+    peek: url => previews.peek(url),
+    read: url => previews.read(url, address => this.#request(`/link-preview?url=${encodeURIComponent(address)}`, undefined, AbortSignal.timeout(10_000))),
   }
 
   constructor(base: string, sessid?: string) {
@@ -97,9 +92,10 @@ export class Api {
     await this.#request("/interrupt", {})
   }
 
-  reset(generation: string): Promise<StatePage> {
-    this.#previews.clear()
-    return this.#request("/reset", { generation }) as Promise<StatePage>
+  async reset(generation: string): Promise<StatePage> {
+    const state = await this.#request("/reset", { generation }) as StatePage
+    await previews.clear()
+    return state
   }
 
   async selectModel(name: string): Promise<void> {

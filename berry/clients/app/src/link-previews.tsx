@@ -5,18 +5,23 @@ import type { WireLinkPreview } from "../../../server/wire.ts"
 import { ImageView } from "./image-view"
 import { previewLinks } from "./markdown.ts"
 import { color, themedStyles } from "./theme"
-
-export type PreviewLoader = (url: string) => Promise<WireLinkPreview | null>
+import type { PreviewLoader } from "./preview-cache.ts"
 
 function LinkCard({ url, load }: { url: string; load: PreviewLoader }) {
-  const [preview, setPreview] = useState<WireLinkPreview | null>(null)
+  const [preview, setPreview] = useState<WireLinkPreview | null>(() => load.peek(url))
   const [imageFailed, setImageFailed] = useState(false)
   useEffect(() => {
     let alive = true
-    setPreview(null); setImageFailed(false)
-    void load(url).then(value => { if (alive) setPreview(value) }).catch(() => {})
+    void load.ready.then(async () => {
+      if (!alive) return
+      const cached = load.peek(url)
+      if (cached) setPreview(cached)
+      const value = await load.read(url)
+      if (alive) setPreview(value)
+    }).catch(() => {})
     return () => { alive = false }
   }, [url, load])
+  useEffect(() => { setImageFailed(false) }, [preview?.image])
   const site = new URL(url).hostname
   return <Pressable accessibilityRole="link" accessibilityLabel={`Open ${preview?.title ?? site}`} onPress={() => { void Linking.openURL(url).catch(() => {}) }} style={styles.card}>
     {preview?.image && !imageFailed && <ImageView source={{ uri: preview.image }} resizeMode="cover" onError={() => setImageFailed(true)} accessibilityLabel="Link preview image" style={styles.image} />}
