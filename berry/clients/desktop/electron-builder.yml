@@ -9,6 +9,12 @@ files:
   - local-runtime.cjs
   - local-desktop.cjs
   - local-settings.cjs
+  - desktop-preferences.cjs
+  - resident-desktop.cjs
+  - from: ../app/assets
+    to: assets
+    filter:
+      - strawberry.png
   - installation-client.cjs
   - distribution.json
   - dev-target.cjs

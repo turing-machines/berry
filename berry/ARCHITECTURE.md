@@ -165,8 +165,24 @@ development server, WSL, Docker or a preinstalled Node is a boot dependency.
 The native shell owns single-instance admission, encrypted provider settings,
 bounded backend startup/shutdown and the child IPC lease. Boot credentials cross
 only that IPC into ModelFactory; they are not process arguments, tool environment
-or graph values. Losing the native parent ends the backend. A crash returns to
-setup; restarting opens the selected graph without replaying operator input.
+or graph values. The native parent is a resident supervisor, not the Glass
+window. Closing Glass hides it by default and preserves the backend, browser
+guests and work. Browser pages remain executable while hidden: Electron disables background
+throttling for Glass and its guests; the Chromium host applies the corresponding
+automation launch policy. Window visibility cannot suspend a browser tool.
+The tray/menu-bar entry reopens Glass, exposes preferences and offers explicit
+Quit Berry, which drains the runtime before exiting. A native
+installation preference may opt into full shutdown on window close; it defaults
+to background operation on Windows, macOS and Linux. Single-instance admission
+prevents a second supervisor when the user launches Berry again.
+Opening Glass and a bounded watchdog verify the owned backend over its live IPC
+channel and HTTP listener. An unhealthy child is stopped before replacement;
+recovery retries at most three times and never replays user input. Losing the
+supervisor itself ends the backend with its IPC lease; the next Desktop start
+opens the selected graph. No remembered port or PID proves runtime identity.
+An incompatible saved tool contract is a terminal admission failure, reported
+with a stable diagnostic code. Recovery never erases history or silently
+rebinds an old tool address to a new definition.
 The backend publishes its loopback origin only after owning the listener; it
 never trusts a saved port as proof that the expected machine occupies it.
 Desktop explicitly composes processLifetime: machine: orderly shutdown stops

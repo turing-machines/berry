@@ -5,7 +5,8 @@ let runtime, server, starting, closing
 let heartbeat = performance.now()
 
 // The IPC channel, not an ambient environment or command-line credential, owns
-// boot authority. Losing its parent ends the backend with a bounded shutdown.
+// boot authority. The resident supervisor outlives Glass windows. Losing that
+// supervisor ends this writer before a new Desktop instance can recover it.
 const stop = () => {
   if (closing) return closing
   closing = (async () => {
@@ -46,10 +47,22 @@ async function boot(configuration) {
 
 process.on("message", message => {
   if (message?.kind === "heartbeat") heartbeat = performance.now()
+  else if (message?.kind === "health" && typeof message.nonce === "string" && server?.address() && !closing) {
+    const origin = `http://127.0.0.1:${server.address().port}`
+    void fetch(`${origin}/state`, { signal: AbortSignal.timeout(3000) }).then(async response => {
+      await response.body?.cancel()
+      if (response.ok && process.connected && !closing) process.send({ kind: "health", nonce: message.nonce, origin })
+    }).catch(() => {})
+  }
   else if (message?.kind === "stop") void stop()
   else if (message?.kind === "boot" && !starting && !closing) {
     starting = boot(message.configuration)
-    void starting.catch(() => { if (process.connected) process.send({ kind: "failed" }); void stop() })
+    void starting.catch(error => {
+      const code = error?.code === "runtime_incompatible" ? error.code : "runtime_start_failed"
+      require("node:fs").appendFileSync(join(message.configuration.directory, "startup.log"), JSON.stringify({ time: new Date().toISOString(), code, ...(code === "runtime_incompatible" ? { detail: error.message } : {}) }) + "\n", { mode: 0o600 })
+      if (process.connected) process.send({ kind: "failed", code })
+      void stop()
+    })
   }
 })
 process.once("disconnect", stop)

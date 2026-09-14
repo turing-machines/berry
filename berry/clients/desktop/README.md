@@ -5,6 +5,19 @@ the selected head, process journals and workspace files live under the native
 application data directory. Closing and reopening the app preserves that data.
 There is no machine selector or file synchronization with hosted web machines.
 
+Closing the window keeps Berry running in the system tray (menu bar on macOS)
+by default. Tasks and browser work continue. Click the tray icon or launch Berry
+again to reopen Glass. The tray menu provides Settings and Quit Berry; explicit
+quit drains the backend before exiting. Desktop settings can instead make window
+close quit the application. This installation preference survives machine reset.
+
+The resident supervisor checks the owned backend on reopen and periodically in
+the background. It verifies both IPC and HTTP health, stops an unhealthy writer
+before replacing it, and bounds crash recovery to three attempts. Recovery opens
+the saved graph without resending tasks. A saved incompatible tool contract is
+reported explicitly, never fixed by silently deleting history. Startup diagnostic
+codes are recorded in `machine/startup.log` without credentials.
+
 The distribution opens Berry's account screen at its fixed server address.
 A retained session opens the local workspace automatically; otherwise the user
 signs in. There is no API-key form or server selector in Desktop. Standalone OSS
@@ -22,6 +35,8 @@ development target continues to use its development orchestrator.
 | --- | --- |
 | LocalDesktop | Native setup, credential settings, one local backend and navigation |
 | LocalRuntime | Child startup, IPC liveness, bounded stop and failure notification |
+| ResidentDesktop | Window visibility, system tray and explicit application exit |
+| DesktopPreferences | Native installation preferences shared by Glass and tray |
 | Composition / ComputerTools | Shared machine and process-attachment lifecycle |
 | HostComputer | Journals, streams, attachment/recovery and command workspace |
 | HostPlatform | Shell, OS launch flags, termination and available OS observations |

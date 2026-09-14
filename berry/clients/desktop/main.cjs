@@ -9,7 +9,7 @@
 // know: the client hands its resolved appearance (scheme + chrome colors
 // from the one palette) and the shell paints verbatim — until the first
 // report it wears its two BOOT literals, guessed by the system.
-const { app, BrowserWindow, Menu, ipcMain, nativeTheme, net, protocol, screen, session, shell, webContents, safeStorage, dialog } = require("electron")
+const { app, BrowserWindow, Menu, Tray, nativeImage, ipcMain, nativeTheme, net, protocol, screen, session, shell, webContents, safeStorage, dialog } = require("electron")
 const fs = require("node:fs")
 const path = require("node:path")
 const { pathToFileURL } = require("node:url")
@@ -20,6 +20,8 @@ const { desktopTarget } = require("./dev-target.cjs")
 const { AccountLogin } = require("./account-login.cjs")
 const { openAccountBrowser } = require("./account-browser.cjs")
 const { LocalDesktop } = require("./local-desktop.cjs")
+const { DesktopPreferences } = require("./desktop-preferences.cjs")
+const { ResidentDesktop } = require("./resident-desktop.cjs")
 // Honor an explicit native profile directory before selecting credentials,
 // instance ownership or runtime state (also permits isolated acceptance runs).
 const dataDirectory = app.commandLine.getSwitchValue("user-data-dir")
@@ -33,13 +35,7 @@ const DEV_CLOUD = DEV?.cloud
 const SINGLE = app.requestSingleInstanceLock()
 if (!SINGLE) app.quit()
 let localRuntime
-let quitting = false
-app.on("before-quit", event => {
-  if (!localRuntime || quitting) return
-  event.preventDefault()
-  quitting = true
-  void localRuntime.stop().finally(() => app.quit())
-})
+let resident
 
 // berry://app is an origin no web page can bear, so the server's endpoint can
 // grant it structurally instead of by list.
@@ -164,15 +160,30 @@ app.whenReady().then(() => {
       // will-attach-webview hook below forces every guest's shape.
       webviewTag: true,
       preload: path.join(__dirname, "preload.cjs"),
+      backgroundThrottling: false,
       ...(DEV_CLOUD ? { partition: "persist:berry-cloud-dev" } : {}),
     },
   })
   if (stored.maximized) win.maximize()
-  app.on("second-instance", () => { if (win.isMinimized()) win.restore(); win.show(); win.focus() })
+  if (DEV) app.on("second-instance", () => { if (win.isMinimized()) win.restore(); win.show(); win.focus() })
   if (!DEV) localRuntime = new LocalDesktop({ window: win, directory: app.getPath("userData"), resources: process.resourcesPath,
     environment: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP, LANG: process.env.LANG },
     storage: safeStorage, accountOrigin: require("./distribution.json").accountOrigin,
     fetch: appSession.fetch.bind(appSession), open: (url, signal) => openAccountBrowser(url, signal, url => shell.openExternal(url)) })
+  if (localRuntime) {
+    const preferences = new DesktopPreferences(path.join(app.getPath("userData"), "desktop-preferences.json"))
+    const icon = nativeImage.createFromPath(path.join(__dirname, "assets", "strawberry.png")).resize({ width: process.platform === "darwin" ? 18 : 32 })
+    if (process.platform === "darwin") icon.setTemplateImage(true)
+    resident = new ResidentDesktop({ app, window: win, Tray, Menu, icon, preferences,
+      ensure: () => localRuntime.ensure(), stop: () => localRuntime.stop(), profile: () => localRuntime.openProfile("desktop") })
+    ipcMain.handle("desktop:preferences", (event, value) => {
+      if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
+          !(event.senderFrame.url.startsWith("berry://app/") || new URL(event.senderFrame.url).origin === localRuntime.accountOrigin)) throw new Error("Desktop settings require the application window")
+      const result = value === undefined ? preferences.read() : preferences.write(value)
+      resident.refresh()
+      return result
+    })
+  }
   if (DEV_CLOUD) {
     const menu = Menu.buildFromTemplate([{ label: "Development", submenu: [
       { label: "Test accounts and diagnostics", accelerator: "CommandOrControl+Shift+D", click: () => { void win.loadURL(`${DEV_CLOUD}/__dev`) } },
@@ -198,6 +209,7 @@ app.whenReady().then(() => {
     webPreferences.sandbox = true
     webPreferences.contextIsolation = true
     webPreferences.nodeIntegration = false
+    webPreferences.backgroundThrottling = false
     params.partition = "persist:attach"
   })
 
@@ -328,4 +340,4 @@ app.whenReady().then(() => {
   app.quit()
 })
 
-app.on("window-all-closed", () => app.quit())
+app.on("window-all-closed", () => { if (!resident) app.quit() })

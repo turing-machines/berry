@@ -4,7 +4,7 @@ import { StatusBar } from "expo-status-bar"
 import { AccountClient } from "./src/account-client.ts"
 import { AccountEntry } from "./src/account-entry.tsx"
 import { AccountProfile } from "./src/account-profile.tsx"
-import { Action, Note, accountStyles } from "./src/account-ui.tsx"
+import { Action, Note, WorkspaceLoading, accountStyles } from "./src/account-ui.tsx"
 import { darkMedia, documentOf } from "./src/dom.ts"
 import { tokensOf } from "./src/palette.ts"
 import { shellOf } from "./src/shell.ts"
@@ -64,7 +64,8 @@ export default function App() {
   return <View style={{ flex: 1, backgroundColor: color.ground }}>
     {Platform.OS === "web" && createElement("style", null, THEME_CSS)}
     <StatusBar style={ui.theme === "dark" ? "light" : ui.theme === "light" ? "dark" : "auto"} />
-    {route.pathname === "/embed/screen" && /^[a-f0-9]{64}$/.test(route.searchParams.get("address") ?? "")
+    {route.protocol === "berry:" && route.searchParams.has("startup") ? <WorkspaceLoading />
+      : route.pathname === "/embed/screen" && /^[a-f0-9]{64}$/.test(route.searchParams.get("address") ?? "")
       ? <EmbeddedScreen route={route} />
       : client && account ? <AccountEntry client={client} route={route} navigate={navigate} />
       : client && profile ? <AccountProfile client={client} route={route} navigate={navigate} theme={ui.theme} onTheme={theme => setUi(held => ({ ...held, theme }))} />

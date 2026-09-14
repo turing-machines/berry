@@ -17,6 +17,8 @@ const profile = new BrowserProfile(profileRoot)
 const chromium = spawn(executable, [
   "--headless=new", "--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check",
   "--disable-dev-shm-usage", "--disable-background-networking", "--disable-extensions",
+  // This page executes machine work even without a visible Glass window.
+  "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
   "--disable-popup-blocking", "--window-size=1280,800", "--force-device-scale-factor=1",
   `--user-data-dir=${profile.directory}`, ...args, "--no-startup-window",
 ], { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], detached: true })

@@ -19,6 +19,8 @@ class LocalDesktop {
   #open
   #login
   #renewal
+  #watchdog
+  #recovering
   #lifetime = new AbortController()
   constructor({ window, directory, resources, environment, storage, accountOrigin, fetch, open, runtimeFactory = options => new LocalRuntime(options) }) {
     this.#window = window
@@ -32,13 +34,42 @@ class LocalDesktop {
     this.#open = open
     this.#runtime = runtimeFactory({ directory: this.#directory, executable: this.#executable, environment,
       module: path.join(resources, "runtime", "runtime-child.cjs"),
-      stopped: () => { if (!this.#closed && !window.isDestroyed()) void this.setup() },
+      stopped: () => { if (!this.#closed) void this.ensure().catch(() => {}) },
     })
+    this.#watchdog = setInterval(() => { if (this.origin) void this.ensure().catch(() => {}) }, 15_000)
+    this.#watchdog.unref()
   }
   get origin() { return this.#runtime.origin }
   get accountOrigin() { return this.#accountOrigin }
   setup() { return this.#window.loadURL(`${this.#accountOrigin}/account`) }
-  openProfile() { return this.#window.loadURL(`${this.#accountOrigin}/profile`) }
+  openProfile(section = "") { return this.#window.loadURL(`${this.#accountOrigin}/profile${section ? "#" + section : ""}`) }
+  ensure() {
+    if (this.#closed) return Promise.resolve()
+    if (this.#recovering) return this.#recovering
+    this.#recovering = this.#changing.then(async () => {
+      const configuration = this.#read()
+      if (this.#closed || !configuration) return
+      if (await this.#runtime.healthy?.()) return
+      const workspace = this.#window.webContents.getURL?.().startsWith("berry://app/")
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (this.#closed) return
+        try {
+          await this.#runtime.start({ ...configuration.runtime, credentials: { BERRY_CLOUD_TOKEN: configuration.token }, directory: this.#directory, executable: this.#executable })
+          this.#schedule(configuration)
+          if (workspace && !this.#closed) await this.#window.loadURL("berry://app/index.html")
+          return
+        } catch (error) {
+          if (attempt === 2 || error.code === "runtime_incompatible") {
+            if (!this.#closed) await this.setup()
+            throw error
+          }
+          await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)))
+        }
+      }
+    }).finally(() => { this.#recovering = undefined })
+    this.#changing = this.#recovering.catch(() => {})
+    return this.#recovering
+  }
   #trusted(event) {
     return !this.#closed && event.sender === this.#window.webContents && event.senderFrame === this.#window.webContents.mainFrame &&
       new URL(event.senderFrame.url).origin === this.#accountOrigin
@@ -68,12 +99,21 @@ class LocalDesktop {
     if (!this.#closed) await this.#window.loadURL("berry://app/index.html")
   }
   async restore() {
-    // The shared account screen restores its HttpOnly session and enters this
-    // installation automatically. No setup page or user-selected server exists.
-    if (!this.#closed) await this.setup()
+    const task = this.#changing.then(async () => {
+      if (this.#closed) return
+      const configuration = this.#read()
+      if (configuration) {
+        await this.#window.loadURL("berry://app/index.html?startup")
+        try { await this.#start(configuration); return } catch { /* Account UI presents actionable admission errors. */ }
+      }
+      if (!this.#closed) await this.setup()
+    })
+    this.#changing = task.catch(() => {})
+    return task
   }
   async stop() {
     this.#closed = true
+    clearInterval(this.#watchdog)
     clearTimeout(this.#renewal)
     this.#lifetime.abort()
     await this.#login?.cancel()

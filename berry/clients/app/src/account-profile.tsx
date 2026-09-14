@@ -5,6 +5,7 @@ import { openExternal, openWorkspace, signOut, type Navigate } from "./account-n
 import { Action, Field, Message, Note, Panel, WorkspaceLoading, accountStyles as styles } from "./account-ui.tsx"
 import { color, themedStyles } from "./theme"
 import type { UiState } from "./ui-state.ts"
+import { shellOf } from "./shell.ts"
 
 const dollars = (nano: string) => (Number(nano) / 1e9).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 })
 const date = (value: string) => new Date(value).toLocaleDateString()
@@ -12,7 +13,10 @@ const date = (value: string) => new Date(value).toLocaleDateString()
 export function AccountProfile({ client, route, navigate, theme, onTheme }: {
   client: AccountClient; route: URL; navigate: Navigate; theme: UiState["theme"]; onTheme(value: UiState["theme"]): void
 }) {
-  const section = ["account", "plan", "security", "appearance"].includes(route.hash.slice(1)) ? route.hash.slice(1) : "account"
+  const desktop = shellOf()?.desktopPreferences
+  const section = ["account", "plan", "security", "appearance", ...(desktop ? ["desktop"] : [])].includes(route.hash.slice(1)) ? route.hash.slice(1) : "account"
+  const [background, setBackground] = useState<boolean>()
+  useEffect(() => { if (desktop && section === "desktop") void desktop().then(value => setBackground(value.background)).catch(() => {}) }, [desktop, section])
   const [user, setUser] = useState<AccountUser>()
   const [name, setName] = useState("")
   const [methods, setMethods] = useState<AccountMethods>()
@@ -90,6 +94,7 @@ export function AccountProfile({ client, route, navigate, theme, onTheme }: {
         <View style={narrow ? styles.row : profile.menu}>
           {([['account', 'Account', 'person-outline'], ['plan', 'Plan & usage', 'card-outline'], ['security', 'Security', 'shield-checkmark-outline'], ['appearance', 'Appearance', 'color-palette-outline']] as const).map(([key, label, icon]) =>
             <Action key={key} label={label} icon={icon} selected={section === key} onPress={() => { setMessage(""); navigate(`/profile#${key}`) }} />)}
+          {desktop && <Action label="Desktop" icon="desktop-outline" selected={section === "desktop"} onPress={() => { setMessage(""); navigate("/profile#desktop") }} />}
         </View>
         <Action label="Back to Berry" icon="arrow-back-outline" disabled={busy} onPress={() => void perform(async () => {
           setOpening(true)
@@ -118,6 +123,15 @@ export function AccountProfile({ client, route, navigate, theme, onTheme }: {
           <Panel><Text style={styles.subheading}>Theme</Text><View style={styles.row}>
             {(["system", "light", "dark"] as const).map(value => <Action key={value} label={value[0]!.toUpperCase() + value.slice(1)} selected={theme === value} onPress={() => onTheme(value)} />)}
           </View></Panel>
+        </>}
+        {user && section === "desktop" && desktop && <>
+          <Text style={styles.heading}>Desktop</Text>
+          <Panel><Text style={styles.subheading}>Background activity</Text>
+            <Note>Keep Berry running when you close its window. Tasks continue on this computer. Use Quit Berry in the tray menu to stop the runtime and exit.</Note>
+            <Action label={background === false ? "Keep running in background" : "Stop Berry when closing the window"} disabled={busy || background === undefined} onPress={() => void perform(async () => {
+              const value = await desktop({ background: !background }); setBackground(value.background)
+            })} />
+          </Panel>
         </>}
         {user && section === "security" && <>
           <Text style={styles.heading}>Security</Text><Note>Manage sign-in and access to your account’s AI allowance.</Note>

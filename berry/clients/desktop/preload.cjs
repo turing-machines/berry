@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld("berryShell", {
   shell: "berry-desktop",
   resetPresentation: () => ipcRenderer.invoke("machine:reset-presentation"),
   themePreference: () => ipcRenderer.invoke("chrome:preference"),
+  desktopPreferences: value => ipcRenderer.invoke("desktop:preferences", value),
   accountWorkspace: () => ipcRenderer.invoke("account:workspace"),
   accountSignOut: () => ipcRenderer.invoke("account:sign-out"),
   devConnect: () => ipcRenderer.invoke("dev:connect"),

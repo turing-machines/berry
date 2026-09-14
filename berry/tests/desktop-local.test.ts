@@ -20,10 +20,11 @@ test("Desktop opens only its account server and pairs a local runtime after huma
   const window = { webContents: contents, isDestroyed: () => false, loadURL: async (url: string) => { frame.url = url } }
   const starts: { directory: string; credentials: Record<string, string>; catalog: string }[] = []
   let stops = 0, issues = 0, requests = 0
+  let healthy = true
   const options = { window, directory, resources: directory, environment: {}, accountOrigin: origin,
     storage: { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => "fixture", encryptString: (value: string) => Buffer.from(value), decryptString: (value: Buffer) => value.toString() },
     open: () => { throw new Error("email admission requires no external browser") },
-    runtimeFactory: () => ({ origin: "http://127.0.0.1:45678", start: async (value: typeof starts[number]) => { starts.push(value) }, stop: async () => { stops++ } }),
+    runtimeFactory: () => ({ origin: "http://127.0.0.1:45678", healthy: async () => healthy, start: async (value: typeof starts[number]) => { starts.push(value); healthy = true }, stop: async () => { stops++ } }),
     fetch: async (url: string, init: RequestInit) => {
       requests++
       assert.equal(new URL(url).origin, origin)
@@ -51,6 +52,11 @@ test("Desktop opens only its account server and pairs a local runtime after huma
   assert.equal(starts[0]!.directory, join(directory, "machine"))
   assert.deepEqual(starts[0]!.credentials, { BERRY_CLOUD_TOKEN: credential })
   assert.ok(!readFileSync(join(directory, "local-credentials.bin"), "utf8").includes("human-session"))
+  await desktop.ensure()
+  assert.equal(starts.length, 1, "reopening a healthy runtime does not restart it")
+  healthy = false
+  await Promise.all([desktop.ensure(), desktop.ensure()])
+  assert.equal(starts.length, 2, "concurrent recovery has one owner")
   await desktop.stop()
   const expanded = JSON.parse(runtime.catalog)
   expanded.providers.live = { protocol: "berry", auth_env: "BERRY_CLOUD_TOKEN", base_url: origin + "/api/inference" }
@@ -58,8 +64,7 @@ test("Desktop opens only its account server and pairs a local runtime after huma
   runtime.catalog = JSON.stringify(expanded)
   desktop = new LocalDesktop(options)
   await desktop.restore()
-  assert.equal(frame.url, origin + "/account")
-  assert.deepEqual(await desktop.workspace(event), { ok: true })
+  assert.equal(frame.url, "berry://app/index.html", "retained installation starts without depending on a visible account page")
   assert.equal(issues, 1, "a retained installation is renewed instead of reissued")
   assert.equal(JSON.parse(starts.at(-1)!.catalog).models.voice.interaction, "live", "a restored installation receives new call capabilities")
   await desktop.stop()

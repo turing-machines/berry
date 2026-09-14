@@ -124,7 +124,7 @@ test("a process browser serves the same CDP page and cast without Desktop", { sk
     { tool: "browser_evaluate", args: { function: "() => ({title: document.title, note: document.querySelector('input').value})", filename: "dataset.json" } },
     { tool: "browser_take_screenshot", args: { filename: "evidence.png" } },
   ].entries()) {
-    const result = jsonObject(await mcp.execute(JSON.stringify({ id: index + 1, ...call })), "MCP result")
+    const result = jsonObject(await mcp.execute(JSON.stringify({ id: index + 1, timeoutMs: 5000, ...call })), "MCP result")
     assert.equal(result["ok"], true, JSON.stringify(result))
   }
   assert.match(readFileSync(join(root, "snapshot.md"), "utf8"), /textbox "Note".*: a/)

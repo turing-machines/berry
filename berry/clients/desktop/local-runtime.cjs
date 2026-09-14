@@ -1,6 +1,6 @@
 const { fork } = require("node:child_process")
 
-/** One shell owns one local backend. A crash never replays model input. */
+/** The resident Desktop owns one backend; opening Glass only ensures its health. */
 class LocalRuntime {
   #options
   #child
@@ -9,13 +9,40 @@ class LocalRuntime {
   #origin
   #heartbeat
   #exited
+  #epoch = 0
   constructor(options) { this.#options = options }
   get origin() { return this.#origin }
 
   start(configuration) {
     if (this.#closing) return Promise.reject(new Error("Local runtime is stopping"))
-    if (this.#origin) return Promise.resolve(this.#origin)
     if (this.#starting) return this.#starting
+    const epoch = this.#epoch
+    this.#starting = (async () => {
+      const healthy = await this.healthy()
+      if (epoch !== this.#epoch) throw new Error("Local runtime startup was cancelled")
+      if (healthy) return this.#origin
+      await this.#stop()
+      if (epoch !== this.#epoch) throw new Error("Local runtime startup was cancelled")
+      return this.#spawn(configuration)
+    })().catch(async error => { await this.#stop(); throw error }).finally(() => { this.#starting = undefined })
+    return this.#starting
+  }
+
+  async healthy() {
+    const child = this.#child
+    if (!this.#origin || !child?.connected || this.#closing) return false
+    const nonce = require("node:crypto").randomUUID()
+    return new Promise(resolve => {
+      const finish = healthy => { clearTimeout(timer); child.off("message", receive); child.off("exit", exited); resolve(healthy) }
+      const receive = message => { if (message?.kind === "health" && message.nonce === nonce) finish(message.origin === this.#origin) }
+      const exited = () => finish(false)
+      const timer = setTimeout(() => finish(false), 5000)
+      child.on("message", receive); child.once("exit", exited)
+      child.send({ kind: "health", nonce }, error => { if (error) finish(false) })
+    })
+  }
+
+  #spawn(configuration) {
     const child = fork(this.#options.module, [], {
       execPath: this.#options.executable, execArgv: [], cwd: this.#options.directory,
       env: this.#options.environment,
@@ -25,15 +52,16 @@ class LocalRuntime {
     // Provider/process output is not copied into shell diagnostics or UI.
     child.stderr.on("data", () => {})
     this.#exited = new Promise(resolve => { child.once("exit", resolve); child.once("error", resolve) })
-    this.#starting = new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
+      let ready = false
       const timer = setTimeout(() => { reject(new Error("Local runtime startup timed out")); child.kill("SIGKILL") }, 30_000)
-      const failed = () => { clearTimeout(timer); reject(new Error("Local runtime could not start")) }
+      const failed = (message = "Local runtime could not start. Please try again.", code = "runtime_start_failed") => { clearTimeout(timer); reject(Object.assign(new Error(typeof message === "string" ? message : "The local runtime process could not be launched. Check the installation."), { code })) }
       child.once("error", failed)
       child.once("exit", () => {
         failed()
         clearInterval(this.#heartbeat)
         if (this.#child === child) { this.#origin = undefined; this.#child = undefined }
-        if (!this.#closing) this.#options.stopped?.()
+        if (ready && !this.#closing) this.#options.stopped?.()
       })
       child.on("message", message => {
         if (message?.kind === "ready") {
@@ -41,18 +69,26 @@ class LocalRuntime {
           try { url = new URL(message.origin) } catch { failed(); child.kill("SIGKILL"); return }
           if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || url.pathname !== "/" || url.search || url.hash || url.username || url.password) { failed(); child.kill("SIGKILL"); return }
           clearTimeout(timer)
+          ready = true
           this.#origin = url.origin
           resolve(this.#origin)
-        } else if (message?.kind === "failed") { failed(); child.kill("SIGKILL") }
+        } else if (message?.kind === "failed") {
+          failed(message.code === "runtime_incompatible" ? "This saved machine requires an earlier runtime interface. Its history and files are safe. Restore a compatible Berry version or archive this machine and start fresh." : "The local runtime could not initialize. Check the Desktop runtime diagnostics and try again.", message.code)
+          child.kill("SIGKILL")
+        }
       })
       child.send({ kind: "boot", configuration }, error => { if (error) failed() })
       this.#heartbeat = setInterval(() => { if (child.connected) child.send({ kind: "heartbeat" }, () => {}) }, 2000)
       this.#heartbeat.unref()
-    }).catch(async error => { await this.stop(); throw error }).finally(() => { this.#starting = undefined })
-    return this.#starting
+    })
   }
 
   stop() {
+    this.#epoch++
+    return this.#stop()
+  }
+
+  #stop() {
     if (this.#closing) return this.#closing
     const child = this.#child
     if (!child) return Promise.resolve()

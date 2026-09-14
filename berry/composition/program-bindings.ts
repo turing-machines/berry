@@ -32,6 +32,6 @@ export class ProgramBindings {
         missing.add(`${definition.name} (${target.toString().slice(0, 12)})`)
       }
     }
-    if (missing.size) throw new Error(`Saved machine requires unavailable tool definitions: ${[...missing].join(", ")}. Use a compatible runtime or explicitly start a fresh development machine (npm run dev:cloud -- --fresh). Existing graph and files were not migrated.`)
+    if (missing.size) throw Object.assign(new Error(`Saved machine requires unavailable tool definitions: ${[...missing].join(", ")}. Use a compatible runtime or explicitly start a fresh development machine (npm run dev:cloud -- --fresh). Existing graph and files were not migrated.`), { code: "runtime_incompatible" })
   }
 }
