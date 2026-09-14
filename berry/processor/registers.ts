@@ -6,13 +6,13 @@ import type { Usage } from "../model.ts"
 export type Registers = Readonly<{
   head: Address
   base: Address
-  tag: Address
+  sessid: Address
   frame?: Address
 }>
 
 export type Line = readonly Readonly<{ address: Address; event: Event }>[]
 
-export const computationStart = (state: Registers): Address => state.frame ?? state.tag
+export const computationStart = (state: Registers): Address => state.frame ?? state.sessid
 
 export const predecessor = (memory: Memory, event: Event, read?: EventReader): Address | undefined => {
   if (event.kind === "origin") return undefined
@@ -36,11 +36,11 @@ export const line = (memory: Memory, head: Address, read: EventReader = eventRea
 
 /** All registers are a fold of the selected head. */
 export const advanceRegisters = (memory: Memory, state: Registers | undefined, { address, event }: Line[number], read: EventReader): Registers => {
-  if (event.kind === "origin") return Object.freeze({ head: address, base: address, tag: address })
+  if (event.kind === "origin") return Object.freeze({ head: address, base: address, sessid: address })
   if (state === undefined) throw new Error("execution line has no origin")
   if (event.kind === "frame") {
     invocationAt(memory, event.request, event.slot, read)
-    return Object.freeze({ head: address, base: address, tag: state.tag, frame: address })
+    return Object.freeze({ head: address, base: address, sessid: state.sessid, frame: address })
   }
   if (event.kind === "base") {
     if (!line(memory, state.head, read, "computation").some(entry => entry.address.equals(event.value))) {
@@ -68,9 +68,9 @@ export const contextInvocation = (memory: Memory, state: Registers, read: EventR
     const invocation = invocationAt(memory, event.request, event.slot, read)
     return { request: requestId(event.request, event.slot), target: invocation.tool, argument: invocation.argument }
   }
-  const event = read(state.tag)
-  if (event.kind !== "origin") throw new Error("tag register does not name an origin event")
-  return { request: state.tag.toString(), target: event.target, argument: event.argument }
+  const event = read(state.sessid)
+  if (event.kind !== "origin") throw new Error("sessid register does not name an origin event")
+  return { request: state.sessid.toString(), target: event.target, argument: event.argument }
 }
 
 /** The model's own last measure of this frame's window: the usage the newest model generation on the line carried,

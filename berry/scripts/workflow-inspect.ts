@@ -26,7 +26,7 @@ for (const file of process.argv.slice(2)) {
     const record = parseJson(line) as { data: MachineTrace | ProcessorTrace }
     trace.push(record.data)
   }
-  const checked = source.scenario === "recursion" ? checkRecursion(memory, machine, initial.tag, trace, source.n ?? 4) : source.scenario === "stress" ? checkStress(memory, machine, initial.tag, trace) : source.scenario === "fanout" ? checkFanout(memory, machine, initial.tag, trace) : checkWorkflow(memory, machine, initial.tag, trace)
+  const checked = source.scenario === "recursion" ? checkRecursion(memory, machine, initial.sessid, trace, source.n ?? 4) : source.scenario === "stress" ? checkStress(memory, machine, initial.sessid, trace) : source.scenario === "fanout" ? checkFanout(memory, machine, initial.sessid, trace) : checkWorkflow(memory, machine, initial.sessid, trace)
   const report = { scenario: source.scenario ?? "workflow", model: source.model, source: resolve(file), ...checked }
   const output = `${file}.verified.json`
   writeFileSync(output, `${JSON.stringify(report, null, 2)}\n`)

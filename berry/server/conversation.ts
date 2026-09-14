@@ -4,15 +4,14 @@ import { decodeContent, readEvent, requestId, type Content, type Event } from ".
 import { decodeJson, isJsonObject } from "../utils/json.ts"
 import { decodeUtf8 } from "../utils/utf8.ts"
 import { MessageMedia, mediaParts } from "./media.ts"
-import type { WireConversation, WireMessage, WirePart } from "./wire.ts"
+import type { WireConversation, WireMessage, WirePart, WireSession } from "./wire.ts"
 
-/** User history follows the root event line, independent of model windows and child selection. */
+/** User history follows a session's event line, independent of model windows and child selection. */
 export class Conversation {
   readonly #world: Pick<World, "head" | "read">
   constructor(world: Pick<World, "head" | "read">) { this.#world = world }
 
-  page(): WireConversation {
-    const head = this.#world.head
+  page(head: Address = this.#world.head, sessions: readonly WireSession[] = []): WireConversation {
     const reader = { get: (address: Address) => this.#world.read(address) }
     const entries: { address: Address; event: Event }[] = []
     let cursor = head
@@ -20,13 +19,14 @@ export class Conversation {
       const event = readEvent(reader, cursor)
       entries.push({ address: cursor, event })
       if (event.kind === "origin") break
-      if (event.kind === "frame") throw new Error("conversation requires the root machine head")
+      if (event.kind === "frame") throw new Error("conversation requires a session head")
       cursor = event.predecessor
     }
     const calls = new Map<string, string>()
     const ids: string[] = []
     const messages: WireMessage[] = []
     const addresses = new Set<string>()
+    const launches = new Set<string>()
     const content = (parts: Content): readonly WirePart[] => parts.map(part => {
       if (part.kind === "text") return part
       addresses.add(part.address.toString())
@@ -52,7 +52,13 @@ export class Conversation {
       }
     }
     for (const { address, event } of entries.reverse()) {
-      if (event.kind === "input" && event.source !== "machine") add(address, { role: "user", address: (event.contentAddress ?? address).toString(), content: content(event.content) })
+      if (event.kind === "session") {
+        const session = sessions.find(session => session.sessid === event.head.toString())
+        if (session && !launches.has(session.sessid)) {
+          launches.add(session.sessid)
+          add(address, { role: "user", source: "machine", content: [], session })
+        }
+      } else if (event.kind === "input" && event.source !== "machine") add(address, { role: "user", address: (event.contentAddress ?? address).toString(), content: content(event.content) })
       else if (event.kind === "output" && event.source !== "machine") {
         const invocations = event.items.filter(item => item.kind === "invoke").map((item, slot) => {
           const block = this.#world.read(item.tool)!

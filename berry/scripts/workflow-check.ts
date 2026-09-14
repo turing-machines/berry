@@ -11,7 +11,7 @@ import { line } from "../processor/registers.ts"
 
 
 /** Acceptance depends on the final graph value and machine laws, not a model's path. */
-export const checkWorkflow = (memory: Memory, machine: Machine, tag: Address, trace: readonly (MachineTrace | ProcessorTrace)[]) => {
+export const checkWorkflow = (memory: Memory, machine: Machine, sessid: Address, trace: readonly (MachineTrace | ProcessorTrace)[]) => {
   type Group = "mechanics" | "completion" | "artifact"
   const checks: Record<string, Readonly<{ group: Group; ok: boolean; error?: string }>> = {}
   const check = (name: string, group: Group, run: () => void): void => {
@@ -21,7 +21,7 @@ export const checkWorkflow = (memory: Memory, machine: Machine, tag: Address, tr
   }
   let finalText: string | undefined
   check("computationIdentity", "mechanics", () => {
-    assert.equal(machine.registers.tag.toString(), tag.toString())
+    assert.equal(machine.registers.sessid.toString(), sessid.toString())
   })
   check("terminal", "completion", () => {
     assert.equal(machine.status, "terminal")

@@ -41,7 +41,7 @@ async function fixture(t: TestContext, access?: AccessPolicy, offered = true) {
   } }
   const calls: CallHost = { liveModelNames: offered ? ["voice"] : [], startCall: value => {
     starts++; options = value
-    return { frame: "fixture-frame", ready: modelReady.promise,
+    return { sessid: "fixture-sessid", ready: modelReady.promise,
       input: pcm => { input.push(pcm) }, close: async () => { stops++; options?.onEvent({ kind: "end" }); return true },
     }
   } }

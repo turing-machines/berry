@@ -57,11 +57,20 @@ export class World {
     return this.#machine.trace()
   }
 
-  compile(): Context {
-    return this.#machine.compile()
+  compile(identity?: Address): Context {
+    return this.#machine.compile(identity)
   }
 
   execution(identity?: Address) { return this.#machine.execution(identity) }
+  sessions() { return this.#machine.sessions() }
+  working(identity?: Address) { return this.#machine.working(identity) }
+
+  launch(target: Address, argument: Address): Address {
+    if (this.#closed) throw new Error("machine is closed")
+    const sessid = this.#machine.launch(target, argument)
+    void this.resume().catch(() => undefined)
+    return sessid
+  }
 
   /** An explicit outside invocation, never fabricated operator speech. */
   invoke(tool: Address, argument: Address): Address {
@@ -126,18 +135,26 @@ export class World {
   }
 
   async interrupt(): Promise<boolean> {
-    const active = this.#active
-    this.#observe?.({ kind: "world.interrupt", active: active !== undefined, cause: "operator" })
-    active?.controller.abort(new DOMException("interrupted", "AbortError"))
-    await active?.result.catch(() => undefined)
-    return active !== undefined
+    const run = this.#active
+    if (run === undefined) return false
+    if (!this.#machine.sessions().slice(1).some(session => session.status !== "terminal")) {
+      run.controller.abort(new DOMException("interrupted", "AbortError"))
+      await run.result.catch(() => undefined)
+      this.#observe?.({ kind: "world.interrupt", active: true, cause: "operator" })
+      return true
+    }
+    const active = await this.#machine.interrupt()
+    this.#observe?.({ kind: "world.interrupt", active, cause: "operator" })
+    return active
   }
 
   #closed = false
 
   async shutdown(): Promise<void> {
     this.#closed = true
-    await this.interrupt()
+    const active = this.#active
+    active?.controller.abort(new DOMException("machine shutdown", "AbortError"))
+    await active?.result.catch(() => undefined)
     this.#machine.stop()
   }
 

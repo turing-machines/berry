@@ -77,7 +77,7 @@ test("descriptor load stays in its frame and exposes only its direct interface",
   const state = processor.state(loaded)
   assert.equal(state.children.length, 0)
   assert.equal(state.registers.frame, undefined)
-  assert.ok(state.registers.tag.equals(processor.registers(origin).tag))
+  assert.ok(state.registers.sessid.equals(processor.registers(origin).sessid))
   const context = processor.compile(loaded)
   assert.match(text(context), /Module instructions/)
   assert.ok(names(context).includes("probe"))

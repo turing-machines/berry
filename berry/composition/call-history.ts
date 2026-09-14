@@ -1,7 +1,7 @@
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import { line } from "../processor/registers.ts"
-import { decodeContent, invocationAt, readEvent } from "../processor/record.ts"
+import { registers, line } from "../processor/registers.ts"
+import { decodeContent, readEvent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
 
 /** A bounded, reproducible argument over standing events, never another history store. */
@@ -17,12 +17,9 @@ export function callHistory(memory: Memory, head: Address, accepts: (target: Add
       seen.add(cursor.toString())
       const event = readEvent(memory, cursor)
       if (event.kind === "origin" || event.kind === "frame") return
-      if (!child && event.kind === "selection") {
-        const frame = line(memory, event.head, undefined, "computation")[0]!.event
-        if (frame.kind === "frame") {
-          const request = readEvent(memory, frame.request)
-          if (request.kind === "output" && request.source === "machine" && accepts(invocationAt(memory, frame.request, frame.slot).tool)) walk(event.head, true)
-        }
+      if (!child && event.kind === "session") {
+        const origin = readEvent(memory, registers(memory, line(memory, event.head)).sessid)
+        if (origin.kind === "origin" && accepts(origin.target)) walk(event.head, true)
       }
       const parts = event.kind === "input" && event.source !== "machine" ? event.content
         : event.kind === "output" && event.source !== "machine" ? event.items

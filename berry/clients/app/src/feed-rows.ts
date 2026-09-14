@@ -16,6 +16,7 @@ export function feedRows(messages: WireConversation["messages"]): readonly FeedE
     calls = []
   }
   for (const message of messages) {
+    if (message.session) { flush(); rows.push({ kind: "message", id: message.id, message }); continue }
     if (message.role === "tool" || ("source" in message && message.source === "machine")) continue
     const visible = message.role === "user" || displayParts(message).some(part => part.kind === "data" || part.text.trim() !== "")
     if (visible) { flush(); rows.push({ kind: "message", id: message.id, message }) }

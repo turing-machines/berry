@@ -1,0 +1,200 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { setImmediate } from "node:timers/promises"
+import { Machine } from "../machine.ts"
+import type { Context, Generation } from "../model.ts"
+import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
+import { VolatileHead } from "../adapters/storage/volatile-head.ts"
+import { ScriptedModel } from "../adapters/models/scripted-model.ts"
+import { edgeSet } from "../memory/block.ts"
+import { exportBundle, importBundle } from "../memory/bundle.ts"
+import { Address } from "../memory/address.ts"
+import { contextDescriptorData } from "../processor/context-descriptor.ts"
+import { appendValue } from "../processor/invocation.ts"
+import { appendContent, readEvent } from "../processor/record.ts"
+import { reference } from "../processor/references.ts"
+import { LaunchTool, LAUNCH_DEFINITION } from "../world/launch-tool.ts"
+import { MessageTool, SEND_DEFINITION } from "../world/message-tool.ts"
+import { World } from "../world/world.ts"
+import { Conversation } from "../server/conversation.ts"
+import { BerryServer } from "../server/server.ts"
+import type { StatePage, WireConversation } from "../server/wire.ts"
+
+const parked: Generation = { items: [], finishReason: "yield" }
+const tick = async () => { await setImmediate(); await setImmediate() }
+const until = async (condition: () => boolean) => {
+  for (let n = 0; n < 300; n++) { if (condition()) return; await tick() }
+  throw new Error("Computation did not reach the expected state")
+}
+function fixture(generate: (name: string, context: Context, signal?: AbortSignal) => Promise<Generation>, steps = 20, maxSessions = 32) {
+  const memory = volatileMemory()
+  const heads = new VolatileHead()
+  const tools = [appendValue(memory, SEND_DEFINITION), appendValue(memory, LAUNCH_DEFINITION)]
+  const descriptor = (name: string, others: readonly Address[] = []) => {
+    const system = memory.append(new TextEncoder().encode(name), [])
+    const edges = edgeSet([system, ...tools, ...others])
+    return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" } }, edges.findIndex(edge => edge.equals(system))), edges)
+  }
+  const worker = descriptor("worker")
+  const root = descriptor("root", [worker])
+  const machine: Machine = new Machine({ memory, heads, resultBytes: 16_000, maxSessions,
+    tools: [new MessageTool((...args) => machine.send(...args)), new LaunchTool((...args) => machine.launchFrom(...args))],
+    model: target => ({ generate: (context, signal) => generate(target.equals(root) ? "root" : "worker", context, signal) }),
+  })
+  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  const world = new World(machine, { maxSteps: steps })
+  const finish = (sessid: Address) => world.finish(sessid, appendContent(memory, [{ kind: "text", text: "Finished" }]))
+  return { memory, heads, machine, world, worker, root, finish }
+}
+
+test("independent session identities preserve a resting chat, accept messages and keep completed feeds after reconstruction", { timeout: 5000 }, async () => {
+  const received: Context[] = []
+  let workerTurns = 0
+  const f = fixture(async (name, context) => {
+    if (name === "root") { received.push(context); return ScriptedModel.say("Chat response") }
+    if (++workerTurns === 2) return ScriptedModel.call("send", { to: "caller", value: "A delegated request" })
+    return { ...parked, items: [{ kind: "text", text: "Spoken response" }] }
+  })
+  try {
+    await f.world.input([{ kind: "text", text: "Chat input" }])
+    const chatSessid = f.machine.registers.sessid
+    const sessid = f.world.launch(f.worker, appendValue(f.memory, { initial: true }))
+    await until(() => workerTurns === 1)
+    await tick()
+    assert.notEqual(sessid.toString(), chatSessid.toString())
+    assert.equal(f.world.execution(sessid)?.registers.frame, undefined)
+    assert.equal(f.world.status, "terminal")
+    assert.equal(f.world.working(), false)
+    assert.equal(f.world.busy, true)
+    f.world.acceptTo(sessid, [{ kind: "text", text: "A spoken request" }])
+    await until(() => received.length === 2)
+    assert.ok(received[1]!.messages.some(message => message.content.some(part => part.kind === "data" && new TextDecoder().decode(part.data).includes("A delegated request"))))
+    assert.equal(received[0]!.request, received[1]!.request)
+    await f.finish(sessid)
+    await f.world.resume()
+    assert.throws(() => f.world.acceptTo(sessid, [{ kind: "text", text: "Too late" }]), /closed/)
+    const exported = f.machine.export()
+    const restoredMemory = volatileMemory()
+    const restoredHead = importBundle(restoredMemory, exported)
+    const restoredHeads = new VolatileHead()
+    restoredHeads.compareExchange(undefined, restoredHead)
+    const restored = new Machine({ memory: restoredMemory, heads: restoredHeads, resultBytes: 16_000,
+      tools: [new MessageTool(() => { throw new Error("No replay") }), new LaunchTool(() => { throw new Error("No replay") })],
+      model: () => ({ generate: async () => { throw new Error("Reading cannot execute") } }),
+    })
+    restored.start()
+    assert.equal(restored.execution(sessid)?.status, "terminal")
+    const view = new Conversation({ head: restored.head, read: address => restored.read(address) })
+    const history = view.page(restored.execution(sessid)!.registers.head)
+    assert.match(JSON.stringify(history.messages), /A spoken request/)
+    assert.match(JSON.stringify(history.messages), /Spoken response/)
+    const main = view.page()
+    assert.doesNotMatch(JSON.stringify(main.messages), /A spoken request/)
+  } finally { await f.world.shutdown() }
+})
+
+test("launch records one independent origin and receipt atomically and never joins its return", { timeout: 5000 }, async () => {
+  let rootTurns = 0, workerTurns = 0
+  const f = fixture(async name => name === "root"
+    ? ++rootTurns === 1 ? ScriptedModel.call("launch", { tool: reference(f.worker), args: { task: "Independent work" } }) : ScriptedModel.say("Caller finished")
+    : (++workerTurns, parked))
+  try {
+    const running = f.world.resume()
+    await until(() => rootTurns === 2 && workerTurns === 1)
+    await tick()
+    const session = f.world.sessions().find(session => !session.sessid.equals(f.machine.registers.sessid))!
+    assert.equal(f.world.status, "terminal")
+    assert.equal(f.world.working(), false)
+    const launch = f.world.trace().events.find(entry => entry.event.kind === "session")!
+    const next = f.world.trace().events.find(entry => entry.event.kind === "result" && entry.event.predecessor.equals(launch.address))
+    assert.ok(next?.event.kind === "result", "launch receipt and session selection are one published suffix")
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(f.memory.get(next.event.value)!.data())), { sessid: reference(session.sessid) })
+    await f.finish(session.sessid)
+    await running
+    assert.equal(rootTurns, 2, "an independent return cannot trigger a caller generation")
+  } finally { await f.world.shutdown() }
+})
+
+test("chat cancellation and frame budgets do not cancel an independent computation", { timeout: 5000 }, async () => {
+  let waiting = false, turns = 0
+  const f = fixture(async (name, _context, signal) => {
+    if (name === "worker") { turns++; return parked }
+    waiting = true
+    return new Promise<Generation>((_resolve, reject) => signal!.addEventListener("abort", () => reject(signal!.reason), { once: true }))
+  }, 1)
+  try {
+    const sessid = f.world.launch(f.worker, appendValue(f.memory, {}))
+    await until(() => waiting && turns === 1)
+    await f.world.interrupt()
+    assert.equal(f.world.execution(sessid)?.status, "waiting")
+    assert.equal(f.world.working(), false)
+    await f.finish(sessid)
+    await f.world.resume()
+  } finally { await f.world.shutdown() }
+})
+
+test("transport projects a durable session chip and reads its feed through the ordinary endpoint", { timeout: 5000 }, async () => {
+  let turns = 0
+  const f = fixture(async name => name === "root" ? ScriptedModel.say("Chat") : (++turns, { ...parked, items: [{ kind: "text", text: "Independent response" }] }))
+  const server = new BerryServer({ world: f.world })
+  await server.listen(0, "127.0.0.1")
+  const base = `http://127.0.0.1:${server.address()!.port}`
+  try {
+    const sessid = f.world.launch(f.worker, appendValue(f.memory, {}))
+    await until(() => turns === 1)
+    const main = await (await fetch(`${base}/conversation`)).json() as WireConversation
+    const chip = main.messages.find(message => message.session)!
+    assert.equal(chip.session!.sessid, sessid.toString())
+    const selected = await (await fetch(`${base}/conversation?sessid=${sessid}`)).json() as WireConversation
+    assert.match(JSON.stringify(selected.messages), /Independent response/)
+    const scoped = await (await fetch(`${base}/state?sessid=${sessid}`)).json() as StatePage
+    assert.equal(scoped.head, selected.head)
+    const state = await (await fetch(`${base}/state`)).json() as StatePage
+    assert.equal(state.busy, false)
+    await f.finish(sessid)
+    const completed = await (await fetch(`${base}/conversation`)).json() as WireConversation
+    const finalChip = completed.messages.find(message => message.session)!
+    assert.equal(finalChip.id, chip.id)
+    assert.equal(finalChip.session!.status, "terminal")
+    assert.equal(readEvent(f.memory, sessid).kind, "origin")
+  } finally { await server.close(); await f.world.shutdown() }
+})
+
+test("session admission bounds residency without charging ended history or mutating a rejected launch", { timeout: 5000 }, async () => {
+  let turns = 0
+  const f = fixture(async name => name === "root" ? ScriptedModel.say("Chat") : (++turns, parked), 20, 2)
+  try {
+    const first = f.world.launch(f.worker, appendValue(f.memory, {}))
+    await until(() => turns === 1)
+    const head = f.world.head
+    assert.throws(() => f.world.launch(f.worker, appendValue(f.memory, {})), /concurrent computation limit/)
+    assert.ok(f.world.head.equals(head))
+    await f.finish(first)
+    const second = f.world.launch(f.worker, appendValue(f.memory, {}))
+    assert.ok(!second.equals(first))
+    await until(() => turns === 2)
+    await f.finish(second)
+    await f.world.resume()
+    assert.equal(f.world.sessions().length, 3, "both ended histories remain selected")
+  } finally { await f.world.shutdown() }
+})
+
+test("a session exhausts its own budget without failing the chat or another session", { timeout: 5000 }, async () => {
+  let rootTurns = 0, healthyTurns = 0
+  const f = fixture(async (name, context) => {
+    if (name === "root") { rootTurns++; return ScriptedModel.say("Chat") }
+    if (context.argument?.text.includes("exhaust")) return ScriptedModel.call("nonexistent", {})
+    healthyTurns++
+    return parked
+  }, 2)
+  try {
+    const broken = f.world.launch(f.worker, appendValue(f.memory, { exhaust: true }))
+    const healthy = f.world.launch(f.worker, appendValue(f.memory, {}))
+    await until(() => f.world.execution(broken)?.status === "terminal" && healthyTurns === 1)
+    assert.equal(f.world.execution(healthy)?.status, "waiting")
+    assert.equal(rootTurns, 1)
+    assert.equal(f.world.failure, undefined)
+    await f.finish(healthy)
+    await f.world.resume()
+  } finally { await f.world.shutdown() }
+})

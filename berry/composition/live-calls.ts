@@ -37,10 +37,8 @@ export class LiveCalls {
     if (this.#active !== undefined) throw new Error("a call is already active")
     const duration = options.maxDurationMs
     if (duration !== undefined && (!Number.isSafeInteger(duration) || duration < 1 || duration > 30 * 60_000)) throw new Error("call duration must be between 1 ms and 30 minutes")
-    const selected = this.#world.invoke(this.#target, appendValue(this.#memory, { conversation: callHistory(this.#memory, this.#world.head, target => this.#reserved(target)) }))
-    const event = readEvent(this.#memory, selected)
-    if (event.kind !== "selection") throw new Error("voice invocation did not select a frame")
-    const call = new BoundCall(this.#memory, this.#world, event.head, this.#models, options, () => {
+    const sessid = this.#world.launch(this.#target, appendValue(this.#memory, { conversation: callHistory(this.#memory, this.#world.head, target => this.#reserved(target)) }))
+    const call = new BoundCall(this.#memory, this.#world, sessid, this.#models, options, () => {
       if (this.#active === call) this.#active = undefined
     })
     this.#active = call
@@ -50,32 +48,29 @@ export class LiveCalls {
   select(target: Address, registers: Registers): Model | undefined {
     if (!this.#reserved(target)) return undefined
     const call = this.#active
-    if (call !== undefined && registers.frame?.equals(call.identity)) return call
+    if (call !== undefined && registers.frame === undefined && registers.sessid.equals(call.identity)) return call
     // Restoring graph state cannot resurrect a microphone or spend a new grant.
     return { generate: async () => { throw new Error("live computation has no active media owner; only the user's Call control can open media. Do not invoke this descriptor again. Continue any delegated work in its owning computation") } }
   }
 
   modelName(registers: Registers): string | undefined {
     const call = this.#active
-    return call !== undefined && registers.frame?.equals(call.identity) ? call.modelName : undefined
+    return call !== undefined && registers.frame === undefined && registers.sessid.equals(call.identity) ? call.modelName : undefined
   }
 
   #reserved(target: Address): boolean { return target.equals(this.#target) || contextDescriptorAt(this.#memory, target)?.name === this.#name }
 
-  /** A durable frame can survive its socket; recovery never recreates that socket. */
+  /** A durable session can survive its socket; recovery never recreates that socket. */
   async recover(): Promise<void> {
     if (this.#world.busy || this.#active !== undefined) throw new Error("live recovery requires an idle composition")
-    const pending = [...(this.#world.execution()?.children ?? [])]
-    const orphaned: Address[] = []
-    while (pending.length > 0) {
-      const child = pending.pop()!
-      if (this.#reserved(child.tool)) orphaned.push(child.frame)
-      else pending.push(...(this.#world.execution(child.frame)?.children ?? []))
-    }
+    const orphaned = this.#world.sessions().filter(session => {
+      const origin = readEvent(this.#memory, session.sessid)
+      return session.status !== "terminal" && origin.kind === "origin" && this.#reserved(origin.target)
+    }).map(session => session.sessid)
     if (!orphaned.length) return
     const value = appendValue(this.#memory, { status: "ended", reason: "media_owner_lost" })
     const content = appendContent(this.#memory, [{ kind: "data", address: value, mediaType: "application/json" }])
-    for (const frame of orphaned) await this.#world.finish(frame, content, { resume: false })
+    for (const sessid of orphaned) await this.#world.finish(sessid, content, { resume: false })
   }
 
   async shutdown(): Promise<void> { await this.#active?.close() }
@@ -83,7 +78,7 @@ export class LiveCalls {
 
 class BoundCall implements Call, Model {
   readonly identity: Address
-  readonly frame: string
+  readonly sessid: string
   readonly ready: Promise<LiveSession["rate"]>
   readonly modelName: string
   readonly #memory: Memory
@@ -105,7 +100,7 @@ class BoundCall implements Call, Model {
     this.#memory = memory
     this.#world = world
     this.identity = identity
-    this.frame = reference(identity)
+    this.sessid = reference(identity)
     this.#models = models
     this.#options = options
     this.modelName = options.model

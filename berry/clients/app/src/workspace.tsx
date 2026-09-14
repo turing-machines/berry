@@ -156,7 +156,10 @@ export function Workspace({ ui, setUi, onProfile, endpoint }: { ui: UiState; set
         />
       )}
       <View key={presentation} style={styles.row} onLayout={(event) => setContainer(event.nativeEvent.layout.width)}>
-        <View style={styles.center}><ChatPane machine={machine} onMedia={openMedia} onScreen={(address) => {
+        <View style={styles.center}><ChatPane machine={machine} onMedia={openMedia} onSession={sessid => {
+          setDockContent({ kind: "session", sessid, server })
+          setUi(held => ({ ...held, dock: { ...held.dock, open: true } }))
+        }} onScreen={(address) => {
           setDockContent({ kind: "screen", address, server })
           setUi((held) => ({ ...held, dock: { ...held.dock, open: true } }))
         }} /></View>

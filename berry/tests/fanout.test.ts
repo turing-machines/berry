@@ -76,10 +76,10 @@ const evaluate = async (variant: string) => {
   const initial = machine.start(bundle, memory.append(encodeJson({ jobs: fanoutJobs }), []))
   try { await machine.run(32) } finally { watching = false; await ticking }
   if (variant === "host-burst") assert.equal(new Set(stepTurns).size, stepTurns.length, "host I/O runs between every simultaneous Model response application")
-  const stress = checkStress(memory, machine, initial.tag, trace)
+  const stress = checkStress(memory, machine, initial.sessid, trace)
   assert.equal(stress.ok, variant !== "sequential", "stress measures integrity and load independently of model arithmetic")
   assert.equal(stress.artifactOk, !["wrong-total", "missing"].includes(variant))
-  return checkFanout(memory, machine, initial.tag, trace)
+  return checkFanout(memory, machine, initial.sessid, trace)
 }
 
 test("ten invocations of one worker run concurrently in separate frames and join by identity", { timeout: 5_000 }, async () => {

@@ -110,8 +110,8 @@ export class CallSocket {
     this.#earlyAudio = []
     this.#earlyBytes = 0
     clearTimeout(this.#setup)
-    this.#send({ type: "ready", frame: this.#call.frame })
-    this.#logger?.info("call.ready", { frame: this.#call.frame, model, ms: performance.now() - this.#began })
+    this.#send({ type: "ready", sessid: this.#call.sessid })
+    this.#logger?.info("call.ready", { sessid: this.#call.sessid, model, ms: performance.now() - this.#began })
   }
 
   #send(message: Json): void {
@@ -133,7 +133,7 @@ export class CallSocket {
         Promise.resolve().then(() => this.#peer?.close(drain)),
       ])
       const failed = cleanup.some(result => result.status === "rejected")
-      const fields = { code: code ?? "ended", frame: this.#call?.frame, cleanupFailed: failed, ms: performance.now() - this.#began }
+      const fields = { code: code ?? "ended", sessid: this.#call?.sessid, cleanupFailed: failed, ms: performance.now() - this.#began }
       if (code || failed) this.#logger?.warn("call.end", fields)
       else this.#logger?.info("call.end", fields)
       this.#send({ type: "ended", ...(code === undefined ? {} : { code }) })

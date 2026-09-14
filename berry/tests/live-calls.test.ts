@@ -15,7 +15,7 @@ import type { Context, Generation, LiveEvent, LiveOptions, LiveSession, Model } 
 import { LiveFault } from "../model.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
-import { readEvent, decodeContent } from "../processor/record.ts"
+import { decodeContent } from "../processor/record.ts"
 import { MessageTool, SEND_DEFINITION } from "../world/message-tool.ts"
 import { World } from "../world/world.ts"
 import { Composition, FileSystem, ModelCatalog } from "./fixtures/live-models.ts"
@@ -86,7 +86,7 @@ test("redial receives recent chat and spoken history from the graph as setup, wi
     assert.match(history, /observatory/)
     assert.match(history, /northern site decision/)
     assert.match(history, /We chose the northern site/)
-    assert.notEqual(first.frame, second.frame)
+    assert.notEqual(first.sessid, second.sessid)
     assert.equal(sessions[1]!.options.maxDurationMs, undefined, "ordinary calls have no artificial timer")
     await second.close()
   } finally { await f.world.shutdown() }
@@ -119,19 +119,20 @@ test("chat and voice delivery use the same parent and tools; send exposes its pa
   } finally { await f.world.shutdown() }
 })
 
-test("call uses one processor frame, addressed speech and no polling; hangup returns to the parent", { timeout: 5000 }, async () => {
+test("call uses an independent sessid, addressed speech and no polling; hangup preserves the chat", { timeout: 5000 }, async () => {
   let session!: Session
   const f = fixture({ openLive: async (_name, options) => session = new Session(options) })
   try {
     await f.world.resume() // A phone button can start after the last chat answer.
-    const tag = f.machine.registers.tag
+    const sessid = f.machine.registers.sessid
     const events: LiveEvent[] = []
     const call = f.calls.start({ model: "test", onEvent: event => events.push(event) })
     assert.deepEqual(await call.ready, { input: 16_000, output: 24_000 })
     await tick()
-    const frame = f.world.trace().events.find(entry => entry.event.kind === "frame")!
-    assert.equal(call.frame, `sha256:${frame.address}`)
-    assert.ok(f.world.execution(frame.address)!.registers.tag.equals(tag))
+    const origin = f.world.trace().events.find(entry => entry.event.kind === "origin" && entry.event.parent !== undefined)!
+    assert.equal(call.sessid, `sha256:${origin.address}`)
+    assert.ok(!f.world.execution(origin.address)!.registers.sessid.equals(sessid))
+    assert.equal(f.world.working(), false, "the microphone cannot mark the chat as working")
     assert.equal(session.turns, 1)
     await tick()
     assert.equal(session.turns, 1, "yield cannot poll the provider")
@@ -159,7 +160,7 @@ test("call uses one processor frame, addressed speech and no polling; hangup ret
     assert.throws(() => session.options.onInput("Late speech"), /closed/)
     assert.throws(() => call.input(new Uint8Array(2)), /closed/)
     assert.equal(f.world.status, "terminal")
-    assert.equal(f.machine.registers.tag.toString(), tag.toString())
+    assert.equal(f.machine.registers.sessid.toString(), sessid.toString())
     const returned = f.world.trace().events.find(entry => entry.event.kind === "return" && entry.event.source === "machine")
     assert.ok(returned)
   } finally { await f.world.shutdown() }
@@ -258,7 +259,7 @@ test("an interrupted call cannot redial from its saved graph", { timeout: 5000 }
     const call = f.calls.start({ model: "test", onEvent: () => undefined })
     await call.ready
     await tick()
-    await f.world.interrupt()
+    await f.world.shutdown()
     assert.equal(session.closed, 1)
     // New process: same durable graph, no surviving resource owner.
     const restored: Machine = new Machine({ memory: f.memory, heads: f.heads, resultBytes: 16_000,
@@ -273,10 +274,10 @@ test("an interrupted call cannot redial from its saved graph", { timeout: 5000 }
     const recovery = new LiveCalls(f.memory, world, updatedVoice, { openLive: async () => { throw new Error("must not redial") } })
     try {
       await recovery.recover()
-      const frame = world.trace().events.find(entry => entry.event.kind === "frame")!.address
-      assert.equal(world.execution(frame)?.status, "terminal")
+      const sessid = world.trace().events.find(entry => entry.event.kind === "origin" && entry.event.parent !== undefined)!.address
+      assert.equal(world.execution(sessid)?.status, "terminal")
       assert.equal(world.busy, false, "recovery must not start paid parent inference")
-      assert.throws(() => world.acceptTo(frame, [{ kind: "text", text: "Late speech" }]), /closed/)
+      assert.throws(() => world.acceptTo(sessid, [{ kind: "text", text: "Late speech" }]), /closed/)
       await world.resume()
       assert.equal(opens, 1)
       assert.equal(world.status, "terminal")
@@ -311,12 +312,12 @@ test("setup failures and throwing media sinks retire the resource and return the
       if (failure === "sink") assert.equal(session.closed, 1)
       const returns = f.world.trace().events.filter(entry => entry.event.kind === "return" && entry.event.source === "machine")
       assert.equal(returns.length, 1)
-      assert.equal(readEvent(f.memory, f.world.head).kind, "return")
+      assert.equal(f.world.sessions().filter(process => process.status !== "terminal").length, 0)
     } finally { await f.world.shutdown() }
   }
 })
 
-test("the outside invocation door cannot overtake a running model decision", { timeout: 5000 }, async () => {
+test("an independent call can start during a chat decision without replacing its snapshot", { timeout: 5000 }, async () => {
   const entered = deferred<void>()
   const answer = deferred<Generation>()
   let opens = 0
@@ -326,11 +327,14 @@ test("the outside invocation door cannot overtake a running model decision", { t
   try {
     const running = f.world.resume()
     await entered.promise
-    const head = f.world.head
-    assert.throws(() => f.calls.start({ model: "test", onEvent: () => undefined }), /running/)
-    assert.ok(f.world.head.equals(head))
-    assert.equal(opens, 0)
+    const call = f.calls.start({ model: "test", onEvent: () => undefined })
+    await call.ready
+    assert.equal(opens, 1)
     answer.resolve(ScriptedModel.say("Done"))
+    await tick()
+    assert.equal(f.world.status, "terminal")
+    assert.equal(f.world.busy, true)
+    await call.close()
     await running
   } finally { answer.resolve(ScriptedModel.say("Done")); await f.world.shutdown() }
 })

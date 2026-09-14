@@ -20,6 +20,7 @@ import { WebLinkPreviews } from "../adapters/web/link-previews.ts"
 import { WEB_SEARCH_DEFINITION, WebSearch } from "../adapters/web/web-search.ts"
 import { Machine } from "../machine.ts"
 import { MessageTool } from "../world/message-tool.ts"
+import { LaunchTool } from "../world/launch-tool.ts"
 import { Memory } from "../memory/memory.ts"
 import { importBundle } from "../memory/bundle.ts"
 import { LiveCalls, type LiveModels } from "./live-calls.ts"
@@ -225,6 +226,7 @@ class Runtime {
     }, worldFiles)
     const connected: Tool[] = [
       new MessageTool((...args) => machine.send(...args)),
+      new LaunchTool((...args) => machine.launchFrom(...args)),
       this.browsers,
       new Build({
         sources: this.environment.integer("BERRY_BUILD_SOURCES", 1_024),
@@ -291,6 +293,7 @@ class Runtime {
       observe: diagnostics.observe,
       yield: createHostYield(),
       frameSteps: this.environment.integer("BERRY_FRAME_STEPS", 256),
+      maxSessions: this.environment.integer("BERRY_MAX_SESSIONS", 32),
       clock: () => performance.now(),
       // One clock: BERRY_DEADLINE_S counts from the composition's birth; every run under it sees the same instant.
       ...(this.#deadlineAt === undefined ? {} : { deadlineAt: this.#deadlineAt }),
@@ -299,8 +302,8 @@ class Runtime {
     })
     if (bundle === undefined) machine.start()
     else machine.start(bundle, appendValue(memory, options.argument === undefined ? {} : options.argument, "origin argument"))
-    const origin = readEvent(memory, machine.registers.tag)
-    if (origin.kind !== "origin") throw new Error("machine tag is not an origin")
+    const origin = readEvent(memory, machine.registers.sessid)
+    if (origin.kind !== "origin") throw new Error("machine sessid is not an origin")
     try { new ProgramBindings(memory, offered.values()).validate(origin.target) }
     catch (error) {
       void this.#computerTools.revived.then(() => this.#computerTools.shutdown()).catch(() => undefined)

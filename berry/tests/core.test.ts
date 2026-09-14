@@ -202,7 +202,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   assert.deepEqual(system.edges.map(address => readContextDescriptor(memory, address).name).sort(), ["browser-work", "computer-work", "document-work", "messaging-work", "routine-work", "screen-work", "terminal-work"])
   assert.doesNotMatch(text, /\[\[|\{\{|frontmatter|SKILL\.md|Programs:/)
   assert.doesNotMatch(text, /# computer work|# terminal work/, "the catalogue does not inline instructions")
-  assert.equal(closure(memory, root).length, 44, "fifteen descriptors and their systems plus fourteen shared world-tool definitions")
+  assert.equal(closure(memory, root).length, 45, "fifteen descriptors and their systems plus fifteen shared world-tool definitions")
   const processor = new Processor(memory, processorOptions)
   const supplied = argument(memory)
   const origin = processor.origin(root, supplied)
@@ -254,7 +254,7 @@ test("source tool order has no linked meaning", () => {
   assert.deepEqual(linkedDescriptors(left), linkedDescriptors(right))
 })
 
-test("Processor lowers a ContextDescriptor tool to canonical invocation and preserves tag", () => {
+test("Processor lowers a ContextDescriptor tool to canonical invocation and preserves sessid", () => {
   const memory = volatileMemory()
   const child = descriptor(memory, "child", "CHILD")
   const root = descriptor(memory, "root", "ROOT", [child])
@@ -278,7 +278,7 @@ test("Processor lowers a ContextDescriptor tool to canonical invocation and pres
   const frameEvent = readEvent(memory, frame)
   assert.equal(frameEvent.kind, "frame")
   assert.equal(processor.compile(frame).request, frameEvent.kind === "frame" ? requestId(frameEvent.request, frameEvent.slot) : undefined)
-  assert.equal(childRegisters.tag.toString(), origin.toString())
+  assert.equal(childRegisters.sessid.toString(), origin.toString())
   assert.equal(computationStart(childRegisters).toString(), frame.toString())
   const childContext = processor.compile(frame)
   assert.equal(systemOf(childContext), "CHILD")
@@ -1146,13 +1146,13 @@ test("Machine resumes after launch and each child arrival", async () => {
     resultBytes: processorOptions.resultBytes,
     model: (target) => target.equals(a) ? childA : target.equals(b) ? childB : rootModel,
   })
-  const origin = machine.start(exportBundle(source, root), argument(memory)).tag
+  const origin = machine.start(exportBundle(source, root), argument(memory)).sessid
   machine.input([{ kind: "text", text: "run" }])
   const result = await machine.run(8)
 
   assert.equal(result.steps, 6)
   assert.equal(machine.status, "terminal")
-  assert.equal(machine.registers.tag.toString(), origin.toString())
+  assert.equal(machine.registers.sessid.toString(), origin.toString())
   assert.equal(messageText(machine.compile().messages.at(-1)), "ROOT_DONE")
   const results = resultMessages(machine.compile())
   assert.match(messageText(results[0]), /B_DONE/)

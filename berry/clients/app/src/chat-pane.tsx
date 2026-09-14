@@ -13,16 +13,18 @@ import { screenReport } from "./screen-report.ts"
 
 const TAIL_GAP = 64
 
-export const ChatPane = ({ machine, onMedia, onScreen }: Readonly<{
+export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = false }: Readonly<{
   machine: MachineHandle
   onMedia(entries: readonly MediaEntry[], index: number): void
   onScreen(address: string): void
+  onSession?(sessid: string): void
+  readOnly?: boolean
 }>) => {
   const scroll = useRef<ScrollView>(null)
   const following = useRef(true)
   const lastOffset = useRef(0)
   const [atTail, setAtTail] = useState(true)
-  const [composerHeight, setComposerHeight] = useState(76)
+  const [composerHeight, setComposerHeight] = useState(readOnly ? 0 : 76)
   const messages = machine.conversation?.messages ?? []
   const results = useMemo(() => new Map(messages.flatMap((message) => message.role === "tool" ? [[message.call, message] as const] : [])), [messages])
   const entries = useMemo(() => feedRows(messages), [messages])
@@ -67,7 +69,7 @@ export const ChatPane = ({ machine, onMedia, onScreen }: Readonly<{
         {machine.conversation !== undefined && messages.length === 0 && <Text style={styles.empty}>The machine is ready.</Text>}
         {entries.map(entry => entry.kind === "calls"
           ? <ToolActivity key={`calls:${entry.id}`} calls={entry.calls} results={results} busy={machine.busy} />
-          : <FeedRow key={`message:${entry.id}`} message={entry.message} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />)}
+          : <FeedRow key={`message:${entry.id}`} message={entry.message} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />)}
         {machine.error !== undefined && <Text selectable style={styles.error}>{machine.error}</Text>}
       </ScrollView>
       <View style={styles.status}>
@@ -83,7 +85,7 @@ export const ChatPane = ({ machine, onMedia, onScreen }: Readonly<{
           <Ionicons name="arrow-down" size={15} color={color.ink} />
         </Pressable>
       )}
-      <Composer busy={machine.busy} callUrl={machine.callUrl} onSend={machine.send} onStop={machine.interrupt} onHeight={setComposerHeight} />
+      {!readOnly && <Composer busy={machine.busy} callUrl={machine.callUrl} onSend={machine.send} onStop={machine.interrupt} onHeight={setComposerHeight} />}
     </View>
   )
 }

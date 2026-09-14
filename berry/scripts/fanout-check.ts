@@ -30,7 +30,7 @@ const numericValue = (value: unknown): number => {
   return held
 }
 
-export const checkFanout = (memory: Memory, machine: Machine, tag: Address, trace: readonly (MachineTrace | ProcessorTrace)[]) => {
+export const checkFanout = (memory: Memory, machine: Machine, sessid: Address, trace: readonly (MachineTrace | ProcessorTrace)[]) => {
   const checks: Record<string, Readonly<{ ok: boolean; error?: string }>> = {}
   const check = (name: string, run: () => void): void => {
     try { run(); checks[name] = { ok: true } } catch (error) {
@@ -58,7 +58,7 @@ export const checkFanout = (memory: Memory, machine: Machine, tag: Address, trac
     assert.equal(typeof record["id"], "string")
     return { id: record["id"] as string, value: numericValue(record["value"]) }
   }
-  const origin = readEvent(memory, tag)
+  const origin = readEvent(memory, sessid)
   assert.equal(origin.kind, "origin")
   if (origin.kind !== "origin") throw new Error("fanout origin is missing")
   const input = object(read(origin.argument))
@@ -87,7 +87,7 @@ export const checkFanout = (memory: Memory, machine: Machine, tag: Address, trac
   let results: ReturnType<typeof resultValue>[] = []
   check("terminal", () => {
     assert.equal(machine.status, "terminal")
-    assert.ok(machine.registers.tag.equals(tag))
+    assert.ok(machine.registers.sessid.equals(sessid))
   })
   check("aggregate", () => {
     const terminal = readEvent(memory, machine.head)

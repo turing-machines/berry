@@ -50,7 +50,7 @@ export const contextDescriptorData = (definition: ToolDefinition, system: number
 }
 
 /** Optional interpretation; storage faults must not become a failed role match. */
-export const contextDescriptorAt = (memory: Memory, address: Address): ContextDescriptor | undefined => {
+export const contextDescriptorAt = (memory: Pick<Memory, "get">, address: Address): ContextDescriptor | undefined => {
   const block = memory.get(address)
   if (block === undefined || block.edges.length === 0) return undefined
   const data = block.data()
@@ -78,7 +78,7 @@ export const routinesOf = (memory: Memory, descriptor: ContextDescriptor): reado
   descriptor.tools.filter((address) => contextDescriptorAt(memory, address) !== undefined)
 
 /** Execution requires the same interpretation used to project available targets. */
-export const readContextDescriptor = (memory: Memory, address: Address): ContextDescriptor => {
+export const readContextDescriptor = (memory: Pick<Memory, "get">, address: Address): ContextDescriptor => {
   const descriptor = contextDescriptorAt(memory, address)
   if (descriptor === undefined) throw new Error(`invalid context descriptor: ${address}`)
   return descriptor

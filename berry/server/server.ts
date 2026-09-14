@@ -14,6 +14,8 @@ import type { AccessPolicy, AccessDecision } from "./access.ts"
 import type { Logger } from "../utils/log.ts"
 import { Address } from "../memory/address.ts"
 import type { ContentItem, Event, OutputItem } from "../processor/record.ts"
+import { readEvent } from "../processor/record.ts"
+import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import type { InputContent } from "../processor/processor.ts"
 import type { World } from "../world/world.ts"
 import { answer, fault, headers } from "./answer.ts"
@@ -70,8 +72,8 @@ const queryAddress = (value: string | null): Address => {
   }
 }
 
-const contextPage = (world: World): WireContext => {
-  const context = world.compile()
+const contextPage = (world: World, sessid?: Address): WireContext => {
+  const context = world.compile(sessid)
   const media = (address: string | undefined) => {
     if (address === undefined) return {}
     const block = world.read(queryAddress(address))
@@ -106,9 +108,9 @@ const traceItem = (item: OutputItem): WireTraceItem => item.kind === "invoke"
   : traceContentItem(item)
 
 const traceEvent = (event: Event): WireTraceEvent => {
-  if (event.kind === "origin") return { kind: event.kind, target: event.target.toString(), argument: event.argument.toString() }
+  if (event.kind === "origin") return { kind: event.kind, target: event.target.toString(), argument: event.argument.toString(), ...(event.parent === undefined ? {} : { parent: event.parent.toString() }) }
   if (event.kind === "frame") return { kind: event.kind, request: event.request.toString(), slot: event.slot }
-  if (event.kind === "selection") return { kind: event.kind, predecessor: event.predecessor.toString(), head: event.head.toString() }
+  if (event.kind === "selection" || event.kind === "session") return { kind: event.kind, predecessor: event.predecessor.toString(), head: event.head.toString() }
   if (event.kind === "input") return { kind: event.kind, predecessor: event.predecessor.toString(), content: event.content.map(traceContentItem), ...(event.contentAddress === undefined ? {} : { contentAddress: event.contentAddress.toString() }), ...(event.source === undefined ? {} : { source: event.source }) }
   if (event.kind === "observation" || event.kind === "base") return { kind: event.kind, predecessor: event.predecessor.toString(), value: event.value.toString() }
   if (event.kind === "rejection") return { kind: event.kind, predecessor: event.predecessor.toString(), reason: event.reason }
@@ -484,7 +486,7 @@ export class BerryServer {
       return
     }
     if (route === "GET /state") {
-      answer(response, 200, this.#state(), { "cache-control": "no-store" })
+      answer(response, 200, this.#state(url.searchParams.has("sessid") ? queryAddress(url.searchParams.get("sessid")) : undefined), { "cache-control": "no-store" })
       return
     }
     if (route === "GET /trace") {
@@ -492,11 +494,18 @@ export class BerryServer {
       return
     }
     if (route === "GET /compile") {
-      answer(response, 200, contextPage(this.#world), { "cache-control": "no-store" })
+      answer(response, 200, contextPage(this.#world, url.searchParams.has("sessid") ? queryAddress(url.searchParams.get("sessid")) : undefined), { "cache-control": "no-store" })
       return
     }
     if (route === "GET /conversation") {
-      answer(response, 200, new Conversation(this.#world).page(), { "cache-control": "no-store" })
+      const sessid = url.searchParams.has("sessid") ? queryAddress(url.searchParams.get("sessid")) : undefined
+      const selected = this.#world.execution(sessid)
+      if (selected === undefined || selected.registers.frame !== undefined) { fault(response, 404, "session_absent"); return }
+      answer(response, 200, new Conversation(this.#world).page(selected.registers.head, this.#sessions()), { "cache-control": "no-store" })
+      return
+    }
+    if (route === "GET /sessions") {
+      answer(response, 200, this.#sessions(), { "cache-control": "no-store" })
       return
     }
     if (route === "GET /screen" || route === "GET /screen/data" || route === "GET /screen/frame") {
@@ -607,11 +616,22 @@ export class BerryServer {
     fault(response, 404, "route_absent")
   }
 
-  #state(): StatePage {
+  #sessions() {
+    const memory = { get: (address: Address) => this.#world.read(address) }
+    return this.#world.sessions().map(session => {
+      const origin = readEvent(memory, session.sessid)
+      if (origin.kind !== "origin") throw new Error("session sessid must name its origin")
+      return { sessid: session.sessid.toString(), head: session.head.toString(), name: readContextDescriptor(memory, origin.target).name, status: session.status, busy: session.busy }
+    })
+  }
+
+  #state(sessid?: Address): StatePage {
+    const selected = this.#world.execution(sessid)
+    if (selected === undefined || selected.registers.frame !== undefined) throw new Error("session is outside this machine")
     return {
-      head: this.#world.head.toString(),
-      busy: this.#world.busy,
-      status: this.#world.status,
+      head: selected.registers.head.toString(),
+      busy: this.#world.working(sessid),
+      status: selected.status,
       model: this.#models?.current() ?? null,
       models: this.#models?.names() ?? [],
       ...(this.#options.runtime === undefined ? {} : { identity: this.#options.runtime.identity, generation: this.#options.runtime.generation }),
@@ -626,7 +646,7 @@ export class BerryServer {
       ...state,
       head: trace.registers.head.toString(),
       base: trace.registers.base.toString(),
-      tag: trace.registers.tag.toString(),
+      sessid: trace.registers.sessid.toString(),
       ...(trace.registers.frame === undefined ? {} : { frame: trace.registers.frame.toString() }),
       events: trace.events.map(({ address, event }) => ({ address: address.toString(), event: traceEvent(event) })),
     }

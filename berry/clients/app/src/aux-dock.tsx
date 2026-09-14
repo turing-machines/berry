@@ -6,10 +6,11 @@ import { StatePanel } from "./state-panel.tsx"
 import { ScreenPane } from "./screen-pane"
 import { BrowserPane } from "./browser-pane.tsx"
 import { ScreensPane } from "./screens-pane.tsx"
+import { SessionPane } from "./session-pane.tsx"
 import { color, themedStyles } from "./theme"
 import type { MachineHandle } from "./use-machine.ts"
 
-export type DockContent = Readonly<{ kind: "state" }> | Readonly<{ kind: "screens"; server: string }> | Readonly<{ kind: "browser"; server: string }> | Readonly<{ kind: "screen"; address: string; server: string }> | Readonly<{ kind: "media"; entries: readonly MediaEntry[]; index: number }>
+export type DockContent = Readonly<{ kind: "state" }> | Readonly<{ kind: "session"; sessid: string; server: string }> | Readonly<{ kind: "screens"; server: string }> | Readonly<{ kind: "browser"; server: string }> | Readonly<{ kind: "screen"; address: string; server: string }> | Readonly<{ kind: "media"; entries: readonly MediaEntry[]; index: number }>
 
 export const AuxDock = ({ content, machine, onClose, onContent }: Readonly<{
   content: DockContent
@@ -21,7 +22,7 @@ export const AuxDock = ({ content, machine, onClose, onContent }: Readonly<{
     <View style={styles.tabs}>
       <View style={styles.tab}>
         <Ionicons name={content.kind === "state" ? "options-outline" : "document-outline"} size={13} color={color.inkSecondary} />
-        <Text numberOfLines={1} style={styles.tabText}>{content.kind === "state" ? "State" : content.kind === "screen" || content.kind === "screens" ? "Screens" : content.kind === "browser" ? "Browser" : content.entries[content.index]?.name ?? content.entries[content.index]?.mediaType ?? "Data"}</Text>
+        <Text numberOfLines={1} style={styles.tabText}>{content.kind === "state" ? "State" : content.kind === "session" ? "Conversation" : content.kind === "screen" || content.kind === "screens" ? "Screens" : content.kind === "browser" ? "Browser" : content.entries[content.index]?.name ?? content.entries[content.index]?.mediaType ?? "Data"}</Text>
       </View>
       {content.kind === "media" && content.entries[content.index] !== undefined && <Pressable accessibilityLabel="Download file" onPress={() => { const entry = content.entries[content.index]; if (entry !== undefined) void clientEnvironment.download(downloadUri(entry)).catch(error => Alert.alert("Download failed", error instanceof Error ? error.message : "Please try again.")) }} hitSlop={7} style={styles.close}>
         <Ionicons name="download-outline" size={16} color={color.inkSecondary} />
@@ -30,7 +31,7 @@ export const AuxDock = ({ content, machine, onClose, onContent }: Readonly<{
         <Ionicons name="chevron-forward" size={16} color={color.inkSecondary} />
       </Pressable>
     </View>
-    {content.kind === "state" ? <StatePanel machine={machine} /> : content.kind === "screens" ? <ScreensPane server={content.server} head={machine.head} /> : content.kind === "browser" ? <BrowserPane server={content.server} /> : content.kind === "screen" ? <ScreenPane key={`${content.server}/${content.address}`} server={content.server} address={content.address} /> : (
+    {content.kind === "state" ? <StatePanel machine={machine} /> : content.kind === "session" ? <SessionPane key={`${content.server}/${content.sessid}`} server={content.server} sessid={content.sessid} onContent={onContent} /> : content.kind === "screens" ? <ScreensPane server={content.server} head={machine.head} /> : content.kind === "browser" ? <BrowserPane server={content.server} /> : content.kind === "screen" ? <ScreenPane key={`${content.server}/${content.address}`} server={content.server} address={content.address} /> : (
       <View style={styles.media}>
         {content.entries[content.index] === undefined ? null : <MediaPane entry={content.entries[content.index]} />}
         {content.entries.length > 1 && (

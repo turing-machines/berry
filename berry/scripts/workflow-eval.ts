@@ -107,7 +107,7 @@ for (const [index, name] of models.entries()) {
     execution = diagnostics.summary()
     const generations = trace.filter((event) => event.kind === "machine.model").length
     log.info("eval.verify", { head: machine.head.toString(), steps: generations })
-    const checked = recursion ? checkRecursion(memory, machine, initial.tag, trace, 4) : stress ? checkStress(memory, machine, initial.tag, trace) : fanout ? checkFanout(memory, machine, initial.tag, trace) : checkWorkflow(memory, machine, initial.tag, trace)
+    const checked = recursion ? checkRecursion(memory, machine, initial.sessid, trace, 4) : stress ? checkStress(memory, machine, initial.sessid, trace) : fanout ? checkFanout(memory, machine, initial.sessid, trace) : checkWorkflow(memory, machine, initial.sessid, trace)
     if (injectAddressTypo) {
       assert.ok(trace.some((event) => event.kind === "processor.rejection" && event.reason.includes("nearby visible reference")), "injected typo must produce a visible-address hint")
       assert.ok(trace.some((event) => event.kind === "machine.tool.begin"), "the Model must recover to a valid tool invocation")

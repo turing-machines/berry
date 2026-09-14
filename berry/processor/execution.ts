@@ -25,13 +25,14 @@ export const standingReturn = (memory: Memory, head: Address, read: EventReader 
   while (cursor !== undefined) {
     const event = read(cursor)
     if (event.kind === "return") return event
-    if (event.kind !== "result" && event.kind !== "selection") return undefined
+    if (event.kind !== "result" && event.kind !== "selection" && event.kind !== "session") return undefined
     cursor = predecessor(memory, event, read)
   }
   return undefined
 }
 
 export type Child = ToolInvocation & Readonly<{ frame: Address; head: Address }>
+export type Session = Readonly<{ sessid: Address; head: Address }>
 export type PendingTool = ToolInvocation & Readonly<{ execute: Tool["execute"] }>
 export type ProcessorStatus = "terminal" | "waiting" | "ready"
 type Execution = Readonly<{
@@ -41,6 +42,7 @@ type Execution = Readonly<{
   awaitingInput: boolean
   unresolved: ReadonlyMap<string, ToolInvocation>
   children: ReadonlyMap<string, Child>
+  sessions: ReadonlyMap<string, Session>
   tools: ReadonlyMap<string, PendingTool>
 }>
 
@@ -57,6 +59,7 @@ class Projection {
   awaitingInput = false
   readonly unresolved = new Map<string, ToolInvocation>()
   readonly children = new Map<string, Child>()
+  readonly sessions = new Map<string, Session>()
   readonly tools = new Map<string, PendingTool>()
   readonly selected = new Map<string, string>()
   readonly requests = new Map<string, Request>()
@@ -171,6 +174,25 @@ export class ExecutionIndex {
       })
     }
     if (event.kind === "selection") this.#select(prior, event.head, read)
+    if (event.kind === "session") {
+      if (current.frame !== undefined) throw new Error("session selection belongs to the machine root")
+      const history = []
+      let cursor = event.head
+      for (;;) {
+        const entry = read(cursor)
+        history.push({ address: cursor, event: entry })
+        if (entry.kind === "origin") {
+          if (entry.parent === undefined || cursor.equals(current.sessid)) throw new Error("session selection requires a distinct originated session")
+          const previous = prior.sessions.get(cursor.toString())
+          if (previous === undefined ? !event.head.equals(cursor) : event.head.equals(previous.head) || !history.some(item => item.address.equals(previous.head))) throw new Error("session selection must extend its standing trajectory")
+          prior.sessions.set(cursor.toString(), { sessid: cursor, head: event.head })
+          break
+        }
+        const parent = predecessor(this.#memory, entry, read)
+        if (parent === undefined) throw new Error("session has no origin")
+        cursor = parent
+      }
+    }
     if (event.kind === "result") {
       const id = requestId(event.request, event.slot)
       const invocation = prior.unresolved.get(id)

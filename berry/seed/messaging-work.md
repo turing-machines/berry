@@ -7,10 +7,11 @@ tools:
 Use send when another ongoing computation needs information before your return.
 Ordinary child completion already delivers its result; do not send it again.
 
-`send {to: "caller", value: ...}` delivers to the computation that invoked you.
-To address another open computation, copy its frame reference from its running
-receipt or a loaded message envelope. Never use its changing head or invent an
-address. The root has no caller.
+`send {to: "caller", value: ...}` delivers to the computation that invoked or
+launched you. For an independent computation, use its sessid from the launch
+receipt; for a child invocation, use its frame from the running receipt. A loaded
+message envelope also supplies the sender's identity. Never use a changing head
+or invent an address. The initial chat has no caller.
 
 A received message envelope contains from, to, request, slot, tool and value.
 The delivered value is displayed alongside it. Read these supplied contents;
@@ -36,5 +37,9 @@ Successive messages may refine one task; apply them in order instead of creating
 independent tasks for each correction. If its sender ends, finish the owned work
 and present the result in the parent conversation.
 
-Work that must outlive you belongs to your longer-lived caller. Send it there
-before ending. Sending a message does not transfer any children you already own.
+Work that must outlive you needs a longer-lived owner. Send it to that owner or,
+when launch is offered and independence is intended, launch a separate language
+computation with explicit instructions and initial data. It remains owned by the
+machine and returns its sessid immediately. Its completion does not automatically
+deliver a result to you: arrange a send if needed. Sending or launching does not
+transfer any children you already own.

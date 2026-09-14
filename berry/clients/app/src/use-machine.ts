@@ -1,7 +1,6 @@
 import { errorMessage } from "../../../utils/errors.cjs"
-import { parseJson } from "../../../utils/parse-json.cjs"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import type { Notification, StatePage, WireContext, WireConversation, WireInputPart, WireJson, WireBrowser } from "../../../server/wire.ts"
+import type { StatePage, WireContext, WireConversation, WireInputPart, WireJson, WireBrowser } from "../../../server/wire.ts"
 import { Api } from "./api.ts"
 import { HEARTBEAT_TIMEOUT_MS } from "../../../server/wire.ts"
 import { clientEnvironment } from "./client-environment"
@@ -33,9 +32,9 @@ export type MachineHandle = Readonly<{
 
 const empty: StatePage = { head: "", busy: false, status: "ready", model: null, models: [] }
 
-export const useMachine = (url: string): MachineHandle => {
+export const useMachine = (url: string, sessid?: string): MachineHandle => {
   const active = useActive()
-  const api = useMemo(() => new Api(url), [url])
+  const api = useMemo(() => new Api(url, sessid), [url, sessid])
   const [state, setState] = useState<StatePage>(empty)
   const [context, setContext] = useState<WireContext>()
   const [conversation, setConversation] = useState<WireConversation>()
@@ -105,13 +104,10 @@ export const useMachine = (url: string): MachineHandle => {
         setLive(true)
         void refresh()
       }
-      current.onmessage = (event) => {
+      current.onmessage = () => {
         if (disposed) return
         alive()
-        try {
-          const notification = parseJson(String(event.data)) as Notification | StatePage
-          if ("kind" in notification && notification.kind === "activity") setState((held) => ({ ...held, busy: notification.busy }))
-        } catch { /* A subsequent snapshot is authoritative. */ }
+        // Machine-wide activity is a wakeup, never the selected session status.
         void refresh()
       }
       current.onerror = () => { if (!disposed) setLive(false); current.close() }

@@ -10,7 +10,7 @@ import { REASONING_WALL_REASON, REASONING_WALL_CAUSE, EMPTY_STOP_CAUSE, CUT_WORD
 import { compile as compileContext, MEDIA_WINDOW_BYTES, type Compiled } from "./compile.ts"
 import { appendContent, appendEvent, decodeContent, eventReader, isInvocation, isOutputContent, requestId, type Content, type Data, type EventReader, type Invocation, type OutputItem } from "./record.ts"
 import { line, predecessor, registers, type Line, type Registers } from "./registers.ts"
-import { ExecutionIndex, standingReturn, type Child, type PendingTool, type ProcessorStatus } from "./execution.ts"
+import { ExecutionIndex, standingReturn, type Child, type Session, type PendingTool, type ProcessorStatus } from "./execution.ts"
 export type { Child, PendingTool, ProcessorStatus } from "./execution.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
 import { decodeInvocation, CALL_NAME, materialize, visibleAddress, ToolSet, type Tool, type ToolInvocation, singleIntent } from "./invocation.ts"
@@ -41,7 +41,7 @@ export const LAST_GENERATION_CALL_REASON = "this is the frame's last admitted ge
 export type ProcessorTrace =
   | Readonly<{ kind: "processor.origin"; head: string; target: string; argument: string }>
   | Readonly<{ kind: "processor.input"; before: string; after: string }>
-  | Readonly<{ kind: "processor.step.begin"; head: string; tag: string; frame?: string }>
+  | Readonly<{ kind: "processor.step.begin"; head: string; sessid: string; frame?: string }>
   | Readonly<{ kind: "processor.context"; head: string; messages: number; visibleAddresses: number }>
   | Readonly<{ kind: "processor.output"; address: string; kinds: readonly string[]; invocations: readonly Readonly<{ tool: string; argument: string; name: string }>[] }>
   | Readonly<{ kind: "processor.return"; address: string; value: string }>
@@ -69,7 +69,7 @@ export type InputContent = readonly (
   | Readonly<{ kind: "data"; data: Uint8Array; mediaType: string }>
 )[]
 
-export type StandingState = Readonly<{ historyLength: number; registers: Registers; status: ProcessorStatus; awaitingInput: boolean; children: readonly Child[]; tools: readonly PendingTool[] }>
+export type StandingState = Readonly<{ historyLength: number; registers: Registers; status: ProcessorStatus; awaitingInput: boolean; children: readonly Child[]; sessions: readonly Session[]; tools: readonly PendingTool[] }>
 
 export type ProcessorState = StandingState & (
   | Readonly<{ status: "terminal" }>
@@ -117,11 +117,19 @@ export class Processor {
     this.#observe = observeSafely(options.observe)
   }
 
-  origin(target: Address, argument: Address): Address {
+  origin(target: Address, argument: Address, parent?: Address): Address {
     readContextDescriptor(this.#memory, target)
-    const head = appendEvent(this.#memory, { kind: "origin", target, argument })
+    if (parent !== undefined) this.registers(parent)
+    const head = appendEvent(this.#memory, { kind: "origin", target, argument, ...(parent === undefined ? {} : { parent }) })
     this.#observe?.({ kind: "processor.origin", head: head.toString(), target: target.toString(), argument: argument.toString() })
     return head
+  }
+
+  selectSession(root: Address, head: Address): Address {
+    if (this.registers(head).frame !== undefined) throw new Error("session selection requires a session head, not a nested frame")
+    const selected = appendEvent(this.#memory, { kind: "session", predecessor: root, head })
+    this.execution(selected)
+    return selected
   }
 
   input(head: Address, content: InputContent, source?: "machine"): Address {
@@ -185,7 +193,7 @@ export class Processor {
         if (seen.has(entry.address.toString())) continue
         seen.add(entry.address.toString())
         events.push(entry)
-        if (entry.event.kind === "selection") visit(line(this.#memory, entry.event.head, read))
+        if (entry.event.kind === "selection" || entry.event.kind === "session") visit(line(this.#memory, entry.event.head, read))
       }
     }
     visit(root)
@@ -199,7 +207,7 @@ export class Processor {
   #standing(head: Address, read: EventReader): StandingState {
     const projection = this.#execution.observe(head, read)
     const { current, length: historyLength, status } = projection
-    return Object.freeze({ historyLength, registers: current, status, awaitingInput: projection.awaitingInput, children: Object.freeze([...projection.children.values()]), tools: Object.freeze([...projection.tools.values()]) })
+    return Object.freeze({ historyLength, registers: current, status, awaitingInput: projection.awaitingInput, children: Object.freeze([...projection.children.values()]), sessions: Object.freeze([...projection.sessions.values()]), tools: Object.freeze([...projection.tools.values()]) })
   }
 
   state(head: Address): ProcessorState {
@@ -236,8 +244,8 @@ export class Processor {
       let unread = false
       while (cursor !== undefined && !cursor.equals(state.registers.head)) {
         const event = read(cursor)
-        if (event.kind !== "selection" && event.kind !== "input" && event.kind !== "result") throw new Error("generation cannot overtake another decision")
-        unread ||= event.kind !== "selection"
+        if (event.kind !== "selection" && event.kind !== "session" && event.kind !== "input" && event.kind !== "result") throw new Error("generation cannot overtake another decision")
+        unread ||= event.kind !== "selection" && event.kind !== "session"
         cursor = predecessor(this.#memory, event, read)
       }
       if (cursor === undefined) throw new Error("generation head does not extend its snapshot")
@@ -247,7 +255,7 @@ export class Processor {
 
   #step(state: Extract<ProcessorState, { status: "ready" }>, generation: Generation, head: Address, unread: boolean): Address {
     const { registers: before, compiled } = state
-    this.#observe?.({ kind: "processor.step.begin", head: before.head.toString(), tag: before.tag.toString(), ...(before.frame === undefined ? {} : { frame: before.frame.toString() }) })
+    this.#observe?.({ kind: "processor.step.begin", head: before.head.toString(), sessid: before.sessid.toString(), ...(before.frame === undefined ? {} : { frame: before.frame.toString() }) })
     let items: OutputItem[]
     let continuation: Readonly<{ continuation?: Data }> = {}
     const draft = generation.draft === undefined ? undefined : this.#memory.append(generation.draft, [])

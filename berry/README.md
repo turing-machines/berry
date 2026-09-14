@@ -362,7 +362,7 @@ open child/handler + completion --Machine--> result + current head
 Processor registers are derived from the selected graph line:
 
 ```text
-{ head, base, tag, frame? }
+{ head, base, sessid, frame? }
 ```
 
 `base` is the inclusive beginning of the message window; `head` is its current
@@ -371,7 +371,7 @@ a boundary change on the same computation line, preserving execution ownership
 and complete tool exchanges. Replaying the graph restores the chosen window.
 An explicitly inherited child base exposes the caller's frozen window while
 the child's own frame retains execution ownership.
-`tag` is the computation-space identifier analogous to an ASID. Context frames
+`sessid` is the computation-space identifier analogous to an ASID. Context frames
 inherit it. Model selection is Machine scheduling state and is never embedded
 in a Block, Bundle, register, or invocation.
 
@@ -1012,7 +1012,7 @@ Workflow eval writes a per-model `.jsonl`, `.summary.json`, and selected-head
 `.bundle` into `EVAL_DIR` (a fresh temporary directory by default). Use a fresh
 directory for each evaluation. The Bundle preserves execution data for offline
 inspection, including when a run fails. Success requires terminal state with
-the original tag, one result per recorded invocation, and the correct final
+the original sessid, one result per recorded invocation, and the correct final
 artifact bytes with the three root invocation result edges. The path to that
 result is stochastic: call counts, fanout, depth, retries, intermediate wording,
 and exact final-response spelling are not acceptance gates. Recoverable errors,

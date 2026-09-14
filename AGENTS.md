@@ -16,7 +16,7 @@ frozen canon.
 
 Berry has two irreducible halves: append-only graph Memory and Processor
 execution over it. Memory contains immutable, content-addressed Blocks. A
-computation's complete register state is `head`, `tag`, and
+computation's complete register state is `head`, `sessid`, and
 optional `frame`; it is derived from the standing graph. Machine owns
 lifecycle, World is the outside door, and clients render public projections.
 
@@ -58,7 +58,8 @@ by Git, and must never be committed or hand-edited.
    ContextDescriptor targets use request → fork → join; connected tool targets
    use request → handler → result. Each result lands exactly once as it arrives,
    and the caller Model resumes after its complete native tool-call batch.
-   Only a processor-minted frame opens a computation.
+   Processor mints frames within a computation space and origins for independent
+   spaces. Machine schedules both through the same execution mechanism.
 4. The first machine-start argument and each invocation argument are arguments,
    rendered once as the computation's first user message. World input remains
    a distinct ordinary user message.

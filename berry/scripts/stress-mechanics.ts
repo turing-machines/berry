@@ -97,7 +97,7 @@ const runMs = performance.now() - started
 const cpu = process.cpuUsage(cpuStarted)
 delay.disable()
 const runCounts = { ...counts }
-const report = checkStress(memory, machine, initial.tag, trace)
+const report = checkStress(memory, machine, initial.sessid, trace)
 assert.equal(report.jobCount, count, "restored workload must match EVAL_WORKERS")
 const priorCrash = join(directory, "crash.json")
 let exportError: string | undefined

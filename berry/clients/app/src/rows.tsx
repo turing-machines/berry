@@ -73,15 +73,27 @@ const Content = ({ parts, files = [], assistant, source, onMedia, onScreen, addr
   return <>{words}<Gallery entries={shown} onOpen={index => { const entry = shown[index]; if (entry !== undefined) openAttachment(entry.address) }} /><LinkPreviews text={parts.flatMap(part => part.kind === "text" ? [part.text] : []).join("\n")} load={linkPreview} /></>
 }
 
-export const FeedRow = ({ message, source, onMedia, onScreen, answers, onReport, linkPreview }: Readonly<{
+export const FeedRow = ({ message, source, onMedia, onScreen, onSession, answers, onReport, linkPreview }: Readonly<{
   linkPreview: PreviewLoader
   message: WireMessage
+  onSession?(sessid: string): void
   source(address: string): string
   onMedia(entries: readonly MediaEntry[], index: number): void
   onScreen(address: string): void
   answers: readonly WireJson[]
   onReport(address: string, event: WireJson): void
 }>) => {
+  if (message.session) {
+    const session = message.session
+    return <Pressable style={styles.work} accessibilityLabel={`Open ${session.name} conversation`} onPress={() => onSession?.(session.sessid)}>
+      <View style={styles.workHead}>
+        <Ionicons name="chatbubbles-outline" size={15} color={color.accent} />
+        <Text style={styles.workLabel}>{session.name}</Text>
+        <Text style={styles.pending}>{session.status === "terminal" ? "Ended" : session.busy ? "Working" : "Waiting"}</Text>
+        <Ionicons name="open-outline" size={13} color={color.inkMuted} />
+      </View>
+    </Pressable>
+  }
   if ("source" in message && message.source === "machine") return null
   const report = screenReport(message)
   if (report !== undefined) return <Disclosure label={report.fault === undefined ? "Screen interaction" : "Screen error"} detail={JSON.stringify(report.event ?? report.fault, null, 2)} />

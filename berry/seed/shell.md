@@ -6,6 +6,7 @@ parameters:
   additionalProperties: true
 tools:
   - send
+  - launch
   - language
   - workflow
   - compact

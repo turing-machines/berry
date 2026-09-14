@@ -32,6 +32,7 @@ export type WireMessage = (
   | Readonly<{ role: "tool"; call: string; address: string; content: readonly WirePart[] }>
 ) & Readonly<{
   address?: string
+  session?: WireSession
   /** Display references from the standing message value, outside model media limits. */
   media?: readonly Extract<WirePart, { kind: "data" }>[]
   /** Observed file versions available to explicit links in this message. */
@@ -59,6 +60,8 @@ export type WireConversation = Readonly<{
   addresses: readonly string[]
 }>
 
+export type WireSession = Readonly<{ sessid: string; head: string; name: string; status: "terminal" | "waiting" | "ready"; busy: boolean }>
+
 export type StatePage = Readonly<{
   identity?: string
   generation?: string
@@ -80,7 +83,8 @@ export type WireTraceItem =
   | Readonly<{ kind: "invoke"; tool: string; argument: string }>
 
 export type WireTraceEvent =
-  | Readonly<{ kind: "origin"; target: string; argument: string }>
+  | Readonly<{ kind: "origin"; target: string; argument: string; parent?: string }>
+  | Readonly<{ kind: "session"; predecessor: string; head: string }>
   | Readonly<{ kind: "frame"; request: string; slot: number }>
   | Readonly<{ kind: "selection"; predecessor: string; head: string }>
   | Readonly<{ kind: "input"; predecessor: string; content: readonly WireTraceContentItem[]; contentAddress?: string; source?: "machine" }>
@@ -94,7 +98,7 @@ export type WireTraceEvent =
 export type TracePage = Readonly<{
   head: string
   base: string
-  tag: string
+  sessid: string
   frame?: string
   busy: boolean
   status: "terminal" | "waiting" | "ready"

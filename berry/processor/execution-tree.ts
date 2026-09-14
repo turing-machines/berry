@@ -4,7 +4,7 @@ import { computationStart } from "./registers.ts"
 
 export type LocatedComputation = Readonly<{ state: StandingState; parents: readonly Address[] }>
 
-/** A route is derived from selected open frames. Historical or unselected heads
+/** A route is derived from selected sessions and frames. Historical or unselected heads
  * never become delivery destinations merely because their Blocks still exist. */
 export class ExecutionTree {
   readonly #processor: Processor
@@ -18,6 +18,7 @@ export class ExecutionTree {
       const state = this.#processor.execution(head)
       if (computationStart(state.registers).equals(identity)) return { state, parents }
       for (const child of state.children) pending.push({ head: child.head, parents: [...parents, head] })
+      for (const session of state.sessions) pending.push({ head: session.head, parents: [...parents, head] })
     }
     return undefined
   }
@@ -26,7 +27,11 @@ export class ExecutionTree {
     const identity = computationStart(route.state.registers)
     if (!computationStart(this.#processor.registers(advanced)).equals(identity)) throw new Error("replacement belongs to a different computation")
     let head = advanced
-    for (let index = route.parents.length - 1; index >= 0; index--) head = this.#processor.select(route.parents[index]!, head)
+    for (let index = route.parents.length - 1; index >= 0; index--) {
+      const parent = route.parents[index]!
+      head = this.#processor.registers(parent).sessid.equals(this.#processor.registers(head).sessid)
+        ? this.#processor.select(parent, head) : this.#processor.selectSession(parent, head)
+    }
     return head
   }
 }

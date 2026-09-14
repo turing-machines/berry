@@ -11,7 +11,7 @@ import { contextInvocation, line, registers } from "../processor/registers.ts"
 import { evalValue } from "./eval-value.ts"
 
 /** Check the returned value independently of wording; require evidence that recursion was exercised. */
-export const checkRecursion = (memory: Memory, machine: Machine, tag: Address, trace: readonly (MachineTrace | ProcessorTrace)[], n: number) => {
+export const checkRecursion = (memory: Memory, machine: Machine, sessid: Address, trace: readonly (MachineTrace | ProcessorTrace)[], n: number) => {
   const checks: Record<string, Readonly<{ ok: boolean; error?: string }>> = {}
   const check = (name: string, run: () => void): void => {
     try { run(); checks[name] = { ok: true } } catch (error) {
@@ -26,7 +26,7 @@ export const checkRecursion = (memory: Memory, machine: Machine, tag: Address, t
   let finalText: string | undefined
   check("terminal", () => {
     assert.equal(machine.status, "terminal")
-    assert.ok(machine.registers.tag.equals(tag))
+    assert.ok(machine.registers.sessid.equals(sessid))
   })
   check("factorial", () => {
     const terminal = readEvent(memory, machine.head)

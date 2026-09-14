@@ -5,6 +5,7 @@ import { clientEnvironment } from "./client-environment"
 
 export class Api {
   readonly #base: string
+  readonly #scope: string
   readonly #previews = new Map<string, { expires: number; value: Promise<WireLinkPreview | null> }>()
 
   linkPreview = (url: string): Promise<WireLinkPreview | null> => {
@@ -20,8 +21,9 @@ export class Api {
     return value
   }
 
-  constructor(base: string) {
+  constructor(base: string, sessid?: string) {
     this.#base = base.replace(/\/$/, "")
+    this.#scope = sessid === undefined ? "" : `?sessid=${encodeURIComponent(sessid)}`
   }
 
   events(): string {
@@ -72,15 +74,15 @@ export class Api {
   }
 
   state(): Promise<StatePage> {
-    return this.#request("/state") as Promise<StatePage>
+    return this.#request(`/state${this.#scope}`) as Promise<StatePage>
   }
 
   compile(): Promise<WireContext> {
-    return this.#request("/compile") as Promise<WireContext>
+    return this.#request(`/compile${this.#scope}`) as Promise<WireContext>
   }
 
   conversation(): Promise<WireConversation> {
-    return this.#request("/conversation") as Promise<WireConversation>
+    return this.#request(`/conversation${this.#scope}`) as Promise<WireConversation>
   }
 
   async send(content: readonly WireInputPart[]): Promise<void> {

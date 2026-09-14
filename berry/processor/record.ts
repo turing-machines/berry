@@ -26,7 +26,8 @@ export const isOutputContent = (item: OutputItem): item is ContentItem => !isInv
 export const requestId = (request: Address, slot: number): string => `${request}:${slot}`
 
 export type Event =
-  | Readonly<{ kind: "origin"; target: Address; argument: Address }>
+  | Readonly<{ kind: "origin"; target: Address; argument: Address; parent?: Address }>
+  | Readonly<{ kind: "session"; predecessor: Address; head: Address }>
   | Readonly<{ kind: "frame"; request: Address; slot: number }>
   | Readonly<{ kind: "selection"; predecessor: Address; head: Address }>
   | Readonly<{ kind: "input"; predecessor: Address; content: Content; contentAddress?: Address; source?: "machine" }>
@@ -44,8 +45,9 @@ export const contentEdges = (content: Content): readonly Address[] => content.fl
 const eventEdges = (event: Event): readonly Address[] => {
   let values: readonly Address[]
   switch (event.kind) {
-    case "origin": values = [event.target, event.argument]; break
+    case "origin": values = [event.target, event.argument, ...(event.parent === undefined ? [] : [event.parent])]; break
     case "frame": values = [event.request]; break
+    case "session":
     case "selection": values = [event.predecessor, event.head]; break
     case "input": values = [event.predecessor, ...(event.contentAddress === undefined ? contentEdges(event.content) : [event.contentAddress])]; break
     case "observation": values = [event.predecessor, event.value]; break
@@ -82,9 +84,10 @@ const eventJson = (event: Event, edges: readonly Address[]): Json => {
     ? { continuation: contentJson(event.continuation, edge) } : {}
   const usage = (event.kind === "output" || event.kind === "return" || event.kind === "rejection") && event.usage !== undefined ? { usage: { input: event.usage.input, output: event.usage.output, ...(event.usage.cached === undefined ? {} : { cached: event.usage.cached }), ...(event.usage.reasoning === undefined ? {} : { reasoning: event.usage.reasoning }) } } : {}
   switch (event.kind) {
-    case "origin": return { event: "origin", target: edge(event.target), argument: edge(event.argument) }
+    case "origin": return { event: "origin", target: edge(event.target), argument: edge(event.argument), ...(event.parent === undefined ? {} : { parent: edge(event.parent) }) }
     case "frame": return { event: "frame", request: edge(event.request), slot: event.slot }
-    case "selection": return { event: "selection", predecessor: edge(event.predecessor), head: edge(event.head) }
+    case "session":
+    case "selection": return { event: event.kind, predecessor: edge(event.predecessor), head: edge(event.head) }
     case "input": return { event: "input", predecessor: edge(event.predecessor), content: event.contentAddress === undefined ? event.content.map((part) => contentJson(part, edge)) : edge(event.contentAddress), ...(event.source === undefined ? {} : { source: event.source }) }
     case "observation": return { event: "observation", predecessor: edge(event.predecessor), value: edge(event.value) }
     case "base": return { event: "base", predecessor: edge(event.predecessor), value: edge(event.value) }
@@ -159,9 +162,9 @@ const parseEvent = (value: Json, edges: readonly Address[], get: (address: Addre
     if (block === undefined) throw new Error(`event content does not stand: ${contentAddress}`)
     return { contentAddress, content: decodeContent(block) }
   }
-  if (kind === "origin") return { kind, target: edgeAt(edges, event["target"], "origin target"), argument: edgeAt(edges, event["argument"], "origin argument") }
+  if (kind === "origin") return { kind, target: edgeAt(edges, event["target"], "origin target"), argument: edgeAt(edges, event["argument"], "origin argument"), ...(event["parent"] === undefined ? {} : { parent: edgeAt(edges, event["parent"], "origin parent") }) }
   if (kind === "frame") return { kind, request: edgeAt(edges, event["request"], "frame request"), slot: natural(event["slot"], "frame slot") }
-  if (kind === "selection") return { kind, predecessor: edgeAt(edges, event["predecessor"], "selection predecessor"), head: edgeAt(edges, event["head"], "selection head") }
+  if (kind === "selection" || kind === "session") return { kind, predecessor: edgeAt(edges, event["predecessor"], "selection predecessor"), head: edgeAt(edges, event["head"], "selection head") }
   if (kind === "input") return { kind, predecessor: edgeAt(edges, event["predecessor"], "input predecessor"), ...(typeof event["content"] === "number" ? heldContent(event["content"]) : { content: parseContent(event["content"], edges) }), ...source }
   if (kind === "observation") return { kind, predecessor: edgeAt(edges, event["predecessor"], "observation predecessor"), value: edgeAt(edges, event["value"], "observation value") }
   if (kind === "base") return { kind, predecessor: edgeAt(edges, event["predecessor"], "base predecessor"), value: edgeAt(edges, event["value"], "base value") }

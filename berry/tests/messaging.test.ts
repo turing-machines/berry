@@ -33,7 +33,7 @@ const deferred = <T>() => {
 }
 const tick = async () => { await setImmediate(); await setImmediate() }
 
-test("send commits delivery with acknowledgement, preserves one tag and replies to the selected child", { timeout: 5000 }, async () => {
+test("send commits delivery with acknowledgement, preserves one sessid and replies to the selected child", { timeout: 5000 }, async () => {
   const memory = volatileMemory()
   const sendAddress = toolDefinitionAddress(memory, SEND_DEFINITION)
   const sendBlock = appendValue(memory, SEND_DEFINITION)
@@ -72,7 +72,7 @@ test("send commits delivery with acknowledgement, preserves one tag and replies 
     return model
   } })
   machine.start(exportBundle(memory, root), appendValue(memory, {}))
-  const rootIdentity = machine.registers.tag
+  const rootIdentity = machine.registers.sessid
   const unsubscribe = machine.subscribe(() => {
     const trace = machine.trace()
     for (const { event } of trace.events) {
@@ -94,7 +94,7 @@ test("send commits delivery with acknowledgement, preserves one tag and replies 
   assert.ok(childIdentity)
   assert.ok(!childIdentity.equals(rootIdentity))
   const processor = new Processor(memory, { resultBytes: 10_000, tools: [messageTool] })
-  assert.ok(processor.registers(childIdentity).tag.equals(rootIdentity))
+  assert.ok(processor.registers(childIdentity).sessid.equals(rootIdentity))
   assert.ok(computationStart(processor.registers(childIdentity)).equals(childIdentity))
   assert.equal(childTurns, 3, "delivery during a generation is consumed after that snapshot")
   assert.ok(atomicObservations > 0)
@@ -212,7 +212,7 @@ test("yield survives reconstruction, parks without polling and consumes input th
   const running = machine.run(5)
   await tick()
   assert.equal(turns, 0)
-  machine.inputTo(machine.registers.tag, [{ kind: "text", text: "Next utterance" }])
+  machine.inputTo(machine.registers.sessid, [{ kind: "text", text: "Next utterance" }])
   await running
   assert.equal(turns, 1)
 })
@@ -278,7 +278,7 @@ test("closing an owner cancels and settles its descendants without leaving runna
   machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const running = machine.run(10)
   await started.promise
-  await machine.finish(machine.registers.tag, appendContent(memory, [{ kind: "text", text: "Owner closed" }]))
+  await machine.finish(machine.registers.sessid, appendContent(memory, [{ kind: "text", text: "Owner closed" }]))
   await running
   assert.equal(childSignal.aborted, true)
   assert.equal(machine.status, "terminal")

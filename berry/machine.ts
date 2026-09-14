@@ -35,7 +35,7 @@ export type MachineTrace =
   | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "origin" | "input" | "observation" | "step" | "selection" | "result" | "base" }>
   | Readonly<{ kind: "machine.compaction"; head: string; base: string; result: string; beforeBytes: number; afterBytes: number }>
   | Readonly<{ kind: "machine.compaction.start"; head: string; request: string; pressure: Pressure }>
-  | Readonly<{ kind: "machine.model"; head: string; target: string; tag: string; frame?: string; request: string; turn: number; step: number; frameSteps: number; elapsedMs?: number; remainingMs?: number }>
+  | Readonly<{ kind: "machine.model"; head: string; target: string; sessid: string; frame?: string; request: string; turn: number; step: number; frameSteps: number; elapsedMs?: number; remainingMs?: number }>
   | Readonly<{ kind: "machine.model.end"; head: string; step: number; finishReason: string; items: number }>
   /** The window's anatomy before a generation: its bytes by kind, the pictures riding whole, and how many leading
    * messages stand unchanged since the last window, so a cache loss has a named cause (a scrolled picture, a
@@ -72,6 +72,8 @@ export type MachineOptions = Readonly<{
   observe?: MachineObserver
   yield?: (signal?: AbortSignal) => Promise<void>
   frameSteps?: number
+  /** Resident independent spaces, including the main chat. */
+  maxSessions?: number
   /** A yielded computation retains its owner and has a bounded input wait. */
   inputTimeoutMs?: number
   clock?: () => number
@@ -174,6 +176,7 @@ export class Machine {
   readonly #observe: MachineObserver | undefined
   readonly #yield: MachineOptions["yield"]
   readonly #frameSteps: number | undefined
+  readonly #maxSessions: number
   readonly #inputTimeoutMs: number
   readonly #clock: MachineOptions["clock"]
   readonly #processor: Processor
@@ -181,6 +184,8 @@ export class Machine {
   readonly #listeners = new Set<(head: Address) => void>()
   #head: Address | undefined
   #driving = false
+  #wakeScheduler: (() => void) | undefined
+  readonly #paused = new Set<string>()
   readonly #inputWakes = new Map<string, () => void>()
   readonly #executors = new Map<string, Readonly<{ controller: AbortController; ended: Promise<void> }>>()
   readonly #deadlineAt: number | undefined
@@ -205,6 +210,8 @@ export class Machine {
   #compactionTarget: Address | undefined
 
   constructor(options: MachineOptions) {
+    this.#maxSessions = options.maxSessions ?? 32
+    if (!Number.isSafeInteger(this.#maxSessions) || this.#maxSessions < 1) throw new Error("maxSessions must be a positive integer")
     this.#contextBytes = options.contextBytes ?? 256 * 1024
     if (!Number.isSafeInteger(this.#contextBytes) || this.#contextBytes < 1 || this.#contextBytes > Math.floor(Number.MAX_SAFE_INTEGER / 2)) throw new Error("contextBytes must be a positive integer with room for one inherited reserve")
     this.#compaction = options.compaction
@@ -238,8 +245,8 @@ export class Machine {
     let restored = false
     if (standing !== undefined) {
       if (bundle !== undefined || argument !== undefined) throw new Error("restored start takes neither Bundle nor argument")
-      const origin = readEvent(this.#memory, this.#processor.registers(standing).tag)
-      if (origin.kind !== "origin") throw new Error("machine tag is not an origin")
+      const origin = readEvent(this.#memory, this.#processor.registers(standing).sessid)
+      if (origin.kind !== "origin") throw new Error("machine sessid is not an origin")
       this.#selectCompaction(origin.target)
       this.#head = standing
       restored = true
@@ -266,7 +273,7 @@ export class Machine {
   }
 
   get registers(): Registers {
-    return this.#processor.registers(this.head)
+    return this.#processor.execution(this.head).registers
   }
 
   get status(): ProcessorStatus {
@@ -277,12 +284,67 @@ export class Machine {
     return this.#processor.trace(this.head)
   }
 
-  compile(): Context {
-    return this.#processor.compile(this.head)
+  compile(identity?: Address): Context {
+    const state = this.execution(identity)
+    if (state === undefined) throw new Error("computation is outside this machine")
+    return this.#processor.compile(state.registers.head)
   }
 
-  execution(identity: Address = this.registers.tag) {
+  execution(identity: Address = this.registers.sessid) {
     return this.#tree.locate(this.head, identity)?.state
+  }
+
+  sessions() {
+    const root = this.#processor.execution(this.head)
+    return [{ sessid: root.registers.sessid, head: this.head }, ...root.sessions].map(session => {
+      const state = this.#processor.execution(session.head)
+      return { ...session, status: state.status, busy: this.working(session.sessid) }
+    })
+  }
+
+  working(identity: Address = this.registers.sessid): boolean {
+    const state = this.execution(identity)
+    if (state === undefined || !this.#executors.has(identity.toString())) return false
+    return state.status === "ready" || state.tools.length > 0 || state.children.some(child => this.working(child.frame))
+  }
+
+  /** A new origin is an independent address space, owned by this machine.
+   * Its causal parent is data, never an implicit join or cancellation edge. */
+  launch(target: Address, argument: Address, parent: Address = this.head): Address {
+    this.#admitSession()
+    const owner = computationStart(this.#processor.registers(parent))
+    if (this.#tree.locate(this.head, owner) === undefined) throw new Error("session initiator is outside this machine")
+    const sessid = this.#processor.origin(target, argument, parent)
+    this.#commit(this.#processor.selectSession(this.head, sessid), "selection")
+    return sessid
+  }
+
+  launchFrom(invocation: ToolInvocation, target: Address, argument: Address): Address {
+    this.#admitSession()
+    const identity = computationStart(this.#processor.registers(invocation.request))
+    const source = this.#tree.locate(this.head, identity)
+    if (source === undefined || !source.state.tools.some(tool => tool.request.equals(invocation.request) && tool.slot === invocation.slot && tool.tool.equals(invocation.tool) && tool.argument.equals(invocation.argument))) throw new Error("launch requires a pending invocation")
+    const sessid = this.#processor.origin(target, argument, source.state.registers.head)
+    let root = this.#processor.selectSession(this.head, sessid)
+    const receipt = appendValue(this.#memory, { sessid: reference(sessid) })
+    const sender = this.#tree.locate(root, identity)!
+    root = this.#tree.replace(sender, this.#processor.result(sender.state.registers.head, invocation.request, invocation.slot, receipt))
+    this.#commit(root, "result")
+    return receipt
+  }
+
+  #admitSession(): void {
+    const sessions = this.#processor.execution(this.head).sessions
+    if (1 + sessions.filter(session => this.#processor.status(session.head) !== "terminal").length >= this.#maxSessions) throw new Error("machine concurrent computation limit reached")
+  }
+
+  async interrupt(identity: Address = this.registers.sessid): Promise<boolean> {
+    const executor = this.#executors.get(identity.toString())
+    if (executor === undefined) return false
+    this.#paused.add(identity.toString())
+    executor.controller.abort(new DOMException("interrupted", "AbortError"))
+    await executor.ended
+    return true
   }
 
   /** Outside scheduling cannot overtake an admitted Model decision. */
@@ -296,7 +358,9 @@ export class Machine {
   input(content: InputContent): Address {
     const head = this.#processor.input(this.head, content)
     this.#commit(head, "input")
-    this.#inputWakes.get(this.registers.tag.toString())?.()
+    this.#paused.delete(this.registers.sessid.toString())
+    this.#wakeScheduler?.()
+    this.#inputWakes.get(this.registers.sessid.toString())?.()
     return head
   }
 
@@ -304,9 +368,11 @@ export class Machine {
    * Unlike root operator input it cannot revive a returned invocation. */
   inputTo(identity: Address, content: InputContent): Address {
     const route = this.#tree.locate(this.head, identity)
-    if (route === undefined || route.state.status === "terminal" || this.#executors.get(identity.toString())?.controller.signal.aborted) throw new Error("computation is closed")
+    if (route === undefined || (route.state.status === "terminal" && !identity.equals(this.registers.sessid)) || this.#executors.get(identity.toString())?.controller.signal.aborted) throw new Error("computation is closed")
     const delivered = this.#processor.input(route.state.registers.head, content)
     this.#commit(this.#tree.replace(route, delivered), "input")
+    this.#paused.delete(route.state.registers.sessid.toString())
+    this.#wakeScheduler?.()
     this.#inputWakes.get(identity.toString())?.()
     return delivered
   }
@@ -321,10 +387,10 @@ export class Machine {
     let destination: Address
     if (to === "caller") {
       const frame = source.state.registers.frame
-      if (frame === undefined) throw new Error("root computation has no caller")
-      const event = readEvent(this.#memory, frame)
-      if (event.kind !== "frame") throw new Error("computation identity is not a frame")
-      destination = computationStart(this.#processor.registers(event.request))
+      const event = readEvent(this.#memory, frame ?? source.state.registers.sessid)
+      const parent = event.kind === "frame" ? event.request : event.kind === "origin" ? event.parent : undefined
+      if (parent === undefined) throw new Error("root computation has no caller")
+      destination = computationStart(this.#processor.registers(parent))
     } else {
       let kind: string | undefined
       try { kind = readEvent(this.#memory, to).kind } catch { /* Ordinary values are not computation identities. */ }
@@ -335,7 +401,7 @@ export class Machine {
     const target = this.#tree.locate(this.head, destination)
     // Any caller resting while its children run remains their owner, including
     // a nested caller. Only terminal or explicitly closing scopes refuse input.
-    const closed = target === undefined || target.state.status === "terminal" || this.#executors.get(destination.toString())?.controller.signal.aborted
+    const closed = target === undefined || (target.state.status === "terminal" && !destination.equals(this.registers.sessid)) || this.#executors.get(destination.toString())?.controller.signal.aborted
     let head = this.head
     let receipt: Address
     if (closed) receipt = appendValue(this.#memory, { delivered: false, to: reference(destination), reason: "computation_closed" })
@@ -353,6 +419,8 @@ export class Machine {
     if (sender === undefined) throw new Error("delivery lost its sender")
     head = this.#tree.replace(sender, this.#processor.result(sender.state.registers.head, invocation.request, invocation.slot, receipt))
     this.#commit(head, "result")
+    if (!closed) this.#paused.delete(target!.state.registers.sessid.toString())
+    this.#wakeScheduler?.()
     this.#inputWakes.get(destination.toString())?.()
     return receipt
   }
@@ -413,24 +481,80 @@ export class Machine {
     if (this.#driving) throw new Error("machine is already running")
     if (!Number.isSafeInteger(maxSteps) || maxSteps <= 0) throw new Error("maxSteps must be a positive integer")
     const initial = this.head
-    const started = this.#time()
-    const budget: RunBudget = { start: initial, steps: 0, maxSteps, ...(started === undefined ? {} : { started }) }
+    const budgets: RunBudget[] = []
     this.#driving = true
-    this.#observe?.({ kind: "machine.run.begin", head: this.head.toString(), maxSteps })
+    this.#paused.clear()
+    this.#observe?.({ kind: "machine.run.begin", head: initial.toString(), maxSteps })
     try {
-      const head = await this.#drive({ head: () => this.head, publish: (advanced, transition) => this.#commit(advanced, transition) }, budget, signal)
-      this.#observe?.({ kind: "machine.run.end", head: head.toString(), steps: budget.steps })
-      return Object.freeze({ head, steps: budget.steps })
+      await this.#schedule(maxSteps, budgets, signal)
+      const steps = budgets.reduce((sum, budget) => sum + budget.steps, 0)
+      this.#observe?.({ kind: "machine.run.end", head: this.head.toString(), steps })
+      return Object.freeze({ head: this.head, steps })
     } catch (error) {
       if (error instanceof Exhausted) {
-        this.#observe?.({ kind: "machine.run.end", head: this.head.toString(), steps: budget.steps })
-        return Object.freeze({ head: this.head, steps: budget.steps })
+        const steps = budgets.reduce((sum, budget) => sum + budget.steps, 0)
+        this.#observe?.({ kind: "machine.run.end", head: this.head.toString(), steps })
+        return Object.freeze({ head: this.head, steps })
       }
-      if (signal?.aborted === true) this.#observe?.({ kind: "machine.run.cancelled", head: this.head.toString(), steps: budget.steps })
+      if (signal?.aborted === true) this.#observe?.({ kind: "machine.run.cancelled", head: this.head.toString(), steps: budgets.reduce((sum, budget) => sum + budget.steps, 0) })
       else this.#observe?.({ kind: "machine.fault", ...(this.#head === undefined ? {} : { head: this.#head.toString() }), reason: errorMessage(error) })
       throw error
     } finally {
       this.#driving = false
+    }
+  }
+
+  async #schedule(maxSteps: number, budgets: RunBudget[], signal?: AbortSignal): Promise<void> {
+    const active = new Map<string, Promise<void>>()
+    const controller = new AbortController()
+    const cancellation = signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal])
+    let wake: (() => void) | undefined
+    this.#wakeScheduler = () => wake?.()
+    cancellation.addEventListener("abort", this.#wakeScheduler)
+    let failure: unknown
+    try {
+      for (;;) {
+        cancellation.throwIfAborted()
+        // Install the wake before admission; a synchronous publish cannot be lost.
+        const changed = new Promise<void>(resolve => { wake = resolve })
+        const root = this.#processor.execution(this.head)
+        for (const session of [{ sessid: root.registers.sessid, head: this.head }, ...root.sessions]) {
+          const key = session.sessid.toString()
+          if (active.has(key) || this.#paused.has(key) || this.#processor.status(session.head) === "terminal") continue
+          const started = this.#time()
+          const budget = { start: session.head, steps: 0, maxSteps, ...(started === undefined ? {} : { started }) }
+          budgets.push(budget)
+          const main = session.sessid.equals(root.registers.sessid)
+          const scope: ExecutionLine = {
+            head: () => main ? this.head : this.execution(session.sessid)!.registers.head,
+            publish: (head, transition) => {
+              if (main) { this.#commit(head, transition); return }
+              const route = this.#tree.locate(this.head, session.sessid)!
+              this.#commit(this.#tree.replace(route, head), transition)
+            },
+          }
+          const running = Promise.resolve().then(() => this.#drive(scope, budget, cancellation)).then(() => undefined, error => {
+            const interrupted = this.#paused.has(key)
+            this.#paused.add(key)
+            if (cancellation.aborted || interrupted) return
+            if (session.sessid.equals(this.registers.sessid)) { if (!(error instanceof Exhausted)) failure = error }
+            else {
+              const value = appendValue(this.#memory, { error: error instanceof Exhausted ? "computation_step_limit" : errorMessage(error) })
+              const content = appendContent(this.#memory, [{ kind: "data", address: value, mediaType: "application/json" }])
+              scope.publish(this.#finishTree(scope.head(), content), "result")
+            }
+          }).finally(() => { active.delete(key); wake?.() })
+          active.set(key, running)
+        }
+        if (active.size === 0) break
+        await changed
+      }
+      if (failure !== undefined) throw failure
+    } finally {
+      controller.abort(new DOMException("machine run ended", "AbortError"))
+      await Promise.all(active.values())
+      cancellation.removeEventListener("abort", this.#wakeScheduler)
+      this.#wakeScheduler = undefined
     }
   }
 
@@ -469,7 +593,7 @@ export class Machine {
     const wake = (): void => { const resolve = receive; receive = undefined; resolve?.() }
     const wait = async (): Promise<void> => {
       const awaitingInput = this.#processor.execution(scope.head()).awaitingInput
-      if (active.size === 0 && !awaitingInput) throw new Error("process is waiting without an open frame")
+      if (active.size === 0 && !awaitingInput) throw new Error("computation is waiting without an open frame")
       const parked = scope.head().toString()
       this.#observe?.({ kind: "machine.wait", head: parked, active: active.size })
       let timeout: ReturnType<typeof setTimeout> | undefined
@@ -671,7 +795,7 @@ export class Machine {
             lastWindow = anatomy.digests
             this.#observe({ kind: "machine.window", head: decision.toString(), request: compiled.context.request, run: budget.start.toString(), step, messages: anatomy.digests.length, stable: stable < 0 ? anatomy.digests.length : stable, bytes: anatomy.bytes, pictures: anatomy.pictures })
           }
-          this.#observe?.({ kind: "machine.model", head: decision.toString(), target: compiled.target.toString(), tag: registers.tag.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }), request: compiled.context.request, turn: compiled.context.messages.length, step, frameSteps, ...(elapsedMilliseconds === undefined ? {} : { elapsedMs: Math.round(elapsedMilliseconds) }), ...(remainingMilliseconds === undefined ? {} : { remainingMs: remainingMilliseconds }) })
+          this.#observe?.({ kind: "machine.model", head: decision.toString(), target: compiled.target.toString(), sessid: registers.sessid.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }), request: compiled.context.request, turn: compiled.context.messages.length, step, frameSteps, ...(elapsedMilliseconds === undefined ? {} : { elapsedMs: Math.round(elapsedMilliseconds) }), ...(remainingMilliseconds === undefined ? {} : { remainingMs: remainingMilliseconds }) })
           const generation = await Promise.resolve().then(() => {
             cancellation.throwIfAborted()
             return this.#model(compiled.target, registers).generate(compiled.context, cancellation)
@@ -705,7 +829,7 @@ export class Machine {
       this.#inputWakes.delete(identity)
       cancellation.removeEventListener("abort", wake)
       if (active.size > 0) {
-        controller.abort(new DOMException("parent process ended", "AbortError"))
+        controller.abort(new DOMException("parent computation ended", "AbortError"))
         await Promise.all(active.values())
       }
     }
@@ -715,6 +839,7 @@ export class Machine {
     const before = this.#head
     if (!this.#heads.compareExchange(before, head)) throw new Error("selected head changed concurrently")
     this.#head = head
+    this.#wakeScheduler?.()
     this.#observe?.({ kind: "machine.head", ...(before === undefined ? {} : { before: before.toString() }), after: head.toString(), transition })
     for (const listener of this.#listeners) {
       try { listener(head) } catch { /* observation cannot change lifecycle */ }

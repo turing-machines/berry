@@ -507,9 +507,10 @@ line supplies the decoder, so events carry no magic or version prefix.
 The event algebra is:
 
 ```text
-origin(target, argument)
+origin(target, argument, parent?)
 frame(request, slot)
 selection(predecessor, head)
+session(predecessor, head)
 input(predecessor, content, source?)
 observation(predecessor, value)
 base(predecessor, value)
@@ -556,7 +557,7 @@ during the generating snapshot, the output stays ready to consume it instead of
 parking over unread work. Machine waits without polling the Model, bounded by
 its input timeout and caller cancellation. No voice, socket or media type enters
 this rule. Provider adapters distinguish response completion from invocation
-return; a completed spoken sentence alone must not join the call frame.
+return; a completed spoken sentence alone must not end the call session.
 
 An invocation is exactly two standing graph values:
 
@@ -621,17 +622,17 @@ Only the selected `head` is mutable outside Memory. All registers are a pure
 fold of its predecessor line:
 
 ```text
-Registers = { head, base, tag, frame? }
+Registers = { head, base, sessid, frame? }
 ```
 
 - `head` is the selected newest event.
 - `base` is the inclusive beginning of the message window on this computation's
   predecessor line. It is independent of invocation ownership. Context walks
   from `head` back to `base` and presents the selected messages oldest first.
-- `tag` identifies the computation space, analogous to a processor ASID. At
+- `sessid` identifies the computation space, analogous to a processor ASID. At
   initial origin it names that space's origin event; context frames inherit it.
 - `frame`, when present, is its most recent context frame. The current
-  computation segment begins after `frame`, or after `tag` at the root.
+  computation segment begins after `frame`, or after `sessid` at the root.
   Selections and results in a shared ancestral prefix are history, never runnable
   work of the current computation.
 - `target` and `argument` of a frame are derived from the invocation at its
@@ -639,7 +640,7 @@ Registers = { head, base, tag, frame? }
 
 Machine start appends `origin(target=root, argument)`. Both operands must stand,
 and the target must decode as a ContextDescriptor. Origin has no predecessor and is the zero of its line.
-Its address becomes `head`, `base` and `tag`, so the initial event window is
+Its address becomes `head`, `base` and `sessid`, so the initial event window is
 empty. Any Model that produces a Generation can be replaced without changing
 the imported Bundle.
 
@@ -705,7 +706,7 @@ model message, summary, copied history or separate persistence channel.
 System text and tool bindings still come from the current invocation.
 
 The move changes `head` and `base` only. Readiness, pending calls, result
-correspondence, `tag` and `frame` derive from the full execution line. A base
+correspondence, `sessid` and `frame` derive from the full execution line. A base
 cannot split a native call from its receipts or a deferred delivery from the
 response ahead of it. An in-flight generation cannot commit across a base write;
 its original snapshot no longer describes the selected window. Opaque provider
@@ -824,13 +825,14 @@ the adapter receives its saved input-event address and never owns Memory or a he
 An audio transcript whose native input already exists is not replayed as another
 human utterance. Output audio is generated audio, not proof of actual playback.
 
-Call composition supplies a bounded recent conversation as an explicit invocation
-argument, derived solely from the standing root and its host-owned voice frames.
+Call composition supplies a bounded recent conversation as an explicit initial
+argument, derived solely from the standing root and its host-owned voice sessions.
 It includes source events and the snapshot head for ordinary addressed recall;
 it is quoted past conversation, never a new request or an inherited tool grant.
-Redial creates a new frame and media owner without resurrecting an old frame.
-Hangup returns a bounded transcript with its history head through the ordinary
-join so the caller can retain the conversation. There is no separate call-memory
+Redial creates a new `sessid` and media owner without resurrecting an old session.
+Hangup records a bounded transcript with its history head in the session return.
+The selected session remains reachable for recall, without joining or waking its
+initiator. There is no separate call-memory
 database or implicit history inheritance in Processor. Chat and delegated requests
 use the same receiving frame and capabilities, retaining their distinct provenance.
 
@@ -906,10 +908,10 @@ These identities describe observations, not money or proof of a fully settled
 session. Closing media does not prove that every billable provider effect has
 reported usage. Incomplete reports remain incomplete rather than guessed zeros.
 Provider shutdown or GoAway is explicit; an old graph cannot silently redial.
-Composition binds one ephemeral call resource to its Processor-minted frame.
-It selects the voice model once, passes the frame's cancellation scope into the
+Composition binds one ephemeral call resource to its Processor-minted origin.
+It selects the voice model once, passes the session cancellation scope into the
 vendor SDK and persists settled speech through World's ordinary addressed input.
-Token-window pressure follows that frame's selected model, independently of the
+Token-window pressure follows that session's selected model, independently of the
 parent chat model; observations and compaction use the same bound.
 Context retains both the Content address and its input-event occurrence. Repeated
 words can share content without aliasing their distinct native microphone items.
@@ -918,17 +920,18 @@ keeps the connection open without another inference request. Hangup, setup
 failure, a media sink failure or provider end closes that scope exactly once;
 work sent to the parent continues under its own owner. Setup callbacks arriving
 after closure cannot deliver speech or retain a late SDK handle. The complete
-call, including setup, is bounded to at most thirty minutes.
+call has no implicit preview lifetime. An explicitly composed duration is bounded
+to thirty minutes; provider/account admission and cancellation remain authoritative.
 
-`seed/voice` belongs to the same source set as the shell and every other LLM
-program, reusing messaging instructions by ordinary transclusion. Its
+`seed/voice` belongs to the same source set as the shell and every other language
+computation, reusing messaging instructions by ordinary transclusion. Its
 `voice` entry is an ordinary descriptor with the existing `send` tool. The
 composition reserves that source name for host-launched voice invocations.
 The reservation includes historical descriptors with that name, even when a
 Model attempts to invoke one itself; none may fall back to request inference.
-Recovery closes selected voice frames whose media owner was lost, including a
-host invocation of an older version of that descriptor. It neither redials nor
-starts paid parent inference. An unbound voice frame never falls back to the
+Recovery closes selected voice sessions whose media owner was lost, including an
+older version of that descriptor. It neither redials nor
+starts paid parent inference. An unbound voice computation never falls back to the
 chat model. A supplied hosted Model factory without `openLive` offers no calls;
 composition cannot bypass it through local provider keys.
 
@@ -936,12 +939,12 @@ Call signaling is an authenticated `/call` WebSocket over the same transport
 access policy as other machine routes. A socket owns one call and one media peer;
 it owns no head or execution loop. It advertises the composed live models and
 ICE servers, accepts one `start` and opaque `signal` messages, and publishes the
-frame after media and model setup. Inference starts only after the media peer is
+sessid after media and model setup. Inference starts only after the media peer is
 connected. Closing the socket, revoking its grant, resetting the machine or
 stopping the server releases both resources. Reset fences new admission before
 waiting for media cleanup; late readiness cannot start work in a new generation.
 The composed generation lifetime also retires unfinished negotiations when a
-host resets or shuts down directly, before any call frame exists.
+host resets or shuts down directly, before any call session exists.
 Handshake time, signal size and pending count, concurrent handshakes, output
 backpressure and half-open connections have explicit bounds. Usage stays with
 the supplied model authority, never the signaling socket.
@@ -1702,7 +1705,7 @@ mechanism:
    first value is the frame itself and projects the immediate running receipt.
 4. The frame Address is the initial child head and base. Folding it selects the child
    target and its ContextDescriptor system edge while inheriting the caller's
-   `tag`.
+   `sessid`.
 5. Every child advance appends another selection to the caller. A nested advance
    copies this path once per ancestor until the new child head is reachable from
    the selected root. Folding the caller segment retains only the latest selection
@@ -1840,6 +1843,50 @@ only when it cannot be expressed as a finite composition of these laws.
 
 ## 14. Machine
 
+A `sessid` identifies one Berry session: a persistent language-computation space,
+analogous to an ASID. It is neither a provider connection nor an operating-system
+process. Frames inherit their session's `sessid`.
+Independent computations start at distinct origins with their own `sessid`,
+base and trajectory. An origin's optional parent names the initiating computation
+head as immutable causality; its presence also distinguishes repeated launches
+of equal instructions and arguments. It grants neither inherited context nor
+additional tools. Session identity is not itself a read capability.
+
+The root trajectory carries `session(predecessor, head)` selections for independent
+spaces. First selection names the origin; later selections strictly extend that
+space's selected head. These selections do not create unresolved invocations,
+change root readiness or produce implicit joins. They retain all session histories
+under the one durable head. Sessions are owned by the machine, independently of
+their initiator's lifetime. Ordinary child frames retain structured call/return.
+
+`launch` is a connected tool over Machine's origin/selection operations. Its
+target and initial args obey ordinary visible-address authority. New origin,
+selection and invocation receipt become reachable in one compare-and-swap;
+restart cannot replay an acknowledged launch. The host uses the same origin and
+selection transitions. A launch may occur during another session's generation:
+session selections cannot invalidate or consume that generation's input snapshot.
+
+One scheduler runs every selected nonterminal space through the same frame/tool
+executor. Each independently admitted space has its own step budget; frames share
+their session budget. Machine/account policy may impose aggregate bounds.
+Concurrent independent spaces have an explicitly composed positive bound
+(`maxSessions`, default 32 including the main chat; `BERRY_MAX_SESSIONS` in the
+host composition). Completed histories do not consume residency. Admission
+failure leaves the selected graph unchanged. Exhausting an independent session's
+step budget records its terminal failure without consuming another space's budget.
+Input wakes its selected recipient. The main chat can rest between turns while
+other sessions remain active, and send can wake that resting chat. A returned
+independent session cannot be revived by a late message. Session failure closes
+its own invocations without cancelling another space. Chat interruption stops its
+own execution tree; machine shutdown cancels all active spaces and awaits cleanup.
+
+Conversation endpoints select a session by `sessid` and derive its feed from the same
+event projection used for the main chat. A launch chip has the first selection's
+stable identity and the session's current graph-derived status. It opens the
+same Glass ChatPane in the dock, including after termination or restart. Viewing
+never resumes execution. Machine activity notifications only request a refresh;
+they cannot overwrite the selected session's working status.
+
 `HeadStorage` is the sole mutable computation-state port above Memory:
 
 ```text
@@ -1856,7 +1903,7 @@ recoverable solely from the root head. Processor's disposable execution index
 is reconstructed from that graph; no independent task journal or authoritative
 child registry exists.
 
-Addressed input resolves a stable computation identity (`frame`, or `tag` for
+Addressed input resolves a stable computation identity (`frame`, or `sessid` for
 the root) through the selected open execution tree. It never selects a historical
 head or opens another origin. Active child executors read their current selection
 from that same tree; they do not retain independently writable child heads.
@@ -1876,7 +1923,7 @@ selected tree and carries no independently writable child head.
 `send` is a connected tool over this shared Machine door, not a provider or voice
 operation. The shell offers it directly from startup; messaging teaching is
 optional guidance, not a prerequisite for replying. Its sender is derived from the pending invocation; `caller` resolves
-through the sender's frame request. An explicit destination must be an argument
+through the sender's frame request or independent origin's causal parent. An explicit destination must be an argument
 edge naming a frame or origin event. An ordinary value, message or moving head
 is an invalid destination, not evidence that a computation has closed. Only a
 structurally valid computation identity can receive a closed acknowledgement.
@@ -1919,7 +1966,7 @@ external resources, before the host admits new work.
 For every ready ContextDescriptor, Machine asks the Model selected from the
 target and registers for one Generation. Model choice remains scheduling state;
 an adapter may record its identity inside opaque continuation data solely to
-check replay compatibility, never to select the next Model. A context frame inherits `tag`. A host capability is
+check replay compatibility, never to select the next Model. A context frame inherits `sessid`. A host capability is
 never a Model or ContextDescriptor; it is a connected Tool handler selected by
 its exact descriptor Address.
 

@@ -41,7 +41,7 @@ test("a repeating invalid worker exhausts its own budget without aborting its ca
   const machine = new Machine({ memory, heads: new VolatileHead(), frameSteps: 3, resultBytes: 10_000, model: (target) => readContextDescriptor(memory, target).name === "worker" ? worker : main, observe: (event) => trace.push(event) })
   const initial = machine.start(bundle, memory.append(encodeJson({ jobs }), jobs.map((job) => Address.parse(job.task.slice(7)))))
   await machine.run(16)
-  const report = checkStress(memory, machine, initial.tag, trace)
+  const report = checkStress(memory, machine, initial.sessid, trace)
   assert.equal(report.ok, true)
   assert.equal(report.signals.rejections, 4, "the last word is asked again, once: the worker's third rejection is forgiven and its fourth ends it")
   assert.equal(report.signals.executorFailures, 1)
@@ -115,7 +115,7 @@ test("one hundred identical workers read distinct ledgers and join after reverse
   const projectedMessages = trace.reduce((sum, event) => sum + (event.kind === "machine.model" ? event.turn : 0), 0)
   // Addressed content and exact call operands also stand and are reverified at each observation.
   assert.ok(reads < jobs.length * 200 + projectedMessages * 18, `execution reread ${reads} Blocks for ${projectedMessages} projected messages`)
-  const report = checkFanout(memory, machine, initial.tag, trace)
+  const report = checkFanout(memory, machine, initial.sessid, trace)
   assert.equal(report.ok, true, JSON.stringify(report.checks))
   assert.equal(loaded.size, 100)
   assert.equal(report.workerFrames, 100)
@@ -171,7 +171,7 @@ test("a hundred-worker batch contains one executor failure and drains cancellati
       resume = true
     }
     await machine.run(400)
-    const report = checkStress(memory, machine, initial.tag, trace)
+    const report = checkStress(memory, machine, initial.sessid, trace)
     assert.equal(report.ok, true, JSON.stringify(report.checks))
     assert.equal(report.artifactOk, false, "synthetic worker values do not define stress success")
     assert.equal(report.workerFrames, 100)
