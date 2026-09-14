@@ -180,7 +180,7 @@ const main = async (): Promise<void> => {
   writeFileSync(join(directory, "config.json"), JSON.stringify({ models, formats, sizes, runs, concurrency, timeoutMs, reasoningEffort: "low", maxOutput, jobsPerModel: jobs.length }, null, 2))
   const rows: Row[] = []
   await Promise.all(models.map(async name => {
-    const model = new ModelFactory({ catalog, environment: process.env, maxConcurrency: concurrency, maxAttempts: 2, maxRequestBytes: 4_000_000, timeoutMs, fetch: globalThis.fetch }).create(name, { maxOutput })
+    const model = new ModelFactory({ catalog, authority: () => ({ environment: process.env }), maxConcurrency: concurrency, maxAttempts: 2, maxRequestBytes: 4_000_000, timeoutMs, fetch: globalThis.fetch }).create(name, { maxOutput })
     let next = 0
     await Promise.all(Array.from({ length: concurrency }, async () => {
       while (next < jobs.length) {

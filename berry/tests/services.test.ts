@@ -44,6 +44,8 @@ test("BYOK search uses only the operator's provider key and never the Berry acco
 test("service overrides mix Cloud, self-host without a key, and provider BYOK without changing other bindings", async () => {
   const local = "http://127.0.0.1:12345/v1"
   const calls: string[] = []
+  let active = 0
+  let peak = 0
   const configured = ModelCatalog.fromText(JSON.stringify({
     providers: { cloud: { protocol: "openrouter", auth_env: "BERRY_CLOUD_TOKEN", base_url: gateway }, local: { protocol: "openai", auth_env: "LOCAL_KEY", base_url: local } },
     models: { remote: { provider: "cloud", wire: "remote", max_output: 128 }, local: { provider: "local", wire: "local", max_output: 128 } },
@@ -59,12 +61,15 @@ test("service overrides mix Cloud, self-host without a key, and provider BYOK wi
     if (endpoint.endsWith("/info")) return Response.json({ max_client_batch_size: 8 })
     if (endpoint.endsWith("/embed")) return Response.json([[1, 0]])
     assert.equal(new Headers(options?.headers).get("authorization"), endpoint.startsWith(local) ? null : "Bearer account")
+    peak = Math.max(peak, ++active)
+    await new Promise(resolve => setTimeout(resolve, 10))
+    active--
     return Response.json({ id: "response", status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "done" }] }] })
   })
-  const models = services.models({ maxAttempts: 1, maxRequestBytes: 100_000, timeoutMs: 1000 })
+  const models = services.models({ maxConcurrency: 1, maxAttempts: 1, maxRequestBytes: 100_000, timeoutMs: 1000 })
   const context: Context = { request: "fixture", system: "Reply.", tools: [], messages: [], addresses: [] }
-  await models.create("local").generate(context)
-  await models.create("remote").generate(context)
+  await Promise.all([models.create("local").generate(context), models.create("remote").generate(context)])
+  assert.equal(peak, 1, "different service bindings share one factory admission limit")
   await services.search!.search({ query: "query", limit: 10 }, "operation")
   assert.deepEqual(Array.from((await services.embeddings!.embed(["text"]))[0]!), [1, 0])
   assert.deepEqual(calls, [`${local}/responses`, `${gateway}/responses`, "https://google.serper.dev/search", "http://127.0.0.1:8600/info", "http://127.0.0.1:8600/embed"])

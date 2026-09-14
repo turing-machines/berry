@@ -151,7 +151,7 @@ for (const modelName of models) {
     const artifacts = { bundle: `${prefix}.bundle`, log: `${prefix}.jsonl`, summary: `${prefix}.summary.json` }
     const log = new Logger("eval", new LogConfig(process.env["LOG"] ?? "debug"), new StderrSink(artifacts.log))
     const diagnostics = new Diagnostics(log, () => performance.now())
-    const factory = new ModelFactory({ wire: WireDirectory.fromEnvironment(process.env), maxRequestBytes: 8 * 1024 * 1024, catalog, environment: process.env, maxAttempts: 2, timeoutMs: 120_000, fetch: globalThis.fetch, log: log.channel("model") })
+    const factory = new ModelFactory({ wire: WireDirectory.fromEnvironment(process.env), maxRequestBytes: 8 * 1024 * 1024, catalog, authority: () => ({ environment: process.env }), maxAttempts: 2, timeoutMs: 120_000, fetch: globalThis.fetch, log: log.channel("model") })
     const report = (data: Readonly<Record<string, unknown>>): void => {
       const result = { ...data, artifacts }
       writeFileSync(artifacts.summary, `${JSON.stringify(result, null, 2)}\n`)

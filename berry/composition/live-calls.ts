@@ -80,7 +80,6 @@ class BoundCall implements Call, Model {
   readonly identity: Address
   readonly sessid: string
   readonly ready: Promise<LiveSession["rate"]>
-  readonly modelName: string
   readonly #memory: Memory
   readonly #world: World
   readonly #models: LiveModels
@@ -103,7 +102,6 @@ class BoundCall implements Call, Model {
     this.sessid = reference(identity)
     this.#models = models
     this.#options = options
-    this.modelName = options.model
     this.#released = released
     this.ready = new Promise((resolve, reject) => { this.#resolve = resolve; this.#reject = reject })
     void this.ready.catch(() => undefined)
@@ -116,6 +114,8 @@ class BoundCall implements Call, Model {
       this.#timer.unref()
     }
   }
+
+  get modelName(): string { return this.#options.model }
 
   input(pcm16: Uint8Array): void {
     if (this.#retired || this.#ending !== undefined) throw new Error("call is closed")

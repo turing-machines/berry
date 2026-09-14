@@ -44,7 +44,7 @@ const suites = await Promise.allSettled(models.map(async name => {
     const artifacts = { bundle: `${prefix}.bundle`, log: `${prefix}.jsonl`, trace: `${prefix}.trace.json`, summary: `${prefix}.summary.json` }
     const logger = new Logger("eval", new LogConfig("debug"), new StderrSink(artifacts.log))
     const diagnostics = new Diagnostics(logger, () => performance.now())
-    const factory = new ModelFactory({ wire: WireDirectory.fromEnvironment(process.env), catalog, environment: process.env, maxRequestBytes: 8 * 1024 * 1024, maxConcurrency: 8, maxAttempts: 2, timeoutMs: 120_000, fetch: globalThis.fetch, log: logger.channel("model") })
+    const factory = new ModelFactory({ wire: WireDirectory.fromEnvironment(process.env), catalog, authority: () => ({ environment: process.env }), maxRequestBytes: 8 * 1024 * 1024, maxConcurrency: 8, maxAttempts: 2, timeoutMs: 120_000, fetch: globalThis.fetch, log: logger.channel("model") })
     const model = name === "scripted" ? { generate: async (context: Parameters<typeof scriptedDeep>[0]) => scriptedDeep(context) } : factory.create(name, { maxOutput: limits.maxOutput })
     const memory = volatileMemory()
     const prepared = prepareDeep(memory, scenario)

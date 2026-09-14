@@ -28,7 +28,7 @@ const suites = await Promise.allSettled(models.map(async name => {
   for (let run = 1; run <= runs; run += 1) for (const scenario of resultScenarios) {
     const prefix = join(directory, `${name}-${scenario.name}-${run}`)
     const logger = new Logger("eval", new LogConfig("debug"), new StderrSink(`${prefix}.jsonl`))
-    const factory = new ModelFactory({ wire: WireDirectory.fromEnvironment(process.env), catalog, environment: process.env, maxRequestBytes: 8 * 1024 * 1024, maxConcurrency: 4, maxAttempts: 2, timeoutMs: 120_000, fetch: globalThis.fetch, log: logger.channel("model") })
+    const factory = new ModelFactory({ wire: WireDirectory.fromEnvironment(process.env), catalog, authority: () => ({ environment: process.env }), maxRequestBytes: 8 * 1024 * 1024, maxConcurrency: 4, maxAttempts: 2, timeoutMs: 120_000, fetch: globalThis.fetch, log: logger.channel("model") })
     const model = name === "scripted" ? { generate: async (context: Parameters<typeof scriptedDeep>[0]) => scriptedDeep(context) } : factory.create(name, { maxOutput: 4096 })
     const fixture = await prepareResult(scenario)
     const memory = volatileMemory()

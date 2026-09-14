@@ -52,7 +52,7 @@ models:
     bodies.push(parseJson(init!.body as string) as Record<string, any>)
     return new Response(JSON.stringify({ id: "response", status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "done" }] }] }), { headers: { "content-type": "application/json" } })
   }
-  const factory = new ModelFactory({ catalog, environment: { FIXTURE_KEY: "fixture" }, maxConcurrency: 1, maxAttempts: 1, timeoutMs: 1000, maxRequestBytes: 100_000, fetch })
+  const factory = new ModelFactory({ catalog, authority: () => ({ environment: { FIXTURE_KEY: "fixture" } }), maxConcurrency: 1, maxAttempts: 1, timeoutMs: 1000, maxRequestBytes: 100_000, fetch })
   for (const [index, format] of ADDRESS_FORMATS.entries()) {
     await factory.create(["plain", "tagged", "keyed"][index]!).generate(context)
     const body = bodies[index]!

@@ -1,5 +1,4 @@
 import { ModelFactory, type ModelFactoryOptions } from "../adapters/models/model-factory.ts"
-import { ModelScheduler } from "../adapters/models/model-scheduler.ts"
 import type { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import { SerperSearch } from "../adapters/web/serper-search.ts"
 import { RemoteSearch } from "../adapters/web/remote-search.ts"
@@ -21,7 +20,6 @@ export class Services {
     this.#catalog = catalog
     this.#fetch = (url, options) => fetch(url, { ...options, redirect: "error" })
     const embeddings = access.embeddings ?? (access.default?.mode === "byok" && !access.default.environment.BERRY_EMBED_MODEL ? undefined : access.default)
-    if (embeddings?.mode === "cloud") cloudGateway(embeddings)
     this.embeddings = embeddings ? embeddingService(embeddings, fetch) : undefined
     for (const name of Object.keys(access.models ?? {})) catalog.entry(name)
     for (const name of catalog.names()) this.#model(name)
@@ -35,21 +33,10 @@ export class Services {
       this.search = key ? new SerperSearch({ key, fetch, timeoutMs: 30_000, maxBytes: 1_048_576 }) : undefined
     }
   }
-  models(options: Omit<ModelFactoryOptions, "catalog" | "environment" | "fetch">): Pick<ModelFactory, "create" | "openLive"> {
-    const { maxConcurrency, ...policy } = options
-    const scheduler = maxConcurrency === undefined ? undefined : new ModelScheduler(maxConcurrency, options.log)
-    const factories = new Map(this.#catalog.names().map(name => [name, new ModelFactory({ ...policy, catalog: this.#catalog, fetch: this.#fetch, ...this.#model(name) })]))
-    const factory = (name: string): ModelFactory => {
-      const found = factories.get(name)
-      if (!found) throw new Error(`model ${name} is not configured`)
-      return found
-    }
-    return { create: (name, overrides) => {
-      const model = factory(name).create(name, overrides)
-      return scheduler ? { generate: (context, signal, generation) => scheduler.generate(model, context, signal, generation) } : model
-    }, openLive: (name, options, overrides) => factory(name).openLive(name, options, overrides) }
+  models(options: Omit<ModelFactoryOptions, "catalog" | "authority" | "fetch">): ModelFactory {
+    return new ModelFactory({ ...options, catalog: this.#catalog, fetch: this.#fetch, authority: name => this.#model(name) })
   }
-  #model(name: string): Pick<ModelFactoryOptions, "environment" | "authentication"> {
+  #model(name: string): ReturnType<ModelFactoryOptions["authority"]> {
     const { provider } = this.#catalog.entry(name)
     const connection = this.#access.models?.[name] ?? this.#access.default
     if (!connection) throw new Error(`model ${name} has no service connection`)

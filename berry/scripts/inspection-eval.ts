@@ -192,7 +192,7 @@ if (import.meta.main) {
   console.log(json({ directory, models, scenarios, modes, sizes, runs, limits }))
   for (const name of models) {
     const logger = new Logger("eval", new LogConfig("debug"), new StderrSink(join(directory, `${encodeURIComponent(name)}.jsonl`)))
-    const model = name === "scripted" ? undefined : new ModelFactory({ catalog, environment: process.env, maxConcurrency: 1, maxAttempts: 2,
+    const model = name === "scripted" ? undefined : new ModelFactory({ catalog, authority: () => ({ environment: process.env }), maxConcurrency: 1, maxAttempts: 2,
       timeoutMs: Math.min(limits.timeoutMs, 90_000), maxRequestBytes: 8 * 1024 * 1024, fetch: globalThis.fetch,
       log: logger.channel("model"), wire: WireDirectory.fromEnvironment(process.env),
     }).create(name, { maxOutput: 4096 })

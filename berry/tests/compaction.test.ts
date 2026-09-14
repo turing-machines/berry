@@ -8,7 +8,7 @@ import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { compileSeed, seedOffer } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
-import { pressed } from "../processor/compaction.ts"
+import { pressure } from "../processor/compaction.ts"
 import { Machine } from "../machine.ts"
 import type { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
@@ -588,12 +588,12 @@ test("the return stands: a frame that returned at its last admitted generation w
 
 test("two walls, one pressure: the model's fill and the projection's bytes each press on their own", () => {
   const policy = { contextBytes: 4_000_000, contextTokens: 1000, contextPressure: 0.75 }
-  assert.equal(pressed({ contextTokens: 1000, inputTokens: 100, outputTokens: 10, fill: 0.11 }, 3_500_000, policy), true, "text bytes use the same configured pressure as tokens")
-  assert.equal(pressed({}, 2_500_000, policy), false, "loading useful tools below pressure does not immediately discard them")
-  assert.equal(pressed({ contextTokens: 1000, inputTokens: 800, outputTokens: 20, fill: 0.82 }, 1_000, policy), true, "a full window presses by tokens whatever its bytes")
-  assert.equal(pressed({ contextTokens: 1000, inputTokens: 100, outputTokens: 10, fill: 0.11 }, 1_000, policy), false)
-  assert.equal(pressed({}, 3_500_000, policy), true, "without a count the bytes decide")
-  assert.equal(pressed({}, 1_000, policy), false)
+  assert.equal(pressure({ contextTokens: 1000, inputTokens: 100, outputTokens: 10, fill: 0.11 }, 3_500_000, policy), "bytes", "text bytes use the same configured pressure as tokens")
+  assert.equal(pressure({}, 2_500_000, policy), undefined, "loading useful tools below pressure does not immediately discard them")
+  assert.equal(pressure({ contextTokens: 1000, inputTokens: 800, outputTokens: 20, fill: 0.82 }, 1_000, policy), "tokens", "a full window presses by tokens whatever its bytes")
+  assert.equal(pressure({ contextTokens: 1000, inputTokens: 100, outputTokens: 10, fill: 0.11 }, 1_000, policy), undefined)
+  assert.equal(pressure({}, 3_500_000, policy), "bytes", "without a count the bytes decide")
+  assert.equal(pressure({}, 1_000, policy), undefined)
 })
 
 test("the compactor is admitted under the clock: it starts only while the remaining wall clock covers the return's reserve and one more generation", { timeout: 10_000 }, async () => {

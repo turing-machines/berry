@@ -61,7 +61,7 @@ let failed = false
 
 const suites = await Promise.allSettled(models.map(async name => {
   const logger = new Logger("eval", new LogConfig("debug"), new StderrSink(join(directory, `${encodeURIComponent(name)}.jsonl`)))
-  const factory = name === "scripted" ? undefined : new ModelFactory({ catalog, environment: process.env, maxConcurrency: 2, maxAttempts: 6, timeoutMs: limits.requestTimeoutMs, streamIdleMs: 60_000, maxRequestBytes: 8 * 1024 * 1024, fetch: globalThis.fetch, log: logger.channel("model"), wire: WireDirectory.fromEnvironment(process.env) })
+  const factory = name === "scripted" ? undefined : new ModelFactory({ catalog, authority: () => ({ environment: process.env }), maxConcurrency: 2, maxAttempts: 6, timeoutMs: limits.requestTimeoutMs, streamIdleMs: 60_000, maxRequestBytes: 8 * 1024 * 1024, fetch: globalThis.fetch, log: logger.channel("model"), wire: WireDirectory.fromEnvironment(process.env) })
   const providerModel = factory?.create(name, { maxOutput: limits.maxOutput })
   for (let run = 1; run <= runs; run += 1) for (const scenario of scenarios) {
     const prefix = join(directory, `${encodeURIComponent(name)}-${scenario}-${run}`)

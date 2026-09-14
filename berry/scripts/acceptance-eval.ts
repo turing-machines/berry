@@ -50,7 +50,7 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(p
   const current = new URL("../seed/terminal-work.md", import.meta.url)
   const policies = [{ name: "current", file: current }, ...(process.env["EVAL_BASELINE_POLICY"] === undefined ? [] : [{ name: "baseline", file: pathToFileURL(resolve(process.env["EVAL_BASELINE_POLICY"])) }])]
   const catalog = ModelCatalog.fromText(readFileSync(new URL("../catalog/models.yaml", import.meta.url), "utf8"))
-  const factory = new ModelFactory({ catalog, environment: process.env, maxAttempts: 6, maxRequestBytes: 1024 * 1024, timeoutMs: 90_000, streamIdleMs: 60_000, maxConcurrency: 2, fetch: globalThis.fetch })
+  const factory = new ModelFactory({ catalog, authority: () => ({ environment: process.env }), maxAttempts: 6, maxRequestBytes: 1024 * 1024, timeoutMs: 90_000, streamIdleMs: 60_000, maxConcurrency: 2, fetch: globalThis.fetch })
   const model = factory.create(name, { maxOutput: 4096 })
   const jobs = policies.flatMap(policy => {
     const body = parseSourceBlock(readFileSync(policy.file, "utf8"), policy.file.pathname)[0]!.body

@@ -41,7 +41,6 @@ export const windowFill = (memory: Memory, head: Address, contextTokens: number 
  * picture budget equal to the byte wall). */
 export const pressure = (fill: Fill, projectionBytes: number, policy: WindowPolicy): Pressure | undefined =>
   fill.fill !== undefined && fill.fill >= policy.contextPressure ? "tokens" : projectionBytes > policy.contextBytes * policy.contextPressure ? "bytes" : undefined
-export const pressed = (fill: Fill, projectionBytes: number, policy: WindowPolicy): boolean => pressure(fill, projectionBytes, policy) !== undefined
 
 /** What pressed: the model's token count, the projection's bytes, or the admission wall itself. */
 export type Pressure = "tokens" | "bytes" | "wall"

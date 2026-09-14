@@ -9,7 +9,7 @@ const environment = new Environment(process.env)
 environment.load(fileURLToPath(new URL("../../.env", import.meta.url)))
 const catalog = ModelCatalog.fromFile(fileURLToPath(new URL("../catalog/models.yaml", import.meta.url)))
 const name = process.argv[2] ?? "gemini-live"
-const factory = new ModelFactory({ catalog, environment: environment.snapshot(), maxAttempts: 1,
+const factory = new ModelFactory({ catalog, authority: () => ({ environment: environment.snapshot() }), maxAttempts: 1,
   maxRequestBytes: 65536, timeoutMs: 20_000, fetch: globalThis.fetch })
 const context: Context = {
   request: "live-probe", system: "Reply in English with two spoken words: Connection ready.",

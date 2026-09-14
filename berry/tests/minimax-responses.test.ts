@@ -103,7 +103,7 @@ models:
   const context: Context = { request: "fixture", system: "fixture", messages: [], tools: [], addresses: [] }
   for (const streaming of [false, true]) {
     const output = [message("<think>private"), call, message("</think>")]
-    const factory = new ModelFactory({ catalog, environment: { K: "fixture" }, maxAttempts: 1, timeoutMs: 1000, maxRequestBytes: 100_000,
+    const factory = new ModelFactory({ catalog, authority: () => ({ environment: { K: "fixture" } }), maxAttempts: 1, timeoutMs: 1000, maxRequestBytes: 100_000,
       ...(streaming ? { streamIdleMs: 1000 } : {}),
       fetch: async () => {
         const response = { id: "fixture", status: "completed", output }

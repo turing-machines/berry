@@ -23,7 +23,7 @@ models:
   voice: { provider: p, wire: gpt-realtime, interaction: live, max_output: 100, modalities: { input: [text, audio, image], output: [text, audio] } }
   chat: { provider: p, wire: chat, max_output: 100 }
 `)
-const factory = (endpoint: string, timeoutMs = 2000, maxRequestBytes = 65536) => new ModelFactory({ catalog: catalog(endpoint), environment: { KEY: "fixture-key" },
+const factory = (endpoint: string, timeoutMs = 2000, maxRequestBytes = 65536) => new ModelFactory({ catalog: catalog(endpoint), authority: () => ({ environment: { KEY: "fixture-key" } }),
   maxAttempts: 1, maxRequestBytes, timeoutMs, fetch: globalThis.fetch })
 
 async function fixture(t: TestContext, options: Partial<LiveOptions> & { timeoutMs?: number; setup?: boolean; maxRequestBytes?: number } = {}) {

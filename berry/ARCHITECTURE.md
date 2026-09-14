@@ -2072,8 +2072,9 @@ events or a second owner of pending work.
 Composition bounds active provider generations with a factory-owned FIFO pool
 (default 64, configured by BERRY_MODEL_CONCURRENCY). Logical frames may exceed
 this bound. Queued requests remain cancellable and failures release admission;
-the same pool serves every Model created by that factory. This is provider
-scheduling policy, not a limit on invocation batches or graph parallelism.
+one factory and pool serve all model bindings. Composition supplies authority
+per model; selecting Cloud, self-host or BYOK never creates another queue.
+This is provider scheduling policy, not a limit on invocation batches or graph parallelism.
 
 Provider adapters explicitly disable strict tool-schema normalization: omission
 of an optional operand retains its meaning, and no provider-required placeholder

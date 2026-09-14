@@ -92,6 +92,9 @@ for (const file of files("adapters/web")) {
 }
 
 permit("composition/governor.ts", specifier => ["../memory/address.ts", "../memory/memory.ts", "../model.ts", "../processor/record.ts", "../processor/registers.ts", "../processor/processor.ts"].includes(specifier) || pureUtility(specifier))
+// Composition selects model authority; only the factory owns provider construction and its queue.
+for (const file of files("composition")) permit(file, specifier => !specifier.startsWith("../adapters/models/")
+  || ["../adapters/models/model-factory.ts", "../adapters/models/model-catalog.ts"].includes(specifier))
 if (/reasoningFloor|reasoning_floor|\.provider\.protocol/.test(source("composition/runtime.ts"))) violations.push("composition/runtime.ts lowers model effort to endpoint capabilities; this belongs to adapters")
 
 for (const file of ["machine.ts", "model.ts", "clients/desktop/main.cjs", "clients/desktop/browser-host.cjs", ...["adapters", "compiler", "processor", "world", "server", "indexer", "composition", "infra", "scripts", "clients/app/src", "utils", "seed/browser", "seed/mcp"].flatMap(files)].filter((file) => file !== "utils/parse-json.cjs")) {

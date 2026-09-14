@@ -46,6 +46,7 @@ test("architecture rejects model, adapter and governor responsibility leaks", as
     { file: "adapters/models/minimax/minimax-responses.ts", code: 'import "../../../machine.ts"', forbidden: "../../../machine.ts" },
     { file: "adapters/models/model-catalog.ts", code: 'import { Machine } from "../machine.ts"', forbidden: "../machine.ts" },
     { file: "composition/governor.ts", code: 'import { ModelFactory } from "../adapters/models/model-factory.ts"', forbidden: "../adapters/models/model-factory.ts" },
+    { file: "composition/services.ts", code: 'import { ModelScheduler } from "../adapters/models/model-scheduler.ts"', forbidden: "../adapters/models/model-scheduler.ts" },
     { file: "composition/runtime.ts", code: "const floor = entry.reasoningFloor", forbidden: undefined },
   ] as const
   for (const scenario of cases) await t.test(`${scenario.file}: ${scenario.forbidden ?? "provider effort lowering"}`, () => {

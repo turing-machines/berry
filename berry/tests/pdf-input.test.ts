@@ -56,7 +56,7 @@ models:
 `)
   type Part = { type: string; filename?: string; file_data?: string }
   const requests: { input: { content?: string | Part[] }[]; plugins?: unknown }[] = []
-  const factory = new ModelFactory({ catalog, environment: { FIXTURE_KEY: "fixture" }, maxConcurrency: 1, maxAttempts: 1, timeoutMs: 1000, maxRequestBytes: 2_000_000,
+  const factory = new ModelFactory({ catalog, authority: () => ({ environment: { FIXTURE_KEY: "fixture" } }), maxConcurrency: 1, maxAttempts: 1, timeoutMs: 1000, maxRequestBytes: 2_000_000,
     fetch: async (_url, init) => {
       requests.push(JSON.parse(init!.body as string))
       return new Response(JSON.stringify({ id: "response", status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "done" }] }] }), { headers: { "content-type": "application/json" } })
