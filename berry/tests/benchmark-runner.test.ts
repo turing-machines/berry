@@ -11,14 +11,17 @@ test("benchmark continuation preserves its first return and faulting phase; exha
     const runner = readFileSync(new URL("../bench/terminal-bench/src/berry_terminal_bench/task.ts", import.meta.url), "utf8")
     writeFileSync(join(directory, "task.ts"), runner.replace('"../composition/runtime.ts"', '"./runtime.ts"'))
     writeFileSync(join(directory, "instruction.md"), "fixture task")
+    // As in the production machine, the head stands only after the asynchronous origin commit that ready awaits.
     writeFileSync(join(directory, "runtime.ts"), `
+let head: string | undefined
 export class Composition {
   modelName = "fixture"
+  ready = Promise.resolve().then(() => { head = "first" })
   world = {
-    head: "first",
+    get head() { if (head === undefined) throw new Error("machine is not started"); return head },
     status: process.env.TEST_STATUS,
     resume: async () => ({steps: 2}),
-    input: async () => { this.world.head = "second"; this.world.status = "ready"; throw new Error("continuation failed") },
+    input: async () => { head = "second"; this.world.status = "ready"; throw new Error("continuation failed") },
     compile: () => ({messages: []}),
   }
   shutdown = async () => {}
@@ -30,6 +33,7 @@ export class Composition {
     }
     const failed = run("terminal")
     assert.equal(failed.outcome, "fault")
+    assert.equal(failed.origin, "first")
     assert.deepEqual({ head: failed.firstReturn.head, status: failed.firstReturn.status, steps: failed.firstReturn.steps }, { head: "first", status: "terminal", steps: 2 })
     assert.equal(failed.secondLook.head, "second")
     assert.equal(failed.secondLook.status, "ready")

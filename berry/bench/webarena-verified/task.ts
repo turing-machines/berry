@@ -27,12 +27,14 @@ const composition = new Composition({
 })
 const server = new BerryServer({ runtime: composition })
 const started = performance.now()
-const summary: Record<string, unknown> = { model: composition.modelName, origin: composition.world.head.toString() }
+const summary: Record<string, unknown> = { model: composition.modelName }
 const stop = (): void => { void composition.world.interrupt() }
 process.once("SIGTERM", stop)
 process.once("SIGINT", stop)
 try {
   await composition.ready
+  // The origin is committed asynchronously; the head stands only once ready resolves.
+  summary.origin = composition.world.head.toString()
   await server.listen(port)
   const result = await composition.world.resume()
   summary.steps = result.steps
@@ -42,10 +44,16 @@ try {
   summary.fault = error instanceof Error ? error.message : String(error)
 } finally {
   summary.elapsedMs = Math.round(performance.now() - started)
-  summary.head = composition.world.head.toString()
-  summary.status = composition.world.status
-  const last = [...composition.world.compile().messages].reverse().find(message => message.role === "assistant")
-  const answer = last?.content.filter(part => part.kind === "text").map(part => part.text).join("\n") ?? ""
+  let answer = ""
+  try {
+    // A machine that never started has no head; the fault above names why. The summary is still written.
+    summary.head = composition.world.head.toString()
+    summary.status = composition.world.status
+    const last = [...composition.world.compile().messages].reverse().find(message => message.role === "assistant")
+    answer = last?.content.filter(part => part.kind === "text").map(part => part.text).join("\n") ?? ""
+  } catch (error) {
+    summary.inspection = error instanceof Error ? error.message : String(error)
+  }
   writeFileSync(join(directory, "answer.txt"), answer)
   writeFileSync(join(directory, "summary.json"), JSON.stringify(summary, null, 2) + "\n")
   try { await composition.shutdown() } finally { await server.close() }

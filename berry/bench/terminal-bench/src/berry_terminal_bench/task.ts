@@ -15,8 +15,11 @@ const started = Date.now()
 const startedMonotonic = performance.now()
 const elapsed = () => Math.round(performance.now() - startedMonotonic)
 const deadlineMs = Number(process.env["BERRY_DEADLINE_S"] ?? 0) * 1000
-const summary: Record<string, unknown> = { model: composition.modelName, origin: composition.world.head.toString() }
+const summary: Record<string, unknown> = { model: composition.modelName }
 try {
+  // The origin is committed asynchronously; the head stands only once ready resolves.
+  await composition.ready
+  summary.origin = composition.world.head.toString()
   const result = await composition.world.resume()
   summary.steps = result.steps
   summary.firstReturn = { head: composition.world.head.toString(), status: composition.world.status, steps: result.steps, elapsedMs: elapsed() }
