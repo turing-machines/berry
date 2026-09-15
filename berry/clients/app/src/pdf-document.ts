@@ -33,12 +33,13 @@ try {
  const pages=[]
  for(let number=1;number<=doc.numPages;number++){const box=document.createElement('div');box.className='page';const canvas=document.createElement('canvas');box.append(canvas);host.append(box);pages.push({number,box,canvas,base:undefined,drawn:0})}
  const first=await doc.getPage(1),baseline=first.getViewport({scale:1});first.cleanup()
- const width=()=>Math.max(80,host.clientWidth-24)
+ // Whole pixels, one short of the room: a fraction over the width brings a horizontal scrollbar under a fitted page.
+ const width=()=>Math.max(80,Math.floor(host.clientWidth)-25)
  const scaleOf=base=>Math.max(.1,width()/base.width)*zoom
  // Every page box takes its size before it is drawn, so the document scrolls its whole length at once.
  const layout=()=>{
   revision++
-  for(const page of pages){const base=page.base??baseline,scale=scaleOf(base);page.box.style.width=Math.round(base.width*scale)+'px';page.box.style.height=Math.round(base.height*scale)+'px';page.drawn=0;page.canvas.width=0;page.canvas.height=0}
+  for(const page of pages){const base=page.base??baseline,scale=scaleOf(base);page.box.style.width=Math.floor(base.width*scale)+'px';page.box.style.height=Math.floor(base.height*scale)+'px';page.drawn=0;page.canvas.width=0;page.canvas.height=0}
   draw()
  }
  const draw=()=>{
@@ -53,7 +54,7 @@ try {
     const source=await doc.getPage(page.number),base=source.getViewport({scale:1})
     page.base=base
     const viewport=source.getViewport({scale:scaleOf(base)}),ratio=Math.min(devicePixelRatio||1,2,Math.sqrt(16000000/(viewport.width*viewport.height)))
-    page.box.style.width=viewport.width+'px';page.box.style.height=viewport.height+'px'
+    page.box.style.width=Math.floor(viewport.width)+'px';page.box.style.height=Math.floor(viewport.height)+'px'
     page.canvas.width=Math.ceil(viewport.width*ratio);page.canvas.height=Math.ceil(viewport.height*ratio)
     await source.render({canvas:page.canvas,viewport,transform:[ratio,0,0,ratio,0,0]}).promise
     source.cleanup();clearTimeout(deadline);indicate()
