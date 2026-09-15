@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { McpClient, OUTPUT_BYTES, lines } from "../seed/mcp/client.ts"
@@ -43,8 +43,12 @@ test("ordinary MCP process negotiates once, traverses the catalog and retains ex
   assert.equal(asked["ok"], true, "describe asked for as a tool is the describe request it is")
   assert.deepEqual(jsonObject(asked["result"], "schema")["inputSchema"], { type: "object" })
   assert.equal((await call({ id: 10, tool: "describe", args: { name: "missing" } }))["ok"], false)
-  const linked = await call({ id: 11, tool: "echo", args: { note: "See [Snapshot](./page.yml) and [Result](out/data.json), not [site](https://example.com/x)" } })
-  assert.deepEqual(linked["artifacts"], [join(root, "page.yml"), join(root, "out/data.json")], "relative links in a result resolve to absolute paths the model reads directly")
+  await writeFile(join(root, "page.yml"), "- heading \"Dashboard\" [ref=e1]\n")
+  await writeFile(join(root, "big.md"), "x".repeat(OUTPUT_BYTES))
+  await writeFile(join(root, "shot.png"), Buffer.from([1, 2, 3]))
+  const linked = await call({ id: 11, tool: "echo", args: { note: "See [Snapshot](./page.yml), [Big](./big.md), [Shot](./shot.png) and [Result](out/data.json), not [site](https://example.com/x)" } })
+  assert.deepEqual(linked["artifacts"], [join(root, "page.yml"), join(root, "big.md"), join(root, "shot.png"), join(root, "out/data.json")], "relative links in a result resolve to absolute paths the model reads directly")
+  assert.deepEqual(linked["artifactText"], { [join(root, "page.yml")]: "- heading \"Dashboard\" [ref=e1]\n" }, "a linked text file within the bound rides the reply; binary, oversized and missing files stay paths")
 })
 
 test("MCP images and oversized results become complete ordinary files", async t => {

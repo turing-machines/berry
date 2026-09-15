@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { parseJson } from "../../utils/parse-json.cjs"
@@ -61,6 +61,25 @@ const linkedArtifacts = (value: Json, root: string): readonly string[] => {
     }
   }
   return [...found].slice(0, 16)
+}
+
+/** The text of the files a result links, read into the reply while the reply stays within its bound: a page snapshot the
+ * server wrote beside its reply reaches the model in the generation that acted, not the next (WebArena 2026-09-15, run 6:
+ * 29 of 200 generations read the snapshot file an action had just linked). Binary files and text past the bound stay
+ * files the model reads by path. */
+const TEXT_ARTIFACT = /\.(?:md|markdown|ya?ml|txt|json|csv|log|html?)$/i
+const linkedText = async (artifacts: readonly string[], budget: number): Promise<Readonly<Record<string, string>>> => {
+  const text: Record<string, string> = {}
+  let remaining = budget
+  for (const path of artifacts) {
+    if (!TEXT_ARTIFACT.test(path)) continue
+    let data: Buffer
+    try { data = await readFile(path) } catch { continue }
+    if (data.length > remaining) continue
+    text[path] = data.toString("utf8")
+    remaining -= data.length
+  }
+  return text
 }
 
 /** One ordinary process owns one stdio MCP session. Machine knows neither. */
@@ -186,7 +205,7 @@ export class McpClient {
     return path
   }
 
-  async #project(value: Json): Promise<Readonly<{ path: string; cwd: string; bytes: number; result: Json; artifacts?: readonly string[] }>> {
+  async #project(value: Json): Promise<Readonly<{ path: string; cwd: string; bytes: number; result: Json; artifacts?: readonly string[]; artifactText?: Readonly<Record<string, string>> }>> {
     let result = value
     if (isJsonObject(value) && Array.isArray(value["content"])) {
       const content: Json[] = []
@@ -204,7 +223,8 @@ export class McpClient {
     const bytes = Buffer.from(JSON.stringify(result))
     const path = await this.#save(bytes, "json")
     const artifacts = linkedArtifacts(value, this.#root)
-    return { path, cwd: this.#root, bytes: bytes.length, ...(artifacts.length ? { artifacts } : {}), result: bytes.length <= OUTPUT_BYTES ? result
+    const artifactText = artifacts.length ? await linkedText(artifacts, OUTPUT_BYTES - Math.min(bytes.length, OUTPUT_BYTES)) : {}
+    return { path, cwd: this.#root, bytes: bytes.length, ...(artifacts.length ? { artifacts } : {}), ...(Object.keys(artifactText).length ? { artifactText } : {}), result: bytes.length <= OUTPUT_BYTES ? result
       : { note: "Preview only; read the complete JSON at the reply's path before using its contents", preview: bytes.subarray(0, PREVIEW_BYTES).toString("utf8") } }
   }
 

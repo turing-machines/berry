@@ -35,8 +35,10 @@ The ready line lists available MCP tool names and each tool's required arguments
 with their meaning; spell arguments as that running server names them, not as a
 remembered version did: Playwright MCP takes the snapshot's element reference,
 such as e12, as target. It proves protocol readiness;
-call browser_snapshot with filename:"page.md", then read_file that saved snapshot
-to inspect the actual page before claiming it is usable.
+call browser_snapshot and inspect the actual page before claiming it is usable:
+the snapshot rides the reply when it fits, and artifactText carries the text of
+the files a reply links, such as the snapshot the server writes after every
+action, so no read of them is needed unless the reply names only the path.
 
 For extraction, browser_evaluate accepts filename. Use it to write the returned
 object or array directly as JSON, without the MCP prose wrapper:
@@ -90,7 +92,8 @@ Use the browser's ready operations:
 
 Every call reply names path and bytes for its complete JSON result, including
 small replies, and artifacts, the absolute paths of the files the result links,
-such as a snapshot or an evaluation result written with filename: read them there. Analyze that file directly: content entries retain their exact
+such as a snapshot or an evaluation result written with filename, with their text
+in artifactText when it fits the reply; read a file by path only when it does not. Analyze that file directly: content entries retain their exact
 text; image/audio entries name separate files with path, mimeType and bytes.
 The reply's cwd is the MCP process working directory. With output-dir set to
 that directory, relative artifact links in a tool result resolve there, not

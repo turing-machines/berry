@@ -87,8 +87,11 @@ test("Berry browser MCP records the submitted form and response in a completed H
   assert.match(readFileSync(join(root, "before.md"), "utf8"), /textbox "Name"/)
   // The normal foreign MCP tool executes on Berry's page projection, including real POST navigation.
   await call("browser_evaluate", { function: "() => { document.querySelector('input').value = 'Berry'; document.querySelector('form').requestSubmit() }" })
-  await call("browser_snapshot", { filename: "after.md" })
+  const after = await call("browser_snapshot", { filename: "after.md" })
   assert.match(readFileSync(join(root, "after.md"), "utf8"), /Saved name=Berry/)
+  // The snapshot the server wrote beside its reply rides the reply: the page is read in the generation that asked.
+  assert.deepEqual(after.artifacts, [join(root, "after.md")])
+  assert.match(after.artifactText[join(root, "after.md")], /Saved name=Berry/)
   await client.close()
   await runtime.shutdown()
   const files = readdirSync(join(root, "browser"))
