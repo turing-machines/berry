@@ -77,6 +77,29 @@ def parse_response(answer):
     return FinalAgentResponse.model_validate(json.loads(text)).model_dump(mode="json")
 
 
+def site_port(url):
+    """A managed site is one local container. Its URL keeps the path the benchmark templates, such as the Magento
+    admin's /admin: __SHOPPING_ADMIN__ renders to it and admin requests derender against it."""
+    parts = urlsplit(url)
+    if parts.scheme != "http" or parts.hostname != "127.0.0.1" or not parts.port or parts.query or parts.fragment:
+        raise ValueError("Managed benchmark sites require http://127.0.0.1:<port>[/path] URLs")
+    return parts.port
+
+
+def auth_headers(benchmark, site, env):
+    """The Magento auto-login plugin logs in from username:password in its header on every admin request; it ignores a
+    bare username, leaving the agent at the sign-in form."""
+    if not env.use_header_login:
+        return {}
+    header = benchmark.get_custom_auth_header_name(site)
+    if not header:
+        raise ValueError(f"Header login is unsupported for {site}")
+    credentials = env.credentials or {}
+    if not credentials.get("username") or not credentials.get("password"):
+        raise ValueError(f"Header login for {site} requires username and password")
+    return {header: f"{credentials['username']}:{credentials['password']}"}
+
+
 def merge_hars(directory):
     pages, entries = [], []
     files = sorted(directory.glob("*.har"))
@@ -169,9 +192,7 @@ def main():
             env = config.get_environment(site)
             if env is None or not env.active_url:
                 raise ValueError(f"Missing URL for {site}")
-            url = urlsplit(env.active_url)
-            if url.scheme != "http" or url.hostname != "127.0.0.1" or not url.port or url.path not in ("", "/"):
-                raise ValueError("Managed benchmark sites require http://127.0.0.1:<port> base URLs")
+            port = site_port(env.active_url)
             manager = ContainerManager(site=site, config=env.container, hostname="127.0.0.1")
             manager.container_name = f"berry_webarena_{site.value}"
             image = manager.config.docker_img
@@ -181,14 +202,9 @@ def main():
                 raise ValueError(f"Missing benchmark image. Prepare it with: docker pull {image}") from None
             manager.config = manager.config.model_copy(update={"docker_img": image_id})
             images[str(site)] = image_id
-            managers[site] = (manager, url.port, env)
-            headers = {}
-            if env.use_header_login:
-                header = benchmark.get_custom_auth_header_name(site)
-                if not header:
-                    raise ValueError(f"Header login is unsupported for {site}")
-                headers[header] = (env.credentials or {})["username"]
-            browser_sites[str(site)] = {"url": env.active_url, "credentials": env.credentials, "headers": headers}
+            managers[site] = (manager, port, env)
+            browser_sites[str(site)] = {"url": env.active_url, "credentials": env.credentials,
+                                        "headers": auth_headers(benchmark, site, env)}
         manifest = {**identity, "benchmark": "webarena-verified", "version": importlib.metadata.version("webarena-verified"),
                     "dataset_sha256": hashlib.sha256(config.test_data_file.read_bytes()).hexdigest(),
                     "images": images, "model": model, "node": command([node, "--version"]),

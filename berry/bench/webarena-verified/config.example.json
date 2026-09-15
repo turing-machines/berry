@@ -1,7 +1,7 @@
 {
   "environments": {
     "shopping": {"urls": ["http://127.0.0.1:7770"], "credentials": {"username": "emma.lopez@gmail.com", "password": "Password.123"}},
-    "shopping_admin": {"urls": ["http://127.0.0.1:7780"], "use_header_login": true, "credentials": {"username": "admin", "password": "admin1234"}},
+    "shopping_admin": {"urls": ["http://127.0.0.1:7780/admin"], "use_header_login": true, "credentials": {"username": "admin", "password": "admin1234"}},
     "reddit": {"urls": ["http://127.0.0.1:9999"], "credentials": {"username": "MarvelsGrantMan136", "password": "test1234"}},
     "gitlab": {"urls": ["http://127.0.0.1:8023"], "credentials": {"username": "byteblaze", "password": "hello1234"}},
     "wikipedia": {"urls": ["http://127.0.0.1:8888"], "extra": {"data_dir": "./data/wikipedia"}},

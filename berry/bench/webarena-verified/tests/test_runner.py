@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import run
+from webarena_verified.types.task import WebArenaSite
 
 
 class Runner(unittest.TestCase):
@@ -38,6 +39,22 @@ class Runner(unittest.TestCase):
                 self.assertEqual(identity["commit"], commit)
                 self.assertEqual((runtime / "bench/webarena-verified/task.ts").read_text(), "pinned worker")
                 self.assertEqual((runtime / "node_modules").resolve(), project / "node_modules")
+
+    def test_admin_url_keeps_its_path_and_header_login_carries_both_credentials(self):
+        self.assertEqual(run.site_port("http://127.0.0.1:7780/admin"), 7780)
+        for bad in ("https://127.0.0.1:7780", "http://localhost:7780", "http://127.0.0.1/admin", "http://127.0.0.1:7780/admin?x=1"):
+            with self.assertRaises(ValueError):
+                run.site_port(bad)
+        config = run.WebArenaVerifiedConfig.from_file(run.HERE / "config.example.json")
+        site = WebArenaSite.SHOPPING_ADMIN
+        env = config.get_environment(site)
+        self.assertEqual(config.render_url("__SHOPPING_ADMIN__", [site]), "http://127.0.0.1:7780/admin")
+        # The network evaluator compares derendered URLs: the admin path belongs to the site, not to the request.
+        self.assertEqual(env.derender_url("http://127.0.0.1:7780/admin/mui/index/render/?namespace=sales_order_grid", site),
+                         "__SHOPPING_ADMIN__/mui/index/render/?namespace=sales_order_grid")
+        benchmark = run.WebArenaVerified(config=config)
+        self.assertEqual(run.auth_headers(benchmark, site, env), {benchmark.get_custom_auth_header_name(site): "admin:admin1234"})
+        self.assertEqual(run.auth_headers(benchmark, WebArenaSite.REDDIT, config.get_environment(WebArenaSite.REDDIT)), {})
 
     def test_official_grader_requires_network_evidence_and_hides_expected_values(self):
         with tempfile.TemporaryDirectory() as temporary:

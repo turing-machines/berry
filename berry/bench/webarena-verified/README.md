@@ -30,7 +30,9 @@ node node_modules/playwright/cli.js install chromium
 `BENCH_CHROMIUM=/absolute/path/to/chrome` selects an existing executable. Default
 URLs and the benchmark's test accounts are in `config.example.json`. To change
 them, copy it to ignored `config.json` and pass `--config`. Managed URLs must be
-`http://127.0.0.1:<port>`. The runner owns only containers named
+`http://127.0.0.1:<port>` plus the path the benchmark templates: `/admin` for
+shopping_admin, so `__SHOPPING_ADMIN__` starts the agent in the admin and its
+`/admin/...` requests derender for the network evaluator. The runner owns only containers named
 `berry_webarena_<site>` and recreates each required container **before every
 attempt**, restoring its image state. This deliberately discards earlier task
 mutations in those benchmark containers. It leaves the last containers running
@@ -83,7 +85,9 @@ The task input contains only the objective, start URLs, site names and a respons
 format contract. The agent chooses its own task type and success/error status.
 Expected answers, evaluator configuration, recordings and other attempts are
 hidden from its Computer filesystem. The agent uses normal browser tools;
-authentication is prepared before the agent clock and excluded from the HAR.
+UI sign-ins are prepared before the agent clock and excluded from the HAR; the
+Magento admin signs in through the benchmark's auto-login header, `username:password`
+on every admin request, which the recorded HAR therefore carries.
 All model answers remain unmodified; one enclosing JSON code fence is accepted.
 A malformed answer, incomplete recording or infrastructure failure remains a
 zero in the reported denominator and is also identified as an error.
