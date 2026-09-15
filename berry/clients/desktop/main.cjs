@@ -9,7 +9,7 @@
 // know: the client hands its resolved appearance (scheme + chrome colors
 // from the one palette) and the shell paints verbatim — until the first
 // report it wears its two BOOT literals, guessed by the system.
-const { app, BrowserWindow, Menu, Tray, nativeImage, ipcMain, nativeTheme, net, protocol, screen, session, shell, webContents, safeStorage, dialog } = require("electron")
+const { app, BrowserWindow, Menu, Notification, Tray, nativeImage, ipcMain, nativeTheme, net, protocol, screen, session, shell, webContents, safeStorage, dialog } = require("electron")
 const fs = require("node:fs")
 const path = require("node:path")
 const { pathToFileURL } = require("node:url")
@@ -67,6 +67,23 @@ const overlayColors = (appearance) => ({ color: appearance.background, symbolCol
  * cross — junk has no representation. `mode` is the user's CHOICE
  * (Electron's own three-state canon: system | light | dark); an absent
  * or foreign mode falls back to the resolved scheme. */
+// Windows shows a toast only for an app with an Application User Model ID behind a
+// Start Menu shortcut; the id is the builder's appId, and an unpacked build writes the
+// shortcut once so it notifies like an installed one.
+const APP_USER_MODEL_ID = "dev.berry.machine"
+const ensureStartMenuShortcut = () => {
+  if (process.platform !== "win32" || !app.isPackaged) return
+  const link = path.join(app.getPath("appData"), "Microsoft", "Windows", "Start Menu", "Programs", "Berry.lnk")
+  try { if (!fs.existsSync(link)) shell.writeShortcutLink(link, "create", { target: process.execPath, appUserModelId: APP_USER_MODEL_ID, description: "Berry" }) } catch {}
+}
+// The page's notice is the only thing the shell posts: bounded plain words, never markup.
+const noticeOf = (raw) => {
+  if (typeof raw !== "object" || raw === null) return undefined
+  const text = (value, limit) => typeof value === "string" && value.length > 0 && value.length <= limit
+  if (!text(raw.id, 128) || !text(raw.title, 64) || !text(raw.body, 512)) return undefined
+  return { id: raw.id, kind: "reply", title: raw.title, body: raw.body, ...(text(raw.session, 128) ? { session: raw.session } : {}) }
+}
+
 const chromeAppearanceOf = (raw) => {
   if (typeof raw !== "object" || raw === null) return undefined
   const held = raw
@@ -139,6 +156,8 @@ app.whenReady().then(() => {
 
   if (!DEV) Menu.setApplicationMenu(process.platform === "darwin"
     ? Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }, { role: "windowMenu" }]) : null)
+  app.setAppUserModelId(APP_USER_MODEL_ID)
+  ensureStartMenuShortcut()
   const stored = readWindowState()
   nativeTheme.themeSource = stored.theme
   const area = screen.getDisplayMatching({ x: stored.x ?? 0, y: stored.y ?? 0, width: stored.width, height: stored.height }).workArea
@@ -355,6 +374,17 @@ app.whenReady().then(() => {
   ipcMain.handle("chrome:preference", event => {
     if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return undefined
     return nativeTheme.themeSource
+  })
+  ipcMain.handle("notice:show", (event, raw) => {
+    if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return
+    const notice = noticeOf(raw)
+    if (notice === undefined || !Notification.isSupported()) return
+    const shown = new Notification({ title: notice.title, body: notice.body })
+    shown.on("click", () => {
+      if (resident) resident.open(); else { if (win.isMinimized()) win.restore(); win.show(); win.focus() }
+      if (!win.webContents.isDestroyed()) win.webContents.send("notice:open", notice)
+    })
+    shown.show()
   })
   ipcMain.handle("chrome:theme", (event, raw) => {
     if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return

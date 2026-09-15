@@ -2812,6 +2812,15 @@ they are never another state channel. Requests admit absent origins, loopback,
 `file:`, the exact privileged Desktop origin `berry://app`, and explicitly
 configured origins; no other `berry:` authority is admitted.
 
+Notices are one more read of the same door: `GET /notices?since=<head>` is
+the root replies admitted after the head a client last saw with the person
+present, derived from the record like the conversation and remembered nowhere
+on the machine; a client keeps its own seen head and draws the platform's
+notification only while the person is not looking. The events socket accepts
+one word back, `{"attention": boolean}`, so the page can say whether anyone is
+looking; a closed phone's deliverer (the Cloud) reads that flag, nothing else
+does. See `docs/notices.md`.
+
 The state page contains only head, activity, graph-derived Processor status, and Model selection
 plus the latest World run failure, cleared when another run starts; polling never
 transfers history. Operator and screen input return HTTP 202 with the durably

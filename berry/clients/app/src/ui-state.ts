@@ -8,6 +8,10 @@ export type UiState = Readonly<{
   dock: Readonly<{ open: boolean; width: number }>
   /** Attachments open over the glass the way a messenger shows them; on, they open in the side dock instead. */
   mediaInDock: boolean
+  /** Tell the person when the machine replies while they are away. */
+  notify: boolean
+  /** The head last seen with the person present, per machine server: the client's only memory of notices. */
+  seen: Readonly<Record<string, string>>
 }>
 
 export const DOCK_MIN_WIDTH = 280
@@ -18,6 +22,20 @@ export const DEFAULT_UI_STATE: UiState = {
   server: "",
   dock: { open: false, width: 400 },
   mediaInDock: false,
+  notify: true,
+  seen: {},
+}
+
+const SEEN_LIMIT = 8
+const seenOf = (value: unknown): Readonly<Record<string, string>> => {
+  const held = record(value)
+  if (held === undefined) return {}
+  return Object.fromEntries(Object.entries(held).filter(([key, head]) => key.length <= 512 && typeof head === "string" && /^[0-9a-f]{64}$/.test(head)).slice(-SEEN_LIMIT)) as Record<string, string>
+}
+/** Remembers one machine's seen head, forgetting the oldest machines past the bound. */
+export const withSeen = (state: UiState, server: string, head: string): UiState => {
+  const entries = Object.entries(state.seen).filter(([key]) => key !== server)
+  return { ...state, seen: Object.fromEntries([...entries, [server, head]].slice(-SEEN_LIMIT)) }
 }
 
 
@@ -36,6 +54,8 @@ const decode = (text: string | null): UiState => {
       width: typeof width === "number" && width >= DOCK_MIN_WIDTH && width <= DOCK_MAX_WIDTH ? Math.round(width) : DEFAULT_UI_STATE.dock.width,
     },
     mediaInDock: root["mediaInDock"] === true,
+    notify: root["notify"] !== false,
+    seen: seenOf(root["seen"]),
   }
 }
 

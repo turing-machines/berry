@@ -1,3 +1,5 @@
+import type { WireNotice } from "../../../server/wire.ts"
+
 export type DesktopUpdateState = Readonly<{
   revision: number
   phase: "unavailable" | "idle" | "checking" | "available" | "downloading" | "ready" | "waiting" | "installing" | "error"
@@ -11,6 +13,9 @@ export type UpdateAction = "check" | "download" | "install" | "cancel" | "automa
 
 export type BerryShellApi = Readonly<{
   shell: string
+  /** Posts a notice as the system's own notification; tapping it brings the window back and reports the notice. */
+  notify?: (notice: WireNotice) => Promise<void>
+  onNoticeOpen?: (listener: (notice: WireNotice) => void) => () => void
   exportData?: () => Promise<Readonly<{ saved: boolean }>>
   resetPresentation?: () => Promise<void>
   themePreference?: () => Promise<"system" | "light" | "dark">

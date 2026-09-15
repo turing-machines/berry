@@ -118,6 +118,14 @@ export type Notification =
   | Readonly<{ kind: "activity"; busy: boolean }>
   | Readonly<{ kind: "heartbeat" }>
 
+/** A client's word over its events socket: whether the person is looking at it right now. */
+export type Attention = Readonly<{ attention: boolean }>
+
+/** A reply the person has not seen, the way a lock screen shows it. Its id is the reply's event address. */
+export type WireNotice = Readonly<{ id: string; kind: "reply"; time?: string; title: string; body: string; session?: string }>
+/** Replies after the head a client last saw while attentive, oldest first, and whether anyone is looking now. */
+export type NoticesPage = Readonly<{ head: string; attended: boolean; notices: readonly WireNotice[] }>
+
 export type WireFault = Readonly<{ fault: Readonly<{ code: string; hint?: string }> }>
 
 export const HEARTBEAT_MS = 15_000

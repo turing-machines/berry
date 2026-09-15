@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons"
 import { useState } from "react"
 import { Modal, Pressable, Text, TextInput, View } from "react-native"
+import { notifier } from "./notify"
 import { color, font, themedStyles } from "./theme"
 import type { UiState } from "./ui-state.ts"
 import { DesktopUpdates } from "./desktop-updates.tsx"
@@ -11,12 +12,14 @@ const choices: readonly Readonly<{ value: UiState["theme"]; label: string }>[] =
   { value: "dark", label: "Dark" },
 ]
 
-export const SettingsSheet = ({ theme, server, mediaInDock, onTheme, onMediaInDock, onServer, onClose, onReset }: Readonly<{
+export const SettingsSheet = ({ theme, server, mediaInDock, notify, onTheme, onMediaInDock, onNotify, onServer, onClose, onReset }: Readonly<{
   theme: UiState["theme"]
   server: string
   mediaInDock: boolean
+  notify: boolean
   onTheme(theme: UiState["theme"]): void
   onMediaInDock(value: boolean): void
+  onNotify(value: boolean): void
   onServer?(server: string): void
   onClose(): void
   onReset?(): Promise<void>
@@ -35,6 +38,12 @@ export const SettingsSheet = ({ theme, server, mediaInDock, onTheme, onMediaInDo
     finally { setResetting(false) }
   }
   const commit = (): void => onServer?.(draft.trim())
+  const [permission, setPermission] = useState(notifier.permission())
+  // Turning notices on is the gesture a browser needs to ask; the shell and a phone answer for themselves.
+  const enableNotify = async (value: boolean): Promise<void> => {
+    onNotify(value)
+    if (value && permission !== "granted") setPermission(await notifier.request())
+  }
   return (
     <Modal visible transparent animationType="fade" onRequestClose={close}>
       <Pressable accessibilityLabel="Dismiss settings" style={styles.backdrop} onPress={close}>
@@ -65,6 +74,17 @@ export const SettingsSheet = ({ theme, server, mediaInDock, onTheme, onMediaInDo
               ))}
             </View>
           </View>
+          <View style={styles.row}>
+            <Text style={styles.label}>Tell me when Berry replies while I'm away</Text>
+            <View style={styles.modes}>
+              {([[true, "On"], [false, "Off"]] as const).map(([value, label]) => (
+                <Pressable key={label} accessibilityRole="button" accessibilityState={{ selected: notify === value }} onPress={() => void enableNotify(value)} style={[styles.mode, notify === value && styles.modeOn]}>
+                  <Text style={[styles.modeText, notify === value && styles.modeTextOn]}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+          {notify && permission === "denied" && <Text style={styles.label}>Notifications are blocked for this site. Allow them in the browser to hear back while away.</Text>}
           {onServer && <><Text style={styles.section}>MACHINE</Text>
           <View style={styles.row}>
             <Text style={styles.label}>Address</Text>

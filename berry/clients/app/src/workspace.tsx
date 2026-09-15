@@ -19,7 +19,8 @@ import { shellOf } from "./shell.ts"
 import { Splitter } from "./splitter-view.tsx"
 import { settleWidth } from "./splitter.ts"
 import { color, themedStyles } from "./theme"
-import { DEFAULT_UI_STATE, uiStore, type UiState } from "./ui-state.ts"
+import { DEFAULT_UI_STATE, uiStore, withSeen, type UiState } from "./ui-state.ts"
+import { useNotices } from "./notices.ts"
 import { useMachine } from "./use-machine.ts"
 
 const entryDocument = documentOf()
@@ -97,6 +98,10 @@ export function Workspace({ ui, setUi, onProfile, endpoint }: { ui: UiState; set
     }
   }
   const [viewer, setViewer] = useState<Readonly<{ entries: readonly MediaEntry[]; index: number }>>()
+  // A reply that lands while the person is away reaches them as the platform's own notification.
+  const markSeen = useCallback((head: string) => setUi((held) => withSeen(held, server, head)), [server, setUi])
+  const openNotice = useCallback(() => { closeDock() }, [closeDock])
+  useNotices({ machine, enabled: ui.notify, seen: ui.seen[server], onSeen: markSeen, onOpen: openNotice })
   const dockMedia = (entries: readonly MediaEntry[], index: number): void => {
     setViewer(undefined)
     setDockContent({ kind: "media", entries, index })
@@ -178,8 +183,10 @@ export function Workspace({ ui, setUi, onProfile, endpoint }: { ui: UiState; set
           theme={ui.theme}
           server={server}
           mediaInDock={ui.mediaInDock}
+          notify={ui.notify}
           onTheme={(theme) => setUi((held) => ({ ...held, theme }))}
           onMediaInDock={(mediaInDock) => setUi((held) => ({ ...held, mediaInDock }))}
+          onNotify={(notify) => setUi((held) => ({ ...held, notify }))}
           {...(!HOST_ENDPOINT && !endpoint ? { onServer: (value: string) => setUi((held) => ({ ...held, server: value === DEFAULT_URL ? "" : value })) } : {})}
           onClose={() => setSettings(false)}
           {...(machine.generation ? { onReset: machine.reset } : {})}

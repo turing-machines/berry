@@ -42,6 +42,14 @@ contextBridge.exposeInMainWorld("berryShell", {
   // Bind the machine's pane HOST wire to a <webview> guest by its
   // webContents id — the shell attaches the guest's debugger and
   // bridges the driving protocol; the page never touches either.
+  // A reply that landed while the person was away is posted as the system's own
+  // notification; tapping it brings the window back and hands the notice to the page.
+  notify: notice => ipcRenderer.invoke("notice:show", notice),
+  onNoticeOpen: listener => {
+    const receive = (_event, notice) => listener(notice)
+    ipcRenderer.on("notice:open", receive)
+    return () => ipcRenderer.removeListener("notice:open", receive)
+  },
   paneHost: (guestId, wireUrl) => ipcRenderer.invoke("pane:host", guestId, wireUrl),
   paneRelease: (wireUrl) => ipcRenderer.invoke("pane:release", wireUrl),
 })

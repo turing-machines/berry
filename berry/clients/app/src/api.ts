@@ -1,5 +1,5 @@
 import { parseJson } from "../../../utils/parse-json.cjs"
-import type { StatePage, WireContext, WireConversation, WireFault, WireInputPart, WireScreen, WireJson } from "../../../server/wire.ts"
+import type { StatePage, WireContext, WireConversation, WireFault, WireInputPart, WireScreen, WireJson, NoticesPage } from "../../../server/wire.ts"
 import type { WireBrowser } from "../../../server/wire.ts"
 import { clientEnvironment } from "./client-environment"
 import { PreviewCache, type PreviewLoader } from "./preview-cache.ts"
@@ -78,6 +78,11 @@ export class Api {
 
   conversation(): Promise<WireConversation> {
     return this.#request(`/conversation${this.#scope}`) as Promise<WireConversation>
+  }
+
+  /** Replies after the head this client last saw with the person present. */
+  notices(since?: string): Promise<NoticesPage> {
+    return this.#request(since === undefined ? "/notices" : `/notices?since=${encodeURIComponent(since)}`) as Promise<NoticesPage>
   }
 
   async send(content: readonly WireInputPart[]): Promise<void> {

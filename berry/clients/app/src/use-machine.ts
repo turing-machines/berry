@@ -1,7 +1,8 @@
 import { errorMessage } from "../../../utils/errors.cjs"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import type { StatePage, WireContext, WireConversation, WireInputPart, WireJson, WireBrowser } from "../../../server/wire.ts"
+import type { NoticesPage, StatePage, WireContext, WireConversation, WireInputPart, WireJson, WireBrowser } from "../../../server/wire.ts"
 import { Api } from "./api.ts"
+import { attentive, subscribeAttention } from "./attention"
 import { HEARTBEAT_TIMEOUT_MS } from "../../../server/wire.ts"
 import { clientEnvironment } from "./client-environment"
 import { useActive } from "./use-active.ts"
@@ -19,6 +20,8 @@ export type MachineHandle = Readonly<{
   models: readonly string[]
   context: WireContext | undefined
   conversation: WireConversation | undefined
+  /** Replies after the head this client last saw with the person present. */
+  notices(since?: string): Promise<NoticesPage>
   browsers: readonly WireBrowser[]
   error: string | undefined
   data(address: string): string
@@ -97,11 +100,16 @@ export const useMachine = (url: string, sessid?: string): MachineHandle => {
         heartbeat = setTimeout(() => current.close(), HEARTBEAT_TIMEOUT_MS)
       }
       alive()
+      // The one word a client says on the wakeup wire: whether the person is looking at it.
+      let unwatch: (() => void) | undefined
+      const attend = (present: boolean): void => { if (current.readyState === current.OPEN) current.send(JSON.stringify({ attention: present })) }
       current.onopen = () => {
         if (disposed) return
         retry = 250
         alive()
         setLive(true)
+        attend(attentive())
+        unwatch = subscribeAttention(attend)
         void refresh()
       }
       current.onmessage = () => {
@@ -113,6 +121,7 @@ export const useMachine = (url: string, sessid?: string): MachineHandle => {
       current.onerror = () => { if (!disposed) setLive(false); current.close() }
       current.onclose = () => {
         clearTimeout(heartbeat)
+        unwatch?.()
         if (disposed) return
         setLive(false)
         reconnect = setTimeout(connect, retry)
@@ -165,6 +174,7 @@ export const useMachine = (url: string, sessid?: string): MachineHandle => {
     models: state.models,
     context,
     conversation,
+    notices: (since) => api.notices(since),
     browsers,
     error: error ?? state.failure,
     data: (address) => api.data(address),

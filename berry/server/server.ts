@@ -24,6 +24,7 @@ import { inputContent } from "./input.ts"
 import { mediaParts, MessageMedia } from "./media.ts"
 import { Screens } from "./screen.ts"
 import { Conversation } from "./conversation.ts"
+import { Notices } from "./notices.ts"
 import { SCREEN_SANDBOX, SCREEN_REPORT_BYTES } from "./wire.ts"
 import type { Browsers, BrowserPeer } from "../world/browser.ts"
 import type { Casts } from "../world/cast.ts"
@@ -162,6 +163,7 @@ export class BerryServer {
   readonly #requestBytes: number
   readonly #http: HttpServer
   readonly #webSockets = new WebSocketServer({ noServer: true })
+  readonly #attention = new Map<WebSocket, boolean>()
   #unsubscribeHead: () => void = () => {}
   #unsubscribeActivity: () => void = () => {}
   readonly #heartbeat: ReturnType<typeof setInterval>
@@ -357,7 +359,20 @@ export class BerryServer {
       socket.destroy()
       return
     }
-    this.#webSockets.handleUpgrade(request, socket, head, (webSocket) => { if (this.#guard(webSocket, access)) webSocket.send(JSON.stringify(this.#state())) })
+    this.#webSockets.handleUpgrade(request, socket, head, (webSocket) => {
+      if (!this.#guard(webSocket, access)) return
+      webSocket.send(JSON.stringify(this.#state()))
+      // The one word a client says on this wakeup channel: whether the person is looking. Anything else ends it.
+      webSocket.on("message", (data, binary) => {
+        try {
+          if (binary || data.toString().length > 256) throw new Error("invalid attention message")
+          const value = parseJson(data.toString())
+          if (!isJsonObject(value) || typeof value["attention"] !== "boolean") throw new Error("invalid attention message")
+          this.#attention.set(webSocket, value["attention"])
+        } catch { webSocket.close(1008, "invalid attention message") }
+      })
+      webSocket.once("close", () => this.#attention.delete(webSocket))
+    })
 
   }
 
@@ -538,6 +553,13 @@ export class BerryServer {
       answer(response, 200, this.#sessions(), { "cache-control": "no-store" })
       return
     }
+    if (route === "GET /notices") {
+      const root = this.#world.execution(undefined)
+      if (root === undefined) { fault(response, 404, "session_absent"); return }
+      const since = url.searchParams.has("since") ? queryAddress(url.searchParams.get("since")) : undefined
+      answer(response, 200, new Notices(this.#world).page(root.registers.head, since, this.#attended()), { "cache-control": "no-store" })
+      return
+    }
     if (route === "GET /screen" || route === "GET /screen/data" || route === "GET /screen/frame") {
       const screen = this.#screens.resolve(queryAddress(url.searchParams.get("address")))
       if (route === "GET /screen") answer(response, 200, screen, { "cache-control": "no-store" })
@@ -709,6 +731,12 @@ export class BerryServer {
     } catch {
       return false
     }
+  }
+
+  /** Whether any connected client says the person is looking: the one fact a closed phone's deliverer needs. */
+  #attended(): boolean {
+    for (const attentive of this.#attention.values()) if (attentive) return true
+    return false
   }
 
   #broadcast(notification: Notification): void {
