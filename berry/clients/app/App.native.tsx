@@ -64,7 +64,7 @@ export default function App() {
     <StatusBar style={(ui.theme === "system" ? system : ui.theme) === "dark" ? "light" : "dark"} />
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
       {!ready ? <WorkspaceLoading /> : account ? <AccountEntry client={client} route={route} navigate={navigate} />
-        : route.pathname === "/profile" ? <AccountProfile client={client} route={route} navigate={navigate} theme={ui.theme} onTheme={theme => setUi(held => ({ ...held, theme }))} />
+        : route.pathname === "/profile" ? <AccountProfile client={client} route={route} navigate={navigate} />
         : <Workspace ui={ui} setUi={setUi} endpoint={cloudOrigin} onProfile={() => navigate("/profile")} />}
     </KeyboardAvoidingView>
   </SafeAreaView></SafeAreaProvider>

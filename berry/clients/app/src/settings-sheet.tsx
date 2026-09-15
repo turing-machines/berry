@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons"
 import { useState } from "react"
-import { Modal, Pressable, Text, TextInput, View } from "react-native"
+import { Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native"
 import { notifier } from "./notify"
 import { color, font, themedStyles } from "./theme"
 import type { UiState } from "./ui-state.ts"
@@ -12,18 +12,26 @@ const choices: readonly Readonly<{ value: UiState["theme"]; label: string }>[] =
   { value: "dark", label: "Dark" },
 ]
 
-export const SettingsSheet = ({ theme, server, mediaInDock, notify, onTheme, onMediaInDock, onNotify, onServer, onClose, onReset }: Readonly<{
+export const SettingsSheet = ({ theme, server, mediaInDock, notify, models, currentModel, onTheme, onMediaInDock, onNotify, onServer, onClose, onReset, onAccount, onSelectModel, onDetails, onResume }: Readonly<{
   theme: UiState["theme"]
   server: string
   mediaInDock: boolean
   notify: boolean
+  models: readonly string[]
+  currentModel: string | null
   onTheme(theme: UiState["theme"]): void
   onMediaInDock(value: boolean): void
   onNotify(value: boolean): void
   onServer?(server: string): void
   onClose(): void
   onReset?(): Promise<void>
+  /** Account, plan and billing live on their own page; this is the door to it. */
+  onAccount?(): void
+  onSelectModel(name: string): void
+  onDetails(): void
+  onResume?(): void
 }>) => {
+  const [advanced, setAdvanced] = useState(false)
   const [draft, setDraft] = useState(server)
   const [confirm, setConfirm] = useState(false)
   const [resetting, setResetting] = useState(false)
@@ -52,8 +60,14 @@ export const SettingsSheet = ({ theme, server, mediaInDock, notify, onTheme, onM
             <Text style={styles.title}>Settings</Text>
             <Pressable accessibilityLabel="Close settings" disabled={resetting} onPress={close} hitSlop={8}><Ionicons name="close" size={18} color={color.inkSecondary} /></Pressable>
           </View>
+          {onAccount && <>
+            <Text style={styles.section}>ACCOUNT</Text>
+            <View style={styles.row}>
+              <Text style={styles.label}>Account, plan and billing</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Manage account" onPress={() => { onClose(); onAccount() }} style={styles.mode}><Text style={styles.link}>Manage</Text></Pressable>
+            </View>
+          </>}
           <Text style={styles.section}>APPEARANCE</Text>
-          <DesktopUpdates />
           <View style={styles.row}>
             <Text style={styles.label}>Theme</Text>
             <View style={styles.modes}>
@@ -85,11 +99,37 @@ export const SettingsSheet = ({ theme, server, mediaInDock, notify, onTheme, onM
             </View>
           </View>
           {notify && permission === "denied" && <Text style={styles.label}>Notifications are blocked for this site. Allow them in the browser to hear back while away.</Text>}
-          {onServer && <><Text style={styles.section}>MACHINE</Text>
-          <View style={styles.row}>
-            <Text style={styles.label}>Address</Text>
-            <TextInput value={draft} onChangeText={setDraft} onSubmitEditing={commit} onBlur={commit} autoCapitalize="none" autoCorrect={false} style={styles.input} />
-          </View></>}
+          <DesktopUpdates />
+          <Pressable accessibilityRole="button" accessibilityLabel={advanced ? "Hide advanced settings" : "Show advanced settings"} accessibilityState={{ expanded: advanced }} onPress={() => setAdvanced(held => !held)} style={styles.disclosure}>
+            <Ionicons name={advanced ? "chevron-down" : "chevron-forward"} size={13} color={color.inkSection} />
+            <Text style={styles.section}>ADVANCED</Text>
+          </Pressable>
+          {advanced && <>
+            {onServer && <View style={styles.row}>
+              <Text style={styles.label}>Machine address</Text>
+              <TextInput value={draft} onChangeText={setDraft} onSubmitEditing={commit} onBlur={commit} autoCapitalize="none" autoCorrect={false} style={styles.input} />
+            </View>}
+            <View style={styles.row}>
+              <Text style={styles.label}>Assistant model</Text>
+              <Text numberOfLines={1} style={styles.value}>{currentModel ?? "unavailable"}</Text>
+            </View>
+            {models.length > 1 && <ScrollView style={styles.models} contentContainerStyle={styles.modelsBody}>
+              {models.map(name => (
+                <Pressable key={name} accessibilityRole="button" accessibilityLabel={`Use ${name}`} accessibilityState={{ selected: name === currentModel }} onPress={() => { if (name !== currentModel) onSelectModel(name) }} style={({ pressed }) => [styles.model, pressed && styles.modelPressed]}>
+                  <Text numberOfLines={1} style={[styles.modelName, name === currentModel && styles.modelOn]}>{name}</Text>
+                  {name === currentModel && <Ionicons name="checkmark" size={14} color={color.accent} />}
+                </Pressable>
+              ))}
+            </ScrollView>}
+            <View style={styles.row}>
+              <Text style={styles.label}>Machine details</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Show machine details" onPress={() => { onClose(); onDetails() }} style={styles.mode}><Text style={styles.link}>Show</Text></Pressable>
+            </View>
+            {onResume && <View style={styles.row}>
+              <Text style={styles.label}>Continue paused work</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Resume machine" onPress={() => { onClose(); onResume() }} style={styles.mode}><Text style={styles.link}>Resume</Text></Pressable>
+            </View>}
+          </>}
           {onReset && <>
             <Text style={styles.section}>RESET MACHINE</Text>
             <Text style={styles.label}>Permanently erase this machine’s conversations, memory, files, process logs and browser data. Stop all work, close panels and restore default settings. Your account, sign-in and plan stay intact.</Text>
@@ -122,4 +162,13 @@ const styles = themedStyles(() => ({
   modeText: { color: color.inkSecondary, fontSize: 12 },
   modeTextOn: { color: color.ink, fontWeight: "600" },
   input: { flex: 1, color: color.ink, backgroundColor: color.fill, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, fontFamily: font.mono, fontSize: 12 },
+  link: { color: color.accent, fontSize: 12, fontWeight: "600" },
+  value: { flexShrink: 1, color: color.inkSecondary, fontFamily: font.mono, fontSize: 11 },
+  disclosure: { flexDirection: "row", alignItems: "center", gap: 6 },
+  models: { maxHeight: 180, backgroundColor: color.fill, borderRadius: 8 },
+  modelsBody: { paddingVertical: 4 },
+  model: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 7 },
+  modelPressed: { backgroundColor: color.surface },
+  modelName: { flex: 1, color: color.ink, fontSize: 12.5 },
+  modelOn: { color: color.accent, fontWeight: "600" },
 }))

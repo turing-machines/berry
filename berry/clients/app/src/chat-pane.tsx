@@ -2,8 +2,7 @@ import { Ionicons } from "@expo/vector-icons"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Pressable, ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native"
 import type { MediaEntry } from "./presentation-types.ts"
-import { usePresentationSnapshot, useWorkspacePresentation } from "./presentation-context.tsx"
-import { CallControls } from "./call-controls.tsx"
+import { useWorkspacePresentation } from "./presentation-context.tsx"
 import { Composer } from "./composer.tsx"
 import { FeedRow } from "./rows.tsx"
 import { feedRows, workStatus } from "./feed-rows.ts"
@@ -24,7 +23,6 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = fal
   session?: string
 }>) => {
   const presentation = useWorkspacePresentation()
-  const snapshot = usePresentationSnapshot(presentation)
   const anchor = useRef(presentation?.snapshot().scroll[session] ?? null)
   const positions = useRef(new Map<string, number>())
   const restored = useRef(false)
@@ -78,7 +76,6 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = fal
     else if (entry) presentation?.scroll(session, { entry: entry[0], offset: contentOffset.y - entry[1] })
   }
 
-  const editable = snapshot.ready && !snapshot.locked
   const openScreen = (prefix: string): void => {
     const addresses = machine.conversation?.addresses.filter(address => address.startsWith(prefix)) ?? []
     if (addresses.length === 1) onScreen(addresses[0]!)
@@ -87,7 +84,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = fal
     <View style={styles.pane}>
       <ScrollView
         ref={scroll}
-        contentContainerStyle={[styles.feed, { paddingTop: readOnly ? 26 : 62, paddingBottom: composerHeight + TAIL_GAP }]}
+        contentContainerStyle={[styles.feed, { paddingTop: 26, paddingBottom: composerHeight + TAIL_GAP }]}
         onContentSizeChange={pin}
         onLayout={pin}
         onScroll={onScroll}
@@ -103,7 +100,6 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = fal
         {working !== undefined && <Typing label={working} />}
         {machine.error !== undefined && <Text selectable style={styles.error}>{machine.error}</Text>}
       </ScrollView>
-      {!readOnly && <CallControls url={machine.callUrl} disabled={!editable || machine.busy} />}
       {!atTail && (
         <Pressable accessibilityLabel="Jump to latest" onPress={() => {
           following.current = true

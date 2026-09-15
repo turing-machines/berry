@@ -71,7 +71,7 @@ export default function App() {
       : route.pathname === "/embed/screen" && /^[a-f0-9]{64}$/.test(route.searchParams.get("address") ?? "")
       ? <EmbeddedScreen route={route} />
       : client && account ? <AccountEntry client={client} route={route} navigate={navigate} />
-      : client && profile ? <AccountProfile client={client} route={route} navigate={navigate} theme={ui.theme} onTheme={theme => setUi(held => ({ ...held, theme }))} />
+      : client && profile ? <AccountProfile client={client} route={route} navigate={navigate} />
       : route.pathname === "/billing-return" ? <View style={[accountStyles.content, { justifyContent: "center", gap: 20 }]}>
         <Note>Your plan updates after Stripe confirms payment. Closing checkout does not activate a subscription.</Note>
         <Action label="Back to your plan" onPress={() => navigate("/profile#plan", true)} />

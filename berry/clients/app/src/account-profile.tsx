@@ -4,7 +4,6 @@ import { AccountClient, AccountError, billingDestination, planNotice, type Accou
 import { openExternal, openWorkspace, signOut, type Navigate } from "./account-navigation.ts"
 import { Action, Field, Message, Note, Panel, WorkspaceLoading, accountStyles as styles } from "./account-ui.tsx"
 import { color, themedStyles } from "./theme"
-import type { UiState } from "./ui-state.ts"
 import { shellOf } from "./shell.ts"
 import { DesktopUpdates } from "./desktop-updates.tsx"
 import { AccountDataPanel } from "./account-data.tsx"
@@ -12,11 +11,11 @@ import { AccountDataPanel } from "./account-data.tsx"
 const dollars = (nano: string) => (Number(nano) / 1e9).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 })
 const date = (value: string) => new Date(value).toLocaleDateString()
 
-export function AccountProfile({ client, route, navigate, theme, onTheme }: {
-  client: AccountClient; route: URL; navigate: Navigate; theme: UiState["theme"]; onTheme(value: UiState["theme"]): void
+export function AccountProfile({ client, route, navigate }: {
+  client: AccountClient; route: URL; navigate: Navigate
 }) {
   const desktop = shellOf()?.desktopPreferences
-  const section = ["account", "plan", "security", "data", "appearance", ...(desktop ? ["desktop"] : [])].includes(route.hash.slice(1)) ? route.hash.slice(1) : "account"
+  const section = ["account", "plan", "security", "data", ...(desktop ? ["desktop"] : [])].includes(route.hash.slice(1)) ? route.hash.slice(1) : "account"
   const [background, setBackground] = useState<boolean>()
   useEffect(() => { if (desktop && section === "desktop") void desktop().then(value => setBackground(value.background)).catch(() => {}) }, [desktop, section])
   const [user, setUser] = useState<AccountUser>()
@@ -94,7 +93,7 @@ export function AccountProfile({ client, route, navigate, theme, onTheme }: {
       <View style={[profile.navigation, !narrow && { width: 220 }]}>
         <Text style={styles.brand}>Berry</Text><Note>Your settings</Note>
         <View style={narrow ? styles.row : profile.menu}>
-          {([['account', 'Account', 'person-outline'], ['plan', 'Plan & usage', 'card-outline'], ['security', 'Security', 'shield-checkmark-outline'], ['appearance', 'Appearance', 'color-palette-outline']] as const).map(([key, label, icon]) =>
+          {([['account', 'Account', 'person-outline'], ['plan', 'Plan & usage', 'card-outline'], ['security', 'Security', 'shield-checkmark-outline']] as const).map(([key, label, icon]) =>
             <Action key={key} label={label} icon={icon} selected={section === key} onPress={() => { setMessage(""); navigate(`/profile#${key}`) }} />)}
           {desktop && <Action label="Desktop" icon="desktop-outline" selected={section === "desktop"} onPress={() => { setMessage(""); navigate("/profile#desktop") }} />}
           {(methods?.data || shellOf()?.exportData) && <Action label="Your data" icon="archive-outline" selected={section === "data"} onPress={() => { setMessage(""); navigate("/profile#data") }} />}
@@ -121,12 +120,6 @@ export function AccountProfile({ client, route, navigate, theme, onTheme }: {
               await client.request("/api/auth/update-user", { name: name.trim() }); setMessage("Profile saved.")
             })} />
           </Panel>
-        </>}
-        {user && section === "appearance" && <>
-          <Text style={styles.heading}>Appearance</Text><Note>One theme for your workspace, account and plans.</Note>
-          <Panel><Text style={styles.subheading}>Theme</Text><View style={styles.row}>
-            {(["system", "light", "dark"] as const).map(value => <Action key={value} label={value[0]!.toUpperCase() + value.slice(1)} selected={theme === value} onPress={() => onTheme(value)} />)}
-          </View></Panel>
         </>}
         {user && section === "desktop" && desktop && <>
           <Text style={styles.heading}>Desktop</Text>
