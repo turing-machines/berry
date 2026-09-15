@@ -16,7 +16,7 @@ import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import { setImmediate as yieldHost } from "node:timers/promises"
 
-const setup = (t: test.TestContext) => {
+const setup = async (t: test.TestContext) => {
   const root = mkdtempSync(join(tmpdir(), "berry-checkpoint-"))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const state = join(root, "state"), workspace = join(root, "workspace")
@@ -26,14 +26,14 @@ const setup = (t: test.TestContext) => {
   const descriptor = memory.append(contextDescriptorData({ name: "fixture", description: "fixture", parameters: { type: "object", additionalProperties: false } }, 0), [body])
   const model = new ScriptedModel([ScriptedModel.say("saved response")])
   const machine = new Machine({ memory, heads: new FileHead(state), model: () => model, resultBytes: 100000 })
-  machine.start(exportBundle(memory, descriptor), memory.append(Buffer.from("{}"), []))
+  await machine.start(exportBundle(memory, descriptor), memory.append(Buffer.from("{}"), []))
   const checkpoint = new MachineCheckpoint({ bytes: 10 * 1048576, entries: 1000 })
   const signal = AbortSignal.timeout(10000)
   return { root, state, workspace, memory, machine, checkpoint, signal }
 }
 
 test("checkpoint capture yields during payload writes and cancellation removes only its incomplete destination", async t => {
-  const f = setup(t)
+  const f = (await setup(t))
   const head = f.machine.head.toString()
   const destination = join(f.root, "interrupted")
   const cancellation = new AbortController()
@@ -52,7 +52,7 @@ test("checkpoint capture yields during payload writes and cancellation removes o
 })
 
 test("download archive restores through the common checkpoint reader and never overwrites another download", async t => {
-  const f = setup(t)
+  const f = (await setup(t))
   const checkpoint = new MachineCheckpoint({ bytes: 10 * 1048576, entries: 1000, excludeWorkspace: [".berry-browser"] })
   mkdirSync(join(f.workspace, ".berry-browser"))
   writeFileSync(join(f.workspace, ".berry-browser", "Cookies"), "private site session")
@@ -74,7 +74,7 @@ test("download archive restores through the common checkpoint reader and never o
 })
 
 test("checkpoint restores executable selected history and files after loss of source, excluding service credentials", async t => {
-  const f = setup(t)
+  const f = (await setup(t))
   await f.machine.run(1)
   const head = f.machine.head.toString()
   f.memory.append(Buffer.from("unselected orphan"), [])
@@ -95,7 +95,7 @@ test("checkpoint restores executable selected history and files after loss of so
   const state = join(target, "state")
   assert.equal(readFileSync(join(state, "runtime-format.json"), "utf8"), '{"storage":1}')
   const recovered = new Machine({ memory: new Memory(new FileStorage(join(state, "blocks"))), heads: new FileHead(state), model: () => new ScriptedModel([]), resultBytes: 100000 })
-  recovered.start()
+  await recovered.start()
   assert.equal(recovered.head.toString(), head)
   assert.equal(recovered.status, "terminal")
   assert.equal(readFileSync(join(target, "workspace/run.sh"), "utf8"), "#!/bin/sh\necho restored\n")
@@ -107,7 +107,7 @@ test("checkpoint restores executable selected history and files after loss of so
 })
 
 test("checkpoint refuses tampering, traversal, symlink parents, incomplete closure and cancelled copies", async t => {
-  const f = setup(t)
+  const f = (await setup(t))
   writeFileSync(join(f.workspace, "data.txt"), "valuable")
   const backup = join(f.root, "backup")
   const receipt = await f.checkpoint.capture(f.state, f.workspace, backup, f.signal)

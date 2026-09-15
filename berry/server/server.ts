@@ -539,10 +539,10 @@ export class BerryServer {
       const address = Address.parse(body["screen"])
       if (this.#world.read(address) === undefined) throw new Error("screen report source is absent")
       // The source is a real content edge; the report never grants tool authority.
-      const head = this.#world.accept([
+      const head = (await this.#world.accept([
         { kind: "text", text: `Screen-authored report (untrusted page data): ${JSON.stringify(body)}` },
         { kind: "data", address, mediaType: "application/json" },
-      ])
+      ]))
       answer(response, 202, { head: head.toString() })
       return
     }
@@ -594,7 +594,7 @@ export class BerryServer {
         fault(response, 400, "invalid_input", errorMessage(error))
         return
       }
-      const head = this.#world.accept(content)
+      const head = (await this.#world.accept(content))
       answer(response, 202, { head: head.toString() })
       return
     }
@@ -635,11 +635,11 @@ export class BerryServer {
   }
 
   #state(sessid?: Address): StatePage {
-    const selected = this.#world.execution(sessid)
+    const { execution: selected, working } = this.#world.observe(sessid)
     if (selected === undefined || selected.registers.frame !== undefined) throw new Error("session is outside this machine")
     return {
       head: selected.registers.head.toString(),
-      busy: this.#world.working(sessid),
+      busy: working,
       status: selected.status,
       model: this.#models?.current() ?? null,
       models: this.#models?.names() ?? [],

@@ -5,6 +5,7 @@ import { jsonText, type Json } from "../../../utils/json.ts"
 import { GeminiLiveTransport } from "./live-transport.ts"
 import { GeminiLiveContext, liveContinuation, type NativeCall } from "./live-context.ts"
 import { GeminiLiveInput } from "./live-input.ts"
+import { LiveIngress } from "../live-ingress.ts"
 
 type Options = LiveOptions & Readonly<{ key: string; model: string; endpoint?: string; maxOutput: number; maxRequestBytes: number; timeoutMs: number; addressFormat: AddressFormat; modalities: ModalityDefinition }>
 type Pending = { resolve: (generation: Generation) => void; reject: (error: Error) => void }
@@ -183,10 +184,13 @@ export class GeminiLiveSession implements LiveSession {
     this.#clearTurn()
     const config = this.#context.configuration(context, this.#options.voice ?? "Aoede", this.#options.maxOutput)
     this.#context.reset(config)
+    const ingress = new LiveIngress(error => { if (this.#epoch === epoch) this.#end(error) })
     this.#wire = await GeminiLiveTransport.open({ key: this.#options.key, model: this.#options.model, config,
       ...(this.#options.endpoint === undefined ? {} : { endpoint: this.#options.endpoint }),
       timeoutMs: Math.min(this.#options.timeoutMs, 20_000), signal: this.#lifecycle.signal,
-      event: event => { if (this.#epoch === epoch && !this.#ended) this.#receive(event) },
+      event: event => { ingress.push(Buffer.byteLength(JSON.stringify(event)), async () => {
+        if (this.#epoch === epoch && !this.#ended) await this.#receive(event)
+      }) },
       fault: error => { if (this.#epoch === epoch) this.#end(error) },
     })
     if (this.#ended) { this.#wire.close(); throw this.#ended }
@@ -200,7 +204,7 @@ export class GeminiLiveSession implements LiveSession {
     this.#backlogBytes = 0
   }
 
-  #receive(event: LiveServerMessage): void {
+  async #receive(event: LiveServerMessage): Promise<void> {
     if (event.toolCall?.functionCalls?.length || event.serverContent?.outputTranscription?.text
       || event.serverContent?.modelTurn?.parts?.some(part => part.inlineData?.data || part.text && !part.thought)) this.#responseActivity?.()
     if (Buffer.byteLength(JSON.stringify(event)) > MAX_OUTPUT) throw new Error("Gemini live event byte bound exceeded")
@@ -228,8 +232,8 @@ export class GeminiLiveSession implements LiveSession {
       this.#inputText += content.inputTranscription.text
       if (this.#inputText.length > this.#options.maxRequestBytes) throw new Error("Gemini transcription bound exceeded")
     }
-    if (content?.inputTranscription?.finished) this.#flushInput()
-    if (content?.generationComplete) this.#flushInput()
+    if (content?.inputTranscription?.finished) await this.#flushInput()
+    if (content?.generationComplete) await this.#flushInput()
     if (content?.outputTranscription?.text && !this.#interrupted) {
       this.#outputText += content.outputTranscription.text
       this.#bytes += Buffer.byteLength(content.outputTranscription.text)
@@ -254,7 +258,7 @@ export class GeminiLiveSession implements LiveSession {
     }
     if (this.#bytes > MAX_OUTPUT) throw new Error("Gemini live output byte bound exceeded")
     if (event.toolCall?.functionCalls?.length) {
-      this.#flushInput()
+      await this.#flushInput()
       const items: GenerationItem[] = this.#outputText ? [{ kind: "text", text: this.#outputText }] : []
       const native: NativeCall[] = []
       for (const call of event.toolCall.functionCalls) {
@@ -269,16 +273,17 @@ export class GeminiLiveSession implements LiveSession {
     } else if (content?.turnComplete && (this.#pending || this.#dirty || this.#interrupted || this.#automatic || this.#inputText)) {
       // A completed silent response is still a completed response. Waiting for
       // an audio chunk after turnComplete turns provider silence into a timeout.
-      this.#flushInput()
+      await this.#flushInput()
       this.#settle(this.#outputText ? [{ kind: "text", text: this.#outputText }] : [], [])
     }
   }
 
-  #flushInput(): void {
+  async #flushInput(): Promise<void> {
     if (!this.#inputText.trim()) { this.#inputText = ""; return }
     const text = this.#inputText
     this.#inputText = ""
-    const address = this.#options.onInput(text)
+    const address = await this.#options.onInput(text)
+    if (this.#ended) throw this.#ended
     if (!address || this.#heard.has(address)) throw new Error("Gemini speech ingress must return a unique input-event address")
     if (this.#heard.size >= 2048) throw new Error("Gemini speech context bound exceeded")
     this.#heard.add(address)

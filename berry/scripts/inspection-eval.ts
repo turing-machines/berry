@@ -90,7 +90,7 @@ export const runInspection = async (options: Readonly<{
       }
     } }),
   })
-  machine.start()
+  await machine.start()
   const initialContext = inspectionContext(machine.compile(), options.mode)
   options.record?.({ kind: "initial", initialHead: String(workload.head), mode: options.mode, limits })
   const started = performance.now()

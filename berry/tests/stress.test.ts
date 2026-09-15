@@ -39,7 +39,7 @@ test("a repeating invalid worker exhausts its own budget without aborting its ca
     return ScriptedModel.say(JSON.stringify({ results: results.map((result) => result.address), total: 0 }))
   } }
   const machine = new Machine({ memory, heads: new VolatileHead(), frameSteps: 3, resultBytes: 10_000, model: (target) => readContextDescriptor(memory, target).name === "worker" ? worker : main, observe: (event) => trace.push(event) })
-  const initial = machine.start(bundle, memory.append(encodeJson({ jobs }), jobs.map((job) => Address.parse(job.task.slice(7)))))
+  const initial = (await machine.start(bundle, memory.append(encodeJson({ jobs }), jobs.map((job) => Address.parse(job.task.slice(7))))))
   await machine.run(16)
   const report = checkStress(memory, machine, initial.sessid, trace)
   assert.equal(report.ok, true)
@@ -105,7 +105,7 @@ test("one hundred identical workers read distinct ledgers and join after reverse
     if (event.kind === "processor.join") pending.pop()?.()
   } })
   const argument = memory.append(encodeJson({ jobs }), jobs.map((job) => Address.parse(job.task.slice(7))))
-  const initial = machine.start(bundle, argument)
+  const initial = (await machine.start(bundle, argument))
   reads = 0
   await machine.run(400)
   // Async completion permits a fresh parent decision after every arrival. Each
@@ -162,7 +162,7 @@ test("a hundred-worker batch contains one executor failure and drains cancellati
       return ScriptedModel.say(JSON.stringify({ results: results.map((result) => result.address), total: 0 }))
     } }
     const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, contextBytes: 512 * 1024, model: (target) => readContextDescriptor(memory, target).name === "worker" ? worker : main, observe: (event) => trace.push(event) })
-    const initial = machine.start(bundle, memory.append(encodeJson({ jobs }), jobs.map((job) => Address.parse(job.task.slice(7)))))
+    const initial = (await machine.start(bundle, memory.append(encodeJson({ jobs }), jobs.map((job) => Address.parse(job.task.slice(7))))))
     if (scenario === "cancellation") {
       await assert.rejects(machine.run(250, cancellation.signal), /cancelled workload/)
       assert.equal(started, 100)

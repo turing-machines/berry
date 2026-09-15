@@ -202,7 +202,7 @@ test("screen publications replace titles while malformed and historical values s
   const target = memory.append(contextDescriptorData({ name: "root", description: "root", parameters: { type: "object" } }, 0), [system])
   let turn = 0
   const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 100_000, model: () => ({ generate: async () => ({ items: [{ kind: "text", text: ++turn === 1 ? `[Demo](screen:sha256:${descriptor}) [Invalid](screen:sha256:${invalid})` : `[Demo](screen:sha256:${next})` }], finishReason: "stop" }) }) })
-  machine.start(exportBundle(memory, target), appendValue(memory, [descriptor, next, invalid].map(address => `sha256:${address}`)))
+  await machine.start(exportBundle(memory, target), appendValue(memory, [descriptor, next, invalid].map(address => `sha256:${address}`)))
   const world = new World(machine, { maxSteps: 4 })
   t.after(() => world.shutdown())
   await world.resume()
@@ -353,7 +353,7 @@ test("HTTP screen reporting records the source edge and browser CDP is relayed",
   const system = memory.append(encodeUtf8("Reply done"), [])
   const target = memory.append(contextDescriptorData({ name: "root", description: "root", parameters: { type: "object" } }, 0), [system])
   const machine = new Machine({ memory, heads: new VolatileHead(), model: () => ({ generate: async () => ({ items: [{ kind: "text", text: "Done" }], finishReason: "stop" }) }), resultBytes: 100_000 })
-  machine.start(exportBundle(memory, target), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, target), appendValue(memory, {}))
   const world = new World(machine, { maxSteps: 4 })
   const time = clock()
   const browsers = new Browsers(time.options)

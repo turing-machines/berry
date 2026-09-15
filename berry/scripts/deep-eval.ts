@@ -46,7 +46,7 @@ const suites = await Promise.allSettled(models.map(async name => {
       frameSteps: limits.frameSteps, yield: createHostYield(), clock: () => performance.now(),
       observe: event => { trace.push(event); diagnostics.observe(event) },
     })
-    machine.start(prepared.bundle, prepared.argument)
+    await machine.start(prepared.bundle, prepared.argument)
     const started = performance.now()
     let executionError: string | undefined
     try { await machine.run(limits.steps, AbortSignal.timeout(limits.timeoutMs)) } catch (error) { executionError = errorMessage(error) }

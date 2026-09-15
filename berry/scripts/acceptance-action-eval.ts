@@ -99,6 +99,7 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(p
       })
       environment.load(new URL("../../.env", import.meta.url).pathname)
       const composition = new Composition({ environment: environment.snapshot(), argument: fixture.requirement })
+  await composition.ready
       const origin = composition.world.head.toString()
       writeFileSync(join(trial, "initial-context.json"), JSON.stringify(composition.world.compile(), null, 2))
       const started = performance.now()

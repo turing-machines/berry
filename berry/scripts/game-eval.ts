@@ -85,11 +85,11 @@ const run = async (name: string) => {
   const heads = new FileHead(state)
   const machine = new Machine({ memory, heads, model: () => model, tools: [...computer.tools, ...files.tools, ...browserTools.tools], resultBytes: 48_000, frameSteps: limits.frameSteps, yield: createHostYield(), observe: event => { diagnostics.observe(event); if (event.kind === "machine.model") totalSteps++ } })
   if (resumed) {
-    machine.start()
-    if (process.env["EVAL_FEEDBACK_FILE"] !== undefined) machine.input([{ kind: "text", text: readFileSync(process.env["EVAL_FEEDBACK_FILE"], "utf8") }])
+    await machine.start()
+    if (process.env["EVAL_FEEDBACK_FILE"] !== undefined) (await machine.input([{ kind: "text", text: readFileSync(process.env["EVAL_FEEDBACK_FILE"], "utf8") }]))
   } else {
     if (heads.read() !== undefined) throw new Error("use a fresh EVAL_DIR or --resume")
-    machine.start(bundle, appendValue(memory, { self: reference(graphRoot), brief, workspace: "/workspace", budget: { calls: 64, depth: 3, rounds: 4, width: 4 } }))
+    await machine.start(bundle, appendValue(memory, { self: reference(graphRoot), brief, workspace: "/workspace", budget: { calls: 64, depth: 3, rounds: 4, width: 4 } }))
   }
   let error: string | undefined
   let artifact: unknown
@@ -148,7 +148,7 @@ const run = async (name: string) => {
       const result = acceptGame({ source, artifact: built, build, browser, review })
       const proof = memory.append(encodeJson({ accepted: result.accepted, defects: result.defects, sourceGraph: reference(sourceGraph), artifactGraph: reference(candidateGraph), observation: review.observation, visual: review.visual.evidence, audio: review.audio.evidence }), [sourceGraph, candidateGraph, ...[review.observation, review.visual.evidence, review.audio.evidence].map(r => parseReference(r, "review"))])
       // Every acceptance observation is retained in ordinary machine history.
-      machine.input([{ kind: "text", text: "Independent acceptance evidence for the exact clean build. Load its observation reference for full media, console and review findings." }, { kind: "data", address: proof, mediaType: "application/json" }])
+      await machine.input([{ kind: "text", text: "Independent acceptance evidence for the exact clean build. Load its observation reference for full media, console and review findings." }, { kind: "data", address: proof, mediaType: "application/json" }])
       writeFileSync(join(evidence, "acceptance.json"), JSON.stringify(result, null, 2))
       // Keep a playable inspected build even if some acceptance criteria fail.
       writeGameArtifact(candidate, join(output, "playable", candidate.id))
@@ -171,9 +171,9 @@ const run = async (name: string) => {
         if (terminal.kind === "return") artifact = evalValue(memory, terminal.value)
       },
       verify,
-      feedback: (result, round) => {
+      feedback: async (result, round) => {
         acceptance = result
-        machine.input([{ kind: "text", text: JSON.stringify({ kind: "acceptance_rejection", round, remainingRounds: limits.rounds - round, source: result.source, artifact: result.artifact, defects: result.defects, instruction: "Continue the workflow on the existing game. Repair these defects in SOURCE, rebuild and recheck. Use browser_open/browser_act to observe and complete all three levels through real controls. Evidence applies only to matching artifacts. Do not declare complete with missing evidence. If the budget is exhausted, the evaluation remains incomplete." }) }])
+        await machine.input([{ kind: "text", text: JSON.stringify({ kind: "acceptance_rejection", round, remainingRounds: limits.rounds - round, source: result.source, artifact: result.artifact, defects: result.defects, instruction: "Continue the workflow on the existing game. Repair these defects in SOURCE, rebuild and recheck. Use browser_open/browser_act to observe and complete all three levels through real controls. Evidence applies only to matching artifacts. Do not declare complete with missing evidence. If the budget is exhausted, the evaluation remains incomplete." }) }])
         log.info("game.acceptance.reject", { round, defects: result.defects })
       },
     })

@@ -1146,8 +1146,8 @@ test("Machine resumes after launch and each child arrival", async () => {
     resultBytes: processorOptions.resultBytes,
     model: (target) => target.equals(a) ? childA : target.equals(b) ? childB : rootModel,
   })
-  const origin = machine.start(exportBundle(source, root), argument(memory)).sessid
-  machine.input([{ kind: "text", text: "run" }])
+  const origin = (await machine.start(exportBundle(source, root), argument(memory))).sessid
+  await machine.input([{ kind: "text", text: "run" }])
   const result = await machine.run(8)
 
   assert.equal(result.steps, 6)
@@ -1196,7 +1196,7 @@ test("one failed context invocation returns an error without cancelling its sibl
     resultBytes: processorOptions.resultBytes,
     model: (target) => target.equals(failing) ? failingModel : target.equals(sibling) ? siblingModel : rootModel,
   })
-  machine.start(exportBundle(source, root), argument(memory))
+  await machine.start(exportBundle(source, root), argument(memory))
 
   const result = await machine.run(8)
 
@@ -1244,7 +1244,7 @@ test("nested ContextDescriptor visibility and scheduling derive only from direct
       return model
     },
   })
-  machine.start(exportBundle(source, root), argument(memory))
+  await machine.start(exportBundle(source, root), argument(memory))
   const result = await machine.run(12)
 
   assert.equal(machine.status, "terminal")
@@ -1269,7 +1269,7 @@ test("Machine feeds rejected generations and connected-tool failures back to the
     ScriptedModel.say("recovered"),
   ])
   const machine = new Machine({ memory, heads: new VolatileHead(), model: () => model, resultBytes: processorOptions.resultBytes, tools: [failing] })
-  machine.start(exportBundle(source, root), argument(memory))
+  await machine.start(exportBundle(source, root), argument(memory))
 
   const result = await machine.run(6)
 

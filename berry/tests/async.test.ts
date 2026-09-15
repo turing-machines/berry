@@ -53,7 +53,7 @@ test("routine receipts allow new calls, independent work and per-arrival resumpt
     return pendingCalls(context).length > 0 ? stop : ScriptedModel.say("all done")
   } }
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const running = machine.run(20)
   await tick()
   assert.equal(started, 2)
@@ -113,7 +113,7 @@ for (const response of ["stop", "tool"] as const) test(`world input and child co
     return ScriptedModel.say("consumed both")
   } }
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const world = new World(machine, { maxSteps: 12 })
   const running = world.resume()
   await generating.promise
@@ -237,10 +237,10 @@ test("mixed native batches defer completion messages until connected tools resol
     return ScriptedModel.say("done")
   } }
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, tools: [tool], model: () => model })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const running = machine.run(10)
   await tick()
-  machine.input([{ kind: "text", text: "operator" }])
+  await machine.input([{ kind: "text", text: "operator" }])
   assert.equal(contexts.length, 1, "connected tool still needs its native result")
   assert.equal(machine.trace().events.filter(({ event }) => event.kind === "result").length, 1)
   host.resolve(appendValue(memory, "host done"))
@@ -267,7 +267,7 @@ test("interrupt drains open generations and cold restart resumes only unresolved
     return hold(signal!)
   } }
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const world = new World(machine, { maxSteps: 20 })
   const running = world.resume()
   assert.equal(world.resume(), running, "resume shares the active run instead of queuing another")
@@ -289,7 +289,7 @@ test("interrupt drains open generations and cold restart resumes only unresolved
     assert.equal(calls(context).length, 2)
     return pendingCalls(context).length > 0 ? stop : ScriptedModel.say("done")
   } }) })
-  resumed.start()
+  await resumed.start()
   await resumed.run(10)
   assert.equal(resumedChildren, 1)
   assert.deepEqual(calls(resumed.compile()), calls(before))
@@ -301,7 +301,7 @@ test("an interrupt immediately after resume cancels admission without leaving a 
   const memory = volatileMemory()
   const model = new ScriptedModel([ScriptedModel.say("done")])
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model })
-  machine.start(exportBundle(memory, descriptor(memory, "root")), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, descriptor(memory, "root")), appendValue(memory, {}))
   const world = new World(machine, { maxSteps: 4 })
   const running = world.resume()
   const rejected = assert.rejects(running, /interrupted/)

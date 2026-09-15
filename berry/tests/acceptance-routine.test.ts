@@ -67,6 +67,7 @@ test("acceptance is shared seed source; its clean frame reads addressed inputs a
 test("production Composition boots the complete shell seed and shared routine teaching", async () => {
   const directory = mkdtempSync(join(tmpdir(), "berry-production-seed-"))
   const composition = new Composition({ environment: { BERRY_DIR: join(directory, "state"), BERRY_WORKSPACE: join(directory, "workspace"), BERRY_COMPUTER_UNSAFE: "1", BERRY_MODEL: "minimax-m3", OPENROUTER_API_KEY: "fixture", SERPER_API_KEY: "", LOG: "off" }, argument: "Complete the original fixture task" })
+  await composition.ready
   try {
     const context = composition.world.compile()
     const source = readSource(new URL("../seed", import.meta.url).pathname)

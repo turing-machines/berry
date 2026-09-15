@@ -162,11 +162,13 @@ test("Docker resource pair reuses local adapters for files, stdin, exit, reattac
   await output(replay)
   assert.equal(Buffer.from(await (await resources.files.read("/workspace/count") as { read(): Uint8Array | Promise<Uint8Array> }).read()).toString(), "once")
   await assert.rejects(resources.spawn({ ...original, command: "echo different" }, lifetime.signal), /different launch/)
+  assert.equal(await sandbox.running(id), true, "a refused launch cannot stop another command's capsule")
   assert.equal(await resources.attach(request(), lifetime.signal), undefined)
   const cancel = new AbortController()
   const running = await launch("sleep 20", cancel.signal)
   cancel.abort()
   await output(running)
+  assert.equal(await sandbox.running(id), true, "releasing a confirmed cancelled command preserves the capsule")
 
   // Exercise the same stock machine tools used by Desktop, with only the resource pair replaced.
   const environment = { BERRY_DIR: join(directory, "state"), BERRY_WORKSPACE: join(directory, "must-not-exist"), BERRY_MODEL: "fixture", LOG: "off" }
@@ -188,13 +190,15 @@ test("Docker resource pair reuses local adapters for files, stdin, exit, reattac
       case 3: return call("read_file", { path: "/workspace/report.txt" })
       default:
         if (!/tool content changed inside Docker/.test(JSON.stringify(context.messages.slice(-4)))) {
-          t.diagnostic(docker(["exec", sandboxName(id), "cat", "/sys/fs/cgroup/pids.events", "/sys/fs/cgroup/memory.events"]))
+          try { t.diagnostic(docker(["exec", sandboxName(id), "cat", "/sys/fs/cgroup/pids.events", "/sys/fs/cgroup/memory.events"])) }
+          catch { t.diagnostic("capsule resource diagnostics unavailable") }
         }
         assert.match(JSON.stringify(context.messages.slice(-4)), /tool content changed inside Docker/)
         return { items: [{ kind: "text", text: "Docker resource pair verified" }], finishReason: "stop" }
     }
   } }
   const runtime = new Composition({ environment, catalog, models: { create: () => model }, computer: resources, files: resources.files })
+  await runtime.ready
   try {
     await runtime.ready
     await runtime.world.input([{ kind: "text", text: "Write, change and read one file" }])

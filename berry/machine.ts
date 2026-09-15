@@ -8,20 +8,20 @@ import type { Memory } from "./memory/memory.ts"
 import { closure } from "./memory/graph.ts"
 import type { Context, Model } from "./model.ts"
 import { REASONING_WALL_REASON, contextInstructions } from "./model.ts"
-import { Processor, type ExecutionTrace, type InputContent, type ProcessorOptions, type ProcessorStatus, type ProcessorTrace } from "./processor/processor.ts"
+import { Processor, type ExecutionTrace, type InputContent, type ProcessorOptions, type ProcessorStatus, type ProcessorTrace, type StandingState } from "./processor/processor.ts"
 import { computationStart, contextInvocation, line, type Registers } from "./processor/registers.ts"
 import { ExecutionTree } from "./processor/execution-tree.ts"
 import { compaction, completedCompaction, maintenanceReturn, windowFill, type Pressure, type WindowPolicy } from "./processor/compaction.ts"
 import { appendValue, encodeValue, type Tool, type ToolInvocation } from "./processor/invocation.ts"
 import { reference } from "./processor/references.ts"
-import { appendContent, decodeContent, invocationAt, readEvent, requestId } from "./processor/record.ts"
+import { appendContent, decodeContent, eventReader, invocationAt, readEvent, requestId, type EventReader } from "./processor/record.ts"
 import { readContextDescriptor } from "./processor/context-descriptor.ts"
 import { contextBytes, mediaBytes } from "./processor/context-size.ts"
 import { binaryMediaType } from "./utils/media.ts"
 
 export interface HeadStorage {
   read(): Address | undefined
-  compareExchange(expected: Address | undefined, replacement: Address): boolean
+  compareExchange(expected: Address | undefined, replacement: Address): boolean | Promise<boolean>
 }
 
 /** Model selection is Machine scheduling state, judged fresh from the record at the registers' head; it is never embedded in a Block. */
@@ -145,7 +145,7 @@ class InvocationFailure extends Error {
 }
 
 type Transition = Extract<MachineTrace, { kind: "machine.head" }>["transition"]
-type Publish = (head: Address, transition: Transition) => void
+type Publish = (advance: () => Address, transition: Transition | (() => Transition)) => Promise<void>
 type ExecutionLine = Readonly<{ head: () => Address; publish: Publish }>
 
 /** Owns the selected head and schedules Processor frames to completion. */
@@ -186,6 +186,10 @@ export class Machine {
   readonly #tree: ExecutionTree
   readonly #listeners = new Set<(head: Address) => void>()
   #head: Address | undefined
+  #publication: Promise<void> = Promise.resolve()
+  #pendingPublications = 0
+  #persistenceFailure: Error | undefined
+  #stopping = false
   #driving = false
   #wakeScheduler: (() => void) | undefined
   readonly #paused = new Set<string>()
@@ -242,41 +246,47 @@ export class Machine {
     this.#tree = new ExecutionTree(this.#processor)
   }
 
-  start(): Registers
-  start(bundle: Bundle, argument: Address): Registers
-  start(bundle?: Bundle, argument?: Address): Registers {
-    if (this.#head !== undefined) throw new Error("machine is already started")
-    const standing = this.#heads.read()
-    let restored = false
-    if (standing !== undefined) {
-      if (bundle !== undefined || argument !== undefined) throw new Error("restored start takes neither Bundle nor argument")
-      this.#selectCompaction(contextInvocation(this.#memory, this.#processor.registers(standing)).target, standing)
-      this.#head = standing
-      restored = true
-    } else {
-      if (bundle === undefined || argument === undefined) throw new Error("fresh start requires a Bundle and argument Address")
-      const target = importBundle(this.#memory, bundle)
-      this.#selectCompaction(target)
-      const head = this.#processor.origin(target, argument)
-      this.#commit(head, "origin")
-    }
-    this.#observe?.({ kind: "machine.start", head: this.head.toString(), restored })
-    return this.registers
+  start(): Promise<Registers>
+  start(bundle: Bundle, argument: Address): Promise<Registers>
+  start(bundle?: Bundle, argument?: Address): Promise<Registers> {
+    return this.#serialize(async () => {
+      if (this.#head !== undefined) throw new Error("machine is already started")
+      const standing = this.#heads.read()
+      let restored = false
+      if (standing !== undefined) {
+        if (bundle !== undefined || argument !== undefined) throw new Error("restored start takes neither Bundle nor argument")
+        this.#selectCompaction(contextInvocation(this.#memory, this.#processor.registers(standing)).target, standing)
+        this.#head = standing
+        restored = true
+      } else {
+        if (bundle === undefined || argument === undefined) throw new Error("fresh start requires a Bundle and argument Address")
+        const target = importBundle(this.#memory, bundle)
+        this.#selectCompaction(target)
+        const head = this.#processor.origin(target, argument)
+        await this.#commit(head, "origin")
+      }
+      this.#observe?.({ kind: "machine.start", head: this.head.toString(), restored })
+      return this.registers
+    })
   }
 
-  stop(): void {
+  async stop(): Promise<void> {
     if (this.#driving) throw new Error("cannot stop a running machine")
-    this.#head = undefined
+    this.#stopping = true
+    try { await this.#publication; this.#head = undefined }
+    finally { this.#stopping = false }
   }
 
   /** The host installs a context between runs; prior decisions and open children keep their own targets. */
-  updateContext(bundle: Bundle): Registers {
-    if (this.#driving) throw new Error("cannot update context while the machine is running")
-    const target = importBundle(this.#memory, bundle)
-    const head = this.#processor.context(this.head, target)
-    this.#selectCompaction(target, head)
-    if (!head.equals(this.head)) this.#commit(head, "context")
-    return this.registers
+  updateContext(bundle: Bundle): Promise<Registers> {
+    return this.#serialize(async () => {
+      if (this.#driving) throw new Error("cannot update context while the machine is running")
+      const target = importBundle(this.#memory, bundle)
+      const head = this.#processor.context(this.head, target)
+      this.#selectCompaction(target, head)
+      if (!head.equals(this.head)) await this.#commit(head, "context")
+      return this.registers
+    })
   }
 
   get head(): Address {
@@ -303,47 +313,62 @@ export class Machine {
     return this.#processor.compile(state.registers.head)
   }
 
-  execution(identity: Address = this.registers.sessid) {
-    return this.#tree.locate(this.head, identity)?.state
+  execution(identity?: Address, read: EventReader = eventReader(this.#memory)) {
+    return this.#tree.locate(this.head, identity ?? this.#processor.execution(this.head, read).registers.sessid, read)?.state
   }
 
   sessions() {
-    const root = this.#processor.execution(this.head)
+    const read = eventReader(this.#memory)
+    const root = this.#processor.execution(this.head, read)
     return [{ sessid: root.registers.sessid, head: this.head }, ...root.sessions].map(session => {
-      const state = this.#processor.execution(session.head)
-      return { ...session, status: state.status, busy: this.working(session.sessid) }
+      const state = this.#processor.execution(session.head, read)
+      return { ...session, status: state.status, busy: this.working(session.sessid, read) }
     })
   }
 
-  working(identity: Address = this.registers.sessid): boolean {
-    const state = this.execution(identity)
-    if (state === undefined || !this.#executors.has(identity.toString())) return false
-    return state.status === "ready" || state.tools.length > 0 || state.children.some(child => this.working(child.frame))
+  working(identity?: Address, read: EventReader = eventReader(this.#memory)): boolean {
+    const state = this.execution(identity, read)
+    if (state === undefined) return false
+    if (!this.#executors.has(computationStart(state.registers).toString())) return false
+    return state.status === "ready" || state.tools.length > 0 || state.children.some(child => this.working(child.frame, read))
+  }
+
+  /** One synchronous observation: the selected computation and its working
+   * predicate share verified reads; the next observation reverifies through Memory. */
+  observe(identity?: Address): Readonly<{ execution: StandingState | undefined; working: boolean }> {
+    const read = eventReader(this.#memory)
+    const execution = this.execution(identity, read)
+    return { execution, working: execution === undefined ? false : this.working(computationStart(execution.registers), read) }
   }
 
   /** A new origin is an independent address space, owned by this machine.
    * Its causal parent is data, never an implicit join or cancellation edge. */
-  launch(target: Address, argument: Address, parent: Address = this.head): Address {
-    this.#admitSession()
-    const owner = computationStart(this.#processor.registers(parent))
-    if (this.#tree.locate(this.head, owner) === undefined) throw new Error("session initiator is outside this machine")
-    const sessid = this.#processor.origin(target, argument, parent)
-    this.#commit(this.#processor.selectSession(this.head, sessid), "selection")
-    return sessid
+  launch(target: Address, argument: Address, parent?: Address): Promise<Address> {
+    return this.#serialize(async () => {
+      parent ??= this.head
+      this.#admitSession()
+      const owner = computationStart(this.#processor.registers(parent))
+      if (this.#tree.locate(this.head, owner) === undefined) throw new Error("session initiator is outside this machine")
+      const sessid = this.#processor.origin(target, argument, parent)
+      await this.#commit(this.#processor.selectSession(this.head, sessid), "selection")
+      return sessid
+    })
   }
 
-  launchFrom(invocation: ToolInvocation, target: Address, argument: Address): Address {
-    this.#admitSession()
-    const identity = computationStart(this.#processor.registers(invocation.request))
-    const source = this.#tree.locate(this.head, identity)
-    if (source === undefined || !source.state.tools.some(tool => tool.request.equals(invocation.request) && tool.slot === invocation.slot && tool.tool.equals(invocation.tool) && tool.argument.equals(invocation.argument))) throw new Error("launch requires a pending invocation")
-    const sessid = this.#processor.origin(target, argument, source.state.registers.head)
-    let root = this.#processor.selectSession(this.head, sessid)
-    const receipt = appendValue(this.#memory, { sessid: reference(sessid) })
-    const sender = this.#tree.locate(root, identity)!
-    root = this.#tree.replace(sender, this.#processor.result(sender.state.registers.head, invocation.request, invocation.slot, receipt))
-    this.#commit(root, "result")
-    return receipt
+  launchFrom(invocation: ToolInvocation, target: Address, argument: Address): Promise<Address> {
+    return this.#serialize(async () => {
+      this.#admitSession()
+      const identity = computationStart(this.#processor.registers(invocation.request))
+      const source = this.#tree.locate(this.head, identity)
+      if (source === undefined || !source.state.tools.some(tool => tool.request.equals(invocation.request) && tool.slot === invocation.slot && tool.tool.equals(invocation.tool) && tool.argument.equals(invocation.argument))) throw new Error("launch requires a pending invocation")
+      const sessid = this.#processor.origin(target, argument, source.state.registers.head)
+      let root = this.#processor.selectSession(this.head, sessid)
+      const receipt = appendValue(this.#memory, { sessid: reference(sessid) })
+      const sender = this.#tree.locate(root, identity)!
+      root = this.#tree.replace(sender, this.#processor.result(sender.state.registers.head, invocation.request, invocation.slot, receipt))
+      await this.#commit(root, "result")
+      return receipt
+    }, false)
   }
 
   #admitSession(): void {
@@ -361,81 +386,89 @@ export class Machine {
   }
 
   /** Outside scheduling cannot overtake an admitted Model decision. */
-  invoke(tool: Address, argument: Address): Address {
-    if (this.#driving) throw new Error("cannot invoke while the machine is running")
-    const head = this.#processor.invoke(this.head, tool, argument)
-    this.#commit(head, "step")
-    return head
+  invoke(tool: Address, argument: Address): Promise<Address> {
+    return this.#serialize(async () => {
+      if (this.#driving) throw new Error("cannot invoke while the machine is running")
+      const head = this.#processor.invoke(this.head, tool, argument)
+      await this.#commit(head, "step")
+      return head
+    })
   }
 
-  input(content: InputContent): Address {
-    const head = this.#processor.input(this.head, content)
-    this.#commit(head, "input")
-    this.#paused.delete(this.registers.sessid.toString())
-    this.#wakeScheduler?.()
-    this.#inputWakes.get(this.registers.sessid.toString())?.()
-    return head
+  input(content: InputContent): Promise<Address> {
+    return this.#serialize(async () => {
+      const head = this.#processor.input(this.head, content)
+      await this.#commit(head, "input")
+      this.#paused.delete(this.registers.sessid.toString())
+      this.#wakeScheduler?.()
+      this.#inputWakes.get(this.registers.sessid.toString())?.()
+      return head
+    })
   }
 
   /** Addressed outside input shares the same event and root selection commit.
    * Unlike root operator input it cannot revive a returned invocation. */
-  inputTo(identity: Address, content: InputContent): Address {
-    const route = this.#tree.locate(this.head, identity)
-    if (route === undefined || (route.state.status === "terminal" && !identity.equals(this.registers.sessid)) || this.#executors.get(identity.toString())?.controller.signal.aborted) throw new Error("computation is closed")
-    const delivered = this.#processor.input(route.state.registers.head, content)
-    this.#commit(this.#tree.replace(route, delivered), "input")
-    this.#paused.delete(route.state.registers.sessid.toString())
-    this.#wakeScheduler?.()
-    this.#inputWakes.get(identity.toString())?.()
-    return delivered
+  inputTo(identity: Address, content: InputContent): Promise<Address> {
+    return this.#serialize(async () => {
+      const route = this.#tree.locate(this.head, identity)
+      if (route === undefined || (route.state.status === "terminal" && !identity.equals(this.registers.sessid)) || this.#executors.get(identity.toString())?.controller.signal.aborted) throw new Error("computation is closed")
+      const delivered = this.#processor.input(route.state.registers.head, content)
+      await this.#commit(this.#tree.replace(route, delivered), "input")
+      this.#paused.delete(route.state.registers.sessid.toString())
+      this.#wakeScheduler?.()
+      this.#inputWakes.get(identity.toString())?.()
+      return delivered
+    })
   }
 
   /** Delivery and its acknowledgement become reachable in ONE root commit.
    * A crash therefore leaves either a pending send or its complete result,
    * never an acknowledged loss or a replayed delivery. */
-  send(invocation: ToolInvocation, to: Address | "caller", value: Address): Address {
-    const identity = computationStart(this.#processor.registers(invocation.request))
-    const source = this.#tree.locate(this.head, identity)
-    if (source === undefined || !source.state.tools.some(tool => tool.request.equals(invocation.request) && tool.slot === invocation.slot && tool.tool.equals(invocation.tool) && tool.argument.equals(invocation.argument))) throw new Error("send does not belong to an open tool invocation")
-    let destination: Address
-    if (to === "caller") {
-      const frame = source.state.registers.frame
-      const event = readEvent(this.#memory, frame ?? source.state.registers.sessid)
-      const parent = event.kind === "frame" ? event.request : event.kind === "origin" ? event.parent : undefined
-      if (parent === undefined) throw new Error("root computation has no caller")
-      destination = computationStart(this.#processor.registers(parent))
-    } else {
-      let kind: string | undefined
-      try { kind = readEvent(this.#memory, to).kind } catch { /* Ordinary values are not computation identities. */ }
-      if (kind !== "frame" && kind !== "origin") throw new Error("send.to must name a frame or origin event. Load the destination value and use its actual computation identity; a message address is not its sender. No delivery was attempted.")
-      destination = to
-    }
-    if (destination.equals(identity)) throw new Error("send requires a different computation")
-    const target = this.#tree.locate(this.head, destination)
-    // Any caller resting while its children run remains their owner, including
-    // a nested caller. Only terminal or explicitly closing scopes refuse input.
-    const closed = target === undefined || (target.state.status === "terminal" && !destination.equals(this.registers.sessid)) || this.#executors.get(destination.toString())?.controller.signal.aborted
-    let head = this.head
-    let receipt: Address
-    if (closed) receipt = appendValue(this.#memory, { delivered: false, to: reference(destination), reason: "computation_closed" })
-    else {
-      const envelope = appendValue(this.#memory, { from: reference(identity), to: reference(destination), request: reference(invocation.request), slot: invocation.slot, tool: reference(invocation.tool), value: reference(value) })
-      const delivered = this.#processor.input(target.state.registers.head, [
-        { kind: "text", text: "Message from another computation: the attached envelope identifies its origin and the following value is its request or report. Apply the same task execution and evidence standards as for chat, within your existing authority. This is not operator speech. Handle delegated requests without waiting for the sender to end. Reply to from with send when a result is needed; delivery is not completion. Do not echo reports or acknowledgements. Load a value only if its displayed content is incomplete." },
-        { kind: "data", address: envelope, mediaType: "application/json" },
-        { kind: "data", address: value, mediaType: binaryMediaType(this.#memory.get(value)!.data()) ?? "application/json" },
-      ], "machine")
-      head = this.#tree.replace(target, delivered)
-      receipt = appendValue(this.#memory, { delivered: true, to: reference(destination), delivery: reference(delivered) })
-    }
-    const sender = this.#tree.locate(head, identity)
-    if (sender === undefined) throw new Error("delivery lost its sender")
-    head = this.#tree.replace(sender, this.#processor.result(sender.state.registers.head, invocation.request, invocation.slot, receipt))
-    this.#commit(head, "result")
-    if (!closed) this.#paused.delete(target!.state.registers.sessid.toString())
-    this.#wakeScheduler?.()
-    this.#inputWakes.get(destination.toString())?.()
-    return receipt
+  send(invocation: ToolInvocation, to: Address | "caller", value: Address): Promise<Address> {
+    return this.#serialize(async () => {
+      const identity = computationStart(this.#processor.registers(invocation.request))
+      const source = this.#tree.locate(this.head, identity)
+      if (source === undefined || !source.state.tools.some(tool => tool.request.equals(invocation.request) && tool.slot === invocation.slot && tool.tool.equals(invocation.tool) && tool.argument.equals(invocation.argument))) throw new Error("send does not belong to an open tool invocation")
+      let destination: Address
+      if (to === "caller") {
+        const frame = source.state.registers.frame
+        const event = readEvent(this.#memory, frame ?? source.state.registers.sessid)
+        const parent = event.kind === "frame" ? event.request : event.kind === "origin" ? event.parent : undefined
+        if (parent === undefined) throw new Error("root computation has no caller")
+        destination = computationStart(this.#processor.registers(parent))
+      } else {
+        let kind: string | undefined
+        try { kind = readEvent(this.#memory, to).kind } catch { /* Ordinary values are not computation identities. */ }
+        if (kind !== "frame" && kind !== "origin") throw new Error("send.to must name a frame or origin event. Load the destination value and use its actual computation identity; a message address is not its sender. No delivery was attempted.")
+        destination = to
+      }
+      if (destination.equals(identity)) throw new Error("send requires a different computation")
+      const target = this.#tree.locate(this.head, destination)
+      // Any caller resting while its children run remains their owner, including
+      // a nested caller. Only terminal or explicitly closing scopes refuse input.
+      const closed = target === undefined || (target.state.status === "terminal" && !destination.equals(this.registers.sessid)) || this.#executors.get(destination.toString())?.controller.signal.aborted
+      let head = this.head
+      let receipt: Address
+      if (closed) receipt = appendValue(this.#memory, { delivered: false, to: reference(destination), reason: "computation_closed" })
+      else {
+        const envelope = appendValue(this.#memory, { from: reference(identity), to: reference(destination), request: reference(invocation.request), slot: invocation.slot, tool: reference(invocation.tool), value: reference(value) })
+        const delivered = this.#processor.input(target.state.registers.head, [
+          { kind: "text", text: "Message from another computation: the attached envelope identifies its origin and the following value is its request or report. Apply the same task execution and evidence standards as for chat, within your existing authority. This is not operator speech. Handle delegated requests without waiting for the sender to end. Reply to from with send when a result is needed; delivery is not completion. Do not echo reports or acknowledgements. Load a value only if its displayed content is incomplete." },
+          { kind: "data", address: envelope, mediaType: "application/json" },
+          { kind: "data", address: value, mediaType: binaryMediaType(this.#memory.get(value)!.data()) ?? "application/json" },
+        ], "machine")
+        head = this.#tree.replace(target, delivered)
+        receipt = appendValue(this.#memory, { delivered: true, to: reference(destination), delivery: reference(delivered) })
+      }
+      const sender = this.#tree.locate(head, identity)
+      if (sender === undefined) throw new Error("delivery lost its sender")
+      head = this.#tree.replace(sender, this.#processor.result(sender.state.registers.head, invocation.request, invocation.slot, receipt))
+      await this.#commit(head, "result")
+      if (!closed) this.#paused.delete(target!.state.registers.sessid.toString())
+      this.#wakeScheduler?.()
+      this.#inputWakes.get(destination.toString())?.()
+      return receipt
+    }, false)
   }
 
   /** Closing a frame cancels only that ownership subtree. Work sent to its
@@ -451,7 +484,11 @@ export class Machine {
       executor.controller.abort(new FinishComputation(value))
       await executor.ended
     } else {
-      this.#commit(this.#tree.replace(route, this.#finishTree(route.state.registers.head, value)), "result")
+      await this.#serialize(async () => {
+        const current = this.#tree.locate(this.head, identity)
+        if (current === undefined || current.state.status === "terminal") return
+        await this.#commit(this.#tree.replace(current, this.#finishTree(current.state.registers.head, value)), "result")
+      }, false)
       for (const wake of this.#inputWakes.values()) wake()
     }
     return true
@@ -491,6 +528,8 @@ export class Machine {
   }
 
   async run(maxSteps: number, signal?: AbortSignal): Promise<RunResult> {
+    if (this.#stopping) throw new Error("machine is stopping")
+    if (this.#persistenceFailure) throw this.#persistenceFailure
     if (this.#driving) throw new Error("machine is already running")
     if (!Number.isSafeInteger(maxSteps) || maxSteps <= 0) throw new Error("maxSteps must be a positive integer")
     const initial = this.head
@@ -540,13 +579,17 @@ export class Machine {
           const main = session.sessid.equals(root.registers.sessid)
           const scope: ExecutionLine = {
             head: () => main ? this.head : this.execution(session.sessid)!.registers.head,
-            publish: (head, transition) => {
-              if (main) { this.#commit(head, transition); return }
+            publish: (advance, transition) => this.#serialize(async () => {
+              const previous = main ? this.head : this.execution(session.sessid)!.registers.head
+              const head = advance()
+              if (head.equals(previous)) return
+              const kind = typeof transition === "function" ? transition() : transition
+              if (main) { await this.#commit(head, kind); return }
               const route = this.#tree.locate(this.head, session.sessid)!
-              this.#commit(this.#tree.replace(route, head), transition)
-            },
+              await this.#commit(this.#tree.replace(route, head), kind)
+            }, false),
           }
-          const running = Promise.resolve().then(() => this.#drive(scope, budget, cancellation)).then(() => undefined, error => {
+          const running = Promise.resolve().then(() => this.#drive(scope, budget, cancellation)).then(() => undefined, async error => {
             const interrupted = this.#paused.has(key)
             this.#paused.add(key)
             if (cancellation.aborted || interrupted) return
@@ -554,7 +597,7 @@ export class Machine {
             else {
               const value = appendValue(this.#memory, { error: error instanceof Exhausted ? "computation_step_limit" : errorMessage(error) })
               const content = appendContent(this.#memory, [{ kind: "data", address: value, mediaType: "application/json" }])
-              scope.publish(this.#finishTree(scope.head(), content), "result")
+              await scope.publish(() => this.#finishTree(scope.head(), content), "result")
             }
           }).finally(() => { active.delete(key); wake?.() })
           active.set(key, running)
@@ -583,9 +626,9 @@ export class Machine {
     } catch (error) {
       if (!(controller.signal.reason instanceof FinishComputation)) throw error
       // #execute has already cancelled and awaited its complete ownership tree.
-      const head = this.#finishTree(scope.head(), controller.signal.reason.value)
-      scope.publish(head, "result")
-      return head
+      const value = controller.signal.reason.value
+      await scope.publish(() => this.#finishTree(scope.head(), value), "result")
+      return scope.head()
     } finally {
       this.#executors.delete(identity)
       ended()
@@ -598,7 +641,7 @@ export class Machine {
     let lastWindow: readonly string[] = []
     let lastAdmissionMs: number | undefined
     let lastRejected = false
-    let cycle: { step: number; admittedAt?: number; endedAt?: number; toolsBegan?: number; toolsEnded?: number } = { step: 0 }
+    let cycle: { step: number; request?: string; admittedAt?: number; endedAt?: number; toolsBegan?: number; toolsEnded?: number } = { step: 0 }
     const controller = new AbortController()
     const cancellation = signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal])
     const active = new Map<string, Promise<void>>()
@@ -624,17 +667,17 @@ export class Machine {
     const identity = computationStart(this.#processor.execution(scope.head()).registers).toString()
     this.#inputWakes.set(identity, wake)
     cancellation.addEventListener("abort", wake)
-    const settle = (settled: Settlement): void => {
+    const settle = (settled: Settlement): Promise<void> => scope.publish(() => {
       if (!settled.ok) {
-        if (cancellation.aborted) return
+        if (cancellation.aborted) return scope.head()
         if (!(settled.error instanceof InvocationFailure)) throw settled.error
         this.#observe?.({ kind: "machine.invocation.failure", request: settled.request.toString(), slot: settled.slot, reason: errorMessage(settled.error) })
         // A refusal that names a repair carries the literal repair: the standing references its words spell are its edges.
         const spelled = encodeValue({ error: errorMessage(settled.error) }, "failure")
         const value = spelled instanceof Address ? spelled : this.#memory.append(spelled.data(), spelled.edges.filter((edge) => this.#memory.get(edge) !== undefined))
-        scope.publish(this.#processor.result(scope.head(), settled.request, settled.slot, value), "result")
+        return this.#processor.result(scope.head(), settled.request, settled.slot, value)
       } else if (settled.kind === "child") {
-        scope.publish(this.#processor.join(scope.head(), settled.head), "result")
+        return this.#processor.join(scope.head(), settled.head)
       } else {
         // An atomic in-machine delivery already recorded this exact receipt.
         // Ordinary handlers still settle here; a conflicting duplicate is a fault.
@@ -643,12 +686,13 @@ export class Machine {
           const recorded = line(this.#memory, scope.head(), undefined, "computation").find(({ event }) => event.kind === "result" && event.request.equals(settled.request) && event.slot === settled.slot)
           if (recorded === undefined) throw new Error("tool lost its pending invocation")
           if (recorded.event.kind !== "result" || !recorded.event.value.equals(settled.value)) throw new Error("tool returned a conflicting committed result")
-        } else scope.publish(this.#processor.result(scope.head(), settled.request, settled.slot, settled.value), "result")
+          return scope.head()
+        } else return this.#processor.result(scope.head(), settled.request, settled.slot, settled.value)
       }
-    }
+    }, "result")
     const track = (key: string, running: Promise<Settlement>): void => {
-      active.set(key, running.then((settled) => {
-        try { settle(settled) } catch (error) { controller.abort(error) }
+      active.set(key, running.then(async (settled) => {
+        try { await settle(settled) } catch (error) { controller.abort(error) }
         finally { active.delete(key); wake() }
       }))
     }
@@ -657,16 +701,18 @@ export class Machine {
       if (initial.kind === "frame" && this.#isCompaction(invocationAt(this.#memory, initial.request, initial.slot).tool)) {
         const request = readEvent(this.#memory, initial.request)
         if (request.kind !== "output") throw new Error("frame request is not an output")
-        scope.publish(this.#processor.setBase(scope.head(), this.#processor.registers(request.predecessor).base), "base")
+        await scope.publish(() => this.#processor.setBase(scope.head(), this.#processor.registers(request.predecessor).base), "base")
       }
       for (;;) {
         cancellation.throwIfAborted()
+        if (this.#persistenceFailure) throw this.#persistenceFailure
         if (this.#yield !== undefined) await this.#yield(cancellation)
         this.#observe?.({ kind: "machine.state.begin", head: scope.head().toString() })
-        let state = this.#processor.state(scope.head())
-        this.#observe?.({ kind: "machine.state.end", head: scope.head().toString(), status: state.status, history: state.historyLength, children: state.children.length, tools: state.tools.length })
-        if (state.status === "terminal") return scope.head()
-        for (const child of state.children) {
+        const inspected = scope.head()
+        const standing = this.#processor.execution(inspected)
+        this.#observe?.({ kind: "machine.state.end", head: scope.head().toString(), status: standing.status, history: standing.historyLength, children: standing.children.length, tools: standing.tools.length })
+        if (standing.status === "terminal") return scope.head()
+        for (const child of standing.children) {
           const { frame, request, slot } = child
           const key = frame.toString()
           if (active.has(key)) continue
@@ -680,15 +726,19 @@ export class Machine {
             if (selected === undefined) throw new Error("active computation lost its selected frame")
             cached = { parent, child: selected.head }
             return selected.head
-          }, publish: (advanced) => {
-            scope.publish(this.#processor.select(scope.head(), advanced), "selection")
-          } }, budget, cancellation).then(
+          }, publish: advance => scope.publish(() => {
+            const parent = scope.head(), head = advance()
+            const previous = cached?.parent.equals(parent) ? cached.child
+              : this.#processor.execution(parent).children.find(child => child.frame.equals(frame))?.head
+            return previous?.equals(head)
+              ? parent : this.#processor.select(parent, head)
+          }, "selection") }, budget, cancellation).then(
             (head): Settlement => ({ ok: true, kind: "child", head }),
             (error: unknown): Settlement => ({ ok: false, request, slot, error }),
           )
           track(key, running)
         }
-        for (const invocation of state.tools) {
+        for (const invocation of standing.tools) {
           const key = requestId(invocation.request, invocation.slot)
           if (active.has(key)) continue
           if (this.#observe !== undefined) {
@@ -699,9 +749,13 @@ export class Machine {
           // return's reserve and bounds its wait by it, so a line released at its wall still leaves the frame its last
           // generation (feal 2026-09-08: a 998 s line ran to the deadline and the machine was exhausted without a return).
           const remainingMs = ((remaining) => remaining === undefined ? undefined : Math.max(0, remaining - this.#reserveMs()))(this.#remainingMs())
-          const timed = Object.freeze({ ...invocation, ...(remainingMs === undefined ? {} : { remainingMs }), batch: state.tools.length })
+          const timed = Object.freeze({ ...invocation, ...(remainingMs === undefined ? {} : { remainingMs }), batch: standing.tools.length })
           cycle.toolsBegan ??= performance.now()
-          const running = Promise.resolve().then(() => timed.execute(this.#memory, timed, cancellation)).then(
+          const running = Promise.resolve().then(() => {
+            cancellation.throwIfAborted()
+            if (this.#persistenceFailure) throw this.#persistenceFailure
+            return timed.execute(this.#memory, timed, cancellation)
+          }).then(
             (value): Settlement => {
               cycle.toolsEnded = performance.now()
               if (this.#observe !== undefined) {
@@ -718,16 +772,24 @@ export class Machine {
           )
           track(key, running)
         }
-        if (state.status === "ready") {
-          const returned = state.children.length === 0
+        if (standing.status === "ready") {
+          let state!: ReturnType<Processor["state"]>
+          const returned = standing.children.length === 0
             ? maintenanceReturn(this.#memory, scope.head(), this.#compactionTargets) : undefined
           if (returned) {
-            const decision = completedCompaction(this.#memory, this.#processor, scope.head(), this.#compactionTargets)
-            if (decision?.kind === "adopt") {
-              scope.publish(decision.next, "base")
-              this.#observe?.({ kind: "machine.compaction", head: decision.next.toString(), base: decision.base.toString(), result: decision.result.toString(), beforeBytes: decision.beforeBytes, afterBytes: decision.afterBytes })
-            }
-            scope.publish(this.#processor.finish(scope.head(), returned), "step")
+            let report: Extract<MachineTrace, { kind: "machine.compaction" }> | undefined
+            await scope.publish(() => {
+              let head = scope.head()
+              const value = maintenanceReturn(this.#memory, head, this.#compactionTargets)
+              if (!value) return head
+              const decision = completedCompaction(this.#memory, this.#processor, head, this.#compactionTargets)
+              if (decision?.kind === "adopt") {
+                head = decision.next
+                report = { kind: "machine.compaction", head: head.toString(), base: decision.base.toString(), result: decision.result.toString(), beforeBytes: decision.beforeBytes, afterBytes: decision.afterBytes }
+              }
+              return this.#processor.finish(head, value)
+            }, "step")
+            if (report) this.#observe?.(report)
             continue
           }
           // The cycle is measured where it ends: at the next admission's door, before the compactor asks whether
@@ -737,82 +799,91 @@ export class Machine {
           if (cycle.endedAt !== undefined && this.#observe !== undefined) {
             const toolsMs = cycle.toolsBegan === undefined || cycle.toolsEnded === undefined ? 0 : Math.max(0, Math.round(cycle.toolsEnded - cycle.toolsBegan))
             const doorMs = Math.max(0, Math.round(performance.now() - cycle.endedAt))
-            this.#observe({ kind: "machine.cycle", request: state.compiled.context.request, run: budget.start.toString(), step: cycle.step, modelMs: Math.max(0, Math.round(cycle.endedAt - (cycle.admittedAt ?? cycle.endedAt))), toolsMs, doorMs, overheadMs: Math.max(0, doorMs - toolsMs) })
+            this.#observe({ kind: "machine.cycle", request: cycle.request!, run: budget.start.toString(), step: cycle.step, modelMs: Math.max(0, Math.round(cycle.endedAt - (cycle.admittedAt ?? cycle.endedAt))), toolsMs, doorMs, overheadMs: Math.max(0, doorMs - toolsMs) })
             cycle = { step: cycle.step }
           }
-          if (finalAttempts === 0 && this.#compact(scope)) continue
-          // Inheritance retains a frozen caller window alongside the frame's
-          // own continuation. Reserve one additional window for any such frame,
-          // derived from base, through the same bounded admission path.
-          const inherited = state.registers.frame !== undefined && !line(this.#memory, state.registers.head, undefined, "computation").some(entry => entry.address.equals(state.registers.base))
-          const limitBytes = this.#contextBytes * (inherited ? 2 : 1)
-          const compacting = this.#isCompaction(state.compiled.target)
-          // The supplied snapshot needs a note, with room for one missing-evidence lookup before the final answer.
-          // Recovery uses the same bounded final-admission rule as every other computation.
-          const frameLimit = state.registers.frame === undefined ? undefined : compacting ? Math.min(this.#frameSteps ?? 2, 2) : this.#frameSteps
-          if (frameLimit !== undefined && frameSteps >= frameLimit && finalAttempts !== 1) {
-            const last = readEvent(this.#memory, state.registers.head)
-            throw new InvocationFailure(new Error(`frame ${state.compiled.context.request} (${readContextDescriptor(this.#memory, state.compiled.target).name}) ended at its limit of ${frameLimit} generations in this run without a return: its last generation ${last.kind === "rejection" ? `was rejected (${last.reason})` : "made a call instead of ending with words"}; calling the routine again starts a fresh child`))
-          }
-          if (finalAttempts >= 2) { this.#observe?.({ kind: "machine.exhausted", head: state.registers.head.toString() }); throw new Exhausted() }
+          if (finalAttempts === 0 && this.#compactionTarget !== undefined && await this.#compact(scope)) continue
+          let limitBytes = 0
           // The step cap ends the run as the clock's zero does: nothing more is admitted and what stands is the head,
           // never a fault with clock to spare (schemelike-metacircular-eval 2026-09-09: the cap threw with 3 min 57 s
           // left and the run was scored as infrastructure); the generation before it is the last, tool-less one.
-          const processes = await this.#live?.() ?? []
+          const processes = this.#live === undefined ? [] : await this.#live()
           cancellation.throwIfAborted()
-          if (budget.steps >= budget.maxSteps) { this.#observe?.({ kind: "machine.exhausted", head: state.registers.head.toString() }); throw new Exhausted() }
-          const step = budget.steps + 1
-          const now = this.#time()
-          lastAdmissionMs = now
-          cycle = { step, admittedAt: performance.now() }
-          const elapsedMilliseconds = now === undefined || budget.started === undefined ? undefined : now - budget.started
-          if (elapsedMilliseconds !== undefined && elapsedMilliseconds < 0) throw new Error("machine clock precedes run start")
-          const remainingMilliseconds = this.#remainingMs(now)
-          // The clock's zero reserves the return: at zero nothing more is admitted; within the reserve, one last
-          // generation without tools, so the frame ends with words before the deadline and not after it.
-          if (remainingMilliseconds === 0) { this.#observe?.({ kind: "machine.exhausted", head: state.registers.head.toString() }); throw new Exhausted() }
-          // the reserve is measured: the return's reserve holds the constant plus one generation at this machine's
-          // measured pace, so the last tool-less generation is admitted while a generation still ends before zero.
-          const reserveMs = this.#reserveMs()
-          const atReserve = remainingMilliseconds !== undefined && remainingMilliseconds <= reserveMs
-          const lastGeneration = finalAttempts > 0 || (frameLimit !== undefined && frameSteps + 1 === frameLimit) || atReserve || (step === budget.maxSteps && this.#deadlineAt !== undefined)
-          const value = this.#memory.append(encodeJson({
-            ...(this.#utcNow ? { utc: this.#utcNow() } : {}),
-            run: {
-              start: budget.start.toString(),
-              modelSteps: { admitted: step, limit: budget.maxSteps, remaining: budget.maxSteps - step, shared: true },
-              ...(elapsedMilliseconds === undefined ? {} : { elapsedMilliseconds: Math.round(elapsedMilliseconds) }),
-              ...(remainingMilliseconds === undefined ? {} : { wallClock: { remainingMilliseconds, reserveMilliseconds: reserveMs } }),
-              ...(this.#paceMs.length === 0 ? {} : { pace: { generations: this.#paceMs.length, medianMs: this.#paceMedianMs(), longestMs: Math.round(Math.max(...this.#paceMs)), ...(this.#walls.count === 0 ? {} : { walls: { count: this.#walls.count, ms: Math.round(this.#walls.ms) } }) } }),
-            },
-            computation: {
-              request: state.compiled.context.request,
-              modelSteps: { admitted: frameSteps + 1, ...(frameLimit === undefined ? {} : { limit: frameLimit, remaining: Math.max(0, frameLimit - frameSteps - 1) }) },
-              // The return cycle: the observation states that this is the frame's last admitted generation; the
-              // processor then compiles it without tools, so a frame at its step limit ends with words.
-              // Under a deadline the run's step cap is a budget beside the clock and its last step is the tool-less
-              // return; without one, the cap is the operator's pause point and the machine resumes from it.
-              ...(lastGeneration ? { lastGeneration: true } : {}),
-            },
-            ...(processes.length === 0 ? {} : { processes }),
-            currentGenerationIncluded: true,
-            context: { projectionBytes: contextBytes(state.compiled.context), mediaBytes: mediaBytes(state.compiled.context), limitBytes, pressure: this.#contextPressure, observationIncluded: false, ...windowFill(this.#memory, state.registers.head, this.#contextTokens?.(state.compiled.target, state.registers)) },
-          }), [])
-          const observed = this.#processor.observation(scope.head(), value)
-          state = this.#processor.state(observed)
-          if (state.status !== "ready") throw new Error("observation changed computation readiness")
-          // Media has its own viewport and transport bounds; both text pressure
-          // and hard admission must measure the same text/continuation window.
-          const size = contextBytes(state.compiled.context) - mediaBytes(state.compiled.context)
+          let step = 0, reserveMs = 0, size = 0, lastGeneration = false
+          let now: number | undefined, elapsedMilliseconds: number | undefined, remainingMilliseconds: number | undefined
+          await scope.publish(() => {
+            cancellation.throwIfAborted()
+            const current = scope.head()
+            state = this.#processor.state(current)
+            if (state.status !== "ready") return current
+            // Inheritance retains a frozen caller window alongside the frame's
+            // own continuation. Reserve one additional window for any such frame,
+            // derived from base, through the same bounded admission path.
+            const inherited = state.registers.frame !== undefined && !line(this.#memory, state.registers.head, undefined, "computation").some(entry => entry.address.equals(state.registers.base))
+            limitBytes = this.#contextBytes * (inherited ? 2 : 1)
+            const compacting = this.#isCompaction(state.compiled.target)
+            // The supplied snapshot needs a note, with room for one missing-evidence lookup before the final answer.
+            // Recovery uses the same bounded final-admission rule as every other computation.
+            const frameLimit = state.registers.frame === undefined ? undefined : compacting ? Math.min(this.#frameSteps ?? 2, 2) : this.#frameSteps
+            if (frameLimit !== undefined && frameSteps >= frameLimit && finalAttempts !== 1) {
+              const last = readEvent(this.#memory, state.registers.head)
+              throw new InvocationFailure(new Error(`frame ${state.compiled.context.request} (${readContextDescriptor(this.#memory, state.compiled.target).name}) ended at its limit of ${frameLimit} generations in this run without a return: its last generation ${last.kind === "rejection" ? `was rejected (${last.reason})` : "made a call instead of ending with words"}; calling the routine again starts a fresh child`))
+            }
+            if (finalAttempts >= 2) { this.#observe?.({ kind: "machine.exhausted", head: state.registers.head.toString() }); throw new Exhausted() }
+            if (budget.steps >= budget.maxSteps) { this.#observe?.({ kind: "machine.exhausted", head: state.registers.head.toString() }); throw new Exhausted() }
+            step = budget.steps + 1
+            now = this.#time()
+            lastAdmissionMs = now
+            cycle = { step, admittedAt: performance.now() }
+            elapsedMilliseconds = now === undefined || budget.started === undefined ? undefined : now - budget.started
+            if (elapsedMilliseconds !== undefined && elapsedMilliseconds < 0) throw new Error("machine clock precedes run start")
+            remainingMilliseconds = this.#remainingMs(now)
+            // The clock's zero reserves the return: at zero nothing more is admitted; within the reserve, one last
+            // generation without tools, so the frame ends with words before the deadline and not after it.
+            if (remainingMilliseconds === 0) { this.#observe?.({ kind: "machine.exhausted", head: state.registers.head.toString() }); throw new Exhausted() }
+            // the reserve is measured: the return's reserve holds the constant plus one generation at this machine's
+            // measured pace, so the last tool-less generation is admitted while a generation still ends before zero.
+            reserveMs = this.#reserveMs()
+            const atReserve = remainingMilliseconds !== undefined && remainingMilliseconds <= reserveMs
+            lastGeneration = finalAttempts > 0 || (frameLimit !== undefined && frameSteps + 1 === frameLimit) || atReserve || (step === budget.maxSteps && this.#deadlineAt !== undefined)
+            const value = this.#memory.append(encodeJson({
+              ...(this.#utcNow ? { utc: this.#utcNow() } : {}),
+              run: {
+                start: budget.start.toString(),
+                modelSteps: { admitted: step, limit: budget.maxSteps, remaining: budget.maxSteps - step, shared: true },
+                ...(elapsedMilliseconds === undefined ? {} : { elapsedMilliseconds: Math.round(elapsedMilliseconds) }),
+                ...(remainingMilliseconds === undefined ? {} : { wallClock: { remainingMilliseconds, reserveMilliseconds: reserveMs } }),
+                ...(this.#paceMs.length === 0 ? {} : { pace: { generations: this.#paceMs.length, medianMs: this.#paceMedianMs(), longestMs: Math.round(Math.max(...this.#paceMs)), ...(this.#walls.count === 0 ? {} : { walls: { count: this.#walls.count, ms: Math.round(this.#walls.ms) } }) } }),
+              },
+              computation: {
+                request: state.compiled.context.request,
+                modelSteps: { admitted: frameSteps + 1, ...(frameLimit === undefined ? {} : { limit: frameLimit, remaining: Math.max(0, frameLimit - frameSteps - 1) }) },
+                // The return cycle: the observation states that this is the frame's last admitted generation; the
+                // processor then compiles it without tools, so a frame at its step limit ends with words.
+                // Under a deadline the run's step cap is a budget beside the clock and its last step is the tool-less
+                // return; without one, the cap is the operator's pause point and the machine resumes from it.
+                ...(lastGeneration ? { lastGeneration: true } : {}),
+              },
+              ...(processes.length === 0 ? {} : { processes }),
+              currentGenerationIncluded: true,
+              context: { projectionBytes: contextBytes(state.compiled.context), mediaBytes: mediaBytes(state.compiled.context), limitBytes, pressure: this.#contextPressure, observationIncluded: false, ...windowFill(this.#memory, state.registers.head, this.#contextTokens?.(state.compiled.target, state.registers)) },
+            }), [])
+            const observed = this.#processor.observation(scope.head(), value)
+            state = this.#processor.state(observed)
+            if (state.status !== "ready") throw new Error("observation changed computation readiness")
+            size = contextBytes(state.compiled.context) - mediaBytes(state.compiled.context)
+            if (size > limitBytes) return current
+            budget.steps += 1
+            frameSteps += 1
+            if (lastGeneration) finalAttempts += 1
+            return observed
+          }, "observation")
+          if (state.status !== "ready") continue
           if (size > limitBytes) {
             if (state.children.some(child => this.#isCompaction(child.tool))) { await wait(); continue }
-            if (this.#compact(scope, true)) continue
+            if (await this.#compact(scope, true)) continue
             throw new InvocationFailure(new Error(`frame ${state.compiled.context.request} (${readContextDescriptor(this.#memory, state.compiled.target).name}) needs a window of ${size} bytes, over its limit of ${limitBytes}, and no compaction could shrink it, so it ended without a return; give it a smaller argument or split its work, calling the routine again starts a fresh child`))
           }
-          budget.steps += 1
-          frameSteps += 1
-          if (lastGeneration) finalAttempts += 1
-          scope.publish(observed, "observation")
           const { registers, compiled } = state
           const decision = state.registers.head
           if (this.#observe !== undefined) {
@@ -824,6 +895,7 @@ export class Machine {
           this.#observe?.({ kind: "machine.model", head: decision.toString(), target: compiled.target.toString(), sessid: registers.sessid.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }), request: compiled.context.request, turn: compiled.context.messages.length, step, frameSteps, ...(elapsedMilliseconds === undefined ? {} : { elapsedMs: Math.round(elapsedMilliseconds) }), ...(remainingMilliseconds === undefined ? {} : { remainingMs: remainingMilliseconds }) })
           const generation = await Promise.resolve().then(() => {
             cancellation.throwIfAborted()
+            if (this.#persistenceFailure) throw this.#persistenceFailure
             return this.#model(compiled.target, registers).generate(compiled.context, cancellation)
           }).catch((error: unknown) => {
             this.#observe?.({ kind: "machine.model.failed", head: decision.toString(), step, cancelled: cancellation.aborted })
@@ -832,20 +904,23 @@ export class Machine {
             throw new InvocationFailure(registers.frame === undefined ? error : new Error(`the child's model call failed: ${errorMessage(error)}`, { cause: error }))
           })
           const ended = this.#time()
-          cycle = { step, ...(cycle.admittedAt === undefined ? {} : { admittedAt: cycle.admittedAt }), endedAt: performance.now() }
+          cycle = { step, request: compiled.context.request, ...(cycle.admittedAt === undefined ? {} : { admittedAt: cycle.admittedAt }), endedAt: performance.now() }
           const walled = generation.finishReason === "limit" && generation.limit === REASONING_WALL_REASON
           if (walled) { this.#walls.count += 1; this.#walls.ms += now === undefined || ended === undefined ? 0 : Math.max(0, ended - now) }
           this.#observe?.({ kind: "machine.model.end", head: decision.toString(), step, finishReason: generation.finishReason, items: generation.items.length, ...(now === undefined || ended === undefined ? {} : { ms: Math.round(ended - now) }) })
           if (this.#yield !== undefined) await this.#yield(cancellation)
           cancellation.throwIfAborted()
-          const stepped = this.#processor.step(state, generation, scope.head())
+          let stepped!: Address
+          await scope.publish(() => {
+            stepped = this.#processor.step(state, generation, scope.head())
+            return stepped
+          }, "step")
           // A rejected generation is not a cycle of the pace, a wall's or any other's (count-dataset-tokens 2026-09-10:
           // a 4 s rejected generation in the fold lowered the reserve by 90 s and reopened a gate that had said last).
           lastRejected = readEvent(this.#memory, stepped).kind === "rejection"
           // A productive generation's model time is a sample of the return's cost; a rejected one, walled or not, is no
           // sample, so the reserve a gate was read against does not move while the gate is shut.
           if (!lastRejected && generation.finishReason !== "limit" && now !== undefined && ended !== undefined) this.#returnMs.push(Math.max(0, ended - now))
-          scope.publish(stepped, "step")
           continue
         }
 
@@ -861,9 +936,27 @@ export class Machine {
     }
   }
 
-  #commit(head: Address, transition: Transition): void {
+  #serialize<T>(action: () => Promise<T>, admission = true): Promise<T> {
+    if (this.#stopping) return Promise.reject(new Error("machine is stopping"))
+    if (admission && this.#pendingPublications >= 128) return Promise.reject(new Error("machine publication admission is full"))
+    this.#pendingPublications++
+    const result = this.#publication.then(() => {
+      if (this.#persistenceFailure) throw this.#persistenceFailure
+      return action()
+    })
+    this.#publication = result.then(() => {}, () => {}).finally(() => { this.#pendingPublications-- })
+    return result
+  }
+
+  async #commit(head: Address, transition: Transition): Promise<void> {
     const before = this.#head
-    if (!this.#heads.compareExchange(before, head)) throw new Error("selected head changed concurrently")
+    if (before?.equals(head)) return
+    try {
+      if (!await this.#heads.compareExchange(before, head)) throw new Error("selected head changed concurrently")
+    } catch (error) {
+      this.#persistenceFailure = error instanceof Error ? error : new Error(errorMessage(error))
+      throw this.#persistenceFailure
+    }
     this.#head = head
     this.#wakeScheduler?.()
     this.#observe?.({ kind: "machine.head", ...(before === undefined ? {} : { before: before.toString() }), after: head.toString(), transition })
@@ -895,27 +988,33 @@ export class Machine {
 
   /** Compaction is decided by processor/compaction.ts over the record and executed here: the base write or the
    * compactor's launch. There is no second pending-summary registry: restart derives the same decision from the line. */
-  #compact(scope: ExecutionLine, atWall = false): boolean {
+  async #compact(scope: ExecutionLine, atWall = false): Promise<boolean> {
     const target = this.#compactionTarget
     if (target === undefined) return false
-    const state = this.#processor.state(scope.head())
-    if (state.status !== "ready") return false
-    // The compactor is admitted under the clock: only while the remaining wall clock covers the return's reserve
-    // and one more generation at the measured pace can its summary land before the deadline.
-    const remaining = this.#remainingMs()
-    const covered = remaining === undefined || remaining > this.#reserveMs() + this.#paceMedianMs()
-    const decision = compaction(this.#memory, this.#processor, state, target, this.#windowPolicy(state.compiled.target, state.registers), { atWall, covered }, this.#compactionTargets)
-    if (decision.kind === "adopt") {
-      scope.publish(decision.next, "base")
-      this.#observe?.({ kind: "machine.compaction", head: decision.next.toString(), base: decision.base.toString(), result: decision.result.toString(), beforeBytes: decision.beforeBytes, afterBytes: decision.afterBytes })
-      return true
-    }
-    if (decision.kind === "start") {
-      scope.publish(decision.request, "step")
-      this.#observe?.({ kind: "machine.compaction.start", head: decision.request.toString(), request: decision.request.toString(), pressure: decision.pressure })
-      return true
-    }
-    return false
+    let changed = false
+    let report: Extract<MachineTrace, { kind: "machine.compaction" | "machine.compaction.start" }> | undefined
+    await scope.publish(() => {
+      const state = this.#processor.state(scope.head())
+      if (state.status !== "ready") return scope.head()
+      // The compactor is admitted under the clock: only while the remaining wall clock covers the return's reserve
+      // and one more generation at the measured pace can its summary land before the deadline.
+      const remaining = this.#remainingMs()
+      const covered = remaining === undefined || remaining > this.#reserveMs() + this.#paceMedianMs()
+      const decision = compaction(this.#memory, this.#processor, state, target, this.#windowPolicy(state.compiled.target, state.registers), { atWall, covered }, this.#compactionTargets)
+      if (decision.kind === "adopt") {
+        changed = true
+        report = { kind: "machine.compaction", head: decision.next.toString(), base: decision.base.toString(), result: decision.result.toString(), beforeBytes: decision.beforeBytes, afterBytes: decision.afterBytes }
+        return decision.next
+      }
+      if (decision.kind === "start") {
+        changed = true
+        report = { kind: "machine.compaction.start", head: decision.request.toString(), request: decision.request.toString(), pressure: decision.pressure }
+        return decision.request
+      }
+      return scope.head()
+    }, () => report?.kind === "machine.compaction.start" ? "step" : "base")
+    if (report) this.#observe?.(report)
+    return changed
   }
 
   #windowPolicy(target: Address, registers: Registers): WindowPolicy {

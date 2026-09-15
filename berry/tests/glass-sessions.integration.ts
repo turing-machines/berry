@@ -27,7 +27,7 @@ test("a session chip opens the same Glass feed and keeps its transcript after co
       ? { items: [{ kind: "text", text: "Main chat is ready" }], finishReason: "stop" }
       : (++turns, { items: [{ kind: "text", text: "A response in the separate session" }], finishReason: "yield" }) }),
   })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const world = new World(machine, { maxSteps: 20 })
   const server = new BerryServer({ world })
   await server.listen(0, "127.0.0.1")
@@ -52,7 +52,7 @@ test("a session chip opens the same Glass feed and keeps its transcript after co
   await world.input([{ kind: "text", text: "Main chat input" }])
   await page.goto(`http://127.0.0.1:${(glass.address() as { port: number }).port}`)
   await page.getByText("Main chat is ready", { exact: true }).waitFor()
-  const sessid = world.launch(voice, appendValue(memory, {}))
+  const sessid = (await world.launch(voice, appendValue(memory, {})))
   const chip = page.getByLabel("Open conversation conversation", { exact: true })
   await chip.waitFor()
   await chip.click()

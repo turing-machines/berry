@@ -3,6 +3,7 @@ import WebSocket from "ws"
 import type { Context, Generation, GenerationOptions, LiveEvent, LiveOptions, LiveSession } from "../../../model.ts"
 import { LiveFault } from "../../../model.ts"
 import { decodeLive, encodeLive } from "./live-codec.ts"
+import { LiveIngress } from "../live-ingress.ts"
 
 /** Remote Model transport. Graph input occurrences remain owned by its caller. */
 export class RemoteLiveSession implements LiveSession {
@@ -20,14 +21,17 @@ export class RemoteLiveSession implements LiveSession {
     this.#options = options
     this.#abort = () => this.close()
     options.signal?.addEventListener("abort", this.#abort, { once: true })
-    wire.on("message", (data, binary) => {
+    const ingress = new LiveIngress(error => this.#end(error))
+    wire.on("message", (data, binary) => ingress.push(Buffer.byteLength(data.toString()), async () => {
       if (this.#ended) return
       try {
         if (binary) throw new Error("unexpected live binary message")
         const message = decodeLive(data.toString()) as Record<string, any>
         if (message.type === "input" && typeof message.text === "string" && typeof message.id === "string") {
           if (this.#occurrences.size >= 4096) throw new Error("live input capacity exceeded")
-          this.#occurrences.set(options.onInput(message.text), message.id)
+          const address = await options.onInput(message.text)
+          if (this.#ended) return
+          this.#occurrences.set(address, message.id)
         } else if (message.type === "event") {
           const event = message.event as LiveEvent
           if (event.kind === "end") this.#end(message.error ? new Error(message.error) : undefined)
@@ -40,7 +44,7 @@ export class RemoteLiveSession implements LiveSession {
         } else if (message.type === "error") this.#end(new LiveFault(String(message.code)))
         else throw new Error("unexpected live message")
       } catch (error) { this.#end(error instanceof Error ? error : new Error("live protocol failed")) }
-    })
+    }))
     wire.on("error", () => this.#end(new Error("live connection failed")))
     wire.on("close", () => this.#end(new Error("live connection closed")))
     if (options.signal?.aborted) this.close()

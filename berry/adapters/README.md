@@ -6,13 +6,14 @@ account policy or import private Cloud code.
 
 | Directory | Owner |
 | --- | --- |
-| `storage/` | Graph bytes, selected heads, checkpoints and physical erasure. |
+| `storage/` | Graph bytes, selected heads, checkpoints, physical writer locks and erasure. |
 | `computer/` | Host processes and workspace files; platform-specific execution. |
 | `computer/docker/` | Optional container transport using the same Computer and Files ports. |
 | `browser/` | Browser process, page controls and the shared CDP page protocol. |
 | `resources/` | Physical executor I/O admission, telemetry and optional Linux disk/resource-pool observations. |
 | `web/` | HTTP implementations of World search, retrieval and presentation ports. |
 | `scheduling/` | Host event-loop yielding. |
+| `transport/` | Bounded addressed control IPC for physical runtime hosts. |
 | `models/` | Catalog, factory, concurrency, diagnostics and scripted execution. |
 | `models/responses/` | Shared Responses transport, codec and default text dialect. |
 | `models/minimax/` | MiniMax thinking-envelope interpretation. |

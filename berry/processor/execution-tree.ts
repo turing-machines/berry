@@ -1,5 +1,6 @@
 import type { Address } from "../memory/address.ts"
 import type { Processor, StandingState } from "./processor.ts"
+import type { EventReader } from "./record.ts"
 import { computationStart } from "./registers.ts"
 
 export type LocatedComputation = Readonly<{ state: StandingState; parents: readonly Address[] }>
@@ -11,11 +12,11 @@ export class ExecutionTree {
 
   constructor(processor: Processor) { this.#processor = processor }
 
-  locate(root: Address, identity: Address): LocatedComputation | undefined {
+  locate(root: Address, identity: Address, read?: EventReader): LocatedComputation | undefined {
     const pending: { head: Address; parents: readonly Address[] }[] = [{ head: root, parents: [] }]
     while (pending.length > 0) {
       const { head, parents } = pending.pop()!
-      const state = this.#processor.execution(head)
+      const state = this.#processor.execution(head, read)
       if (computationStart(state.registers).equals(identity)) return { state, parents }
       for (const child of state.children) pending.push({ head: child.head, parents: [...parents, head] })
       for (const session of state.sessions) pending.push({ head: session.head, parents: [...parents, head] })

@@ -27,6 +27,7 @@ test("update barrier preserves history, refuses new admission and releases throu
   const runtime = new Composition({ catalog, environment: { BERRY_DIR: state, BERRY_WORKSPACE: workspace, BERRY_MODEL: "fixture", LOG: "off" },
     files: new FileSystem({ root: workspace, create: true }), computer: { spawn: async () => { throw new Error("unused") } },
     models: { create: () => ({ generate: async () => ({ items: [{ kind: "text", text: "saved" }], finishReason: "stop" }) }) } })
+  await runtime.ready
   const server = new BerryServer({ runtime })
   t.after(async () => { await server.close(); await runtime.shutdown(); rmSync(directory, { recursive: true, force: true }) })
   await runtime.ready
@@ -45,7 +46,7 @@ test("update barrier preserves history, refuses new admission and releases throu
   assert.deepEqual(readdirSync(join(state, "blocks")), files)
   assert.deepEqual(await runtime.prepareUpdate(), { ready: true })
   assert.equal(runtime.activity.busy, true, "idle parking cannot retire a runtime held for an update")
-  assert.throws(() => runtime.world.accept([{ kind: "text", text: "not admitted" }]), /preparing to restart/)
+  await assert.rejects(async () => (await runtime.world.accept([{ kind: "text", text: "not admitted" }])), /preparing to restart/)
   const base = `http://127.0.0.1:${server.address()!.port}`
   const rejected = await fetch(base + "/send", { method: "POST", body: "{}" })
   assert.equal(rejected.status, 503)

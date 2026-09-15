@@ -91,19 +91,19 @@ test("context installation cannot cross an admitted generation", async () => {
     enter()
     return new Promise(resolve => { finish = resolve })
   } }) })
-  machine.start(exportBundle(memory, oldRoot), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, oldRoot), appendValue(memory, {}))
   const running = machine.run(2)
   await admitted
-  assert.throws(() => machine.updateContext(exportBundle(memory, newRoot)), /while the machine is running/)
+  await assert.rejects(async () => (await machine.updateContext(exportBundle(memory, newRoot))), /while the machine is running/)
   finish(ScriptedModel.say("Completed"))
   await running
   const previous = machine.head
-  machine.updateContext(exportBundle(memory, newRoot))
+  await machine.updateContext(exportBundle(memory, newRoot))
   assert.equal(machine.status, "terminal")
   assert.equal(readEvent(memory, machine.head).kind, "context")
   assert.notEqual(machine.head.toString(), previous.toString())
-  machine.stop()
-  machine.start()
+  await machine.stop()
+  await machine.start()
   assert.equal(systemOf(machine.compile()), "New")
 })
 
@@ -125,10 +125,10 @@ test("a changed or removed compactor can finish old maintenance after a cold boo
         return ScriptedModel.say("Retained summary")
       } }),
     })
-    machine.start()
-    machine.updateContext(exportBundle(memory, newRoot))
-    machine.stop()
-    machine.start()
+    await machine.start()
+    await machine.updateContext(exportBundle(memory, newRoot))
+    await machine.stop()
+    await machine.start()
     await machine.run(3)
     assert.equal(generations, 1)
     assert.equal(machine.status, "terminal")
@@ -144,10 +144,10 @@ test("Composition upgrades a persisted shell on ordinary boot and leaves an unch
   const memory = new Memory(new FileStorage(join(state, "blocks"))), heads = new FileHead(state)
   const machine = new Machine({ ...options, memory, heads, model: () => new ScriptedModel([ScriptedModel.say("Retained reply")]) })
   const initial = descriptor(memory, "Previous distribution shell")
-  const sessid = machine.start(exportBundle(memory, initial), appendValue(memory, {})).sessid
+  const sessid = (await machine.start(exportBundle(memory, initial), appendValue(memory, {}))).sessid
   await machine.run(2)
   const previous = machine.head
-  machine.stop()
+  await machine.stop()
   const environment = { BERRY_DIR: state, BERRY_WORKSPACE: workspace, BERRY_MODEL: "test", BERRY_COMPUTER_UNSAFE: "1", LOG: "off" }
   const catalog = ModelCatalog.fromText("providers:\n  test: { protocol: openai, auth_env: UNUSED }\nmodels:\n  test: { provider: test, wire: test, max_output: 128 }\n")
   const runtimeOptions = { environment, catalog, models: { create: () => ({ generate: async () => { throw new Error("Boot must not call a model") } }) } }

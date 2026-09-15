@@ -30,6 +30,7 @@ test("the packaged candidate reads a standing machine without changing any store
     files: new FileSystem({ root: workspace, create: true }), computer: { spawn: async () => { throw new Error("No tools during update acceptance") } },
     models: { create: () => ({ generate: async () => ({ items: [{ kind: "text", text: "This history must survive an update." }], finishReason: "stop" }) }) },
   })
+  await runtime.ready
   const candidate = new UpdateCandidate({ archive, command, directory: join(directory, "candidates"), platform: process.platform, arch: process.arch })
   t.after(async () => { await candidate.clear(); await runtime.shutdown(); rmSync(directory, { recursive: true, force: true }) })
   await runtime.ready

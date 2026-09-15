@@ -158,6 +158,60 @@ Composition receives an explicit environment and optional model/catalog/Computer
 dependencies. It never discovers or loads a host `.env`; CLI entrypoints own that
 choice. Each composition owns one durable machine's lifecycle and directories.
 
+MachineHost is the public lifecycle for one machine endpoint. It composes the
+same Composition and BerryServer with an explicitly supplied access policy.
+Connection accounting, idle parking, update admission and cleanup are not private
+Cloud behavior. Host closure fences late authorization before releasing the
+runtime; its `closed` receipt settles only after both transport and runtime
+cleanup. A failed cleanup is evidence of uncertainty, never permission to mount
+another writer. Cloud supplies its isolated Computer, placement and access policy.
+
+RuntimePool owns a bounded set of MachineHosts in one trusted physical executor.
+Resident slots include mounts in progress and failed teardown. Startup has its
+own bound; overflow is refused before construction rather than hidden in an
+unbounded queue. Each host retains independent graph, workspace, services,
+cancellation and reset. Native file adapters share one explicit FileIo allocator;
+one RuntimeUsage sampler observes the executor, not a copy of RSS per machine.
+Supplied Computer/Files pairs remain in their own namespaces and carry their own
+physical resource admission. The pool checks overlapping canonical state paths
+and local resource paths, including aliases through existing symlink ancestors.
+Remote workspace spellings alone do not imply a shared physical directory.
+
+Pool mount authority is host-supplied: in-process path exclusion does not replace
+an OS writer lock or a placement fence. A composed WriterLocks adapter acquires
+each mount's physical lock before construction; successful host cleanup releases
+it before returning capacity. Failed or uncertain cleanup retains ownership.
+LinuxWriterLocks uses the OS flock on an inherited open file description, held
+by Node after the acquisition helper exits. Reset preserves the locked inode;
+unlinking or replacing a live lock file would permit a second writer. Process
+death releases the OS handle without stale-PID recovery. This Linux adapter does
+not replace Desktop's platform-specific lifecycle owner.
+
+RuntimeChannel is the shared bounded control transport. Each request and reply
+names the machine, placement revision, mount incarnation and request identity.
+Retired routes cannot be rebound; late replies cannot reach a replacement.
+Pending requests, active handlers, messages, buffered bytes and waits are bounded.
+Cancellation signals the handler but retains its slot until actual settlement.
+No uncertain lifecycle operation is automatically replayed. Closing the channel
+cancels its owners; Cloud terminates a child that loses control connectivity.
+Transport errors alone never confirm that an existing OS writer has exited.
+
+RuntimeExecutor owns one trusted child process and its control channel; a
+RuntimeExecutorServer inside that child hosts a bounded RuntimePool and answers
+mount, unmount and sample requests over the same channel. Each RuntimeMount is a
+scoped owner of one machine in that process: its closure is a confirmed unmount
+or the physical exit of the executor, never a disconnected channel or an expired
+request. An unmount whose cleanup fails or cannot be acknowledged contains the
+whole executor before any owner observes closure, so a slot is never returned
+while a process that may still write survives. Slots include admitted startup;
+closing an admitted mount joins its cancellation without stopping a sibling.
+Repeated mount cycles in one executor leave heap and open descriptors flat.
+Cohort size, executor count and placement remain host policy; Cloud composes them
+above this adapter and deploys a cohort of one until measured. A returned
+MachineHost handle cannot be reused after close. Mounting the same machine again
+restores its durable selection; closing the pool joins admitted startup and
+cannot publish a late mount receipt.
+
 Full machine reset belongs to this shared composition, equally for local and hosted
 machines. It fences transport admission, closes the old World, stops owned work
 and browser sessions, erases the Computer's workspace and temporary state through
@@ -375,6 +429,13 @@ Buffer or an offset view. Address owns its bytes under the same rule. A Block ma
 memoize its derived address only within that immutable value; Memory still reads,
 decodes and verifies storage on every get. This is not a cache of storage presence
 or integrity. Data size is a byte count and does not require materializing a copy.
+
+Canonical JSON is read by re-encoding: a decoded value must spell back to the
+exact text it was read from, and content additionally must spell back through
+its content items. Strict UTF-8 decoding is injective, so comparing canonical
+text is the same check as comparing re-encoded bytes. A text without edges to
+bind is not scanned for references; an unpaired surrogate is refused before
+any spelling exists.
 
 Content addressing identifies a representation, not its interpretation.
 Different representations that a Model understands alike may have different
@@ -1571,7 +1632,11 @@ a guarantee that arbitrary input bursts or generated continuations will fit.
 
 Within one synchronous Processor observation, verified Blocks and their event
 decodings are shared and discarded after the operation. An indexed request can
-be reverified without decoding its already projected calls again. Processor also owns
+be reverified without decoding its already projected calls again. A machine
+state projection (the state page and its notifications) is one such observation:
+the selected computation, its working predicate and the root registers share one
+reader instead of decoding the same head and its held content once per getter;
+the next projection reverifies through Memory again. Processor also owns
 a disposable execution index: register metadata, line length, and unresolved
 invocations for at most 4096 recently observed computations. Advancing a cached
 head folds only its new suffix; misses replay standing events. Joined child
@@ -1580,7 +1645,9 @@ and is neither persisted nor another authority over head or invocation state.
 
 Every index observation reads and verifies its requested head, any cached prefix
 head it consumes, unresolved request Blocks, and distinct executable context
-targets through Memory. Context compilation reads complete computation segments
+targets through Memory. A head whose projection stands is reverified as bytes;
+its event and held content are decoded when the projection is folded or
+replayed, not on every observation. Context compilation reads complete computation segments
 from their selected base; a frame explicitly inheriting its caller's base also
 renders that frozen caller prefix.
 Explicit register folds and trace read complete selected histories; closure and
@@ -2058,7 +2125,7 @@ they cannot overwrite the selected session's working status.
 
 ```text
 read() -> Address | absent
-compareExchange(expected, replacement) -> boolean
+compareExchange(expected, replacement) -> boolean | Promise<boolean>
 ```
 
 A fresh `Machine.start` requires a Bundle, imports it, and creates an origin from its derived
@@ -2069,6 +2136,32 @@ head. Each durable child selection makes all preceding work in that child
 recoverable solely from the root head. Processor's disposable execution index
 is reconstructed from that graph; no independent task journal or authoritative
 child registry exists.
+
+Machine start and mutation receipts are awaited. The sole publication queue
+serializes transition derivation, not precomputed replacement heads: each action
+reads the latest committed selection when it reaches the writer. Outside admission
+is bounded; completions of already admitted work retain their settlement path.
+Pending physical publication cannot change the public head, notify head observers,
+acknowledge input, or dispatch effects dependent on that transition. A failed CAS
+or persistence operation fences later transitions; it cannot be bypassed by the
+next queued action. Shutdown closes admission and awaits accepted publications.
+Model step numbers are allocated at this same serialized admission boundary;
+parallel frames cannot reserve the same shared step from an earlier snapshot.
+
+The live FilePersistence adapter pairs a synchronous ByteStorage working view
+with awaited HeadStorage publication. New immutable bytes occupy a bounded private
+buffer. Publication flushes block files and their directory before linking the
+head successor, then flushes head metadata before acknowledgement. Existing block
+names must contain identical bytes. Appends during a flush belong to a subsequent
+batch. Unselected buffered blocks are not a durability promise. The adapter uses
+the existing FileStorage/FileHead on-disk format; standalone synchronous storage
+and checkpoint readers remain compatible. Reads, decoding, hashing and startup
+metadata operations remain synchronous; this is not an all-asynchronous Memory.
+
+Provider live ingress preserves event order across awaited transcript acceptance.
+The common bounded queue cannot deliver a generation or tool request ahead of its
+preceding speech input. Capacity exhaustion or acceptance failure ends that ingress
+once; it never silently drops input and continues to process dependent replies.
 
 Addressed input resolves a stable computation identity (`frame`, or `sessid` for
 the root) through the selected open execution tree. It never selects a historical
@@ -2187,8 +2280,22 @@ present, each scheduling pass yields before observing state and before applying
 a Model response, allowing host I/O and cancellation
 timers to progress during large batches of already-ready work or simultaneous
 responses.
-The Node composition supplies a per-Machine FIFO immediate-task adapter, giving
-each queued scheduling pass a separate host turn; the core owns no host timer.
+The Node composition supplies the same HostScheduler for standalone and pooled
+machines. A pool injects one scheduler with a distinct owner per mounted machine;
+its sessions and frames share that owner's FIFO. Ready owners rotate round-robin,
+one continuation per immediate-task turn. A wide batch from one machine cannot
+consume all turns before another queued owner. Pending turns have global and
+per-owner bounds and an admission deadline; cancellation removes a waiting turn
+and releases its capacity immediately. Closing a mount invalidates its owner;
+remount creates a fresh owner. Reset retains the current owner.
+
+This is cooperative admission at the existing Machine yield boundaries, not
+preemption or an elapsed CPU-time quota. Provider/tool waits do not retain a turn.
+Synchronous compilation, hashing, publication derivation and read-only HTTP work
+can still delay the event loop; they are not all scheduled segments. No graph
+integrity check is omitted to make a turn shorter. Physical sharing at higher
+density still requires measurements of these unsliced operations. The core owns
+no host timer and Cloud adds no second machine scheduler.
 Parent and local cancellation compose through AbortSignal.any without
 one explicit parent abort listener per child frame. Neither facility adds graph
 events or a second owner of pending work.
@@ -2373,7 +2480,10 @@ and stronger deployment policy above this adapter. Container usage observations
 come from the trusted Docker control plane; resource ceilings are not usage.
 An optional host-provisioned cgroup parent places containers in a shared kernel
 pool. LinuxResourcePool observes that pool's finite memory/CPU bounds and process
-membership; it neither provisions the pool nor selects account admission policy.
+membership, plus the kernel's pressure-stall shares and CPU quota throttling
+counters when the kernel exposes them; a partially exposed set is reported as
+absent rather than as zero pressure. It neither provisions the pool nor selects
+account admission policy.
 Networking is absent unless
 composition supplies an existing local bridge by immutable Docker network ID and
 explicit DNS addresses with their immutable DockerResolver artifact. The adapter
@@ -2429,7 +2539,14 @@ completion is unknown fences that resource pair's file operations until the old 
 maximum lifetime plus cleanup grace expires. Unsent requests can expire without
 poisoning the active channel; no request is automatically retried. A fence retains
 its initial failure; peer-exit diagnostics include exit status and a bounded stderr
-tail, so subsequent refusals do not conceal the transport failure. Process status
+tail, so subsequent refusals do not conceal the transport failure. A process's
+observed exit is termination evidence even when its stop acknowledgement arrives
+later. Releasing that attachment cannot turn known termination into capsule-wide
+emergency shutdown. Unknown exit or transport loss supplies no such evidence;
+failed termination control still requires containment. Concurrent stops join the
+same settlement, including while an exit event is being consumed. The bridge's
+explicit fatal refusal is emitted before dispatch or after stopping its owned
+command; a refused launch does not authorize stopping other capsule work. Process status
 uses its existing attachment channel.
 Native Files operations and lazy FileValue byte reads await physical I/O. A
 directory is traversed incrementally under entry/depth bounds before publication;
@@ -2528,8 +2645,9 @@ and workspace data before the existing FileHead CAS, then flushes the destinatio
 ancestry before returning its receipt. The participating directories must be
 disjoint and owned by a stopped runtime; this is not a live snapshot. On Windows,
 file data is flushed but Node exposes no POSIX directory-fsync equivalent.
-Live Machine transitions and the FileHead CAS itself remain synchronous; this
-checkpoint boundary does not authorize speculative heads or deferred live writes.
+Standalone FileHead CAS remains synchronous; live compositions use the paired
+awaited FilePersistence boundary described above. Neither boundary authorizes
+speculative public heads or acknowledgement before durable selection.
 
 A versioned manifest names payloads and SHA-256 digests; payloads in the transport
 directory are regular files. The manifest is written and synced last. Explicit

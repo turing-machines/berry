@@ -37,6 +37,7 @@ export const parseReference = (value: Json | undefined, name: string): Address =
 
 /** Reserved reference tokens have the same meaning in values and final speech. */
 export const textReferences = (text: string): readonly string[] => {
+  if (!text.includes("sha256:")) return []
   const tokens = [...text.matchAll(/(?<![A-Za-z0-9_])sha256:[0-9a-f]{64}(?![A-Za-z0-9_])/g)].map(([token]) => token)
   // A standalone malformed operand must reach validation, including its repair hint.
   // Abbreviations inside prose remain text and never grant addressability.

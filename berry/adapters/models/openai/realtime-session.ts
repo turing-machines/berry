@@ -2,6 +2,7 @@ import { OpenAIRealtimeWS } from "openai/realtime/ws"
 import type { RealtimeClientEvent, RealtimeServerEvent, RealtimeResponseUsage } from "openai/resources/realtime/realtime"
 import type { AddressFormat, Context, Generation, GenerationOptions, LiveEvent, LiveOptions, LiveSession, Modality, ModalityDefinition } from "../../../model.ts"
 import { realtimeContext, realtimeGeneration } from "./realtime-context.ts"
+import { LiveIngress } from "../live-ingress.ts"
 
 type Options = LiveOptions & Readonly<{
   key: string
@@ -87,9 +88,10 @@ export class OpenAIRealtimeSession implements LiveSession {
         } })
       } catch (error) { this.#end(error) }
     })
+    const ingress = new LiveIngress(error => this.#end(error))
     this.#wire.on("event", event => {
       if (this.#ended) return
-      try { this.#receive(event) } catch (error) { this.#end(error) }
+      ingress.push(Buffer.byteLength(JSON.stringify(event)), async () => { if (!this.#ended) await this.#receive(event) })
     })
   }
 
@@ -138,7 +140,7 @@ export class OpenAIRealtimeSession implements LiveSession {
 
   close(): void { this.#end() }
 
-  #receive(event: RealtimeServerEvent): void {
+  async #receive(event: RealtimeServerEvent): Promise<void> {
     switch (event.type) {
       case "session.updated":
         this.#configured = true
@@ -166,7 +168,8 @@ export class OpenAIRealtimeSession implements LiveSession {
           const held = this.#inputs.get(id)!
           if (held.text === undefined) break
           this.#queue.shift()
-          held.address = this.#options.onInput(held.text)
+          held.address = await this.#options.onInput(held.text)
+          if (this.#ended) return
           if (!held.address || [...this.#inputs.values()].some(other => other !== held && other.address === held.address)) throw new Error("Speech ingress must return a unique input-event address")
         }
         break

@@ -1,0 +1,53 @@
+/** One production Composition, one return, no grader feedback or benchmark-specific policy model. */
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { createServer } from "node:net"
+import { join, resolve } from "node:path"
+import { Composition } from "../../composition/runtime.ts"
+import { BerryServer } from "../../server/server.ts"
+import { HostComputer } from "../../adapters/computer/host-computer.ts"
+
+const directory = resolve(process.argv[2]!)
+const task = JSON.parse(readFileSync(join(directory, "task.json"), "utf8")) as { intent: string; start_urls: string[] }
+if (!HostComputer.isolationAvailable()) throw new Error("WebArena requires working bubblewrap isolation")
+mkdirSync(join(directory, "workspace"), { recursive: true })
+// Reserve a free port before composing the browser's public driver URLs. A bind race fails the attempt.
+const reservation = createServer()
+await new Promise<void>((resolve, reject) => { reservation.once("error", reject); reservation.listen(0, "127.0.0.1", resolve) })
+const address = reservation.address()
+if (!address || typeof address === "string") throw new Error("Missing benchmark listener address")
+const port = address.port
+await new Promise<void>(resolve => reservation.close(() => resolve()))
+const argument = `${task.intent}\n\nStart URLs:\n${task.start_urls.join("\n")}\n\nComplete this task through the browser using the browser-work instructions. Open the start URLs before working. The browser is authenticated. Work autonomously within these sites and keep the account signed in.\n\nReturn only the final response JSON: {"task_type":"RETRIEVE|MUTATE|NAVIGATE","status":"SUCCESS|NOT_FOUND_ERROR|ACTION_NOT_ALLOWED_ERROR|PERMISSION_DENIED_ERROR|DATA_VALIDATION_ERROR|UNKNOWN_ERROR","retrieved_data":[],"error_details":null}. For RETRIEVE, return a list of the requested values, using objects only if requested; otherwise retrieved_data is null. Report an error status if the objective could not be achieved.\n\nWall-clock budget: ${process.env["BERRY_DEADLINE_S"]} seconds.`
+const composition = new Composition({
+  environment: { ...process.env, BERRY_PORT: String(port), BERRY_BROWSER_DOOR: `http://127.0.0.1:${port}` },
+  argument,
+  computerHidden: JSON.parse(process.env["BENCH_HIDDEN"] ?? "[]") as string[],
+  processLifetime: "machine",
+  browserCommand: [process.execPath, join(import.meta.dirname, "browser.mjs"), "--host", join(directory, "browser.json")],
+})
+const server = new BerryServer({ runtime: composition })
+const started = performance.now()
+const summary: Record<string, unknown> = { model: composition.modelName, origin: composition.world.head.toString() }
+const stop = (): void => { void composition.world.interrupt() }
+process.once("SIGTERM", stop)
+process.once("SIGINT", stop)
+try {
+  await composition.ready
+  await server.listen(port)
+  const result = await composition.world.resume()
+  summary.steps = result.steps
+  summary.outcome = composition.world.status === "terminal" ? "returned" : "exhausted"
+} catch (error) {
+  summary.outcome = "fault"
+  summary.fault = error instanceof Error ? error.message : String(error)
+} finally {
+  summary.elapsedMs = Math.round(performance.now() - started)
+  summary.head = composition.world.head.toString()
+  summary.status = composition.world.status
+  const last = [...composition.world.compile().messages].reverse().find(message => message.role === "assistant")
+  const answer = last?.content.filter(part => part.kind === "text").map(part => part.text).join("\n") ?? ""
+  writeFileSync(join(directory, "answer.txt"), answer)
+  writeFileSync(join(directory, "summary.json"), JSON.stringify(summary, null, 2) + "\n")
+  try { await composition.shutdown() } finally { await server.close() }
+  process.exit(summary.outcome === "fault" ? 1 : 0)
+}

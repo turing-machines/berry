@@ -1,0 +1,5 @@
+.venv/
+results/
+data/
+config.json
+*.lockfile

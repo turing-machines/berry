@@ -40,7 +40,7 @@ test("the last word is asked again: a rejected generation does not count against
     return ScriptedModel.say("done")
   } }
   const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, frameSteps: 2, model: (target) => target.equals(worker) ? workerModel : rootModel })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   await machine.run(12)
   assert.equal(machine.status, "terminal")
   assert.equal(workerTurns, 3, "two admitted generations, one rejected in between, then the return")
@@ -59,7 +59,7 @@ test("root final admission has one recovery, never executes refused calls, and r
       return recovering ? ScriptedModel.say("incomplete; no artifact was written") : ScriptedModel.call("store", { value: "must not run" })
     } }),
   })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const first = await machine.run(20)
   assert.equal(first.steps, 2)
   assert.equal(attempts, 2)
@@ -81,7 +81,7 @@ test("a final recovery cannot overrun the shared admission budget or caller canc
       clock: () => 0, deadlineAt: 10_000,
       model: () => ({ generate: async () => { attempts += 1; if (cancel) signal.abort(new Error("cancelled")); return ScriptedModel.call("store", { value: 1 }) } }),
     })
-    machine.start(exportBundle(memory, descriptor(memory, "root")), appendValue(memory, {}))
+    await machine.start(exportBundle(memory, descriptor(memory, "root")), appendValue(memory, {}))
     if (cancel) await assert.rejects(machine.run(20, signal.signal), /cancelled/)
     else assert.equal((await machine.run(1)).steps, 1)
     assert.equal(attempts, 1)

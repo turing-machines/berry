@@ -210,8 +210,8 @@ export class Processor {
     return Object.freeze({ registers: registers(this.#memory, root, read), events: Object.freeze(events) })
   }
 
-  execution(head: Address): StandingState {
-    return this.#standing(head, eventReader(this.#memory))
+  execution(head: Address, read: EventReader = eventReader(this.#memory)): StandingState {
+    return this.#standing(head, read)
   }
 
   #standing(head: Address, read: EventReader): StandingState {

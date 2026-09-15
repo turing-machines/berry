@@ -51,7 +51,7 @@ test("Glass previews documents and plays uploaded media without restoring accept
     if (step === 2 || step === 3) return Promise.resolve({ items: (step === 2 ? ["first", "second"] : ["third"]).map(value => ({ kind: "call" as const, tool: "store", arguments: { value } })), finishReason: "tool" as const })
     return Promise.resolve({ items: [{ kind: "text" as const, text: `[Shared resource](https://example.org/shared)\n\nThe research is ready: [Research report](sha256:${report}).` }], finishReason: "stop" as const })
   } }) })
-  machine.start(exportBundle(memory, target), argument)
+  await machine.start(exportBundle(memory, target), argument)
   const world = new World(machine, { maxSteps: 8 })
   let previewReads = 0
   const thumbnail = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aS1sAAAAASUVORK5CYII="

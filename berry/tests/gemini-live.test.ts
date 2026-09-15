@@ -28,7 +28,7 @@ const until = async (condition: () => boolean) => {
   }
 }
 
-async function fixture(t: TestContext, initial = context(), options: { setup?: boolean; timeoutMs?: number; onInput?: (text: string) => string } = {}) {
+async function fixture(t: TestContext, initial = context(), options: { setup?: boolean; timeoutMs?: number; onInput?: (text: string) => string | Promise<string> } = {}) {
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 })
   await once(server, "listening")
   const address = server.address()
@@ -462,8 +462,8 @@ test("a live child uses Processor send, yields without polling and hangs up with
   let parentSignal: AbortSignal | undefined
   let finishWork!: (value: Awaited<ReturnType<ScriptedModel["generate"]>>) => void
   const work = new Promise<Awaited<ReturnType<ScriptedModel["generate"]>>>(resolve => { finishWork = resolve })
-  const f = await fixture(t, context(), { onInput: text => {
-    const delivered = machine.inputTo(voiceFrame, [{ kind: "text", text }])
+  const f = await fixture(t, context(), { onInput: async text => {
+    const delivered = (await machine.inputTo(voiceFrame, [{ kind: "text", text }]))
     const event = readEvent(memory, delivered)
     assert.equal(event.kind, "input")
     assert.ok(event.contentAddress)
@@ -473,7 +473,7 @@ test("a live child uses Processor send, yields without polling and hangs up with
   const runAbort = new AbortController()
   t.after(() => { runAbort.abort(); finishWork(ScriptedModel.say("Test cleanup")) })
   machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000,
-    tools: [new MessageTool((...args) => machine.send(...args))], model: (target, registers) => {
+    tools: [new MessageTool(async (...args) => (await machine.send(...args)))], model: (target, registers) => {
       if (target.equals(voice)) {
         voiceFrame = registers.frame!
         return { generate: (c, signal) => {
@@ -488,7 +488,7 @@ test("a live child uses Processor send, yields without polling and hangs up with
         return work
       } }
     } })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const running = machine.run(30, runAbort.signal)
   void running.catch(() => undefined)
   t.after(async () => { runAbort.abort(); await running.catch(() => undefined) })

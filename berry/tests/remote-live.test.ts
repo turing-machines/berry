@@ -59,8 +59,8 @@ test("remote Model owns one session, correlates repeated speech occurrences and 
   const occurrences: string[] = []
   try {
     client = await RemoteLiveSession.open(host.url, "fixture", "voice", { context, onInput: text => { assert.equal(text, "same words"); const id = `sha256:event${occurrences.length}`; occurrences.push(id); return id }, onEvent: () => {} })
-    const first = options.onInput("same words")
-    expected = options.onInput("same words")
+    const first = await options.onInput("same words")
+    expected = await options.onInput("same words")
     assert.notEqual(first, expected)
     for (let i = 0; occurrences.length < 2 && i < 50; i++) await delay(10)
     assert.equal(occurrences.length, 2)

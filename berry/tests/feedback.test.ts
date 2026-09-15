@@ -230,7 +230,7 @@ test("Machine records shared admissions and local frame measurements before ever
     assert.ok(restored.get(registers.head))
     return model
   } })
-  const start = machine.start(exportBundle(memory, root), appendValue(memory, {})).head
+  const start = (await machine.start(exportBundle(memory, root), appendValue(memory, {}))).head
   await machine.run(8)
   assert.equal(contexts.length, 5)
   const localSteps = new Map<string, number>()
@@ -264,7 +264,7 @@ test("each compiled window extends the previous one minus its observation: nothi
   const root = descriptor(memory, "root")
   const model = new ScriptedModel([ScriptedModel.call("store", { value: 1 }), ScriptedModel.call("store", { value: 2 }), ScriptedModel.say("done")])
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model, clock: (() => { let now = 0; return () => now += 10 })() })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   await machine.run(8)
   assert.equal(model.contexts.length, 3)
   for (const [index, context] of model.contexts.entries()) {
@@ -285,7 +285,7 @@ test("one clock: under a deadline instant every run's observation counts the sam
   let now = 0
   const reads: number[] = []
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model, clock: () => { now += 250; reads.push(now); return now }, deadlineAt: 10_000 })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   await machine.run(4)
   const run = jsonObject(reading(memory, model.contexts[1]!)["run"], "run")
   const wall = jsonObject(run["wallClock"], "wallClock")
@@ -293,7 +293,7 @@ test("one clock: under a deadline instant every run's observation counts the sam
   // reads: the run's start, the door of the first cycle, the first admission, its generation's end, the door of the
   // second cycle (where the pace is measured), the second admission
   assert.equal(wall["remainingMilliseconds"], 10_000 - reads[5]!, "remaining is measured from the instant, not from the run's start")
-  machine.input([{ kind: "text", text: "more" }])
+  await machine.input([{ kind: "text", text: "more" }])
   await machine.run(2)
   const second = jsonObject(reading(memory, model.contexts[2]!)["run"], "run")
   assert.ok((second["elapsedMilliseconds"] as number) < 1000, "a second run's elapsed is its own")
@@ -301,7 +301,7 @@ test("one clock: under a deadline instant every run's observation counts the sam
   assert.equal(jsonObject(second["wallClock"], "wallClock")["remainingMilliseconds"], 10_000 - reads[9]!, "a second run under the same deadline sees the same clock, not a fresh budget")
   const undated = new ScriptedModel([ScriptedModel.say("done")])
   const free = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => undated, clock: () => now += 250 })
-  free.start(exportBundle(memory, root), appendValue(memory, {}))
+  await free.start(exportBundle(memory, root), appendValue(memory, {}))
   await free.run(2)
   assert.equal(jsonObject(reading(memory, undated.contexts[0]!)["run"], "run")["wallClock"], undefined, "no deadline, no gauge")
 })
@@ -317,14 +317,14 @@ test("resuming after an interrupted generation retains the sample and resets run
     abort.abort(new Error("interrupted"))
     throw abort.signal.reason
   } }) })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   await assert.rejects(machine.run(8, abort.signal), /interrupted/)
   assert.equal(readEvent(memory, machine.head).kind, "observation")
   assert.deepEqual(machine.compile(), sampled)
   const previous = machine.head
   const model = new ScriptedModel([ScriptedModel.say("done")])
   const restored = new Machine({ memory, heads, ...options, model: () => model })
-  restored.start()
+  await restored.start()
   await restored.run(4)
   const context = model.contexts[0]!
   const run = jsonObject(reading(memory, context)["run"], "run")
@@ -390,7 +390,7 @@ test("invalid clocks fail without dispatch and do not hold Machine lifecycle", a
   const model = new ScriptedModel([ScriptedModel.say("done")])
   let clock = NaN
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, clock: () => clock, model: () => model })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   await assert.rejects(machine.run(4), /finite milliseconds/)
   assert.equal(model.contexts.length, 0)
   clock = 10
@@ -404,7 +404,7 @@ test("cancellation at observation publication prevents provider dispatch", async
   const model = new ScriptedModel([ScriptedModel.say("done")])
   const abort = new AbortController()
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const unsubscribe = machine.subscribe(() => abort.abort(new Error("cancelled at publication")))
   await assert.rejects(machine.run(4, abort.signal), /cancelled at publication/)
   unsubscribe()
@@ -421,7 +421,7 @@ test("the clock's zero reserves the return: within the reserve the next generati
   let now = 0
   const events: string[] = []
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model, clock: () => now += 400, deadlineAt: 3_200, returnReserveMs: 1_000, observe: (event) => { events.push(event.kind) } })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   await machine.run(6)
   const first = reading(memory, model.contexts[0]!)
   assert.equal(jsonObject(first["computation"], "computation")["lastGeneration"], undefined, "above the reserve the generation is ordinary")
@@ -432,7 +432,7 @@ test("the clock's zero reserves the return: within the reserve the next generati
   const again = new ScriptedModel([ScriptedModel.say("never admitted")])
   now = 0
   const late = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => again, clock: () => now += 5_000, deadlineAt: 2_400, observe: (event) => { events.push(event.kind) } })
-  late.start(exportBundle(memory, root), appendValue(memory, {}))
+  await late.start(exportBundle(memory, root), appendValue(memory, {}))
   await late.run(3)
   assert.equal(again.contexts.length, 0, "at zero no generation is admitted")
   assert.ok(events.includes("machine.exhausted"), "the machine names the clock's zero")
@@ -444,7 +444,7 @@ test("the gauge speaks: the observation rides the window as words in the model's
   const model = new ScriptedModel([ScriptedModel.call("store", { value: 1 }), ScriptedModel.say("done")])
   let now = 0
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model, clock: () => now += 1_000, deadlineAt: 600_000, returnReserveMs: 15_000, live: () => [{ process: "abc:0", state: "running", ms: 1200, outputBytes: 40 }, { process: `${"d".repeat(64)}:0`, command: "cd /app && make -j4 all 2>&1 | tail -50", state: "exited", code: 2, signal: null, ms: 5300, outputBytes: 0, journal: "/logs/j/dddd:0" }] })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   await machine.run(4)
   const parts = observation(model.contexts[1]!)!.content
   assert.ok(parts.every(part => part.kind === "text"), "the gauge is words, not data")
@@ -472,7 +472,7 @@ test("the reserve is measured: the return's reserve is the constant plus a gener
   // the reserve, the return's cost, is 1 s with a constant of zero; admissions stand 4 s apart (3, 7, 11, 15), so
   // the fourth admission, at 1.0 s remaining, is under the measured reserve and is the last, tool-less generation
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model, clock: () => now += 1_000, deadlineAt: 16_000, returnReserveMs: 0 })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   await machine.run(8)
   assert.equal(model.contexts.length, 4)
   for (const context of model.contexts.slice(0, 3)) assert.equal(context.toolChoice, undefined, "above the measured reserve the generation is ordinary")
@@ -487,12 +487,12 @@ test("the observation names what lives: what the composition holds alive rides t
   const root = descriptor(memory, "root")
   const model = new ScriptedModel([ScriptedModel.say("done")])
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model, live: () => [{ process: "abc:0", state: "running", ms: 1200, outputBytes: 40 }] })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   await machine.run(2)
   assert.deepEqual(reading(memory, model.contexts[0]!)["processes"], [{ process: "abc:0", state: "running", ms: 1200, outputBytes: 40 }])
   const quiet = new ScriptedModel([ScriptedModel.say("done")])
   const none = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => quiet, live: () => [] })
-  none.start(exportBundle(memory, root), appendValue(memory, {}))
+  await none.start(exportBundle(memory, root), appendValue(memory, {}))
   await none.run(2)
   assert.equal(reading(memory, quiet.contexts[0]!)["processes"], undefined, "nothing alive, no field")
 })
@@ -504,7 +504,7 @@ test("the pace names the walls: a generation that ended at the reasoning wall is
   const model = new ScriptedModel([{ items: [], finishReason: "limit", limit: REASONING_WALL_REASON }, ScriptedModel.call("nothing", {}), ScriptedModel.call("store", { value: 1 }), ScriptedModel.say("done")])
   let now = 0
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model, clock: () => now += 1_000, deadlineAt: 600_000, returnReserveMs: 15_000 })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   await machine.run(8)
   assert.equal(model.contexts.length, 4)
   const words = observation(model.contexts[3]!)!.content.map(part => part.kind === "text" ? part.text : "").join("\n")
@@ -517,7 +517,7 @@ test("the closing stretch: when fewer than four generations fit before the reser
   const model = new ScriptedModel([ScriptedModel.call("store", { value: 1 }), ScriptedModel.call("store", { value: 2 }), ScriptedModel.say("done")])
   let now = 0
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model, clock: () => now += 1_000, deadlineAt: 23_000, returnReserveMs: 0 })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   await machine.run(6)
   const words = (context: Context) => observation(context)!.content.map(part => part.kind === "text" ? part.text : "").join("\n")
   assert.doesNotMatch(words(model.contexts[0]!), /closing stretch/, "no pace yet, no stretch")
@@ -536,7 +536,7 @@ test("a wait never outlives the run's return: a tool that waits sees the remaini
   const model = new ScriptedModel([ScriptedModel.call("probe", {}), ScriptedModel.say("done")])
   let now = 0
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, tools: [probe], model: () => model, clock: () => now += 1_000, deadlineAt: 10_000, returnReserveMs: 500 })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   await machine.run(4)
   // the tool reads the clock at 5 s: 5 s remain, less the reserve of 0.5 s and the generation's model time of 1 s
   assert.equal(seen, 3_500)

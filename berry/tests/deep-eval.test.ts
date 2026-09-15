@@ -42,7 +42,7 @@ test("a pipeline descriptor reports a missing dependency and retries only the re
     }) }
   } }
   const machine = new Machine({ ...options, memory, heads: new VolatileHead(), model: () => model, observe: event => trace.push(event) })
-  machine.start(prepared.bundle, prepared.argument)
+  await machine.start(prepared.bundle, prepared.argument)
   await machine.run(64)
   const report = checkDeep(memory, machine, trace, scenario)
   assert.ok(injected)
@@ -71,7 +71,7 @@ test("result failure fixtures resume from only their Bundle and visible evidence
       model: (_target, state) => state.frame === undefined ? { generate: async context => scriptedDeep(context) } : fixture.child,
       observe: event => trace.push(event),
     })
-    machine.start()
+    await machine.start()
     await machine.run(48)
     const report = checkDeep(memory, machine, trace, scenario)
     assert.equal(report.ok, true, scenario.name + ": " + JSON.stringify(report.errors))
@@ -93,7 +93,7 @@ test("deep asymmetric, recursive, dependent and aliased descriptors retain the s
       const machine = new Machine({ ...options, memory, heads: new VolatileHead(), model: () => model,
         ...(schedule === 0 ? {} : { yield: createHostYield() }), observe: event => trace.push(event),
       })
-      machine.start(prepared.bundle, prepared.argument)
+      await machine.start(prepared.bundle, prepared.argument)
       await machine.run(256)
       const report = checkDeep(memory, machine, trace, scenario)
       assert.equal(report.ok, true, JSON.stringify(report.errors))
@@ -130,7 +130,7 @@ test("cancellation at depths five, six and seven resumes from a fresh Bundle wit
         return scriptedDeep(context)
       } }), observe: event => trace.push(event),
     })
-    machine.start(prepared.bundle, prepared.argument)
+    await machine.start(prepared.bundle, prepared.argument)
     await assert.rejects(machine.run(256, abort.signal), error => error instanceof Error && (error.message === "evaluation checkpoint" || error.name === "AbortError"))
     assert.equal(interrupted, true)
     assert.ok(!trace.some(event => event.kind === "machine.invocation.failure"), "cancellation is not a child failure result")
@@ -141,7 +141,7 @@ test("cancellation at depths five, six and seven resumes from a fresh Bundle wit
     const continuation = new Machine({ ...options, memory: restored, heads, yield: createHostYield(),
       model: () => ({ generate: async context => scriptedDeep(context) }), observe: event => trace.push(event),
     })
-    continuation.start()
+    await continuation.start()
     assert.deepEqual(continuation.compile(), machine.compile())
     await continuation.run(256)
     const report = checkDeep(restored, continuation, trace, scenario)
@@ -176,7 +176,7 @@ test("a depth-seven provider failure is returned once and its parent can retry w
     return scriptedDeep(continued)
   } }
   const machine = new Machine({ ...options, memory, heads: new VolatileHead(), model: () => model, observe: event => trace.push(event) })
-  machine.start(prepared.bundle, prepared.argument)
+  await machine.start(prepared.bundle, prepared.argument)
   await machine.run(256)
   const report = checkDeep(memory, machine, trace, scenario)
   assert.equal(report.ok, true, JSON.stringify(report.errors))
@@ -191,7 +191,7 @@ test("an accurate root total cannot disguise missing calls or fabricated artifac
   const prepared = prepareDeep(memory, scenario)
   const trace: Parameters<MachineObserver>[0][] = []
   const machine = new Machine({ ...options, memory, heads: new VolatileHead(), model: () => ({ generate: async () => ScriptedModel.say(JSON.stringify({ id: "root", total: 48, children: [] })) }), observe: event => trace.push(event) })
-  machine.start(prepared.bundle, prepared.argument)
+  await machine.start(prepared.bundle, prepared.argument)
   await machine.run(2)
   const report = checkDeep(memory, machine, trace, scenario)
   assert.equal(report.integrityOk, true, "a model shortcut does not corrupt the machine")
@@ -219,7 +219,7 @@ test("a rejected mixed batch at depth six dispatches no effect and can be correc
     return scriptedDeep(context)
   } }
   const machine = new Machine({ ...options, memory, heads: new VolatileHead(), model: () => model, observe: event => trace.push(event) })
-  machine.start(prepared.bundle, prepared.argument)
+  await machine.start(prepared.bundle, prepared.argument)
   await machine.run(256)
   const report = checkDeep(memory, machine, trace, scenario)
   assert.equal(report.ok, true, JSON.stringify(report.errors))
@@ -246,7 +246,7 @@ test("the graph oracle accepts wrapped lists and numeric strings while retaining
     }) }
   } }
   const machine = new Machine({ ...options, memory, heads: new VolatileHead(), model: () => model, observe: event => trace.push(event) })
-  machine.start(prepared.bundle, prepared.argument)
+  await machine.start(prepared.bundle, prepared.argument)
   await machine.run(256)
   const report = checkDeep(memory, machine, trace, scenario)
   assert.equal(report.ok, true, JSON.stringify(report.errors))
@@ -267,7 +267,7 @@ test("parallel result permutation preserves graph correctness while list-order c
     }) }
   } }
   const machine = new Machine({ ...options, memory, heads: new VolatileHead(), model: () => model, observe: event => trace.push(event) })
-  machine.start(prepared.bundle, prepared.argument)
+  await machine.start(prepared.bundle, prepared.argument)
   await machine.run(256)
   const report = checkDeep(memory, machine, trace, scenario)
   assert.equal(report.ok, true, JSON.stringify(report.errors))
@@ -310,7 +310,7 @@ test("pipeline dependencies can use result messages while the final list names t
     }) }
   } }
   const machine = new Machine({ ...options, memory, heads: new VolatileHead(), model: () => model, observe: event => trace.push(event) })
-  machine.start(prepared.bundle, prepared.argument)
+  await machine.start(prepared.bundle, prepared.argument)
   await machine.run(256)
   const report = checkDeep(memory, machine, trace, scenario)
   assert.equal(report.ok, true, JSON.stringify(report.errors))
@@ -332,7 +332,7 @@ test("a correct sum and real descendant edge cannot disguise a skipped immediate
     return ScriptedModel.say(JSON.stringify({ ...value, children: child.children }))
   } }
   const machine = new Machine({ ...options, memory, heads: new VolatileHead(), model: () => model, observe: event => trace.push(event) })
-  machine.start(prepared.bundle, prepared.argument)
+  await machine.start(prepared.bundle, prepared.argument)
   await machine.run(256)
   const report = checkDeep(memory, machine, trace, scenario)
   assert.equal(report.integrityOk, true)
@@ -360,7 +360,7 @@ test("fresh machines resume partial joins, selected deep returns and pending mem
       if (event.transition === "result" && storeRequested) take("store result before load")
     },
   })
-  machine.start(prepared.bundle, prepared.argument)
+  await machine.start(prepared.bundle, prepared.argument)
   await machine.run(256)
   assert.equal(checkpoints.size, 4)
   const baseline = readEvent(memory, machine.head)
@@ -372,7 +372,7 @@ test("fresh machines resume partial joins, selected deep returns and pending mem
     heads.compareExchange(undefined, head)
     const trace: Parameters<MachineObserver>[0][] = []
     const continuation = new Machine({ ...options, memory: restored, heads, model: () => ({ generate: async context => scriptedDeep(context) }), observe: event => trace.push(event) })
-    continuation.start()
+    await continuation.start()
     await continuation.run(256)
     const report = checkDeep(restored, continuation, trace, scenario)
     assert.equal(report.ok, true, name + ": " + JSON.stringify(report.errors))

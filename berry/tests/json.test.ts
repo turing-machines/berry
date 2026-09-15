@@ -54,11 +54,27 @@ test("both provider adapters execute the captured GLM store call after repairing
     })
     const bundle = compileSeed(new Map([["main", { name: "main", description: "store test", parameters: { type: "object" }, tools: [], body: "Store hello." }]]), "main")
     const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, model: () => model })
-    machine.start(bundle, appendValue(memory, {}))
+    await machine.start(bundle, appendValue(memory, {}))
     await machine.run(4)
     assert.equal(machine.status, "terminal")
     assert.equal(responses, 2, "repair must not require another model generation")
     const results = machine.trace().events.flatMap(({ event }) => event.kind === "result" ? [event.value] : [])
     assert.deepEqual(results.map(String), [appendValue(memory, "hello").toString()])
   }
+})
+
+test("canonical JSON refuses unpaired surrogates and keeps well-formed pairs byte for byte", () => {
+  for (const broken of ["\ud83d", "tail\udc00", "a\ud83dz"]) assert.throws(() => encodeJson({ text: broken }), /unpaired surrogate/)
+  const paired = { text: "pair 😀 " + "x".repeat(70_000) }
+  assert.deepEqual(decodeJson(encodeJson(paired)), paired)
+})
+
+test("byte equality answers only complete equality", async () => {
+  const { equalBytes } = await import("../utils/bytes.ts")
+  const bytes = encodeJson({ text: "y".repeat(100_000) })
+  assert.equal(equalBytes(bytes, Uint8Array.from(bytes)), true)
+  assert.equal(equalBytes(bytes, bytes.subarray(0, bytes.length - 1)), false)
+  const changed = Uint8Array.from(bytes); changed[changed.length - 2] = changed[changed.length - 2]! ^ 1
+  assert.equal(equalBytes(bytes, changed), false)
+  assert.equal(equalBytes(new Uint8Array(), new Uint8Array()), true)
 })

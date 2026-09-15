@@ -21,7 +21,7 @@ const run = async (descriptors: readonly ContextDescriptorSource[], model: (name
   const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000,
     model: (target) => model(readContextDescriptor(memory, target).name), observe: (event) => trace.push(event),
   })
-  machine.start(compileSeed(new Map(descriptors.map((held) => [held.name, held])), "root"), memory.append(encodeJson({}), []))
+  await machine.start(compileSeed(new Map(descriptors.map((held) => [held.name, held])), "root"), memory.append(encodeJson({}), []))
   await machine.run(32)
   return { memory, machine, trace }
 }

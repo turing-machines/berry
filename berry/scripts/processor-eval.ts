@@ -173,7 +173,7 @@ for (const modelName of models) {
         model: () => model as CountedModel,
         observe: (event) => { trace.push(event); diagnostics.observe(event) },
       })
-      machine.start(bundle, memory.append(encodeJson({ scenario: scenario.name }), []))
+      await machine.start(bundle, memory.append(encodeJson({ scenario: scenario.name }), []))
       const execution = await machine.run(128, AbortSignal.timeout(900_000))
       const terminal = readEvent(memory, execution.head)
       const final = terminal.kind === "return" ? decodeContent(memory.get(terminal.value)!).flatMap((item) => item.kind === "text" ? [item.text] : []).join("\n") : ""

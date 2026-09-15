@@ -175,7 +175,7 @@ test("Machine restoration consumes the recorded base without a second state owne
     assert.equal(pinnedArgument(context), '{"objective":"original task"}')
     return ScriptedModel.say("done")
   } }) })
-  machine.start()
+  await machine.start()
   await machine.run(2)
   assert.ok(machine.registers.base.equals(fresh))
   assert.equal(machine.status, "terminal")

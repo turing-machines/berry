@@ -14,7 +14,7 @@ models:
   test: { provider: test, wire: test, max_output: 128 }
 `)
 
-function fixture(t: { after(fn: () => Promise<void>): void }, model: Model, remote = false) {
+async function fixture(t: { after(fn: () => Promise<void>): void }, model: Model, remote = false) {
   const root = mkdtempSync(join(tmpdir(), "berry-reset-"))
   const state = join(root, "state"), workspace = join(root, "workspace")
   mkdirSync(workspace)
@@ -26,6 +26,7 @@ function fixture(t: { after(fn: () => Promise<void>): void }, model: Model, remo
     computer: { spawn: async () => { throw new Error("not used") }, reset: async () => { if (blocked) throw new Error("fixture erase unavailable"); await eraseDirectory(workspace) } },
   } : {}) }
   const runtime = new Composition(options)
+  await runtime.ready
   const server = new BerryServer({ runtime })
   t.after(async () => { await runtime.shutdown(); await server.close(); rmSync(root, { recursive: true, force: true }) })
   return { root, state, workspace, runtime, server, options, block: (value: boolean) => { blocked = value } }
@@ -35,11 +36,11 @@ for (const remote of [false, true]) test(`full reset uses the same lifecycle wit
   let running!: () => void
   const started = new Promise<void>(resolve => { running = resolve })
   let stopped = false
-  const f = fixture(t, { generate: async (_context, signal) => {
+  const f = (await fixture(t, { generate: async (_context, signal) => {
     assert.ok(signal)
     running()
     return new Promise((_, reject) => signal.addEventListener("abort", () => { stopped = true; reject(signal.reason) }, { once: true }))
-  } }, remote)
+  } }, remote))
   await f.server.listen(0)
   const base = `http://127.0.0.1:${f.server.address()!.port}`
   writeFileSync(join(f.workspace, "private.pdf"), "private bytes")
@@ -48,7 +49,7 @@ for (const remote of [false, true]) test(`full reset uses the same lifecycle wit
   mkdirSync(join(f.state, "journal", "finished"), { recursive: true })
   writeFileSync(join(f.state, "journal", "finished", "out"), "private process output")
   const generation = f.runtime.generation, oldWorld = f.runtime.world
-  f.runtime.world.accept([{ kind: "text", text: "unique private conversation" }])
+  await f.runtime.world.accept([{ kind: "text", text: "unique private conversation" }])
   await started
   const previous = oldWorld.head
   f.runtime.browsers.open("fixture", "https://example.com")
@@ -68,7 +69,7 @@ for (const remote of [false, true]) test(`full reset uses the same lifecycle wit
   assert.ok(stopped)
   assert.notEqual(f.runtime.generation, generation)
   assert.equal(f.runtime.world.read(previous), undefined)
-  assert.throws(() => oldWorld.accept([{ kind: "text", text: "late" }]), /closed/)
+  await assert.rejects(async () => (await oldWorld.accept([{ kind: "text", text: "late" }])), /closed/)
   assert.deepEqual(readdirSync(f.workspace), [])
   assert.equal(existsSync(join(f.state, "journal", "finished")), false)
   assert.equal(existsSync(join(f.state, "reset-pending")), false)
@@ -80,7 +81,7 @@ for (const remote of [false, true]) test(`full reset uses the same lifecycle wit
 })
 
 test("failed erasure fences the runtime and its durable intent resumes on restart", async t => {
-  const f = fixture(t, { generate: async () => ({ items: [], finishReason: "stop" }) }, true)
+  const f = (await fixture(t, { generate: async () => ({ items: [], finishReason: "stop" }) }, true))
   f.block(true)
   writeFileSync(join(f.workspace, "private.txt"), "must disappear")
   await assert.rejects(f.runtime.reset(), /erase unavailable/)

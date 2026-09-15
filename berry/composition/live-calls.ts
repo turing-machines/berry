@@ -7,7 +7,7 @@ import { appendValue } from "../processor/invocation.ts"
 import { contextDescriptorAt, readContextDescriptor } from "../processor/context-descriptor.ts"
 import { appendContent, readEvent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
-import type { Registers } from "../processor/registers.ts"
+import { contextInvocation, type Registers } from "../processor/registers.ts"
 import type { World } from "../world/world.ts"
 import { callHistory } from "./call-history.ts"
 
@@ -23,8 +23,9 @@ export class LiveCalls {
   readonly #models: LiveModels | undefined
   readonly #name: string
   #active: BoundCall | undefined
+  #starting: Readonly<{ model: string; result: Promise<BoundCall> }> | undefined
 
-  get active(): boolean { return this.#active !== undefined }
+  get active(): boolean { return this.#active !== undefined || this.#starting !== undefined }
 
   constructor(memory: Memory, world: World, target: Address, models?: LiveModels) {
     this.#memory = memory
@@ -34,21 +35,32 @@ export class LiveCalls {
     this.#name = readContextDescriptor(memory, target).name
   }
 
-  start(options: CallOptions): Call {
+  async start(options: CallOptions): Promise<Call> {
     if (this.#models === undefined) throw new Error("live inference is unavailable in this composition")
-    if (this.#active !== undefined) throw new Error("a call is already active")
+    if (this.active) throw new Error("a call is already active")
     const duration = options.maxDurationMs
     if (duration !== undefined && (!Number.isSafeInteger(duration) || duration < 1 || duration > 30 * 60_000)) throw new Error("call duration must be between 1 ms and 30 minutes")
-    const sessid = this.#world.launch(this.#target, appendValue(this.#memory, { conversation: callHistory(this.#memory, this.#world.head, target => this.#reserved(target)) }))
-    const call = new BoundCall(this.#memory, this.#world, sessid, this.#models, options, () => {
+    const models = this.#models
+    const result = (async () => {
+    const sessid = await this.#world.launch(this.#target, appendValue(this.#memory, { conversation: callHistory(this.#memory, this.#world.head, target => this.#reserved(target)) }))
+    const call = new BoundCall(this.#memory, this.#world, sessid, models, options, () => {
       if (this.#active === call) this.#active = undefined
     })
     this.#active = call
     return call
+    })()
+    this.#starting = { model: options.model, result }
+    try { return await result } finally { this.#starting = undefined }
   }
 
   select(target: Address, registers: Registers): Model | undefined {
     if (!this.#reserved(target)) return undefined
+    const starting = this.#starting
+    if (starting) return { generate: async (context, signal) => {
+      const call = await starting.result
+      if (registers.frame !== undefined || !registers.sessid.equals(call.identity)) throw new Error("live computation has no active media owner")
+      return call.generate(context, signal)
+    } }
     const call = this.#active
     if (call !== undefined && registers.frame === undefined && registers.sessid.equals(call.identity)) return call
     // Restoring graph state cannot resurrect a microphone or spend a new grant.
@@ -56,6 +68,7 @@ export class LiveCalls {
   }
 
   modelName(registers: Registers): string | undefined {
+    if (this.#starting && registers.frame === undefined && this.#reserved(contextInvocation(this.#memory, registers).target)) return this.#starting.model
     const call = this.#active
     return call !== undefined && registers.frame === undefined && registers.sessid.equals(call.identity) ? call.modelName : undefined
   }
@@ -75,7 +88,10 @@ export class LiveCalls {
     for (const sessid of orphaned) await this.#world.finish(sessid, content, { resume: false })
   }
 
-  async shutdown(): Promise<void> { await this.#active?.close() }
+  async shutdown(): Promise<void> {
+    await this.#starting?.result.catch(() => undefined)
+    await this.#active?.close()
+  }
 }
 
 class BoundCall implements Call, Model {
@@ -142,9 +158,9 @@ class BoundCall implements Call, Model {
         context, signal: lifetime,
         ...(this.#options.maxDurationMs === undefined ? {} : { maxDurationMs: this.#options.maxDurationMs }),
         ...(this.#options.voice === undefined ? {} : { voice: this.#options.voice }),
-        onInput: text => {
+        onInput: async text => {
           if (this.#retired || this.#ending !== undefined) throw new Error("call is closed")
-          const delivered = this.#world.acceptTo(this.identity, [{ kind: "text", text }])
+          const delivered = await this.#world.acceptTo(this.identity, [{ kind: "text", text }])
           return reference(delivered)
         },
         onEvent: event => {

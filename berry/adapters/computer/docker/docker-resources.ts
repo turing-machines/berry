@@ -99,7 +99,7 @@ function fileStat(value: unknown): FileStat {
   return { path: stat.path, size: stat.size, mtimeMs: stat.mtimeMs }
 }
 
-class DockerProcess implements ComputerProcess {
+export class DockerProcess implements ComputerProcess {
   cwd = "/workspace"
   journal: string | undefined
   attached?: true
@@ -114,7 +114,7 @@ class DockerProcess implements ComputerProcess {
   #serial = 0
   #bytes = 0
   #released = false
-  #ended = false
+  #end: "observed" | "unknown" | undefined
   #wake: (() => void) | undefined
   #stop: Promise<void> | undefined
   readonly #abort = (): void => { void this.stop().finally(() => this.release()).catch(() => {}) }
@@ -140,9 +140,11 @@ class DockerProcess implements ComputerProcess {
             const message = parseJson(line) as { ready?: { cwd: string; journal?: string; attached: boolean }; event?: ComputerEvent & { base64?: string }; id?: number; value?: unknown; error?: string; fatal?: string }
             if (!message || typeof message !== "object") throw new Error("invalid Docker process response")
             if (typeof message.fatal === "string") {
-              if (this.#ended) throw new Error("Docker process failure is out of order")
+              if (this.#end) throw new Error("Docker process failure is out of order")
               clearTimeout(startup)
-              this.#ended = true
+              // The bridge refuses before dispatch, or stops its owned command
+              // before sending fatal. This is a confirmed refusal, not pipe loss.
+              this.#end = "observed"
               reject(new Error(message.fatal))
               this.#queue.push({ kind: "exit", code: null, signal: null, unknown: true })
               this.#wake?.()
@@ -154,12 +156,12 @@ class DockerProcess implements ComputerProcess {
               if (message.ready.attached) this.attached = true
               clearTimeout(startup); resolve()
             } else if (message.event) {
-              if (!ready || this.#ended) throw new Error("Docker process event is out of order")
+              if (!ready || this.#end) throw new Error("Docker process event is out of order")
               const event = processEvent(message.event)
               if (event.kind !== "exit") this.#bytes += event.bytes.length
               if (this.#bytes > 8 * 1024 * 1024 || this.#queue.length >= 4096) throw new Error("Docker unread process output exceeds its bound")
               this.#queue.push(event)
-              if (event.kind === "exit") this.#ended = true
+              if (event.kind === "exit") this.#end = event.unknown ? "unknown" : "observed"
               this.#wake?.()
             } else if (message.id !== undefined && Number.isSafeInteger(message.id)) {
               const waiting = this.#pending.get(message.id)
@@ -171,8 +173,8 @@ class DockerProcess implements ComputerProcess {
       const gone = (): void => {
         clearTimeout(startup)
         reject(new Error("Docker process bridge disconnected"))
-        if (!this.#ended && !this.#released) this.#queue.push({ kind: "exit", code: null, signal: null, unknown: true })
-        this.#ended = true
+        if (!this.#end && !this.#released) this.#queue.push({ kind: "exit", code: null, signal: null, unknown: true })
+        this.#end ??= "unknown"
         this.#wake?.()
         for (const waiting of this.#pending.values()) { clearTimeout(waiting.timer); waiting.reject(new Error("Docker process bridge disconnected")) }
         this.#pending.clear()
@@ -204,22 +206,28 @@ class DockerProcess implements ComputerProcess {
     if (!Number.isSafeInteger(result) || Number(result) < 0 || Number(result) > bytes.length) throw new Error("invalid Docker stdin acknowledgement")
     return Number(result)
   }
-  async close(): Promise<void> { if (!this.#ended) await this.#request("close") }
+  async close(): Promise<void> { if (!this.#end) await this.#request("close") }
   async status(): Promise<ProcessStatus | undefined> {
-    if (this.#ended || this.#released) return undefined
+    if (this.#end || this.#released) return undefined
     return processStatus(await this.#request("status"))
   }
   async *events(): AsyncIterable<ComputerEvent> {
     while (!this.#released) {
       const event = this.#queue.shift()
       if (event) { if (event.kind !== "exit") this.#bytes -= event.bytes.length; yield event; if (event.kind === "exit") return }
-      else if (this.#ended) return
+      else if (this.#end) return
       else await new Promise<void>(resolve => { this.#wake = resolve })
     }
   }
   stop(): Promise<void> {
-    if (this.#ended) return Promise.resolve()
-    return this.#stop ??= this.#request("stop").then(() => {}, async () => { await this.#fallback() })
+    if (this.#stop) return this.#stop
+    if (this.#end === "observed") return Promise.resolve()
+    return this.#stop = this.#request("stop").then(() => {}, async () => {
+      // Exit and the stop acknowledgement travel independently. A consumer may
+      // release after the observed exit, rejecting the still-pending control reply.
+      // Only missing termination evidence authorizes capsule-wide containment.
+      if (this.#end !== "observed") await this.#fallback()
+    })
   }
   release(): void {
     if (this.#released) return

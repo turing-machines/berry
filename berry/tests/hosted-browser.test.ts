@@ -43,6 +43,7 @@ test("a process browser serves the same CDP page and cast without Desktop", { sk
     catalog: ModelCatalog.fromText("providers:\n  fixture:\n    protocol: openai\n    auth_env: UNUSED\nmodels:\n  fixture:\n    provider: fixture\n    wire: fixture\n    max_output: 128\n"),
     browserCommand: [process.execPath, join(import.meta.dirname, "../adapters/browser/chromium-host.ts"), executable, "--no-sandbox", "--profile-root", join(root, "browser-profile")],
   })
+  await runtime.ready
   const server = new BerryServer({ runtime })
   await server.listen(0)
   t.after(async () => { await runtime.shutdown(); await server.close(); site.closeAllConnections(); await new Promise<void>(resolve => site.close(() => resolve())); rmSync(root, { recursive: true, force: true }) })

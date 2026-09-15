@@ -29,6 +29,7 @@ async function group(options: Group): Promise<Observation> {
         computer: { spawn: async () => { throw new Error("Capacity fixtures cannot launch tenant commands") } },
         models: { create: () => ({ generate: async () => ({ items: [{ kind: "text", text: "Fixture result. ".repeat(32) }], finishReason: "stop" }) }) },
       })
+  await runtime.ready
       runtimes.push(runtime)
       await runtime.ready
     }

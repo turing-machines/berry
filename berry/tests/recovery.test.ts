@@ -62,7 +62,7 @@ test("every selected child head survives restart through the root head", async (
     }
     const choose = (): Model => model
     const failed = new Machine({ memory, heads, model: choose, resultBytes: processorOptions.resultBytes })
-    failed.start(exportBundle(source, root), memory.append(encodeJson({}), []))
+    await failed.start(exportBundle(source, root), memory.append(encodeJson({}), []))
     // The step cap ends the run as the clock's zero does: the head stands, nothing is thrown, the machine resumes later.
     await failed.run(cut)
 
@@ -72,7 +72,7 @@ test("every selected child head survives restart through the root head", async (
     new Processor(memory, processorOptions).registers(restoredHead)
 
     const restored = new Machine({ memory, heads, model: choose, resultBytes: processorOptions.resultBytes })
-    restored.start()
+    await restored.start()
     await restored.run(8)
     assert.equal(restored.status, "terminal")
     assert.equal(text(restored.compile()), "root:done")
@@ -104,18 +104,18 @@ test("selected head compare-and-swap has one winner across adapters", () => {
   }
 })
 
-test("Machine rejects a stale selected-head owner", () => {
+test("Machine rejects a stale selected-head owner", async () => {
   const source = volatileMemory()
   const root = descriptor(source, "root")
   const memory = volatileMemory()
   const heads = new VolatileHead()
   const first = new Machine({ memory, heads, model: () => new ScriptedModel([]), resultBytes: processorOptions.resultBytes })
-  first.start(exportBundle(source, root), memory.append(encodeJson({}), []))
+  await first.start(exportBundle(source, root), memory.append(encodeJson({}), []))
   const second = new Machine({ memory, heads, model: () => new ScriptedModel([]), resultBytes: processorOptions.resultBytes })
-  second.start()
+  await second.start()
 
-  first.input([{ kind: "text", text: "first" }])
-  assert.throws(() => second.input([{ kind: "text", text: "second" }]), /changed concurrently/)
+  await first.input([{ kind: "text", text: "first" }])
+  await assert.rejects(async () => (await second.input([{ kind: "text", text: "second" }])), /changed concurrently/)
 })
 
 test("an external effect receives the stable request and can deduplicate replay", async () => {

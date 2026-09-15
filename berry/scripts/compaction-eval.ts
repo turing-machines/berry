@@ -88,7 +88,7 @@ const suites = await Promise.allSettled(models.map(async name => {
     const makeMachine = (heads: VolatileHead) => new Machine({ memory, heads, resultBytes: limits.resultBytes, contextBytes: limits.contextBytes,
       ...(compacted ? { compaction: () => prepared.compact } : {}),
       frameSteps: limits.frameSteps, clock: () => performance.now(), deadlineAt: performance.now() + limits.timeoutMs, yield: createHostYield(),
-      observe: event => {
+      observe: async event => {
         trace.push(event)
         diagnostics.observe(event)
         if (event.kind === "processor.result" && event.tool === prepared.worker.toString()) workerDone = true
@@ -97,7 +97,7 @@ const suites = await Promise.allSettled(models.map(async name => {
           acceptedPhases.add(phase)
           if (phase === prepared.phases.length - 1 && !querySent) {
             querySent = true
-            machine.input([{ kind: "text", text: prepared.query }])
+            await machine.input([{ kind: "text", text: prepared.query }])
           }
         }
       },
@@ -114,7 +114,7 @@ const suites = await Promise.allSettled(models.map(async name => {
           if (!observedCompactors.has(context.request)) { observedCompactors.add(context.request); firstSources.push(context) }
           if (prepared.correction !== undefined && !correctionSent) {
             correctionSent = true
-            machine.input([{ kind: "text", text: prepared.correction }])
+            await machine.input([{ kind: "text", text: prepared.correction }])
           }
           if (scenario === "restart" && !checkpointTaken) {
             checkpointTaken = true
@@ -153,15 +153,15 @@ const suites = await Promise.allSettled(models.map(async name => {
       } }),
     })
     machine = makeMachine(new VolatileHead())
-    machine.start(prepared.bundle, prepared.argument)
+    await machine.start(prepared.bundle, prepared.argument)
     const started = performance.now()
     let executionError: string | undefined
     try {
       for (phase = 0; phase < prepared.phases.length; phase += 1) {
         phaseAcceptedAtStart = accepted
         const remaining = (windowLimit ?? Math.floor(limits.contextBytes * (scenario === "fanout" || launch === "manual" ? 0.55 : 0.8))) - contextBytes(machine.compile()) - Buffer.byteLength(prepared.phases[phase]!)
-        sourceEvents.push(machine.input([{ kind: "text", text: compactionHistory(prepared.phases[phase]!, Math.max(1024, remaining)) }]))
-        if (!compacted) { querySent = true; machine.input([{ kind: "text", text: prepared.query }]) }
+        sourceEvents.push((await machine.input([{ kind: "text", text: compactionHistory(prepared.phases[phase]!, Math.max(1024, remaining)) }])))
+        if (!compacted) { querySent = true; (await machine.input([{ kind: "text", text: prepared.query }])) }
         try { await machine.run(limits.steps, scenario === "restart" && !checkpointTaken ? AbortSignal.any([checkpoint.signal, deadline]) : deadline) }
         catch (error) {
           if (!checkpoint.signal.aborted || scenario !== "restart" || (error !== checkpoint.signal.reason && !(error instanceof Error && error.name === "AbortError"))) throw error
@@ -171,7 +171,7 @@ const suites = await Promise.allSettled(models.map(async name => {
           const heads = new VolatileHead()
           heads.compareExchange(undefined, head)
           machine = makeMachine(heads)
-          machine.start()
+          await machine.start()
           await machine.run(limits.steps, deadline)
         }
         if (compacted && accepted <= phaseAcceptedAtStart) break

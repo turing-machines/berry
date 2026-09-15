@@ -21,27 +21,28 @@ models:
     max_output: 128
 `)
 
-const fixture = (t: { after(fn: () => Promise<void>): void }, access?: AccessPolicy, configured: Record<string, string> = {}) => {
+const fixture = async (t: { after(fn: () => Promise<void>): void }, access?: AccessPolicy, configured: Record<string, string> = {}) => {
   const directory = mkdtempSync(join(tmpdir(), "berry-host-"))
   const environment = { BERRY_DIR: join(directory, "state"), BERRY_WORKSPACE: join(directory, "workspace"), BERRY_MODEL: "fixture", LOG: "off", ...configured }
   const model: Model = { generate: async () => ({ items: [{ kind: "text", text: "fixture complete" }], finishReason: "stop" }) }
   const runtime = new Composition({ environment, catalog, models: { create: () => model },
     files: new FileSystem({ root: environment.BERRY_WORKSPACE, create: true }),
     computer: { spawn: async () => { throw new Error("fixture cannot execute commands") } } })
+  await runtime.ready
   const server = new BerryServer({ world: runtime.world, ...(access === undefined ? {} : { access }) })
   t.after(async () => { await runtime.world.interrupt(); await server.close(); await runtime.shutdown(); rmSync(directory, { recursive: true, force: true }) })
   return { runtime, server, environment }
 }
 
 test("a fresh shell offers configured search and page reads without loading a descriptor", async t => {
-  const { runtime } = fixture(t, undefined, { SERPER_API_KEY: "isolated-search-fixture" })
+  const { runtime } = (await fixture(t, undefined, { SERPER_API_KEY: "isolated-search-fixture" }))
   const tools = runtime.world.compile().tools.map(tool => tool.name)
   assert.ok(tools.includes("web_search"))
   assert.ok(tools.includes("web_fetch"))
 })
 
 test("a hosted browser receipt uses its composed driver door without exposing the host capability", async t => {
-  const { runtime } = fixture(t, undefined, { BERRY_BROWSER_DOOR: "https://driver.example/machine/fixture/" })
+  const { runtime } = (await fixture(t, undefined, { BERRY_BROWSER_DOOR: "https://driver.example/machine/fixture/" }))
   const memory = volatileMemory()
   const argument = appendValue(memory, { action: "open", url: "https://example.com" })
   const result = await runtime.browsers.execute(memory, { request: argument, tool: argument, argument, slot: 0 })
@@ -54,8 +55,8 @@ test("a hosted browser receipt uses its composed driver door without exposing th
 })
 
 test("host composition uses only supplied environment and isolates two durable machines", async t => {
-  const a = fixture(t)
-  const b = fixture(t)
+  const a = (await fixture(t))
+  const b = (await fixture(t))
   assert.deepEqual(a.runtime.environment.snapshot(), a.environment)
   assert.equal(a.runtime.environment.get("UNUSED_FIXTURE_KEY"), undefined)
   const before = b.runtime.world.head.toString()
@@ -67,10 +68,10 @@ test("host composition uses only supplied environment and isolates two durable m
 
 test("access policy runs before every data/control route and WebSocket upgrade", async t => {
   const requests: string[] = []
-  const f = fixture(t, { authorize: request => {
+  const f = (await fixture(t, { authorize: request => {
     requests.push(`${request.upgrade ? "WS" : request.method} ${request.url}`)
     return { allowed: false, status: 401 }
-  } })
+  } }))
   await f.server.listen(0)
   const base = `http://127.0.0.1:${f.server.address()!.port}`
   const before = f.runtime.world.head.toString()
@@ -95,10 +96,10 @@ test("access policy runs before every data/control route and WebSocket upgrade",
 test("access failure is closed and revocation ends an admitted event stream", async t => {
   const lifetime = new AbortController()
   let unavailable = false
-  const f = fixture(t, { authorize: () => {
+  const f = (await fixture(t, { authorize: () => {
     if (unavailable) throw new Error("identity backend unavailable")
     return { allowed: true, lifetime: lifetime.signal }
-  } })
+  } }))
   await f.server.listen(0)
   const base = `http://127.0.0.1:${f.server.address()!.port}`
   const wire = new WebSocket(base.replace("http", "ws")+"/events")
@@ -114,11 +115,11 @@ test("access failure is closed and revocation ends an admitted event stream", as
 
 test("transport releases host observers on HTTP, WebSocket and rejected upgrade paths", async t => {
   let active = 0
-  const f = fixture(t, { authorize: () => {
+  const f = (await fixture(t, { authorize: () => {
     active++
     let released = false
     return { allowed: true, release: () => { if (!released) { released = true; active-- } } }
-  } })
+  } }))
   await f.server.listen(0)
   const base = `http://127.0.0.1:${f.server.address()!.port}`
   const response = await fetch(base + "/state")
@@ -141,7 +142,7 @@ test("transport releases host observers on HTTP, WebSocket and rejected upgrade 
 })
 
 test("anonymous standalone mode cannot accidentally bind a public interface", async t => {
-  const f = fixture(t)
+  const f = (await fixture(t))
   await assert.rejects(f.server.listen(0,"0.0.0.0"),/access policy/)
   await f.server.listen(0)
   assert.equal((await fetch(`http://127.0.0.1:${f.server.address()!.port}/state`)).status,200)
@@ -181,6 +182,7 @@ test("custom resource ports share one durable workspace across tools, commands a
     }
   } }
   let runtime = new Composition({ environment, catalog, models: { create: () => model }, computer: computers, files })
+  await runtime.ready
   t.after(async () => { await runtime.shutdown(); rmSync(directory, { recursive: true, force: true }) })
   await runtime.world.input([{ kind: "text", text: "Write, change and read the same workspace file" }])
   assert.equal(step, 5)
@@ -190,6 +192,7 @@ test("custom resource ports share one durable workspace across tools, commands a
   await runtime.shutdown()
   runtime = new Composition({ environment, catalog, models: { create: () => ({ generate: async () => ({ items: [], finishReason: "stop" }) }) },
     computer: computers, files: new FileSystem({ root: attached, spellings: { "/workspace": attached } }) })
+  await runtime.ready
   assert.equal(runtime.world.head.toString(), head)
   assert.match(JSON.stringify(runtime.world.compile()), /updated on the attached computer/)
   const stored = await files.read("/workspace/report.txt")
@@ -240,6 +243,7 @@ test("host-composed secret paths stay hidden from the default local Computer", {
   } }
   const runtime = new Composition({ catalog, models: { create: () => model }, computerHidden: [secret],
     environment: { BERRY_DIR: join(directory, "state"), BERRY_WORKSPACE: join(directory, "workspace"), BERRY_MODEL: "fixture", LOG: "off", HOST_SERVICE_SECRET: "fixture-secret" } })
+  await runtime.ready
   t.after(async () => { await runtime.shutdown(); rmSync(directory, { recursive: true, force: true }) })
   await runtime.world.input([{ kind: "text", text: "Verify host secret isolation" }])
   assert.equal(step, 3)

@@ -9,7 +9,8 @@ import { eraseDirectory } from "../adapters/storage/erase-directory.ts"
 import { Browsers } from "../world/browser.ts"
 import { ProcessBrowserHost } from "../adapters/browser/process-browser.ts"
 import { Casts } from "../world/cast.ts"
-import { FileHead, FileStorage } from "../adapters/storage/file-storage.ts"
+import { FilePersistence } from "../adapters/storage/file-persistence.ts"
+import { WRITER_LOCK_FILE } from "../adapters/storage/writer-lock.ts"
 import { FileSystem } from "../adapters/computer/file-system.ts"
 import type { FileIo } from "../adapters/resources/file-io.ts"
 import { HostComputer } from "../adapters/computer/host-computer.ts"
@@ -69,6 +70,8 @@ export type CompositionOptions = Readonly<{
   browserCommand?: readonly string[]
   /** Whether attached sessions stay on the computer or stop at orderly machine shutdown. */
   processLifetime?: "computer" | "machine"
+  /** Physical executor admission, shared by every session of this machine. */
+  yield?: (signal?: AbortSignal) => Promise<void>
 }> & (Readonly<{ computer?: never; files?: never; fileIo?: FileIo }> | Readonly<{ computer: Computer; files: Files; fileIo?: never }>)
 
 const doorHost = (bind: string): string =>
@@ -128,7 +131,8 @@ class Runtime {
     const directory = resolve(this.environment.get("BERRY_DIR") ?? join(ROOT, ".berry"))
     const workspace = resolve(this.environment.get("BERRY_WORKSPACE") ?? join(directory, "workspace"))
     const diagnostics = new Diagnostics(this.logger, () => performance.now())
-    const memory = new Memory(new FileStorage(join(directory, "blocks"), options.storageReserve), diagnostics.observe)
+    const persistence = new FilePersistence(directory, { ...(options.storageReserve === undefined ? {} : { reserve: options.storageReserve }) })
+    const memory = new Memory(persistence.storage, diagnostics.observe)
     const catalog = options.catalog ?? ModelCatalog.fromFile(join(ROOT, "catalog", "models.yaml"))
     this.modelNames = catalog.names("request")
     // Under a deadline the road is retried while the run has clock: a provider's outage is waited out rather than
@@ -175,7 +179,7 @@ class Runtime {
     if (this.#reasoningCeilingMs <= 0) throw new Error("BERRY_REASONING_CEILING_MS must be positive")
     this.#model = this.#factory.create(this.#modelName, this.#overrides)
 
-    const heads = new FileHead(directory)
+    const heads = persistence.heads
     // Spoken paths mean one thing at the file port and in the shell: the
     // /workspace and /tmp spellings exist only where the sandbox binds them.
     const isolated = this.environment.get("BERRY_COMPUTER_UNSAFE") !== "1"
@@ -302,7 +306,7 @@ class Runtime {
       compaction: root => routinesOf(memory, readContextDescriptor(memory, root)).find(address => readContextDescriptor(memory, address).name === "compact"),
       tools: connected,
       observe: diagnostics.observe,
-      yield: createHostYield(),
+      yield: options.yield ?? createHostYield(),
       frameSteps: this.environment.integer("BERRY_FRAME_STEPS", 256),
       maxSessions: this.environment.integer("BERRY_MAX_SESSIONS", 32),
       clock: () => performance.now(),
@@ -312,8 +316,8 @@ class Runtime {
       returnReserveMs,
       live: () => this.#computerTools.ledger(),
     })
-    if (restored) { machine.start(); machine.updateContext(bundle) }
-    else machine.start(bundle, appendValue(memory, options.argument === undefined ? {} : options.argument, "origin argument"))
+    const started = restored ? machine.start().then(() => machine.updateContext(bundle))
+      : machine.start(bundle, appendValue(memory, options.argument === undefined ? {} : options.argument, "origin argument"))
     this.world = new World(machine, {
       maxSteps: this.environment.integer("BERRY_STEPS", 256),
       observe: diagnostics.observe,
@@ -322,10 +326,10 @@ class Runtime {
     this.#calls = new LiveCalls(memory, this.world, voice, this.#factory.openLive === undefined ? undefined : {
       openLive: (name, options) => this.#factory.openLive!(name, options),
     })
-    this.ready = Promise.all([retained, this.#computerTools.revived, this.#calls.recover()]).then(() => {})
+    this.ready = started.then(async () => { await Promise.all([retained, this.#computerTools.revived, this.#calls.recover()]) })
   }
 
-  startCall(options: CallOptions): Call {
+  startCall(options: CallOptions): Promise<Call> {
     if (!this.liveModelNames.includes(options.model)) throw new Error("live model is unavailable in this composition")
     return this.#calls.start(options)
   }
@@ -434,7 +438,7 @@ export class Composition {
     return this.resetting || this.updating ? { busy: true, processes: 0, browsers: 0, casts: 0 } : this.#current.activity
   }
   select(name: string): void { if (this.resetting || this.updating) throw new Error("machine is unavailable"); this.#current.select(name) }
-  startCall(options: CallOptions): Call {
+  startCall(options: CallOptions): Promise<Call> {
     if (this.#closed || this.resetting || this.updating) throw new Error("machine is unavailable")
     return this.#current.startCall(options)
   }
@@ -467,7 +471,7 @@ export class Composition {
       await computer.reset()
       // Preserve only the durable intent until all physical resources and the
       // fresh seed are ready. Account credentials are outside these owned paths.
-      await eraseDirectory(this.#directory, ["reset-pending", "identity"])
+      await eraseDirectory(this.#directory, ["reset-pending", "identity", WRITER_LOCK_FILE])
       new RuntimeCompatibility(this.#directory).open()
       if (wire) await eraseDirectory(wire)
       const log = options.environment.LOG_FILE

@@ -46,7 +46,7 @@ class TestLiveSession implements LiveSession {
   }
 }
 
-const fixture = (models?: LiveModels, rootModel: Model = { generate: async () => ScriptedModel.say("Parent ready") }) => {
+const fixture = async (models?: LiveModels, rootModel: Model = { generate: async () => ScriptedModel.say("Parent ready") }) => {
   const memory = volatileMemory()
   const send = appendValue(memory, SEND_DEFINITION)
   const descriptor = (name: string) => {
@@ -59,10 +59,10 @@ const fixture = (models?: LiveModels, rootModel: Model = { generate: async () =>
   let calls!: LiveCalls
   const heads = new VolatileHead()
   const machine: Machine = new Machine({ memory, heads, resultBytes: 16_000,
-    tools: [new MessageTool((...args) => machine.send(...args))],
+    tools: [new MessageTool(async (...args) => (await machine.send(...args)))],
     model: (target, registers) => calls.select(target, registers) ?? rootModel,
   })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const world = new World(machine, { maxSteps: 100 })
   calls = new LiveCalls(memory, world, voice, models)
   return { memory, world, calls, machine, heads, voice }
@@ -70,7 +70,7 @@ const fixture = (models?: LiveModels, rootModel: Model = { generate: async () =>
 
 test("call setup retains an explicit bounded Unicode excerpt of an oversized recent message", { timeout: 5000 }, async () => {
   const text = 'Report: 🌍 "\\\n'.repeat(2000)
-  const f = fixture(undefined, { generate: async () => ScriptedModel.say(text) })
+  const f = (await fixture(undefined, { generate: async () => ScriptedModel.say(text) }))
   try {
     await f.world.input([{ kind: "text", text: "Read the report" }])
     const history = callHistory(f.memory, f.machine.head, () => false)
@@ -87,18 +87,18 @@ test("call setup retains an explicit bounded Unicode excerpt of an oversized rec
 
 test("redial receives recent chat and spoken history from the graph as setup, without reviving the old frame", { timeout: 5000 }, async () => {
   const sessions: TestLiveSession[] = []
-  const f = fixture({ openLive: async (_name, options) => { const session = new TestLiveSession(options); sessions.push(session); return session } })
+  const f = (await fixture({ openLive: async (_name, options) => { const session = new TestLiveSession(options); sessions.push(session); return session } }))
   try {
     await f.world.input([{ kind: "text", text: "My project is an observatory" }])
-    const first = f.calls.start({ model: "test", onEvent: () => {} })
+    const first = (await f.calls.start({ model: "test", onEvent: () => {} }))
     await first.ready
     await tick()
     sessions[0]!.respond = async () => ({ items: [{ kind: "text", text: "We chose the northern site" }], finishReason: "yield" })
-    sessions[0]!.options.onInput("Remember our northern site decision")
+    await sessions[0]!.options.onInput("Remember our northern site decision")
     await tick()
     await first.close()
     await f.world.resume()
-    const second = f.calls.start({ model: "test", onEvent: () => {} })
+    const second = (await f.calls.start({ model: "test", onEvent: () => {} }))
     await second.ready
     const history = sessions[1]!.options.context.argument!.text
     assert.match(history, /observatory/)
@@ -115,20 +115,20 @@ test("chat and voice delivery use the same parent and tools; send exposes its pa
   const contexts: Context[] = []
   let session!: TestLiveSession
   const delivered = deferred<Context>()
-  const f = fixture({ openLive: async (_name, options) => session = new TestLiveSession(options) }, { generate: async context => {
+  const f = (await fixture({ openLive: async (_name, options) => session = new TestLiveSession(options) }, { generate: async context => {
     contexts.push(context)
     if (context.messages.some(message => message.content.some(part => part.kind === "data" && new TextDecoder().decode(part.data) === JSON.stringify(task)))) delivered.resolve(context)
     return ScriptedModel.say("Acknowledged")
-  } })
+  } }))
   try {
     await f.world.input([{ kind: "text", text: task }])
     const chat = contexts[0]!
-    const call = f.calls.start({ model: "test", onEvent: () => {} })
+    const call = (await f.calls.start({ model: "test", onEvent: () => {} }))
     await call.ready
     await tick()
     let sent = false
     session.respond = async () => sent ? parked : (sent = true, ScriptedModel.call("send", { to: "caller", value: task }))
-    session.options.onInput(task)
+    await session.options.onInput(task)
     const delegated = await delivered.promise
     assert.equal(delegated.request, chat.request)
     assert.deepEqual(delegated.tools.map(tool => tool.name), chat.tools.map(tool => tool.name))
@@ -139,12 +139,12 @@ test("chat and voice delivery use the same parent and tools; send exposes its pa
 
 test("call uses an independent sessid, addressed speech and no polling; hangup preserves the chat", { timeout: 5000 }, async () => {
   let session!: TestLiveSession
-  const f = fixture({ openLive: async (_name, options) => session = new TestLiveSession(options) })
+  const f = (await fixture({ openLive: async (_name, options) => session = new TestLiveSession(options) }))
   try {
     await f.world.resume() // A phone button can start after the last chat answer.
     const sessid = f.machine.registers.sessid
     const events: LiveEvent[] = []
-    const call = f.calls.start({ model: "test", onEvent: event => events.push(event) })
+    const call = (await f.calls.start({ model: "test", onEvent: event => events.push(event) }))
     assert.deepEqual(await call.ready, { input: 16_000, output: 24_000 })
     await tick()
     const origin = f.world.trace().events.find(entry => entry.event.kind === "origin" && entry.event.parent !== undefined)!
@@ -154,7 +154,7 @@ test("call uses an independent sessid, addressed speech and no polling; hangup p
     assert.equal(session.turns, 1)
     await tick()
     assert.equal(session.turns, 1, "yield cannot poll the provider")
-    const address = session.options.onInput("Hello from the microphone")
+    const address = await session.options.onInput("Hello from the microphone")
     await tick()
     assert.equal(session.turns, 2)
     const input = f.world.trace().events.find(entry => entry.event.kind === "input")!
@@ -163,7 +163,7 @@ test("call uses an independent sessid, addressed speech and no polling; hangup p
     assert.equal(address, `sha256:${input.address}`)
     assert.notEqual(address, `sha256:${input.event.contentAddress}`)
     assert.ok(session.generations[1]!.messages.some(message => message.event === address))
-    const repeated = session.options.onInput("Hello from the microphone")
+    const repeated = await session.options.onInput("Hello from the microphone")
     assert.notEqual(repeated, address)
     await tick()
     const copies = session.generations[2]!.messages.filter(message => message.role === "user" && message.content.some(part => part.kind === "text" && part.text === "Hello from the microphone"))
@@ -175,7 +175,7 @@ test("call uses an independent sessid, addressed speech and no polling; hangup p
     await run
     assert.equal(session.closed, 1)
     assert.equal(events.filter(event => event.kind === "end").length, 1)
-    assert.throws(() => session.options.onInput("Late speech"), /closed/)
+    await assert.rejects(async () => session.options.onInput("Late speech"), /closed/)
     assert.throws(() => call.input(new Uint8Array(2)), /closed/)
     assert.equal(f.world.status, "terminal")
     assert.equal(f.machine.registers.sessid.toString(), sessid.toString())
@@ -187,14 +187,14 @@ test("call uses an independent sessid, addressed speech and no polling; hangup p
 test("hangup during SDK setup closes a late handle and fences late microphone input", { timeout: 5000 }, async () => {
   const opening = deferred<LiveSession>()
   const entered = deferred<LiveOptions>()
-  const f = fixture({ openLive: async (_name, options) => { entered.resolve(options); return opening.promise } })
+  const f = (await fixture({ openLive: async (_name, options) => { entered.resolve(options); return opening.promise } }))
   try {
-    const call = f.calls.start({ model: "test", onEvent: () => undefined })
+    const call = (await f.calls.start({ model: "test", onEvent: () => undefined }))
     const options = await entered.promise
     const closing = call.close()
     await assert.rejects(call.ready, /closed/)
     assert.ok(options.signal!.aborted)
-    assert.throws(() => options.onInput("Late"), /closed/)
+    await assert.rejects(async () => options.onInput("Late"), /closed/)
     const session = new TestLiveSession(options)
     opening.resolve(session)
     await closing
@@ -209,7 +209,7 @@ test("provider end closes only the call while work delegated to the parent conti
   const working = deferred<void>()
   const completed = deferred<Generation>()
   let parentSignal: AbortSignal | undefined
-  const f = fixture({ openLive: async (_name, options) => session = new TestLiveSession(options) }, {
+  const f = (await fixture({ openLive: async (_name, options) => session = new TestLiveSession(options) }, {
     generate: async (context, signal) => {
       if (context.messages.some(message => message.role === "user" && "source" in message && message.source === "machine" && message.content.some(part => part.kind === "text" && part.text.includes("Message from another")))) {
         parentSignal = signal
@@ -218,14 +218,14 @@ test("provider end closes only the call while work delegated to the parent conti
       }
       return ScriptedModel.say("Parent ready")
     },
-  })
+  }))
   try {
     const events: LiveEvent[] = []
-    const call = f.calls.start({ model: "test", onEvent: event => events.push(event) })
+    const call = (await f.calls.start({ model: "test", onEvent: event => events.push(event) }))
     await call.ready
     await tick()
     session.respond = async () => session.turns === 2 ? ScriptedModel.call("send", { to: "caller", value: "Do the long analysis and reply when done" }) : parked
-    session.options.onInput("Please analyze it")
+    await session.options.onInput("Please analyze it")
     await working.promise
     await tick()
     const running = f.world.resume()
@@ -252,18 +252,18 @@ test("provider end closes only the call while work delegated to the parent conti
 })
 
 test("unavailable live authority and concurrent launch are refused without new graph state", { timeout: 5000 }, async () => {
-  const unavailable = fixture()
+  const unavailable = (await fixture())
   const head = unavailable.world.head
-  assert.throws(() => unavailable.calls.start({ model: "test", onEvent: () => undefined }), /unavailable/)
+  await assert.rejects(async () => (await unavailable.calls.start({ model: "test", onEvent: () => undefined })), /unavailable/)
   assert.ok(unavailable.world.head.equals(head))
   await unavailable.world.shutdown()
-  const f = fixture({ openLive: async (_name, options) => new TestLiveSession(options) })
+  const f = (await fixture({ openLive: async (_name, options) => new TestLiveSession(options) }))
   try {
-    const call = f.calls.start({ model: "test", onEvent: () => undefined })
+    const call = (await f.calls.start({ model: "test", onEvent: () => undefined }))
     await call.ready
-    const selected = f.world.head
-    assert.throws(() => f.calls.start({ model: "test", onEvent: () => undefined }), /already active/)
-    assert.ok(selected.equals(f.world.head))
+    const selected = f.world.sessions().map(session => session.sessid.toString())
+    await assert.rejects(async () => (await f.calls.start({ model: "test", onEvent: () => undefined })), /already active/)
+    assert.deepEqual(f.world.sessions().map(session => session.sessid.toString()), selected, "a rejected launch adds no session while admitted work may advance")
     await call.close()
     await f.world.resume()
   } finally { await f.world.shutdown() }
@@ -272,9 +272,9 @@ test("unavailable live authority and concurrent launch are refused without new g
 test("an interrupted call cannot redial from its saved graph", { timeout: 5000 }, async () => {
   let opens = 0
   let session!: TestLiveSession
-  const f = fixture({ openLive: async (_name, options) => { opens++; return session = new TestLiveSession(options) } })
+  const f = (await fixture({ openLive: async (_name, options) => { opens++; return session = new TestLiveSession(options) } }))
   try {
-    const call = f.calls.start({ model: "test", onEvent: () => undefined })
+    const call = (await f.calls.start({ model: "test", onEvent: () => undefined }))
     await call.ready
     await tick()
     await f.world.shutdown()
@@ -284,7 +284,7 @@ test("an interrupted call cannot redial from its saved graph", { timeout: 5000 }
       tools: [new MessageTool(() => { throw new Error("no pending send") })],
       model: (target, registers) => recovery.select(target, registers) ?? { generate: async () => ScriptedModel.say("Recovered") },
     })
-    restored.start()
+    await restored.start()
     const world = new World(restored, { maxSteps: 10 })
     const newSystem = f.memory.append(new TextEncoder().encode("Updated voice instructions"), [])
     const updatedVoice = f.memory.append(contextDescriptorData({ name: "voice", description: "updated", parameters: { type: "object" } }, 0), [newSystem])
@@ -295,7 +295,7 @@ test("an interrupted call cannot redial from its saved graph", { timeout: 5000 }
       const sessid = world.trace().events.find(entry => entry.event.kind === "origin" && entry.event.parent !== undefined)!.address
       assert.equal(world.execution(sessid)?.status, "terminal")
       assert.equal(world.busy, false, "recovery must not start paid parent inference")
-      assert.throws(() => world.acceptTo(sessid, [{ kind: "text", text: "Late speech" }]), /closed/)
+      await assert.rejects(async () => (await world.acceptTo(sessid, [{ kind: "text", text: "Late speech" }])), /closed/)
       await world.resume()
       assert.equal(opens, 1)
       assert.equal(world.status, "terminal")
@@ -312,12 +312,12 @@ test("an interrupted call cannot redial from its saved graph", { timeout: 5000 }
 test("setup failures and throwing media sinks retire the resource and return the call", { timeout: 5000 }, async () => {
   for (const failure of ["setup", "sink"] as const) {
     let session!: TestLiveSession
-    const f = fixture({ openLive: async (_name, options) => {
+    const f = (await fixture({ openLive: async (_name, options) => {
       if (failure === "setup") throw new Error("SDK connection refused")
       return session = new TestLiveSession(options)
-    } })
+    } }))
     try {
-      const call = f.calls.start({ model: "test", onEvent: () => { throw new Error("media transport closed") } })
+      const call = (await f.calls.start({ model: "test", onEvent: () => { throw new Error("media transport closed") } }))
       const run = f.world.resume()
       if (failure === "setup") await assert.rejects(call.ready, /SDK connection refused/)
       else {
@@ -339,13 +339,13 @@ test("an independent call can start during a chat decision without replacing its
   const entered = deferred<void>()
   const answer = deferred<Generation>()
   let opens = 0
-  const f = fixture({ openLive: async (_name, options) => { opens++; return new TestLiveSession(options) } }, {
+  const f = (await fixture({ openLive: async (_name, options) => { opens++; return new TestLiveSession(options) } }, {
     generate: async () => { entered.resolve(); return answer.promise },
-  })
+  }))
   try {
     const running = f.world.resume()
     await entered.promise
-    const call = f.calls.start({ model: "test", onEvent: () => undefined })
+    const call = (await f.calls.start({ model: "test", onEvent: () => undefined }))
     await call.ready
     assert.equal(opens, 1)
     answer.resolve(ScriptedModel.say("Done"))
@@ -358,9 +358,9 @@ test("an independent call can start during a chat decision without replacing its
 })
 
 test("composition shutdown before the first voice admission releases the call", { timeout: 5000 }, async () => {
-  const f = fixture({ openLive: async (_name, options) => new TestLiveSession(options) })
+  const f = (await fixture({ openLive: async (_name, options) => new TestLiveSession(options) }))
   let ended = 0
-  const call = f.calls.start({ model: "test", onEvent: event => { if (event.kind === "end") ended++ } })
+  const call = (await f.calls.start({ model: "test", onEvent: event => { if (event.kind === "end") ended++ } }))
   await f.calls.shutdown()
   await f.world.shutdown()
   await assert.rejects(call.ready, /closed/)
@@ -369,13 +369,13 @@ test("composition shutdown before the first voice admission releases the call", 
 
 test("call duration includes setup and closes a parked session without polling", { timeout: 5000 }, async () => {
   let session!: TestLiveSession
-  const f = fixture({ openLive: async (_name, options) => session = new TestLiveSession(options) })
+  const f = (await fixture({ openLive: async (_name, options) => session = new TestLiveSession(options) }))
   try {
     const head = f.world.head
-    assert.throws(() => f.calls.start({ model: "test", maxDurationMs: 0, onEvent: () => undefined }), /duration/)
+    await assert.rejects(async () => (await f.calls.start({ model: "test", maxDurationMs: 0, onEvent: () => undefined })), /duration/)
     assert.ok(f.world.head.equals(head))
     const ended = deferred<void>()
-    const call = f.calls.start({ model: "test", maxDurationMs: 50, onEvent: event => { if (event.kind === "end") ended.resolve() } })
+    const call = (await f.calls.start({ model: "test", maxDurationMs: 50, onEvent: event => { if (event.kind === "end") ended.resolve() } }))
     const run = f.world.resume()
     await call.ready
     await ended.promise
@@ -401,7 +401,7 @@ models:
     modalities: { input: [text, audio], output: [text, audio] }
 `)
 
-for (const remote of [false, true]) test(`public composition binds calls with ${remote ? "hosted" : "local"} computer resources`, { timeout: 10_000 }, async () => {
+for (const remote of [false, true]) test(`public composition binds calls with ${remote ? "hosted" : "local"} computer resources`, { timeout: 10_000 }, async t => {
   const root = mkdtempSync(join(tmpdir(), "berry-call-"))
   let session!: TestLiveSession
   const environment = { BERRY_DIR: join(root, "state"), BERRY_WORKSPACE: join(root, "workspace"), BERRY_MODEL: "text", BERRY_COMPUTER_UNSAFE: "1", LOG: "off", SystemRoot: process.env["SystemRoot"] ?? process.env["SYSTEMROOT"] }
@@ -413,21 +413,32 @@ for (const remote of [false, true]) test(`public composition binds calls with ${
     files: new FileSystem({ root: environment.BERRY_WORKSPACE }),
     computer: { spawn: async () => { throw new Error("unused remote process adapter") }, reset: async () => undefined },
   } : {}) })
+  await runtime.ready
   try {
-    await runtime.ready
     assert.deepEqual(runtime.modelNames, ["text"])
     assert.deepEqual(runtime.liveModelNames, ["voice"])
     const head = runtime.world.head
     assert.ok(runtime.world.compile().tools.some(tool => tool.name === "send"), "the shell offers send before any descriptor is loaded")
-    assert.throws(() => runtime.startCall({ model: "text", onEvent: () => undefined }), /unavailable/)
+    await assert.rejects(async () => (await runtime.startCall({ model: "text", onEvent: () => undefined })), /unavailable/)
     assert.ok(runtime.world.head.equals(head))
-    const call = runtime.startCall({ model: "voice", onEvent: () => undefined })
-    await call.ready
+    const call = (await runtime.startCall({ model: "voice", onEvent: () => undefined }))
+    try { await call.ready } catch (error) {
+      for (const { event } of runtime.world.trace().events) if (event.kind === "return") {
+        for (const part of decodeContent(runtime.world.read(event.value)!)) if (part.kind === "data") t.diagnostic(new TextDecoder().decode(runtime.world.read(part.address)!.data()))
+      }
+      throw error
+    }
     await tick()
     assert.ok(session.generations[0]!.system.includes("voice in a live conversation"))
     assert.ok(session.generations[0]!.tools.some(tool => tool.name === "send"))
-    session.options.onInput("Hello")
-    await tick()
+    const heard = deferred<void>()
+    const respond = session.respond
+    session.respond = async context => {
+      if (context.messages.some(message => message.role === "user" && message.content.some(part => part.kind === "text" && part.text === "Hello"))) heard.resolve()
+      return respond(context)
+    }
+    await session.options.onInput("Hello")
+    await heard.promise
     const windows = runtime.world.trace().events.filter(entry => entry.event.kind === "observation").map(({ event }) => {
       if (event.kind !== "observation") throw new Error("not an observation")
       return JSON.parse(new TextDecoder().decode(runtime.world.read(event.value)!.data())).context.contextTokens
@@ -447,11 +458,11 @@ test("managed composition cannot bypass its supplied factory using local provide
   const runtime = new Composition({ environment: { BERRY_DIR: join(root, "state"), BERRY_MODEL: "text", BERRY_COMPUTER_UNSAFE: "1", UNUSED: "test-only-not-a-real-key", LOG: "off", SystemRoot: process.env["SystemRoot"] ?? process.env["SYSTEMROOT"] },
     catalog, models: { create: () => ({ generate: async () => ScriptedModel.say("Done") }) },
   })
+  await runtime.ready
   try {
-    await runtime.ready
     assert.deepEqual(runtime.liveModelNames, [])
     const head = runtime.world.head
-    assert.throws(() => runtime.startCall({ model: "voice", onEvent: () => undefined }), /unavailable/)
+    await assert.rejects(async () => (await runtime.startCall({ model: "voice", onEvent: () => undefined })), /unavailable/)
     assert.ok(runtime.world.head.equals(head))
   } finally { await runtime.shutdown(); rmSync(root, { recursive: true, force: true }) }
 })

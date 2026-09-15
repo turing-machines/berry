@@ -1,0 +1,223 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { setImmediate as tick } from "node:timers/promises"
+import { spawn } from "node:child_process"
+import { Machine, type HeadStorage } from "../machine.ts"
+import { World } from "../world/world.ts"
+import { Memory } from "../memory/memory.ts"
+import { Address } from "../memory/address.ts"
+import { edgeSet } from "../memory/block.ts"
+import { exportBundle } from "../memory/bundle.ts"
+import { closure } from "../memory/graph.ts"
+import { appendValue, type Tool } from "../processor/invocation.ts"
+import { contextDescriptorData } from "../processor/context-descriptor.ts"
+import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
+import { VolatileHead } from "../adapters/storage/volatile-head.ts"
+import { FileHead, FileStorage } from "../adapters/storage/file-storage.ts"
+import { FilePersistence } from "../adapters/storage/file-persistence.ts"
+import { ScriptedModel } from "../adapters/models/scripted-model.ts"
+
+function deferred<T>() {
+  let resolve!: (value: T) => void, reject!: (reason: unknown) => void
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no })
+  return { promise, resolve, reject }
+}
+
+class HeldHead implements HeadStorage {
+  readonly disk = new VolatileHead()
+  gate: ReturnType<typeof deferred<void>> | undefined
+  readonly attempts: { before: Address | undefined; after: Address }[] = []
+  read() { return this.disk.read() }
+  async compareExchange(before: Address | undefined, after: Address) {
+    this.attempts.push({ before, after })
+    const gate = this.gate
+    this.gate = undefined
+    if (gate) await gate.promise
+    return this.disk.compareExchange(before, after)
+  }
+}
+
+async function fixture(memory = volatileMemory(), heads: HeadStorage = new HeldHead(), tool?: Tool, generated?: () => void) {
+  const toolAddress = tool ? appendValue(memory, tool.definition) : undefined
+  const body = memory.append(Buffer.from("publication fixture"), [])
+  const edges = edgeSet([body, ...(toolAddress ? [toolAddress] : [])])
+  const descriptor = memory.append(contextDescriptorData({ name: "fixture", description: "fixture", parameters: { type: "object" } }, edges.findIndex(edge => edge.equals(body))), edges)
+  let calls = 0
+  const machine = new Machine({ memory, heads, resultBytes: 16000, ...(tool ? { tools: [tool] } : {}), model: () => ({ generate: async () => {
+    calls++
+    generated?.()
+    return tool && calls === 1 ? ScriptedModel.call(tool.definition.name, {}) : ScriptedModel.say("done")
+  } }) })
+  await machine.start(exportBundle(memory, descriptor), appendValue(memory, {}))
+  return { machine, memory, heads, calls: () => calls }
+}
+
+test("queued inputs derive from the latest durable head and cannot publish or start inference early", async () => {
+  const heads = new HeldHead(), f = await fixture(undefined, heads)
+  const world = new World(f.machine, { maxSteps: 4 })
+  const original = f.machine.head
+  const notifications: Address[] = []
+  f.machine.subscribe(head => notifications.push(head))
+  const gate = heads.gate = deferred<void>()
+  const first = world.accept([{ kind: "text", text: "first" }])
+  const second = world.accept([{ kind: "text", text: "second" }])
+  await tick()
+  assert.ok(f.machine.head.equals(original))
+  assert.equal(notifications.length, 0)
+  assert.equal(f.calls(), 0)
+  assert.equal(world.quiesce(), false)
+  assert.equal(heads.attempts.length, 2, "only one successor is derived while its CAS waits")
+  gate.resolve()
+  const [a, b] = await Promise.all([first, second])
+  assert.ok(heads.attempts[2]!.before?.equals(a))
+  assert.ok(heads.attempts[2]!.after.equals(b))
+  await world.resume()
+  const words = JSON.stringify(world.compile())
+  assert.match(words, /first/); assert.match(words, /second/)
+  await world.shutdown()
+})
+
+test("shutdown awaits admitted input publication and retains its acknowledged head", async () => {
+  const heads = new HeldHead(), f = await fixture(undefined, heads)
+  const world = new World(f.machine, { maxSteps: 4 })
+  const gate = heads.gate = deferred<void>()
+  const accepted = world.accept([{ kind: "text", text: "survives shutdown" }])
+  let stopped = false
+  const shutdown = world.shutdown().then(() => { stopped = true })
+  await tick(); assert.equal(stopped, false)
+  gate.resolve()
+  const address = await accepted
+  await shutdown
+  assert.ok(heads.read()?.equals(address))
+  assert.equal(f.calls(), 0)
+  const recovered = new Machine({ memory: f.memory, heads, resultBytes: 16000, model: () => new ScriptedModel([]) })
+  await recovered.start()
+  assert.match(JSON.stringify(recovered.compile()), /survives shutdown/)
+})
+
+test("idle observers cannot park the gap between durable input and execution admission", async () => {
+  const f = await fixture()
+  const world = new World(f.machine, { maxSteps: 4 })
+  let parkedBeforeInference = false
+  world.subscribeActivity(busy => {
+    if (!busy && f.calls() === 0) parkedBeforeInference = world.quiesce()
+  })
+  await world.accept([{ kind: "text", text: "must run" }])
+  await world.resume()
+  assert.equal(parkedBeforeInference, false)
+  assert.equal(f.calls(), 1)
+  await world.shutdown()
+})
+
+test("a failed output publication never dispatches its tool and fences later transitions", async () => {
+  const heads = new HeldHead()
+  let effects = 0
+  const gate = deferred<void>()
+  const f = await fixture(undefined, heads, {
+    definition: { name: "effect", description: "fixture", parameters: { type: "object" } },
+    execute: async memory => { effects++; return appendValue(memory, {}) },
+  }, () => { heads.gate = gate })
+  const running = f.machine.run(3)
+  const rejected = assert.rejects(running, /disk failed/)
+  await tick()
+  assert.equal(effects, 0)
+  const before = f.machine.head
+  gate.reject(new Error("disk failed"))
+  await rejected
+  assert.ok(f.machine.head.equals(before))
+  await assert.rejects(f.machine.input([{ kind: "text", text: "cannot bypass failure" }]), /disk failed/)
+  assert.equal(effects, 0)
+})
+
+test("live persistence flushes working bytes before selecting a compatible durable head", async t => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-publication-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const persistence = new FilePersistence(directory)
+  const memory = new Memory(persistence.storage)
+  const value = memory.append(Buffer.from("not yet published"), [])
+  assert.equal(existsSync(join(directory, "blocks", value.toString())), false)
+  const f = await fixture(memory, persistence.heads)
+  assert.ok(new FileHead(directory).read()?.equals(f.machine.head))
+  const disk = new Memory(new FileStorage(join(directory, "blocks")))
+  assert.deepEqual(closure(disk, f.machine.head).map(block => block.address.toString()), closure(memory, f.machine.head).map(block => block.address.toString()))
+  const old = f.machine.head
+  const conflict = memory.append(Buffer.from("pending value"), [])
+  writeFileSync(join(directory, "blocks", conflict.toString()), "corrupted occupied address")
+  await assert.rejects(f.machine.input([{ kind: "data", address: conflict, mediaType: "text/plain" }]), /different bytes/)
+  assert.ok(new FileHead(directory).read()?.equals(old))
+  const recovered = new Machine({ memory: disk, heads: new FileHead(directory), resultBytes: 16000, model: () => new ScriptedModel([]) })
+  await recovered.start()
+  assert.ok(recovered.head.equals(old))
+})
+
+test("publication admission is bounded without discarding already admitted inputs", async () => {
+  const heads = new HeldHead(), f = await fixture(undefined, heads)
+  const gate = heads.gate = deferred<void>()
+  const inputs = Array.from({ length: 128 }, (_, i) => f.machine.input([{ kind: "text", text: `input-${i}` }]))
+  await assert.rejects(f.machine.input([{ kind: "text", text: "overloaded" }]), /admission is full/)
+  gate.resolve()
+  await Promise.all(inputs)
+  const compiled = JSON.stringify(f.machine.compile())
+  assert.match(compiled, /input-0/)
+  assert.match(compiled, /input-127/)
+  assert.doesNotMatch(compiled, /overloaded/)
+  await f.machine.input([{ kind: "text", text: "capacity released" }])
+})
+
+test("competing physical publishers select exactly one complete closure and bound working bytes", async t => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-cas-race-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const writers = [new FilePersistence(directory), new FilePersistence(directory)]
+  const memories = writers.map(writer => new Memory(writer.storage))
+  const heads = memories.map((memory, i) => memory.append(Buffer.from(`writer-${i}`), []))
+  const results = await Promise.all(writers.map((writer, i) => writer.heads.compareExchange(undefined, heads[i]!)))
+  assert.equal(results.filter(Boolean).length, 1)
+  const disk = new Memory(new FileStorage(join(directory, "blocks")))
+  const selected = new FileHead(directory).read()!
+  assert.ok(selected.equals(heads[results.indexOf(true)]!))
+  assert.equal(closure(disk, selected).length, 1)
+  const bounded = new Memory(new FilePersistence(join(directory, "bounded"), { bufferBytes: 64 }).storage)
+  assert.throws(() => bounded.append(new Uint8Array(128), []), /buffer capacity/)
+})
+
+test("abrupt process exit restores only a complete published head, including before its receipt returns", { timeout: 15000 }, async t => {
+  for (const phase of ["working", "published"] as const) {
+    const directory = mkdtempSync(join(tmpdir(), "berry-publication-crash-"))
+    t.after(() => rmSync(directory, { recursive: true, force: true }))
+    const persistence = new FilePersistence(directory)
+    const f = await fixture(new Memory(persistence.storage), persistence.heads)
+    const before = f.machine.head
+    const source = `
+      import { FilePersistence } from ${JSON.stringify(new URL("../adapters/storage/file-persistence.ts", import.meta.url).href)}
+      import { Memory } from ${JSON.stringify(new URL("../memory/memory.ts", import.meta.url).href)}
+      import { Machine } from ${JSON.stringify(new URL("../machine.ts", import.meta.url).href)}
+      const disk = new FilePersistence(process.argv[1])
+      const memory = new Memory(disk.storage)
+      const heads = { read: () => disk.heads.read(), compareExchange: async (before, after) => {
+        await disk.heads.compareExchange(before, after)
+        process.exit(23)
+      } }
+      const machine = new Machine({ memory, heads, resultBytes: 16000, model: () => { throw new Error('unused') } })
+      await machine.start()
+      if (process.argv[2] === 'working') {
+        memory.append(Buffer.from('unselected working bytes'), [])
+        process.exit(23)
+      }
+      await machine.input([{ kind: 'text', text: 'durable before receipt' }])
+    `
+    const child = spawn(process.execPath, ["--input-type=module", "-e", source, directory, phase], { stdio: "pipe" })
+    let stderr = ""
+    child.stderr.on("data", bytes => { stderr += bytes.toString() })
+    t.after(() => { if (child.exitCode === null) child.kill("SIGKILL") })
+    const exit = await new Promise<number | null>((resolve, reject) => { child.once("error", reject); child.once("exit", resolve) })
+    assert.equal(exit, 23, stderr)
+    const restored = new Machine({ memory: new Memory(new FileStorage(join(directory, "blocks"))), heads: new FileHead(directory), resultBytes: 16000, model: () => new ScriptedModel([]) })
+    await restored.start()
+    closure(new Memory(new FileStorage(join(directory, "blocks"))), restored.head)
+    if (phase === "working") assert.ok(restored.head.equals(before))
+    else assert.match(JSON.stringify(restored.compile()), /durable before receipt/)
+  }
+})

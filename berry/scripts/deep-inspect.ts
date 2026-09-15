@@ -25,7 +25,7 @@ for (const file of readdirSync(directory).filter(file => file.endsWith(".summary
   const heads = new VolatileHead()
   heads.compareExchange(undefined, head)
   const machine = new Machine({ memory, heads, resultBytes: 1_000_000, model: () => ({ generate: async () => { throw new Error("inspection must never call a Model") } }) })
-  machine.start()
+  await machine.start()
   const trace = parseJson(readFileSync(join(directory, original.artifacts === undefined ? file.replace(/\.summary\.json$/, ".trace.json") : basename(original.artifacts.trace)), "utf8")) as Parameters<MachineObserver>[0][]
   const report = checkDeep(memory, machine, trace, scenario)
   const inspectValue = (address: Address): Json => {

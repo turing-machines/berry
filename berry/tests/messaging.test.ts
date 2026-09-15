@@ -41,7 +41,7 @@ test("send commits delivery with acknowledgement, preserves one sessid and repli
   const child = descriptor(memory, "child", [sendAddress])
   const root = descriptor(memory, "root", [child, sendAddress])
   let machine!: Machine
-  const messageTool = new MessageTool((...args) => machine.send(...args))
+  const messageTool = new MessageTool(async (...args) => (await machine.send(...args)))
   const childGate = deferred<Generation>()
   const childReady = deferred<void>()
   let childIdentity!: Address
@@ -71,7 +71,7 @@ test("send commits delivery with acknowledgement, preserves one sessid and repli
     if (registers.frame !== undefined) childIdentity = registers.frame
     return model
   } })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const rootIdentity = machine.registers.sessid
   const unsubscribe = machine.subscribe(() => {
     const trace = machine.trace()
@@ -101,7 +101,7 @@ test("send commits delivery with acknowledgement, preserves one sessid and repli
   assert.equal(machine.trace().events.filter(({ event }) => event.kind === "input").length, 2)
   assert.ok(machine.trace().events.filter(({ event }) => event.kind === "input").every(({ event }) => event.kind === "input" && event.source === "machine"))
   assert.ok(!new Conversation(machine).page().messages.some(message => message.role === "user"), "IPC cannot impersonate user speech")
-  assert.throws(() => machine.inputTo(childIdentity, [{ kind: "text", text: "Too late" }]), /closed/)
+  await assert.rejects(async () => (await machine.inputTo(childIdentity, [{ kind: "text", text: "Too late" }])), /closed/)
   const cold = volatileMemory()
   const restored = importBundle(cold, machine.export())
   assert.deepEqual(new Processor(cold, { resultBytes: 10_000, tools: [messageTool] }).compile(restored), machine.compile())
@@ -148,8 +148,8 @@ for (const wrongDestination of [false, true]) test(`a caller can reply through t
     return ScriptedModel.say("Handled request")
   } }
   machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, inputTimeoutMs: 500,
-    tools: [new MessageTool((...args) => machine.send(...args))], model: () => model })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+    tools: [new MessageTool(async (...args) => (await machine.send(...args)))], model: () => model })
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   await machine.run(30)
   assert.equal(answered, true)
   assert.equal(machine.status, "terminal")
@@ -164,7 +164,7 @@ test("late send does not revive a joined child or cancel independent parent work
   let machine!: Machine
   let identity!: Address
   let turns = 0
-  const tool = new MessageTool((...args) => machine.send(...args))
+  const tool = new MessageTool(async (...args) => (await machine.send(...args)))
   const model: Model = { generate: async context => {
     if (systemOf(context) === "child") return ScriptedModel.say("Call ended")
     turns++
@@ -178,7 +178,7 @@ test("late send does not revive a joined child or cancel independent parent work
     if (registers.frame !== undefined) identity = registers.frame
     return model
   } })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   await machine.run(15)
   assert.equal(machine.status, "terminal")
   assert.equal(machine.trace().events.filter(({ event }) => event.kind === "input").length, 0)
@@ -208,11 +208,11 @@ test("yield survives reconstruction, parks without polling and consumes input th
     assert.match(JSON.stringify(context.messages), /Next utterance/)
     return ScriptedModel.say("Finished")
   } }) })
-  machine.start()
+  await machine.start()
   const running = machine.run(5)
   await tick()
   assert.equal(turns, 0)
-  machine.inputTo(machine.registers.sessid, [{ kind: "text", text: "Next utterance" }])
+  await machine.inputTo(machine.registers.sessid, [{ kind: "text", text: "Next utterance" }])
   await running
   assert.equal(turns, 1)
 })
@@ -243,7 +243,7 @@ test("closing a yielded child joins its return while parent-owned analysis keeps
     if (target.equals(call)) callIdentity = registers.frame!
     return model
   } })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const running = machine.run(20)
   await waiting.promise
   await tick()
@@ -275,7 +275,7 @@ test("closing an owner cancels and settles its descendants without leaving runna
     return ++turns === 1 ? ScriptedModel.call("child", {}) : { items: [], finishReason: "stop" }
   } }
   const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 1000, model: () => model })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const running = machine.run(10)
   await started.promise
   await machine.finish(machine.registers.sessid, appendContent(memory, [{ kind: "text", text: "Owner closed" }]))
@@ -294,7 +294,7 @@ test("closing an owner cancels and settles its descendants without leaving runna
 test("a yielded input wait has a terminal timeout", { timeout: 5000 }, async () => {
   const memory = volatileMemory()
   const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 1000, inputTimeoutMs: 5, model: () => ({ generate: async () => ({ items: [], finishReason: "yield" }) }) })
-  machine.start(exportBundle(memory, descriptor(memory, "root")), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, descriptor(memory, "root")), appendValue(memory, {}))
   await assert.rejects(machine.run(10), /input wait expired/)
 })
 
@@ -307,7 +307,7 @@ test("restart after atomic delivery but before handler completion does not resen
   let machine!: Machine
   let executions = 0
   let rootTurns = 0
-  const transport = new MessageTool((...args) => machine.send(...args))
+  const transport = new MessageTool(async (...args) => (await machine.send(...args)))
   const interruptedTool: Tool = {
     definition: SEND_DEFINITION,
     execute: async (memory, invocation, signal) => {
@@ -322,7 +322,7 @@ test("restart after atomic delivery but before handler completion does not resen
     return ++rootTurns === 1 ? ScriptedModel.call("child", {}) : { items: [], finishReason: "stop" }
   } }
   machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, tools: [interruptedTool], model: () => model })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const cancellation = new AbortController()
   const running = machine.run(20, cancellation.signal)
   await committed.promise
@@ -334,7 +334,7 @@ test("restart after atomic delivery but before handler completion does not resen
   const heads = new VolatileHead()
   heads.compareExchange(undefined, head)
   const restored = new Machine({ memory: cold, heads, resultBytes: 10_000, tools: [interruptedTool], model: () => ({ generate: async () => ScriptedModel.say("Finished") }) })
-  restored.start()
+  await restored.start()
   await restored.run(10)
   assert.equal(executions, 1)
   assert.equal(restored.trace().events.filter(({ event }) => event.kind === "input").length, 1)
@@ -353,7 +353,7 @@ test("send wakes a nested caller resting on its children, not only the root", { 
   let ownerTurns = 0
   let childTurns = 0
   let delivered = false
-  const tool = new MessageTool((...args) => machine.send(...args))
+  const tool = new MessageTool(async (...args) => (await machine.send(...args)))
   const model: Model = { generate: async context => {
     if (systemOf(context) === "child") {
       if (++childTurns === 1) { await release.promise; return ScriptedModel.call("send", { to: "caller", value: "Work for my owner" }) }
@@ -371,7 +371,7 @@ test("send wakes a nested caller resting on its children, not only the root", { 
     return ScriptedModel.say("Root done")
   } }
   machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, tools: [tool], model: () => model })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const running = machine.run(20)
   await tick()
   assert.equal(ownerTurns, 2)

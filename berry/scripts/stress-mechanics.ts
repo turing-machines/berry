@@ -85,10 +85,10 @@ const machine = new Machine({ memory, heads, resultBytes: 1_000_000, model: () =
   if (event.kind === "processor.join" && completed % 100 === 0) console.log(JSON.stringify({ event: "progress", completed, milliseconds: performance.now() - started }))
 } })
 const bundle = compileSeed(readSource(new URL("../tests/fixtures/stress", import.meta.url).pathname), "main")
-const initial = restored ? machine.start() : (() => {
+const initial = restored ? (await machine.start()) : (await (async () => {
   const jobs = stressJobs(memory, count)
-  return machine.start(bundle, appendValue(memory, { jobs }))
-})()
+  return (await machine.start(bundle, appendValue(memory, { jobs })))
+})())
 let error: string | undefined
 try { await machine.run(count * 4 + 64, AbortSignal.timeout(timeoutMs)) } catch (caught) {
   error = errorMessage(caught)

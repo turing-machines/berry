@@ -251,8 +251,8 @@ test("Glass receives all standing attachments without widening the model's media
   const memory = volatileMemory()
   const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10000,
     model: () => ({ generate: async () => ({ items: [{ kind: "text", text: "done" }], finishReason: "stop" }) }) })
-  machine.start(exportBundle(memory, descriptor(memory, "root", "SYSTEM")), argument(memory))
-  machine.input([1, 2, 3].map(value => ({ kind: "data" as const, data: bytes(value), mediaType: "image/png" })))
+  await machine.start(exportBundle(memory, descriptor(memory, "root", "SYSTEM")), argument(memory))
+  await machine.input([1, 2, 3].map(value => ({ kind: "data" as const, data: bytes(value), mediaType: "image/png" })))
   const world = new World(machine, { maxSteps: 4 })
   const server = new BerryServer({ world })
   t.after(async () => { await server.close(); await world.shutdown() })
@@ -285,7 +285,7 @@ test("immutable media supports playback, seeking and downloads without changing 
   const memory = volatileMemory()
   const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10000,
     model: () => ({ generate: async () => ({ items: [], finishReason: "stop" }) }) })
-  machine.start(exportBundle(memory, descriptor(memory, "root", "SYSTEM")), argument(memory))
+  await machine.start(exportBundle(memory, descriptor(memory, "root", "SYSTEM")), argument(memory))
   const wav = new Uint8Array(64)
   wav.set(new TextEncoder().encode("RIFF")); wav.set(new TextEncoder().encode("WAVE"), 8)
   const address = memory.append(wav, [])

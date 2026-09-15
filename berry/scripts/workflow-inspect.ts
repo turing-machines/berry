@@ -19,7 +19,7 @@ for (const file of process.argv.slice(2)) {
   const heads = new VolatileHead()
   heads.compareExchange(undefined, head)
   const machine = new Machine({ memory, heads, resultBytes: 1_000_000, model: () => { throw new Error("inspection cannot invoke a Model") } })
-  const initial = machine.start()
+  const initial = (await machine.start())
   const trace: (MachineTrace | ProcessorTrace)[] = []
   for await (const line of createInterface({ input: createReadStream(source.artifacts.log), crlfDelay: Infinity })) {
     if (!line.includes('"channel":"machine"') && !line.includes('"channel":"processor"')) continue

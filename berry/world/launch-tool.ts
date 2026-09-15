@@ -15,8 +15,8 @@ export const LAUNCH_DEFINITION: ToolDefinition = Object.freeze({
 
 export class LaunchTool implements Tool {
   readonly definition = LAUNCH_DEFINITION
-  readonly #launch: (invocation: ToolInvocation, target: Address, argument: Address) => Address
-  constructor(launch: (invocation: ToolInvocation, target: Address, argument: Address) => Address) { this.#launch = launch }
+  readonly #launch: (invocation: ToolInvocation, target: Address, argument: Address) => Promise<Address>
+  constructor(launch: (invocation: ToolInvocation, target: Address, argument: Address) => Promise<Address>) { this.#launch = launch }
   async execute(memory: Memory, invocation: ToolInvocation, signal?: AbortSignal): Promise<Address> {
     signal?.throwIfAborted()
     const args = argumentObject(memory, invocation.argument, this.definition)

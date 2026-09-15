@@ -37,7 +37,7 @@ test("indexed execution equals a fresh fold at every saved head and after rewind
     ? ScriptedModel.say(JSON.stringify("done"))
     : ScriptedModel.bundle(...Array.from({ length: 6 }, (_, index) => ({ tool: "worker", args: { id: String(index), n: index } }))) }
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: (target) => readContextDescriptor(memory, target).name === "worker" ? worker : main, observe: (event) => { if (event.kind === "machine.head") heads.push(Address.parse(event.after)) } })
-  machine.start(bundle, memory.append(encodeJson({}), []))
+  await machine.start(bundle, memory.append(encodeJson({}), []))
   await machine.run(32)
   const indexed = new Processor(memory, options)
   for (const head of [...heads, ...heads.toReversed(), ...heads]) {
@@ -100,4 +100,49 @@ test("a new worker context does not reread its caller's thousand-event prefix", 
   assert.ok(reads < 25, `worker context reread ${reads} Blocks`)
   assert.equal(ready.historyLength, 1002)
   assert.deepEqual(ready.compiled.context, processor.compile(child))
+})
+
+test("a state projection is one observation: selected computation and working predicate share verified reads", async () => {
+  let reads = 0
+  const memory = new Memory(new VolatileStorage(), (event) => { if (event.kind === "memory.get") reads += 1 })
+  const worker: Model = { generate: async (context) => context.messages.some((message) => message.role === "tool")
+    ? ScriptedModel.say(JSON.stringify(1))
+    : ScriptedModel.call("store", { value: 1 }) }
+  const main: Model = { generate: async (context) => context.messages.some((message) => message.role === "tool")
+    ? ScriptedModel.say(JSON.stringify("done"))
+    : ScriptedModel.bundle(...Array.from({ length: 6 }, (_, index) => ({ tool: "worker", args: { id: String(index), n: index } }))) }
+  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: (target) => readContextDescriptor(memory, target).name === "worker" ? worker : main })
+  await machine.start(bundle, memory.append(encodeJson({}), []))
+  await machine.run(32)
+  reads = 0
+  const observed = machine.observe()
+  const shared = reads
+  reads = 0
+  const execution = machine.execution(), working = machine.working()
+  const separate = reads
+  assert.deepEqual(observed, { execution, working })
+  assert.ok(shared > 0 && shared < separate, `one observation read ${shared} Blocks against ${separate} for separate reads`)
+  reads = 0
+  machine.observe()
+  assert.equal(reads, shared, "the next observation reverifies its head through Memory instead of retaining decoded history")
+})
+
+test("a projected head is reverified as bytes without decoding its held content again", () => {
+  let reads = 0
+  const stored = new Map<string, Uint8Array>()
+  const memory = new Memory({ read: (address) => stored.get(address.toString())?.slice(), write: (address, bytes) => { stored.set(address.toString(), bytes.slice()) } }, (event) => { if (event.kind === "memory.get") reads += 1 })
+  const processor = new Processor(memory, options)
+  const origin = processor.origin(importBundle(memory, bundle), memory.append(encodeJson({}), []))
+  const head = appendEvent(memory, { kind: "input", predecessor: origin, content: [{ kind: "text", text: "held ".repeat(10_000) }] })
+  const folded = snapshot(processor.state(head))
+  reads = 0
+  const again = processor.execution(head)
+  assert.equal(reads, 1, `a cached head costs one verified block read, not ${reads}`)
+  assert.equal(again.historyLength, folded.length)
+  assert.deepEqual(snapshot(processor.state(head)), folded)
+  const original = stored.get(head.toString())!
+  stored.set(head.toString(), Buffer.concat([original, Buffer.from(" ")]))
+  assert.throws(() => processor.execution(head), /hash/)
+  stored.set(head.toString(), original)
+  assert.deepEqual(snapshot(processor.state(head)), folded, "a discarded index replays the standing events")
 })

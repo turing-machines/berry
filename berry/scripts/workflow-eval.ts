@@ -99,7 +99,7 @@ for (const [index, name] of models.entries()) {
     })
     const jobs = stress ? stressJobs(memory, workers) : fanoutJobs
     const argument = appendValue(memory, recursion ? { self: reference(graphRoot), n: 4 } : fanout || stress ? { jobs } : {}, "origin argument")
-    const initial = machine.start(bundle, argument)
+    const initial = (await machine.start(bundle, argument))
     let runError: string | undefined
     try { await machine.run(limits.maxSteps, AbortSignal.timeout(limits.timeoutMs)) } catch (error) {
       runError = errorMessage(error)

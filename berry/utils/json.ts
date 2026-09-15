@@ -20,14 +20,23 @@ export const jsonStructureComplete = (source: string): boolean => {
   return opened && closing.length === 0 && quote === undefined
 }
 
-const scalar = (value: string): string => {
+// An unpaired surrogate has no canonical UTF-8 spelling, so it can never be
+// encoded or read back byte for byte. The native scan is used where the
+// runtime has it; the loop keeps the same law on older engines.
+const nativeWellFormed = (String.prototype as unknown as { isWellFormed?: (this: string) => boolean }).isWellFormed
+const wellFormed = (value: string): boolean => {
+  if (nativeWellFormed !== undefined) return nativeWellFormed.call(value)
   for (let at = 0; at < value.length; at += 1) {
     const unit = value.charCodeAt(at)
     if (unit >= 0xd800 && unit <= 0xdbff) {
       const next = value.charCodeAt(++at)
-      if (!(next >= 0xdc00 && next <= 0xdfff)) throw new Error("string contains an unpaired surrogate")
-    } else if (unit >= 0xdc00 && unit <= 0xdfff) throw new Error("string contains an unpaired surrogate")
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return false
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) return false
   }
+  return true
+}
+const scalar = (value: string): string => {
+  if (!wellFormed(value)) throw new Error("string contains an unpaired surrogate")
   return JSON.stringify(value)
 }
 
@@ -57,9 +66,11 @@ const immutable = (value: Json): Json => {
 
 export const encodeJson = (value: Json): Uint8Array => encodeUtf8(jsonText(value))
 
-export const decodeJson = (bytes: Uint8Array): Json => {
-  const text = decodeUtf8(bytes)
+/** Canonical text is the one spelling of its value: the read re-encodes and compares. */
+export const decodeJsonText = (text: string): Json => {
   const value = parseJson(text) as Json
   if (jsonText(value) !== text) throw new Error("JSON is not canonical")
   return immutable(value)
 }
+
+export const decodeJson = (bytes: Uint8Array): Json => decodeJsonText(decodeUtf8(bytes))

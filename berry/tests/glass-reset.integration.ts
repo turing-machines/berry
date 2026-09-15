@@ -12,6 +12,7 @@ test("Glass fully resets the current machine and presentation in every connected
   const runtime = new Composition({ environment: { BERRY_DIR: join(directory, "state"), BERRY_WORKSPACE: join(directory, "workspace"), BERRY_MODEL: "test", BERRY_COMPUTER_UNSAFE: "1", LOG: "off" },
     catalog: ModelCatalog.fromText('providers: { test: { protocol: openai, auth_env: UNUSED } }\nmodels: { test: { provider: test, wire: test, max_output: 128 } }'),
     models: { create: () => ({ generate: async () => ({ items: [{ kind: "text", text: "Private conversation reply" }], finishReason: "stop" }) }) } })
+  await runtime.ready
   const server = new BerryServer({ runtime })
   await server.listen(0)
   const base = `http://127.0.0.1:${server.address()!.port}`

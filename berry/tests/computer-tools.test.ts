@@ -164,7 +164,7 @@ test("spawn, stdin, and stop are independent addressed tools", async () => {
       if (event.kind === "processor.output") names.push(...event.invocations.map((invocation) => invocation.name))
     },
   })
-  machine.start(exportBundle(source, root), memory.append(encodeJson({}), []))
+  await machine.start(exportBundle(source, root), memory.append(encodeJson({}), []))
 
   const run = await machine.run(8)
 
@@ -244,7 +244,7 @@ test("a mixed native batch closes with a routine receipt and a world-tool result
     tools: tools.tools,
     observe: (event) => { if (event.kind === "machine.head") transitions.push(event.transition) },
   })
-  machine.start(exportBundle(source, root), memory.append(encodeJson({}), []))
+  await machine.start(exportBundle(source, root), memory.append(encodeJson({}), []))
 
   const run = await machine.run(6)
 
@@ -288,7 +288,7 @@ test("raw call addresses a connected tool without opening a frame", async () => 
     tools: [echo],
     observe: (event) => { if (event.kind === "machine.head") transitions.push(event.transition) },
   })
-  machine.start(exportBundle(source, root), memory.append(encodeJson({}), []))
+  await machine.start(exportBundle(source, root), memory.append(encodeJson({}), []))
 
   await machine.run(3)
 
@@ -328,7 +328,7 @@ test("classic computer execution remains an addressed world tool", async () => {
       tools: tools.tools,
       observe: (event) => trace.push(event.kind),
     })
-    machine.start(exportBundle(source, root), memory.append(encodeJson({}), []))
+    await machine.start(exportBundle(source, root), memory.append(encodeJson({}), []))
 
     const run = await machine.run(3)
 
@@ -839,7 +839,7 @@ test("diagnostics carry a receipt's numeric face and the process lifecycle, neve
         : ScriptedModel.call("exec", { command: "printf SECRETWORD; exit 3", timeoutMs: 5_000 }),
     }
     const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes, model: () => model, tools: tools.tools, observe })
-    machine.start(exportBundle(source, root), memory.append(encodeJson({}), []))
+    await machine.start(exportBundle(source, root), memory.append(encodeJson({}), []))
     await machine.run(3)
     const kinds = events.map((event) => (event as { kind: string }).kind)
     const begin = events.find((event) => (event as { kind: string }).kind === "machine.tool.begin") as { argumentBytes: number; facts: Record<string, unknown> }

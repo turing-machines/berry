@@ -44,7 +44,7 @@ const suites = await Promise.allSettled(models.map(async name => {
     } }
     const machine = new Machine({ memory, heads, resultBytes: 1_000_000, frameSteps: 24, clock: () => performance.now(),
       model: (_target, registers) => registers.frame === undefined ? parent : fixture.child, observe: event => trace.push(event) })
-    machine.start()
+    await machine.start()
     let executionError: string | undefined
     const started = performance.now()
     try { await machine.run(48, AbortSignal.timeout(240_000)) } catch (error) { executionError = errorMessage(error) }

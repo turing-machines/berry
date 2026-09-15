@@ -64,7 +64,7 @@ test("HTTP acceptance precedes generation and survives its failure", async t => 
   let fail!: (reason: Error) => void
   const model = { generate: () => new Promise<never>((_, reject) => { fail = reject }) }
   const machine = new Machine({ memory, model: () => model, heads: new VolatileHead(), resultBytes: 8192 })
-  machine.start(exportBundle(memory, target), argument)
+  await machine.start(exportBundle(memory, target), argument)
   const world = new World(machine, { maxSteps: 10 })
   const server = new BerryServer({ world })
   t.after(async () => { await world.shutdown(); await server.close() })

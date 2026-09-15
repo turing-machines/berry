@@ -92,14 +92,15 @@ export class ExecutionIndex {
 
   observe(head: Address, read: EventReader): Execution {
     try {
-      read(head)
       const path: Line[number][] = []
       const targets = new Set<string>()
       let cursor: Address | undefined = head
       let projection: Projection | undefined
       while (cursor !== undefined) {
         projection = this.#heads.get(cursor.toString())
-        if (projection !== undefined) { read(cursor); break }
+        // A projected head is reverified as bytes through Memory; its event and
+        // held content were decoded when the projection was folded.
+        if (projection !== undefined) { read.verify(cursor); break }
         const event = read(cursor)
         path.push({ address: cursor, event })
         cursor = predecessor(this.#memory, event, read)

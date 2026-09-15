@@ -26,7 +26,7 @@ models:
   fixture: { provider: fixture, wire: fixture, max_output: 128 }
 `)
 
-async function fixture(t: TestContext, access?: AccessPolicy, offered = true) {
+async function fixture(t: TestContext, access?: AccessPolicy, offered = true, starting?: Promise<void>) {
   const root = mkdtempSync(join(tmpdir(), "berry-call-wire-")), workspace = join(root, "workspace")
   const ready = deferred<void>(), modelReady = deferred<AudioRates>()
   let events: MediaPeerOptions | undefined, options: CallOptions | undefined
@@ -39,8 +39,9 @@ async function fixture(t: TestContext, access?: AccessPolicy, offered = true) {
       close: async drain => { releases++; drains.push(drain ?? false) },
     }
   } }
-  const calls: CallHost = { liveModelNames: offered ? ["voice"] : [], startCall: value => {
+  const calls: CallHost = { liveModelNames: offered ? ["voice"] : [], startCall: async value => {
     starts++; options = value
+    await starting
     return { sessid: "fixture-sessid", ready: modelReady.promise,
       input: pcm => { input.push(pcm) }, close: async () => { stops++; options?.onEvent({ kind: "end" }); return true },
     }
@@ -51,6 +52,7 @@ async function fixture(t: TestContext, access?: AccessPolicy, offered = true) {
     files: new FileSystem({ root: workspace, create: true }), computer: { spawn: async () => { throw new Error("not used") }, reset: async () => {} },
     media,
   })
+  await runtime.ready
   const server = new BerryServer({ runtime, calls, ...(access === undefined ? {} : { access }) })
   const wires: WebSocket[] = []
   t.after(async () => { for (const wire of wires) wire.terminate(); await server.close(); await runtime.shutdown(); rmSync(root, { recursive: true, force: true }) })
@@ -98,6 +100,24 @@ test("call wire admits inference after media, forwards rates/audio/cuts, and ret
   f.options.onEvent({ kind: "audio", item: "late", data: new Uint8Array([9, 9]) })
   assert.equal(f.output.length, 1)
   assert.deepEqual(f.drains, [false])
+})
+
+test("hangup during durable call launch awaits and closes the admitted call exactly once", { timeout: 10_000 }, async t => {
+  const gate = deferred<void>()
+  const f = await fixture(t, undefined, true, gate.promise), c = await f.connect()
+  c.send({ type: "start", model: "voice" })
+  f.ready.resolve()
+  await until(() => f.counts.starts === 1)
+  c.send({ type: "hangup" })
+  await until(() => f.counts.releases === 1)
+  assert.equal(f.counts.stops, 0)
+  assert.equal(c.messages.some(message => message["type"] === "ended"), false)
+  gate.resolve()
+  await until(() => f.counts.stops === 1)
+  await until(() => c.messages.some(message => message["type"] === "ended"))
+  f.modelReady.resolve({ input: 16000, output: 24000 })
+  assert.equal(f.counts.stops, 1)
+  assert.equal(c.messages.some(message => message["type"] === "ready"), false)
 })
 
 for (const phase of ["media", "model"] as const) test(`disconnect during ${phase} setup fences late readiness`, { timeout: 10_000 }, async t => {

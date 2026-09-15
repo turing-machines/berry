@@ -1,6 +1,6 @@
 import { decodeUtf8 } from "../utils/utf8.ts"
 import { equalBytes } from "../utils/bytes.ts"
-import { decodeJson, encodeJson, jsonObject, type Json, isJsonObject } from "../utils/json.ts"
+import { decodeJson, decodeJsonText, encodeJson, jsonObject, jsonText, type Json, isJsonObject } from "../utils/json.ts"
 import { mediaType } from "../utils/media.ts"
 import { Address } from "../memory/address.ts"
 import { parseReference, reference, textReferences } from "./references.ts"
@@ -323,13 +323,16 @@ export const appendContent = (memory: Memory, content: Content): Address => {
 }
 
 export const decodeContent = (block: Block): Content => {
-  const content = parseContent(decodeJson(block.data()), block.edges)
+  // Strict UTF-8 decoding is injective, so comparing canonical text once is the
+  // same law as comparing re-encoded bytes, without a second copy of the data.
+  const text = decodeUtf8(block.data())
+  const content = parseContent(decodeJsonText(text), block.edges)
   // Reads validate the recorded bindings; today's write policy cannot add edges
   // to historical speech or turn an unbound printed address into authority.
-  const mentioned = new Set([...contentEdges(content).map(reference), ...content.flatMap(part => part.kind === "text" ? textReferences(part.text) : [])])
+  // Unbound text needs no reference scan: there is no edge it could leave unmentioned.
+  const mentioned = block.edges.length === 0 ? undefined : new Set([...contentEdges(content).map(reference), ...content.flatMap(part => part.kind === "text" ? textReferences(part.text) : [])])
   const edge = indexer(block.edges)
-  const encoded = encodeJson(content.map(part => contentJson(part, edge)))
-  if (block.edges.some(edge => !mentioned.has(reference(edge))) || !equalBytes(encoded, block.data())) throw new Error(`content is not canonical: ${block.address}`)
+  if (block.edges.some(edge => !mentioned!.has(reference(edge))) || jsonText(content.map(part => contentJson(part, edge))) !== text) throw new Error(`content is not canonical: ${block.address}`)
   return content
 }
 

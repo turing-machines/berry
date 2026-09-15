@@ -80,22 +80,21 @@ export class World {
   }
 
   execution(identity?: Address) { return this.#machine.execution(identity) }
+  observe(identity?: Address) { return this.#machine.observe(identity) }
   sessions() { return this.#machine.sessions() }
   working(identity?: Address) { return this.#machine.working(identity) }
 
-  launch(target: Address, argument: Address): Address {
+  async launch(target: Address, argument: Address): Promise<Address> {
     this.#admit()
-    const sessid = this.#machine.launch(target, argument)
-    void this.resume().catch(() => undefined)
+    const sessid = await this.#accepted(() => this.#machine.launch(target, argument))
     return sessid
   }
 
   /** An explicit outside invocation, never fabricated operator speech. */
-  invoke(tool: Address, argument: Address): Address {
+  async invoke(tool: Address, argument: Address): Promise<Address> {
     this.#admit()
     if (this.busy) throw new Error("cannot invoke while the machine is running")
-    const head = this.#machine.invoke(tool, argument)
-    void this.resume().catch(() => undefined)
+    const head = await this.#accepted(() => this.#machine.invoke(tool, argument))
     return head
   }
 
@@ -118,24 +117,22 @@ export class World {
 
   /** Input wakes the caller without cancelling its generation or children. */
   async input(content: InputContent): Promise<RunResult> {
-    this.accept(content)
+    await this.accept(content)
     return this.resume()
   }
 
   /** Acceptance is the durable input event, independent of its subsequent execution. */
-  accept(content: InputContent): Address {
+  async accept(content: InputContent): Promise<Address> {
     this.#admit()
-    const head = this.#machine.input(content)
+    const head = await this.#accepted(() => this.#machine.input(content))
     this.#observe?.({ kind: "world.input", head: head.toString() })
-    void this.resume().catch(() => undefined) // #run owns fault reporting; acceptance cannot be undone.
     return head
   }
 
-  acceptTo(identity: Address, content: InputContent): Address {
+  async acceptTo(identity: Address, content: InputContent): Promise<Address> {
     this.#admit()
-    const delivered = this.#machine.inputTo(identity, content)
+    const delivered = await this.#accepted(() => this.#machine.inputTo(identity, content))
     this.#observe?.({ kind: "world.input", head: this.#machine.head.toString() })
-    void this.resume().catch(() => undefined)
     return delivered
   }
 
@@ -171,13 +168,35 @@ export class World {
   }
 
   #closed = false
+  readonly #accepting = new Set<Promise<unknown>>()
+
+  async #accepted<T>(action: () => Promise<T>): Promise<T> {
+    this.#settling++
+    this.#notifyActivity(true)
+    let operation: Promise<T> | undefined
+    try {
+      operation = action()
+      this.#accepting.add(operation)
+      const result = await operation
+      // Execution admission precedes the idle notification. A quiescence observer
+      // cannot park accepted input in the gap between persistence and scheduling.
+      void this.resume().catch(() => undefined)
+      return result
+    }
+    finally {
+      if (operation) this.#accepting.delete(operation)
+      this.#settling--
+      this.#notifyActivity(this.busy)
+    }
+  }
 
   async shutdown(): Promise<void> {
     this.#closed = true
     const active = this.#active
     active?.controller.abort(new DOMException("machine shutdown", "AbortError"))
     await active?.result.catch(() => undefined)
-    this.#machine.stop()
+    await Promise.allSettled(this.#accepting)
+    await this.#machine.stop()
   }
 
   #run(): Promise<RunResult> {

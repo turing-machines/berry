@@ -76,7 +76,7 @@ test("restoring a recorded generation after maintenance preserves its admission 
   const heads = new VolatileHead()
   heads.compareExchange(undefined, joined)
   const runtime = new Machine({ memory, heads, ...options, compaction: () => compact, model: () => ({ generate: async () => { throw new Error("maintenance must not admit a new generation") } }) })
-  runtime.start()
+  await runtime.start()
   assert.equal((await runtime.run(2)).steps, 0)
   assert.equal(runtime.status, "terminal")
   const event = readEvent(memory, runtime.head)
@@ -93,11 +93,12 @@ test("manual compaction inherits a frozen window, runs in parallel and returns t
   const workerResult = defer<Generation>()
   const parentResult = defer<Generation>()
   const parentEntered = defer<void>()
+  const summaryEntered = defer<void>()
   let summaryContext: Context | undefined
   const parents: Context[] = []
   const model: Model = { generate: async context => {
     assert.doesNotThrow(() => responsesInput(context))
-    if (systemOf(context) === "compact") { summaryContext = context; return summary.promise }
+    if (systemOf(context) === "compact") { summaryContext = context; summaryEntered.resolve(); return summary.promise }
     if (systemOf(context) === "worker") return workerResult.promise
     parents.push(context)
     if (parents.length === 1) return ScriptedModel.bundle({ tool: "compact", args: {} }, { tool: "worker", args: {} })
@@ -105,17 +106,17 @@ test("manual compaction inherits a frozen window, runs in parallel and returns t
     return ScriptedModel.say("done")
   } }
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 100_000, compaction: () => compact, model: () => model })
-  machine.start(exportBundle(memory, root), appendValue(memory, { task: "preserve evidence" }))
+  await machine.start(exportBundle(memory, root), appendValue(memory, { task: "preserve evidence" }))
   const origin = machine.head
-  machine.input([{ kind: "text", text: "OLD SOURCE " + "prior ".repeat(2000) }])
+  await machine.input([{ kind: "text", text: "OLD SOURCE " + "prior ".repeat(2000) }])
   const run = machine.run(12)
-  await parentEntered.promise
+  await Promise.all([parentEntered.promise, summaryEntered.promise])
   assert.ok(summaryContext, "parent has a generation while the compactor is pending")
   assert.match(text(summaryContext), /OLD SOURCE/)
   assert.match(text(summaryContext), /preserve evidence/)
   assert.deepEqual(summaryContext.tools.map(tool => tool.name), ["load", "store", "history", "diff", "referrers", "call"])
   const sourceText = text(summaryContext)
-  machine.input([{ kind: "text", text: "NEW OPERATOR CORRECTION" }])
+  await machine.input([{ kind: "text", text: "NEW OPERATOR CORRECTION" }])
   workerResult.resolve(ScriptedModel.say("NEW WORKER RESULT"))
   summary.resolve(ScriptedModel.say("SUMMARY OF OLD SOURCE"))
   await setImmediate()
@@ -167,8 +168,8 @@ test("automatic compaction uses the loaded seed descriptor and records machine a
     parents.push(context)
     return ScriptedModel.say("done")
   } }) })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
-  machine.input([{ kind: "text", text: "KEEP THIS CONSTRAINT " + "old ".repeat(20_000) }])
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.input([{ kind: "text", text: "KEEP THIS CONSTRAINT " + "old ".repeat(20_000) }])
   await machine.run(12)
   assert.equal(summaries, 1)
   assert.match(text(machine.compile()), /Keep this constraint and continue/)
@@ -189,9 +190,9 @@ test("a failed compactor keeps base and does not trigger automatic retries", { t
     if (systemOf(context) === "compact") { summaries += 1; throw new Error("summary unavailable") }
     return ScriptedModel.say("done")
   } }) })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const origin = machine.head
-  machine.input([{ kind: "text", text: "old ".repeat(20_000) }])
+  await machine.input([{ kind: "text", text: "old ".repeat(20_000) }])
   await machine.run(12)
   assert.equal(summaries, 1)
   assert.ok(machine.registers.base.equals(origin))
@@ -214,8 +215,8 @@ test("restart resumes the existing inherited frame and never repeats a completed
     if (!context.messages.some(message => message.role === "assistant")) return ScriptedModel.call("compact", {})
     return ScriptedModel.say("waiting")
   } }) })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
-  machine.input([{ kind: "text", text: "source ".repeat(2000) }, { kind: "data", address: artifact, mediaType: "application/json" }])
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.input([{ kind: "text", text: "source ".repeat(2000) }, { kind: "data", address: artifact, mediaType: "application/json" }])
   await assert.rejects(machine.run(12, cancellation.signal), /restart/)
   const replay = volatileMemory()
   const head = importBundle(replay, machine.export())
@@ -230,7 +231,7 @@ test("restart resumes the existing inherited frame and never repeats a completed
     }
     return ScriptedModel.say("done")
   } }) })
-  restored.start()
+  await restored.start()
   await restored.run(12)
   assert.equal(summaries, 1)
   assert.equal(restored.trace().events.filter(({ event }) => event.kind === "frame").length, 1)
@@ -259,7 +260,7 @@ test("delivered summary is adopted after restart without reexecuting its frame",
     assert.doesNotMatch(text(context), /source source/)
     return ScriptedModel.say("done")
   } }) })
-  machine.start()
+  await machine.start()
   assert.equal((await machine.run(3)).steps, 1)
   assert.ok(machine.registers.base.equals(child.request))
 })
@@ -271,7 +272,7 @@ test("context admission counts binary and continuation bytes and refuses an irre
   const memory = volatileMemory()
   let calls = 0
   const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 30_000, contextBytes: 10_000, model: () => ({ generate: async () => { calls += 1; return ScriptedModel.say("never") } }) })
-  machine.start(exportBundle(memory, descriptor(memory, "root")), appendValue(memory, { large: "x".repeat(20_000) }))
+  await machine.start(exportBundle(memory, descriptor(memory, "root")), appendValue(memory, { large: "x".repeat(20_000) }))
   await assert.rejects(machine.run(2), /needs a window of/)
   assert.equal(calls, 0)
 })
@@ -291,12 +292,12 @@ test("the hard bound parks only the parent, retaining arrivals without consuming
     parents.push(context)
     return parents.length === 1 ? ongoing("NEW TAIL " + "tail ".repeat(5000)) : ScriptedModel.say("done")
   } }) })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
-  machine.input([{ kind: "text", text: "old ".repeat(20_000) }])
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.input([{ kind: "text", text: "old ".repeat(20_000) }])
   const run = machine.run(12)
   await parked.promise
   assert.equal(parents.length, 1)
-  machine.input([{ kind: "text", text: "ARRIVAL WHILE PARKED" }])
+  await machine.input([{ kind: "text", text: "ARRIVAL WHILE PARKED" }])
   summary.resolve(ScriptedModel.say("Earlier history summarized."))
   const result = await run
   assert.equal(result.steps, 3, "one compactor and two parent generations, with no waiting-step charge")
@@ -315,9 +316,9 @@ test("a nonreducing manual summary stays an ordinary result without moving base"
     if (++calls === 1) return ScriptedModel.call("compact", {})
     return ScriptedModel.say("done")
   } }) })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const origin = machine.head
-  machine.input([{ kind: "text", text: "Short original history." }])
+  await machine.input([{ kind: "text", text: "Short original history." }])
   await machine.run(12)
   assert.ok(machine.registers.base.equals(origin))
   assert.match(text(machine.compile()), /Short original history/)
@@ -339,8 +340,8 @@ test("successive compactions move base forward and retain original blocks in the
     if (accepted.length > rounds && rounds < 2) { rounds += 1; return ongoing(`ROUND ${rounds} ` + "new ".repeat(20_000)) }
     return accepted.length < 3 ? ongoing("Continuing current work.") : ScriptedModel.say("done")
   } }) })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
-  const original = machine.input([{ kind: "text", text: "ORIGINAL " + "old ".repeat(20_000) }])
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  const original = (await machine.input([{ kind: "text", text: "ORIGINAL " + "old ".repeat(20_000) }]))
   await machine.run(24)
   assert.equal(summaries, 3)
   assert.equal(new Set(accepted).size, 3)
@@ -374,8 +375,8 @@ test("parallel manual compactions keep both results but a late result cannot mov
     if (++parents === 1) return ScriptedModel.bundle({ tool: "compact", args: {} }, { tool: "compact", args: {} })
     return ScriptedModel.say("done")
   } }) })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
-  machine.input([{ kind: "text", text: "source ".repeat(2000) }])
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.input([{ kind: "text", text: "source ".repeat(2000) }])
   const run = machine.run(12)
   await opened.promise
   gates[1]!.resolve(ScriptedModel.say("SECOND SLOT NOTE"))
@@ -415,8 +416,8 @@ test("inherited windows preserve automatic launch descriptions and exclude only 
       return accepted === 0 ? ongoing("Continuing current work.") : accepted === 1 ? ongoing("new ".repeat(5000)) : ScriptedModel.say("done")
     } }),
   })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
-  machine.input([{ kind: "text", text: "old ".repeat(5000) }])
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.input([{ kind: "text", text: "old ".repeat(5000) }])
   await machine.run(12)
   assert.equal(summaries, 2)
   assert.equal(accepted, 2)
@@ -447,10 +448,10 @@ test("an inherited frame has a bounded source reserve for its own load and conti
         return ScriptedModel.say(`Retained evidence ${reference(artifact)}`)
       } }),
     })
-    machine.start(exportBundle(memory, root), appendValue(memory, { artifact: reference(artifact) }))
+    await machine.start(exportBundle(memory, root), appendValue(memory, { artifact: reference(artifact) }))
     const origin = machine.head
     // Leave room for the declared tool schemas; the child's load and continuation cross the ordinary bound.
-    machine.input([{ kind: "text", text: "old ".repeat(6000) }])
+    await machine.input([{ kind: "text", text: "old ".repeat(6000) }])
     await machine.run(12)
     assert.equal(accepted, continuationBytes === 14_000 ? 1 : 0)
     assert.equal(machine.registers.base.equals(origin), continuationBytes === 80_000)
@@ -477,7 +478,7 @@ test("a restored result from a closed frame cannot stand in for a summary of inh
     assert.match(text(context), /SOURCE NOT READ/)
     return ScriptedModel.say("done")
   } }) })
-  machine.start()
+  await machine.start()
   await machine.run(3)
   assert.ok(machine.registers.base.equals(origin))
 })
@@ -495,8 +496,8 @@ test("the window is the model's: compaction starts at the pressure of the provid
     parentGenerations += 1
     return parentGenerations === 1 ? { ...ongoing("work"), usage: { input: 800, output: 20 } } : ScriptedModel.say("done")
   } }) })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
-  machine.input([{ kind: "text", text: "start" }])
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.input([{ kind: "text", text: "start" }])
   await machine.run(8)
   assert.equal(summaries, 1, "a fill of 0.82 over a pressure of 0.75 starts the compactor although the projection is a few hundred bytes")
   const observed = sampleOf(memory, parents[1]!) as { context: { contextTokens: number; inputTokens: number; outputTokens: number; fill: number } }
@@ -521,8 +522,8 @@ test("one more at the wall: a failed compactor is not retried below the bound, a
     if (parentGenerations === 2) return ongoing("new ".repeat(6000))
     return ScriptedModel.say("done")
   } }) })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
-  machine.input([{ kind: "text", text: "old ".repeat(5000) }])
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.input([{ kind: "text", text: "old ".repeat(5000) }])
   await machine.run(12)
   assert.equal(summaries, 2, "one attempt below the bound; at the bound, one more after the frame invoked something other than the compactor")
   assert.equal(adopted, 1, "the second summary moved the base")
@@ -544,8 +545,8 @@ test("the return cycle: the last admitted generation of a frame carries no tools
     rootGenerations += 1
     return rootGenerations === 1 ? ScriptedModel.call("worker", {}) : ScriptedModel.say("done")
   } }) })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
-  machine.input([{ kind: "text", text: "go" }])
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.input([{ kind: "text", text: "go" }])
   await machine.run(12)
   assert.equal(workerContexts.length, 2, "the worker generated twice: an act, then the return cycle")
   assert.ok(workerContexts[0]!.toolChoice === undefined && workerContexts[1]!.toolChoice === "none" && workerContexts[1]!.tools.length === workerContexts[0]!.tools.length, "the second admission, the frame's last, declares the same tools and accepts no call")
@@ -577,8 +578,8 @@ test("the return stands: a frame that returned at its last admitted generation w
     rootGenerations += 1
     return rootGenerations === 1 ? ScriptedModel.call("worker", {}) : ScriptedModel.say("done")
   } }) })
-  machine.start(exportBundle(memory, root), appendValue(memory, {}))
-  machine.input([{ kind: "text", text: "go" }])
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.input([{ kind: "text", text: "go" }])
   await machine.run(12)
   assert.equal(workerGenerations, 2, "the worker generated twice: the call, then the return cycle while the leaf was still open")
   assert.deepEqual(failures, [], "the frame was joined with its standing return, not killed at its limit")
@@ -614,7 +615,7 @@ test("the compactor is admitted under the clock: it starts only while the remain
       secondGeneration = context
       return ScriptedModel.say("done")
     } }) })
-    machine.start(exportBundle(memory, root), appendValue(memory, {}))
+    await machine.start(exportBundle(memory, root), appendValue(memory, {}))
     await machine.run(12)
     assert.equal(machine.status, "terminal")
     const observations = machine.trace().events.filter(({ event }) => event.kind === "observation").map(({ event }) => event.kind === "observation" ? decodeJson(memory.get(event.value)!.data()) : null)

@@ -204,7 +204,7 @@ export type LiveOptions = Readonly<{
   context: Context
   /** Persist settled speech through ordinary addressed input, returning its
    * event address. Equal words still have different input occurrences. */
-  onInput: (text: string) => string
+  onInput: (text: string) => string | Promise<string>
   onEvent: (event: LiveEvent) => void
   signal?: AbortSignal
   maxDurationMs?: number

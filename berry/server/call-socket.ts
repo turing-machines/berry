@@ -22,6 +22,7 @@ export class CallSocket {
   #configured = false
   #peer: MediaPeer | undefined
   #call: Call | undefined
+  #starting: Promise<Call> | undefined
   #earlyAudio: Uint8Array[] = []
   #earlyBytes = 0
   #signals = Promise.resolve()
@@ -89,7 +90,7 @@ export class CallSocket {
     await peer.ready
     if (this.#closing) return
     // Media admission precedes paid inference. The host owns model/account policy.
-    this.#call = this.#host.startCall({ model, ...(voice === undefined ? {} : { voice }), onEvent: event => {
+    this.#starting = Promise.resolve().then(() => this.#host.startCall({ model, ...(voice === undefined ? {} : { voice }), onEvent: event => {
       if (this.#closing) return
       if (event.kind === "end") { void this.close(event.error instanceof LiveFault ? event.error.code : event.error ? "call_model_failed" : undefined, !event.error); return }
       if (event.kind === "cut") { this.#earlyAudio = []; this.#earlyBytes = 0; peer.cut() }
@@ -101,7 +102,9 @@ export class CallSocket {
           this.#earlyBytes += event.data.byteLength
         }
       }
-    } })
+    } }))
+    this.#call = await this.#starting
+    if (this.#closing) return
     const rates = await this.#call.ready
     if (this.#closing) return
     peer.configure(rates)
@@ -129,7 +132,7 @@ export class CallSocket {
       this.#earlyAudio = []
       this.#earlyBytes = 0
       const cleanup = await Promise.allSettled([
-        Promise.resolve().then(() => this.#call?.close()),
+        Promise.resolve().then(async () => (await this.#starting)?.close()),
         Promise.resolve().then(() => this.#peer?.close(drain)),
       ])
       const failed = cleanup.some(result => result.status === "rejected")

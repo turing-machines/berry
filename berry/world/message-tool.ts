@@ -13,7 +13,7 @@ export const SEND_DEFINITION: ToolDefinition = Object.freeze({
   },
 })
 
-export type DeliverMessage = (invocation: ToolInvocation, to: Address | "caller", value: Address) => Address
+export type DeliverMessage = (invocation: ToolInvocation, to: Address | "caller", value: Address) => Promise<Address>
 
 /** Syntax and argument authority live at the tool boundary. Only Machine can
  * commit delivery, since it owns the selected execution tree. */

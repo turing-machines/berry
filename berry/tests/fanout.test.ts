@@ -73,7 +73,7 @@ const evaluate = async (variant: string) => {
     if (event.kind === "processor.step.begin") stepTurns.push(turn)
     if (event.kind === "processor.join") pending.pop()?.()
   } })
-  const initial = machine.start(bundle, memory.append(encodeJson({ jobs: fanoutJobs }), []))
+  const initial = (await machine.start(bundle, memory.append(encodeJson({ jobs: fanoutJobs }), [])))
   try { await machine.run(32) } finally { watching = false; await ticking }
   if (variant === "host-burst") assert.equal(new Set(stepTurns).size, stepTurns.length, "host I/O runs between every simultaneous Model response application")
   const stress = checkStress(memory, machine, initial.sessid, trace)

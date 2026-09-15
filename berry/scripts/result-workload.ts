@@ -69,7 +69,7 @@ export const prepareResult = async (scenario: DeepScenario) => {
     return generate(context)
   } }
   const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 1_000_000, model: () => fixture, observe: event => trace.push(event) })
-  machine.start(prepared.bundle, prepared.argument)
+  await machine.start(prepared.bundle, prepared.argument)
   try { await machine.run(64) } catch (error) {
     if (!(error instanceof Error) || error.cause !== pause) throw error
   }

@@ -1,0 +1,104 @@
+import copy
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import run
+
+
+class Runner(unittest.TestCase):
+    def test_snapshot_runs_the_selected_subtree_even_after_worktree_changes(self):
+        for prefix in ("", "berry"):
+            with self.subTest(prefix=prefix), tempfile.TemporaryDirectory() as temporary:
+                directory = Path(temporary)
+                project = directory / prefix
+                project.mkdir(exist_ok=True)
+                worker = project / "bench/webarena-verified/task.ts"
+                worker.parent.mkdir(parents=True)
+                worker.write_text("pinned worker")
+                for name in ("run.py", "pyproject.toml", "uv.lock"):
+                    (worker.parent / name).write_bytes((run.HERE / name).read_bytes())
+                (project / "package-lock.json").write_text("{}")
+                (project / "node_modules").mkdir()
+                def git(*args):
+                    return run.command(["git", *args], cwd=directory)
+                git("init")
+                git("add", ".")
+                git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "fixture")
+                commit = git("rev-parse", "HEAD")
+                worker.write_text("uncommitted changes")
+                output = directory / "output"
+                output.mkdir()
+                with patch.object(run, "ROOT", project):
+                    runtime, identity = run.snapshot(output, commit)
+                self.assertEqual(identity["commit"], commit)
+                self.assertEqual((runtime / "bench/webarena-verified/task.ts").read_text(), "pinned worker")
+                self.assertEqual((runtime / "node_modules").resolve(), project / "node_modules")
+
+    def test_official_grader_requires_network_evidence_and_hides_expected_values(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            task = {"task_id": 0, "revision": 1, "sites": ["reddit"], "intent_template_id": 1,
+                    "intent": "Save the form on __REDDIT__", "intent_template": "Save the form", "instantiation_dict": {},
+                    "start_urls": ["__REDDIT__"], "eval": [
+                        {"evaluator": "AgentResponseEvaluator", "results_schema": {"type": "array", "items": {"type": "string"}},
+                         "expected": {"task_type": "MUTATE", "status": "SUCCESS", "retrieved_data": None}},
+                        {"evaluator": "NetworkEventEvaluator", "expected": {"url": "__REDDIT__/submit", "http_method": "POST",
+                         "response_status": 200, "post_data": {"name": "private expected value"}}}]}
+            # The official data reader requires 812 task IDs. These are invented fixtures, not benchmark answers.
+            dataset = []
+            for task_id in range(812):
+                held = copy.deepcopy(task)
+                held["task_id"] = task_id
+                dataset.append(held)
+            run.write_json(directory / "dataset.json", dataset)
+            config = run.WebArenaVerifiedConfig(test_data_file=directory / "dataset.json",
+                                                environments={"reddit": {"urls": ["http://127.0.0.1:1234"]}})
+            benchmark = run.WebArenaVerified(config=config)
+            public = run.agent_input(benchmark.get_task(0), config)
+            self.assertEqual(public["start_urls"], ["http://127.0.0.1:1234"])
+            self.assertNotIn("expected", json.dumps(public))
+            self.assertNotIn("MUTATE", json.dumps(public))
+            response = run.parse_response('{"task_type":"MUTATE","status":"SUCCESS","retrieved_data":null}')
+            har = {"log": {"version": "1.2", "creator": {"name": "fixture", "version": "1"}, "entries": [
+                {"startedDateTime": "2026-01-01T00:00:00.000Z", "time": 1,
+                 "request": {"url": "http://127.0.0.1:1234/submit", "method": "POST", "headers": [], "queryString": [],
+                             "cookies": [], "httpVersion": "HTTP/1.1", "headersSize": -1, "bodySize": -1,
+                             "postData": {"mimeType": "application/x-www-form-urlencoded", "text": "name=private+expected+value"}},
+                 "response": {"status": 200, "statusText": "OK", "httpVersion": "HTTP/1.1", "headers": [], "cookies": [],
+                              "content": {"size": 2, "mimeType": "text/plain", "text": "OK"}, "redirectURL": "", "headersSize": -1, "bodySize": 2},
+                 "cache": {}, "timings": {"send": 0, "wait": 1, "receive": 0}}]}}
+            run.write_json(directory / "network.har", har)
+            self.assertEqual(benchmark.evaluate_task(task_id=0, agent_response=response, network_trace=directory / "network.har").score, 1)
+            har["log"]["entries"][0]["request"]["postData"]["text"] = "name=wrong"
+            run.write_json(directory / "network.har", har)
+            self.assertEqual(benchmark.evaluate_task(task_id=0, agent_response=response, network_trace=directory / "network.har").score, 0)
+
+    def test_recordings_merge_in_time_order_and_incomplete_har_is_an_error(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            for name, time in (("a", "2026-01-02"), ("b", "2026-01-01")):
+                run.write_json(directory / f"{name}.har", {"log": {"pages": [{"id": "page"}],
+                    "entries": [{"startedDateTime": time, "pageref": "page"}]}})
+                (directory / f"{name}.complete").touch()
+            merged = run.merge_hars(directory)["log"]
+            self.assertEqual([entry["pageref"] for entry in merged["entries"]], ["b:page", "a:page"])
+            (directory / "a.complete").unlink()
+            with self.assertRaisesRegex(ValueError, "close cleanly"):
+                run.merge_hars(directory)
+
+    def test_malformed_answers_are_not_repaired_and_errors_stay_in_the_denominator(self):
+        with self.assertRaises(ValueError):
+            run.parse_response("Done! I think it worked.")
+        summary = run.summarize([{"score": 1}, {"score": 0, "error": "browser failed"}])
+        self.assertEqual(summary["attempts"], 2)
+        self.assertEqual(summary["success_rate"], 0.5)
+        self.assertEqual(summary["errors"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
