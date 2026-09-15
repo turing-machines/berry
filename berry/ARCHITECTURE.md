@@ -1191,7 +1191,9 @@ connection error. Restoration does not replay unacknowledged speech or tools.
 
 The composed MediaPeers port is independent of the call model. Its WebRTC adapter
 uses Werift for ICE/DTLS/SRTP and Libopus through opusscript for mono PCM encoding,
-decoding and native sample-rate conversion. It accepts one duplex Opus audio
+decoding and native sample-rate conversion, on a worker thread of its own per
+call, so a pause of the machine's loop reaches the road as late PCM its ring
+absorbs and never as a late playout tick. It accepts one duplex Opus audio
 track and preserves the negotiated payload type. PCM queues are bounded rings;
 playout runs at 20 ms with a 48 kHz RTP clock, including silence. A late tick
 sends every frame that fell due within a 200 ms catch-up bound, in step with

@@ -54,7 +54,9 @@ const computer = "adapters/computer/"
 const docker = `${computer}docker/`
 const browser = "adapters/browser/"
 adapter("adapters/media/pcm-pacer.ts", () => false)
-adapter("adapters/media/webrtc-peer.ts", target => ["node:module", "node:perf_hooks", "werift", "opusscript", "world/media.ts", "adapters/media/pcm-pacer.ts"].includes(target) || utility(target))
+adapter("adapters/media/webrtc-road.ts", target => ["node:module", "node:perf_hooks", "werift", "opusscript", "world/media.ts", "adapters/media/pcm-pacer.ts"].includes(target) || utility(target))
+adapter("adapters/media/webrtc-worker.ts", target => ["node:worker_threads", "adapters/media/webrtc-road.ts"].includes(target) || utility(target))
+adapter("adapters/media/webrtc-peer.ts", target => ["node:worker_threads", "world/media.ts", "adapters/media/webrtc-road.ts"].includes(target) || utility(target))
 adapter(`${storage}machine-checkpoint.ts`, target => node(target) || target.startsWith("memory/") || [ `${storage}file-storage.ts`, "utils/parse-json.cjs", "adapters/resources/file-snapshot.ts" ].includes(target))
 adapter(`${storage}checkpoint-archive.ts`, target => node(target) || ["tar", `${storage}machine-checkpoint.ts`].includes(target))
 adapter(`${storage}file-persistence.ts`, target => node(target) || target.startsWith("memory/") || target === "machine.ts" || target === `${storage}file-storage.ts`)
