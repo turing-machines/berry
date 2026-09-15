@@ -76,6 +76,39 @@ alter recordings.
   last-navigation rule with a faithful HAR.
 - `.berry/webarena-runtimes/<uuid>/` snapshots are never removed by the runner.
 
+## Run 6: 20260915-223612, commit 67ebf431, 10 fresh tasks
+
+9 of 10: retrieve 12, 14, 15, 41; mutate 459, 460, 461; navigate 704, 706. The one failure, 705 "Show the sales order
+report", said RETRIEVE with the report's rows; the network evaluator passed, as for 157 twice: three of three "view/show"
+intents read as retrieval, whatever the contract says. Over the 10 attempts against the 24 before:
+
+| Channel | 24 attempts before | 10 after |
+|---|---|---|
+| `env` probe before spawning the MCP client | 17 of 24 | 1 of 10 |
+| element reference named wrong (`target`) | 13 | 0 |
+| `describe` refused as an unknown tool | 7 | 0 |
+| `find`/`ls` hunting a linked file | 13 | 0 |
+| browser left for curl or web_fetch | 7 | 0 |
+| reads after a browser reply | 22 % of generations | 15 % |
+| answers lost to shape or narration | 5 | 0 |
+
+The reads that remain are the snapshot the server writes beside every action's reply and the snapshot the seed had the
+model write with `filename`: where the model called `browser_snapshot` bare (41, 705) there were no reads at all.
+
+## Deterministic mechanisms, by the strategy set after run 6
+
+What a mechanism can settle is settled by a mechanism, not by teaching the model.
+
+| Loss | Mechanism | State |
+|---|---|---|
+| snapshot read in a second generation | the reply carries the text of the files it links while it fits its bound (`artifactText`) | built, live witness against the pinned server |
+| guidance in a receipt read as an injected instruction | the still-running road rides the spawn receipt once | built |
+| `describe` as a tool, relative artifact links, the spawn line, argument names | answered, resolved, spelled and described by the client and the receipt | built |
+| narration before the JSON, answer shapes | the runner reads the object the answer ends with; the contract shows shapes | built |
+| element reference under another name | schema-directed alignment: a missing required argument takes the one unknown argument's value, the reply says so | candidate; 0 occurrences in run 6 after the descriptions, measure before building |
+| click intercepted by a label | a retry on the intercepting element with the reply saying so | candidate; a seed sentence for now, 0 occurrences in run 6 |
+| task type for "view/show" intents, ties and ambiguities in the data, the provider's truncation, navigate tasks expecting a grid XHR | not a mechanism's to settle | recorded |
+
 ## Next run
 
 On the commit carrying these changes: fresh retrieve, mutate and document-navigation tasks, plus 12 for the answer shape.
