@@ -3049,7 +3049,10 @@ Closing a session or composition invalidates its live capabilities. The shared
 PageProtocol adapter projects exactly one guest as a CDP page, preserves reply and descendant
 session IDs and refuses foreign target selection and host-global Browser/Target
 operations. Page.close is refused too: automation may disconnect, but only the
-browser session owner can destroy the pane. Playwright connects with noDefaults to the existing page; it never
+browser session owner can destroy the pane. The door delivers the main frame's `load` once Chromium reports the
+document's network idle, or after three seconds at most, and drops a load the next document superseded: a driver
+that waits for load and then reads the page reads the settled document, not a grid whose rows are still on the wire.
+Only a driver that enabled lifecycle events is held, being the one that will hear networkIdle. Playwright connects with noDefaults to the existing page; it never
 owns the host browser context. Attaching a fresh projected page session resets
 descendant auto-attachment and Runtime notifications so the next enable supplies
 its existing iframe sessions and execution contexts to that driver, even though

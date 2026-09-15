@@ -177,6 +177,30 @@ snapshot the model did not read), the 232 KB grid snapshot arriving as a preview
 `[address:…]` notation the model echoes in prose (stripped), empty generations (rejected), the two run-6 candidates
 (argument alignment, the intercepted click) at zero occurrences since.
 
+## Run 10 and the settle of the page: 20260916, commit 00eab35a
+
+13 of 15 on the commit with the contract's wording: retrieve 78, 94; mutate 474, 486; navigate 157, 375, 704, 705, 706, 707,
+709, 710, 712, every one of them NAVIGATE with `retrieved_data` null, in 6 to 12 generations where runs 6 to 9 spent 14
+to 22 on the same intents. 157 had answered RETRIEVE three times, 707 twice, 705, 709, 710 and 712 once each. The two
+failures: 374 (below) and 708, which now filtered by Order Created through the form and answered NAVIGATE, but read
+"this year (today is March 15, 2023)" as January 1 to December 31 where the reference ends the period today; the
+model's reading of the period, as 704, 705 and 707 read theirs right.
+
+The observation raced the page. 10/374 "Go to the Magento Blank theme settings page" answered NAVIGATE, opened the Themes
+grid by URL and read "We couldn't find any records": the snapshot the server returns after a navigation is taken at the
+document's `load`, and Magento's grids fill their rows after it. In run 10's 375 the same grid, reached by a menu click,
+showed its rows. Across runs 7 to 10 nine attempts met an empty grid at first sight (157, 62, 64 twice, 374, 470, 473,
+708, 712); the model waited two or three seconds and looked again, or concluded from the emptiness (374, 708: "the
+default themes aren't listed", "the grid view doesn't show them"). Measured directly against the container: at `load`
+the Themes page has no records line and no theme name; at network idle, 850 ms later, "2 records found" and three names.
+
+The pinned Playwright MCP's `waitForCompletion` waits, after an action that navigated, for the main frame's `load` and
+returns; requests the document starts after load are outside it. The mechanism is the door's: `PageProtocol` delivers the
+main frame's `load` (the lifecycle event and `Page.loadEventFired`) once Chromium's own `networkIdle` lifecycle event has
+arrived for that document, or after 3 s at most, and drops a load the next document superseded; only a driver that
+enabled lifecycle events is held. Every host shares the door, so Desktop, Cloud and the bench read settled pages alike.
+Witness: `tests/page-settle.test.ts`.
+
 ## Plan after run 9
 
 **Settled by a mechanism.** The returns contract stands and is verified, and now names itself in its refusal; the
