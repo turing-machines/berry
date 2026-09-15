@@ -14,6 +14,7 @@ import { defaultEndpoint } from "./endpoint.ts"
 import { CallControls } from "./call-controls.tsx"
 import { workStatus } from "./feed-rows.ts"
 import { PROSE_CSS } from "./prose.ts"
+import { Rail, RAIL_WIDTH } from "./rail.tsx"
 import { SettingsSheet } from "./settings-sheet.tsx"
 import { DesktopUpdates } from "./desktop-updates.tsx"
 import { shellOf } from "./shell.ts"
@@ -29,12 +30,26 @@ const HOST_ENDPOINT = entryDocument?.querySelector('meta[name="berry-server"]')?
 const DEFAULT_URL = defaultEndpoint(HOST_ENDPOINT, entryDocument?.baseURI)
 const PROFILE = entryDocument?.querySelector('meta[name="berry-profile"]')?.getAttribute("content")
 const NARROW_BREAKPOINT = 700
+/** The floating controls stand this tall over the feed; the feed begins below them. */
+export const CONTROLS_HEIGHT = 52
+// The desktop window has no title bar of its own: the strip the controls float in, the rail and the dock's tab row
+// drag the window, their buttons excepted, and whatever stands at the window's right edge keeps clear of the
+// caption buttons the shell paints there. A browser knows no titlebar area and the paddings fall to nothing.
+const CAPTION_GAP = "calc(100vw - env(titlebar-area-x,0px) - env(titlebar-area-width,100vw))"
 const SHELL_CHROME_CSS = [
-  `#berry-titlebar{-webkit-app-region:drag;app-region:drag;padding-left:env(titlebar-area-x,0px);padding-right:calc(100vw - env(titlebar-area-x,0px) - env(titlebar-area-width,100vw))}`,
-  `#berry-titlebar [role="button"]{-webkit-app-region:no-drag;app-region:no-drag}`,
+  `#berry-titlebar,#berry-rail,#berry-dock-tabs{-webkit-app-region:drag;app-region:drag}`,
+  `#berry-titlebar [role="button"],#berry-rail [role="button"],#berry-dock-tabs [role="button"]{-webkit-app-region:no-drag;app-region:no-drag}`,
+  `#berry-titlebar:not([data-rail]){padding-left:calc(12px + env(titlebar-area-x,0px))}`,
+  `#berry-titlebar[data-rail]{padding-left:calc(12px + max(0px, env(titlebar-area-x,0px) - ${RAIL_WIDTH}px))}`,
+  `#berry-titlebar[data-edge]{padding-right:calc(12px + ${CAPTION_GAP})}`,
+  `#berry-dock-tabs{padding-right:calc(7px + ${CAPTION_GAP})}`,
 ].join("\n")
 
-export function Workspace({ ui, setUi, onProfile, endpoint }: { ui: UiState; setUi: Dispatch<SetStateAction<UiState>>; onProfile(): void; endpoint?: string }) {
+export function Workspace({ ui, setUi, onProfile, endpoint, account }: {
+  ui: UiState; setUi: Dispatch<SetStateAction<UiState>>; onProfile(): void; endpoint?: string
+  /** The person's name or address, for the account circle. */
+  account?: string
+}) {
   const [container, setContainer] = useState(0)
   const [settings, setSettings] = useState(false)
   const server = endpoint ?? (HOST_ENDPOINT ? DEFAULT_URL : ui.server || DEFAULT_URL)
@@ -95,8 +110,12 @@ export function Workspace({ ui, setUi, onProfile, endpoint }: { ui: UiState; set
     setDockContent(content)
     setUi((held) => ({ ...held, dock: { ...held.dock, open: true } }))
   }
+  /** A place in the dock opens on one tap and closes on the next, the way a messenger's contact card does. */
+  const toggle = (content: Extract<DockContent, { kind: "info" | "activity" }>): void => {
+    if (ui.dock.open && dockContent.kind === content.kind) closeDock()
+    else show(content)
+  }
   const [menu, setMenu] = useState(false)
-  const openInfo = (): void => show({ kind: "info", server })
   const openAccount = (): void => { void saved?.flush().catch(() => {}).finally(onProfile) }
   const hasAccount = PROFILE === "/profile" || endpoint !== undefined || shellOf()?.accountRequest !== undefined
   // The presence line is the whole machine state a person needs: here, thinking, or reconnecting.
@@ -130,35 +149,12 @@ export function Workspace({ ui, setUi, onProfile, endpoint }: { ui: UiState; set
     }
   }, []))
 
+  const infoOpen = ui.dock.open && dockContent.kind === "info"
+  const activityOpen = ui.dock.open && dockContent.kind === "activity"
+  const dockAtEdge = ui.dock.open
   return (
     <SafeAreaView style={styles.screen}>
       {Platform.OS === "web" && createElement("style", null, `${SHELL_CHROME_CSS}\n${PROSE_CSS}`)}
-      <View id="berry-titlebar" style={styles.header}>
-        <View style={styles.headerInner}>
-          <Pressable role="button" accessibilityLabel="Conversation info" onPress={openInfo} style={styles.identity}>
-            <View style={styles.avatar}><Text style={styles.avatarText}>B</Text></View>
-            <View style={styles.words}>
-              <Text style={styles.name}>Berry</Text>
-              <Text numberOfLines={1} style={styles.presence}>{presence}</Text>
-            </View>
-          </Pressable>
-          <View style={styles.actions}>
-            <DesktopUpdates compact onOpen={() => setSettings(true)} />
-            <CallControls url={machine.callUrl} disabled={!snapshot.ready || snapshot.locked || machine.busy} />
-            <Pressable role="button" accessibilityLabel="Menu" onPress={() => setMenu(held => !held)} style={styles.round} hitSlop={4}>
-              <Ionicons name="ellipsis-horizontal" size={18} color={color.ink} />
-            </Pressable>
-          </View>
-        </View>
-        {menu && <>
-          <Pressable accessibilityLabel="Dismiss menu" style={styles.menuBackdrop} onPress={() => setMenu(false)} />
-          <View style={styles.menu}>
-            <MenuItem icon="information-circle-outline" label="Conversation info" onPress={() => { setMenu(false); openInfo() }} />
-            {hasAccount && <MenuItem icon="person-circle-outline" label="Account" onPress={() => { setMenu(false); openAccount() }} />}
-            <MenuItem icon="settings-outline" label="Settings" onPress={() => { setMenu(false); setSettings(true) }} />
-          </View>
-        </>}
-      </View>
       {settings && (
         <SettingsSheet
           appearance={{
@@ -182,7 +178,29 @@ export function Workspace({ ui, setUi, onProfile, endpoint }: { ui: UiState; set
       {snapshot.error && <Pressable accessibilityRole="button" accessibilityLabel="Retry saving workspace" onPress={() => void (snapshot.ready ? saved?.flush().catch(() => {}) : saved?.load())}><Text style={{ color: color.noticeText, padding: 12 }}>{snapshot.error}</Text></Pressable>}
       <WorkspacePresentationContext.Provider value={saved}>
       <View key={presentation} style={styles.row} onLayout={(event) => setContainer(event.nativeEvent.layout.width)}>
-        <View style={styles.center}><ChatPane machine={machine} onMedia={openMedia} onSession={sessid => show({ kind: "session", sessid, server })} onScreen={(address) => show({ kind: "screen", address, server })} /></View>
+        {!narrow && <Rail active={activityOpen ? "activity" : ui.dock.open ? "other" : "chat"} working={machine.busy}
+          onChat={closeDock} onActivity={() => toggle({ kind: "activity" })} onSettings={() => setSettings(true)}
+          {...(hasAccount ? { onAccount: openAccount } : {})} {...(account === undefined ? {} : { account })} />}
+        <View style={styles.center}>
+          <ChatPane machine={machine} topInset={CONTROLS_HEIGHT} onMedia={openMedia} onSession={sessid => show({ kind: "session", sessid, server })} onScreen={(address) => show({ kind: "screen", address, server })} />
+          {/* The controls float over the glass: the presence pill at the left, the call and the rest at the right. */}
+          <View id="berry-titlebar" style={styles.controls} {...(Platform.OS === "web" ? { dataSet: { ...(narrow ? {} : { rail: "" }), ...(dockAtEdge ? {} : { edge: "" }) } } : {})}>
+            <Pressable role="button" accessibilityLabel="Conversation info" accessibilityState={{ expanded: infoOpen }} onPress={() => toggle({ kind: "info", server })} style={[styles.pill, infoOpen && styles.pillOn]}>
+              <View style={styles.avatar}><Text style={styles.avatarText}>B</Text></View>
+              <View style={styles.words}>
+                <Text style={styles.name}>Berry</Text>
+                <Text numberOfLines={1} style={styles.presence}>{presence}</Text>
+              </View>
+            </Pressable>
+            <View style={styles.actions}>
+              <DesktopUpdates compact onOpen={() => setSettings(true)} />
+              <CallControls url={machine.callUrl} disabled={!snapshot.ready || snapshot.locked || machine.busy} />
+              {narrow && <Pressable role="button" accessibilityLabel="Menu" onPress={() => setMenu(held => !held)} style={styles.round} hitSlop={4}>
+                <Ionicons name="ellipsis-horizontal" size={18} color={color.ink} />
+              </Pressable>}
+            </View>
+          </View>
+        </View>
         {!narrow && ui.dock.open && (
           <Splitter
             width={dockWidth}
@@ -201,6 +219,15 @@ export function Workspace({ ui, setUi, onProfile, endpoint }: { ui: UiState; set
         )}
       </View>
       </WorkspacePresentationContext.Provider>
+      {/* On a phone the places of the rail stand in one menu; it closes on a tap anywhere else, and the screen stays the person's. */}
+      {menu && <>
+        <Pressable accessibilityLabel="Dismiss menu" style={styles.menuBackdrop} onPress={() => setMenu(false)} />
+        <View style={styles.menu}>
+          <MenuItem icon="pulse-outline" label="Activity" onPress={() => { setMenu(false); show({ kind: "activity" }) }} />
+          {hasAccount && <MenuItem icon="person-circle-outline" label="Account" onPress={() => { setMenu(false); openAccount() }} />}
+          <MenuItem icon="settings-outline" label="Settings" onPress={() => { setMenu(false); setSettings(true) }} />
+        </View>
+      </>}
       {viewer && <Viewer entries={viewer.entries} index={viewer.index} onIndex={index => setViewer({ ...viewer, index })} onClose={() => setViewer(undefined)} onDock={() => dockMedia(viewer.entries, viewer.index)} />}
     </SafeAreaView>
   )
@@ -215,23 +242,23 @@ const MenuItem = ({ icon, label, onPress }: Readonly<{ icon: keyof typeof Ionico
 
 const styles = themedStyles(() => ({
   screen: { flex: 1, backgroundColor: color.ground },
-  header: { backgroundColor: color.surface, borderBottomWidth: 1, borderBottomColor: color.border, zIndex: 2 },
-  headerInner: { width: "100%", flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, paddingHorizontal: 12, paddingVertical: 7 },
-  identity: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10 },
-  avatar: { width: 36, height: 36, borderRadius: 18, backgroundColor: color.bubbleOut, alignItems: "center", justifyContent: "center" },
-  avatarText: { color: color.bubbleOutInk, fontSize: 16, fontWeight: "700" },
-  words: { flex: 1, minWidth: 0 },
-  name: { color: color.ink, fontSize: 15, fontWeight: "700" },
-  presence: { color: color.inkMuted, fontSize: 12 },
+  row: { flex: 1, flexDirection: "row", alignItems: "stretch" },
+  center: { flex: 1, minWidth: 0 },
+  controls: { position: "absolute", top: 0, left: 0, right: 0, height: CONTROLS_HEIGHT, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, paddingHorizontal: 12, zIndex: 2 },
+  pill: { flexDirection: "row", alignItems: "center", gap: 9, paddingLeft: 4, paddingRight: 14, height: 40, borderRadius: 20, backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, boxShadow: `0 2px 8px ${color.shadowSoft}` },
+  pillOn: { borderColor: color.accent },
+  avatar: { width: 32, height: 32, borderRadius: 16, backgroundColor: color.bubbleOut, alignItems: "center", justifyContent: "center" },
+  avatarText: { color: color.bubbleOutInk, fontSize: 14, fontWeight: "700" },
+  words: { minWidth: 0, maxWidth: 220 },
+  name: { color: color.ink, fontSize: 13, fontWeight: "700", lineHeight: 16 },
+  presence: { color: color.inkMuted, fontSize: 11, lineHeight: 14 },
   actions: { flexDirection: "row", alignItems: "center", gap: 8 },
   round: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: color.fill },
-  menuBackdrop: { position: "absolute", left: -4000, right: -4000, top: -4000, bottom: -4000 },
-  menu: { position: "absolute", top: "100%", right: 12, marginTop: 4, minWidth: 220, backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, borderRadius: 12, paddingVertical: 6, boxShadow: `0 8px 24px ${color.shadow}` },
+  menuBackdrop: { ...(StyleSheet.absoluteFill as object), zIndex: 9 },
+  menu: { position: "absolute", top: CONTROLS_HEIGHT, right: 12, minWidth: 220, backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, borderRadius: 12, paddingVertical: 6, boxShadow: `0 8px 24px ${color.shadow}`, zIndex: 10 },
   menuItem: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 9 },
   menuItemPressed: { backgroundColor: color.fill },
   menuLabel: { color: color.ink, fontSize: 13 },
-  row: { flex: 1, flexDirection: "row", alignItems: "stretch" },
-  center: { flex: 1, minWidth: 0 },
   dock: { backgroundColor: color.panel },
   backdrop: { ...(StyleSheet.absoluteFill as object), backgroundColor: color.scrim },
   overlay: { position: "absolute", top: 0, right: 0, bottom: 0, backgroundColor: color.panel, borderLeftWidth: 1, borderLeftColor: color.border, boxShadow: `0 8px 24px ${color.shadow}` },

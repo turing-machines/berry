@@ -53,8 +53,7 @@ test("Glass fully resets the current machine and presentation in every connected
     await page.getByLabel("Remove private.pdf", { exact: true }).waitFor()
   }
   // The same persistence path serves ordinary reloads and installer restarts.
-  await a.getByLabel("Menu", { exact: true }).click()
-  await a.getByLabel("Conversation info", { exact: true }).last().click()
+  await a.getByLabel("Conversation info", { exact: true }).click()
   await a.getByRole("button", { name: "Screens", exact: true }).click()
   const feed = "[...document.querySelectorAll('div')].find(element => element.scrollHeight > element.clientHeight + 500 && getComputedStyle(element).overflowY === 'auto')"
   await a.evaluate(`(${feed}).scrollTop = 600`)
@@ -66,9 +65,10 @@ test("Glass fully resets the current machine and presentation in every connected
   await a.getByLabel("Remove private.pdf", { exact: true }).first().waitFor()
   assert.equal(await a.getByRole("textbox", { name: "Message", exact: true }).inputValue(), "Private unsent draft")
   await a.getByText("Screens", { exact: true }).first().waitFor()
-  await a.waitForFunction(`Math.abs((${feed})?.scrollTop - 600) < 3`)
+  // The feed opens at its end, where the conversation is, whatever was scrolled before.
+  await a.waitForFunction(`(() => { const feed = ${feed}; return feed && feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 24 })()`)
+  await a.getByLabel("Jump to latest", { exact: true }).waitFor({ state: "hidden" })
   await a.evaluate(() => localStorage.setItem("account-fixture", "signed in"))
-  await a.getByLabel("Menu", { exact: true }).click()
   await a.getByLabel("Settings", { exact: true }).click()
   await a.getByText("Dark", { exact: true }).click()
   await a.getByRole("button", { name: "Reset machine", exact: true }).click()

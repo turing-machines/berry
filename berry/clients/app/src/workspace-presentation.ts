@@ -20,7 +20,7 @@ function decode(text: string | null, generation: string): Saved {
     || draft.attachments.some(file => !file || typeof file.name !== "string" || typeof file.mediaType !== "string" || typeof file.data !== "string")) throw new Error("Invalid saved draft")
   // Viewer corruption must not discard an otherwise valid unsent draft.
   const dock = value.dock
-  const validDock = dock && (["state", "screens", "browser"].includes(dock.kind)
+  const validDock = dock && (["state", "screens", "browser", "activity"].includes(dock.kind)
     || (dock.kind === "session" && typeof dock.sessid === "string")
     || (dock.kind === "screen" && typeof dock.address === "string")
     || (dock.kind === "media" && Array.isArray(dock.entries) && Number.isInteger(dock.index) && dock.index >= 0 && dock.index < dock.entries.length

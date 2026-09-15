@@ -1,4 +1,4 @@
-import type { WireConversation, WireMessage } from "../../../server/wire.ts"
+import type { WireConversation, WireJson, WireMessage } from "../../../server/wire.ts"
 import { displayParts } from "./message-parts.ts"
 import { parseJson } from "../../../utils/parse-json.cjs"
 
@@ -49,6 +49,30 @@ export const isWorkingFragment = (message: WireMessage): boolean => {
   if (message.role !== "assistant" || !(message.calls?.length)) return false
   const words = message.content.flatMap(part => part.kind === "text" ? [part.text] : []).join("").trim()
   return words !== "" && /^[a-z]/.test(words) && !message.content.some(part => part.kind === "data")
+}
+
+export type ActivityCall = Readonly<{ id: string; tool: string; args: WireJson; state: "running" | "returned" | "failed" | "incomplete"; result?: string }>
+export type ActivityStep = Readonly<{ id: string; time?: string; words?: string; calls: readonly ActivityCall[] }>
+
+const RESULT_LIMIT = 600
+const resultExcerpt = (result: ToolResult): string =>
+  result.content.map(part => part.kind === "text" ? part.text : `[${part.mediaType}]`).join(" ").replace(/\s+/g, " ").trim().slice(0, RESULT_LIMIT)
+
+/** What happened inside the work the feed keeps out of sight: every generation that made calls is a step, its
+ * calls in order with their outcome and a short receipt, the way a log reads for whoever opens it. */
+export function activitySteps(messages: WireConversation["messages"], busy: boolean): readonly ActivityStep[] {
+  const results = new Map(messages.flatMap(message => message.role === "tool" ? [[message.call, message] as const] : []))
+  const steps: ActivityStep[] = []
+  for (const message of messages) {
+    if (message.role !== "assistant" || message.session || !message.calls?.length) continue
+    const words = message.content.flatMap(part => part.kind === "text" ? [part.text.trim()] : []).filter(Boolean).join(" ")
+    const time = message.time !== undefined && Number.isFinite(Date.parse(message.time)) ? message.time : undefined
+    steps.push({ id: message.id, ...(time === undefined ? {} : { time }), ...(words === "" ? {} : { words }), calls: message.calls.map(call => {
+      const result = results.get(call.id)
+      return { id: call.id, tool: call.tool, args: call.args, state: callState(call, result, busy), ...(result === undefined ? {} : { result: resultExcerpt(result) }) }
+    }) })
+  }
+  return steps
 }
 
 export function callState(call: ToolCall, result: ToolResult | undefined, busy: boolean): "running" | "returned" | "failed" | "incomplete" {

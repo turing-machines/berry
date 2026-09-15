@@ -37,6 +37,13 @@ export default function App() {
     return undefined
   }, [route.protocol, route.origin])
   const fromWorkspace = useRef(false)
+  const [accountName, setAccountName] = useState<string>()
+  useEffect(() => {
+    let live = true
+    if (!client) { setAccountName(undefined); return }
+    client.session().then(session => { if (live) setAccountName(session?.user ? session.user.name || session.user.email : undefined) }).catch(() => {})
+    return () => { live = false }
+  }, [client])
   const navigate = useCallback((path: string, replace = false) => {
     const document = documentOf()
     if (!document) return
@@ -102,7 +109,7 @@ export default function App() {
       : page === "billing-return" ? <View style={[accountStyles.content, { justifyContent: "center", gap: 20 }]}>
         <Note>Your plan updates after Stripe confirms payment. Closing checkout does not activate a subscription.</Note>
         <Action label="Back to your plan" onPress={() => navigate("/profile#plan", true)} />
-      </View> : <Workspace ui={ui} setUi={setUi} onProfile={openProfile} />}
+      </View> : <Workspace ui={ui} setUi={setUi} onProfile={openProfile} {...(accountName === undefined ? {} : { account: accountName })} />}
     {updating && <View style={{ position: "absolute", inset: 0, backgroundColor: color.ground }}><WorkspaceLoading /></View>}
   </View></PresentationLifecycleContext.Provider>
 }

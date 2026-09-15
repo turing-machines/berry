@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { callState, feedRows, isWorkingFragment, workStatus, type ToolCall, type ToolResult } from "../clients/app/src/feed-rows.ts"
+import { activitySteps, callState, feedRows, isWorkingFragment, workStatus, type ToolCall, type ToolResult } from "../clients/app/src/feed-rows.ts"
 import type { WireConversation } from "../server/wire.ts"
 
 const call = (id: string, tool = "load"): ToolCall => ({ id, tool, args: {}, request: "a".repeat(64), target: "b".repeat(64), argument: "c".repeat(64) })
@@ -62,4 +62,23 @@ test("a session chip stays visible while the tool work around it does not", () =
     { id: "second", role: "assistant", content: [], calls: [call("2")] },
   ]
   assert.deepEqual(feedRows(messages).map(row => [row.kind, row.id]), [["message", "launch"]])
+})
+
+test("the activity log lists every step the feed hides: its calls in order, their outcome and a short receipt", () => {
+  const messages: WireConversation["messages"] = [
+    { id: "user", role: "user", content: [{ kind: "text", text: "Look at the clip" }] },
+    { id: "first", role: "assistant", time: "2026-09-15T16:09:29.000Z", content: [{ kind: "text", text: "extracting frames" }], calls: [call("1", "exec"), call("2", "read_file")] },
+    result("1", JSON.stringify({ exitCode: 0, stdout: "frame0.jpg" })),
+    result("2", JSON.stringify({ invocation: "2", error: "filesystem value does not stand: frame_4s.jpg" })),
+    { id: "second", role: "assistant", content: [], calls: [call("3", "exec")] },
+    { id: "final", role: "assistant", content: [{ kind: "text", text: "A dog on a board." }] },
+  ]
+  const steps = activitySteps(messages, true)
+  assert.deepEqual(steps.map(step => step.id), ["first", "second"], "a generation with calls is a step; words alone are the reply, not a step")
+  assert.equal(steps[0]!.time, "2026-09-15T16:09:29.000Z")
+  assert.equal(steps[0]!.words, "extracting frames")
+  assert.deepEqual(steps[0]!.calls.map(item => [item.tool, item.state]), [["exec", "returned"], ["read_file", "failed"]])
+  assert.match(steps[0]!.calls[0]!.result!, /frame0\.jpg/)
+  assert.deepEqual(steps[1]!.calls.map(item => [item.tool, item.state]), [["exec", "running"]], "a call without a receipt runs while the machine is busy")
+  assert.equal(activitySteps(messages, false)[1]!.calls[0]!.state, "incomplete")
 })

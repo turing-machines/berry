@@ -100,7 +100,7 @@ test("Glass previews documents and plays uploaded media without restoring accept
   await pdf.locator("#page").filter({ hasText: "1 / 2" }).waitFor()
   await pdf.getByRole("button", { name: "Next page", exact: true }).click()
   await pdf.locator("#page").filter({ hasText: "2 / 2" }).waitFor()
-  assert.equal(await pdf.locator("canvas").isVisible(), true)
+  assert.equal(await pdf.locator("canvas").first().isVisible(), true)
   await page.getByLabel("Close viewer", { exact: true }).last().click()
   await page.locator('iframe[title="fixture.pdf"]').waitFor({ state: "detached" })
   const mediaPicker = page.waitForEvent("filechooser")

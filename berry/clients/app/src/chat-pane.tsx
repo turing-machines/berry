@@ -2,7 +2,6 @@ import { Ionicons } from "@expo/vector-icons"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Pressable, ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native"
 import type { MediaEntry } from "./presentation-types.ts"
-import { useWorkspacePresentation } from "./presentation-context.tsx"
 import { Composer } from "./composer.tsx"
 import { FeedRow } from "./rows.tsx"
 import { feedRows, workStatus } from "./feed-rows.ts"
@@ -14,56 +13,47 @@ import { screenReport } from "./screen-report.ts"
 
 const TAIL_GAP = 64
 
-export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = false, session = "root" }: Readonly<{
+export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = false, session = "root", topInset = 0 }: Readonly<{
   machine: MachineHandle
+  /** Room at the top for controls that float over the feed. */
+  topInset?: number
   onMedia(entries: readonly MediaEntry[], index: number): void
   onScreen(address: string): void
   onSession?(sessid: string): void
   readOnly?: boolean
   session?: string
 }>) => {
-  const presentation = useWorkspacePresentation()
-  const anchor = useRef(presentation?.snapshot().scroll[session] ?? null)
-  const positions = useRef(new Map<string, number>())
-  const restored = useRef(false)
+  void session
   const scroll = useRef<ScrollView>(null)
-  const following = useRef(anchor.current === null)
+  // The feed opens at its end, where a conversation is, and shows itself once it stands there: no scrolling to watch.
+  const following = useRef(true)
   const lastOffset = useRef(0)
   const [atTail, setAtTail] = useState(true)
+  const [settled, setSettled] = useState(false)
   const [composerHeight, setComposerHeight] = useState(readOnly ? 0 : 76)
   const messages = machine.conversation?.messages ?? []
   const entries = useMemo(() => feedRows(messages), [messages])
   const working = workStatus(messages, machine.busy)
-  const available = useRef(new Set<string>())
-  available.current = new Set(entries.map(entry => entry.id))
   const answers = new Map<string, WireJson[]>()
   for (const message of messages) {
     const report = screenReport(message)
     if (report?.event !== undefined) answers.set(report.screen, [...(answers.get(report.screen) ?? []), report.event])
   }
 
+  const settle = useRef<ReturnType<typeof setTimeout>>(undefined)
   const pin = useCallback(() => {
-    if (!restored.current && presentation?.snapshot().ready) {
-      anchor.current = presentation.snapshot().scroll[session] ?? null
-      following.current = anchor.current === null
-      if (anchor.current) {
-        if (available.current.size && !available.current.has(anchor.current.entry)) { anchor.current = null; following.current = true }
-      }
-      if (anchor.current) {
-        const y = positions.current.get(anchor.current.entry)
-        if (y === undefined) return
-        scroll.current?.scrollTo({ y: Math.max(0, y + anchor.current.offset), animated: false })
-        setAtTail(false)
-      }
-      restored.current = true
-    }
-    if (following.current) scroll.current?.scrollToEnd({ animated: false })
-  }, [presentation, session])
+    const toEnd = (): void => { if (following.current) scroll.current?.scrollToEnd({ animated: false }) }
+    toEnd()
+    // The viewport settles after the content: the composer takes its height, fonts land; the end is asked again once
+    // the frame is laid out, and the feed shows itself standing there.
+    clearTimeout(settle.current)
+    settle.current = setTimeout(() => { toEnd(); if (machine.conversation !== undefined) setSettled(true) }, 120)
+  }, [machine.conversation !== undefined])
+  useEffect(() => () => clearTimeout(settle.current), [])
 
-  useEffect(pin, [messages.length, pin, presentation?.snapshot().ready])
+  useEffect(pin, [messages.length, pin, composerHeight])
 
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>): void => {
-    if (!restored.current) return
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
     const tail = contentOffset.y + layoutMeasurement.height >= contentSize.height - 24
     const movedUp = contentOffset.y < lastOffset.current - 2
@@ -71,9 +61,6 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = fal
     if (movedUp && !tail) following.current = false
     if (tail) following.current = true
     setAtTail(following.current)
-    const entry = [...positions.current].filter(([, y]) => y <= contentOffset.y).sort((a, b) => b[1] - a[1])[0]
-    if (following.current) presentation?.scroll(session, null)
-    else if (entry) presentation?.scroll(session, { entry: entry[0], offset: contentOffset.y - entry[1] })
   }
 
   const openScreen = (prefix: string): void => {
@@ -84,7 +71,8 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = fal
     <View style={styles.pane}>
       <ScrollView
         ref={scroll}
-        contentContainerStyle={[styles.feed, { paddingTop: 26, paddingBottom: composerHeight + TAIL_GAP }]}
+        style={{ opacity: settled ? 1 : 0 }}
+        contentContainerStyle={[styles.feed, { paddingTop: 26 + topInset, paddingBottom: composerHeight + TAIL_GAP }]}
         onContentSizeChange={pin}
         onLayout={pin}
         onScroll={onScroll}
@@ -92,7 +80,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = fal
       >
         {machine.conversation === undefined && machine.error === undefined && <Text style={styles.empty}>Connecting to the machine…</Text>}
         {machine.conversation !== undefined && messages.length === 0 && <Text style={styles.empty}>The machine is ready.</Text>}
-        {entries.map(entry => <View key={`${entry.kind}:${entry.id}`} onLayout={event => { positions.current.set(entry.id, event.nativeEvent.layout.y); pin() }}>
+        {entries.map(entry => <View key={`${entry.kind}:${entry.id}`} onLayout={pin}>
           {entry.kind === "day"
             ? <View style={styles.day} accessibilityRole="header"><Text style={styles.dayLabel}>{entry.label}</Text></View>
             : <FeedRow message={entry.message} {...(entry.time === undefined ? {} : { time: entry.time })} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />}

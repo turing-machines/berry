@@ -1,7 +1,8 @@
 import { Ionicons } from "@expo/vector-icons"
-import { Image, Pressable, ScrollView, Text, View } from "react-native"
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import type { WireMessage } from "../../../server/wire.ts"
 import { dataEntries } from "./attachments.tsx"
+import { VideoTile } from "./video-tile"
 import type { DockContent, MediaEntry } from "./presentation-types.ts"
 import { color, themedStyles } from "./theme"
 import type { MachineHandle } from "./use-machine.ts"
@@ -52,7 +53,8 @@ export const InfoPane = ({ machine, server, onContent, onMedia }: Readonly<{
           {media.map((entry, index) => (
             <Pressable key={entry.address} accessibilityRole="button" accessibilityLabel={`Open ${entry.name ?? entry.mediaType}`} onPress={() => onMedia(media, index)} style={styles.tile}>
               {entry.mediaType.startsWith("image/") ? <Image source={{ uri: entry.uri }} resizeMode="cover" style={styles.tileImage} accessibilityLabel={entry.name ?? entry.mediaType} />
-                : <View style={styles.tileVideo}><Ionicons name="play" size={22} color="#fff" /></View>}
+                : <><View style={styles.tileVideo}><VideoTile uri={entry.uri} {...(entry.name === undefined ? {} : { name: entry.name })} /></View>
+                  <View pointerEvents="none" style={styles.tilePlay}><Ionicons name="play" size={20} color="#fff" /></View></>}
             </Pressable>
           ))}
         </View>}
@@ -63,6 +65,7 @@ export const InfoPane = ({ machine, server, onContent, onMedia }: Readonly<{
         </View>}
       <Text style={styles.section}>ADVANCED</Text>
       <View style={styles.group}>
+        <Row icon="pulse-outline" label="Activity" detail="What Berry is doing, step by step" onPress={() => onContent({ kind: "activity" })} />
         <Row icon="hardware-chip-outline" label="Machine details" detail="For support and power users" onPress={() => onContent({ kind: "state" })} />
       </View>
     </ScrollView>
@@ -100,5 +103,6 @@ const styles = themedStyles(() => ({
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 3 },
   tile: { width: TILE, height: TILE, borderRadius: 8, overflow: "hidden", backgroundColor: color.fill },
   tileImage: { width: "100%", height: "100%" },
-  tileVideo: { width: "100%", height: "100%", backgroundColor: color.mediaGround, alignItems: "center", justifyContent: "center" },
+  tileVideo: { width: "100%", height: "100%", backgroundColor: color.mediaGround },
+  tilePlay: { ...(StyleSheet.absoluteFill as object), alignItems: "center", justifyContent: "center" },
 }))

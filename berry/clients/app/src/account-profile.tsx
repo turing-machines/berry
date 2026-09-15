@@ -212,7 +212,11 @@ export function AccountProfile({ client, route, navigate, ui, setUi, onBack }: {
               : plan.checkout ? "Manage your subscription and payment details securely through Stripe." : "Subscriptions are not available for purchase yet."}</Note>
           </>}
         </>}
-        {user && <View style={[styles.row, profile.leave]}><Action label="Sign out" icon="log-out-outline" disabled={busy} onPress={() => void perform(() => signOut(client, navigate))} /></View>}
+        {user && section === "account" && <View style={profile.leave}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Sign out" disabled={busy} onPress={() => void perform(() => signOut(client, navigate))} hitSlop={6}>
+            <Text style={profile.leaveText}>Sign out of this computer</Text>
+          </Pressable>
+        </View>}
       </View>
     </ScrollView>
   </View>
@@ -231,5 +235,6 @@ const profile = themedStyles(() => ({
   amount: { fontSize: 22, fontWeight: "600", color: color.ink },
   current: { color: color.accent, fontWeight: "600", fontSize: 12 },
   installation: { gap: 10, borderTopWidth: 1, borderColor: color.border, paddingTop: 12 },
-  leave: { paddingTop: 10 },
+  leave: { alignItems: "center", paddingTop: 28, paddingBottom: 8 },
+  leaveText: { color: color.inkMuted, fontSize: 12 },
 }))

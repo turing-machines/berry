@@ -172,6 +172,36 @@ export const MediaPane = ({ entry, autoplay = false }: Readonly<{ entry: MediaEn
   return <View style={styles.document}><TextMedia key={entry.uri} entry={entry} binary /></View>
 }
 
+/** The one surface a picture, clip or document stands on, over the chat or in the dock: the media at its own
+ * size, the backdrop around it, the pager under it; a tap on the backdrop closes whichever host holds it. */
+export const MediaSurface = ({ entries, index, onIndex, onClose, tone = "overlay", label = "Close viewer" }: Readonly<{
+  entries: readonly MediaEntry[]
+  index: number
+  onIndex(index: number): void
+  onClose(): void
+  tone?: "panel" | "overlay"
+  label?: string
+}>) => {
+  const entry = entries[index]
+  if (entry === undefined) return null
+  const ink = tone === "overlay" ? color.overlayInk : color.inkSecondary
+  return (
+    <View style={styles.surface}>
+      <Pressable accessibilityLabel={label} onPress={onClose} style={StyleSheet.absoluteFill} />
+      <View style={styles.viewerBody} pointerEvents="box-none">
+        <MediaPane entry={entry} tone={tone} autoplay />
+      </View>
+      {entries.length > 1 && (
+        <View style={styles.pager} pointerEvents="box-none">
+          <Pressable accessibilityLabel="Previous attachment" disabled={index === 0} onPress={() => onIndex(index - 1)}><Ionicons name="chevron-back" size={20} color={ink} /></Pressable>
+          <Text style={[styles.pagerText, tone === "panel" && { color: color.inkMuted }]}>{`${index + 1} / ${entries.length}`}</Text>
+          <Pressable accessibilityLabel="Next attachment" disabled={index === entries.length - 1} onPress={() => onIndex(index + 1)}><Ionicons name="chevron-forward" size={20} color={ink} /></Pressable>
+        </View>
+      )}
+    </View>
+  )
+}
+
 export const Viewer = ({ entries, index, onIndex, onClose, onDock }: Readonly<{
   entries: readonly MediaEntry[]
   index: number
@@ -190,7 +220,6 @@ export const Viewer = ({ entries, index, onIndex, onClose, onDock }: Readonly<{
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.viewer}>
-        <Pressable accessibilityLabel="Close viewer" onPress={onClose} style={StyleSheet.absoluteFill} />
         <View style={styles.viewerHeader}>
           <View style={styles.viewerTitle}>
             <Text style={styles.viewerName} numberOfLines={1}>{entry.name ?? entry.mediaType}</Text>
@@ -206,16 +235,7 @@ export const Viewer = ({ entries, index, onIndex, onClose, onDock }: Readonly<{
             <Ionicons name="close" size={20} color={color.overlayInk} />
           </Pressable>
         </View>
-        <View style={styles.viewerBody} pointerEvents="box-none">
-          <MediaPane entry={entry} tone="overlay" autoplay />
-        </View>
-        {entries.length > 1 && (
-          <View style={styles.pager}>
-            <Pressable disabled={index === 0} onPress={() => onIndex(index - 1)}><Ionicons name="chevron-back" size={20} color={color.overlayInk} /></Pressable>
-            <Text style={styles.pagerText}>{`${index + 1} / ${entries.length}`}</Text>
-            <Pressable disabled={index === entries.length - 1} onPress={() => onIndex(index + 1)}><Ionicons name="chevron-forward" size={20} color={color.overlayInk} /></Pressable>
-          </View>
-        )}
+        <MediaSurface entries={entries} index={index} onIndex={onIndex} onClose={onClose} label="Dismiss viewer" />
       </View>
     </Modal>
   )
@@ -258,6 +278,7 @@ const styles = themedStyles(() => ({
   viewerPlayer: { width: "100%", maxWidth: 960, padding: 12, borderRadius: 12, backgroundColor: color.surface },
   viewerType: { color: color.overlayInk, fontSize: 14 },
   viewer: { flex: 1, backgroundColor: color.overlayBackdrop },
+  surface: { flex: 1, minHeight: 0, alignSelf: "stretch" },
   viewerHeader: { flexDirection: "row", alignItems: "center", gap: 16, paddingHorizontal: 18, paddingVertical: 14 },
   viewerTitle: { flex: 1, minWidth: 0, gap: 2 },
   viewerName: { color: color.overlayInk, fontSize: 14, fontWeight: "600" },
