@@ -254,9 +254,9 @@ const descriptorView = (memory: Memory, address: Address, tools: ToolSet, result
   }
 }
 
-const routineDefinition = (definition: ToolDefinition): ToolDefinition => ({
+const routineDefinition = (definition: ToolDefinition & { wait?: true }): ToolDefinition => ({
   name: definition.name, parameters: definition.parameters,
-  description: `${definition.description}\nStarts a child computation asynchronously. The tool response acknowledges its invocation as running. Its final result arrives in a separate machine event with the same invocation ID. Completion reports execution, not answer correctness. Do not repeat a running call to wait for it. Stop when you have no independent work; child completion resumes you. The child has its own argument and its words remain its output.`,
+  description: `${definition.description}\n${definition.wait ? "The caller waits for this report; new input can interrupt the wait." : "Starts a child; its result arrives automatically. Continue independent work or end the turn to wait."}`,
 })
 
 /** The echo is not shown twice: a result whose bytes are exactly a text the invocation's own argument supplied
@@ -274,6 +274,7 @@ export type Compiled = Readonly<{
   contexts: readonly Readonly<{ address: Address; definition: ToolDefinition }>[]
   /** The return cycle: the observation riding the tail states that this is the frame's last admitted generation. */
   lastGeneration: boolean
+  memoryOnly: boolean
   /** The frame's task as the system text pins it: the argument spelled, whole or its head; absent for an empty argument. */
   task?: string
 }>
@@ -398,6 +399,10 @@ const valueProjection = (block: Block, resultBytes: number): Readonly<{ content:
 export const compile = (memory: Memory, history: Line, state: Registers, tools: ToolSet, resultBytes: number, read: EventReader = eventReader(memory), mediaBytes = MEDIA_WINDOW_BYTES): Compiled => {
   const invoked = contextInvocation(memory, state, read)
   const descriptor = readContextDescriptor(memory, invoked.target)
+  const memoryOnly = descriptor.effects === "memory" || history.some(({ event }) => {
+    const target = event.kind === "frame" ? invocationAt(memory, event.request, event.slot, read).tool : event.kind === "origin" ? event.target : undefined
+    return target !== undefined && readContextDescriptor(memory, target).effects === "memory"
+  })
   const systemAddress = descriptor.system
   const text = memory.get(systemAddress)
   if (text === undefined) throw new Error(`system does not stand: ${systemAddress}`)
@@ -439,6 +444,24 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     role: "user",
     content: [{ kind: "text", text: `Execute this invocation using your instructions.${emptyArgument ? " The argument is empty: the work is stated in the messages that follow." : ` The argument stands in your system text; its address is ${argumentAddress}.`}` }],
   }]
+  if (state.frame !== undefined) {
+    let remaining = Math.min(resultBytes, 4096)
+    const label = "Selected argument evidence (data):\n"
+    const clipped = "\n[Preview clipped; load this address for more.]"
+    const selected = argument.edges
+    for (const edge of selected) {
+      const allowance = remaining - Buffer.byteLength(label + clipped)
+      if (allowance <= 0) break
+      if (!addresses.has(edge.toString())) continue
+      const block = memory.get(edge)!
+      let content = blockText(block, allowance)
+      if (Buffer.byteLength(content) > allowance) content = Buffer.from(content).subarray(0, allowance).toString("utf8").replace(/\uFFFD+$/, "") + clipped
+      content = label + content
+      remaining -= Buffer.byteLength(content)
+      messages.push({ role: "user", source: "machine", address: reference(edge), content: [{ kind: "text", text: content }] })
+      for (const child of block.edges) if (content.includes(reference(child))) addresses.add(child.toString())
+    }
+  }
   const ownAddresses = new Set(history.slice(base).map(entry => entry.address.toString()))
   const inherited = history.slice(base + 1).some(({ event }) => event.kind === "base" && !ownAddresses.has(event.value.toString()))
   let inheritedBase: Address | undefined
@@ -589,10 +612,10 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
         `**Turn.** ${ending}`,
         listing === undefined ? undefined : `**Open children.** ${listing}`,
       ].filter((part): part is string => part !== undefined).join("\n")
-      // Presentation coverage: what this computation was shown in part and never asked for more of, a fold over its
+      // Presentation coverage: what this computation was shown in part, a fold over its
       // own line, bounded; a fact about what was offered, never about what was read or what matters.
       const partial = coverage.account()
-      const account = partial.length === 0 ? undefined : `**Shown in part and not asked for since.** ${partial.slice(0, 3).join("; ")}${partial.length > 3 ? `; and ${partial.length - 3} more` : ""}.`
+      const account = partial.length === 0 ? undefined : `**Shown in part.** ${partial.slice(0, 3).join("; ")}${partial.length > 3 ? `; and ${partial.length - 3} more` : ""}.`
       const stands = `**This observation's data.** ${reference(event.value)}`
       messages.push({
         role: "user",
@@ -644,7 +667,6 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       const invocations = event.items.filter(isInvocation)
       for (const visible of contentEdges(words)) addresses.add(visible.toString())
       const projected = invocations.map((item) => toolCall(argumentBlock(item.argument), item, contexts, tools, resultBytes))
-      for (const item of invocations) if (tools.addressed(item.tool)?.definition.name === "load") coverage.asked("load", jsonValue(argumentBlock(item.argument)))
       for (const visible of projected.flatMap((held) => held.addresses)) addresses.add(visible.toString())
       const calls = projected.map(({ call }, slot) => ({ id: requestId(address, slot), ...call, request: reference(address), argument: reference(invocations[slot]!.argument), target: reference(invocations[slot]!.tool) }))
       for (const item of invocations) { addresses.add(item.argument.toString()); addresses.add(item.tool.toString()) }
@@ -681,7 +703,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
         invocation: id,
         frame: reference(frame.address),
         status: "running",
-        message: `This call successfully started child invocation ${id}. The child is running; this receipt is not its final answer. Its result or execution error will be delivered automatically in a later machine message with invocation "${id}". You do not need to poll or call the routine again to receive it. Calling the routine again starts a separate child, even with identical arguments. Continue any independent work you have. Otherwise, end your assistant turn without tool calls to wait; the machine will resume you when a child result or new input arrives.`,
+        message: "Result delivery is automatic; this receipt acknowledges launch only.",
         }) }] }
         if (request.kind === "output" && request.source === "machine") deliver({ ...message, role: "user", source: "machine" })
         else receipt(message)
@@ -776,7 +798,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   const ambiguous = new Set(conflicts.map(([name]) => name))
   for (const [, candidates] of conflicts) for (const binding of candidates) addresses.add(binding.address.toString())
   if (conflicts.length > 0) messages.push({ role: "user", source: "machine", content: [{ kind: "text", text: `Conflicting tool names are unavailable by name; use call with an exact visible target: ${JSON.stringify(conflicts.map(([name, candidates]) => ({ name, targets: candidates.map(binding => reference(binding.address)) })))}` }] })
-  const offered = [...bindings.values()].filter(binding => !ambiguous.has(binding.definition.name))
+  const offered = [...bindings.values()].filter(binding => !ambiguous.has(binding.definition.name) && (!memoryOnly || PROCESSOR_TOOL_NAMES.has(binding.definition.name)))
   const offeredTools: Context["tools"] = [...offered.map(binding => ({ ...binding.definition, address: reference(binding.address) })), callDefinition]
   for (const tool of offeredTools) if (tool.address !== undefined) addresses.add(tool.address.slice(7))
   const visible = Object.freeze([...addresses].sort())
@@ -804,6 +826,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     tools: Object.freeze(offeredTools.map(tool => Object.freeze(tool))),
     ...(lastGeneration ? { toolChoice: "none" as const } : {}),
     addresses: visible,
+    ...(descriptor.returns === undefined ? {} : { responseSchema: descriptor.returns }),
   })
-  return Object.freeze({ target: invoked.target, context, contexts: Object.freeze(offered.filter(binding => tools.addressed(binding.address) === undefined)), lastGeneration, ...(emptyArgument ? {} : { task: spelledArgument.slice(0, TASK_BYTES) }) })
+  return Object.freeze({ target: invoked.target, context, contexts: Object.freeze(offered.filter(binding => tools.addressed(binding.address) === undefined)), lastGeneration, memoryOnly, ...(emptyArgument ? {} : { task: spelledArgument.slice(0, TASK_BYTES) }) })
 }

@@ -21,6 +21,53 @@ parameters:
       items:
         type: string
       description: Visible references to later operator corrections, in recorded order.
+effects: memory
+wait: true
+returns:
+  type: object
+  additionalProperties: false
+  required:
+    - keep
+    - failed_assumptions
+    - steps
+    - next_action
+  properties:
+    keep:
+      type: array
+      items:
+        type: string
+        pattern: ^sha256:[0-9a-f]{12,64}$
+    failed_assumptions:
+      type: array
+      items:
+        type: object
+        additionalProperties: false
+        required:
+          - assumption
+          - evidence
+        properties:
+          assumption:
+            type: string
+          evidence:
+            type: array
+            items:
+              type: string
+              pattern: ^sha256:[0-9a-f]{12,64}$
+    steps:
+      type: array
+      items:
+        type: object
+        additionalProperties: false
+        required:
+          - action
+          - done_when
+        properties:
+          action:
+            type: string
+          done_when:
+            type: string
+    next_action:
+      type: string
 tools: []
 ---
 Read the original task and ordered operator corrections, then the current state
@@ -34,16 +81,6 @@ Choose a short route using the capabilities and budget actually described. Prefe
 a small experiment when feasibility is uncertain. Explain a tradeoff only when it
 changes the choice. If no feasible route is established, make the next action the
 specific observation or clarification needed, not a promise of completion.
-
-This frame reads Memory only. Do not execute the plan, edit artifacts or delegate
-work. Return exactly one JSON object without a Markdown fence:
-- keep: an array of reference strings to reusable results you actually read.
-- failed_assumptions: an array of objects with assumption (string) and evidence
-  (an array of read reference strings, even for a single reference;
-  an empty array means the assumption remains uncertain).
-- steps: a short ordered array of objects with action and done_when (an observable
-  completion condition). The plan must preserve the original acceptance conditions.
-- next_action: one concrete action the caller can take now.
 
 Return promptly within the shared budget. This is a proposed route; the caller
 executes it and revises it when new observations contradict its assumptions.

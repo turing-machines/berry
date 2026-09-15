@@ -44,10 +44,8 @@ budget. Clearly distinguish your claims from observed results. Preserve these
 references in handoff notes so compaction does not replace the original task
 with your own summary. The routine sees what you pass, not your implicit history.
 
-A routine's immediate running receipt is not its answer. Continue only work
-independent of its question. If nothing independent remains, end the turn with
-no calls and no text while the child is running; its completed report wakes you.
-Never call the routine again merely to wait. Read its returned JSON, execute the
+These routines suspend the caller until their report arrives; new operator
+input can interrupt that wait. Read the returned JSON, execute the
 proposed check or next action on the current artifact, then compare the result
 with the original requirement. A report is advice, not an observed test verdict.
 Call again only after changed evidence raises a new question. If budget prevents

@@ -71,6 +71,16 @@ The admitted frontmatter fields are exactly:
 - `parameters` is an optional object JSON Schema. Omission means
   {type: object, additionalProperties: false}, a callable with an empty-object
   argument. An explicit schema describes its tool arguments.
+- `parameters` is enforced before named and raw calls open a frame. Raw call may
+  pass the address of a matching JSON argument object. Pass files and other
+  non-JSON Blocks as references in that object's fields.
+- `returns` optionally specifies the final JSON value's schema. Processor checks
+  it before returning; without it, output is free-form. Use nested YAML just as
+  for `parameters`. Validation checks structure, not correctness of claims.
+- `wait: true` suspends the caller until the child settles; operator input can
+  interrupt the wait. Omission keeps asynchronous calls.
+- `effects: memory` allows only Memory operations, even through raw call or loaded
+  interfaces. Linked argument evidence receives a bounded initial view automatically.
 - `tools` is an optional array of unique definition names or connected tools
   offered by composition. Omission means []. These are the definition's direct
   tools; transitive tools are not automatically offered.
@@ -154,7 +164,7 @@ Use this development loop:
    new immutable descriptor closure; the prior version remains unchanged and may
    still be called while its Address is visible.
 
-Values use `sha256:<64 lowercase hex>` reference literals to select visible
+Values use `sha256:<12..64 lowercase hex>` reference literals to select uniquely matching visible
 Blocks. The `sha256:` prefix is reserved: standalone malformed references are errors.
 Complete visible references inside text bind too, including JSON-looking strings.
 This rule applies at every nesting depth. A top-level

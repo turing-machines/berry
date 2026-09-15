@@ -33,8 +33,6 @@ than reading the entire message. Never echo reports back to their sender.
 
 {{messaging-work}}
 
-{{result-work}}
-
 Work sent to your caller may continue after this call ends. Do not create children
 for work that must outlive the call. The call owner handles hangup and returns
 the recorded conversation; never invent a successful result for unfinished work.

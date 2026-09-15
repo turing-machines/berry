@@ -3,6 +3,8 @@ import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { ToolDefinition } from "../model.ts"
 import { decodeText } from "./text.ts"
+import { schemaDefinition } from "../utils/schema.ts"
+import type { Json } from "../utils/json.ts"
 
 export const TOOL_NAME_PATTERN = "^[A-Za-z0-9_-]{1,64}$"
 const TOOL_NAME = new RegExp(TOOL_NAME_PATTERN)
@@ -15,7 +17,19 @@ const INDEX_BYTES = 4
 export type ContextDescriptor = ToolDefinition & Readonly<{
   system: Address
   tools: readonly Address[]
-}>
+}> & ContextPolicy
+
+export type ContextPolicy = Readonly<{ effects?: "memory"; wait?: true; returns?: Json }>
+
+export const contextPolicy = (value: Readonly<Record<string, unknown>>): ContextPolicy => {
+  if (value.effects !== undefined && value.effects !== "memory") throw new Error("effects must be memory")
+  if (value.wait !== undefined && value.wait !== true) throw new Error("wait must be true when specified")
+  if (value.returns !== undefined) schemaDefinition(value.returns as Json, "returns")
+  return { ...(value.effects === undefined ? {} : { effects: "memory" as const }), ...(value.wait === true ? { wait: true as const } : {}), ...(value.returns === undefined ? {} : { returns: value.returns as Json }) }
+}
+
+export const contextDefinitionData = (definition: ToolDefinition & ContextPolicy): Uint8Array =>
+  encodeJson({ ...toolDefinition({ name: definition.name, description: definition.description, parameters: definition.parameters }, "context definition"), ...contextPolicy(definition) })
 
 export const toolDefinition = (value: unknown, subject: string): ToolDefinition => {
   const object = jsonObject(value, subject)
@@ -39,9 +53,9 @@ export const toolDefinitionData = (definition: ToolDefinition): Uint8Array =>
  * names as an edge, the same bytes wherever it is appended. */
 export const toolDefinitionAddress = (memory: Memory, definition: ToolDefinition): Address => memory.append(toolDefinitionData(definition), [])
 
-export const contextDescriptorData = (definition: ToolDefinition, system: number): Uint8Array => {
+export const contextDescriptorData = (definition: ToolDefinition & ContextPolicy, system: number): Uint8Array => {
   if (!Number.isSafeInteger(system) || system < 0 || system > 0xffffffff) throw new Error(`${definition.name}: context descriptor system is not a u32`)
-  const encoded = toolDefinitionData(definition)
+  const encoded = contextDefinitionData(definition)
   const data = new Uint8Array(INDEX_BYTES + encoded.length)
   const view = new DataView(data.buffer)
   view.setUint32(0, system)
@@ -60,14 +74,20 @@ export const contextDescriptorAt = (memory: Pick<Memory, "get">, address: Addres
   const system = block.edges[systemIndex]
   if (system === undefined) return undefined
   let definition: ToolDefinition
+  let policy: ContextPolicy
   try {
-    definition = toolDefinition(decodeJson(data.slice(INDEX_BYTES)), `context descriptor ${address}`)
+    const value = jsonObject(decodeJson(data.slice(INDEX_BYTES)), "context descriptor")
+    const { effects, wait, returns, ...tool } = value
+    definition = toolDefinition(tool, `context descriptor ${address}`)
+    policy = contextPolicy({ effects, wait, returns })
+    schemaDefinition(definition.parameters, "parameters")
   } catch { return undefined }
   const text = memory.get(system)
   if (text === undefined) throw new Error(`context descriptor system does not stand: ${system}`)
   try { decodeText(text) } catch { return undefined }
   return Object.freeze({
     ...definition,
+    ...policy,
     system,
     tools: Object.freeze(block.edges.filter((_, index) => index !== systemIndex)),
   })

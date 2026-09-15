@@ -1,0 +1,96 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
+import { ScriptedModel } from "../adapters/models/scripted-model.ts"
+import { compileSeed, seedOffer } from "../composition/seed.ts"
+import { readSource } from "../composition/source.ts"
+import { importBundle, exportBundle } from "../memory/bundle.ts"
+import { readContextDescriptor, contextDescriptorData, toolDefinitionAddress } from "../processor/context-descriptor.ts"
+import { edgeSet } from "../memory/block.ts"
+import { Processor } from "../processor/processor.ts"
+import { appendValue } from "../processor/invocation.ts"
+import { readEvent } from "../processor/record.ts"
+import { reference } from "../processor/references.ts"
+import { schemaDefinition, validateSchema } from "../utils/schema.ts"
+
+test("descriptor contracts reject missing arguments and malformed returns; Memory policy covers raw calls and loaded interfaces", async () => {
+  const source = readSource(new URL("../seed", import.meta.url).pathname)
+  const memory = volatileMemory()
+  const review = importBundle(memory, compileSeed(source, "acceptance", seedOffer(source)))
+  const effect = { definition: { name: "effect", description: "effect", parameters: { type: "object" } }, execute: async () => { throw new Error("must never execute") } }
+  const address = toolDefinitionAddress(memory, effect.definition)
+  const text = memory.append(new TextEncoder().encode("root"), [])
+  const edges = edgeSet([text, review])
+  const root = memory.append(contextDescriptorData({ name: "root", description: "root", parameters: { type: "object" } }, edges.findIndex(edge => edge.equals(text))), edges)
+  const processor = new Processor(memory, { resultBytes: 10000, tools: [effect] })
+  const head = processor.origin(root, appendValue(memory, {}))
+  const free = processor.step(processor.state(head), ScriptedModel.say("An ordinary free-form answer."))
+  assert.equal(readEvent(memory, free).kind, "return", "returns is optional; no schema means no JSON requirement")
+  for (const generation of [ScriptedModel.call("acceptance", {}), ScriptedModel.call("call", { tool: reference(review), argument: {} })]) {
+    const rejected = processor.step(processor.state(head), generation)
+    assert.equal(readEvent(memory, rejected).kind, "rejection")
+    assert.equal(processor.state(rejected).children.length, 0)
+  }
+  const own = processor.origin(review, appendValue(memory, { task: reference(address) }))
+  const raw = processor.step(processor.state(own), ScriptedModel.call("call", { tool: reference(address), argument: {} }))
+  assert.equal(readEvent(memory, raw).kind, "rejection")
+  assert.equal(processor.state(raw).tools.length, 0)
+  const malformed = processor.step(processor.state(own), ScriptedModel.say("not JSON"))
+  assert.equal(readEvent(memory, malformed).kind, "rejection")
+  const valid = processor.step(processor.state(own), ScriptedModel.say(JSON.stringify({ task: reference(address), criteria: [], next_check: null })))
+  assert.equal(readEvent(memory, valid).kind, "return")
+  const cold = volatileMemory()
+  const restored = importBundle(cold, exportBundle(memory, valid))
+  assert.equal(new Processor(cold, { resultBytes: 10000, tools: [effect] }).status(restored), "terminal")
+  assert.equal(readContextDescriptor(cold, review).effects, "memory")
+})
+
+test("a waiting descriptor suspends its caller until a result; operator input interrupts the wait", () => {
+  const memory = volatileMemory()
+  const body = memory.append(new TextEncoder().encode("answer"), [])
+  const child = memory.append(contextDescriptorData({ name: "child", description: "child", parameters: { type: "object" }, wait: true }, 0), [body])
+  const edges = edgeSet([body, child])
+  const root = memory.append(contextDescriptorData({ name: "root", description: "root", parameters: { type: "object" } }, edges.findIndex(edge => edge.equals(body))), edges)
+  const processor = new Processor(memory, { resultBytes: 10000 })
+  const head = processor.origin(root, appendValue(memory, {}))
+  const called = processor.step(processor.state(head), ScriptedModel.call("child", {}))
+  assert.equal(processor.status(called), "waiting")
+  assert.equal(processor.status(processor.input(called, [{ kind: "text", text: "new work" }])), "ready")
+  const frame = processor.state(called).children[0]!.head
+  const done = processor.step(processor.state(frame), ScriptedModel.say("done"))
+  const joined = processor.join(processor.select(called, done), done)
+  assert.equal(processor.status(joined), "ready")
+})
+
+test("argument previews are automatic, bounded and replayable; structured callers can wait for children", () => {
+  const memory = volatileMemory()
+  const body = memory.append(new TextEncoder().encode("answer"), [])
+  const evidence = memory.append(new TextEncoder().encode("Exact selected evidence. " + "界".repeat(10000)), [])
+  const worker = memory.append(contextDescriptorData({ name: "worker", description: "worker", parameters: { type: "object" } }, 0), [body])
+  const edges = edgeSet([body, worker])
+  const root = memory.append(contextDescriptorData({ name: "root", description: "root", parameters: { type: "object" }, returns: { type: "object" } }, edges.findIndex(edge => edge.equals(body))), edges)
+  const processor = new Processor(memory, { resultBytes: 10000 })
+  const origin = processor.origin(root, appendValue(memory, { evidence: reference(evidence) }))
+  const launched = processor.step(processor.state(origin), ScriptedModel.call("worker", { evidence: reference(evidence) }))
+  const child = processor.state(launched).children[0]!.head
+  const context = processor.compile(child)
+  const shown = context.messages.flatMap(message => message.content.flatMap(part => part.kind === "text" && part.text.startsWith("Selected argument evidence") ? [part.text] : []))
+  assert.match(shown.join(""), /Exact selected evidence/)
+  assert.ok(Buffer.byteLength(shown.join("")) <= 4096)
+  const cold = volatileMemory()
+  const copied = importBundle(cold, exportBundle(memory, child))
+  assert.deepEqual(new Processor(cold, { resultBytes: 10000 }).compile(copied), context)
+  const waiting = processor.step(processor.state(launched), { items: [], finishReason: "stop" })
+  assert.equal(processor.status(waiting), "waiting", "an empty wait is not a malformed final report")
+})
+
+test("contracts refuse unsupported constraints and never coerce evidence or accept malformed nested reports", () => {
+  assert.throws(() => schemaDefinition({ type: "object", required: ["x", "x"] }), /unique/)
+  assert.throws(() => schemaDefinition({ type: "string", format: "invented" }), /unsupported/)
+  const schema = { type: "object", additionalProperties: false, required: ["rows"], properties: { rows: { type: "array", minItems: 1, items: { type: "integer", minimum: 0 } } } }
+  schemaDefinition(schema)
+  assert.throws(() => validateSchema({ rows: ["1"] }, schema), /integer/)
+  assert.throws(() => validateSchema({ rows: [1], extra: true }, schema), /not allowed/)
+  assert.throws(() => validateSchema({ rows: [-1] }, schema), /minimum/)
+  validateSchema({ rows: [0, 1] }, schema)
+})

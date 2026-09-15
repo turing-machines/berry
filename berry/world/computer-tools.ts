@@ -130,6 +130,7 @@ export class ComputerTools {
   readonly #computer: Computer
   readonly #outputBytes: number
   readonly #attachments = new Map<string, ProcessAttachment>()
+  readonly #borrowed = new WeakSet<ProcessAttachment>()
   readonly #foreground = new Set<ProcessAttachment>()
   readonly #ended = new Set<string>()
   readonly #effects = new Map<string, Promise<Address>>()
@@ -171,6 +172,20 @@ export class ComputerTools {
   /** Resolves once the computer's standing processes are attached; the tools wait for it before naming one. */
   get revived(): Promise<void> {
     return this.#revived
+  }
+
+  /** One consumer holds a process's input and output cursor for an operation.
+   * Protocol modules compose these same atoms without owning another reader. */
+  async withProcess<T>(name: string, operation: (attachment: ProcessAttachment, id: string) => Promise<T>): Promise<T> {
+    await this.#revived
+    const attachment = await this.#attachment(name)
+    const id = [...this.#attachments.entries()].find(([, held]) => held === attachment)![0]
+    if (this.#borrowed.has(attachment)) throw new Error(`process is in use: ${id}`)
+    this.#borrowed.add(attachment)
+    try { return await operation(attachment, id) }
+    finally {
+      this.#borrowed.delete(attachment)
+    }
   }
 
   /** The process is the computer's: shutdown stops the foreground lines it interrupts and lets every attachment go; a
@@ -227,6 +242,7 @@ export class ComputerTools {
       const standing = await attachment.standing()
       if (this.#attachments.get(process) !== attachment) continue
       if (!attachment.exited) { entries.push({ ...named, state: "running", ...standing }); continue }
+      if (this.#borrowed.has(attachment)) continue
       const exit = attachment.exit
       const { ms, outputBytes } = standing
       entries.push({ ...named, state: "exited", ...(exit === undefined ? {} : { code: exit.code, signal: exit.signal }), ms, outputBytes, ...(attachment.journal === undefined ? {} : { journal: attachment.journal }) })
@@ -421,28 +437,27 @@ export class ComputerTools {
       definition,
       execute: (memory, invocation, signal) => this.#once(invocation, async () => {
         const args = stdinArguments(memory, invocation.argument, argumentObject(memory, invocation.argument, definition), this.#owners)
-        await this.#revived
-        const attachment = await this.#attachment(args.process)
-        const id = [...this.#attachments.entries()].find(([, held]) => held === attachment)![0]
-        let bytes: Uint8Array = new Uint8Array()
-        let newlineAppended = false
-        if (args.text !== undefined) {
-          newlineAppended = !args.end && !args.text.endsWith("\n")
-          bytes = encodeUtf8(newlineAppended ? `${args.text}\n` : args.text)
-        }
-        if (args.from !== undefined) {
-          const block = memory.get(args.from)
-          if (block === undefined) throw new Error(`stdin source does not stand: ${args.from}`)
-          bytes = block.data()
-        }
-        const exited = attachment.exited
-        const written = await attachment.write(bytes, args.end, signal)
-        // A released line is a job whose end is wanted: read it to its exit by default, within the foreground wall.
-        // A wait to the exit waits the run's clock by default, for a released line and a spawned process alike: one
-        // call reads a job to its end (caffe-cifar-10 2026-09-09: 48 ls and ps probes after one stdin returned running).
-        const observation = await attachment.observe(withinRun(args.waitMs ?? (attachment.line || args.until === "exit" ? invocation.remainingMs ?? COMMAND_WALL_MS : STDIN_WAIT_MS), invocation), signal, args.until ?? (attachment.line ? "exit" : "output"))
-        this.#settle(id, observation.state)
-        return observed(memory, id, observation, { written, ...(newlineAppended && written > 0 ? { newlineAppended: true } : {}), ...(exited && bytes.length > 0 ? { note: "the process had exited before this input; nothing was written, and its exit is delivered here" } : {}) })
+        return this.withProcess(args.process, async (attachment, id) => {
+          let bytes: Uint8Array = new Uint8Array()
+          let newlineAppended = false
+          if (args.text !== undefined) {
+            newlineAppended = !args.end && !args.text.endsWith("\n")
+            bytes = encodeUtf8(newlineAppended ? `${args.text}\n` : args.text)
+          }
+          if (args.from !== undefined) {
+            const block = memory.get(args.from)
+            if (block === undefined) throw new Error(`stdin source does not stand: ${args.from}`)
+            bytes = block.data()
+          }
+          const exited = attachment.exited
+          const written = await attachment.write(bytes, args.end, signal)
+          // A released line is a job whose end is wanted: read it to its exit by default, within the foreground wall.
+          // A wait to the exit waits the run's clock by default, for a released line and a spawned process alike: one
+          // call reads a job to its end (caffe-cifar-10 2026-09-09: 48 ls and ps probes after one stdin returned running).
+          const observation = await attachment.observe(withinRun(args.waitMs ?? (attachment.line || args.until === "exit" ? invocation.remainingMs ?? COMMAND_WALL_MS : STDIN_WAIT_MS), invocation), signal, args.until ?? (attachment.line ? "exit" : "output"))
+          this.#settle(id, observation.state)
+          return observed(memory, id, observation, { written, ...(newlineAppended && written > 0 ? { newlineAppended: true } : {}), ...(exited && bytes.length > 0 ? { note: "the process had exited before this input; nothing was written, and its exit is delivered here" } : {}) })
+        })
       }),
     }
   }
@@ -458,16 +473,15 @@ export class ComputerTools {
       execute: (memory, invocation) => this.#once(invocation, async () => {
         const args = argumentObject(memory, invocation.argument, definition)
         exactArguments(args, ["process"], [], "stop", this.#owners)
-        await this.#revived
-        const attachment = await this.#attachment(processName(args["process"]))
-        const id = [...this.#attachments.entries()].find(([, held]) => held === attachment)![0]
-        const observation = await attachment.stop()
-        this.#settle(id, "exited")
-        // The stop's receipt names the files the process wrote since its launch or release, as a line's does.
-        const after = await this.#workspace?.survey()
-        const changes = attachment.survey !== undefined && after !== undefined ? await this.#workspace!.absorb(memory, attachment.survey, after) : undefined
-        const moved = changes !== undefined && changes.created.length + changes.changed.length + changes.removed.length > 0
-        return observed(memory, id, observation, moved ? { files: filesJson(changes!), note: filesWords(changes!).replace(/^the line /, "the process ") } : {}, fileEdges(changes))
+        return this.withProcess(processName(args["process"]), async (attachment, id) => {
+          const observation = await attachment.stop()
+          this.#settle(id, "exited")
+          // The stop's receipt names the files the process wrote since its launch or release, as a line's does.
+          const after = await this.#workspace?.survey()
+          const changes = attachment.survey !== undefined && after !== undefined ? await this.#workspace!.absorb(memory, attachment.survey, after) : undefined
+          const moved = changes !== undefined && changes.created.length + changes.changed.length + changes.removed.length > 0
+          return observed(memory, id, observation, moved ? { files: filesJson(changes!), note: filesWords(changes!).replace(/^the line /, "the process ") } : {}, fileEdges(changes))
+        })
       }),
     }
   }

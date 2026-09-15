@@ -42,7 +42,7 @@ test("update barrier preserves history, refuses new admission and releases throu
   const root = fileURLToPath(new URL("..", import.meta.url))
   const probe = spawnSync(process.execPath, ["--permission", `--allow-fs-read=${root}`, `--allow-fs-read=${state}`, join(root, "composition", "runtime-probe.ts"), state], { env: {}, encoding: "utf8", timeout: 10_000 })
   assert.equal(probe.status, 0, probe.stderr)
-  assert.deepEqual(JSON.parse(probe.stdout), { version: 1, compatible: true, storage: 1, head })
+  assert.deepEqual(JSON.parse(probe.stdout), { version: 1, compatible: true, storage: 2, head })
   assert.deepEqual(readdirSync(join(state, "blocks")), files)
   assert.deepEqual(await runtime.prepareUpdate(), { ready: true })
   assert.equal(runtime.activity.busy, true, "idle parking cannot retire a runtime held for an update")
@@ -70,6 +70,19 @@ test("an incompatible stored format is refused before identity or graph mutation
   const probe = spawnSync(process.execPath, ["--permission", `--allow-fs-read=${root}`, `--allow-fs-read=${directory}`, join(root, "composition", "runtime-probe.ts"), directory], { env: {}, encoding: "utf8", timeout: 10_000 })
   assert.equal(probe.status, 1)
   assert.deepEqual(JSON.parse(probe.stdout), { version: 1, compatible: false })
+  assert.deepEqual(readdirSync(directory), ["runtime-format.json"])
+})
+
+test("descriptor contracts upgrade the writer requirement without changing prior graph data", t => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-format-upgrade-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const marker = join(directory, "runtime-format.json")
+  writeFileSync(marker, '{"storage":1}')
+  const compatibility = new RuntimeCompatibility(directory)
+  assert.equal(compatibility.inspect().storage, 2)
+  assert.equal(readFileSync(marker, "utf8"), '{"storage":1}', "inspection never upgrades the writer")
+  compatibility.open()
+  assert.equal(readFileSync(marker, "utf8"), '{"storage":2}', "an older writer must refuse contract-bearing history")
   assert.deepEqual(readdirSync(directory), ["runtime-format.json"])
 })
 

@@ -17,7 +17,7 @@ import { checkDeep } from "../scripts/deep-check.ts"
 import { deepArgument, scriptedDeep } from "../scripts/deep-scripted.ts"
 import { deepScenarios, prepareDeep } from "../scripts/deep-workload.ts"
 import { prepareResult, resultScenarios } from "../scripts/result-workload.ts"
-import { decodeJson, isJsonObject, jsonObject } from "../utils/json.ts"
+import { isJsonObject, jsonObject } from "../utils/json.ts"
 import { evalValue, presentedResult, speechValue, resultMessages, pendingCalls } from "../scripts/eval-value.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 
@@ -47,16 +47,14 @@ test("a pipeline descriptor reports a missing dependency and retries only the re
   const report = checkDeep(memory, machine, trace, scenario)
   assert.ok(injected)
   assert.equal(report.ok, true, JSON.stringify(report.errors))
-  assert.equal(report.framesByTask.transform, 2)
+  assert.equal(report.framesByTask.transform, 1, "the missing dependency is rejected without spending a child generation")
   assert.equal(report.framesByTask.producer_4, 1)
   assert.equal(report.framesByTask.audit, 1)
   const errors = machine.trace().events.flatMap(({ event }) => {
-    if (event.kind !== "return") return []
-    const value = speechValue(decodeJson(memory.get(event.value)!.data()))
-    return isJsonObject(value) && value.error !== undefined ? [value.error] : []
+    return event.kind === "rejection" ? [event.reason] : []
   })
-  assert.deepEqual(errors, ["missing argument: previous; retry this stage with the preceding successful result address"])
-  assert.equal(report.failures.length, 0, "a descriptor's input error is its own result, not an executor fault")
+  assert.deepEqual(errors, ["transform arguments: missing required field previous"])
+  assert.equal(report.failures.length, 0, "invalid arguments are a repairable admission rejection")
 })
 
 test("result failure fixtures resume from only their Bundle and visible evidence", async () => {

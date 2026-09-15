@@ -505,7 +505,7 @@ export class FileTools {
     const name = "read_file"
     const definition: ToolDefinition = {
       name,
-      description: "Read one workspace file into immutable graph memory. The returned value is always the exact whole file and its Address; start_line and end_line (line numbers, 1-based, inclusive) show a window of a text file, the first 200 lines from start_line when end_line is absent, and the shown window states the next range. An image file (PNG, JPEG, GIF, WebP, BMP) reaches you as the picture itself when your model sees images, so look at it here rather than through pixel code; a text-only model receives its type and size.",
+      description: "Read one workspace file into immutable graph memory. Text and binary results name the exact whole file. With the composed PDF reader, the result is extracted text whose header links the exact original PDF: use that source reference to copy or publish the PDF. start_line and end_line are 1-based inclusive lines of the returned text; end_line defaults to 200 lines from start_line. Windows include the next range. Images reach image-capable models as pictures; other models receive type and size.",
       parameters: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" }, start_line: { type: "integer", minimum: 1 }, end_line: { type: "integer", minimum: 1 } } },
     }
     const lineWindow = readFileLines

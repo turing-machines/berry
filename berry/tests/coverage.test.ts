@@ -31,7 +31,7 @@ const land = (processor: Processor, head: Address, tool: string, args: Record<st
   return pending.status === "waiting" ? processor.result(called, pending.tools[0]!.request, pending.tools[0]!.slot, value) : called
 }
 
-test("presentation coverage: a stream shown as its head is named at the tail until a load asks for more of it", () => {
+test("presentation coverage retains incomplete streams until their actual bytes have been offered", () => {
   const memory = volatileMemory()
   const processor = new Processor(memory, { resultBytes: 1_000_000, tools: [probe] })
   const origin = processor.origin(descriptor(memory, "root", [probe]), appendValue(memory, {}))
@@ -39,9 +39,23 @@ test("presentation coverage: a stream shown as its head is named at the tail unt
   const receipt = appendValue(memory, { ok: true, exitCode: 0, stdout: { address: reference(big), bytes: 20000, shown: "the first 1024 characters of 20000 bytes", head: "line\n".repeat(205).slice(0, 1024) }, stderr: "" })
   const shown = processor.observation(land(processor, origin, "probe", {}, receipt), sample(memory))
   // The window speaks short: the account spells the address as the window does.
-  assert.match(account(processor, shown) ?? "", /^\*\*Shown in part and not asked for since\.\*\* sha256:[0-9a-f]{12} \(20000 bytes; the first 1024 characters shown; load \{from\} reads on\)\.$/)
-  const after = processor.observation(land(processor, shown, "load", { from: reference(big), start_line: 1, end_line: 20 }, appendValue(memory, "the page")), sample(memory))
-  assert.equal(account(processor, after), undefined, "a load of the address is the ask; the account no longer names it")
+  assert.match(account(processor, shown) ?? "", /^\*\*Shown in part\.\*\* sha256:[0-9a-f]{12} \(20000 bytes; the first 1024 characters shown; load \{from\} reads on\)\.$/)
+  const after = processor.observation(land(processor, shown, "load", { from: reference(big), start_line: 1, end_line: 20 }, big), sample(memory))
+  assert.ok(account(processor, after), "a partial load does not establish whole-stream coverage")
+  const whole = processor.observation(land(processor, after, "load", { from: reference(big) }, big), sample(memory))
+  assert.equal(account(processor, whole), undefined)
+})
+
+test("coverage never combines different file versions with equal line counts", () => {
+  const memory = volatileMemory()
+  const fileTools = new FileTools({ read: () => undefined, write: () => undefined }, { bytes: 10000, entries: 10, depth: 2 }).tools
+  const processor = new Processor(memory, { resultBytes: 10000, tools: fileTools })
+  const origin = processor.origin(descriptor(memory, "root", fileTools), appendValue(memory, {}))
+  const a = memory.append(new TextEncoder().encode("a\nb\nc\nd\n"), [])
+  const b = memory.append(new TextEncoder().encode("w\nx\ny\nz\n"), [])
+  const first = land(processor, origin, "read_file", { path: "x", start_line: 1, end_line: 2 }, a)
+  const second = processor.observation(land(processor, first, "read_file", { path: "x", start_line: 3, end_line: 4 }, b), sample(memory))
+  assert.match(account(processor, second) ?? "", /lines 3:4 shown/)
 })
 
 test("presentation coverage: a file read in windows is named with the union of its windows until they cover it", () => {
@@ -54,9 +68,9 @@ test("presentation coverage: a file read in windows is named with the union of i
   const origin = processor.origin(descriptor(memory, "root", fileTools), appendValue(memory, {}))
   const file = memory.append(bytes, [])
   const first = processor.observation(land(processor, origin, "read_file", { path: "a.txt", start_line: 1 }, file), sample(memory))
-  assert.equal(account(processor, first), `**Shown in part and not asked for since.** a.txt (541 lines; lines 1:200 shown; read_file {"path":"a.txt","start_line":201} reads on).`)
+  assert.equal(account(processor, first), `**Shown in part.** a.txt (541 lines; lines 1:200 shown; read_file {"path":"a.txt","start_line":201} reads on).`)
   const second = processor.observation(land(processor, first, "read_file", { path: "a.txt", start_line: 190, end_line: 400 }, file), sample(memory))
-  assert.equal(account(processor, second), `**Shown in part and not asked for since.** a.txt (541 lines; lines 1:400 shown; read_file {"path":"a.txt","start_line":401} reads on).`, "overlapping windows merge")
+  assert.equal(account(processor, second), `**Shown in part.** a.txt (541 lines; lines 1:400 shown; read_file {"path":"a.txt","start_line":401} reads on).`, "overlapping windows merge")
   const whole = processor.observation(land(processor, second, "read_file", { path: "a.txt", start_line: 401, end_line: 600 }, file), sample(memory))
   assert.equal(account(processor, whole), undefined, "the windows cover the file: nothing is shown in part")
 })

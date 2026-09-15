@@ -148,6 +148,7 @@ export const invocationMetadata = (call: NonNullable<Extract<ContextMessage, { r
 
 export type Context = Readonly<{
   request: string
+  responseSchema?: Json
   /** Raw system instructions and argument; only a model adapter renders their address labels. */
   system: string
   systemAddress?: string
@@ -159,9 +160,10 @@ export type Context = Readonly<{
   addresses: readonly string[]
 }>
 
-export const contextInstructions = (context: Pick<Context, "system" | "systemAddress" | "argument" | "addresses">, format: AddressFormat = "line"): string => [
+export const contextInstructions = (context: Pick<Context, "system" | "systemAddress" | "argument" | "addresses" | "responseSchema">, format: AddressFormat = "line"): string => [
   ...(context.systemAddress === undefined ? [context.system] : [MEMORY_CONTEXT_INSTRUCTIONS, renderBlock(context.systemAddress, context.system, context.addresses, format)]),
   ...(context.argument === undefined ? [] : [`${context.argument.notice}\n${renderBlock(context.argument.address, context.argument.text, context.addresses, format)}`]),
+  ...(context.responseSchema === undefined ? [] : [`Return one JSON value matching this validated result schema, without a Markdown fence:\n${JSON.stringify(context.responseSchema)}`]),
 ].join("\n\n")
 
 export const toolDescription = (tool: Context["tools"][number], visible: readonly string[] = [], format: AddressFormat = "line"): string =>

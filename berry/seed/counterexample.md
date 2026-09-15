@@ -26,6 +26,45 @@ parameters:
       items:
         type: string
       description: Visible references to checks already performed and their results.
+effects: memory
+wait: true
+returns:
+  type: object
+  additionalProperties: false
+  required:
+    - cases
+    - next_check
+  properties:
+    cases:
+      type: array
+      items:
+        type: object
+        additionalProperties: false
+        required:
+          - condition
+          - input
+          - expected
+          - check
+          - reason
+          - evidence
+        properties:
+          condition:
+            type: string
+          input: {}
+          expected: {}
+          check:
+            type: string
+          reason:
+            type: string
+          evidence:
+            type: array
+            items:
+              type: string
+              pattern: ^sha256:[0-9a-f]{12,64}$
+    next_check:
+      type:
+        - string
+        - "null"
 tools: []
 ---
 Read the original task and ordered operator corrections before inspecting the
@@ -39,15 +78,6 @@ Derive expected outcomes from the original requirement, independently of the
 candidate's algorithm. Do not add requirements for unsupported inputs or invent
 a hidden verifier. Name ambiguity when the task does not determine an outcome.
 Use existing evidence; do not repeat a covered case unless its artifact changed.
-
-This frame reads Memory only. It does not run the proposed cases, edit artifacts
-or delegate work. Return exactly one JSON object without a Markdown fence:
-- cases: an array of objects with condition, input (a concrete value or setup), expected,
-  check (how to run and compare), reason (why existing checks may miss this),
-  and evidence (an array of relevant reference strings actually read, even when
-  there is only one reference).
-- next_check: the highest-value proposed case to execute, or null when no useful
-  uncovered case can be justified from the supplied material.
 
 Keep the set small and return within the shared budget. A proposed counterexample
 is not an observed failure; the caller must run it on the current artifact.

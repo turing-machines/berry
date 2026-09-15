@@ -1,7 +1,7 @@
 import { encodeUtf8 } from "../utils/utf8.ts"
 import type { RelocatableBlock, RelocatableGraph } from "./link.ts"
 import type { ToolDefinition } from "../model.ts"
-import { toolDefinitionData } from "../processor/context-descriptor.ts"
+import { toolDefinitionData, contextDefinitionData } from "../processor/context-descriptor.ts"
 import { sourceFence, type SourceFence, type ContextDescriptorSource, type SourceSet } from "./source-format.ts"
 
 const systemSymbol = (name: string): string => `${name}\u0000system`
@@ -104,7 +104,7 @@ const bodyParts = (descriptor: ContextDescriptorSource, source: SourceSet): Read
 const target = (descriptor: ContextDescriptorSource, source: SourceSet): RelocatableBlock => {
   const system = systemSymbol(descriptor.name)
   return Object.freeze({
-    data: Object.freeze([{ symbol: system, value: "index" as const }, toolDefinitionData(descriptor)]),
+    data: Object.freeze([{ symbol: system, value: "index" as const }, contextDefinitionData(descriptor)]),
     edges: Object.freeze([system, ...descriptor.tools.map((name) => source.has(name) ? name : toolSymbol(name))]),
   })
 }

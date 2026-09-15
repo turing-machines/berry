@@ -26,6 +26,50 @@ parameters:
       items:
         type: string
       description: Visible references to previous changes and their observed results, in order.
+effects: memory
+wait: true
+returns:
+  type: object
+  additionalProperties: false
+  required:
+    - facts
+    - hypotheses
+    - next_check
+  properties:
+    facts:
+      type: array
+      items:
+        type: object
+        additionalProperties: false
+        required:
+          - observation
+          - evidence
+        properties:
+          observation:
+            type: string
+          evidence:
+            type: array
+            items:
+              type: string
+              pattern: ^sha256:[0-9a-f]{12,64}$
+    hypotheses:
+      type: array
+      items:
+        type: object
+        additionalProperties: false
+        required:
+          - cause
+          - prediction
+          - check
+        properties:
+          cause:
+            type: string
+          prediction:
+            type: string
+          check:
+            type: string
+    next_check:
+      type: string
 tools: []
 ---
 Read the original task and ordered operator corrections, then the failure and
@@ -42,15 +86,7 @@ Account for changed inputs, artifact versions, execution paths and environment.
 If evidence identifies a cause, explain the causal link and the narrow repair
 to test. Otherwise say what is unknown instead of presenting a guess as a fix.
 
-This frame reads Memory only. Do not execute commands, edit artifacts or delegate
-work. Return promptly within the shared budget. Return exactly one JSON object
-without a Markdown fence:
-- facts: an array of objects with observation (string) and evidence (an array
-  of reference strings actually read, even when there is only one reference).
-- hypotheses: an array of objects with cause, prediction and check (strings).
-  Different repairs for the same cause are not competing causal hypotheses.
-- next_check: one discriminating experiment, including how its outcomes change
-  the diagnosis, or a request for a specific missing observation.
+Return promptly within the shared budget.
 
 The caller runs the experiment and decides from its receipt. Your explanation
 is a hypothesis until supported by an observation; a successful return is not

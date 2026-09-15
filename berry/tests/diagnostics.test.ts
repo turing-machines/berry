@@ -320,11 +320,11 @@ test("workflow accepts alternate paths and wording but rejects an incorrect fina
       if (name === "workflow") {
         if (results.length === 0) return ScriptedModel.bundle({ tool: "alpha_worker", args: {} }, { tool: "beta_worker", args: {} })
         if (results.length === 2) return ScriptedModel.call("reducer", { results: ["ALPHA_COMPLETE", "BETA_COMPLETE"] })
-        if (results.length === 3 && variant === "late-rejected-retry") return ScriptedModel.call("reducer", { reject: true })
+        if (results.length === 3 && variant === "late-rejected-retry") return ScriptedModel.call("reducer", { results: [] })
         if (results.length === (variant === "late-rejected-retry" ? 4 : 3)) return ScriptedModel.call("store", { value: { label: variant === "wrong-bytes" ? "wrong" : "WORKFLOW_ARTIFACT", results: variant === "wrong-edges" ? [] : variant === "wrapped-results" ? { item: results.map((result) => result.address) } : results.slice(0, 3).map((result) => result.address) } })
         return ScriptedModel.say("Extra explanation. WORKFLOW_COMPLETE")
       }
-      if (name === "reducer") return ScriptedModel.say(variant === "wrong-reducer" || context.messages[0]!.content.some(part => part.kind === "text" && part.text.includes('"reject":true')) ? "REDUCER_REJECTED" : "REDUCER_COMPLETE")
+      if (name === "reducer") return ScriptedModel.say(variant === "wrong-reducer" || context.system.includes('"results":[]') ? "REDUCER_REJECTED" : "REDUCER_COMPLETE")
       if (name.endsWith("_worker")) {
         const branch = name.split("_")[0]!
         return results.length === 0 ? ScriptedModel.bundle({ tool: `${branch}_shared`, args: {} }, { tool: `${branch}_private`, args: {} }) : ScriptedModel.say(`${branch.toUpperCase()}_COMPLETE`)

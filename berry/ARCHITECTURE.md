@@ -21,6 +21,9 @@ models or installing tools. Participating writers establish their format require
 before writes; checkpoints preserve that requirement. Unsupported formats fail
 without resetting history. This guard cannot make older, nonparticipating binaries
 safe downgrade targets.
+Storage requirement 2 adds descriptor contracts. This reader accepts requirement
+1 history; writer admission upgrades the requirement before writing contract-bearing
+descriptors. Read-only inspection never upgrades or rewrites the graph.
 
 Update preparation is shared by local and hosted Composition. It refuses active
 calls, generations, Computer processes and unsettled executable work. Once ready,
@@ -670,12 +673,12 @@ A ContextDescriptor is not a Memory species. It is the Processor's contextual de
 of an ordinary Block selected as an execution target:
 
 ```text
-ContextDescriptor = ToolDefinition x system-edge x finite-set(ContextDescriptor Address)
+ContextDescriptor = ToolDefinition x optional-contract x system-edge x finite-set(ContextDescriptor Address)
 ToolDefinition = { name, description, parameters }
 ```
 
 ContextDescriptor data is `u32be system-edge-index`, then the canonical JSON form
-of its ToolDefinition. No tag, magic, or version is present: selection as an
+of its ToolDefinition and optional contract fields. No tag, magic, or version is present: selection as an
 execution target supplies the decoder. The indexed edge must stand as UTF-8
 text. Decoding checks that this mandatory edge exists before interpreting the
 JSON definition; ordinary data with no such edge requires no JSON parse.
@@ -698,6 +701,25 @@ recursion needs no such cycle: an already-standing ContextDescriptor Address
 may be passed in an argument and invoked through raw `call` when visible.
 Each invocation opens a new frame; its argument and execution events refer to
 already-standing Blocks, so Memory remains a DAG.
+
+Descriptor contracts are model-independent. JSON matching `parameters`
+is required before either a named or raw call opens a frame. An existing argument
+Block retains its exact identity; files and other non-JSON Blocks are passed as
+references in its fields. `returns` is an optional portable
+JSON Schema for the final JSON text. The compiler presents it to the Model, and
+Processor refuses a malformed return before joining it. Omission retains ordinary
+free-form output. Schema validation establishes shape, never semantic correctness.
+Unsupported validation keywords fail at definition time rather than being ignored.
+
+`effects: memory` restricts admitted calls to the Processor's Memory operations,
+including through raw call and after loading another descriptor. Context selection
+cannot broaden the invocation's original restriction. Every child presents
+the argument's linked Blocks as data within 4 KiB or the result-byte budget,
+whichever is smaller, retaining their addresses for further reads.
+`wait: true` suspends the caller until that
+invocation settles; new input releases the wait. Other calls remain asynchronous.
+All these properties are carried by immutable descriptors and replayed from the
+graph. There is no policy registry or seed-name dispatch in Processor.
 
 ## 9. Execution record
 
@@ -2078,11 +2100,12 @@ outlives the run's return: a tool that waits sees the remaining clock less the
 reserve and bounds its wait by it, so a line released at its wall still leaves
 the frame its last generation. Presentation coverage rides the same tail: in
 the one pass that projects the window, from its base, the compiler notes what
-the computation was shown in part and never asked for more of, a stream past
-the inline bound shown as its head (a later load of the address is the ask)
+the computation was shown in part, a stream past
+the inline bound shown as its head (only actual presented ranges extend coverage)
 and a file read in windows shorter than itself (the union of the windows shown
 stands, a later read_file extends it), and states it in one bounded line,
-"shown in part and not asked for since", with the road on; a fact about what
+"shown in part", with the road on; coverage is keyed by the full immutable
+content identity, so equal-sized versions never combine. This is a fact about what
 was offered, never about what was read, understood or needed, at no read of
 its own, and a child's coverage never transfers to its caller
 (`processor/coverage.ts`). The task stands in the system region: the
@@ -2722,6 +2745,9 @@ Receipt projection lives in
 world/receipt.ts; the tools, their grammar and the process table in
 world/computer-tools.ts; the host's journal, group and priority in
 adapters/computer/host-computer.ts.
+ComputerTools offers exclusive, scoped access to an existing attachment's atoms.
+Protocol modules and ordinary stdin/stop share that exclusion. Neither Computer,
+ProcessAttachment nor stdin interprets a protocol, JSON framing or request IDs.
 
 The process is the computer's. A process the machine starts belongs to the
 computer it runs on, as a file the machine writes does; a ProcessAttachment owns
@@ -3080,13 +3106,21 @@ control; it is not machine history. The browser-work source owns browser
 operation instructions and the direct browser tool edge; screen-work owns
 application publication and interaction teaching. Browser automation uses the
 pinned Playwright MCP server over a generic stdio client program in seed/mcp.
-Composition supplies only executable paths BERRY_MCP_CLIENT and BERRY_BROWSER_SERVER
-to Computer. Ordinary spawn, stdin and stop launch, drive and end that process;
+Composition supplies executable paths BERRY_MCP_CLIENT and BERRY_BROWSER_SERVER
+to Computer. Ordinary spawn and stop launch and end that process;
 loading the descriptor does not start it or install software. The client discovers
 the foreign catalog, describes schemas and dispatches serial MCP calls in one
 persistent session. Foreign tools never become machine bindings. The client's
-JSON-line interface replaces the legacy gateway's extra local socket: stdin is
-already an owned, journaled process channel. Image/audio payloads become ordinary
+JSON-line interface uses the existing owned, journaled stdio channel.
+The separate world/mcp module aggregates ComputerTools and ProcessAttachment's
+write/observe/stop atoms through exclusive access. It assigns the invocation's
+identity, frames the request, waits through output pauses for its matching reply
+under one deadline, and never replays an uncertain dispatch. One graph request
+shares one effect. Truncated, lost or timed-out responses close that connection
+and report an indeterminate outcome. No second process table, event reader,
+launch implementation or shell is introduced. Foreign names are literal;
+schema lookup uses the explicit describe field, never a guessed tool alias.
+Image/audio payloads become ordinary
 workspace files. Every call result, including a small one, is saved as complete
 JSON with exact text and binary file references; its reply carries the path and
 byte count separately from the foreign result. Oversized results project only

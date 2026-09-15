@@ -125,7 +125,7 @@ test("observation args retain exact values without adding or interpreting metada
   const memory = volatileMemory()
   const processor = new Processor(memory, options)
   const worker = descriptor(memory, "worker")
-  const values = [null, false, 0, "hello", [], {}, { address: "user address", value: { n: 3 } }]
+  const values = [null, false, 0, "hello", [], {}, { address: "user address", value: { n: 3 } }].map(value => ({ value }))
   const origin = processor.origin(descriptor(memory, "root"), appendValue(memory, { worker: reference(worker) }))
   const launched = processor.step(processor.state(origin), ScriptedModel.bundle(...values.map(argument => ({
     tool: "call", args: { tool: reference(worker), argument },

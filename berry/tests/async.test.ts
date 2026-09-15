@@ -82,9 +82,7 @@ test("routine receipts allow new calls, independent work and per-arrival resumpt
     const receipt = JSON.parse((receipts[0]!.content[0] as { text: string }).text)
     assert.equal(receipt.invocation, call.id)
     assert.equal(receipt.status, "running")
-    assert.ok(receipt.message.includes(call.id), "launch explanation identifies the expected completion")
-    assert.match(receipt.message, /delivered automatically/)
-    assert.match(receipt.message, /without tool calls/)
+    assert.match(receipt.message, /delivery is automatic/)
   }
   const cold = volatileMemory()
   const head = importBundle(cold, machine.export())

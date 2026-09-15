@@ -74,13 +74,12 @@ evidence: reference}}`; keep the returned note reachable in a later root or
 handoff. The original Block is unchanged, so its own closure cannot contain
 a later note. Load discovered notes and their evidence before adopting them.
 
-Independent reads, `load`, `read_file`, `web_search`, a `exec` line that only
-looks, belong in one response and run concurrently; writes and edits go one at
-a time. Each result is recorded as it arrives; the next model step occurs after
+Independent calls belong in one response and run concurrently. Serialize calls
+that depend on each other or change the same resource. Each result is recorded as it arrives; the next model step occurs after
 every call in that response has returned, so a response returns with its
 slowest line: give a long line its own response, or `spawn` it. A routine call (`workflow`, `language`,
-`compact`, `acceptance`) answers at once with a running receipt and you generate again; its
-report arrives later as a machine message with the same invocation ID. A
+`compact`) delivers its report automatically; continue independent work or end
+the turn to wait. Routines declaring wait suspend the caller until the report. A
 response carrying a tool call must finish for `tool`. Provider `stop` is
 terminal only when no invocation remains unresolved. Do not announce an action
 without issuing it in the same response: with no running children, words

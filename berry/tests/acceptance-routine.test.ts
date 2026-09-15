@@ -93,7 +93,7 @@ test("production Composition boots the complete shell seed and shared routine te
     const exports = readContextDescriptor(restored, computer).tools
     const bindings = exports.map(address => ({ definition: toolDefinition(decodeJson(restored.get(address)!.data()), "computer tool"), execute: async () => { throw new Error("fixture must not execute the host") } }))
     const browserBindings = readContextDescriptor(restored, browser).tools.map(address => ({ definition: toolDefinition(decodeJson(restored.get(address)!.data()), "browser tool"), execute: async () => { throw new Error("fixture must not execute the browser") } }))
-    assert.deepEqual(browserBindings.map(binding => binding.definition.name), ["browser"])
+    assert.deepEqual(browserBindings.map(binding => binding.definition.name).sort(), ["browser", "mcp"])
     assert.deepEqual(readContextDescriptor(restored, screen).tools, [])
     const processor = new Processor(restored, { resultBytes: 16_384, tools: [...bindings, ...browserBindings] })
     const requested = processor.step(processor.state(head), ScriptedModel.call("load", { from: reference(computer) }))

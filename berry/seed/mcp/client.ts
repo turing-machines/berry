@@ -117,7 +117,7 @@ export class McpClient {
 
   async #receive(): Promise<void> {
     for await (const line of lines(this.#child.stdout, WIRE_BYTES)) {
-      const value: unknown = parseJson(line)
+      const value: unknown = parseJson(line, { repair: false })
       if (!isJsonObject(value) || value["jsonrpc"] !== "2.0") throw new Error("Invalid MCP JSON-RPC message")
       if (typeof value["method"] === "string") {
         if (value["method"] === "notifications/tools/list_changed") this.#catalog = undefined
@@ -232,7 +232,7 @@ export class McpClient {
     let id: Json = null
     let dispatched = false
     try {
-      const input: unknown = parseJson(line)
+      const input: unknown = parseJson(line, { repair: false })
       if (!isJsonObject(input)) throw new Error("Send {id,tool,args}, {id,describe}, or {id} to list tools")
       const candidate = input["id"]
       if (!(typeof candidate === "string" && candidate.length > 0 && candidate.length <= 128) && !(typeof candidate === "number" && Number.isSafeInteger(candidate))) throw new Error("id must be a short nonempty string or safe integer")
@@ -260,13 +260,6 @@ export class McpClient {
       }
       const name = tool ?? describe
       if (typeof name !== "string") throw new Error("Unknown MCP tool; list the catalog before calling it")
-      // A schema asked for as if describe were one of the server's tools is the describe request it is (WebArena,
-      // 2026-09-15: describe and browser_describe called as tools in 7 turns, each refused as unknown).
-      if (typeof tool === "string" && !tools.some(item => item["name"] === tool) && /(^|_)describe$/.test(tool) && isJsonObject(input["args"])) {
-        const asked = input["args"]["name"] ?? input["args"]["tool"]
-        const found = typeof asked === "string" ? tools.find(item => item["name"] === asked) : undefined
-        if (found !== undefined) return { id, ok: true, ...await this.#project(found) }
-      }
       if (!tools.some(item => item["name"] === name)) throw new Error("Unknown MCP tool; list the catalog before calling it")
       if (describe !== undefined) return { id, ok: true, ...await this.#project(tools.find(item => item["name"] === name)!) }
       if (Date.now() >= deadline) throw new Error("Request expired before dispatch")

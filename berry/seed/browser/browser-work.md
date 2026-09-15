@@ -3,6 +3,7 @@ name: browser-work
 description: "Operate this machine's visible browser through Playwright MCP: navigate, click, scroll, read pages and capture evidence."
 tools:
   - browser
+  - mcp
 ---
 Load the computer instructions before starting a process:
 [[../computer-work]]. This reading and its direct tools stay in the current frame.
@@ -19,60 +20,30 @@ readiness. A driver waits at most 15 seconds for the host. Cloud starts the brow
 on its worker; Desktop mounts its local page when the panel is open. Inspect the
 session's error if connection fails. One session accepts one driver at a time.
 
-The installation supplies a generic MCP client and the pinned Playwright MCP
-server and BERRY_NODE, its executable. Start the persistent session once through
-spawn with the receipt's automation line as given; no probe of the environment
-precedes it. On macOS/Linux it reads:
-```json
-{"command":"\"$BERRY_NODE\" \"$BERRY_MCP_CLIENT\" \"$BERRY_NODE\" \"$BERRY_BROWSER_SERVER\" --cdp-endpoint '<driver URL from receipt>' --output-dir ."}
-```
-On native Windows (PowerShell):
-```json
-{"command":"& $env:BERRY_NODE $env:BERRY_MCP_CLIENT $env:BERRY_NODE $env:BERRY_BROWSER_SERVER --cdp-endpoint '<driver URL from receipt>' --output-dir ."}
-```
-No package installation, driver script or additional browser launch is needed.
-The ready line lists available MCP tool names and each tool's required arguments
-with their meaning; spell arguments as that running server names them, not as a
-remembered version did: Playwright MCP takes the snapshot's element reference,
-such as e12, as target. It proves protocol readiness;
-call browser_snapshot and inspect the actual page before claiming it is usable:
-the snapshot rides the reply when it fits, and artifactText carries the text of
-the files a reply links, such as the snapshot the server writes after every
-action, so no read of them is needed unless the reply names only the path.
+Start the installed client once with spawn and the receipt's automation line.
+Keep its process handle. Use mcp with that process for all protocol requests:
 
-For extraction, browser_evaluate accepts filename. Use it to write the returned
-object or array directly as JSON, without the MCP prose wrapper:
-```json
-{"id":2,"tool":"browser_evaluate","args":{"function":"() => ({title: document.title, url: location.href})","filename":"page-data.json"}}
-```
-For a dataset, return the collected rows and name a fresh dataset file. Analyze
-that JSON file directly with ordinary file tools and scripts. Do not parse JSON
-out of the MCP transcript, copy its preview, or rewrite collected rows yourself.
-For a small diagnostic such as scroll position or a count, omit filename and read
-the inline result. Do not create and reread a file for every small observation.
+- {process} lists the catalog; follow nextCursor with {process,cursor}.
+- {process,describe:"browser_click"} returns the running server's schema.
+- {process,tool:"browser_click",args:{...}} calls the foreign tool.
 
-Keep the returned process handle. Send one JSON line per request through stdin:
-```json
-{"process":"<process>","text":"{\"id\":1,\"tool\":\"browser_snapshot\",\"args\":{}}\n","waitMs":20000}
-```
-The client accepts these requests:
-- {id} lists tool names, descriptions and required arguments. Follow nextCursor with {id,cursor}.
-- {id,describe:"browser_click"} returns the exact foreign tool schema.
-- {id,tool:"browser_click",args:{...}} invokes that tool on the same session.
-Use the advertised schema; MCP arguments are not shell arguments or machine tools.
-Foreign browser tools are called through this process, not as new native tools.
+The MCP module assigns request IDs and waits for the matching reply across output
+pauses. It never resends a request. Inspect ok and result.isError. indeterminate
+means the action may have happened and the connection was stopped; start a new
+client and inspect the actual page before repeating a mutation.
 
-A reply carries the matching id, ok and result or error. Inspect ok and any
-result.isError; process liveness or exitCode alone does not establish success.
-If stdin returns before the reply, read the same process again without resending.
-Requests run serially. A request's timeoutMs defaults to 50000 and may be set to
-1..300000; stdin waitMs only controls how long Computer waits for output.
-A timeout or unanswered dispatch is indeterminate: the action may have happened.
-The client ends that session before queued commands execute. Start it again and
-inspect the actual page before repeating a mutation. stop ends the client and
-its MCP server; browser {action:"close",session:"<id>"} closes the Desktop page.
-At task completion, disconnect automation with stop and leave the user's page
-open for inspection unless they asked to close it.
+Use the running catalog's argument names and fresh element references, such as
+e12, from browser_snapshot. Protocol readiness does not establish page readiness.
+For extraction, browser_evaluate with filename saves its returned object or array
+as plain JSON. For example:
+```json
+{"process":"<process>","tool":"browser_evaluate","args":{"function":"() => ({title: document.title, url: location.href})","filename":"page-data.json"}}
+```
+Analyze that saved file directly. Preserve collected source text; derived fields
+belong beside it. For small diagnostics, omit filename and use the inline result.
+
+stop ends the client and its MCP server. Leave the user's page open for
+inspection unless asked to close it with browser {action:"close",session:"<id>"}.
 
 Use the browser's ready operations:
 - browser_snapshot reads the accessible page structure and element references.

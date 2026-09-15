@@ -1,7 +1,10 @@
-import { encodeUtf8 } from "../utils/utf8.ts"
+import { decodeUtf8, encodeUtf8 } from "../utils/utf8.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { observeSafely } from "../utils/observation.ts"
 import { jsonObject } from "../utils/json.ts"
+import { validateSchema } from "../utils/schema.ts"
+import { parseJson } from "../utils/parse-json.cjs"
+import type { Json } from "../utils/json.ts"
 import { mediaType } from "../utils/media.ts"
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
@@ -15,7 +18,7 @@ export type { Child, PendingTool, ProcessorStatus } from "./execution.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
 import { decodeInvocation, CALL_NAME, materialize, visibleAddress, ToolSet, type Tool, type ToolInvocation, singleIntent } from "./invocation.ts"
 import { canonicalized, spokenReferences } from "./references.ts"
-import { processorTools } from "./tools.ts"
+import { processorTools, PROCESSOR_TOOL_NAMES } from "./tools.ts"
 import type { InspectionLimits } from "./inspection.ts"
 
 /** The empty generation: a generation that carried nothing, no text, no data, no call, is not a decision, whether
@@ -90,9 +93,15 @@ const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem
       : `unknown tool: ${item.tool}; the tools offered to this invocation are ${context.tools.map((tool) => tool.name).join(", ")}`)
   }
   const args = singleIntent(jsonObject(item.arguments, `${item.tool} arguments`), context.tools.find((tool) => tool.name === item.tool)!)
-  if (item.tool === CALL_NAME) return decodeInvocation(memory, context, tools, args)
-  const target = compiled.contexts.find((binding) => binding.definition.name === item.tool)?.address ?? tools.named(item.tool)!.address
-  return { kind: "invoke", tool: target, argument: materialize(memory, context, args, `${item.tool} arguments`) }
+  const held: Invocation = item.tool === CALL_NAME ? decodeInvocation(memory, context, tools, args)
+    : { kind: "invoke", tool: compiled.contexts.find(binding => binding.definition.name === item.tool)?.address ?? tools.named(item.tool)!.address, argument: materialize(memory, context, args, `${item.tool} arguments`) }
+  const connected = tools.addressed(held.tool)
+  if (compiled.memoryOnly && (connected === undefined || !PROCESSOR_TOOL_NAMES.has(connected.definition.name))) throw new Error("This computation permits Memory operations only")
+  if (connected === undefined) {
+    const descriptor = readContextDescriptor(memory, held.tool)
+    validateSchema(parseJson(decodeUtf8(memory.get(held.argument)!.data()), { repair: false }) as Json, descriptor.parameters, `${descriptor.name} arguments`)
+  }
+  return held
 }
 
 const invocationName = (memory: Memory, tools: ToolSet, held: Pick<Invocation, "tool">): string => tools.addressed(held.tool)?.definition.name ?? readContextDescriptor(memory, held.tool).name
@@ -288,6 +297,12 @@ export class Processor {
         return [invocation(this.#memory, this.#tools, item, compiled)]
       })
       const invocations = items.filter(isInvocation)
+      const waitingForChildren = items.length === 0 && state.children.length > 0 && !compiled.lastGeneration
+      if (generation.finishReason === "stop" && invocations.length === 0 && !waitingForChildren && compiled.context.responseSchema !== undefined && (!unread || compiled.lastGeneration)) {
+        if (items.some(item => item.kind !== "text")) throw new Error("structured result must contain JSON text only")
+        const text = items.map(item => item.kind === "text" ? item.text : "").join("")
+        validateSchema(parseJson(text, { repair: false }) as Json, compiled.context.responseSchema, "result")
+      }
       // the return cycle keeps the prefix: the tools stay declared at the last generation; a call made anyway is refused.
       if (compiled.lastGeneration && invocations.length > 0) throw new Error(LAST_GENERATION_CALL_REASON)
       // Ending the turn empty is the wait gesture only while an invocation is pending or something arrived since

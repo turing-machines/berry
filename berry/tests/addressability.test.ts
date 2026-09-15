@@ -97,7 +97,7 @@ test("assistant content and all invocation operands can be reused directly in a 
     assert.ok(token && resolveReference(context.addresses, token), "every source and operand is already addressable")
   }
   const local = (address: string) => addressLabel(address, context.addresses).slice(1, -1)
-  const launched = processor.step(processor.state(landed), ScriptedModel.call("call", { tool: local(reference(child)), argument: local(message.address!) }))
+  const launched = processor.step(processor.state(landed), ScriptedModel.call("call", { tool: local(reference(child)), argument: { content: local(message.address!) } }))
   const frame = processor.state(launched).children[0]!.head
   const childContext = processor.compile(frame)
   assert.ok(childContext.addresses.includes(event.contentAddress.toString()))

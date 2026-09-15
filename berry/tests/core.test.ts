@@ -202,7 +202,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   assert.deepEqual(system.edges.map(address => readContextDescriptor(memory, address).name).sort(), ["browser-work", "computer-work", "document-work", "messaging-work", "routine-work", "screen-work", "terminal-work"])
   assert.doesNotMatch(text, /\[\[|\{\{|frontmatter|SKILL\.md|Programs:/)
   assert.doesNotMatch(text, /# computer work|# terminal work/, "the catalogue does not inline instructions")
-  assert.equal(closure(memory, root).length, 45, "fifteen descriptors and their systems plus fifteen shared world-tool definitions")
+  assert.equal(closure(memory, root).length, 46, "fifteen descriptors and their systems plus sixteen shared world-tool definitions")
   const processor = new Processor(memory, processorOptions)
   const supplied = argument(memory)
   const origin = processor.origin(root, supplied)
@@ -336,9 +336,7 @@ test("historical raw arguments retain references when JSON would change bytes or
   const edge = memory.append(bytes("carried evidence"), [])
   const values = [
     memory.append(encodeJson({ edge: 0 }), [edge]),
-    memory.append(encodeJson(reference(edge)), []),
     memory.append(bytes('{ "value": 1 }'), []),
-    memory.append(bytes("raw text"), []),
   ]
   for (const supplied of values) {
     const root = descriptor(memory, "root", `ROOT ${reference(child)} ${reference(supplied)}`, [], [child, supplied])
@@ -349,6 +347,20 @@ test("historical raw arguments retain references when JSON would change bytes or
     const replay = replayed.messages.findLast(message => message.role === "assistant")
     assert.deepEqual(replay?.role === "assistant" ? replay.calls?.[0]?.args : undefined, { tool: spelled(replayed, child), argument: spelled(replayed, supplied) })
     assert.equal(replayed.addresses.includes(edge.toString()), false)
+  }
+})
+
+test("raw descriptor calls reject non-JSON and non-object arguments before opening a frame", () => {
+  const memory = volatileMemory()
+  const child = descriptor(memory, "child", "CHILD")
+  for (const data of [bytes("raw text"), encodeJson(null), encodeJson("value")]) {
+    const supplied = memory.append(data, [])
+    const root = descriptor(memory, "root", `ROOT ${reference(child)} ${reference(supplied)}`, [], [child, supplied])
+    const processor = new Processor(memory, processorOptions)
+    const origin = processor.origin(root, argument(memory))
+    const refused = processor.step(processor.state(origin), ScriptedModel.call("call", { tool: reference(child), argument: reference(supplied) }))
+    assert.equal(readEvent(memory, refused).kind, "rejection")
+    assert.equal(processor.state(refused).children.length, 0)
   }
 })
 
@@ -705,10 +717,10 @@ test("stop hands off visible artifact references and never grants a hidden addre
   assert.deepEqual(memory.get(terminal.value)!.edges.map(String), [builtDescriptor.toString()])
   assert.ok(context.addresses.includes(builtDescriptor.toString()))
 
-  const launched = processor.step(processor.state(joined), ScriptedModel.call("call", { tool: reference(builtDescriptor), argument: reference(payload) }))
+  const launched = processor.step(processor.state(joined), ScriptedModel.call("call", { tool: reference(builtDescriptor), argument: { payload: reference(payload) } }))
   const running = processor.state(launched)
   assert.equal(running.status, "ready")
-  assert.equal(running.status === "ready" ? pinnedArgument(processor.compile(running.children[0]!.head)) : "", "payload", "the child's task, a raw text argument, is pinned as it is")
+  assert.ok(running.children[0] && processor.compile(running.children[0].head).addresses.includes(payload.toString()), "the child's argument carries the exact payload reference")
   assert.match(running.status === "ready" ? messageText(processor.compile(running.children[0]!.head).messages[0]) : "", /^Execute this invocation using your instructions\. The argument stands in your system text/)
 })
 
@@ -1077,9 +1089,10 @@ test("an argument Address transfers one visible graph value into a child", async
   assert.equal(rejection.kind, "rejection")
   assert.match(rejection.kind === "rejection" ? rejection.reason : "", /call\.argument is not visible/)
 
+  const supplied = appendValue(memory, { artifact: reference(artifact) })
   caller = processor.step(processor.state(rejected), ScriptedModel.call("call", {
     tool: reference(consumer),
-    argument: reference(artifact),
+    argument: { artifact: reference(artifact) },
   }))
   waiting = processor.state(caller)
   child = waiting.children[0]?.head
@@ -1087,10 +1100,10 @@ test("an argument Address transfers one visible graph value into a child", async
   const frame = readEvent(memory, child)
   assert.equal(frame.kind, "frame")
   const call = frame.kind === "frame" ? invocationAt(memory, frame.request, frame.slot) : undefined
-  assert.ok(call?.kind === "invoke" && call.argument.equals(artifact))
-  assert.ok(frame.kind === "frame" && memory.get(frame.request)?.edges.some((edge) => edge.equals(artifact)))
+  assert.ok(call?.kind === "invoke" && call.argument.equals(supplied))
+  assert.ok(frame.kind === "frame" && memory.get(frame.request)?.edges.some((edge) => edge.equals(supplied)))
   const context = processor.compile(child)
-  assert.match(messageText(context.messages[0]), new RegExp(`its address is ${spelled(context, artifact)}\\.$`))
+  assert.match(messageText(context.messages[0]), new RegExp(`its address is ${spelled(context, supplied)}\\.$`))
   assert.ok(context.addresses.includes(artifact.toString()))
 
   child = processor.step(processor.state(child), ScriptedModel.call("load", { from: reference(artifact) }))

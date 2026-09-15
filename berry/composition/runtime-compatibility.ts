@@ -7,20 +7,20 @@ import { line, registers } from "../processor/registers.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 
 /** Host format policy; it never rewrites addressed data or selects a machine head. */
-export const RUNTIME_COMPATIBILITY = Object.freeze({ storage: 1, protocol: 1 })
+export const RUNTIME_COMPATIBILITY = Object.freeze({ storage: 2, protocol: 1 })
 
 export class RuntimeCompatibility {
   readonly #directory: string
   constructor(directory: string) { this.#directory = directory }
 
-  #requirement(): boolean {
+  #requirement(): number | undefined {
     const file = join(this.#directory, "runtime-format.json")
-    if (!existsSync(file)) return false
+    if (!existsSync(file)) return undefined
     try {
       const value = parseJson(readFileSync(file, "utf8")) as { storage?: unknown } | null
-      if (value?.storage !== RUNTIME_COMPATIBILITY.storage || Object.keys(value).join(",") !== "storage") throw new Error("unsupported format")
+      if ((value?.storage !== 1 && value?.storage !== RUNTIME_COMPATIBILITY.storage) || Object.keys(value).join(",") !== "storage") throw new Error("unsupported format")
+      return value.storage as number
     } catch { throw Object.assign(new Error("This machine requires a compatible Berry version. Its files and history have not been changed."), { code: "runtime_incompatible" }) }
-    return true
   }
 
   inspect(): Readonly<{ storage: number; head?: string }> {
@@ -51,9 +51,9 @@ export class RuntimeCompatibility {
 
   /** A participating writer establishes its format requirement before its first write. */
   open(): void {
-    if (this.#requirement()) return
+    if (this.#requirement() === RUNTIME_COMPATIBILITY.storage) return
     this.inspect()
     const file = join(this.#directory, "runtime-format.json")
-    if (!existsSync(file)) writeFileSync(file, JSON.stringify({ storage: RUNTIME_COMPATIBILITY.storage }), { flag: "wx", mode: 0o600, flush: true })
+    writeFileSync(file, JSON.stringify({ storage: RUNTIME_COMPATIBILITY.storage }), { flag: existsSync(file) ? "w" : "wx", mode: 0o600, flush: true })
   }
 }

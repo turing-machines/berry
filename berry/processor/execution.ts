@@ -2,7 +2,7 @@ import type { Address } from "../memory/address.ts"
 import type { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { decodeJson, isJsonObject } from "../utils/json.ts"
-import { readContextDescriptor } from "./context-descriptor.ts"
+import { contextDescriptorAt, readContextDescriptor, type ContextDescriptor } from "./context-descriptor.ts"
 import type { Tool, ToolInvocation, ToolSet } from "./invocation.ts"
 import { eventReader, isInvocation, requestId, type Event, type EventReader } from "./record.ts"
 import { advanceRegisters, computationStart, predecessor, type Line, type Registers } from "./registers.ts"
@@ -61,6 +61,7 @@ class Projection {
   readonly children = new Map<string, Child>()
   readonly sessions = new Map<string, Session>()
   readonly tools = new Map<string, PendingTool>()
+  readonly blocking = new Set<string>()
   readonly selected = new Map<string, string>()
   readonly requests = new Map<string, Request>()
   readonly targets = new Map<string, Target>()
@@ -72,6 +73,7 @@ class Projection {
 
   get status(): ProcessorStatus {
     if (this.tools.size > 0) return "waiting"
+    if (this.blocking.size > 0) return "waiting"
     if (this.awaitingInput) return "waiting"
     return this.standing ? this.children.size > 0 ? "waiting" : "terminal" : "ready"
   }
@@ -93,7 +95,7 @@ export class ExecutionIndex {
   observe(head: Address, read: EventReader): Execution {
     try {
       const path: Line[number][] = []
-      const targets = new Set<string>()
+      const targets = new Map<string, ContextDescriptor | undefined>()
       let cursor: Address | undefined = head
       let projection: Projection | undefined
       while (cursor !== undefined) {
@@ -106,7 +108,7 @@ export class ExecutionIndex {
         cursor = predecessor(this.#memory, event, read)
       }
       if (projection !== undefined) this.#verify(projection, read, targets)
-      for (const entry of path.reverse()) projection = this.#advance(projection, entry, read)
+      for (const entry of path.reverse()) projection = this.#advance(projection, entry, read, targets)
       if (projection === undefined) throw new Error("execution line is empty")
       this.#verify(projection, read, targets)
       this.#remember(projection)
@@ -119,7 +121,7 @@ export class ExecutionIndex {
     }
   }
 
-  #verify(projection: Projection, read: EventReader, targets: Set<string>): void {
+  #verify(projection: Projection, read: EventReader, targets: Map<string, ContextDescriptor | undefined>): void {
     if (projection.current.context !== undefined) readContextDescriptor(this.#memory, projection.current.context)
     // Verify a reused prefix before a result can remove its request from the
     // derived pending set. Resolved ancestors remain the full trace's concern.
@@ -129,8 +131,7 @@ export class ExecutionIndex {
       throw new Error(`unresolved invocation ${missing} has neither a connected handler nor a selected context frame`)
     }
     for (const [key, target] of projection.targets) if (!targets.has(key)) {
-      readContextDescriptor(this.#memory, target.address)
-      targets.add(key)
+      targets.set(key, readContextDescriptor(this.#memory, target.address))
     }
   }
 
@@ -150,7 +151,7 @@ export class ExecutionIndex {
     this.#bases.delete(base.toString())
   }
 
-  #advance(prior: Projection | undefined, entry: Line[number], read: EventReader): Projection {
+  #advance(prior: Projection | undefined, entry: Line[number], read: EventReader, targets: Map<string, ContextDescriptor | undefined>): Projection {
     const { address, event } = entry
     const current = advanceRegisters(this.#memory, prior?.current, entry, read)
     if (event.kind === "origin" || event.kind === "frame") return new Projection(current, event.kind === "origin" ? 1 : prior!.length + 1)
@@ -169,6 +170,8 @@ export class ExecutionIndex {
         if (binding !== undefined) prior.tools.set(id, Object.freeze({ ...invocation, execute: binding.execute }))
         else {
           const key = call.tool.toString()
+          if (!targets.has(key)) targets.set(key, contextDescriptorAt(this.#memory, call.tool))
+          if (targets.get(key)?.wait) prior.blocking.add(id)
           const target = prior.targets.get(key)
           if (target === undefined) prior.targets.set(key, { address: call.tool, count: 1 })
           else target.count += 1
@@ -200,6 +203,7 @@ export class ExecutionIndex {
       const invocation = prior.unresolved.get(id)
       if (invocation === undefined) throw new Error("result does not belong to an unresolved invocation on the caller segment")
       prior.unresolved.delete(id)
+      prior.blocking.delete(id)
       prior.tools.delete(id)
       const child = prior.children.get(id)
       if (child !== undefined) {
@@ -213,6 +217,7 @@ export class ExecutionIndex {
       if (target !== undefined && --target.count === 0) prior.targets.delete(invocation.tool.toString())
     }
     prior.current = current
+    if (event.kind === "input") prior.blocking.clear()
     prior.length += 1
     if (event.kind === "observation") prior.final = statesLastGeneration(this.#memory.get(event.value))
     if (event.kind === "return") prior.standing = true

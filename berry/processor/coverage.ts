@@ -4,19 +4,39 @@ import { decodeUtf8 } from "../utils/utf8.ts"
 import type { Window } from "./invocation.ts"
 import { shownLines, textLines } from "./text.ts"
 
-/** Presentation coverage: what a computation was shown in part and never asked for more of. The compiler feeds it
+/** Presentation coverage: what a computation was shown in part. The compiler feeds it
  * in the one pass that projects the window, from the window's base, so it costs no read of its own; the machine
  * knows what it offered, never what the model read, understood or needs, and the account is a fact about offers.
  * Two sources make the first slice: a stream past the inline bound, shown as its head with its address, where a
- * later load of the address is the ask; and a file read_file returned in a window shorter than itself, where the
+ * later loads extend the presented ranges; and a file read_file returned in a window shorter than itself, where the
  * union of the windows shown stands and a later read_file of the path extends it. A child's coverage never
  * transfers to its caller: each window folds its own line. */
 export class PresentationCoverage {
-  readonly #streams = new Map<string, string>()
-  readonly #files = new Map<string, Readonly<{ total: number; spans: readonly Readonly<{ first: number; last: number }>[] }>>()
+  readonly #streams = new Map<string, { address: string; bytes: number; head: number; spans: { first: number; last: number }[] }>()
+  readonly #files = new Map<string, Readonly<{ address: string; total: number; spans: readonly Readonly<{ first: number; last: number }>[] }>>()
 
   /** A result offered: the streams a receipt names by address and head, or the window of a file. */
   offered(tool: string | undefined, block: Block, value: Json | undefined, args: Json | undefined, window: Window | undefined, resultBytes: number): void {
+    const tracked = this.#streams.get(block.address.toString())
+    if (tool === "load" && tracked !== undefined) {
+      const data = block.data()
+      let first = 0, last = Math.min(data.length, resultBytes)
+      if (window?.kind === "bytes") {
+        first = window.start
+        last = Math.min(data.length, window.end ?? data.length, first + resultBytes)
+      } else {
+        try {
+          const text = decodeUtf8(data)
+          const lines = textLines(text)
+          const span = shownLines(lines, resultBytes, window)
+          first = lines.slice(0, span.first - 1).reduce((n, line) => n + Buffer.byteLength(line) + 1, 0)
+          last = Math.min(data.length, first + Buffer.byteLength(lines.slice(span.first - 1, span.last).join("\n")) + 1, first + resultBytes)
+        } catch { /* Binary presentation is bounded by bytes. */ }
+      }
+      if (last > first) tracked.spans.push({ first, last: last - 1 })
+      const spans = union(tracked.spans)
+      if (spans.length === 1 && spans[0]!.first === 0 && spans[0]!.last >= tracked.bytes - 1) this.#streams.delete(block.address.toString())
+    }
     if (tool === "read_file") {
       const path = isJsonObject(args) ? args["path"] : undefined
       if (typeof path !== "string") return
@@ -24,18 +44,16 @@ export class PresentationCoverage {
       try { text = decodeUtf8(block.data()) } catch { return }
       const span = shownLines(textLines(text), resultBytes, window)
       const held = this.#files.get(path)
-      this.#files.set(path, { total: span.total, spans: [...(held?.total === span.total ? held.spans : []), { first: span.first, last: span.last }] })
+      this.#files.set(path, { address: block.address.toString(), total: span.total, spans: [...(held?.address === block.address.toString() ? held.spans : []), { first: span.first, last: span.last }] })
       return
     }
     if (value === undefined) return
-    for (const stream of streamsOf(value)) this.#streams.set(key(stream.address), `${stream.address} (${stream.bytes} bytes; the first ${stream.head.length} characters shown; load {from} reads on)`)
-  }
-
-  /** A call asked: a load of an address is the ask for the rest of a stream. */
-  asked(tool: string | undefined, args: Json | undefined): void {
-    if (tool !== "load" || !isJsonObject(args)) return
-    const from = args["from"]
-    if (typeof from === "string") this.#streams.delete(key(from))
+    for (const stream of streamsOf(value)) {
+      const key = stream.address.replace(/^sha256:/, "")
+      if (!block.edges.some(edge => edge.toString() === key)) continue
+      const previous = this.#streams.get(key)
+      this.#streams.set(key, { address: stream.address, bytes: stream.bytes, head: stream.head.length, spans: [...(previous?.spans ?? []), { first: 0, last: Buffer.byteLength(stream.head) - 1 }] })
+    }
   }
 
   /** The account, one entry per source still shown in part, streams first, then files by the union of their windows. */
@@ -46,11 +64,9 @@ export class PresentationCoverage {
       const next = merged.find((span) => span.first <= 1)?.last ?? 0
       return [`${path} (${total} lines; lines ${merged.map((span) => `${span.first}:${span.last}`).join(", ")} shown; read_file {"path":${JSON.stringify(path)},"start_line":${next + 1}} reads on)`]
     })
-    return [...this.#streams.values(), ...files]
+    return [...this.#streams.values()].map(stream => `${stream.address} (${stream.bytes} bytes; the first ${stream.head} characters shown; load {from} reads on)`).concat(files)
   }
 }
-
-const key = (spelled: string): string => spelled.replace(/^sha256:/, "").slice(0, 12)
 
 /** The stream objects a receipt carries: an address, its byte count and the head shown, as receipt.ts spells them. */
 const streamsOf = (value: Json): readonly Readonly<{ address: string; bytes: number; head: string }>[] => {

@@ -39,6 +39,7 @@ import { readContextDescriptor, routinesOf } from "../processor/context-descript
 import type { Json } from "../utils/json.ts"
 import { REASONING_EFFORTS, type ReasoningEffort, type Model } from "../model.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
+import { Mcp } from "../world/mcp.ts"
 import { Workspace } from "../world/workspace.ts"
 import { FileTools, type Files } from "../world/files.ts"
 import { World } from "../world/world.ts"
@@ -255,6 +256,7 @@ class Runtime {
         offered: (): ReadonlyMap<string, ToolDefinition> => offered,
       }),
       ...this.#computerTools.tools,
+      new Mcp(this.#computerTools, () => performance.now()),
       ...fileTools.tools,
       new WebFetch({
         files,
