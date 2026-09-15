@@ -32,6 +32,10 @@ export const LIGHT = {
   shadowSoft: "rgba(169,177,191,0.33)",
   mediaGround: "#1c1f26",
   mediaInk: "#c8cdd6",
+  bubbleIn: "#ffffff",
+  bubbleInInk: "#1c1f26",
+  bubbleOut: "#1d6ef2",
+  bubbleOutInk: "#ffffff",
 } as const
 
 export type ColorTokens = { readonly [K in keyof typeof LIGHT]: string }
@@ -63,6 +67,10 @@ export const DARK: Readonly<Partial<ColorTokens>> = {
   onAccent: "#1c191b",
   mediaGround: "#1c191b",
   mediaInk: "#eee8ec",
+  bubbleIn: "#2b272c",
+  bubbleInInk: "#eee8ec",
+  bubbleOut: "#2b5278",
+  bubbleOutInk: "#ffffff",
 }
 
 export const tokensOf = (scheme: "light" | "dark"): ColorTokens => scheme === "dark" ? { ...LIGHT, ...DARK } : LIGHT

@@ -329,6 +329,8 @@ class Runtime {
     this.ready = started.then(async () => { await Promise.all([retained, this.#computerTools.revived, this.#calls.recover()]) })
   }
 
+  get callName(): string { return this.#calls.name }
+
   startCall(options: CallOptions): Promise<Call> {
     if (!this.liveModelNames.includes(options.model)) throw new Error("live model is unavailable in this composition")
     return this.#calls.start(options)
@@ -438,6 +440,8 @@ export class Composition {
     return this.resetting || this.updating ? { busy: true, processes: 0, browsers: 0, casts: 0 } : this.#current.activity
   }
   select(name: string): void { if (this.resetting || this.updating) throw new Error("machine is unavailable"); this.#current.select(name) }
+  get callName(): string { return this.#current.callName }
+
   startCall(options: CallOptions): Promise<Call> {
     if (this.#closed || this.resetting || this.updating) throw new Error("machine is unavailable")
     return this.#current.startCall(options)

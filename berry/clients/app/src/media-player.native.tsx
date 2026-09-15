@@ -51,8 +51,9 @@ function AudioPlayer({ source, name }: { source: Source; name: string }) {
   </View>
 }
 
-function VideoPlayer({ source, name }: { source: Source; name: string }) {
-  const player = useVideoPlayer(source)
+function VideoPlayer({ source, name, autoplay }: { source: Source; name: string; autoplay: boolean }) {
+  // A clip someone opened starts playing: opening it was the gesture.
+  const player = useVideoPlayer(source, held => { if (autoplay) held.play() })
   const { status } = useEvent(player, "statusChange", { status: player.status })
   useForeground(player)
   return <View style={{ width: "100%", gap: 6 }}>
@@ -62,7 +63,7 @@ function VideoPlayer({ source, name }: { source: Source; name: string }) {
 }
 
 /** Media uses the same account authority as files; native players own decoding and cleanup. */
-export function MediaPlayer({ uri, mediaType, name }: MediaPlayerProps) {
+export function MediaPlayer({ uri, mediaType, name, autoplay = false }: MediaPlayerProps) {
   const [source, setSource] = useState<Source>()
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -73,5 +74,5 @@ export function MediaPlayer({ uri, mediaType, name }: MediaPlayerProps) {
   }, [uri])
   if (failed) return <Failure />
   if (source?.uri !== uri) return <ActivityIndicator accessibilityLabel="Loading media" color={color.inkMuted} />
-  return mediaType.startsWith("video/") ? <VideoPlayer key={uri} source={source} name={name ?? "Video attachment"} /> : <AudioPlayer key={uri} source={source} name={name ?? "Audio attachment"} />
+  return mediaType.startsWith("video/") ? <VideoPlayer key={uri} source={source} name={name ?? "Video attachment"} autoplay={autoplay} /> : <AudioPlayer key={uri} source={source} name={name ?? "Audio attachment"} />
 }

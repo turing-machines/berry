@@ -11,10 +11,12 @@ const choices: readonly Readonly<{ value: UiState["theme"]; label: string }>[] =
   { value: "dark", label: "Dark" },
 ]
 
-export const SettingsSheet = ({ theme, server, onTheme, onServer, onClose, onReset }: Readonly<{
+export const SettingsSheet = ({ theme, server, mediaInDock, onTheme, onMediaInDock, onServer, onClose, onReset }: Readonly<{
   theme: UiState["theme"]
   server: string
+  mediaInDock: boolean
   onTheme(theme: UiState["theme"]): void
+  onMediaInDock(value: boolean): void
   onServer?(server: string): void
   onClose(): void
   onReset?(): Promise<void>
@@ -49,6 +51,16 @@ export const SettingsSheet = ({ theme, server, onTheme, onServer, onClose, onRes
               {choices.map((choice) => (
                 <Pressable key={choice.value} onPress={() => onTheme(choice.value)} style={[styles.mode, theme === choice.value && styles.modeOn]}>
                   <Text style={[styles.modeText, theme === choice.value && styles.modeTextOn]}>{choice.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+          <View style={styles.row}>
+            <Text style={styles.label}>Attachments open</Text>
+            <View style={styles.modes}>
+              {([[false, "Over the chat"], [true, "In the side dock"]] as const).map(([value, label]) => (
+                <Pressable key={label} accessibilityRole="button" accessibilityState={{ selected: mediaInDock === value }} onPress={() => onMediaInDock(value)} style={[styles.mode, mediaInDock === value && styles.modeOn]}>
+                  <Text style={[styles.modeText, mediaInDock === value && styles.modeTextOn]}>{label}</Text>
                 </Pressable>
               ))}
             </View>

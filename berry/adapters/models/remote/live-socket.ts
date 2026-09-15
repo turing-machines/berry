@@ -14,7 +14,7 @@ export class LiveSessionSocket {
   readonly #heartbeat: ReturnType<typeof setInterval>
   #session: LiveSession | undefined
   #opened = false
-  #generating = false
+  #generation: Readonly<{ id: unknown; controller: AbortController }> | undefined
   #ready = false
   #early: unknown[] = []
   #earlyBytes = 0
@@ -73,13 +73,27 @@ export class LiveSessionSocket {
           this.#audioBytes += message.data.length
           if (message.data.length % 2 || this.#audioBytes > this.#session.rate.input * 4) throw new Error("live audio capacity exceeded")
           this.#session.input(message.data)
-        } else if (message.type === "generate" && this.#session && !this.#generating) {
+        } else if (message.type === "generate" && this.#session) {
           this.#context(message.context)
-          this.#generating = true
-          void this.#session.generate(message.context, this.#lifetime.signal, message.options).then(value => {
-            this.#generating = false
-            this.#send({ type: "generation", value })
-          }).catch(error => this.close(error instanceof LiveFault ? error.code : "live_generation_failed"))
+          // A generation still running is replaced by the next one; a race is never a hangup.
+          this.#generation?.controller.abort(new Error("live generation replaced"))
+          const generation = { id: message.id, controller: new AbortController() }
+          this.#generation = generation
+          void this.#session.generate(message.context, AbortSignal.any([this.#lifetime.signal, generation.controller.signal]), message.options).then(value => {
+            if (this.#generation !== generation) return
+            this.#generation = undefined
+            this.#send({ type: "generation", id: generation.id, value })
+          }, error => {
+            // A failed or cancelled generation is its caller's outcome; the session and the wire stay up.
+            if (this.#generation !== generation) return
+            this.#generation = undefined
+            this.#send({ type: "generation", id: generation.id, error: error instanceof LiveFault ? error.code : "live_generation_failed" })
+          })
+        } else if (message.type === "cancel") {
+          if (this.#generation && (message.id === undefined || message.id === this.#generation.id)) {
+            this.#generation.controller.abort(new Error("live generation cancelled"))
+            this.#generation = undefined
+          }
         } else throw new Error("unexpected live message")
       } catch { this.close("invalid_live_message") }
     })

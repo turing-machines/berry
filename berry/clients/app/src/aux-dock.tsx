@@ -32,7 +32,7 @@ export const AuxDock = ({ content, machine, onClose, onContent }: Readonly<{
     </View>
     {content.kind === "state" ? <StatePanel machine={machine} /> : content.kind === "session" ? <SessionPane key={`${content.server}/${content.sessid}`} server={content.server} sessid={content.sessid} onContent={onContent} /> : content.kind === "screens" ? <ScreensPane server={content.server} head={machine.head} /> : content.kind === "browser" ? <BrowserPane server={content.server} /> : content.kind === "screen" ? <ScreenPane key={`${content.server}/${content.address}`} server={content.server} address={content.address} /> : (
       <View style={styles.media}>
-        {content.entries[content.index] === undefined ? null : <MediaPane entry={content.entries[content.index]} />}
+        {content.entries[content.index] === undefined ? null : <MediaPane entry={content.entries[content.index]} autoplay />}
         {content.entries.length > 1 && (
           <View style={styles.pager}>
             <Pressable disabled={content.index === 0} onPress={() => onContent({ ...content, index: content.index - 1 })}><Ionicons name="chevron-back" size={18} color={color.inkSecondary} /></Pressable>

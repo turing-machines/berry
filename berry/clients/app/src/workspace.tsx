@@ -3,6 +3,7 @@ import { createElement, useCallback, useContext, useEffect, useMemo, useRef, use
 import { Platform, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native"
 import { AuxDock } from "./aux-dock.tsx"
 import type { DockContent, MediaEntry } from "./presentation-types.ts"
+import { Viewer } from "./attachments.tsx"
 import { ChatPane } from "./chat-pane.tsx"
 import { DeviceStorage } from "./device-storage"
 import { resolveDock, WorkspacePresentation } from "./workspace-presentation.ts"
@@ -95,9 +96,16 @@ export function Workspace({ ui, setUi, onProfile, endpoint }: { ui: UiState; set
       setUi((held) => ({ ...held, dock: { ...held.dock, open: true } }))
     }
   }
-  const openMedia = (entries: readonly MediaEntry[], index: number): void => {
+  const [viewer, setViewer] = useState<Readonly<{ entries: readonly MediaEntry[]; index: number }>>()
+  const dockMedia = (entries: readonly MediaEntry[], index: number): void => {
+    setViewer(undefined)
     setDockContent({ kind: "media", entries, index })
     setUi((held) => ({ ...held, dock: { ...held.dock, open: true } }))
+  }
+  // Attachments open over the chat the way a messenger shows them unless the person keeps them in the dock.
+  const openMedia = (entries: readonly MediaEntry[], index: number): void => {
+    if (ui.mediaInDock) dockMedia(entries, index)
+    else setViewer({ entries, index })
   }
 
   useKeydown(useCallback((event: KeyboardEvent) => {
@@ -169,7 +177,9 @@ export function Workspace({ ui, setUi, onProfile, endpoint }: { ui: UiState; set
         <SettingsSheet
           theme={ui.theme}
           server={server}
+          mediaInDock={ui.mediaInDock}
           onTheme={(theme) => setUi((held) => ({ ...held, theme }))}
+          onMediaInDock={(mediaInDock) => setUi((held) => ({ ...held, mediaInDock }))}
           {...(!HOST_ENDPOINT && !endpoint ? { onServer: (value: string) => setUi((held) => ({ ...held, server: value === DEFAULT_URL ? "" : value })) } : {})}
           onClose={() => setSettings(false)}
           {...(machine.generation ? { onReset: machine.reset } : {})}
@@ -204,6 +214,7 @@ export function Workspace({ ui, setUi, onProfile, endpoint }: { ui: UiState; set
       </View>
       </WorkspacePresentationContext.Provider>
       <ModelBar machine={machine} />
+      {viewer && <Viewer entries={viewer.entries} index={viewer.index} onIndex={index => setViewer({ ...viewer, index })} onClose={() => setViewer(undefined)} onDock={() => dockMedia(viewer.entries, viewer.index)} />}
     </SafeAreaView>
   )
 }

@@ -6,6 +6,8 @@ export type UiState = Readonly<{
   theme: "system" | "light" | "dark"
   server: string
   dock: Readonly<{ open: boolean; width: number }>
+  /** Attachments open over the glass the way a messenger shows them; on, they open in the side dock instead. */
+  mediaInDock: boolean
 }>
 
 export const DOCK_MIN_WIDTH = 280
@@ -15,6 +17,7 @@ export const DEFAULT_UI_STATE: UiState = {
   theme: "system",
   server: "",
   dock: { open: false, width: 400 },
+  mediaInDock: false,
 }
 
 
@@ -32,6 +35,7 @@ const decode = (text: string | null): UiState => {
       open: dock?.["open"] === true,
       width: typeof width === "number" && width >= DOCK_MIN_WIDTH && width <= DOCK_MAX_WIDTH ? Math.round(width) : DEFAULT_UI_STATE.dock.width,
     },
+    mediaInDock: root["mediaInDock"] === true,
   }
 }
 

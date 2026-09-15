@@ -1,3 +1,4 @@
+import type { Address } from "../memory/address.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
@@ -6,6 +7,7 @@ import { appendValue } from "../processor/invocation.ts"
 import { toolDefinitionAddress } from "../processor/context-descriptor.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import { Conversation } from "../server/conversation.ts"
+import { sessionSpan } from "../server/server.ts"
 
 test("conversation survives base movement and child selection, replays and identifies repeated messages by event", () => {
   const memory = volatileMemory()
@@ -57,6 +59,21 @@ test("conversation retains tool result pairing and observed file attachments bey
   const binary = memory.append(new Uint8Array([0xff, 0xfe, 0x80]), [])
   const binaryResult = appendEvent(memory, { kind: "result", predecessor: head, request, slot: 0, value: binary })
   assert.doesNotThrow(() => new Conversation({ head: binaryResult, read: address => memory.get(address) }).page(), "arbitrary binary receipts cannot break the conversation endpoint")
+})
+
+test("a session's span is the first and last admission clock its own record shows", () => {
+  const memory = volatileMemory()
+  const empty = appendValue(memory, {})
+  const origin = appendEvent(memory, { kind: "origin", target: empty, argument: empty })
+  const read = { get: (address: Address) => memory.get(address) }
+  assert.deepEqual(sessionSpan(read, origin), {}, "no admission yet, no span invented")
+  const began = appendEvent(memory, { kind: "observation", predecessor: origin, value: appendValue(memory, { utc: "2026-09-16T08:00:00.000Z" }) })
+  assert.deepEqual(sessionSpan(read, began), { began: "2026-09-16T08:00:00.000Z", ended: "2026-09-16T08:00:00.000Z" })
+  const spoke = appendEvent(memory, { kind: "input", predecessor: began, content: [{ kind: "text", text: "Hello" }], contentAddress: appendContent(memory, [{ kind: "text", text: "Hello" }]) })
+  const odd = appendEvent(memory, { kind: "observation", predecessor: spoke, value: appendValue(memory, { utc: "not a time" }) })
+  const ended = appendEvent(memory, { kind: "observation", predecessor: odd, value: appendValue(memory, { utc: "2026-09-16T08:02:15.000Z" }) })
+  const head = appendEvent(memory, { kind: "return", predecessor: ended, value: appendContent(memory, [{ kind: "text", text: "Bye" }]) })
+  assert.deepEqual(sessionSpan(read, head), { began: "2026-09-16T08:00:00.000Z", ended: "2026-09-16T08:02:15.000Z" }, "an unreadable clock is skipped")
 })
 
 test("conversation messages carry the wall time of their admission from the record's observations", () => {

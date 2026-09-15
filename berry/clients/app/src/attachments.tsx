@@ -144,20 +144,23 @@ const PdfMedia = ({ entry }: Readonly<{ entry: MediaEntry }>) => {
   return html ? <DocumentFrame html={html} title={entry.name ?? "PDF document"} /> : <Text style={styles.fileText}>{error || "Loading PDF…"}</Text>
 }
 
-export const MediaPane = ({ entry }: Readonly<{ entry: MediaEntry; tone?: "panel" | "overlay" }>) => {
+export const MediaPane = ({ entry, autoplay = false }: Readonly<{ entry: MediaEntry; tone?: "panel" | "overlay"; autoplay?: boolean }>) => {
   const mediaFamily = family(entry.mediaType)
   if (entry.mediaType.startsWith("image/")) return <Image source={{ uri: entry.uri }} resizeMode="contain" style={styles.viewerImage} />
   if (entry.mediaType === "application/pdf") return <PdfMedia key={entry.uri} entry={entry} />
   if (mediaFamily === "text" || entry.mediaType === "application/json") return <TextMedia key={entry.uri} entry={entry} />
-  if (mediaFamily === "audio" || mediaFamily === "video") return <View style={styles.viewerPlayer}><MediaPlayer uri={entry.uri} mediaType={entry.mediaType} name={entry.name} /></View>
+  // A clip someone opened starts playing: opening it was the gesture.
+  if (mediaFamily === "audio" || mediaFamily === "video") return <View style={styles.viewerPlayer}><MediaPlayer uri={entry.uri} mediaType={entry.mediaType} name={entry.name} autoplay={autoplay && mediaFamily === "video"} /></View>
   return <TextMedia key={entry.uri} entry={entry} binary />
 }
 
-export const Viewer = ({ entries, index, onIndex, onClose }: Readonly<{
+export const Viewer = ({ entries, index, onIndex, onClose, onDock }: Readonly<{
   entries: readonly MediaEntry[]
   index: number
   onIndex(index: number): void
   onClose(): void
+  /** Moves this attachment into the side dock instead of the overlay. */
+  onDock?(): void
 }>) => {
   useKeydown(useCallback((event: KeyboardEvent) => {
     if (event.key === "Escape") onClose()
@@ -178,12 +181,15 @@ export const Viewer = ({ entries, index, onIndex, onClose }: Readonly<{
           <Pressable accessibilityLabel="Download file" onPress={() => void clientEnvironment.download(downloadUri(entry)).catch(error => Alert.alert("Download failed", error instanceof Error ? error.message : "Please try again."))} hitSlop={8}>
             <Ionicons name="open-outline" size={18} color={color.overlayInk} />
           </Pressable>
+          {onDock && <Pressable accessibilityLabel="Open in side dock" onPress={onDock} hitSlop={8}>
+            <Ionicons name="albums-outline" size={19} color={color.overlayInk} />
+          </Pressable>}
           <Pressable accessibilityLabel="Close viewer" onPress={onClose} hitSlop={8}>
             <Ionicons name="close" size={20} color={color.overlayInk} />
           </Pressable>
         </View>
         <View style={styles.viewerBody} pointerEvents="box-none">
-          <MediaPane entry={entry} tone="overlay" />
+          <MediaPane entry={entry} tone="overlay" autoplay />
         </View>
         {entries.length > 1 && (
           <View style={styles.pager}>

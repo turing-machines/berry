@@ -2,10 +2,10 @@ import { createElement, useEffect, useRef, useState } from "react"
 import { Text, View } from "react-native"
 import { color } from "./theme"
 
-export type MediaPlayerProps = Readonly<{ uri: string; mediaType: string; name?: string }>
+export type MediaPlayerProps = Readonly<{ uri: string; mediaType: string; name?: string; autoplay?: boolean }>
 
 /** Web and Desktop share the browser's codec, streaming and accessible controls. */
-export function MediaPlayer({ uri, mediaType, name }: MediaPlayerProps) {
+export function MediaPlayer({ uri, mediaType, name, autoplay = false }: MediaPlayerProps) {
   const ref = useRef<HTMLMediaElement>(null)
   const [failed, setFailed] = useState(false)
   const video = mediaType.startsWith("video/")
@@ -21,7 +21,7 @@ export function MediaPlayer({ uri, mediaType, name }: MediaPlayerProps) {
   }, [uri])
   return <View style={{ width: "100%", gap: 6 }}>
     {createElement(video ? "video" : "audio", {
-      key: uri, ref, src: uri, controls: true, preload: "metadata", playsInline: true,
+      key: uri, ref, src: uri, controls: true, preload: "metadata", playsInline: true, autoPlay: autoplay,
       "aria-label": name ?? (video ? "Video attachment" : "Audio attachment"),
       onError: () => setFailed(true),
       onPlay: () => {

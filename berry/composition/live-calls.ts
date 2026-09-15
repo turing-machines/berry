@@ -26,6 +26,8 @@ export class LiveCalls {
   #starting: Readonly<{ model: string; result: Promise<BoundCall> }> | undefined
 
   get active(): boolean { return this.#active !== undefined || this.#starting !== undefined }
+  /** The call context's name: the name its sessions carry. */
+  get name(): string { return this.#name }
 
   constructor(memory: Memory, world: World, target: Address, models?: LiveModels) {
     this.#memory = memory

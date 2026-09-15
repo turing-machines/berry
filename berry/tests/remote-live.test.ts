@@ -22,7 +22,7 @@ async function endpoint(open: LiveOpener) {
     wire.once("close", () => sockets.delete(socket))
   })
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
-  return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}/api/inference`, async close() {
+  return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}/api/inference`, sockets, async close() {
     for (const socket of sockets) socket.close()
     wss.close()
     await new Promise<void>(resolve => server.close(() => resolve()))
@@ -84,28 +84,82 @@ test("remote live failures retain reviewed codes while private causes stay at th
   })
   try {
     const client = await RemoteLiveSession.open(host.url, "fixture", "voice", { context, onInput: () => "", onEvent: event => { if (event.kind === "end") ended(event.error) } })
-    native.onEvent({ kind: "end", error: new LiveFault("gemini_ws_1011", { cause: new Error("private vendor detail") }) })
+    native.onEvent({ kind: "end", error: new LiveFault("gemini_ws_1008", { cause: new Error("private vendor detail") }) })
     const error = await outcome
     assert.ok(error instanceof LiveFault)
-    assert.equal(error.code, "gemini_ws_1011")
+    assert.equal(error.code, "gemini_ws_1008")
     assert.equal(error.cause, undefined)
     client.close()
   } finally { await host.close() }
 })
 
-test("cancelled remote generation closes its owner without redial", { timeout: 10_000 }, async () => {
-  let signal!: AbortSignal
-  const host = await endpoint(async (_operation, _model, options) => {
-    signal = options.signal!
-    return { rate: { input: 16000, output: 24000 }, input() {}, close() {}, generate: () => new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("closed")), { once: true })) }
-  })
+test("a cancelled remote generation fails only itself: the session stays and the next generation answers", { timeout: 10_000 }, async () => {
+  let closed = 0, generations = 0
+  const host = await endpoint(async (_operation, _model) => ({ rate: { input: 16000, output: 24000 }, input() {}, close() { closed++ },
+    generate: (_context, signal) => ++generations === 1
+      ? new Promise((_resolve, reject) => signal!.addEventListener("abort", () => reject(signal!.reason), { once: true }))
+      : Promise.resolve({ items: [], finishReason: "yield" }) }))
+  const events: string[] = []
   try {
-    const client = await RemoteLiveSession.open(host.url, "fixture", "voice", { context, onInput: () => "", onEvent: () => {} })
+    const client = await RemoteLiveSession.open(host.url, "fixture", "voice", { context, onInput: () => "", onEvent: event => { events.push(event.kind) } })
     const stop = new AbortController()
     const pending = client.generate(context, stop.signal)
     stop.abort()
     await assert.rejects(pending, /cancelled/)
-    for (let i = 0; !signal.aborted && i < 50; i++) await delay(10)
-    assert.equal(signal.aborted, true)
+    const answer = await client.generate(context)
+    assert.equal(answer.finishReason, "yield")
+    assert.equal(generations, 2)
+    assert.equal(closed, 0, "cancelling a generation never hangs up")
+    assert.ok(!events.includes("end"))
+    client.close()
+    for (let i = 0; closed < 1 && i < 50; i++) await delay(10)
+    assert.equal(closed, 1)
+  } finally { await host.close() }
+})
+
+test("a generation the provider fails is its caller's outcome while the remote session stays up", { timeout: 10_000 }, async () => {
+  let closed = 0, generations = 0
+  const host = await endpoint(async () => ({ rate: { input: 16000, output: 24000 }, input() {}, close() { closed++ },
+    generate: async () => { if (++generations === 1) throw new Error("private provider detail"); return { items: [], finishReason: "yield" } } }))
+  try {
+    const client = await RemoteLiveSession.open(host.url, "fixture", "voice", { context, onInput: () => "", onEvent: () => {} })
+    await assert.rejects(client.generate(context), (error: Error) => error instanceof LiveFault && error.code === "live_generation_failed")
+    assert.equal((await client.generate(context)).finishReason, "yield")
+    assert.equal(closed, 0)
+    client.close()
+  } finally { await host.close() }
+})
+
+test("a dropped live wire is redialed with a fresh paid operation and the call continues without an end", { timeout: 15_000 }, async () => {
+  const operations: string[] = []
+  let closed = 0
+  const host = await endpoint(async operation => { operations.push(operation); return { rate: { input: 16000, output: 24000 }, input() {}, close() { closed++ },
+    generate: async () => ({ items: [{ kind: "text", text: `answer ${operations.length}` }], finishReason: "yield" }) } })
+  const events: string[] = []
+  try {
+    const client = await RemoteLiveSession.open(host.url, "fixture", "voice", { context, onInput: () => "", onEvent: event => { events.push(event.kind) } })
+    assert.equal((await client.generate(context)).items[0]?.kind, "text")
+    for (const socket of host.sockets) socket.close("live_connection_lost")
+    for (let i = 0; closed < 1 && i < 100; i++) await delay(10)
+    assert.equal(closed, 1, "the remote side released the first operation")
+    const answer = await client.generate(context)
+    assert.equal(answer.items[0]?.kind === "text" ? answer.items[0].text : undefined, "answer 2")
+    assert.equal(operations.length, 2)
+    assert.notEqual(operations[0], operations[1], "a redial is a fresh operation, never a replay of a paid one")
+    assert.deepEqual(events.filter(kind => kind !== "usage"), ["cut"], "the listener hears a cut, never an end")
+    client.close()
+  } finally { await host.close() }
+})
+
+test("a refusal the account cannot outlive ends the remote session with its reviewed code", { timeout: 10_000 }, async () => {
+  const host = await endpoint(async () => ({ rate: { input: 16000, output: 24000 }, input() {}, close() {}, generate: async () => ({ items: [], finishReason: "yield" }) }))
+  let ended!: (error: Error | undefined) => void
+  const outcome = new Promise<Error | undefined>(resolve => { ended = resolve })
+  try {
+    await RemoteLiveSession.open(host.url, "fixture", "voice", { context, onInput: () => "", onEvent: event => { if (event.kind === "end") ended(event.error) } })
+    for (const socket of host.sockets) socket.close("live_access_ended")
+    const error = await outcome
+    assert.ok(error instanceof LiveFault)
+    assert.equal(error.code, "live_access_ended")
   } finally { await host.close() }
 })

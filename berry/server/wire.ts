@@ -61,7 +61,11 @@ export type WireConversation = Readonly<{
   addresses: readonly string[]
 }>
 
-export type WireSession = Readonly<{ sessid: string; head: string; name: string; status: "terminal" | "waiting" | "ready"; busy: boolean }>
+export type WireSession = Readonly<{ sessid: string; head: string; name: string; status: "terminal" | "waiting" | "ready"; busy: boolean
+  /** A voice call session, shown the way a messenger shows a call. */
+  call?: true
+  /** The first and last admission clocks the session's own record shows. */
+  began?: string; ended?: string }>
 
 export type StatePage = Readonly<{
   identity?: string

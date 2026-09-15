@@ -1,3 +1,4 @@
+import type { Block } from "../memory/block.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { parseJson } from "../utils/parse-json.cjs"
 import { encodeHex } from "../utils/hex.ts"
@@ -5,7 +6,7 @@ import { decodeUtf8 } from "../utils/utf8.ts"
 import { playbackType } from "../utils/media.ts"
 import { byteRange } from "./byte-range.ts"
 import type { LinkPreviews } from "./link-preview.ts"
-import { isJsonObject, type Json } from "../utils/json.ts"
+import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import { createServer } from "node:http"
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from "node:http"
 import { WebSocketServer, type WebSocket } from "ws"
@@ -64,6 +65,26 @@ type RuntimePort = Readonly<{
   reset(): Promise<void>
   media?: MediaPeers
 }> & Partial<CallHost>
+
+/** The wall-time span a session's own record shows: its first and last admission clocks. The record has no
+ * clock of its own; each admission's observation carries the time the machine saw. */
+export function sessionSpan(memory: Readonly<{ get(address: Address): Block | undefined }>, head: Address): Readonly<{ began?: string; ended?: string }> {
+  let began: string | undefined, ended: string | undefined
+  let cursor: Address | undefined = head
+  for (let steps = 0; cursor !== undefined && steps < 16_384; steps++) {
+    const event = readEvent(memory, cursor)
+    if (event.kind === "observation") {
+      const block = memory.get(event.value)
+      try {
+        const value = block === undefined ? undefined : decodeJson(block.data())
+        if (isJsonObject(value) && typeof value["utc"] === "string" && Number.isFinite(Date.parse(value["utc"]))) { ended ??= value["utc"]; began = value["utc"] }
+      } catch { /* An unreadable clock is not a span. */ }
+    }
+    if (event.kind === "origin") break
+    cursor = "predecessor" in event ? event.predecessor : undefined
+  }
+  return { ...(began === undefined ? {} : { began }), ...(ended === undefined ? {} : { ended }) }
+}
 
 /** HTTP reads accept the graph reference spelling; identity stays a full Address. */
 const queryAddress = (value: string | null): Address => {
@@ -627,10 +648,13 @@ export class BerryServer {
 
   #sessions() {
     const memory = { get: (address: Address) => this.#world.read(address) }
+    const callName = (this.#options.runtime ?? this.#options.calls)?.callName
     return this.#world.sessions().map(session => {
       const origin = readEvent(memory, session.sessid)
       if (origin.kind !== "origin") throw new Error("session sessid must name its origin")
-      return { sessid: session.sessid.toString(), head: session.head.toString(), name: readContextDescriptor(memory, origin.target).name, status: session.status, busy: session.busy }
+      const name = readContextDescriptor(memory, origin.target).name
+      return { sessid: session.sessid.toString(), head: session.head.toString(), name, status: session.status, busy: session.busy,
+        ...(callName !== undefined && name === callName ? { call: true as const } : {}), ...sessionSpan(memory, session.head) }
     })
   }
 

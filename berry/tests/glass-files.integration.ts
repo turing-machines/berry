@@ -100,7 +100,8 @@ test("Glass previews documents and plays uploaded media without restoring accept
   await pdf.getByRole("button", { name: "Next page", exact: true }).click()
   await pdf.locator("#page").filter({ hasText: "2 / 2" }).waitFor()
   assert.equal(await pdf.locator("canvas").isVisible(), true)
-  await page.getByLabel("Close side dock", { exact: true }).last().click()
+  await page.getByLabel("Close viewer", { exact: true }).last().click()
+  await page.locator('iframe[title="PDF document"]').waitFor({ state: "detached" })
   const mediaPicker = page.waitForEvent("filechooser")
   await page.getByLabel("Attach files", { exact: true }).click()
   // The WebM fixture is two seconds of solid blue VP8 video, with no audio.
@@ -121,7 +122,7 @@ test("Glass previews documents and plays uploaded media without restoring accept
   for (const deadline = Date.now() + 20_000; await stored() < 3;) { assert.ok(Date.now() < deadline, "the machine stores three values"); await new Promise(resolve => setTimeout(resolve, 100)) }
   assert.equal(await page.getByText("store", { exact: true }).count(), 0, "tool names never reach the feed")
   assert.equal(await page.getByText('"first"', { exact: false }).count(), 0, "tool arguments never reach the feed")
-  // The clip is a first-frame tile in the feed, the way a messenger shows a video; playback lives in the dock's viewer.
+  // The clip is a first-frame tile in the feed, the way a messenger shows a video; playback lives in the viewer over the chat.
   const tile = page.locator("video:not([controls])")
   await page.waitForFunction(element => (element as unknown as PlayingMedia).readyState >= 1, await tile.elementHandle())
   assert.equal(await tile.evaluate(element => (element as unknown as PlayingMedia).paused), true, "tiles never autoplay")
@@ -129,14 +130,17 @@ test("Glass previews documents and plays uploaded media without restoring accept
     if (selector !== "audio") await page.getByLabel("Open video/webm", { exact: true }).click()
     const player = page.locator(selector)
     await page.waitForFunction(element => (element as unknown as PlayingMedia).readyState >= 2, await player.elementHandle())
-    assert.equal(await player.evaluate(element => (element as unknown as PlayingMedia).paused), true, "uploads never autoplay")
     assert.equal(await player.evaluate(element => (element as unknown as PlayingMedia).controls), true)
-    await player.evaluate(async element => { await (element as unknown as PlayingMedia).play() })
+    // Sound in the feed waits for a gesture; a clip someone opened plays at once, that tap was the gesture.
+    if (selector === "audio") {
+      assert.equal(await player.evaluate(element => (element as unknown as PlayingMedia).paused), true, "uploads never autoplay")
+      await player.evaluate(async element => { await (element as unknown as PlayingMedia).play() })
+    }
     await page.waitForFunction(element => (element as unknown as PlayingMedia).currentTime > 0, await player.elementHandle())
     await player.evaluate(element => { const media = element as unknown as PlayingMedia; media.pause(); media.currentTime = 1 })
     await page.waitForFunction(element => { const media = element as unknown as PlayingMedia; return !media.seeking && media.currentTime >= 1 }, await player.elementHandle())
     assert.equal(await player.evaluate(element => (element as unknown as PlayingMedia).error), null)
-    if (selector !== "audio") { await page.getByLabel("Close side dock", { exact: true }).last().click(); await page.locator("video[controls]").waitFor({ state: "detached" }) }
+    if (selector !== "audio") { await page.getByLabel("Close viewer", { exact: true }).last().click(); await page.locator("video[controls]").waitFor({ state: "detached" }) }
   }
   assert.equal(await page.getByLabel("Remove voice.wav", { exact: true }).count(), 0)
   await page.getByRole("link", { name: "Open Shared link title", exact: true }).nth(1).waitFor()
