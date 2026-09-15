@@ -78,6 +78,9 @@ Use the browser's ready operations:
   from this page; navigation and DOM changes can invalidate them.
 - browser_navigate, browser_click, browser_type and browser_press_key perform
   ordinary interaction. Read their returned page observations before acting again.
+  A click that times out because another element intercepts pointer events
+  (a styled toggle's label over its checkbox) succeeds on the intercepting
+  element, or through browser_evaluate on the control itself.
 - browser_take_screenshot captures evidence. Describe its schema before supplying
   optional fields. Desktop captures the current viewport in PNG or JPEG; scroll
   to inspect another region instead of requesting fullPage.

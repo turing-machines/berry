@@ -514,6 +514,8 @@ test("process output is text: chunks of one stream coalesce, a split UTF-8 seque
     const more = await observe(tools, memory, "stdin", { process: id, waitMs: 50 })
     assert.deepEqual(more["events"], [{ stdout: "☃ two" }, { stderr: "warn" }, { stdout: { hex: "fffe" } }])
     assert.equal(more["written"], 0, "stdin with neither text nor from only observes")
+    assert.equal(more["state"], "running")
+    assert.equal(more["note"], undefined, "the road to the rest is spelled once, on the spawn receipt, not beside every later read")
     process.emit({ kind: "exit", code: 3, signal: null })
     const ended = await observe(tools, memory, "stdin", { process: id, waitMs: 5_000 })
     assert.equal(ended["state"], "exited")

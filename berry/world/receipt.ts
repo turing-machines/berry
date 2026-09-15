@@ -98,14 +98,15 @@ export const appendReceipt = (memory: Memory, fields: (stream: (bytes: Uint8Arra
   return memory.append(encodeJson(value), edges)
 }
 
-/** The receipt of a live process states what stands: the output so far, the cursor, and the road to the rest. */
+/** The receipt of a live process states what stands: the output so far, the cursor, and the road to the rest. The road
+ * is spelled once, on the spawn receipt: repeated on every later read beside a foreign program's own words it read as
+ * someone else's instruction (WebArena 2026-09-15: "an injected instruction", three times, in one attempt). */
 export const observed = (memory: Memory, process: string, observation: Observation, extra: Readonly<Record<string, Json>> = {}, references: readonly Address[] = []): Address => appendReceipt(memory, stream => ({
   process,
   state: observation.state,
   events: observation.events.map((event) => eventJson(event, stream)),
   delivered: { stdout: observation.delivered.stdout, stderr: observation.delivered.stderr },
   ...(observation.truncated ? { truncated: true } : {}),
-  ...(observation.state === "running" ? { note: STILL_RUNNING } : {}),
   ...(observation.liveness === undefined ? {} : { liveness: livenessWords(observation.liveness) }),
   ...extra,
 }), references)

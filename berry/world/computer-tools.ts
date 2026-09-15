@@ -12,7 +12,7 @@ import { REFERENCE_PATTERN } from "../utils/reference-text.ts"
 import type { Computer, ComputerLaunch } from "./computer.ts"
 import { ProcessAttachment, type Until } from "./process-attachment.ts"
 import { livenessWords, sizeWords } from "../processor/liveness.ts"
-import { INLINE_BYTES, concat, observed, appendReceipt, type Observation } from "./receipt.ts"
+import { INLINE_BYTES, STILL_RUNNING, concat, observed, appendReceipt, type Observation } from "./receipt.ts"
 
 /** Bounds for a wait the caller did not spell: typed input is expected to echo, an attachment to show its first words. */
 const SPAWN_WAIT_MS = 10_000
@@ -394,7 +394,7 @@ export class ComputerTools {
         this.#attachments.set(id, attachment)
         const observation = await attachment.observe(waitMs, signal, until)
         this.#settle(id, observation.state)
-        return observed(memory, id, observation, { cwd: attachment.cwd, ...(attachment.journal === undefined ? {} : { journal: attachment.journal }) })
+        return observed(memory, id, observation, { cwd: attachment.cwd, ...(attachment.journal === undefined ? {} : { journal: attachment.journal }), ...(observation.state === "running" ? { note: STILL_RUNNING } : {}) })
       }),
     }
   }
