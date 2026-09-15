@@ -27,6 +27,9 @@ export class CallSocket {
   #earlyBytes = 0
   #signals = Promise.resolve()
   #pending = 0
+  #report: Readonly<Record<string, number>> | undefined
+  #reportedAt = 0
+  #trace: ReturnType<typeof setInterval> | undefined
   #closing: Promise<void> | undefined
 
   constructor(wire: WebSocket, host: CallHost, media: MediaPeers, logger?: Logger) {
@@ -65,6 +68,14 @@ export class CallSocket {
   #receive(message: Json): void {
     if (!isJsonObject(message)) throw new Error("invalid call message")
     if (message["type"] === "hangup") { void this.close(); return }
+    if (message["type"] === "stats") {
+      // The browser's own account of the road: its jitter buffer's concealment and stretching, as numbers alone.
+      const entries = Object.entries(message).filter(([key]) => key !== "type")
+      if (entries.length > 40 || entries.some(([key, value]) => key.length > 48 || typeof value !== "number" || !Number.isFinite(value))) throw new Error("invalid call stats")
+      this.#report = Object.fromEntries(entries) as Record<string, number>
+      this.#reportedAt = performance.now()
+      return
+    }
     if (message["type"] === "start") {
       const model = message["model"], voice = message["voice"]
       if (this.#started || typeof model !== "string" || !this.#host.liveModelNames.includes(model)
@@ -115,6 +126,15 @@ export class CallSocket {
     clearTimeout(this.#setup)
     this.#send({ type: "ready", sessid: this.#call.sessid })
     this.#logger?.info("call.ready", { sessid: this.#call.sessid, model, ms: performance.now() - this.#began })
+    // Every ten seconds the log carries both sides of the road, so a call that sounded wrong can say where.
+    this.#trace = setInterval(() => { if (!this.#closing) this.#logger?.info("call.media", this.#media_()) }, 10_000)
+    this.#trace.unref()
+  }
+
+  #media_(): Readonly<Record<string, Json>> {
+    const peer = this.#peer?.stats?.()
+    return { sessid: this.#call?.sessid ?? null, ...(peer === undefined ? {} : { peer }),
+      ...(this.#report === undefined ? {} : { browser: this.#report, browserAgeMs: Math.round(performance.now() - this.#reportedAt) }) }
   }
 
   #send(message: Json): void {
@@ -130,6 +150,8 @@ export class CallSocket {
     this.#closing = Promise.resolve().then(async () => {
       clearTimeout(this.#setup)
       clearInterval(this.#heartbeat)
+      clearInterval(this.#trace)
+      const media = this.#media_()
       this.#earlyAudio = []
       this.#earlyBytes = 0
       const cleanup = await Promise.allSettled([
@@ -137,7 +159,8 @@ export class CallSocket {
         Promise.resolve().then(() => this.#peer?.close(drain)),
       ])
       const failed = cleanup.some(result => result.status === "rejected")
-      const fields = { code: code ?? "ended", sessid: this.#call?.sessid, cleanupFailed: failed, ms: performance.now() - this.#began }
+      const { sessid: _sessid, ...road } = media
+      const fields = { code: code ?? "ended", sessid: this.#call?.sessid, cleanupFailed: failed, ms: performance.now() - this.#began, ...road }
       if (code || failed) this.#logger?.warn("call.end", fields)
       else this.#logger?.info("call.end", fields)
       this.#send({ type: "ended", ...(code === undefined ? {} : { code }) })

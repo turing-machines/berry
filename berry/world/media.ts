@@ -17,6 +17,8 @@ export interface MediaPeer {
   write(pcm16: Uint8Array): void
   cut(): void
   close(drain?: boolean): Promise<void>
+  /** The road's counters since the peer opened, for the call's diagnostics; a loop-delay window resets on read. */
+  stats?(): Readonly<Record<string, number>>
 }
 
 export interface MediaPeers {

@@ -1193,9 +1193,15 @@ The composed MediaPeers port is independent of the call model. Its WebRTC adapte
 uses Werift for ICE/DTLS/SRTP and Libopus through opusscript for mono PCM encoding,
 decoding and native sample-rate conversion. It accepts one duplex Opus audio
 track and preserves the negotiated payload type. PCM queues are bounded rings;
-playout runs at 20 ms with a 48 kHz RTP clock, including silence. A stalled event
-loop advances RTP time without bursting accelerated speech. Interrupted speech
-clears queued audio without resetting the clock. Normal completion may drain at
+playout runs at 20 ms with a 48 kHz RTP clock, including silence. A late tick
+sends every frame that fell due within a 200 ms catch-up bound, in step with
+the audio's own clock, so a stalled event loop costs jitter the receiver's
+buffer absorbs and never a hole it must conceal; only a longer stall skips the
+RTP time it lost, so a pause never returns as a burst the receiver must
+squeeze. Every ten seconds the call's log carries both sides of the road: the
+pacer's late frames, skipped slots and underruns with the loop's delay, and the
+browser's jitter-buffer concealment, stretching and round trip. Interrupted
+speech clears queued audio without resetting the clock. Normal completion may drain at
 most three seconds; transport failures and hangup stop playback immediately.
 Closing releases codec and network resources, including unfinished negotiation.
 Both media endpoints use the same bounded connection-grace owner. A transient

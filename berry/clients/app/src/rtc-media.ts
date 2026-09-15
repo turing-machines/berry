@@ -50,6 +50,30 @@ export class RtcCallMedia implements CallMedia {
     } else throw new Error("Invalid call response")
   }
   mute(muted: boolean): void { for (const track of this.#stream.getAudioTracks()) track.enabled = !muted }
+  /** The inbound audio as WebRTC accounts for it: loss, jitter, what the jitter buffer concealed or stretched, and the
+   * round trip; the machine logs it beside its own pacing so a call that sounded wrong can say where it broke. */
+  async stats(): Promise<Readonly<Record<string, number>>> {
+    const out: Record<string, number> = {}
+    const take = (prefix: string, report: Record<string, unknown>, keys: readonly string[]): void => {
+      for (const key of keys) { const value = report[key]; if (typeof value === "number" && Number.isFinite(value)) out[`${prefix}${key}`] = value }
+    }
+    const reports = await this.#peer.getStats()
+    reports.forEach((entry: unknown) => {
+      const report = entry as Record<string, unknown>
+      if (report["type"] === "inbound-rtp" && report["kind"] === "audio") {
+        take("in.", report, ["packetsReceived", "packetsLost", "packetsDiscarded", "concealmentEvents", "concealedSamples", "silentConcealedSamples", "totalSamplesReceived",
+          "insertedSamplesForDeceleration", "removedSamplesForAcceleration", "jitterBufferEmittedCount", "jitterBufferFlushes"])
+        if (typeof report["jitter"] === "number") out["in.jitterMs"] = Math.round(report["jitter"] * 1000)
+        if (typeof report["jitterBufferDelay"] === "number" && typeof report["jitterBufferEmittedCount"] === "number" && report["jitterBufferEmittedCount"] > 0) out["in.jitterBufferMs"] = Math.round(report["jitterBufferDelay"] / report["jitterBufferEmittedCount"] * 1000)
+        if (typeof report["jitterBufferTargetDelay"] === "number" && typeof report["jitterBufferEmittedCount"] === "number" && report["jitterBufferEmittedCount"] > 0) out["in.jitterBufferTargetMs"] = Math.round(report["jitterBufferTargetDelay"] / report["jitterBufferEmittedCount"] * 1000)
+      } else if (report["type"] === "outbound-rtp" && report["kind"] === "audio") take("out.", report, ["packetsSent"])
+      else if (report["type"] === "remote-inbound-rtp" && report["kind"] === "audio") {
+        take("out.", report, ["packetsLost"])
+        if (typeof report["roundTripTime"] === "number") out["rttMs"] = Math.round(report["roundTripTime"] * 1000)
+      }
+    })
+    return out
+  }
   close(): void {
     if (this.#closed) return
     this.#closed = true

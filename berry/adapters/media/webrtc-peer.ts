@@ -1,4 +1,5 @@
 import { createRequire } from "node:module"
+import { monitorEventLoopDelay } from "node:perf_hooks"
 import type OpusScript from "opusscript"
 import type { MediaStreamTrack, RTCPeerConnection, RTCIceCandidateInit, RTCRtpSender } from "werift"
 import { isJsonObject, type Json } from "../../utils/json.ts"
@@ -58,6 +59,15 @@ class WebRtcPeer implements MediaPeer {
   #candidates: RTCIceCandidateInit[] = []
   #candidateCount = 0
   #sequence: number | undefined
+  // The road's counters: what went out and in what bursts, what came in and what was refused, and how late the
+  // loop that paces it ran; together with the pacer's and the browser's, the call's log says where speech broke.
+  readonly #loop = monitorEventLoopDelay({ resolution: 10 })
+  #sent = 0
+  #bursts = 0
+  #maxBurst = 0
+  #received = 0
+  #refused = 0
+  #undecodable = 0
   #stopped = false
   #closed = false
   #closing: Promise<void> | undefined
@@ -92,11 +102,12 @@ class WebRtcPeer implements MediaPeer {
       track.onReceiveRtp.subscribe(packet => {
         if (this.#stopped || !this.#decoder) return
         const difference = this.#sequence === undefined ? 1 : (packet.header.sequenceNumber - this.#sequence + 65536) % 65536
-        if (!difference || difference >= 32768 || packet.payload.byteLength > 3828) return
+        if (!difference || difference >= 32768 || packet.payload.byteLength > 3828) { this.#refused += 1; return }
         this.#sequence = packet.header.sequenceNumber
+        this.#received += 1
         let pcm: Buffer
         try { pcm = this.#decoder.decode(packet.payload) }
-        catch { return } // Corrupt network packets are loss, not application calls.
+        catch { this.#undecodable += 1; return } // Corrupt network packets are loss, not application calls.
         try { events.onAudio(pcm) } catch (error) { this.#fail(error) }
       })
     })
@@ -153,18 +164,35 @@ class WebRtcPeer implements MediaPeer {
 
   #start(): void {
     if (this.#tick || !this.#pacer || this.#peer.connectionState !== "connected" || this.#stopped) return
+    this.#loop.enable()
+    // A tick sends every frame that fell due since the last one: a late tick is a small burst the receiver's buffer
+    // absorbs, never a hole in the stream it would have to conceal.
     this.#tick = setInterval(() => {
       if (this.#closed) return
-      const frame = this.#pacer!.next(performance.now())
-      if (!frame) return
+      const now = performance.now()
+      let sent = 0
       try {
-        const payload = this.#encoder!.encode(Buffer.from(frame.data), this.#pacer!.frameSamples)
-        const payloadType = this.#sender?.codec?.payloadType
-        if (payloadType === undefined) throw new Error("Opus payload type was not negotiated")
-        this.#track!.writeRtp(new this.#rtc.RtpPacket(new this.#rtc.RtpHeader({ payloadType, sequenceNumber: frame.sequence, timestamp: frame.timestamp, ssrc: this.#sender!.ssrc }), payload))
+        for (let frame = this.#pacer!.next(now); frame !== undefined; frame = this.#pacer!.next(now)) {
+          const payload = this.#encoder!.encode(Buffer.from(frame.data), this.#pacer!.frameSamples)
+          const payloadType = this.#sender?.codec?.payloadType
+          if (payloadType === undefined) throw new Error("Opus payload type was not negotiated")
+          this.#track!.writeRtp(new this.#rtc.RtpPacket(new this.#rtc.RtpHeader({ payloadType, sequenceNumber: frame.sequence, timestamp: frame.timestamp, ssrc: this.#sender!.ssrc }), payload))
+          sent += 1
+        }
       } catch (error) { this.#fail(error) }
+      this.#sent += sent
+      if (sent > 1) { this.#bursts += 1; this.#maxBurst = Math.max(this.#maxBurst, sent) }
     }, 10)
     this.#tick.unref()
+  }
+
+  stats(): Readonly<Record<string, number>> {
+    const ms = (nanoseconds: number): number => Number.isFinite(nanoseconds) ? Math.round(nanoseconds / 100_000) / 10 : 0
+    const value = { ...(this.#pacer?.stats() ?? {}), sent: this.#sent, bursts: this.#bursts, maxBurst: this.#maxBurst,
+      received: this.#received, refused: this.#refused, undecodable: this.#undecodable,
+      loopP50Ms: ms(this.#loop.percentile(50)), loopP99Ms: ms(this.#loop.percentile(99)), loopMaxMs: ms(this.#loop.max) }
+    this.#loop.reset()
+    return value
   }
 
   #fail(cause: unknown): void {
@@ -190,6 +218,7 @@ class WebRtcPeer implements MediaPeer {
       }
       this.#closed = true
       clearInterval(this.#tick)
+      this.#loop.disable()
       this.#pacer?.cut()
       this.#candidates = []
       this.#track?.stop()

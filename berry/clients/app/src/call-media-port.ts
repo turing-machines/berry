@@ -5,4 +5,6 @@ export interface CallMedia {
   signal(value: CallSignal): Promise<void>
   mute(muted: boolean): void
   close(): void
+  /** What the platform's jitter buffer did with the road so far, as numbers; nothing where the platform is silent. */
+  stats?(): Promise<Readonly<Record<string, number>>>
 }

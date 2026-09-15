@@ -19,6 +19,7 @@ export class CallClient {
   #muted = false
   #signals = Promise.resolve()
   #pending = 0
+  #reporting: ReturnType<typeof setInterval> | undefined
 
   constructor(url: string, dependencies: CallDependencies, changed: (state: CallState) => void) {
     this.#dependencies = dependencies; this.#changed = changed
@@ -47,6 +48,10 @@ export class CallClient {
         } else if (message.type === "ready") {
           clearTimeout(this.#timer)
           this.#changed({ phase: "active" })
+          // Every ten seconds the browser tells the machine what its jitter buffer did, for the call's log.
+          this.#reporting = setInterval(() => {
+            void this.#media?.stats?.().then(stats => { if (!this.#ended && Object.keys(stats).length) this.#send({ type: "stats", ...stats }) }).catch(() => {})
+          }, 10_000)
         } else if (message.type === "ended") this.close(message.code ? this.#code(message.code) : undefined)
         else throw new Error("Unexpected call response")
       } catch (error) { this.close(this.#error(error)) }
@@ -70,6 +75,7 @@ export class CallClient {
     this.#send({ type: "hangup" })
     this.#ended = true
     clearTimeout(this.#timer)
+    clearInterval(this.#reporting)
     this.#media?.close()
     if (this.#wire) { this.#wire.onclose = null; this.#wire.onerror = null; this.#wire.onmessage = null; this.#wire.close() }
     this.#changed({ phase: "ended", ...(error ? { error } : {}) })

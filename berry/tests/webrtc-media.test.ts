@@ -19,10 +19,30 @@ test("PCM playout preserves sample order across chunks and ring wrap, at a conti
   assert.equal(pacer.held, 0)
   assert.deepEqual(pacer.next(1200), { data: new Uint8Array(960), sequence: 60, timestamp: 57_600 })
   assert.equal(pacer.next(1201), undefined)
+  // A tick 980 ms late: the time lost past the 200 ms catch-up bound is skipped, the bound's worth is sent in step.
   const resumed = pacer.next(2200)!
   assert.equal(resumed.sequence, 61)
-  assert.equal(resumed.timestamp, 105_600)
-  assert.equal(pacer.next(2200), undefined, "a stalled event loop must not accelerate queued speech")
+  assert.equal(resumed.timestamp, 58_560 + 39 * 960, "39 slots of the stall are skipped")
+  const burst = []
+  for (let frame = pacer.next(2200); frame !== undefined; frame = pacer.next(2200)) burst.push(frame)
+  assert.deepEqual(burst.map(frame => frame.sequence), [62, 63, 64, 65, 66, 67, 68, 69, 70, 71], "the frames within the bound follow at once, contiguous, the last the one due now")
+  assert.equal(burst.at(-1)!.timestamp, resumed.timestamp + 10 * 960)
+  assert.equal(pacer.next(2219), undefined, "and the clock stands where the audio is")
+  assert.deepEqual(pacer.stats(), { frames: 60, silence: 12, underruns: 0, late: 10, maxLateMs: 980, skipped: 39, cuts: 0 })
+})
+
+test("a tick a little late sends the frame that fell due and the one due now, never skipping time", () => {
+  const pacer = new PcmPacer(24000, 1)
+  pacer.push(new Uint8Array(960 * 10).fill(3), 0)
+  assert.equal(pacer.next(0)!.sequence, 0)
+  assert.equal(pacer.next(45)!.sequence, 1, "the frame due at 20")
+  assert.equal(pacer.next(45)!.sequence, 2, "the frame due at 40")
+  assert.equal(pacer.next(45), undefined)
+  const late = pacer.next(60)!
+  assert.equal(late.sequence, 3)
+  assert.equal(late.timestamp, 3 * 960, "RTP time is the audio's, contiguous")
+  assert.equal(pacer.stats().late, 1)
+  assert.equal(pacer.stats().skipped, 0)
 })
 
 test("PCM prebuffer, short final packet, cut and overflow are bounded", () => {

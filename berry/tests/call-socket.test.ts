@@ -37,6 +37,7 @@ async function fixture(t: TestContext, access?: AccessPolicy, offered = true, st
     return { ready: ready.promise, configure: value => { rates.push(value) },
       signal: async value => { signals.push(value) }, write: data => { output.push(data) }, cut: () => { cuts++ },
       close: async drain => { releases++; drains.push(drain ?? false) },
+      stats: () => ({ frames: output.length, late: 0 }),
     }
   } }
   const calls: CallHost = { liveModelNames: offered ? ["voice"] : [], startCall: async value => {
