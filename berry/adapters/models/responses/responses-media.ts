@@ -32,7 +32,7 @@ export class ResponsesMedia {
       if (supported && this.#provider === "openrouter" && part.mediaType.startsWith("video/")) return [label, { type: "input_video", video_url: dataUrl(part) }]
       // A PDF rides the router road whole: a model that reads files gets the file, any other gets the router's own
       // text extraction (pdfEngine), so a document never sends the machine improvising with scripts.
-      if (part.mediaType === "application/pdf" && (supported || this.#provider === "openrouter")) return [label, { type: "input_file", file_data: dataUrl(part), filename: part.name !== undefined && /\.pdf$/i.test(part.name) && part.name.length <= 200 ? part.name : `${part.address}.pdf` }]
+      if (part.mediaType === "application/pdf" && (supported || this.#provider === "openrouter")) return [label, { type: "input_file", file_data: dataUrl(part), filename: `${part.address}.pdf` }]
       const format = part.mediaType === "application/pdf" ? "PDF" : part.mediaType.split("/")[0]
       return [{ type: "input_text", text: `${part.mediaType} (${part.data.length} bytes; this model endpoint does not accept native ${format} input in this format. The complete file is stored at the address above, but its contents are not shown. Use file tools to materialize its bytes and choose a suitable parser or extractor.)` }]
     })

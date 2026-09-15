@@ -58,12 +58,12 @@ test("an upload's name rides the wire into the record, the compiled context and 
   assert.throws(() => inputContent([{ kind: "data", data, mediaType: "application/pdf", name: "" }]), /one plain segment/)
 })
 
-test("the provider hears the file's name: the label names it and a PDF keeps its own filename on the router road", () => {
+test("the provider hears the file's name in the label; the file itself is named by its address, which the gateway meters", () => {
   const media = new ResponsesMedia({ provider: "openrouter", modalities: { input: ["text", "image"], output: ["text"] } })
   const parts = media.input([{ kind: "data", address: "a".repeat(64), data: new Uint8Array([1]), mediaType: "application/pdf", name: "Q3 report.pdf" }, { kind: "data", address: "b".repeat(64), data: new Uint8Array([1]), mediaType: "application/pdf" }])
   assert.ok(Array.isArray(parts))
   const labels = parts.filter(part => (part as { type: string }).type === "input_text").map(part => (part as { text: string }).text)
   assert.deepEqual(labels, ["Q3 report.pdf (application/pdf)", "application/pdf"])
   const files = parts.filter(part => (part as { type: string }).type === "input_file").map(part => (part as { filename: string }).filename)
-  assert.deepEqual(files, ["Q3 report.pdf", `${"b".repeat(64)}.pdf`])
+  assert.deepEqual(files, [`${"a".repeat(64)}.pdf`, `${"b".repeat(64)}.pdf`])
 })
