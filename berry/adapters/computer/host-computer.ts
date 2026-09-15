@@ -94,7 +94,10 @@ export class HostComputer implements Computer {
     // Every program on a line writes to a file, never a terminal: Python's stdio is unbuffered so its words reach the
     // journal as they are said, and Debian's package tools never wait on a prompt a closed stdin cannot answer.
     this.#environment = { PYTHONUNBUFFERED: "1", PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8", DEBIAN_FRONTEND: "noninteractive", ...options.environment }
-    this.#hidden = (options.hidden ?? []).map((path) => resolve(path)).filter(existsSync)
+    const hidden = [...new Set((options.hidden ?? []).map((path) => resolve(path)).filter(existsSync))]
+    // A path beneath a hidden directory is hidden with it: the outer tmpfs covers it, and a mount there fails once the
+    // outer one stands (WebArena, 2026-09-15: the machine's own record beneath a hidden attempt directory broke every line).
+    this.#hidden = hidden.filter((path) => !hidden.some((other) => path.startsWith(`${other}${sep}`)))
     this.#isolated = options.isolated ?? true
     this.#grace = options.terminationGraceMs ?? 2_000
     if (!Number.isSafeInteger(this.#grace) || this.#grace <= 0) throw new Error("terminationGraceMs must be a positive integer")

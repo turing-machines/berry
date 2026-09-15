@@ -344,7 +344,7 @@ test("classic computer execution remains an addressed world tool", async () => {
   }
 })
 
-test("isolated commands run with hidden state beneath host /tmp and retain workspace writes", { skip: !HostComputer.isolationAvailable(), timeout: 10_000 }, async () => {
+test("isolated commands run with hidden state beneath host /tmp, nested hidden paths in any order, and retain workspace writes", { skip: !HostComputer.isolationAvailable(), timeout: 10_000 }, async () => {
   const directory = mkdtempSync(join(tmpdir(), "berry-isolated-state-"))
   const lifetime = new AbortController()
   try {
@@ -352,8 +352,11 @@ test("isolated commands run with hidden state beneath host /tmp and retain works
     const workspace = join(state, "workspace")
     mkdirSync(workspace, { recursive: true })
     writeFileSync(join(state, "private"), "hidden fixture")
-    const computer = new HostComputer({ root: workspace, temporary: join(workspace, ".tmp"), hidden: [state], environment: {}, isolated: true })
-    const process = await computer.spawn({ request: "isolated", command: `test ! -e '${state}/private' && printf READY > /workspace/result && printf TEMP > /tmp/result && cat /workspace/result` }, lifetime.signal)
+    // The machine's own record beneath the hidden directory, named first: hidden with its parent, never mounted over it.
+    mkdirSync(join(state, "record"))
+    writeFileSync(join(state, "record", "head"), "hidden record")
+    const computer = new HostComputer({ root: workspace, temporary: join(workspace, ".tmp"), hidden: [join(state, "record"), state], environment: {}, isolated: true })
+    const process = await computer.spawn({ request: "isolated", command: `test ! -e '${state}/private' && test ! -e '${state}/record' && printf READY > /workspace/result && printf TEMP > /tmp/result && cat /workspace/result` }, lifetime.signal)
     const events: ComputerEvent[] = []
     for await (const event of process.events()) events.push(event)
     assert.deepEqual(events.at(-1), { kind: "exit", code: 0, signal: null })
