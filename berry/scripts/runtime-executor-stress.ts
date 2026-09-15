@@ -33,8 +33,10 @@ const summary = (values: number[]) => values.length ? { n: values.length, p50: p
 const wall = AbortSignal.timeout((seconds + 120) * 1000)
 const noise = "x".repeat(48 * 1024)
 const failures: string[] = []
-const latency: Record<string, number[]> = { noisy: [], churn: [], parker: [], updater: [], chat: [], wake: [], reset: [], prepare: [] }
-const counts = { turns: 0, resets: 0, wakes: 0, updates: 0, refusedDuringUpdate: 0, lost: 0, lossRecoveryMs: 0 }
+const expectedLoss = new Set<RuntimeExecutor>()
+const running = new Map<Machine, Promise<void>>()
+const latency: Record<string, number[]> = { noisy: [], churn: [], parker: [], updater: [], chat: [], wake: [], wakeState: [], reset: [], prepare: [] }
+const counts = { turns: 0, resets: 0, wakes: 0, updates: 0, prepareDeferrals: 0, refusedDuringUpdate: 0, lost: 0, lossRecoveryMs: 0 }
 const pss = async (executor: RuntimeExecutor) => { try { return Number(/^Pss:\s+(\d+)/m.exec(await readFile(`/proc/${executor.pid}/smaps_rollup`, "utf8"))![1]) } catch { return null } }
 
 type Machine = { id: string; lane: Lane; mount: RuntimeMount; url: string; lost: boolean; sent: string[]; turn: number; executor: RuntimeExecutor }
@@ -89,12 +91,19 @@ const run = async (machine: Machine): Promise<void> => {
         latency.wake!.push(performance.now() - began); counts.wakes++
         machine.mount = restored.mount; machine.url = restored.url; machine.lost = false
         void restored.mount.closed.then(() => { machine.lost = true })
-        const after = (await state(machine, "wake")).head
+        const after = (await state(machine, "wakeState")).head
         if (after !== before) throw new Error(`${machine.id} wake restored ${after} instead of ${before}`)
       }
       if (machine.lane === "updater" && machine.turn % 3 === 0) {
         const began = performance.now()
-        const prepared = await machine.mount.request({ kind: "prepare" }) as { ready?: boolean; reason?: string }
+        let prepared = await machine.mount.request({ kind: "prepare" }) as { ready?: boolean; reason?: string }
+        // /state reports the selected session, not the whole host's quiescence.
+        // Settlement/maintenance can still defer the authoritative update gate.
+        while (prepared.ready === false && performance.now() - began < 5000) {
+          counts.prepareDeferrals++
+          await delay(20, undefined, { signal: wall })
+          prepared = await machine.mount.request({ kind: "prepare" }) as typeof prepared
+        }
         latency.prepare!.push(performance.now() - began)
         if (prepared.ready !== true) throw new Error(`${machine.id} idle machine refused update preparation: ${prepared.reason}`)
         await turn(machine, true)
@@ -103,10 +112,10 @@ const run = async (machine: Machine): Promise<void> => {
       }
     }
   } catch (error) {
-    // A request can fail before its executor's exit is observed; only a mount
-    // that then reports closure excuses the failure.
-    for (let waited = 0; waited < 30 && !machine.lost; waited++) await delay(100)
-    if (machine.lost) return
+    // HTTP may close before the injected victim finishes draining. Match the
+    // executor's bounded stop window; only confirmed exit excuses the failure.
+    for (let waited = 0; waited < 100 && !machine.lost && expectedLoss.has(machine.executor); waited++) await delay(100, undefined, { signal: wall })
+    if (machine.lost && expectedLoss.has(machine.executor)) return
     failures.push(`${machine.lane} ${machine.id}: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
@@ -129,10 +138,14 @@ try {
     const faulty = victim.mount({ machine: "faulty", revision: "1", incarnation: randomUUID() }, { root, id: "faulty", failClose: true }, async () => null)
     await faulty.ready
     const lostAt = performance.now()
+    expectedLoss.add(victim)
     await faulty.close()
     await victim.exited
     dead.add(victim)
     await Promise.all(casualties.map(machine => machine.mount.closed))
+    // Join the old HTTP loop before changing its mount. Otherwise a delayed
+    // old response can mutate the restored lane or spawn two concurrent loops.
+    await Promise.all(casualties.map(machine => running.get(machine)))
     counts.lost = casualties.length
     const replacement = spawnExecutor()
     await Promise.all(casualties.map(async machine => {
@@ -143,7 +156,8 @@ try {
     counts.lossRecoveryMs = Math.round(performance.now() - lostAt)
     return Promise.all(casualties.map(run))
   })()
-  await Promise.all(fleet.map(run))
+  for (const machine of fleet) running.set(machine, run(machine))
+  await Promise.all(running.values())
   await fault
   const workMs = performance.now() - began
   // Integrity: every acknowledged input since the machine's last reset stands in its trace.

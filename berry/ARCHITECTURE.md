@@ -205,7 +205,9 @@ request. An unmount whose cleanup fails or cannot be acknowledged contains the
 whole executor before any owner observes closure, so a slot is never returned
 while a process that may still write survives. Slots include admitted startup;
 closing an admitted mount joins its cancellation without stopping a sibling.
-Repeated mount cycles in one executor leave heap and open descriptors flat.
+Successful unmount removes the parent's exit subscription immediately; old
+mounts must not be retained by an unresolved executor-exit promise. Child heap
+and descriptors are measured separately from parent control-object retention.
 Cohort size, executor count and placement remain host policy; Cloud composes them
 above this adapter and deploys a cohort of one until measured. A returned
 MachineHost handle cannot be reused after close. Mounting the same machine again

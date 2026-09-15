@@ -25,6 +25,7 @@ export class RuntimeExecutor {
   readonly #route: RuntimeRoute
   readonly #capacity: ExecutorCapacity
   readonly #mounts = new Set<RuntimeMount>()
+  readonly #exitListeners = new Set<() => void>()
   #starts = 0
   #issued = 0
   #gone = false
@@ -42,7 +43,12 @@ export class RuntimeExecutor {
     child.on("message", channel.receive)
     child.once("disconnect", () => channel.close())
     this.exited = new Promise(resolve => {
-      const gone = (): void => { this.#gone = true; channel.close(); resolve() }
+      const gone = (): void => {
+        this.#gone = true
+        for (const listener of this.#exitListeners) listener()
+        this.#exitListeners.clear()
+        channel.close(); resolve()
+      }
       child.once("exit", gone)
       child.once("error", () => { if (child.pid === undefined) gone(); else channel.close() })
     })
@@ -64,7 +70,10 @@ export class RuntimeExecutor {
     this.#starts++; this.#issued++
     const ready = this.#ready.then(() => this.#channel.request(this.#route, { kind: "mount", route, value }, { timeoutMs: 30_000 }))
       .finally(() => { this.#starts-- })
-    const mount = new RuntimeMount(ready, this.exited, value => this.#channel.request(route, value), async () => {
+    const mount = new RuntimeMount(ready, listener => {
+      this.#exitListeners.add(listener)
+      return () => { this.#exitListeners.delete(listener) }
+    }, value => this.#channel.request(route, value), async () => {
       try {
         await this.#ready
         await this.#channel.request(this.#route, { kind: "unmount", route }, { timeoutMs: 10_000 })
@@ -101,10 +110,11 @@ export class RuntimeMount {
   readonly #release: () => Promise<void>
   readonly #request: (value: Json) => Promise<Json>
   readonly #resolve: () => void
+  readonly #unsubscribe: () => void
   #closing: Promise<void> | undefined
   #ended = false
 
-  constructor(ready: Promise<Json>, exited: Promise<void>, request: (value: Json) => Promise<Json>, release: () => Promise<void>) {
+  constructor(ready: Promise<Json>, onExit: (listener: () => void) => () => void, request: (value: Json) => Promise<Json>, release: () => Promise<void>) {
     this.ready = ready.then(value => {
       if (this.#closing || this.#ended) throw new Error("runtime closed during startup")
       return value
@@ -113,8 +123,8 @@ export class RuntimeMount {
     this.#release = release; this.#request = request
     let resolve!: () => void
     this.closed = new Promise<void>(done => { resolve = done })
-    this.#resolve = () => { this.#ended = true; resolve() }
-    void exited.then(this.#resolve)
+    this.#resolve = () => { this.#ended = true; this.#unsubscribe(); resolve() }
+    this.#unsubscribe = onExit(this.#resolve)
   }
   async request(value: Json): Promise<Json> {
     await this.ready

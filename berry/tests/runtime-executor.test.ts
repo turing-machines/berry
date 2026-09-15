@@ -4,7 +4,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { randomUUID } from "node:crypto"
-import { RuntimeExecutor, type RuntimeMount } from "../adapters/transport/runtime-executor.ts"
+import { RuntimeExecutor, RuntimeMount } from "../adapters/transport/runtime-executor.ts"
 
 const setup = async (t: TestContext) => {
   const root = await mkdtemp(join(tmpdir(), "berry-executor-"))
@@ -15,6 +15,24 @@ const setup = async (t: TestContext) => {
 }
 const base = async (mount: RuntimeMount) => `http://127.0.0.1:${(await mount.ready as { port: number }).port}`
 const read = async (mount: RuntimeMount, owner: string, path = "/state") => fetch(await base(mount) + path, { headers: { authorization: `Bearer ${owner}` } })
+
+test("successful unmount releases the parent's exit subscription before executor retirement", async () => {
+  const listeners = new Set<() => void>()
+  const create = () => new RuntimeMount(Promise.resolve(null), listener => {
+    listeners.add(listener)
+    return () => { listeners.delete(listener) }
+  }, async () => null, async () => {})
+  const resident = create()
+  for (let n = 0; n < 100; n++) {
+    const mount = create()
+    await mount.close()
+    assert.equal(listeners.size, 1, "closed mounts cannot accumulate until their executor exits")
+  }
+  for (const listener of listeners) listener()
+  await resident.closed
+  assert.equal(listeners.size, 0)
+  await assert.rejects(resident.request(null), /closed/)
+})
 
 test("physical executor shares a process while mount close and reset preserve its neighbor", { skip: process.platform !== "linux", timeout: 15_000 }, async t => {
   const { executor, mount } = await setup(t)
