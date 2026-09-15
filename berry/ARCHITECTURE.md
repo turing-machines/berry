@@ -734,13 +734,16 @@ The Model has no operation to mint an observation event. The observation is
 data: its preamble carries no conversational framing to echo, only the sample's
 attribution and the execution meaning of ending a turn. The pictures scroll:
 media (image, video, audio, PDF) stands in the compiled window newest first within
-`mediaBytes` (the composition ties it to half the byte bound), and by recency:
-a picture rides whole in the two generations after it arrives (the newest of
-them whatever the budget), then it is named in its own
-message by a stub stating that it did not reach the model's eyes in this
-window, with its reference and size, so `load` puts it back (a picture that
-rode in every later request cost a window its size each time); a frame-by-frame
-look at a video thus fills the window in bytes without breaking the request. Two walls, one
+`mediaBytes` (the composition ties it to half the byte bound), and by recency
+measured in the person's exchanges: a picture rides whole through every
+generation of the exchange that received it and through the next exchange (the
+newest of them whatever the budget), then it is named in its own message by a
+stub stating that it did not reach the model's eyes in this window, with its
+reference and size, so `load` puts it back for the exchange that asks (a
+picture that rode in every later request cost a window its size each time: a
+4.9 MB video riding through small talk made every reply a 25k-token request);
+a frame-by-frame look at a video thus fills the window in bytes without
+breaking the request. Two walls, one
 pressure: the model's own token fill and the machine's byte count of the
 projection each start compaction on their own, whichever first; a window of
 pictures is empty in tokens and full in bytes.

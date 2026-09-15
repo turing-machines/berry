@@ -1376,7 +1376,7 @@ test("the tool list is the surface: a frame holds the record's own tools and exa
   assert.deepEqual(processor.compile(processor.origin(undeclared, argument(memory))).tools.map((tool) => tool.name), ["load", "store", "history", "diff", "referrers", "call"], "nothing is granted unnamed")
 })
 
-test("the pictures scroll by recency: the newest two pictures ride whole, however many generations pass, and an older one stands by reference within any budget", () => {
+test("the pictures scroll by recency: the newest two pictures ride whole through every generation of their exchange, and an older one stands by reference within any budget", () => {
   const memory = volatileMemory()
   const root = descriptor(memory, "root", "ROOT")
   const processor = new Processor(memory, { ...processorOptions, mediaBytes: 100_000 })
@@ -1393,7 +1393,7 @@ test("the pictures scroll by recency: the newest two pictures ride whole, howeve
   head = act(head, "first act")
   assert.equal(rode(head), 1, "one generation later it still rides")
   head = act(head, "second act")
-  assert.equal(rode(head), 1, "generations later it still rides: the newest picture stays before the eyes until a newer one arrives")
+  assert.equal(rode(head), 1, "generations later it still rides: the exchange that received it is still the one the work is about")
   head = processor.input(head, [{ kind: "data", data: new Uint8Array(100).fill(8), mediaType: "image/png" }])
   head = processor.input(head, [{ kind: "data", data: new Uint8Array(100).fill(9), mediaType: "image/png" }])
   assert.equal(rode(head), 2, "the newest two ride whole")
@@ -1466,4 +1466,35 @@ test("the window's notation is never the model's content: a block tag or a label
   assert.equal(said("[address=sha256:0123456789ab] the words on the same line"), "the words on the same line", "the label at the head of a line is the notation whatever follows it on the line")
   assert.match(said("see sha256:0123456789ab for the receipt"), /^rejected: content names no visible Block/, "a reference inside the prose is the model's own and stands to the visibility check")
   assert.match(said('<block address="sha256:0123456789ab"></block>'), /^rejected: the generation ended before any text or tool call/, "words that were nothing but notation are no words")
+})
+
+test("a picture leaves the window after the exchange that follows it, whatever the budget, and load brings it back for the exchange that asks", () => {
+  const memory = volatileMemory()
+  const root = descriptor(memory, "root", "ROOT")
+  const processor = new Processor(memory, { ...processorOptions, mediaBytes: 100_000 })
+  const origin = processor.origin(root, argument(memory))
+  const rode = (at: Address) => processor.compile(at).messages.flatMap((message) => message.content).filter((part) => part.kind === "data").length
+  const named = (at: Address) => processor.compile(at).messages.flatMap((message) => message.content).filter((part) => part.kind === "text" && part.text.startsWith("[video did not ride this window: video/mp4, 100 bytes, at sha256:")).length
+  let head = processor.input(origin, [{ kind: "text", text: "what is in this clip?" }, { kind: "data", data: new Uint8Array(100).fill(5), mediaType: "video/mp4" }])
+  assert.equal(rode(head), 1, "the clip rides in the exchange that received it")
+  head = processor.step(processor.state(head), ScriptedModel.say("A short clip."))
+  head = processor.input(head, [{ kind: "text", text: "and at the end?" }])
+  assert.equal(rode(head), 1, "the next exchange is still about the clip: it rides whole")
+  head = processor.step(processor.state(head), ScriptedModel.say("It fades out."))
+  head = processor.input(head, [{ kind: "text", text: "ping" }])
+  assert.equal(rode(head), 0, "two exchanges later the talk has moved on: the clip stands by reference, not in every request")
+  assert.equal(named(head), 1)
+  // The road back: a load whose receipt carries the media rides for the exchange that asked and the next one.
+  const mp4 = memory.append(new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, ...new Array(88).fill(2)]), [])
+  const called = processor.step(processor.state(head), ScriptedModel.call("store", { value: "clip.mp4" }))
+  const pending = processor.state(called)
+  assert.equal(pending.status, "waiting")
+  head = pending.status === "waiting" ? processor.result(called, pending.tools[0]!.request, pending.tools[0]!.slot, mp4) : called
+  assert.equal(rode(head), 1, "the loaded clip rides again")
+  head = processor.step(processor.state(head), ScriptedModel.say("Here it is."))
+  head = processor.input(head, [{ kind: "text", text: "thanks" }])
+  assert.equal(rode(head), 1, "and through the next exchange")
+  head = processor.step(processor.state(head), ScriptedModel.say("Any time."))
+  head = processor.input(head, [{ kind: "text", text: "bye" }])
+  assert.equal(rode(head), 0, "then it stands by reference again")
 })

@@ -66,13 +66,22 @@ const shortValue = (spellings: ReadonlyMap<string, string>, value: Json): Json =
  * an older one stands by reference, one load away. A picture that rode in every later request cost the window its
  * size each time (video-processing 2026-09-08: 2 MB in 79 requests, 340 s); a picture that left after two turns
  * was loaded again and again while it was still the one the work was about (chess-best-move and extract-moves
- * 2026-09-09: 2 to 6 loads of the same board or frame per tape). */
+ * 2026-09-09: 2 to 6 loads of the same board or frame per tape). The turn is the person's exchange, not the
+ * generation: a picture rides through every generation of the exchange that received it and through the next
+ * exchange, then stands by reference; a picture kept whole past that rode a 4.9 MB video through three small-talk
+ * exchanges at 25k tokens and 9.5 s per reply (desktop 2026-09-15). */
 const MEDIA_PICTURES = 2
+/** How many of the person's exchanges a picture rides whole: the one that received it and the next. */
+const MEDIA_EXCHANGES = 2
 /** The argument rides the system text whole up to this many characters; past it, its head and its address. */
 const TASK_BYTES = 8_192
 const scrolled = (messages: readonly ContextMessage[], mediaBytes: number, textBytes: number): readonly ContextMessage[] => {
   let held = 0
   let pictures = 0
+  // An exchange begins with the person's own message; receipts, deliveries and observations continue it.
+  const exchange: number[] = []
+  let exchanges = 0
+  for (const message of messages) { if (message.role === "user" && !("source" in message)) exchanges += 1; exchange.push(exchanges) }
   const out: ContextMessage[] = []
   for (let at = messages.length - 1; at >= 0; at -= 1) {
     const message = messages[at]!
@@ -88,9 +97,9 @@ const scrolled = (messages: readonly ContextMessage[], mediaBytes: number, textB
         }
         return { kind: "text", text: `[File: ${part.mediaType}, ${part.data.length} bytes, at sha256:${part.address}. These are stored file bytes, not extracted document text. Use the computer descriptor's file tools to write this address to a workspace file, then parse it with a suitable document library. A raw load inspects bytes; it does not extract document contents.]` }
       }
-      held += part.data.length
-      pictures += 1
-      if (part.data.length <= MEDIA_BYTES && pictures <= MEDIA_PICTURES && (pictures === 1 || held <= mediaBytes)) return part
+      const recent = exchanges - exchange[at]! < MEDIA_EXCHANGES
+      if (recent) { held += part.data.length; pictures += 1 }
+      if (recent && part.data.length <= MEDIA_BYTES && pictures <= MEDIA_PICTURES && (pictures === 1 || held <= mediaBytes)) return part
       changed = true
       return { kind: "text", text: `[${part.mediaType.split("/")[0]} did not ride this window: ${part.mediaType}, ${part.data.length} bytes, at sha256:${part.address}; ${mediaRoad(part.mediaType, part.data.length)}]` }
     })
