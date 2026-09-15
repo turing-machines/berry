@@ -1388,6 +1388,23 @@ test("an album rides whole: every picture attached in one message reaches the mo
   const shown = parts.filter((part) => part.kind === "data").map((part) => part.kind === "data" ? part.data[0] : -1)
   assert.deepEqual(shown, [2, 3, 4], "the whole album of the newest exchange rides, past two pictures and past 250 bytes")
   assert.equal(parts.filter((part) => part.kind === "text" && part.text.startsWith("[video did not ride this window: video/mp4, 200 bytes")).length, 1, "the clip from the exchange before is named by reference")
+  assert.match((parts.find((part) => part.kind === "text" && part.text.startsWith("[video did not ride")) as { text: string }).text, /load it to restore its native content for a model that takes video; for one that does not, write_file \(from\) it to the workspace, cut frames or a clip with ffmpeg/, "the road names both models and the workspace")
+})
+
+test("an album rides whole up to its byte budget; a piece past it, or past the native bound, stands by reference with the workspace road", () => {
+  const memory = volatileMemory()
+  const root = descriptor(memory, "root", "ROOT")
+  const processor = new Processor(memory, { ...processorOptions, mediaBytes: 250 })
+  const origin = processor.origin(root, argument(memory))
+  const clip = (megabytes: number, fill: number): Readonly<{ kind: "data"; data: Uint8Array; mediaType: string }> => ({ kind: "data", data: new Uint8Array(megabytes * 1024 * 1024).fill(fill), mediaType: "video/mp4" })
+  // 18 MiB each stands under the 20 MiB piece bound; the third crosses the 48 MiB album budget; the 21 MiB one is past the bound on its own.
+  const head = processor.input(origin, [{ kind: "text", text: "Four clips" }, clip(18, 1), clip(18, 2), clip(18, 3), clip(21, 4)])
+  const parts = processor.compile(head).messages.flatMap((message) => message.content)
+  assert.deepEqual(parts.filter((part) => part.kind === "data").map((part) => part.kind === "data" ? part.data[0] : -1), [1, 2], "two pieces fill the album budget")
+  const named = parts.filter((part) => part.kind === "text" && part.text.startsWith("[video did not ride this window")).map((part) => part.kind === "text" ? part.text : "")
+  assert.equal(named.length, 2)
+  assert.match(named[0]!, /18874368 bytes, at sha256:[0-9a-f]{12,64}; load it to restore its native content for a model that takes video/, "past the album budget, load brings it back")
+  assert.match(named[1]!, /22020096 bytes, at sha256:[0-9a-f]{12,64}; it stands in the record at that address; the native media limit is 20971520 bytes; write_file \(from\) it to the workspace, cut frames or a clip with ffmpeg, then read_file the frames/)
 })
 
 test("the pictures scroll by recency: the newest two pictures ride whole through every generation of their exchange, and an older one stands by reference within any budget", () => {
@@ -1478,6 +1495,10 @@ test("the window's notation is never the model's content: a block tag or a label
   assert.equal(said("[sha256:0123456789ab]\nthe words"), "the words", "the line notation echoed as a label on its own line is stripped")
   assert.equal(said("[address=sha256:0123456789ab]\nthe words"), "the words", "the keyed bracket echoed as a label on its own line is stripped")
   assert.equal(said("[address=sha256:0123456789ab] the words on the same line"), "the words on the same line", "the label at the head of a line is the notation whatever follows it on the line")
+  assert.equal(said("=sha256:4cd0fb92c80c]\n\n\nА вот и весь сюжет"), "А вот и весь сюжет", "the tail of a label the router split off stands before the words and is stripped")
+  assert.equal(said("address=sha256:4cd0fb92c80c]\nthe words"), "the words")
+  assert.match(said("[address=sha256:c1a8a2a4cb35"), /^rejected: the generation ended before any text or tool call/, "the head of a label alone is no words")
+  assert.equal(said("the words\n[address=sha256:c1a8a2a4cb35"), "the words", "an unclosed label after the words is the notation")
   assert.match(said("see sha256:0123456789ab for the receipt"), /^rejected: content names no visible Block/, "a reference inside the prose is the model's own and stands to the visibility check")
   assert.match(said('<block address="sha256:0123456789ab"></block>'), /^rejected: the generation ended before any text or tool call/, "words that were nothing but notation are no words")
 })

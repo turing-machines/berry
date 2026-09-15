@@ -174,7 +174,8 @@ export class BerryServer {
     this.#models = options.models
     this.#logger = options.logger
     this.#origins = options.origins ?? []
-    this.#requestBytes = options.requestBytes ?? 33_554_432
+    // An album of native media rides whole up to 48 MiB of bytes, which base64 and JSON carry in 64 MiB and change.
+    this.#requestBytes = options.requestBytes ?? 100_663_296
     if (!Number.isSafeInteger(this.#requestBytes) || this.#requestBytes <= 0) throw new Error("requestBytes must be a positive integer")
     this.#http = createServer((request, response) => {
       this.#handle(request, response).catch((error: unknown) => {

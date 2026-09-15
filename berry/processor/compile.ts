@@ -21,13 +21,18 @@ import { binaryMediaType, isModelMedia } from "../utils/media.ts"
 import type { Window } from "./invocation.ts"
 import { REASONING_WALL_CAUSE, invocationMetadata } from "../model.ts"
 
-/** Native media bytes a result carries; larger files remain addressable through file tools. */
-const MEDIA_BYTES = 5 * 1024 * 1024
+/** Native media bytes one piece carries whole: an input's picture or clip, a result's file. A phone clip of a few
+ * seconds runs 5-15 MB (desktop 2026-09-15: a 6.8 MB clip fell past a 5 MiB bound although the model takes video, and
+ * the model went to ffmpeg for one frame). The gateway admits the album this bound composes; larger files remain
+ * addressable through file tools, which cut frames or a clip. */
+export const MEDIA_BYTES = 20 * 1024 * 1024
+/** The newest exchange's album rides whole within this many bytes; a piece past the budget stands by reference. */
+export const MEDIA_ALBUM_BYTES = 48 * 1024 * 1024
 /** The pictures scroll: media (image, video, audio) stands in the window newest first within this many bytes; the
  * newest exchange's album always rides whole, and an older one past the budget is named in its own message by a stub that states
  * the plain truth, it did not reach the model's eyes in this window, with its reference and size, so load puts it
  * back. The record keeps every picture; the window is a viewport. */
-export const MEDIA_WINDOW_BYTES = 2 * 1024 * 1024
+export const MEDIA_WINDOW_BYTES = 8 * 1024 * 1024
 /** The reasoning a wall cut rides in its rejection: whole for the newest wall, so the generation that follows
  * continues from what the chain concluded and not from its last lines (gpt2-codegolf 2026-09-10: the discarded chain
  * had concluded the file's format rightly, the inlined tail was code, the next generation asserted the opposite and
@@ -53,8 +58,16 @@ const quotedConversation = (messages: readonly ContextMessage[]): string => mess
 }).join("\n\n")
 
 /** Loading restores recognized media; decoding and capability selection remain outside Processor. */
-const mediaRoad = (mediaType: string, bytes: number): string => !mediaType.startsWith("image/") && mediaType !== "application/pdf" ? "it stands in the record at that address; load shows its bytes as hexadecimal, not the picture"
-  : bytes <= MEDIA_BYTES ? "load it to restore its native content for a supporting model" : `it stands in the record at that address; the native media limit is ${MEDIA_BYTES} bytes; use file tools to process selected content`
+/** The road to a piece of media that did not ride: load restores one within the bound for a model that takes its
+ * kind; a clip for a model that takes none, or anything past the bound, goes through the workspace, where ffmpeg cuts
+ * frames or a clip a picture model reads (desktop 2026-09-15: the old road said load shows a clip as hexadecimal,
+ * and the model guessed an ffmpeg path and fed it an address). */
+const mediaRoad = (mediaType: string, bytes: number): string => {
+  const clip = mediaType.startsWith("video/") || mediaType.startsWith("audio/")
+  const cut = clip ? "write_file (from) it to the workspace, cut frames or a clip with ffmpeg, then read_file the frames" : "write_file (from) it to the workspace and use file tools to process selected content"
+  if (bytes > MEDIA_BYTES) return `it stands in the record at that address; the native media limit is ${MEDIA_BYTES} bytes; ${cut}`
+  return clip ? `load it to restore its native content for a model that takes ${mediaType.split("/")[0]}; for one that does not, ${cut}` : "load it to restore its native content for a supporting model"
+}
 
 const shortValue = (spellings: ReadonlyMap<string, string>, value: Json): Json =>
   typeof value === "string" ? shortened(spellings, value)
@@ -104,7 +117,7 @@ const scrolled = (messages: readonly ContextMessage[], mediaBytes: number, textB
       const age = exchanges - exchange[at]!
       const recent = age < MEDIA_EXCHANGES
       if (recent) { held += part.data.length; pictures += 1 }
-      const rides = age === 0 ? pictures <= MEDIA_ALBUM : pictures <= MEDIA_PICTURES && (pictures === 1 || held <= mediaBytes)
+      const rides = age === 0 ? pictures <= MEDIA_ALBUM && held <= MEDIA_ALBUM_BYTES : pictures <= MEDIA_PICTURES && (pictures === 1 || held <= mediaBytes)
       if (recent && part.data.length <= MEDIA_BYTES && rides) return part
       changed = true
       return { kind: "text", text: `[${part.mediaType.split("/")[0]} did not ride this window: ${part.name === undefined ? "" : `${part.name}, `}${part.mediaType}, ${part.data.length} bytes, at sha256:${part.address}; ${mediaRoad(part.mediaType, part.data.length)}]` }
@@ -312,7 +325,9 @@ const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result
     const returned = standingReturn(memory, terminal, read)
     if (returned !== undefined && returned.value.equals(result.value)) returnedContent = contentParts(memory, decodeContent(block))
   }
-  const addresses = [...block.edges, ...(loaded?.addresses ?? [])]
+  // The value's own address is the one its evidence names; a frame read_file returned is cited by it (desktop
+  // 2026-09-15: three answers naming the frames were refused, each a regeneration, because only the edges were visible).
+  const addresses = [block.address, ...block.edges, ...(loaded?.addresses ?? [])]
   // A completed child may hand off an artifact. An explicit read/write already
   // selects its value and must not also unfold that value's neighbors.
   let remaining = returnedContent === undefined ? 0 : Math.min(resultBytes, 4096)

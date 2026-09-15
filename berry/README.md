@@ -534,10 +534,12 @@ text input/output, including for custom endpoints. Supported models receive exac
 PDF bytes as `input_file`. OpenRouter requests require its native parser and
 never silently enable paid OCR. Other models receive an addressable file notice
 and can load `document-work` to choose extraction tools. `load` and `read_file`
-restore recognized PDF content through this same path. Oversized native media
-remain addressable for processing through Computer tools.
+restore recognized PDF content through this same path. One piece of native media
+rides whole up to 20 MiB, and the newest message's album up to 48 MiB; a larger
+file remains addressable for processing through Computer tools, where ffmpeg
+cuts frames or a clip a picture model reads.
 The complete provider request is bounded by `BERRY_MODEL_REQUEST_BYTES`
-(8388608, 8 MiB), including history, tool schemas and encoded media. Oversized
+(100663296, 96 MiB), including history, tool schemas and encoded media. Oversized
 requests fail locally before network I/O or retries, preserving the graph for
 inspection and resumption under a deliberately changed budget. This byte limit
 does not estimate a model's token window or automatically summarize history.

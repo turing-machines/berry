@@ -144,7 +144,8 @@ class Runtime {
     const services = new Services(options.services ?? { default: { mode: "byok", environment: this.environment.snapshot() } }, catalog)
     this.#factory = options.models ?? services.models({
       maxAttempts: this.environment.integer("BERRY_MODEL_ATTEMPTS", deadlineS > 0 ? 60 : 12),
-      maxRequestBytes: this.environment.integer("BERRY_MODEL_REQUEST_BYTES", 8 * 1024 * 1024),
+      // The window's album of native media rides whole (48 MiB of bytes as base64 in JSON); the gateway admits the same.
+      maxRequestBytes: this.environment.integer("BERRY_MODEL_REQUEST_BYTES", 96 * 1024 * 1024),
       timeoutMs: this.environment.integer("BERRY_MODEL_TIMEOUT_MS", 600_000),
       streamIdleMs: this.environment.integer("BERRY_MODEL_STREAM_IDLE_MS", 60_000),
       patienceMs: this.environment.integer("BERRY_MODEL_PATIENCE_MS", deadlineS > 0 ? deadlineS * 1000 : 300_000),

@@ -144,14 +144,32 @@ const PdfMedia = ({ entry }: Readonly<{ entry: MediaEntry }>) => {
   return html ? <DocumentFrame html={html} title={entry.name ?? "PDF document"} /> : <Text style={styles.fileText}>{error || "Loading PDF…"}</Text>
 }
 
+/** A picture drawn at its own fitted size, so what stands around it is the backdrop, and a tap there closes the viewer
+ * (an image stretched over the whole pane took every tap for itself). */
+const FittedImage = ({ uri }: Readonly<{ uri: string }>) => {
+  const [box, setBox] = useState<Readonly<{ width: number; height: number }>>()
+  const [natural, setNatural] = useState<Readonly<{ width: number; height: number }>>()
+  useEffect(() => {
+    let live = true
+    setNatural(undefined)
+    Image.getSize(uri, (width, height) => { if (live) setNatural({ width: Math.max(1, width), height: Math.max(1, height) }) }, () => { if (live) setNatural({ width: 4, height: 3 }) })
+    return () => { live = false }
+  }, [uri])
+  const scale = box && natural ? Math.min(box.width / natural.width, box.height / natural.height) : 0
+  return <View style={styles.fitBox} pointerEvents="box-none" onLayout={event => setBox({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}>
+    {scale > 0 && natural && <Image source={{ uri }} resizeMode="contain" style={{ width: Math.floor(natural.width * scale), height: Math.floor(natural.height * scale) }} />}
+  </View>
+}
+
 export const MediaPane = ({ entry, autoplay = false }: Readonly<{ entry: MediaEntry; tone?: "panel" | "overlay"; autoplay?: boolean }>) => {
   const mediaFamily = family(entry.mediaType)
-  if (entry.mediaType.startsWith("image/")) return <Image source={{ uri: entry.uri }} resizeMode="contain" style={styles.viewerImage} />
-  if (entry.mediaType === "application/pdf") return <PdfMedia key={entry.uri} entry={entry} />
-  if (mediaFamily === "text" || entry.mediaType === "application/json") return <TextMedia key={entry.uri} entry={entry} />
+  if (entry.mediaType.startsWith("image/")) return <FittedImage uri={entry.uri} />
+  // A document stands in a bounded sheet, so the backdrop beside it takes the tap that closes the viewer.
+  if (entry.mediaType === "application/pdf") return <View style={styles.document}><PdfMedia key={entry.uri} entry={entry} /></View>
+  if (mediaFamily === "text" || entry.mediaType === "application/json") return <View style={styles.document}><TextMedia key={entry.uri} entry={entry} /></View>
   // A clip someone opened starts playing: opening it was the gesture.
   if (mediaFamily === "audio" || mediaFamily === "video") return <View style={styles.viewerPlayer}><MediaPlayer uri={entry.uri} mediaType={entry.mediaType} name={entry.name} autoplay={autoplay && mediaFamily === "video"} /></View>
-  return <TextMedia key={entry.uri} entry={entry} binary />
+  return <View style={styles.document}><TextMedia key={entry.uri} entry={entry} binary /></View>
 }
 
 export const Viewer = ({ entries, index, onIndex, onClose, onDock }: Readonly<{
@@ -245,7 +263,8 @@ const styles = themedStyles(() => ({
   viewerName: { color: color.overlayInk, fontSize: 14, fontWeight: "600" },
   viewerAddress: { color: color.overlayMuted, fontFamily: font.mono, fontSize: 10 },
   viewerBody: { flex: 1, minHeight: 0, alignItems: "center", justifyContent: "center", padding: 20 },
-  viewerImage: { width: "100%", height: "100%" },
+  fitBox: { flex: 1, alignSelf: "stretch", alignItems: "center", justifyContent: "center" },
+  document: { flex: 1, alignSelf: "center", width: "100%", maxWidth: 1100 },
   textReader: { alignSelf: "stretch", flex: 1, backgroundColor: color.surface, padding: 16, borderRadius: 8 },
   fileText: { color: color.ink, fontFamily: font.mono, fontSize: 12, lineHeight: 18 },
   pager: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 18, padding: 14 },
