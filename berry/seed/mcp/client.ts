@@ -32,13 +32,35 @@ export async function* lines(input: AsyncIterable<Uint8Array>, limit: number): A
   if (buffer.length > 0) throw new Error("Input ended without a terminating newline")
 }
 
-/** The argument names a tool requires, from its declared schema: a call is spelled from the server that is running, not
- * from a remembered version of it (WebArena, 2026-09-15: every task first named element references ref where the pinned
- * Playwright MCP requires target, and screenshots want scale). */
-export function requiredArguments(tool: Record<string, Json>): readonly string[] {
+/** The arguments a tool requires, each with its declared meaning: a call is spelled from the server that is running, not
+ * from a remembered version of it (WebArena, 2026-09-15: 13 calls over 24 attempts named element references ref, a
+ * selector or a snapshot line where the pinned Playwright MCP wants the snapshot's reference as target; a name alone
+ * did not settle what target takes). */
+export function requiredArguments(tool: Record<string, Json>): Readonly<Record<string, string>> {
   const schema = tool["inputSchema"]
-  const required = isJsonObject(schema) ? schema["required"] : undefined
-  return Array.isArray(required) ? required.filter((name): name is string => typeof name === "string") : []
+  if (!isJsonObject(schema) || !Array.isArray(schema["required"])) return {}
+  const properties = isJsonObject(schema["properties"]) ? schema["properties"] : {}
+  const out: Record<string, string> = {}
+  for (const name of schema["required"]) {
+    if (typeof name !== "string") continue
+    const property = properties[name]
+    out[name] = isJsonObject(property) && typeof property["description"] === "string" ? property["description"].slice(0, 160) : ""
+  }
+  return out
+}
+
+/** The absolute paths of the files a result links relatively, resolved against the server's working directory: the model
+ * reads them there instead of hunting for them (WebArena, 2026-09-15: 13 find and ls lines over 24 attempts looked for a
+ * snapshot or an evaluation result the reply had linked as ./name). */
+const linkedArtifacts = (value: Json, root: string): readonly string[] => {
+  const found = new Set<string>()
+  if (isJsonObject(value) && Array.isArray(value["content"])) {
+    for (const part of value["content"]) {
+      if (!isJsonObject(part) || typeof part["text"] !== "string") continue
+      for (const match of part["text"].matchAll(/\]\(((?:\.{1,2}\/)?[^)\s:]+)\)/g)) found.add(resolve(root, match[1]!))
+    }
+  }
+  return [...found].slice(0, 16)
 }
 
 /** One ordinary process owns one stdio MCP session. Machine knows neither. */
@@ -129,7 +151,7 @@ export class McpClient {
     this.#write({ jsonrpc: "2.0", method: "notifications/initialized" })
     const tools = await this.#tools(deadline)
     const listed = tools.slice(0, 64)
-    const required = listed.flatMap(tool => { const names = requiredArguments(tool); return names.length ? [[tool["name"]!, names]] : [] })
+    const required = listed.flatMap(tool => { const names = requiredArguments(tool); return Object.keys(names).length ? [[tool["name"]!, names]] : [] })
     return { ready: true, operational: false, tools: listed.map(tool => tool["name"]!), toolCount: tools.length, required: Object.fromEntries(required) }
   }
 
@@ -164,7 +186,7 @@ export class McpClient {
     return path
   }
 
-  async #project(value: Json): Promise<Readonly<{ path: string; cwd: string; bytes: number; result: Json }>> {
+  async #project(value: Json): Promise<Readonly<{ path: string; cwd: string; bytes: number; result: Json; artifacts?: readonly string[] }>> {
     let result = value
     if (isJsonObject(value) && Array.isArray(value["content"])) {
       const content: Json[] = []
@@ -181,7 +203,8 @@ export class McpClient {
     }
     const bytes = Buffer.from(JSON.stringify(result))
     const path = await this.#save(bytes, "json")
-    return { path, cwd: this.#root, bytes: bytes.length, result: bytes.length <= OUTPUT_BYTES ? result
+    const artifacts = linkedArtifacts(value, this.#root)
+    return { path, cwd: this.#root, bytes: bytes.length, ...(artifacts.length ? { artifacts } : {}), result: bytes.length <= OUTPUT_BYTES ? result
       : { note: "Preview only; read the complete JSON at the reply's path before using its contents", preview: bytes.subarray(0, PREVIEW_BYTES).toString("utf8") } }
   }
 
@@ -209,14 +232,22 @@ export class McpClient {
         const page: Json[] = []
         for (const item of tools.slice(cursor)) {
           const required = requiredArguments(item)
-          const compact = { name: item["name"]!, description: String(item["description"] ?? "").slice(0, 200), ...(required.length ? { required } : {}) }
+          const compact = { name: item["name"]!, description: String(item["description"] ?? "").slice(0, 200), ...(Object.keys(required).length ? { required } : {}) }
           if (Buffer.byteLength(JSON.stringify(page)) + Buffer.byteLength(JSON.stringify(compact)) > 6000) break
           page.push(compact)
         }
         return { id, ok: true, result: { tools: page, ...(cursor + page.length < tools.length ? { nextCursor: cursor + page.length } : {}) } }
       }
       const name = tool ?? describe
-      if (typeof name !== "string" || !tools.some(item => item["name"] === name)) throw new Error("Unknown MCP tool; list the catalog before calling it")
+      if (typeof name !== "string") throw new Error("Unknown MCP tool; list the catalog before calling it")
+      // A schema asked for as if describe were one of the server's tools is the describe request it is (WebArena,
+      // 2026-09-15: describe and browser_describe called as tools in 7 turns, each refused as unknown).
+      if (typeof tool === "string" && !tools.some(item => item["name"] === tool) && /(^|_)describe$/.test(tool) && isJsonObject(input["args"])) {
+        const asked = input["args"]["name"] ?? input["args"]["tool"]
+        const found = typeof asked === "string" ? tools.find(item => item["name"] === asked) : undefined
+        if (found !== undefined) return { id, ok: true, ...await this.#project(found) }
+      }
+      if (!tools.some(item => item["name"] === name)) throw new Error("Unknown MCP tool; list the catalog before calling it")
       if (describe !== undefined) return { id, ok: true, ...await this.#project(tools.find(item => item["name"] === name)!) }
       if (Date.now() >= deadline) throw new Error("Request expired before dispatch")
       dispatched = true

@@ -11,7 +11,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (call.method === "notifications/initialized") initialized = true
   else if (call.method === "tools/list") {
     if (!initialized) process.exit(2)
-    send({ id: call.id, result: { tools: (call.params.cursor ? ["image", "large", "slow", "die"] : ["echo", "error"]).map(name => ({ name, description: name, inputSchema: name === "error" ? { type: "object", properties: { reason: { type: "string" } }, required: ["reason"] } : { type: "object" } })), ...(call.params.cursor ? {} : { nextCursor: "second" }) } })
+    send({ id: call.id, result: { tools: (call.params.cursor ? ["image", "large", "slow", "die"] : ["echo", "error"]).map(name => ({ name, description: name, inputSchema: name === "error" ? { type: "object", properties: { reason: { type: "string", description: "why it fails" } }, required: ["reason"] } : { type: "object" } })), ...(call.params.cursor ? {} : { nextCursor: "second" }) } })
   } else if (call.method === "tools/call") {
     const { name, arguments: args } = call.params
     appendFileSync("calls.jsonl", `${JSON.stringify({ name, args })}\n`)

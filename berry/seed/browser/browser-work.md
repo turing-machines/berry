@@ -9,8 +9,9 @@ Load the computer instructions before starting a process:
 
 Open the page the user will see with
 browser {action:"open",url:"https://example.com",title:"Research"}.
-Keep the receipt's id and driver WebSocket URL. The id selects the session for
-browser {action:"close",session:"<id>"}; the driver URL connects automation.
+Keep the receipt's id, driver WebSocket URL and automation line. The id selects
+the session for browser {action:"close",session:"<id>"}; the driver URL connects
+automation; automation is the exact spawn command for this machine's shell.
 Neither is a CDP targetId or sessionId. The Browser panel shows the live page.
 connected:true in browser {action:"list"} establishes the browser host connection.
 The initial connected:false can precede host startup; it does not describe MCP
@@ -20,7 +21,8 @@ session's error if connection fails. One session accepts one driver at a time.
 
 The installation supplies a generic MCP client and the pinned Playwright MCP
 server and BERRY_NODE, its executable. Start the persistent session once through
-spawn, using the shell named by the command tools. On macOS/Linux:
+spawn with the receipt's automation line as given; no probe of the environment
+precedes it. On macOS/Linux it reads:
 ```json
 {"command":"\"$BERRY_NODE\" \"$BERRY_MCP_CLIENT\" \"$BERRY_NODE\" \"$BERRY_BROWSER_SERVER\" --cdp-endpoint '<driver URL from receipt>' --output-dir ."}
 ```
@@ -29,9 +31,10 @@ On native Windows (PowerShell):
 {"command":"& $env:BERRY_NODE $env:BERRY_MCP_CLIENT $env:BERRY_NODE $env:BERRY_BROWSER_SERVER --cdp-endpoint '<driver URL from receipt>' --output-dir ."}
 ```
 No package installation, driver script or additional browser launch is needed.
-The ready line lists available MCP tool names and each tool's required argument
-names; spell arguments as that running server names them, not as a remembered
-version did. It proves protocol readiness;
+The ready line lists available MCP tool names and each tool's required arguments
+with their meaning; spell arguments as that running server names them, not as a
+remembered version did: Playwright MCP takes the snapshot's element reference,
+such as e12, as target. It proves protocol readiness;
 call browser_snapshot with filename:"page.md", then read_file that saved snapshot
 to inspect the actual page before claiming it is usable.
 
@@ -83,7 +86,8 @@ Use the browser's ready operations:
   these are MCP calls, not a separate JavaScript command protocol.
 
 Every call reply names path and bytes for its complete JSON result, including
-small replies. Analyze that file directly: content entries retain their exact
+small replies, and artifacts, the absolute paths of the files the result links,
+such as a snapshot or an evaluation result written with filename: read them there. Analyze that file directly: content entries retain their exact
 text; image/audio entries name separate files with path, mimeType and bytes.
 The reply's cwd is the MCP process working directory. With output-dir set to
 that directory, relative artifact links in a tool result resolve there, not

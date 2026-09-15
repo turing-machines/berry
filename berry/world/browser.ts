@@ -14,6 +14,8 @@ export type BrowserOptions = Readonly<{
   door: string
   limit: number
   open?: (session: BrowserSession) => void
+  /** The shell line that starts this machine's MCP browser client on a driver, spelled for the Computer's shell. */
+  automation?: (driver: string) => string
 }>
 
 /** A browser target owns one host, one driver and one expiring human claim. */
@@ -189,7 +191,7 @@ export class Browsers implements Tool {
   readonly #sessions = new Map<string, BrowserSession>()
   readonly definition = {
     name: "browser",
-    description: "Open, list or close a browser on this machine. Glass shows its live page. Open returns a CDP WebSocket URL: drive the visible page with a CDP client or Playwright 1.60+ chromium.connectOverCDP(driver, {noDefaults:true}) through exec. Use the existing context and page; host-global browser operations are unavailable. The host must connect within 15 seconds of the driver. Browser input is live outside interaction; record observations through ordinary tools. Sessions end on close or machine shutdown, and a disconnected driver must reconnect explicitly.",
+    description: "Open, list or close a browser on this machine. Glass shows its live page. Open returns a CDP WebSocket URL: drive the visible page with a CDP client or Playwright 1.60+ chromium.connectOverCDP(driver, {noDefaults:true}) through exec. Use the existing context and page; host-global browser operations are unavailable. Open also returns automation, the shell line that starts this machine's MCP browser client on that driver: spawn it as given. The host must connect within 15 seconds of the driver. Browser input is live outside interaction; record observations through ordinary tools. Sessions end on close or machine shutdown, and a disconnected driver must reconnect explicitly.",
     parameters: { type: "object", properties: { action: { enum: ["open", "list", "close"] }, url: { type: "string" }, title: { type: "string" }, session: { type: "string" } }, required: ["action"], additionalProperties: false },
   } as const
 
@@ -240,7 +242,8 @@ export class Browsers implements Tool {
     } else if (args["action"] === "open" && typeof args["url"] === "string") {
       const session = this.open(`${invocation.request}:${invocation.slot}`, args["url"], typeof args["title"] === "string" ? args["title"] : "Browser")
       if (session.managed) await session.ready(signal)
-      result = { ...session.snapshot(), driver: `${this.#options.door.replace(/^http/, "ws")}/browser/${session.driveToken}/drive` }
+      const driver = `${this.#options.door.replace(/^http/, "ws")}/browser/${session.driveToken}/drive`
+      result = { ...session.snapshot(), driver, ...(this.#options.automation === undefined ? {} : { automation: this.#options.automation(driver) }) }
     } else throw new Error("browser requires action open with url, list, or close with session")
     return appendValue(memory, result)
   }

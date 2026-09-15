@@ -126,7 +126,13 @@ class Runtime {
     if (!["http:", "https:"].includes(browserDoor.protocol) || browserDoor.username || browserDoor.password || browserDoor.search || browserDoor.hash) throw new Error("browser door must be an HTTP(S) base URL without credentials")
     this.casts = new Casts(displayOptions)
     this.#browserHost = options.browserCommand === undefined ? undefined : new ProcessBrowserHost(options.browserCommand, this.casts)
-    this.browsers = new Browsers({ ...displayOptions, door: browserDoor.href.replace(/\/$/, ""),
+    // The line that starts the machine's own MCP browser client on a driver, spelled for the Computer's shell, rides the open
+    // receipt: the model spawns it as given instead of probing the environment for its parts first (WebArena 2026-09-15:
+    // 17 of 24 attempts spent a generation on env before spawning).
+    const automation = (driver: string): string => process.platform === "win32" && options.computer === undefined
+      ? `& $env:BERRY_NODE $env:BERRY_MCP_CLIENT $env:BERRY_NODE $env:BERRY_BROWSER_SERVER --cdp-endpoint '${driver}' --output-dir .`
+      : `"$BERRY_NODE" "$BERRY_MCP_CLIENT" "$BERRY_NODE" "$BERRY_BROWSER_SERVER" --cdp-endpoint '${driver}' --output-dir .`
+    this.browsers = new Browsers({ ...displayOptions, door: browserDoor.href.replace(/\/$/, ""), automation,
       ...(this.#browserHost === undefined ? {} : { open: (session) => this.#browserHost!.open(session) }) })
 
     const directory = resolve(this.environment.get("BERRY_DIR") ?? join(ROOT, ".berry"))
