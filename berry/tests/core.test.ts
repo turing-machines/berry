@@ -1376,6 +1376,20 @@ test("the tool list is the surface: a frame holds the record's own tools and exa
   assert.deepEqual(processor.compile(processor.origin(undeclared, argument(memory))).tools.map((tool) => tool.name), ["load", "store", "history", "diff", "referrers", "call"], "nothing is granted unnamed")
 })
 
+test("an album rides whole: every picture attached in one message reaches the model past the pictures cap and the byte budget", () => {
+  const memory = volatileMemory()
+  const root = descriptor(memory, "root", "ROOT")
+  const processor = new Processor(memory, { ...processorOptions, mediaBytes: 250 })
+  const origin = processor.origin(root, argument(memory))
+  const clip = (fill: number): Readonly<{ kind: "data"; data: Uint8Array; mediaType: string }> => ({ kind: "data", data: new Uint8Array(200).fill(fill), mediaType: "video/mp4" })
+  let head = processor.input(origin, [clip(1)])
+  head = processor.input(head, [{ kind: "text", text: "Here are three clips" }, clip(2), clip(3), clip(4)])
+  const parts = processor.compile(head).messages.flatMap((message) => message.content)
+  const shown = parts.filter((part) => part.kind === "data").map((part) => part.kind === "data" ? part.data[0] : -1)
+  assert.deepEqual(shown, [2, 3, 4], "the whole album of the newest exchange rides, past two pictures and past 250 bytes")
+  assert.equal(parts.filter((part) => part.kind === "text" && part.text.startsWith("[video did not ride this window: video/mp4, 200 bytes")).length, 1, "the clip from the exchange before is named by reference")
+})
+
 test("the pictures scroll by recency: the newest two pictures ride whole through every generation of their exchange, and an older one stands by reference within any budget", () => {
   const memory = volatileMemory()
   const root = descriptor(memory, "root", "ROOT")

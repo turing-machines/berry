@@ -247,7 +247,7 @@ test("server boundary decodes attachment base64 only at ingress", () => {
   assert.throws(() => inputContent([{ kind: "data", data: "A", mediaType: "image/png" }]), /canonical base64/)
 })
 
-test("Glass receives all standing attachments without widening the model's media window", async t => {
+test("Glass receives all standing attachments and the model sees the whole album they arrived as", async t => {
   const memory = volatileMemory()
   const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10000,
     model: () => ({ generate: async () => ({ items: [{ kind: "text", text: "done" }], finishReason: "stop" }) }) })
@@ -259,13 +259,13 @@ test("Glass receives all standing attachments without widening the model's media
   await server.listen(0)
   const base = `http://127.0.0.1:${server.address()!.port}`
   const before = world.compile()
-  assert.equal(before.messages.flatMap(message => message.content).filter(part => part.kind === "data").length, 2)
+  assert.equal(before.messages.flatMap(message => message.content).filter(part => part.kind === "data").length, 3, "an album attached together rides whole")
   const response = await fetch(`${base}/compile`)
   assert.equal(response.status, 200)
   const context = await response.json() as WireContext
   const message = context.messages[1]!
   assert.equal(message.media?.length, 3)
-  assert.equal(message.content.filter(part => part.kind === "data").length, 2)
+  assert.equal(message.content.filter(part => part.kind === "data").length, 3)
   const shown = displayParts(message).filter(part => part.kind === "data")
   assert.equal(shown.length, 3, "native parts and display metadata must not duplicate an attachment")
   for (const part of shown) {

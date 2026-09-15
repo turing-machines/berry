@@ -24,7 +24,7 @@ import { REASONING_WALL_CAUSE, invocationMetadata } from "../model.ts"
 /** Native media bytes a result carries; larger files remain addressable through file tools. */
 const MEDIA_BYTES = 5 * 1024 * 1024
 /** The pictures scroll: media (image, video, audio) stands in the window newest first within this many bytes; the
- * newest always rides whole, and an older one past the budget is named in its own message by a stub that states
+ * newest exchange's album always rides whole, and an older one past the budget is named in its own message by a stub that states
  * the plain truth, it did not reach the model's eyes in this window, with its reference and size, so load puts it
  * back. The record keeps every picture; the window is a viewport. */
 export const MEDIA_WINDOW_BYTES = 2 * 1024 * 1024
@@ -73,6 +73,10 @@ const shortValue = (spellings: ReadonlyMap<string, string>, value: Json): Json =
 const MEDIA_PICTURES = 2
 /** How many of the person's exchanges a picture rides whole: the one that received it and the next. */
 const MEDIA_EXCHANGES = 2
+/** Everything the person attached in the newest exchange rides whole, an album the way a messenger sends one, up to
+ * this many pieces; the pictures cap and the byte budget scroll older exchanges only (desktop 2026-09-15: two clips
+ * sent together, the model answered about the first because the second fell past the budget). */
+const MEDIA_ALBUM = 10
 /** The argument rides the system text whole up to this many characters; past it, its head and its address. */
 const TASK_BYTES = 8_192
 const scrolled = (messages: readonly ContextMessage[], mediaBytes: number, textBytes: number): readonly ContextMessage[] => {
@@ -97,9 +101,11 @@ const scrolled = (messages: readonly ContextMessage[], mediaBytes: number, textB
         }
         return { kind: "text", text: `[File: ${part.mediaType}, ${part.data.length} bytes, at sha256:${part.address}. These are stored file bytes, not extracted document text. Use the computer descriptor's file tools to write this address to a workspace file, then parse it with a suitable document library. A raw load inspects bytes; it does not extract document contents.]` }
       }
-      const recent = exchanges - exchange[at]! < MEDIA_EXCHANGES
+      const age = exchanges - exchange[at]!
+      const recent = age < MEDIA_EXCHANGES
       if (recent) { held += part.data.length; pictures += 1 }
-      if (recent && part.data.length <= MEDIA_BYTES && pictures <= MEDIA_PICTURES && (pictures === 1 || held <= mediaBytes)) return part
+      const rides = age === 0 ? pictures <= MEDIA_ALBUM : pictures <= MEDIA_PICTURES && (pictures === 1 || held <= mediaBytes)
+      if (recent && part.data.length <= MEDIA_BYTES && rides) return part
       changed = true
       return { kind: "text", text: `[${part.mediaType.split("/")[0]} did not ride this window: ${part.mediaType}, ${part.data.length} bytes, at sha256:${part.address}; ${mediaRoad(part.mediaType, part.data.length)}]` }
     })
