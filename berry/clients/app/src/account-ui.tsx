@@ -11,13 +11,13 @@ export function Action({ label, onPress, disabled = false, primary = false, sele
     <Text style={[accountStyles.buttonText, primary && { color: color.bubbleOutInk }, selected && { color: color.accent }]}>{label}</Text>
   </Pressable>
 }
-export function Field({ label, value, onChange, password = false, email = false, disabled = false, readOnly = false, onSubmit, id, maxLength }: {
-  label: string; value: string; onChange?(value: string): void; password?: boolean; email?: boolean; disabled?: boolean; readOnly?: boolean; onSubmit?(): void; id?: string; maxLength?: number
+export function Field({ label, value, onChange, password = false, email = false, url = false, disabled = false, readOnly = false, onSubmit, id, maxLength }: {
+  label: string; value: string; onChange?(value: string): void; password?: boolean; email?: boolean; url?: boolean; disabled?: boolean; readOnly?: boolean; onSubmit?(): void; id?: string; maxLength?: number
 }) {
   return <View style={accountStyles.field}><Text style={accountStyles.label}>{label}</Text>
     <TextInput testID={id} accessibilityLabel={label} value={value} onChangeText={onChange} editable={!disabled && !readOnly} secureTextEntry={password}
-      autoCapitalize={email || password ? "none" : "words"} autoCorrect={!email && !password} keyboardType={email ? "email-address" : "default"}
-      autoComplete={password ? "current-password" : email ? "email" : "name"} maxLength={maxLength ?? (password ? 128 : email ? 254 : 100)}
+      autoCapitalize={email || password || url ? "none" : "words"} autoCorrect={!email && !password && !url} keyboardType={url ? "url" : email ? "email-address" : "default"}
+      autoComplete={password ? "current-password" : email ? "email" : url ? "off" : "name"} maxLength={maxLength ?? (password ? 128 : email ? 254 : url ? 256 : 100)}
       placeholderTextColor={color.inkFaint} onSubmitEditing={onSubmit} style={[accountStyles.input, (disabled || readOnly) && { opacity: 0.7 }]} />
   </View>
 }

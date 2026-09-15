@@ -15,6 +15,9 @@ export type UpdateAction = "check" | "download" | "install" | "cancel" | "automa
 export type ShellAccountRequest = Readonly<{ url: string; method: string; headers?: Readonly<Record<string, string>>; body?: string }>
 export type ShellAccountResponse = Readonly<{ status: number; contentType: string; body: string; encoding: "utf8" | "base64" }>
 
+/** What the desktop keeps outside the account: background running, updates, and which Cloud it pairs with. */
+export type DesktopPreferences = Readonly<{ background: boolean; automaticUpdates: boolean; devCloud: boolean; devCloudOrigin: string }>
+
 export type BerryShellApi = Readonly<{
   shell: string
   accountRequest?: (request: ShellAccountRequest) => Promise<ShellAccountResponse>
@@ -24,13 +27,13 @@ export type BerryShellApi = Readonly<{
   exportData?: () => Promise<Readonly<{ saved: boolean }>>
   resetPresentation?: () => Promise<void>
   themePreference?: () => Promise<"system" | "light" | "dark">
-  desktopPreferences?: (value?: Readonly<{ background: boolean }>) => Promise<Readonly<{ background: boolean }>>
+  /** The installation's own settings; the reply also names the account server it pairs with. */
+  desktopPreferences?: (value?: Partial<DesktopPreferences>) => Promise<DesktopPreferences & Readonly<{ cloud: string }>>
   updates?: (action?: UpdateAction, value?: boolean) => Promise<DesktopUpdateState>
   onUpdate?: (listener: (state: DesktopUpdateState) => void) => () => void
   onUpdatePreparation?: (listener: (action: "prepare" | "cancel") => Promise<{ ready: boolean; reason?: string }>) => () => void
   accountWorkspace?: () => Promise<{ handled: boolean; ok: boolean; error?: string }>
   accountSignOut?: () => Promise<{ handled: boolean; ok: boolean; error?: string }>
-  devConnect?: () => Promise<{ ok: boolean; error?: string }>
   socialSignIn?: (provider: string) => Promise<{ ok: boolean; error?: string }>
   cancelSocialSignIn?: () => Promise<{ ok: boolean; error?: string }>
   paneHost?: (guest: number, wire: string) => Promise<Readonly<{ ok: boolean; error?: string }>>

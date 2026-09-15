@@ -29,7 +29,6 @@ contextBridge.exposeInMainWorld("berryShell", {
   },
   accountWorkspace: () => ipcRenderer.invoke("account:workspace"),
   accountSignOut: () => ipcRenderer.invoke("account:sign-out"),
-  devConnect: () => ipcRenderer.invoke("dev:connect"),
   // The account lives in the app on every client; the shell only carries its requests with the session it holds.
   accountRequest: request => ipcRenderer.invoke("account:request", request),
   socialSignIn: provider => ipcRenderer.invoke("account:social", provider),

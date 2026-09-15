@@ -33,13 +33,19 @@ class ResidentDesktop {
     void ensure().catch(() => {})
   }
   refresh() {
-    const { Menu, preferences, profile, app } = this.#options
+    const { Menu, preferences, profile, app, retarget, diagnostics } = this.#options
+    const { background, devCloud, devCloudOrigin } = preferences.read()
+    this.#tray.setToolTip(devCloud ? `Berry — dev cloud at ${devCloudOrigin}` : "Berry")
     this.#tray.setContextMenu(Menu.buildFromTemplate([
       { label: "Open Berry", click: () => this.open() },
       { label: "Settings", click: () => { this.open(); void profile().catch(() => {}) } },
       { type: "separator" },
-      { label: "Keep running in background", type: "checkbox", checked: preferences.read().background,
+      { label: "Keep running in background", type: "checkbox", checked: background,
         click: item => { preferences.write({ background: item.checked }); this.refresh() } },
+      // The switch pairs this same machine with the Cloud a developer runs on this computer; Settings → Desktop holds the address.
+      { label: `Dev cloud (${new URL(devCloudOrigin).host})`, type: "checkbox", checked: devCloud,
+        click: item => { preferences.write({ devCloud: item.checked }); this.refresh(); void retarget?.().catch(() => {}) } },
+      ...(devCloud && diagnostics ? [{ label: "Dev cloud diagnostics", click: () => diagnostics() }] : []),
       { type: "separator" },
       { label: "Quit Berry", click: () => app.quit() },
     ]))

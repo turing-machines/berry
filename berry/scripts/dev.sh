@@ -20,4 +20,7 @@ node scripts/arch-check.ts
 npm run build
 if [[ ! -d cloud/node_modules ]]; then npm --prefix cloud ci --ignore-scripts; fi
 npm --prefix clients/desktop run renderer
-exec node --env-file-if-exists=../.env cloud/scripts/dev.ts "$@"
+# Saving a Cloud source (or rebuilding the public dist) stops the composition, keeps its data and starts it again in
+# place; the worker image is rebuilt only when its sources changed. Public runtime edits need `npm run build` first.
+exec node --watch-path=cloud/src --watch-path=cloud/scripts --watch-path=cloud/migrations --watch-path=dist --watch-preserve-output \
+  --env-file-if-exists=../.env cloud/scripts/dev.ts "$@"

@@ -6,7 +6,7 @@ import { openExternal, openWorkspace, signOut, type Navigate } from "./account-n
 import { Action, Field, Message, Note, Panel, WorkspaceLoading, accountStyles as styles } from "./account-ui.tsx"
 import { SettingsPanel } from "./settings-sheet.tsx"
 import { color, themedStyles } from "./theme"
-import { shellOf } from "./shell.ts"
+import { shellOf, type DesktopPreferences } from "./shell.ts"
 import type { UiState } from "./ui-state.ts"
 import { AccountDataPanel } from "./account-data.tsx"
 
@@ -25,8 +25,9 @@ export function AccountProfile({ client, route, navigate, ui, setUi, onBack }: {
   const desktop = shellOf()?.desktopPreferences
   const sections: readonly (readonly [Section, string])[] = [["account", "Account"], ["appearance", "Appearance"], ["plan", "Plan & usage"], ["security", "Security"], ["data", "Your data"], ...(desktop ? [["desktop", "Desktop"] as const] : [])]
   const section: Section = sections.some(([key]) => key === route.hash.slice(1)) ? route.hash.slice(1) as Section : "account"
-  const [background, setBackground] = useState<boolean>()
-  useEffect(() => { if (desktop && section === "desktop") void desktop().then(value => setBackground(value.background)).catch(() => {}) }, [desktop, section])
+  const [settings, setSettings] = useState<DesktopPreferences & Readonly<{ cloud: string }>>()
+  const [devOrigin, setDevOrigin] = useState("")
+  useEffect(() => { if (desktop && section === "desktop") void desktop().then(value => { setSettings(value); setDevOrigin(value.devCloudOrigin) }).catch(() => {}) }, [desktop, section])
   const [user, setUser] = useState<AccountUser>()
   const [name, setName] = useState("")
   const [methods, setMethods] = useState<AccountMethods>()
@@ -149,9 +150,18 @@ export function AccountProfile({ client, route, navigate, ui, setUi, onBack }: {
         {user && section === "desktop" && desktop && <>
           <Panel><Text style={styles.subheading}>Background activity</Text>
             <Note>Keep Berry running when you close its window. Tasks continue on this computer. Use Quit Berry in the tray menu to stop the runtime and exit.</Note>
-            <View style={styles.row}><Action label={background === false ? "Keep running in background" : "Stop Berry when closing the window"} disabled={busy || background === undefined} onPress={() => void perform(async () => {
-              const value = await desktop({ background: !background }); setBackground(value.background)
+            <View style={styles.row}><Action label={settings?.background === false ? "Keep running in background" : "Stop Berry when closing the window"} disabled={busy || settings === undefined} onPress={() => void perform(async () => {
+              setSettings(await desktop({ background: settings?.background === false }))
             })} /></View>
+          </Panel>
+          <Panel><Text style={styles.subheading}>Cloud</Text>
+            <Note>{settings ? `This computer pairs with ${settings.cloud}. ` : ""}A dev Cloud is Berry Cloud run on this computer: switching pairs the same machine there, with its own sign-in. The tray menu has the same switch.</Note>
+            <Field label="Dev Cloud address" value={devOrigin} onChange={setDevOrigin} url disabled={busy || settings === undefined}
+              onSubmit={() => void perform(async () => { setSettings(await desktop({ devCloudOrigin: devOrigin })) })} />
+            <View style={styles.row}>
+              <Action label="Save address" disabled={busy || settings === undefined || devOrigin === settings.devCloudOrigin} onPress={() => void perform(async () => { setSettings(await desktop({ devCloudOrigin: devOrigin })) })} />
+              <Action label={settings?.devCloud ? "Use Berry Cloud" : "Use the dev Cloud"} disabled={busy || settings === undefined} onPress={() => void perform(async () => { setSettings(await desktop({ devCloud: !settings?.devCloud })) })} />
+            </View>
           </Panel>
         </>}
         {user && section === "security" && <>

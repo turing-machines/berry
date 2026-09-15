@@ -24,7 +24,6 @@ files:
       - strawberry.png
   - installation-client.cjs
   - distribution.json
-  - dev-target.cjs
   - account-login.cjs
   - account-browser.cjs
   - preload.cjs

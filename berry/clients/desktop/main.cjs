@@ -16,8 +16,6 @@ const { pathToFileURL } = require("node:url")
 const { externalHttpUrl } = require("./utils/url.cjs")
 const { parseJson } = require("./utils/parse-json.cjs")
 const { BrowserHosts } = require("./browser-host.cjs")
-const { desktopTarget } = require("./dev-target.cjs")
-const { AccountLogin } = require("./account-login.cjs")
 const { openAccountBrowser } = require("./account-browser.cjs")
 const { LocalDesktop } = require("./local-desktop.cjs")
 const { DesktopPreferences } = require("./desktop-preferences.cjs")
@@ -35,8 +33,9 @@ if (dataDirectory) {
   fs.mkdirSync(dataDirectory, { recursive: true })
   app.setPath("userData", dataDirectory)
 }
-const DEV = desktopTarget(process.argv, path.join(app.getPath("userData"), "development-target.json"), { packaged: app.isPackaged })
-const DEV_CLOUD = DEV?.cloud
+// The distribution names the Cloud this installation pairs with; the tray's dev switch points the same machine at a
+// Cloud a developer runs on this computer (Settings → Desktop holds that address).
+const DISTRIBUTION = require("./distribution.json")
 const SINGLE = app.requestSingleInstanceLock()
 if (!SINGLE) app.quit()
 let localRuntime
@@ -135,7 +134,7 @@ app.whenReady().then(() => {
   session.fromPartition("persist:attach").setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
   session.fromPartition("persist:attach").setPermissionCheckHandler(() => false)
 
-  const appSession = DEV ? session.fromPartition("persist:berry-cloud-dev") : session.defaultSession
+  const appSession = session.defaultSession
   appSession.setPermissionRequestHandler((contents, permission, callback, details) => {
     const trusted = contents.getURL().startsWith("berry://app/")
     callback(trusted && permission === "media" && details.mediaTypes?.length === 1 && details.mediaTypes[0] === "audio")
@@ -149,14 +148,14 @@ app.whenReady().then(() => {
     const root = RENDERER
     const target = path.resolve(root, `.${file}`)
     if (!target.startsWith(`${root}${path.sep}`)) return new Response("Not found", { status: 404 })
-    const machine = DEV?.machine ?? localRuntime?.origin
-    const account = DEV ? undefined : localRuntime?.accountOrigin
+    const machine = localRuntime?.origin
+    const account = localRuntime?.accountOrigin
     const metas = `${machine ? `<meta name="berry-server" content="${machine}"><meta name="berry-profile" content="/profile">` : ""}${account ? `<meta name="berry-account" content="${account}">` : ""}`
     if (file === "/index.html" && metas) return new Response(fs.readFileSync(target, "utf8").replace("<head>", `<head>${metas}`), { headers: { "content-type": "text/html; charset=utf-8" } })
     return net.fetch(pathToFileURL(target).toString())
   })
 
-  if (!DEV) Menu.setApplicationMenu(process.platform === "darwin"
+  Menu.setApplicationMenu(process.platform === "darwin"
     ? Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }, { role: "windowMenu" }]) : null)
   app.setAppUserModelId(APP_USER_MODEL_ID)
   ensureStartMenuShortcut()
@@ -174,11 +173,11 @@ app.whenReady().then(() => {
     width,
     height,
     ...(x === undefined || y === undefined ? {} : { x, y }),
-    title: DEV_CLOUD ? "Berry — Cloud development" : "Berry",
+    title: "Berry",
     backgroundColor: boot.background,
-    autoHideMenuBar: !DEV_CLOUD,
-    titleBarStyle: DEV_CLOUD ? "default" : "hidden",
-    ...(DEV_CLOUD || process.platform === "darwin" ? {} : { titleBarOverlay: overlayColors(boot) }),
+    autoHideMenuBar: true,
+    titleBarStyle: "hidden",
+    ...(process.platform === "darwin" ? {} : { titleBarOverlay: overlayColors(boot) }),
     webPreferences: {
       contextIsolation: true,
       sandbox: true,
@@ -190,28 +189,29 @@ app.whenReady().then(() => {
       webviewTag: true,
       preload: path.join(__dirname, "preload.cjs"),
       backgroundThrottling: false,
-      ...(DEV_CLOUD ? { partition: "persist:berry-cloud-dev" } : {}),
     },
   })
   if (stored.maximized) win.maximize()
-  if (DEV) app.on("second-instance", () => { if (win.isMinimized()) win.restore(); win.show(); win.focus() })
-  if (!DEV) localRuntime = new LocalDesktop({ window: win, directory: app.getPath("userData"), resources: process.resourcesPath,
+  const preferences = new DesktopPreferences(path.join(app.getPath("userData"), "desktop-preferences.json"))
+  localRuntime = new LocalDesktop({ window: win, directory: app.getPath("userData"), resources: process.resourcesPath,
     environment: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP, LANG: process.env.LANG },
-    storage: safeStorage, accountOrigin: require("./distribution.json").accountOrigin,
+    storage: safeStorage, accountOrigin: preferences.cloud(DISTRIBUTION.accountOrigin), distributionOrigin: DISTRIBUTION.accountOrigin,
     fetch: appSession.fetch.bind(appSession), open: (url, signal) => openAccountBrowser(url, signal, url => shell.openExternal(url)) })
-  if (localRuntime) {
-    const preferences = new DesktopPreferences(path.join(app.getPath("userData"), "desktop-preferences.json"))
+  // Flipping the Cloud re-pairs the same local machine with the other account server; the tray and the settings page share this.
+  const applyCloud = () => { resident.refresh(); return localRuntime.retarget(preferences.cloud(DISTRIBUTION.accountOrigin)) }
+  {
     const icon = nativeImage.createFromPath(path.join(__dirname, "assets", "strawberry.png")).resize({ width: process.platform === "darwin" ? 18 : 32 })
     if (process.platform === "darwin") icon.setTemplateImage(true)
     resident = new ResidentDesktop({ app, window: win, Tray, Menu, icon, preferences,
-      ensure: () => localRuntime.ensure(), stop: () => localRuntime.stop(), profile: () => localRuntime.openProfile("desktop") })
+      ensure: () => localRuntime.ensure(), stop: () => localRuntime.stop(), profile: () => localRuntime.openProfile("desktop"),
+      retarget: applyCloud, diagnostics: () => { void shell.openExternal(`${preferences.read().devCloudOrigin}/__dev`) } })
     const command = new UpdateCommand(process.env)
     const archive = packageArchive({ platform: process.platform, arch: process.arch, command,
       tool: path.join(process.resourcesPath, "runtime", "archive", process.platform === "win32" ? "7z.exe" : "7zz"), installed: path.resolve(process.resourcesPath, "..", "..") })
     const updates = new DesktopUpdates({ updater: require("electron-updater").autoUpdater, runtime: localRuntime,
       candidate: new UpdateCandidate({ archive, command, directory: path.join(app.getPath("userData"), "updates"), platform: process.platform, arch: process.arch }),
       presentation: new DesktopPresentation({ contents: win.webContents, ipc: ipcMain }),
-      version: app.getVersion(), enabled: app.isPackaged && require("./distribution.json").updatesEnabled === true && (process.platform !== "linux" || !!process.env.APPIMAGE),
+      version: app.getVersion(), enabled: app.isPackaged && DISTRIBUTION.updatesEnabled === true && (process.platform !== "linux" || !!process.env.APPIMAGE),
       automatic: preferences.read().automaticUpdates, save: automaticUpdates => preferences.write({ automaticUpdates }),
       notify: state => { if (!win.webContents.isDestroyed()) win.webContents.send("desktop:update-state", state) } })
     ipcMain.handle("desktop:updates", (event, action, value) => {
@@ -226,9 +226,11 @@ app.whenReady().then(() => {
     ipcMain.handle("desktop:preferences", (event, value) => {
       if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
           !(event.senderFrame.url.startsWith("berry://app/") || new URL(event.senderFrame.url).origin === localRuntime.accountOrigin)) throw new Error("Desktop settings require the application window")
+      const before = preferences.cloud(DISTRIBUTION.accountOrigin)
       const result = value === undefined ? preferences.read() : preferences.write(value)
       resident.refresh()
-      return result
+      if (preferences.cloud(DISTRIBUTION.accountOrigin) !== before) void applyCloud().catch(() => {})
+      return { ...result, cloud: preferences.cloud(DISTRIBUTION.accountOrigin) }
     })
     ipcMain.handle("desktop:export-data", async event => {
       if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
@@ -239,22 +241,6 @@ app.whenReady().then(() => {
       return { saved: true }
     })
   }
-  if (DEV_CLOUD) {
-    const menu = Menu.buildFromTemplate([{ label: "Development", submenu: [
-      { label: "Test accounts and diagnostics", accelerator: "CommandOrControl+Shift+D", click: () => { void win.loadURL(`${DEV_CLOUD}/__dev`) } },
-      { role: "reload" }, { role: "toggleDevTools" },
-    ] }])
-    Menu.setApplicationMenu(menu)
-    const shortcut = (event, input) => {
-      if (input.type === "keyDown" && input.shift && (input.control || input.meta) && input.code === "KeyD") {
-        event.preventDefault()
-        void win.loadURL(`${DEV_CLOUD}/__dev`)
-      }
-    }
-    win.webContents.on("before-input-event", shortcut)
-    win.webContents.on("did-attach-webview", (_event, guest) => { guest.on("before-input-event", shortcut) })
-  }
-
   // Security canon at the guest door: whatever attributes the page
   // wrote on a <webview>, every guest attaches sandboxed, isolated,
   // preload-free, on the persistent attach partition — remote content
@@ -283,29 +269,8 @@ app.whenReady().then(() => {
   })
 
   const browserHosts = new BrowserHosts(WebSocket)
-  const accountLogin = DEV ? new AccountLogin({ origin: DEV.cloud, open: openAccountBrowser, redeem: async (token, signal) => {
-    const response = await win.webContents.session.fetch(`${DEV.cloud}/api/auth/one-time-token/verify`, {
-      method: "POST", headers: { origin: DEV.cloud, "content-type": "application/json" },
-      body: JSON.stringify({ token }), credentials: "include", signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
-    })
-    await response.body?.cancel()
-    if (!response.ok) throw new Error("Sign-in exchange failed")
-  } }) : undefined
-  win.once("closed", () => accountLogin?.close())
-  ipcMain.handle("account:social", async (event, provider) => {
-    if (!DEV && localRuntime) return localRuntime.socialSignIn(event, provider)
-    if (!DEV || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || new URL(event.senderFrame.url).origin !== DEV.cloud) return { ok: false, error: "refused" }
-    try {
-      await accountLogin.run(provider)
-      return { ok: true }
-    } catch (error) { return { ok: false, error: error.message } }
-  })
-  ipcMain.handle("account:social-cancel", async event => {
-    if (!DEV && localRuntime) return localRuntime.cancelSignIn(event)
-    if (!DEV || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || new URL(event.senderFrame.url).origin !== DEV.cloud) return { ok: false, error: "refused" }
-    await accountLogin.cancel()
-    return { ok: true }
-  })
+  ipcMain.handle("account:social", (event, provider) => localRuntime.socialSignIn(event, provider))
+  ipcMain.handle("account:social-cancel", event => localRuntime.cancelSignIn(event))
   win.once("closed", () => browserHosts.close())
   ipcMain.handle("pane:host", (event, guestId, wireUrl) => {
     if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || typeof guestId !== "number" || typeof wireUrl !== "string" || !/^wss?:\/\/[^/]+\/browser\/[^/]+\/host\?client=/.test(wireUrl)) {
@@ -317,10 +282,8 @@ app.whenReady().then(() => {
     if (guest === undefined || guest.isDestroyed() || guest.hostWebContents !== win.webContents) {
       return { ok: false, error: "the guest is not a pane of this window" }
     }
-    if (DEV || localRuntime) {
-      const target = new URL(wireUrl.replace(/^ws/, "http"))
-      if (target.origin !== (DEV?.machine ?? localRuntime?.origin) || !event.senderFrame.url.startsWith("berry://app/")) return { ok: false, error: "refused" }
-    }
+    const target = new URL(wireUrl.replace(/^ws/, "http"))
+    if (target.origin !== localRuntime.origin || !event.senderFrame.url.startsWith("berry://app/")) return { ok: false, error: "refused" }
     return browserHosts.bind(guest, wireUrl)
   })
   // The account page runs inside berry://app; the shell carries its requests to the account origin with the
@@ -347,18 +310,6 @@ app.whenReady().then(() => {
   ipcMain.handle("account:sign-out", async event => {
     if (!localRuntime) return { handled: false }
     return { handled: true, ...await localRuntime.signOut(event) }
-  })
-  ipcMain.handle("dev:connect", async event => {
-    if (!DEV || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || new URL(event.senderFrame.url).origin !== DEV.cloud) return { ok: false, error: "refused" }
-    try {
-      const cookies = await win.webContents.session.cookies.get({ url: DEV.cloud })
-      const response = await fetch(`${DEV.cloud}/__dev/desktop`, { method: "POST", headers: { origin: DEV.cloud,
-        cookie: cookies.map(cookie => `${cookie.name}=${cookie.value}`).join("; "), "content-type": "application/json" }, body: "{}", signal: AbortSignal.timeout(60_000) })
-      if (!response.ok) throw new Error(`Local Desktop activation failed (${response.status})`)
-      await response.body?.cancel()
-      void win.loadURL("berry://app/index.html")
-      return { ok: true }
-    } catch (error) { return { ok: false, error: error.message } }
   })
   ipcMain.handle("pane:release", (event, wireUrl) => {
     if (event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame && typeof wireUrl === "string") browserHosts.release(wireUrl)
@@ -425,8 +376,7 @@ app.whenReady().then(() => {
   for (const event of ["close", "resized", "moved", "maximize", "unmaximize"]) {
     win.on(event, () => saveWindowState(win))
   }
-  if (DEV_CLOUD) void win.loadURL(`${DEV_CLOUD}/account`)
-  else void localRuntime.restore()
+  void localRuntime.restore()
 }).catch(error => {
   dialog.showErrorBox("Berry could not start", error instanceof Error ? error.message : "Desktop startup failed")
   app.quit()

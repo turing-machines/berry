@@ -1,5 +1,6 @@
 const fs = require("node:fs")
 const path = require("node:path")
+const { createHash } = require("node:crypto")
 const { LocalRuntime } = require("./local-runtime.cjs")
 const { LocalSettings } = require("./local-settings.cjs")
 const { AccountLogin } = require("./account-login.cjs")
@@ -19,6 +20,10 @@ class LocalDesktop {
   #closed = false
   #updating = false
   #accountOrigin
+  #distribution
+  #profile
+  #storage
+  #fetch
   #client
   #open
   #login
@@ -26,8 +31,12 @@ class LocalDesktop {
   #watchdog
   #recovering
   #lifetime = new AbortController()
-  constructor({ window, directory, resources, environment, storage, accountOrigin, fetch, open, runtimeFactory = options => new LocalRuntime(options) }) {
+  constructor({ window, directory, resources, environment, storage, accountOrigin, distributionOrigin = accountOrigin, fetch, open, runtimeFactory = options => new LocalRuntime(options) }) {
     this.#window = window
+    this.#profile = directory
+    this.#storage = storage
+    this.#fetch = fetch
+    this.#distribution = distributionOrigin
     this.#directory = path.join(directory, "machine")
     this.#executable = path.join(resources, "runtime", "node", ...(process.platform === "win32" ? ["node.exe"] : ["bin", "node"]))
     this.#exportWorker = path.join(resources, "runtime", "export-worker.cjs")
@@ -39,7 +48,7 @@ class LocalDesktop {
     }
     this.#environment = Object.fromEntries(["PATH", "SystemRoot", "TEMP", "TMP", "LANG"].flatMap(key => typeof environment[key] === "string" ? [[key, environment[key]]] : []))
     fs.mkdirSync(this.#directory, { recursive: true, mode: 0o700 })
-    this.#settings = new LocalSettings(path.join(directory, "local-credentials.bin"), storage)
+    this.#settings = this.#settingsFor(accountOrigin)
     this.#client = new InstallationClient(accountOrigin, fetch)
     this.#accountOrigin = accountOrigin
     this.#open = open
@@ -52,6 +61,12 @@ class LocalDesktop {
   }
   get origin() { return this.#runtime.origin }
   get accountOrigin() { return this.#accountOrigin }
+  // The distribution's Cloud keeps the file it always had; any other account server keeps its own, so switching
+  // back finds the installation still paired.
+  #settingsFor(origin) {
+    const name = origin === this.#distribution ? "local-credentials.bin" : `local-credentials.${createHash("sha256").update(origin).digest("hex").slice(0, 12)}.bin`
+    return new LocalSettings(path.join(this.#profile, name), this.#storage)
+  }
   // Sign-in and the account are pages of the app itself; the shell only names them.
   setup() { return this.#window.loadURL("berry://app/index.html?account") }
   openProfile(section = "") { return this.#window.loadURL(`berry://app/index.html?profile${section ? "#" + section : ""}`) }
@@ -110,15 +125,33 @@ class LocalDesktop {
     this.#schedule(configuration)
     if (!this.#closed) await this.#window.loadURL("berry://app/index.html")
   }
+  async #resume() {
+    if (this.#closed) return
+    const configuration = this.#read()
+    if (configuration) {
+      await this.#window.loadURL("berry://app/index.html?startup")
+      try { await this.#start(configuration); return } catch { /* Account UI presents actionable admission errors. */ }
+    }
+    if (!this.#closed) await this.setup()
+  }
   async restore() {
+    const task = this.#changing.then(() => this.#resume())
+    this.#changing = task.catch(() => {})
+    return task
+  }
+  /** Pairs this same machine with another account server: each server's credentials stay their own, the machine stays. */
+  retarget(origin) {
+    void this.#login?.cancel()
     const task = this.#changing.then(async () => {
-      if (this.#closed) return
-      const configuration = this.#read()
-      if (configuration) {
-        await this.#window.loadURL("berry://app/index.html?startup")
-        try { await this.#start(configuration); return } catch { /* Account UI presents actionable admission errors. */ }
-      }
-      if (!this.#closed) await this.setup()
+      if (this.#closed || origin === this.#accountOrigin) return
+      if (this.#updating) throw new Error("Finish the update first.")
+      const client = new InstallationClient(origin, this.#fetch)
+      clearTimeout(this.#renewal)
+      await this.#runtime.stop()
+      this.#accountOrigin = origin
+      this.#client = client
+      this.#settings = this.#settingsFor(origin)
+      await this.#resume()
     })
     this.#changing = task.catch(() => {})
     return task

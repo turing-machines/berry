@@ -11,10 +11,8 @@ export async function openWorkspace(client: AccountClient, navigate: Navigate): 
     if (result.handled) { if (!result.ok) throw new Error(result.error || "Unable to open your local machine."); return }
   }
   await client.activate()
-  if (shell?.devConnect) {
-    const result = await shell.devConnect()
-    if (!result.ok) throw new Error(result.error || "Unable to open your local machine.")
-  } else { await client.request("/api/machine", {}); navigate("/", true) }
+  await client.request("/api/machine", {})
+  navigate("/", true)
 }
 
 export async function signOut(client: AccountClient, navigate: Navigate): Promise<void> {

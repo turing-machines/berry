@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { createRequire } from "node:module"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 
@@ -95,4 +95,59 @@ test("Desktop signs in inside its own app and pairs a local runtime after human 
   assert.equal(frame.url, "berry://app/index.html?account")
   assert.equal(readFileSync(join(directory, "machine", "retained.txt"), "utf8"), "local data")
   assert.ok(stops > 0)
+})
+
+test("the dev Cloud switch pairs the same machine with another account server; each server keeps its own credentials", async t => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-local-retarget-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const distribution = "https://accounts.example", dev = "http://127.0.0.1:8788"
+  const id = "12345678-1234-1234-1234-123456789abc"
+  const credential = (origin: string) => `berry_i_${id}.${(origin === dev ? "d" : "x").repeat(43)}`
+  const runtimeOf = (origin: string) => ({ model: "fixture", catalog: JSON.stringify({ providers: { cloud: { protocol: "openrouter", auth_env: "BERRY_CLOUD_TOKEN", base_url: origin + "/api/inference" } },
+    models: { fixture: { provider: "cloud", wire: "fixture/model", context: 32768, max_output: 128 } } }) })
+  const frame = { url: "about:blank" }
+  const contents = { mainFrame: frame }
+  const window = { webContents: contents, isDestroyed: () => false, loadURL: async (url: string) => { frame.url = url } }
+  const starts: { directory: string; gateway: string; credentials: Record<string, string> }[] = []
+  const issued: string[] = []
+  let healthy = false
+  const desktop = new LocalDesktop({ window, directory, resources: directory, environment: {}, accountOrigin: distribution, distributionOrigin: distribution,
+    storage: { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => "fixture", encryptString: (value: string) => Buffer.from(value), decryptString: (value: Buffer) => value.toString() },
+    open: () => { throw new Error("email admission requires no external browser") },
+    runtimeFactory: () => ({ origin: "http://127.0.0.1:45678", healthy: async () => healthy, start: async (value: typeof starts[number]) => { starts.push(value); healthy = true }, stop: async () => { healthy = false },
+      update: async () => ({ ready: true }) }),
+    fetch: async (url: string, init: RequestInit) => {
+      const { origin, pathname: path } = new URL(url)
+      assert.ok([distribution, dev].includes(origin), "requests go only to the account server currently paired")
+      if (path === "/api/auth/get-session") return Response.json({ user: { id: "owner" } })
+      if (path === "/api/auth/one-time-token/generate") return Response.json({ token: "one-use" })
+      if (path === "/api/auth/one-time-token/verify") return Response.json({ user: { id: "owner", email: "fixture@example.com" } }, { headers: { "set-auth-token": "human-session" } })
+      if (path === "/api/account/trial") return Response.json({})
+      const installation = { id, expiresAt: new Date(Date.now() + 86400000).toISOString() }
+      if (path === "/api/installations") { issued.push(origin); return Response.json({ installation, token: credential(origin) }) }
+      assert.equal(path, "/api/installations/renew")
+      assert.equal(new Headers(init.headers).get("authorization"), `Bearer ${credential(origin)}`)
+      return Response.json({ accountId: "owner", installation, runtime: runtimeOf(origin) })
+    } })
+  t.after(() => desktop.stop())
+  const event = { sender: contents, senderFrame: frame }
+  await desktop.restore()
+  assert.deepEqual(await desktop.workspace(event), { ok: true })
+  assert.equal(starts.at(-1)!.gateway, `${distribution}/api/inference`)
+  await desktop.retarget(dev)
+  assert.equal(desktop.accountOrigin, dev)
+  assert.equal(frame.url, "berry://app/index.html?account", "the other server has its own sign-in")
+  assert.equal(healthy, false, "the machine stops while it has no Cloud to pair with")
+  assert.deepEqual(await desktop.workspace(event), { ok: true })
+  assert.deepEqual(starts.at(-1)!.credentials, { BERRY_CLOUD_TOKEN: credential(dev) })
+  assert.equal(starts.at(-1)!.gateway, `${dev}/api/inference`)
+  assert.equal(starts.at(-1)!.directory, join(directory, "machine"), "the same local machine, files and history")
+  assert.equal(readdirSync(directory).filter(name => name.startsWith("local-credentials.")).length, 2, "each account server keeps its own installation credentials")
+  await desktop.retarget(distribution)
+  assert.equal(frame.url, "berry://app/index.html", "returning finds the installation still paired")
+  assert.deepEqual(starts.at(-1)!.credentials, { BERRY_CLOUD_TOKEN: credential(distribution) })
+  assert.deepEqual(issued, [distribution, dev], "switching back reissues nothing")
+  await desktop.retarget(distribution)
+  await assert.rejects(desktop.retarget("http://evil.example"), /HTTPS/, "only HTTPS or this computer's loopback may hold the installation")
+  assert.equal(desktop.accountOrigin, distribution)
 })
