@@ -1145,8 +1145,12 @@ Context retains both the Content address and its input-event occurrence. Repeate
 words can share content without aliasing their distinct native microphone items.
 The SDK binding uses that event address; display still uses Content. A yield
 keeps the connection open without another inference request. Hangup, setup
-failure, a media sink failure or provider end closes that scope exactly once;
-work sent to the parent continues under its own owner. Setup callbacks arriving
+failure, the caller's own duration or the provider's final refusal closes that
+scope exactly once; a stalled or cancelled generation, a lost provider
+connection, a provider internal error or a media sink hiccup fails only that
+turn or drops those bytes, and the media session reconnects from the record
+within its recovery window, so a call ends by the person's hand and not by a
+timer. Work sent to the parent continues under its own owner. Setup callbacks arriving
 after closure cannot deliver speech or retain a late SDK handle. The complete
 call has no implicit preview lifetime. An explicitly composed duration is bounded
 to thirty minutes; provider/account admission and cancellation remain authoritative.

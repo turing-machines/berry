@@ -13,6 +13,7 @@ import { DocumentFrame } from "./document-frame"
 import { pdfDocument } from "./pdf-document.ts"
 import { extension } from "../../../utils/media.ts"
 import { MediaPlayer } from "./media-player"
+import { VideoTile } from "./video-tile"
 import type { DraftAttachment, MediaEntry } from "./presentation-types.ts"
 
 export const downloadUri = (entry: MediaEntry): string => {
@@ -32,36 +33,78 @@ const glyph = (mediaType: string): keyof typeof Ionicons.glyphMap => {
 export const dataEntries = (parts: readonly WirePart[], source: (address: string) => string): readonly MediaEntry[] =>
   parts.flatMap((part) => part.kind === "data" ? [{ address: part.address, mediaType: part.mediaType, uri: source(part.address), ...(part.name === undefined ? {} : { name: part.name }), ...(part.path === undefined ? {} : { path: part.path }), ...(part.bytes === undefined ? {} : { bytes: part.bytes }) }] : [])
 
-const Tile = ({ entry, large = false, tone = "panel" }: Readonly<{ entry: MediaEntry; large?: boolean; tone?: "panel" | "overlay" }>) => {
-  if (entry.mediaType.startsWith("image/")) return <Image source={{ uri: entry.uri }} resizeMode="contain" style={styles.image} accessibilityLabel={entry.mediaType} />
-  const overlay = tone === "overlay"
+const VISUAL = /^(image|video)\//
+const MOSAIC_WIDTH = 360
+const GAP = 3
+const size = (bytes: number): string => bytes < 1024 ? `${bytes} B` : bytes < 1048576 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1048576).toFixed(1)} MB`
+
+/** A picture fills its tile at its own aspect ratio; in a mosaic the tile crops it like a messenger does. */
+const PhotoTile = ({ entry, onAspect }: Readonly<{ entry: MediaEntry; onAspect?(aspect: number): void }>) => (
+  <Image source={{ uri: entry.uri }} resizeMode="cover" style={styles.fill} accessibilityLabel={entry.name ?? entry.mediaType}
+    onLoad={event => {
+      const source = (event.nativeEvent as { source?: { width?: number; height?: number } }).source
+      if (source?.width && source.height) onAspect?.(source.width / source.height)
+    }} />
+)
+
+/** Pictures and clips stand as tiles without frames: one at its natural shape, several as a mosaic. */
+const Mosaic = ({ items, onOpen }: Readonly<{ items: readonly Readonly<{ entry: MediaEntry; index: number }>[]; onOpen(index: number): void }>) => {
+  const [available, setAvailable] = useState(0)
+  const [aspect, setAspect] = useState<number>()
+  const count = items.length
+  const width = Math.min(available || MOSAIC_WIDTH, MOSAIC_WIDTH)
+  const columns = count === 1 ? 1 : count <= 4 ? 2 : 3
+  const cell = Math.floor((width - GAP * (columns - 1)) / columns)
+  const single = count === 1 ? (() => {
+    const ratio = aspect ?? 4 / 3
+    const height = Math.max(120, Math.min(Math.round(width / ratio), 420))
+    return { width: Math.round(Math.min(width, height * ratio)), height }
+  })() : undefined
   return (
-    <View style={[styles.identity, large && styles.identityLarge]}>
-      <Ionicons name={glyph(entry.mediaType)} size={large ? 42 : 22} color={overlay ? color.overlayMuted : color.inkMuted} />
-      {entry.name !== undefined && <Text style={overlay ? styles.viewerType : styles.type} numberOfLines={2}>{entry.name}</Text>}
-      <Text style={overlay ? styles.viewerType : styles.type} numberOfLines={1}>{entry.mediaType}</Text>
-      {entry.bytes !== undefined && <Text style={overlay ? styles.viewerType : styles.type}>{entry.bytes < 1024 ? `${entry.bytes} B` : `${(entry.bytes / 1024).toFixed(1)} KB`}</Text>}
+    <View style={styles.mosaicHost} onLayout={event => setAvailable(event.nativeEvent.layout.width)}>
+      <View style={[styles.mosaic, { width: single?.width ?? width }]}>
+        {items.map(({ entry, index }, at) => {
+          const wide = count === 3 && at === 0
+          const box = single ?? { width: wide ? width : cell, height: wide ? Math.round(width * 9 / 16) : cell }
+          const video = entry.mediaType.startsWith("video/")
+          return (
+            <Pressable key={`${entry.address}:${index}`} accessibilityRole="button" accessibilityLabel={`Open ${entry.name ?? entry.mediaType}`} onPress={() => onOpen(index)} style={[styles.tile, box]}>
+              {video ? <VideoTile uri={entry.uri} {...(entry.name === undefined ? {} : { name: entry.name })} {...(single ? { onAspect: setAspect } : {})} />
+                : <PhotoTile entry={entry} {...(single ? { onAspect: setAspect } : {})} />}
+              {video && <View pointerEvents="none" style={styles.play}><Ionicons name="play" size={22} color="#fff" style={styles.playGlyph} /></View>}
+            </Pressable>
+          )
+        })}
+      </View>
     </View>
   )
 }
 
+const FileChip = ({ entry, onPress }: Readonly<{ entry: MediaEntry; onPress(): void }>) => (
+  <Pressable accessibilityRole="button" accessibilityLabel={`Open ${entry.name ?? entry.mediaType}`} onPress={onPress} style={styles.chip}>
+    <View style={styles.chipGlyph}><Ionicons name={glyph(entry.mediaType)} size={20} color={color.accent} /></View>
+    <View style={styles.chipText}>
+      <Text numberOfLines={1} style={styles.chipName}>{entry.name ?? entry.mediaType}</Text>
+      <Text numberOfLines={1} style={styles.chipMeta}>{[entry.bytes === undefined ? undefined : size(entry.bytes), entry.name === undefined ? undefined : entry.mediaType].filter(Boolean).join(" · ")}</Text>
+    </View>
+  </Pressable>
+)
+
 export const Gallery = ({ entries, onOpen }: Readonly<{ entries: readonly MediaEntry[]; onOpen(index: number): void }>) => {
   if (entries.length === 0) return null
+  const indexed = entries.map((entry, index) => ({ entry, index }))
+  const visual = indexed.filter(({ entry }) => VISUAL.test(entry.mediaType))
+  const audio = indexed.filter(({ entry }) => entry.mediaType.startsWith("audio/"))
+  const files = indexed.filter(({ entry }) => !VISUAL.test(entry.mediaType) && !entry.mediaType.startsWith("audio/"))
   return (
-    <View style={entries.length === 1 ? styles.single : styles.grid}>
-      {entries.map((entry, index) => /^(audio|video)\//.test(entry.mediaType) ? (
-        <View key={`${entry.address}:${index}`} style={styles.playerCard}>
-          <MediaPlayer uri={entry.uri} mediaType={entry.mediaType} name={entry.name} />
-          <Pressable accessibilityRole="button" accessibilityLabel={`Open ${entry.name ?? entry.mediaType}`} onPress={() => onOpen(index)} style={styles.playerCaption}>
-            <Text numberOfLines={1} style={styles.playerName}>{entry.name ?? entry.mediaType}</Text>
-            <Ionicons name="expand-outline" size={15} color={color.inkMuted} />
-          </Pressable>
+    <View style={styles.gallery}>
+      {visual.length > 0 && <Mosaic items={visual} onOpen={onOpen} />}
+      {audio.map(({ entry, index }) => (
+        <View key={`${entry.address}:${index}`} style={styles.audio}>
+          <MediaPlayer uri={entry.uri} mediaType={entry.mediaType} {...(entry.name === undefined ? {} : { name: entry.name })} />
         </View>
-      ) : (
-        <Pressable key={`${entry.address}:${index}`} accessibilityRole="button" accessibilityLabel={`Open ${entry.name ?? entry.mediaType}`} onPress={() => onOpen(index)} style={entries.length === 1 ? styles.singleTile : styles.gridTile}>
-          <Tile entry={entry} />
-        </Pressable>
       ))}
+      {files.map(({ entry, index }) => <FileChip key={`${entry.address}:${index}`} entry={entry} onPress={() => onOpen(index)} />)}
     </View>
   )
 }
@@ -175,18 +218,20 @@ export const ComposerStrip = ({ attachments, onRemove }: Readonly<{
 )
 
 const styles = themedStyles(() => ({
-  single: { alignSelf: "stretch" },
-  grid: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  playerCard: { width: 360, maxWidth: "100%", borderRadius: 12, backgroundColor: color.fill, padding: 10, gap: 6 },
-  playerCaption: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 30 },
-  playerName: { flex: 1, color: color.inkMuted, fontSize: 11 },
+  gallery: { alignSelf: "stretch", gap: 6 },
+  mosaicHost: { alignSelf: "stretch" },
+  mosaic: { flexDirection: "row", flexWrap: "wrap", gap: GAP, borderRadius: 14, overflow: "hidden" },
+  tile: { overflow: "hidden", backgroundColor: color.fill },
+  fill: { width: "100%", height: "100%" },
+  play: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center" },
+  playGlyph: { width: 46, height: 46, borderRadius: 23, backgroundColor: "rgba(0,0,0,0.45)", textAlign: "center", lineHeight: 46, paddingLeft: 3, overflow: "hidden" },
+  audio: { alignSelf: "stretch", maxWidth: MOSAIC_WIDTH, borderRadius: 14, backgroundColor: color.fill, paddingHorizontal: 10, paddingVertical: 6 },
+  chip: { flexDirection: "row", alignItems: "center", gap: 10, maxWidth: MOSAIC_WIDTH, borderRadius: 14, backgroundColor: color.fill, paddingHorizontal: 10, paddingVertical: 8 },
+  chipGlyph: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center", backgroundColor: color.surface },
+  chipText: { flex: 1, minWidth: 0, gap: 1 },
+  chipName: { color: color.ink, fontSize: 13, fontWeight: "600" },
+  chipMeta: { color: color.inkMuted, fontSize: 11 },
   viewerPlayer: { width: "100%", maxWidth: 960, padding: 12, borderRadius: 12, backgroundColor: color.surface },
-  singleTile: { width: 300, maxWidth: "100%", height: 190, borderRadius: 14, overflow: "hidden", backgroundColor: color.fill },
-  gridTile: { width: 112, height: 112, borderRadius: 12, overflow: "hidden", backgroundColor: color.fill },
-  image: { width: "100%", height: "100%" },
-  identity: { flex: 1, alignItems: "center", justifyContent: "center", gap: 6, padding: 10 },
-  identityLarge: { flex: 0 },
-  type: { color: color.inkMuted, fontSize: 10, maxWidth: "100%" },
   viewerType: { color: color.overlayInk, fontSize: 14 },
   viewer: { flex: 1, backgroundColor: color.overlayBackdrop },
   viewerHeader: { flexDirection: "row", alignItems: "center", gap: 16, paddingHorizontal: 18, paddingVertical: 14 },

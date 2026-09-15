@@ -31,6 +31,8 @@ export type BerryShellApi = Readonly<{
     background: string
     ink: string
     mode: "system" | "light" | "dark"
+    /** Scrollbar rules for browser guests, keyed by the scheme the shell pins: the palette is the single source. */
+    guestCss: string
   }>) => void
 }>
 

@@ -58,3 +58,25 @@ test("conversation retains tool result pairing and observed file attachments bey
   const binaryResult = appendEvent(memory, { kind: "result", predecessor: head, request, slot: 0, value: binary })
   assert.doesNotThrow(() => new Conversation({ head: binaryResult, read: address => memory.get(address) }).page(), "arbitrary binary receipts cannot break the conversation endpoint")
 })
+
+test("conversation messages carry the wall time of their admission from the record's observations", () => {
+  const memory = volatileMemory()
+  const target = appendValue(memory, {})
+  const origin = appendEvent(memory, { kind: "origin", target, argument: target })
+  const read = (address: Parameters<typeof memory.get>[0]) => memory.get(address)
+  const ask = appendEvent(memory, { kind: "input", predecessor: origin, content: [{ kind: "text", text: "What time is it?" }], contentAddress: appendContent(memory, [{ kind: "text", text: "What time is it?" }]) })
+  assert.equal(new Conversation({ head: ask, read }).page().messages[0]!.time, undefined, "no admission yet, no time invented")
+  const seen = appendEvent(memory, { kind: "observation", predecessor: ask, value: appendValue(memory, { utc: "2026-09-15T10:12:46.000Z", run: {} }) })
+  const answered = appendEvent(memory, { kind: "return", predecessor: seen, value: appendContent(memory, [{ kind: "text", text: "Ten past twelve." }]) })
+  const later = appendEvent(memory, { kind: "input", predecessor: answered, content: [{ kind: "text", text: "Thanks" }], contentAddress: appendContent(memory, [{ kind: "text", text: "Thanks" }]) })
+  const page = new Conversation({ head: later, read }).page()
+  assert.deepEqual(page.messages.map(message => [message.role, message.time]), [
+    ["user", "2026-09-15T10:12:46.000Z"], ["assistant", "2026-09-15T10:12:46.000Z"], ["user", "2026-09-15T10:12:46.000Z"]])
+  const seenAgain = appendEvent(memory, { kind: "observation", predecessor: later, value: appendValue(memory, { utc: "2026-09-16T08:00:00.000Z", run: {} }) })
+  const replied = appendEvent(memory, { kind: "return", predecessor: seenAgain, value: appendContent(memory, [{ kind: "text", text: "Any time." }]) })
+  assert.deepEqual(new Conversation({ head: replied, read }).page().messages.slice(2).map(message => message.time), ["2026-09-16T08:00:00.000Z", "2026-09-16T08:00:00.000Z"],
+    "a person's message takes the admission that followed it")
+  const odd = appendEvent(memory, { kind: "observation", predecessor: replied, value: appendValue(memory, { utc: "not a time" }) })
+  const last = appendEvent(memory, { kind: "return", predecessor: odd, value: appendContent(memory, [{ kind: "text", text: "Still here." }]) })
+  assert.equal(new Conversation({ head: last, read }).page().messages.at(-1)!.time, "2026-09-16T08:00:00.000Z", "an unreadable clock falls back to the last seen")
+})

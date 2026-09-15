@@ -149,10 +149,11 @@ class BoundCall implements Call, Model {
   }
 
   async #open(context: Context, signal?: AbortSignal): Promise<LiveSession> {
-    const lifetime = signal === undefined ? this.#controller.signal : AbortSignal.any([signal, this.#controller.signal])
-    const abort = () => this.#retire()
-    lifetime.addEventListener("abort", abort, { once: true })
-    if (lifetime.aborted) { abort(); lifetime.throwIfAborted() }
+    // The media session lives as long as the call: a cancelled run fails only its
+    // own generation, which the session receives as that generation's signal.
+    const lifetime = this.#controller.signal
+    if (lifetime.aborted) lifetime.throwIfAborted()
+    signal?.throwIfAborted()
     try {
       const session = await this.#models.openLive(this.#options.model, {
         context, signal: lifetime,
@@ -189,7 +190,9 @@ class BoundCall implements Call, Model {
 
   #end(reason: string, error?: Error): Promise<boolean> {
     if (this.#ending !== undefined) return this.#ending
-    const head = this.#world.execution(this.identity)?.registers.head ?? this.identity
+    // A provider end after the world stopped still releases the resource; the stopped world cannot be read.
+    let head = this.identity
+    try { head = this.#world.execution(this.identity)?.registers.head ?? this.identity } catch { /* Machine stopped: finish from the origin. */ }
     const value = appendValue(this.#memory, { status: "ended", reason, conversation: callHistory(this.#memory, head, () => false), ...(error instanceof LiveFault ? { code: error.code } : {}) })
     const content = appendContent(this.#memory, [{ kind: "data", address: value, mediaType: "application/json" }])
     // Defer finish until the promise is installed: abort/SDK callbacks may reenter.

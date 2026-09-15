@@ -72,6 +72,24 @@ const variable = (key: string): string => `--berry-${key}`
 export const varTokens = (): ColorTokens =>
   Object.fromEntries(Object.keys(LIGHT).map((key) => [key, `var(${variable(key)})`])) as ColorTokens
 
+/** Scrollbar rules for a document Glass frames but does not style: a browser guest or a screen frame.
+ * Only the WebKit pseudo-elements, so a page's own scrollbar styling still wins by cascade. */
+export const framedScrollbarCss = (grip: string): string => [
+  `::-webkit-scrollbar{width:10px;height:10px}`,
+  `::-webkit-scrollbar-track{background:transparent}`,
+  `::-webkit-scrollbar-thumb{background:${grip};border-radius:8px;border:3px solid transparent;background-clip:padding-box}`,
+].join("")
+
+/** A browser guest follows the shell's pinned color scheme, which is the theme chosen in Glass. */
+export const guestScrollbarCss = (): string =>
+  `@media (prefers-color-scheme: light){${framedScrollbarCss(LIGHT.grip)}}@media (prefers-color-scheme: dark){${framedScrollbarCss(tokensOf("dark").grip)}}`
+
+/** Host tokens a screen frame receives: every palette color, kebab-cased, plus the frame's own background. */
+export const hostTokens = (scheme: "light" | "dark"): Readonly<Record<string, string>> => {
+  const palette = tokensOf(scheme)
+  return { background: palette.surface, ...Object.fromEntries(Object.entries(palette).map(([key, value]) => [key.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`), value])) }
+}
+
 export const themeCss = (): string => {
   const declarations = (tokens: Readonly<Partial<ColorTokens>>): string =>
     Object.entries(tokens).map(([key, value]) => `${variable(key)}:${value}`).join(";")
@@ -80,8 +98,6 @@ export const themeCss = (): string => {
     `:root[data-theme="dark"]{color-scheme:dark;${declarations(DARK)}}`,
     `@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){color-scheme:dark;${declarations(DARK)}}}`,
     `*{scrollbar-width:thin;scrollbar-color:var(--berry-grip) transparent}`,
-    `*::-webkit-scrollbar{width:10px;height:10px}`,
-    `*::-webkit-scrollbar-track{background:transparent}`,
-    `*::-webkit-scrollbar-thumb{background:var(--berry-grip);border-radius:8px;border:3px solid transparent;background-clip:padding-box}`,
+    framedScrollbarCss("var(--berry-grip)"),
   ].join("\n")
 }

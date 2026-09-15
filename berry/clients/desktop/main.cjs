@@ -74,7 +74,10 @@ const chromeAppearanceOf = (raw) => {
   const color = (value) => typeof value === "string" && value.length > 0 && value.length <= 64
   if (!color(held.background) || !color(held.ink)) return undefined
   const mode = held.mode === "system" || held.mode === "light" || held.mode === "dark" ? held.mode : held.scheme
-  return { scheme: held.scheme, background: held.background, ink: held.ink, mode }
+  // Guest scrollbar rules come from the client's palette: printable, bounded, and never a stylesheet
+  // the page could not have written itself (a user-origin sheet, so a site's own scrollbars still win).
+  const guestCss = typeof held.guestCss === "string" && held.guestCss.length <= 4096 && /^[\x20-\x7e]*$/.test(held.guestCss) ? held.guestCss : ""
+  return { scheme: held.scheme, background: held.background, ink: held.ink, mode, guestCss }
 }
 
 // Window state: where the window stood — an eye preference, tolerant
@@ -244,6 +247,20 @@ app.whenReady().then(() => {
     params.partition = "persist:attach"
   })
 
+  // A browser guest scrolls like the glass around it: the client's palette rules, keyed by the
+  // color scheme themeSource pins, are inserted as a user sheet into every guest document.
+  const guests = new Set()
+  let guestCss = ""
+  const dress = guest => {
+    if (guestCss === "" || guest.isDestroyed()) return
+    guest.insertCSS(guestCss, { cssOrigin: "user" }).catch(() => {})
+  }
+  win.webContents.on("did-attach-webview", (_event, guest) => {
+    guests.add(guest)
+    guest.on("dom-ready", () => dress(guest))
+    guest.once("destroyed", () => guests.delete(guest))
+  })
+
   const browserHosts = new BrowserHosts(WebSocket)
   const accountLogin = DEV ? new AccountLogin({ origin: DEV.cloud, open: openAccountBrowser, redeem: async (token, signal) => {
     const response = await win.webContents.session.fetch(`${DEV.cloud}/api/auth/one-time-token/verify`, {
@@ -349,6 +366,7 @@ app.whenReady().then(() => {
     // "system" or the glass's own matchMedia reads the pin back and the
     // OS is never heard again (Electron's dark-mode canon).
     nativeTheme.themeSource = appearance.mode
+    if (appearance.guestCss !== guestCss) { guestCss = appearance.guestCss; for (const guest of guests) dress(guest) }
     saveWindowState(win)
     win.setBackgroundColor(appearance.background)
     try {

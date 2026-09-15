@@ -11,8 +11,9 @@ import { escapeHtml } from "../utils/html.ts"
 
 type Reader = Readonly<{ read(address: Address): Block | undefined }>
 
-// Installed before author scripts, including when the document has no head.
-const PRELUDE = `<script>(()=>{
+// Installed before author scripts and styles, including when the document has no head. The scrollbar
+// follows the host's grip token so a framed screen scrolls like the Glass around it; author styles win.
+const PRELUDE = `<style>::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:var(--host-grip,rgba(128,128,128,.5));border-radius:8px;border:3px solid transparent;background-clip:padding-box}</style><script>(()=>{
 let left=8;
 const fault=(code,message)=>{if(left-->0)parent.postMessage({fault:{code,message:String(message).slice(0,2000)}},"*")};
 addEventListener("error",e=>fault("page_error",e.message||e.target?.src||e.target?.href||"Resource failed"),true);

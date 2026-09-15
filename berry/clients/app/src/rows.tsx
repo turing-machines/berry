@@ -10,6 +10,7 @@ import { readCards, foldAnswers } from "./card-spec.ts"
 import { CardFaceView } from "./cards.tsx"
 import { screenReport } from "./screen-report.ts"
 import { displayParts, resolveFile } from "./message-parts.ts"
+import { timeLabel } from "./feed-rows.ts"
 import { ProseView } from "./prose-view"
 import { LinkPreviews } from "./link-previews"
 import type { PreviewLoader } from "./preview-cache.ts"
@@ -75,9 +76,11 @@ const Content = ({ parts, files = [], assistant, source, onMedia, onScreen, addr
   return <>{words}<Gallery entries={shown} onOpen={index => { const entry = shown[index]; if (entry !== undefined) openAttachment(entry.address) }} /><LinkPreviews text={parts.flatMap(part => part.kind === "text" ? [part.text] : []).join("\n")} load={linkPreview} /></>
 }
 
-export const FeedRow = ({ message, source, onMedia, onScreen, onSession, answers, onReport, linkPreview }: Readonly<{
+export const FeedRow = ({ message, time, source, onMedia, onScreen, onSession, answers, onReport, linkPreview }: Readonly<{
   linkPreview: PreviewLoader
   message: WireMessage
+  /** The admission wall time, shown under the bubble the way a messenger stamps a message. */
+  time?: string
   onSession?(sessid: string): void
   source(address: string): string
   onMedia(entries: readonly MediaEntry[], index: number): void
@@ -99,14 +102,17 @@ export const FeedRow = ({ message, source, onMedia, onScreen, onSession, answers
   if ("source" in message && message.source === "machine") return null
   const report = screenReport(message)
   if (report !== undefined) return <Disclosure label={report.fault === undefined ? "Screen interaction" : "Screen error"} detail={JSON.stringify(report.event ?? report.fault, null, 2)} />
+  const stamp = time === undefined ? "" : timeLabel(time)
   if (message.role === "user") return (
     <View style={styles.userStack}>
       <Content parts={displayParts(message)} assistant={false} source={source} onMedia={onMedia} onScreen={onScreen} answers={answers} onReport={onReport} linkPreview={linkPreview} />
+      {stamp !== "" && <Text style={styles.time} accessibilityLabel={`Sent at ${stamp}`}>{stamp}</Text>}
     </View>
   )
   if (message.role === "tool") return null
   return (
     <View style={styles.assistantStack}>
+      {stamp !== "" && <Text style={styles.time} accessibilityLabel={`Replied at ${stamp}`}>{stamp}</Text>}
       <Content parts={displayParts(message)} files={message.files} assistant source={source} onMedia={onMedia} onScreen={onScreen} {...(message.address === undefined ? {} : { address: message.address })} answers={answers} onReport={onReport} linkPreview={linkPreview} />
     </View>
   )
@@ -115,6 +121,7 @@ export const FeedRow = ({ message, source, onMedia, onScreen, onSession, answers
 const styles = themedStyles(() => ({
   userStack: { maxWidth: "86%", minWidth: 0, gap: 6, alignSelf: "flex-end", alignItems: "flex-end", marginBottom: 10 },
   assistantStack: { alignSelf: "stretch", gap: 8 },
+  time: { color: color.inkMuted, fontSize: 11, lineHeight: 14, paddingHorizontal: 4 },
   userText: { maxWidth: "100%", minWidth: 0, flexShrink: 1, color: color.accentGroundInk, fontSize: 15, lineHeight: 21, borderRadius: 16, borderBottomRightRadius: 4, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: color.accentGround },
   assistantText: { maxWidth: "100%", minWidth: 0, flexShrink: 1, color: color.ink, fontSize: 15, lineHeight: 21 },
   work: { alignSelf: "stretch", borderLeftWidth: 2, borderLeftColor: color.border, paddingLeft: 10, paddingVertical: 3, gap: 6 },

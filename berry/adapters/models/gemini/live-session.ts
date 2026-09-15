@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import type { LiveServerMessage, ModalityTokenCount, UsageMetadata } from "@google/genai"
 import type { AddressFormat, Context, Generation, GenerationItem, GenerationOptions, LiveEvent, LiveOptions, LiveSession, Modality, Usage, ModalityDefinition } from "../../../model.ts"
+import { LiveFault } from "../../../model.ts"
 import { jsonText, type Json } from "../../../utils/json.ts"
 import { GeminiLiveTransport } from "./live-transport.ts"
 import { GeminiLiveContext, liveContinuation, type NativeCall } from "./live-context.ts"
@@ -9,7 +10,12 @@ import { LiveIngress } from "../live-ingress.ts"
 
 type Options = LiveOptions & Readonly<{ key: string; model: string; endpoint?: string; maxOutput: number; maxRequestBytes: number; timeoutMs: number; addressFormat: AddressFormat; modalities: ModalityDefinition }>
 type Pending = { resolve: (generation: Generation) => void; reject: (error: Error) => void }
+type Recovery = { since: number; attempt: number; timer: ReturnType<typeof setTimeout> | undefined; error: Error }
 const MAX_OUTPUT = 8_388_608
+/** A close the provider chose for this session's own request (protocol, policy, size, private 4xxx codes) cannot
+ * be answered by reconnecting; every other loss (network, going away, internal error) is retried. */
+const FINAL_FAULT = /^gemini_ws_(1002|1003|1007|1008|1009|1010|4\d{3})$/
+const isFinal = (error: Error): boolean => error instanceof LiveFault && FINAL_FAULT.test(error.code)
 const details = (rows: ModalityTokenCount[] | undefined): Partial<Record<Modality, number>> => {
   const result: Partial<Record<Modality, number>> = {}
   for (const row of rows ?? []) {
@@ -25,7 +31,11 @@ const bound = (value: number, name: string): number => {
 
 /** Gemini's automatic speech turns are projected into the same Model contract.
  * SDK callbacks can stream sound and persist input; only Processor executes the
- * resulting calls. No quiet timer guesses that a transcript or call is done. */
+ * resulting calls. No quiet timer guesses that a transcript or call is done.
+ * The session ends only when its owner closes it or the provider finally refuses
+ * it: a stalled response, a cancelled generation, a lost connection or audio
+ * arriving faster than realtime fail that turn or drop those bytes, and the
+ * session reconnects from the machine's record within its recovery window. */
 export class GeminiLiveSession implements LiveSession {
   readonly rate = Object.freeze({ input: 16000, output: 24000 })
   readonly #options: Options
@@ -59,6 +69,10 @@ export class GeminiLiveSession implements LiveSession {
   #audioAt = performance.now()
   #audioAllowance = 64_000
   #playoutUntil = 0
+  #lastContext: Context | undefined
+  #connecting: Promise<void> | undefined
+  #recovery: Recovery | undefined
+  #dropped = 0
 
   private constructor(options: Options) {
     this.#options = options
@@ -84,14 +98,19 @@ export class GeminiLiveSession implements LiveSession {
     const now = performance.now()
     this.#audioAllowance = Math.min(64_000, this.#audioAllowance + (now - this.#audioAt) * 32) - pcm16.byteLength
     this.#audioAt = now
-    if (this.#audioAllowance < 0) { const error = new Error("Gemini audio input exceeded realtime rate"); this.#end(error); throw error }
+    // Sound faster than realtime is a burst after a hiccup, not a reason to hang up: the excess is dropped.
+    if (this.#audioAllowance < 0) { this.#audioAllowance = 0; this.#dropped += pcm16.byteLength; return }
     if (this.#wire) this.#wire.input({ audio: { mimeType: "audio/pcm;rate=16000", data: Buffer.from(pcm16).toString("base64") } })
     else {
       this.#backlogBytes += pcm16.byteLength
-      if (this.#backlogBytes > 64_000) { const error = new Error("Gemini reconnect audio queue exceeded"); this.#end(error); throw error }
       this.#backlog.push(pcm16.slice())
+      // A reconnect queue keeps the newest second of speech; older sound is dropped, never the session.
+      while (this.#backlogBytes > 64_000) { const oldest = this.#backlog.shift()!; this.#backlogBytes -= oldest.byteLength; this.#dropped += oldest.byteLength }
     }
   }
+
+  /** Bytes of microphone sound dropped for arriving faster than realtime or while reconnecting. */
+  get dropped(): number { return this.#dropped }
 
   async generate(context: Context, signal?: AbortSignal, options?: GenerationOptions): Promise<Generation> {
     this.#assertOpen()
@@ -100,23 +119,27 @@ export class GeminiLiveSession implements LiveSession {
     if (Buffer.byteLength(JSON.stringify(context)) > this.#options.maxRequestBytes) throw new Error("Gemini live context exceeds request byte bound")
     const wallMs = options?.generationWallMs === undefined ? undefined : bound(options.generationWallMs, "response wall")
     this.#generating = true
+    this.#lastContext = context
     // Spoken output can last longer than a request timeout. Substantive native
-    // output renews the idle bound; the session lifetime and an explicit caller
-    // wall still bound the whole response. Usage/heartbeat traffic is not progress.
+    // output renews the idle bound; an explicit caller wall still bounds the
+    // whole response. Usage/heartbeat traffic is not progress. A stall or a
+    // wall fails this response and reconnects; it does not end the session.
     let timer: ReturnType<typeof setTimeout>
     this.#responseActivity = () => {
       clearTimeout(timer)
       // Gemini may generate PCM faster than playback and defer turnComplete
       // until it has played. These observed bytes grant only their exact duration.
       const remaining = Math.max(0, this.#playoutUntil - performance.now())
-      timer = setTimeout(() => this.#end(new Error("Gemini live response stalled")), this.#options.timeoutMs + remaining)
+      timer = setTimeout(() => this.#recover(new Error("Gemini live response stalled")), this.#options.timeoutMs + remaining)
     }
     this.#responseActivity()
     const wall = wallMs === undefined ? undefined
-      : setTimeout(() => this.#end(new Error("Gemini live response exceeded its caller wall")), wallMs)
-    const abort = () => this.#end(new Error("Gemini live generation cancelled", { cause: signal?.reason }))
+      : setTimeout(() => this.#recover(new Error("Gemini live response exceeded its caller wall")), wallMs)
+    const abort = () => this.#recover(new Error("Gemini live generation cancelled", { cause: signal?.reason }))
     signal?.addEventListener("abort", abort, { once: true })
     try {
+      if (this.#wire === undefined) await this.#reconnect(context)
+      this.#assertOpen()
       const config = this.#context.configuration(context, this.#options.voice ?? "Aoede", this.#options.maxOutput)
       if (this.#context.changed(context, config) || (!this.#queued && !this.#context.contains(context, this.#epoch, this.#awaitingCalls))) {
         this.#emit({ kind: "cut" })
@@ -141,7 +164,7 @@ export class GeminiLiveSession implements LiveSession {
       }
       return await this.#dispatch(tail)
     } catch (error) {
-      this.#end(error)
+      if (!this.#ended && this.#wire !== undefined) this.#recover(error instanceof Error ? error : new Error(String(error)))
       throw error
     } finally {
       this.#generating = false
@@ -168,8 +191,54 @@ export class GeminiLiveSession implements LiveSession {
     })
   }
 
+  /** One reconnection at a time; a failed attempt schedules the next within the recovery window. */
+  #reconnect(context: Context): Promise<void> {
+    return this.#connecting ??= this.#connect(context).then(() => {
+      if (this.#recovery) { clearTimeout(this.#recovery.timer); this.#recovery = undefined }
+    }, error => { this.#recover(error instanceof Error ? error : new Error(String(error))); throw error })
+      .finally(() => { this.#connecting = undefined })
+  }
+
+  /** The turn fails, the sound is cut, and the session comes back from the machine's record. */
+  #recover(error: Error): void {
+    if (this.#ended) return
+    if (isFinal(error)) { this.#end(error); return }
+    this.#wire?.close()
+    this.#wire = undefined
+    this.#input = undefined
+    try { this.#flushUsage() } catch { /* Observer failure cannot keep a dead wire. */ }
+    this.#playoutUntil = 0
+    this.#awaitingCalls = []
+    this.#clearTurn()
+    const pending = this.#pending
+    this.#pending = undefined
+    this.#queued = undefined
+    this.#emit({ kind: "cut" })
+    pending?.reject(error)
+    if (this.#recovery === undefined) this.#recovery = { since: performance.now(), attempt: 0, timer: undefined, error }
+    else this.#recovery.error = error
+    this.#schedule()
+  }
+
+  #schedule(): void {
+    const recovery = this.#recovery
+    if (recovery === undefined || recovery.timer !== undefined || this.#ended) return
+    if (performance.now() - recovery.since > this.#recoveryMs()) { this.#end(recovery.error); return }
+    recovery.timer = setTimeout(() => {
+      recovery.timer = undefined
+      if (this.#ended || this.#wire !== undefined || this.#lastContext === undefined) return
+      recovery.attempt++
+      void this.#reconnect(this.#lastContext).catch(() => undefined)
+    }, Math.min(5000, 250 * 2 ** recovery.attempt))
+    recovery.timer.unref()
+  }
+
+  /** How long a lost provider connection is retried before the session ends: well past one setup timeout. */
+  #recoveryMs(): number { return Math.max(10_000, this.#options.timeoutMs * 4) }
+
   async #connect(context: Context): Promise<void> {
     this.#flushUsage()
+    this.#lastContext = context
     const epoch = randomUUID()
     this.#epoch = epoch
     this.#usageEvent = undefined
@@ -184,14 +253,14 @@ export class GeminiLiveSession implements LiveSession {
     this.#clearTurn()
     const config = this.#context.configuration(context, this.#options.voice ?? "Aoede", this.#options.maxOutput)
     this.#context.reset(config)
-    const ingress = new LiveIngress(error => { if (this.#epoch === epoch) this.#end(error) })
+    const ingress = new LiveIngress(error => { if (this.#epoch === epoch) this.#recover(error) })
     this.#wire = await GeminiLiveTransport.open({ key: this.#options.key, model: this.#options.model, config,
       ...(this.#options.endpoint === undefined ? {} : { endpoint: this.#options.endpoint }),
       timeoutMs: Math.min(this.#options.timeoutMs, 20_000), signal: this.#lifecycle.signal,
       event: event => { ingress.push(Buffer.byteLength(JSON.stringify(event)), async () => {
         if (this.#epoch === epoch && !this.#ended) await this.#receive(event)
       }) },
-      fault: error => { if (this.#epoch === epoch) this.#end(error) },
+      fault: error => { if (this.#epoch === epoch) this.#recover(error) },
     })
     if (this.#ended) { this.#wire.close(); throw this.#ended }
     // The empty invocation's unaddressed execution directive is setup history,
@@ -344,6 +413,7 @@ export class GeminiLiveSession implements LiveSession {
     this.#ended = error
     try { this.#flushUsage() } catch { /* Observer failure cannot retain the SDK resource. */ }
     clearTimeout(this.#lifetime)
+    if (this.#recovery) { clearTimeout(this.#recovery.timer); this.#recovery = undefined }
     this.#options.signal?.removeEventListener("abort", this.#abort)
     this.#lifecycle.abort()
     this.#wire?.close()

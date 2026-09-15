@@ -5,7 +5,7 @@ import { errorMessage } from "../../../utils/errors.cjs"
 import { Api } from "./api.ts"
 import { MediaPane } from "./attachments.tsx"
 import { darkMedia, documentOf } from "./dom.ts"
-import { tokensOf } from "./palette.ts"
+import { hostTokens } from "./palette.ts"
 import { renderMarkdown } from "./prose.ts"
 import { ScreenSession } from "./screen-session.ts"
 import { color, font, themedStyles } from "./theme"
@@ -15,8 +15,7 @@ const ScreenFrame = ({ uri, screen, session, onError }: Readonly<{ uri: string; 
   const appearance = (): void => {
     const pinned = documentOf()?.documentElement.getAttribute("data-theme")
     const theme = pinned === "light" || pinned === "dark" ? pinned : darkMedia()?.matches === true ? "dark" : "light"
-    const palette = tokensOf(theme)
-    frame.current?.contentWindow?.postMessage({ host: { theme, tokens: { background: palette.surface, ink: palette.ink, panel: palette.panel, border: palette.border, accent: palette.accent, "ink-muted": palette.inkMuted } } }, "*")
+    frame.current?.contentWindow?.postMessage({ host: { theme, tokens: hostTokens(theme) } }, "*")
   }
   useEffect(() => {
     const receive = (event: MessageEvent): void => {

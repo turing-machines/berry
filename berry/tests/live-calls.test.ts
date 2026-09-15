@@ -278,7 +278,9 @@ test("an interrupted call cannot redial from its saved graph", { timeout: 5000 }
     await call.ready
     await tick()
     await f.world.shutdown()
-    assert.equal(session.closed, 1)
+    // An abrupt world stop is not a hangup: only the call owner releases the media session.
+    assert.equal(session.closed, 0)
+    session.close()
     // New process: same durable graph, no surviving resource owner.
     const restored: Machine = new Machine({ memory: f.memory, heads: f.heads, resultBytes: 16_000,
       tools: [new MessageTool(() => { throw new Error("no pending send") })],

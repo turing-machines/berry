@@ -56,7 +56,8 @@ export type WireBlock = Readonly<{
 
 export type WireConversation = Readonly<{
   head: string
-  messages: readonly (WireMessage & Readonly<{ id: string }>)[]
+  /** `time` is the wall clock of the admission that carried the message, taken from the record's observations. */
+  messages: readonly (WireMessage & Readonly<{ id: string; time?: string }>)[]
   addresses: readonly string[]
 }>
 

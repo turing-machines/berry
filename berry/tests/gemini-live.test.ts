@@ -77,10 +77,17 @@ for (const reason of ["hangup", "provider-failure"]) test(`Gemini preserves the 
   f.send({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: "AQACAA==" } }] } } })
   await until(() => f.events.some(event => event.kind === "audio"))
   assert.equal(f.events.filter(event => event.kind === "usage").length, 0)
-  if (reason === "hangup") session.close()
-  else f.peers.at(-1)!.close(1011, "fixture")
-  await until(() => f.events.some(event => event.kind === "end"))
-  session.close()
+  if (reason === "hangup") {
+    session.close()
+    await until(() => f.events.some(event => event.kind === "end"))
+  } else {
+    // A provider-side loss is recovered, not ended: the usage is flushed and a new connection carries on.
+    f.peers.at(-1)!.close(1011, "fixture")
+    await until(() => f.peers.length === 2 && f.messages.some(message => "setup" in message.event))
+    assert.equal(f.events.filter(event => event.kind === "end").length, 0)
+    session.close()
+    await until(() => f.events.some(event => event.kind === "end"))
+  }
   const usage = f.events.filter(event => event.kind === "usage")
   assert.equal(usage.length, 1)
   assert.deepEqual(usage[0]!.total, { input: 10, output: 2 })
@@ -383,11 +390,56 @@ test("interrupted output cannot execute calls; planned shutdown waits for a resu
 test("SDK close status survives as a public code without forwarding vendor diagnostics", { timeout: 7000 }, async t => {
   const f = await fixture(t)
   const session = await f.opening
-  f.peers[0]!.close(1011, "Internal error with private context")
+  // A policy close is the provider's final word on this session; no reconnection can answer it.
+  f.peers[0]!.close(1008, "Policy violation with private context")
   await until(() => f.events.some(event => event.kind === "end"))
   const event = f.events.find(event => event.kind === "end")!
-  assert.equal(event.error?.message, "gemini_ws_1011")
-  await assert.rejects(session.generate(context()), /gemini_ws_1011/)
+  assert.equal(event.error?.message, "gemini_ws_1008")
+  await assert.rejects(session.generate(context()), /gemini_ws_1008/)
+  assert.equal(f.peers.length, 1, "a final refusal is not retried")
+})
+
+test("a lost provider connection is retried and the next generation speaks on the new connection", { timeout: 9000 }, async t => {
+  const c = context([input("hello", "Find news")])
+  const f = await fixture(t, c, { timeoutMs: 1500 })
+  const session = await f.opening
+  const first = session.generate(c)
+  await f.next("realtimeInput")
+  f.peers[0]!.close(1011, "Internal error")
+  await assert.rejects(first, /gemini_ws_1011/, "the turn in flight fails once")
+  assert.ok(f.events.some(event => event.kind === "cut"), "its sound is cut for the listener")
+  await until(() => f.peers.length === 2)
+  assert.equal(f.events.filter(event => event.kind === "end").length, 0, "the session is not ended by the loss")
+  f.messages.length = 0
+  const again = session.generate(context([...c.messages, input("again", "Any news?")]))
+  await f.next("realtimeInput")
+  f.finish("Here is the news")
+  assert.deepEqual((await again).items, [{ kind: "text", text: "Here is the news" }])
+  session.close()
+})
+
+test("a stalled response fails its generation while the session comes back for the next one", { timeout: 9000 }, async t => {
+  const c = context([input("hello", "Find news")])
+  const f = await fixture(t, c, { timeoutMs: 800 })
+  const session = await f.opening
+  await assert.rejects(session.generate(c), /stalled/)
+  assert.equal(f.events.filter(event => event.kind === "end").length, 0)
+  await until(() => f.peers.length === 2)
+  f.messages.length = 0
+  const again = session.generate(context([...c.messages, input("again", "Still there?")]))
+  await f.next("realtimeInput")
+  f.finish("Still here")
+  assert.deepEqual((await again).items, [{ kind: "text", text: "Still here" }])
+  session.close()
+})
+
+test("sound faster than realtime is dropped and never hangs up", { timeout: 7000 }, async t => {
+  const f = await fixture(t)
+  const session = await f.opening
+  for (let n = 0; n < 8; n++) session.input(new Uint8Array(32_000))
+  assert.equal(f.events.filter(event => event.kind === "end").length, 0)
+  assert.ok((session as unknown as { dropped: number }).dropped > 0, "the burst beyond one second of allowance is dropped")
+  session.close()
 })
 
 test("SDK setup hang is bounded and its worker-owned socket is released", { timeout: 7000 }, async t => {
@@ -397,7 +449,7 @@ test("SDK setup hang is bounded and its worker-owned socket is released", { time
   assert.equal(f.events.filter(event => event.kind === "end").length, 1)
 })
 
-test("abort stops only the live SDK resource and wakes its pending generation", { timeout: 7000 }, async t => {
+test("abort cancels only its generation: the session reconnects and the next generation proceeds", { timeout: 7000 }, async t => {
   const initial = context([input("hi", "Hi")])
   const f = await fixture(t, initial)
   const session = await f.opening
@@ -407,6 +459,14 @@ test("abort stops only the live SDK resource and wakes its pending generation", 
   await f.next("realtimeInput")
   controller.abort()
   await rejected
+  assert.equal(f.events.filter(event => event.kind === "end").length, 0, "a cancelled run is not a hangup")
+  await until(() => f.peers.length === 2)
+  f.messages.length = 0
+  const again = session.generate(context([...initial.messages, input("more", "Go on")]))
+  await f.next("realtimeInput")
+  f.finish("Going on")
+  assert.deepEqual((await again).items, [{ kind: "text", text: "Going on" }])
+  session.close()
   assert.equal(f.events.filter(event => event.kind === "end").length, 1)
 })
 

@@ -96,8 +96,8 @@ export class CallSocket {
       if (event.kind === "cut") { this.#earlyAudio = []; this.#earlyBytes = 0; peer.cut() }
       if (event.kind === "audio") {
         if (this.#configured) peer.write(event.data)
-        else {
-          if (this.#earlyBytes + event.data.byteLength > 1_048_576) throw new Error("call setup audio exceeded")
+        else if (this.#earlyBytes + event.data.byteLength <= 1_048_576) {
+          // Sound before media is ready waits within a bound; beyond it the oldest sound is dropped, never the call.
           this.#earlyAudio.push(event.data.slice())
           this.#earlyBytes += event.data.byteLength
         }
@@ -119,7 +119,8 @@ export class CallSocket {
 
   #send(message: Json): void {
     if (this.#wire.readyState !== this.#wire.OPEN) return
-    if (this.#wire.bufferedAmount > 262_144) { void this.close("call_consumer_too_slow"); return }
+    // A slow signaling reader loses this message, not the call; the heartbeat decides whether the peer is gone.
+    if (this.#wire.bufferedAmount > 262_144) return
     this.#wire.send(JSON.stringify(message))
   }
 

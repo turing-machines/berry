@@ -6,7 +6,7 @@ import { AccountEntry } from "./src/account-entry.tsx"
 import { AccountProfile } from "./src/account-profile.tsx"
 import { Action, Note, WorkspaceLoading, accountStyles } from "./src/account-ui.tsx"
 import { darkMedia, documentOf } from "./src/dom.ts"
-import { tokensOf } from "./src/palette.ts"
+import { guestScrollbarCss, tokensOf } from "./src/palette.ts"
 import { shellOf } from "./src/shell.ts"
 import { color, THEME_CSS } from "./src/theme"
 import { uiStore } from "./src/ui-state.ts"
@@ -55,7 +55,7 @@ export default function App() {
     const report = () => {
       const scheme = ui.theme === "system" ? media?.matches ? "dark" : "light" : ui.theme
       const palette = tokensOf(scheme)
-      shellOf()?.theme?.({ scheme, background: palette.surface, ink: palette.inkSecondary, mode: ui.theme })
+      shellOf()?.theme?.({ scheme, background: palette.surface, ink: palette.inkSecondary, mode: ui.theme, guestCss: guestScrollbarCss() })
     }
     report()
     media?.addEventListener("change", report)

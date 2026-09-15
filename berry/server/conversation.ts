@@ -23,7 +23,7 @@ export class Conversation {
       cursor = event.predecessor
     }
     const calls = new Map<string, string>()
-    const messages: (WireMessage & Readonly<{ id: string }>)[] = []
+    const messages: (WireMessage & Readonly<{ id: string; time?: string }>)[] = []
     const addresses = new Set<string>()
     const launches = new Set<string>()
     const content = (parts: Content): readonly WirePart[] => parts.map(part => {
@@ -42,14 +42,32 @@ export class Conversation {
         ? JSON.stringify({ address: `sha256:${address}`, bytes: block.data().length })
         : text + (block.data().length > 16_384 ? `\n[Read the complete value at sha256:${address}]` : "") }]
     }
+    // The record has no clock of its own; each admission's observation carries the wall time the machine saw.
+    // A person's message takes the admission that followed it, the machine's words the admission that made them.
+    const ordered = entries.slice().reverse()
+    const observed = ordered.map(({ event }) => {
+      if (event.kind !== "observation") return undefined
+      const block = this.#world.read(event.value)
+      if (block === undefined) return undefined
+      try {
+        const value = decodeJson(block.data())
+        return isJsonObject(value) && typeof value["utc"] === "string" && Number.isFinite(Date.parse(value["utc"])) ? value["utc"] : undefined
+      } catch { return undefined }
+    })
+    const before: (string | undefined)[] = [], after: (string | undefined)[] = []
+    for (let at = 0, held: string | undefined; at < observed.length; at++) { held = observed[at] ?? held; before.push(held) }
+    for (let at = observed.length - 1, held: string | undefined; at >= 0; at--) { held = observed[at] ?? held; after[at] = held }
+    let at = 0
     const add = (id: Address, message: WireMessage): void => {
-      messages.push({ ...message, id: id.toString() })
+      const time = message.role === "user" && !("source" in message) ? after[at] ?? before[at] : before[at] ?? after[at]
+      messages.push({ ...message, id: id.toString(), ...(time === undefined ? {} : { time }) })
       if (message.address !== undefined) {
         addresses.add(message.address)
         for (const edge of this.#world.read(Address.parse(message.address))?.edges ?? []) addresses.add(edge.toString())
       }
     }
-    for (const { address, event } of entries.reverse()) {
+    for (const [index, { address, event }] of ordered.entries()) {
+      at = index
       if (event.kind === "session") {
         const session = sessions.find(session => session.sessid === event.head.toString())
         if (session && !launches.has(session.sessid)) {
