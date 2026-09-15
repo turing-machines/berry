@@ -36,6 +36,22 @@ test("empty gateway failures remain one generation until recovery; exhaustion is
   assert.equal(keys.length, 1, "the remaining patience cannot accommodate another delay")
 })
 
+test("a replay the gateway cannot resolve continues under a fresh operation identity", async () => {
+  const context: Context = { request: "unresolved", system: "instructions", messages: [], tools: [], addresses: [] }
+  const keys: string[] = []
+  const model = new ResponsesModel({ ...identity, key: "fixture", maxOutput: 8, maxRequestBytes: 100000, maxAttempts: 4, timeoutMs: 1000, patienceMs: 5000, fetch: async (_url, init) => {
+    keys.push(String(new Headers(init?.headers as never).get("idempotency-key")))
+    if (keys.length === 1) return new Response(null, { status: 502 })
+    if (keys.length === 2) return new Response(JSON.stringify({ error: { code: "operation_unresolved", type: "inference_error", message: "operation_unresolved", retryable: false } }), { status: 409, headers: { "content-type": "application/json" } })
+    return new Response(JSON.stringify({ id: "ok", status: "completed", output: [message] }), { headers: { "content-type": "application/json" } })
+  } })
+  const generation = await model.generate(context)
+  assert.deepEqual(generation.items, [{ kind: "text", text: "partial" }])
+  assert.equal(keys.length, 3)
+  assert.equal(keys[0], keys[1], "the replay keeps the identity of the attempt whose outcome the gateway lost")
+  assert.notEqual(keys[1], keys[2], "an unresolved replay is the gateway's exposure; the generation continues under a fresh identity")
+})
+
 test("retry respects the provider minimum and cancellation interrupts its wait", async () => {
   const context: Context = { request: "retry-after", system: "instructions", messages: [], tools: [], addresses: [] }
   let attempts = 0

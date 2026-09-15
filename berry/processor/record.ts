@@ -9,10 +9,11 @@ import type { Memory } from "../memory/memory.ts"
 import { Block } from "../memory/block.ts"
 import type { Usage } from "../model.ts"
 import { REASONING_WALL_REASON, REASONING_WALL_CAUSE } from "../model.ts"
+import { fileName } from "../utils/file-name.ts"
 
 
 type Text = Readonly<{ kind: "text"; text: string }>
-export type Data = Readonly<{ kind: "data"; address: Address; mediaType: string }>
+export type Data = Readonly<{ kind: "data"; address: Address; mediaType: string; name?: string }>
 export type ContentItem = Text | Data
 export type Content = readonly ContentItem[]
 
@@ -77,7 +78,7 @@ const invocationJson = (invocation: Invocation, edge: (address: Address) => numb
 
 const contentJson = (part: ContentItem, edge: (address: Address) => number): Json => {
   if (part.kind === "text") return { text: part.text }
-  return { data: edge(part.address), mediaType: mediaType(part.mediaType) }
+  return { data: edge(part.address), mediaType: mediaType(part.mediaType), ...(part.name === undefined ? {} : { name: fileName(part.name) }) }
 }
 
 const eventJson = (event: Event, edges: readonly Address[]): Json => {
@@ -119,8 +120,8 @@ const parseContent = (value: Json | undefined, edges: readonly Address[]): Conte
   return value.map((held) => {
     const part = jsonObject(held, "content part")
     if (typeof part["text"] === "string" && Object.keys(part).length === 1) return { kind: "text" as const, text: part["text"] }
-    if (part["data"] !== undefined && typeof part["mediaType"] === "string" && Object.keys(part).length === 2) {
-      return { kind: "data" as const, address: edgeAt(edges, part["data"], "content data"), mediaType: mediaType(part["mediaType"]) }
+    if (part["data"] !== undefined && typeof part["mediaType"] === "string" && (Object.keys(part).length === 2 || (Object.keys(part).length === 3 && typeof part["name"] === "string"))) {
+      return { kind: "data" as const, address: edgeAt(edges, part["data"], "content data"), mediaType: mediaType(part["mediaType"]), ...(part["name"] === undefined ? {} : { name: fileName(part["name"]) }) }
     }
     throw new Error("content part is invalid")
   })

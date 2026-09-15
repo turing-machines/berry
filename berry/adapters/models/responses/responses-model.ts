@@ -151,8 +151,9 @@ export class ResponsesModel implements Model {
 
   generate(context: Context, signal?: AbortSignal, generation?: GenerationOptions): Promise<Generation> {
     const options = this.#options
-    // One logical generation, including transport retries. No identity is reused by a new generation.
-    const operation = randomUUID()
+    // One logical generation, including transport retries. No identity is reused by a new generation; a replay the
+    // gateway cannot resolve (its first attempt's outcome unknown, left to recovery) continues under a fresh one.
+    let operation = randomUUID()
     const dialect = this.#dialect.bind(context.tools)
     const requested = generation?.reasoningEffort ?? options.reasoningEffort
     // A protocol is not a capability. Unknown floors cannot establish that
@@ -170,9 +171,10 @@ export class ResponsesModel implements Model {
         ...(context.toolChoice === undefined ? {} : { tool_choice: context.toolChoice }),
         ...(reasoningEffort === undefined ? {} : { reasoning: { effort: reasoningEffort } }),
         ...(options.provider !== "openrouter" || options.upstream === undefined ? {} : { provider: { order: options.upstream, allow_fallbacks: false } }),
-        // Native-only avoids the router silently buying OCR for unsupported PDFs.
-        ...(options.provider === "openrouter" && this.#identity.modalities!.input.includes("file") && context.messages.some(message => message.content.some(part => part.kind === "data" && part.mediaType === "application/pdf"))
-          ? { plugins: [{ id: "file-parser", pdf: { engine: "native" } }] } : {}),
+        // A document always reaches the model on the router road: the model's own reader where it has one, the router's free
+        // text extraction otherwise; OCR is never bought silently.
+        ...(options.provider === "openrouter" && context.messages.some(message => message.content.some(part => part.kind === "data" && part.mediaType === "application/pdf"))
+          ? { plugins: [{ id: "file-parser", pdf: { engine: this.#identity.modalities!.input.includes("file") ? "native" : "pdf-text" } }] } : {}),
       }
       assertRequestBytes(request, options.maxRequestBytes)
       // The retries stand within the generation's wall, the run's remaining clock less the reserve, whatever the
@@ -193,8 +195,10 @@ export class ResponsesModel implements Model {
           const completion = await client.responses.create(request, requestOptions)
           return { completion, generation: withUsage(responsesGeneration(this.#identity, completion, dialect), completion) }
         } catch (error) {
-          const reason = retryReason(error, options.provider)
           if (signal?.aborted === true) throw error
+          const unresolved = error instanceof OpenAI.APIError && error.status === 409 && isJsonObject(error.error) && error.error["code"] === "operation_unresolved"
+          if (unresolved) { operation = randomUUID(); log.warn("model.operation.rotated", { attempt, reason: "operation_unresolved" }) }
+          const reason = unresolved ? "rate" : retryReason(error, options.provider)
           const waitMs = backoff.delay(attempt, error instanceof OpenAI.APIError ? error.headers : undefined)
           if (reason === undefined || attempt >= options.maxAttempts || (Number.isFinite(patience) && performance.now() - started + waitMs > patience)) {
             if (reason !== undefined) throw new ModelUnavailable(error)

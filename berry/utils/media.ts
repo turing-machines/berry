@@ -34,6 +34,9 @@ export const imageType = (bytes: Uint8Array): string | undefined => {
  * selection belongs to the model adapter, independently of window accounting. */
 export const isModelMedia = (type: string): boolean => /^(image|video|audio)\//.test(type) || type === "application/pdf"
 
+/** The bytes of a PDF begin with its signature, whatever a file was called. */
+export const isPdf = (bytes: Uint8Array): boolean => bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d
+
 /** Only inert, recognizable media receives an inline HTTP content type. */
 export const playbackType = (bytes: Uint8Array): string | undefined => {
   const image = imageType(bytes)

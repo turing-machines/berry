@@ -50,6 +50,7 @@ import type { Tool } from "../processor/invocation.ts"
 import type { ToolDefinition } from "../model.ts"
 import { readSource } from "./source.ts"
 import type { Computer } from "../world/computer.ts"
+import { pdfText } from "../adapters/documents/pdf-text.ts"
 
 const ROOT = join(import.meta.dirname, "..")
 
@@ -236,7 +237,7 @@ class Runtime {
       bytes: fileBytes,
       entries: fileEntries,
       depth: fileDepth,
-    }, worldFiles)
+    }, worldFiles, { pdf: pdfText })
     const connected: Tool[] = [
       new MessageTool((...args) => machine.send(...args)),
       new LaunchTool((...args) => machine.launchFrom(...args)),

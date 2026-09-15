@@ -61,6 +61,10 @@ test("MiniMax envelopes remain opaque across message, part and call boundaries",
     assert.deepEqual(decodeJson(result.continuation!.data), { ...identity, output })
     assert.equal(result.finishReason, "tool")
   }
+  // A closing the router dropped leaves a bare tail beside the calls; it began mid-sentence and is never public speech.
+  for (const tail of ["available.", "is.", "script.", " and then run it."]) assert.deepEqual(generation([reasoning, message(tail), call]).items, [{ kind: "call", tool: "store", arguments: { value: 1 } }], tail)
+  assert.deepEqual(generation([reasoning, message("Let me read the file."), call]).items[0], { kind: "text", text: "Let me read the file." }, "a sentence said beside a call stays")
+  assert.deepEqual(generation([message("available.")]).items, [{ kind: "text", text: "available." }], "without reasoning or calls there is no thinking to hide")
   assert.deepEqual(generation([message("<think>private</think>\nVisible answer")]).items, [{ kind: "text", text: "\nVisible answer" }])
   assert.deepEqual(generation([message("</think>")]).items, [])
   assert.deepEqual(generation([message("<think>never finished")]).items, [])

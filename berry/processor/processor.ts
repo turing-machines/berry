@@ -66,7 +66,7 @@ export type ProcessorOptions = Readonly<{
 
 export type InputContent = readonly (
   | Content[number]
-  | Readonly<{ kind: "data"; data: Uint8Array; mediaType: string }>
+  | Readonly<{ kind: "data"; data: Uint8Array; mediaType: string; name?: string }>
 )[]
 
 export type StandingState = Readonly<{ historyLength: number; registers: Registers; status: ProcessorStatus; awaitingInput: boolean; children: readonly Child[]; sessions: readonly Session[]; tools: readonly PendingTool[] }>
@@ -146,7 +146,7 @@ export class Processor {
     registers(this.#memory, line(this.#memory, head))
     const recorded: Content = content.map((part) => {
       if (part.kind !== "data" || "address" in part) return part
-      return { kind: "data", address: this.#memory.append(part.data, []), mediaType: mediaType(part.mediaType) }
+      return { kind: "data", address: this.#memory.append(part.data, []), mediaType: mediaType(part.mediaType), ...(part.name === undefined ? {} : { name: part.name }) }
     })
     const after = appendEvent(this.#memory, { kind: "input", predecessor: head, content: recorded, ...(source === undefined ? {} : { source }) })
     this.#observe?.({ kind: "processor.input", before: head.toString(), after: after.toString() })

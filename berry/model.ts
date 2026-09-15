@@ -81,7 +81,7 @@ export type Generation = Readonly<{
 
 export type MessagePart =
   | Readonly<{ kind: "text"; text: string }>
-  | Readonly<{ kind: "data"; address: string; data: Uint8Array; mediaType: string }>
+  | Readonly<{ kind: "data"; address: string; data: Uint8Array; mediaType: string; name?: string }>
 
 export type ContextMessage = (
   | Readonly<{ role: "user"; content: readonly MessagePart[] }>

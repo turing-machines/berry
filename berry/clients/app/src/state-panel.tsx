@@ -17,6 +17,7 @@ export const StatePanel = ({ machine }: Readonly<{ machine: MachineHandle }>) =>
       <Field name="head" value={machine.head || "—"} />
       <Field name="state" value={machine.busy ? "working" : machine.status} />
       <Field name="model" value={machine.currentModel ?? "—"} />
+      {machine.error !== undefined && <Field name="last failure" value={machine.error} />}
       {context !== undefined && (
         <>
           <Text style={styles.section}>CONTEXT</Text>

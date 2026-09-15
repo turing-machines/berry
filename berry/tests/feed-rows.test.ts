@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { callState, feedRows, workStatus, type ToolCall, type ToolResult } from "../clients/app/src/feed-rows.ts"
+import { callState, feedRows, isWorkingFragment, workStatus, type ToolCall, type ToolResult } from "../clients/app/src/feed-rows.ts"
 import type { WireConversation } from "../server/wire.ts"
 
 const call = (id: string, tool = "load"): ToolCall => ({ id, tool, args: {}, request: "a".repeat(64), target: "b".repeat(64), argument: "c".repeat(64) })
@@ -17,6 +17,17 @@ test("the feed carries visible messages only: tool work and machine observations
     { id: "media", role: "assistant", content: [], media: [{ kind: "data", address: "e".repeat(64), mediaType: "image/png" }] },
   ]
   assert.deepEqual(feedRows(messages).map(row => [row.kind, row.id]), [["message", "user"], ["message", "answer"], ["message", "media"]])
+})
+
+test("words beside tool calls that begin mid-sentence are hidden working, never a reply in the feed", () => {
+  const messages: WireConversation["messages"] = [
+    { id: "tail", role: "assistant", content: [{ kind: "text", text: "available." }], calls: [call("1", "exec")] },
+    { id: "said", role: "assistant", content: [{ kind: "text", text: "On it. Let me read the file." }], calls: [call("2", "read_file")] },
+    { id: "reply", role: "assistant", content: [{ kind: "text", text: "the summary is short." }] },
+  ]
+  assert.deepEqual(feedRows(messages).map(row => row.id), ["said", "reply"], "a fragment beside calls is skipped; a sentence beside calls and a plain reply stay")
+  assert.equal(isWorkingFragment(messages[0]!), true)
+  assert.equal(isWorkingFragment(messages[2]!), false, "words without calls are a reply however they begin")
 })
 
 test("the working status names the running activity in plain words and is silent while idle", () => {

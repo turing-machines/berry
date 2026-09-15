@@ -90,6 +90,7 @@ adapter(`${computer}linux-processes.ts`, target => node(target) || target === "w
 adapter(`${computer}file-system.ts`, target => node(target) || utility(target) || ["world/files.ts", "adapters/resources/file-io.ts", "adapters/resources/file-snapshot.ts"].includes(target))
 for (const file of files("adapters/embeddings")) adapter(file, target => node(target) || utility(target) || ["world/embedding.ts", "openai"].includes(target))
 adapter("adapters/scheduling/host-yield.ts", node)
+adapter("adapters/documents/pdf-text.ts", target => ["pdfjs-dist/legacy/build/pdf.mjs", "utils/media.ts", "world/files.ts"].includes(target))
 adapter("adapters/transport/runtime-channel.ts", target => node(target) || utility(target))
 adapter("adapters/transport/runtime-executor.ts", target => node(target) || utility(target) || target === "adapters/transport/runtime-channel.ts")
 for (const file of files("adapters/web")) {

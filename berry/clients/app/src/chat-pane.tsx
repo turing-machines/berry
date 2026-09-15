@@ -98,7 +98,10 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = fal
             : <FeedRow message={entry.message} {...(entry.time === undefined ? {} : { time: entry.time })} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />}
         </View>)}
         {working !== undefined && <Typing label={working} />}
-        {machine.error !== undefined && <Text selectable style={styles.error}>{machine.error}</Text>}
+        {machine.error !== undefined && <View style={styles.trouble} accessibilityRole="alert">
+          <Text style={styles.troubleText}>{troubleWords(machine.error)}</Text>
+          {!readOnly && <Pressable accessibilityRole="button" accessibilityLabel="Try again" onPress={() => void machine.resume()} style={styles.troubleAction}><Text style={styles.troubleActionText}>Try again</Text></Pressable>}
+        </View>}
       </ScrollView>
       {!atTail && (
         <Pressable accessibilityLabel="Jump to latest" onPress={() => {
@@ -114,12 +117,19 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = fal
   )
 }
 
+/** What a person reads when a reply could not be finished: a sentence, never a code. The reason stays in the machine details. */
+export const troubleWords = (reason: string): string =>
+  /^The AI service/.test(reason) ? reason : "Berry couldn't finish that reply. Give it another try in a moment."
+
 const styles = themedStyles(() => ({
   pane: { flex: 1, minWidth: 0, backgroundColor: color.ground },
   feed: { width: "100%", maxWidth: layout.contentMaxWidth, alignSelf: "center", paddingHorizontal: 18, gap: 10 },
   empty: { color: color.inkMuted, fontSize: 13, textAlign: "center", paddingTop: 36 },
   day: { alignItems: "center", paddingVertical: 8 },
   dayLabel: { color: color.inkMuted, fontSize: 12, fontWeight: "600", borderRadius: 12, paddingHorizontal: 10, paddingVertical: 3, backgroundColor: color.fill, overflow: "hidden" },
-  error: { color: color.noticeText, backgroundColor: color.noticeBg, borderWidth: 1, borderColor: color.noticeEdge, borderRadius: 10, padding: 12, fontSize: 12 },
+  trouble: { alignSelf: "flex-start", maxWidth: "92%", flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10, backgroundColor: color.noticeBg, borderWidth: 1, borderColor: color.noticeEdge, borderRadius: 16, borderBottomLeftRadius: 5, paddingHorizontal: 14, paddingVertical: 9 },
+  troubleText: { flexShrink: 1, color: color.noticeText, fontSize: 14, lineHeight: 20 },
+  troubleAction: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14, backgroundColor: color.surface },
+  troubleActionText: { color: color.accent, fontSize: 13, fontWeight: "600" },
   jump: { position: "absolute", alignSelf: "center", width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, boxShadow: `0 3px 10px ${color.shadowSoft}` },
 }))

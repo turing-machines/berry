@@ -75,7 +75,7 @@ export const Composer = ({ busy, onSend, onStop, onHeight }: Readonly<{
     setSubmitting(true)
     const content: WireInputPart[] = [
       ...(text === "" ? [] : [{ kind: "text" as const, text }]),
-      ...heldAttachments.map((attachment) => ({ kind: "data" as const, data: attachment.data, mediaType: attachment.mediaType })),
+      ...heldAttachments.map((attachment) => ({ kind: "data" as const, data: attachment.data, mediaType: attachment.mediaType, name: attachment.name })),
     ]
     store.draft({ text: "", attachments: [] })
     setInputHeight(INPUT_MIN_HEIGHT)

@@ -9,6 +9,12 @@ import type { ToolDefinition } from "../model.ts"
 import { appendValue, argumentEdge, argumentObject, exactArguments, type Tool, type Window } from "../processor/invocation.ts"
 import { reference } from "../processor/references.ts"
 import { REFERENCE_PATTERN } from "../utils/reference-text.ts"
+import { isPdf } from "../utils/media.ts"
+
+/** A document's words as a reader found them: page by page, bounded, or nothing for what is not readable. */
+export type DocumentText = Readonly<{ text: string; pages: number; truncated: boolean }>
+/** Readers the composition hands the file tools; without one a document reads as its bytes. */
+export type DocumentReaders = Readonly<{ pdf?(bytes: Uint8Array): Promise<DocumentText | undefined> }>
 
 export type FileValue =
   | Readonly<{ kind: "file"; size: number; read(): Uint8Array | Promise<Uint8Array> }>
@@ -468,6 +474,7 @@ export class FileTools {
   readonly #files: Files
   readonly #limits: FileLimits
   readonly #workspace: Workspace | undefined
+  readonly #readers: DocumentReaders
   /** The author's own content needs no standing proof: per path, the content this tool last put there, by write_file
    * or edit_file, in this process's life; a path standing with exactly that content was seen, and write_file
    * replaces it without replace. */
@@ -475,8 +482,9 @@ export class FileTools {
   #tail: Promise<unknown> = Promise.resolve()
   #pending = 0
 
-  constructor(files: Files, limits: FileLimits, workspace?: Workspace) {
+  constructor(files: Files, limits: FileLimits, workspace?: Workspace, readers: DocumentReaders = {}) {
     this.#workspace = workspace
+    this.#readers = readers
     for (const [name, value] of Object.entries(limits)) if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${name} limit must be a positive integer`)
     this.#files = files
     this.#limits = Object.freeze({ ...limits })
@@ -518,9 +526,18 @@ export class FileTools {
           try { const text = decodeUtf8(bytes); total = text === "" ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0) } catch { total = undefined }
           if (total !== undefined && window.start > total) throw new Error(`${name}.start_line ${window.start} is past the end of ${path} (${total} lines); start_line is a line number, at most ${total}`)
         }
-        const address = memory.append(bytes, [])
-        await this.#workspace?.saw(path, address)
-        return address
+        const exact = memory.append(bytes, [])
+        await this.#workspace?.saw(path, exact)
+        // A document reads as its words, whatever model stands behind the machine; the exact bytes stay at their own
+        // address for write_file and for tools that want them. Pages the reader cannot read stay unread, never an error.
+        if (this.#readers.pdf !== undefined && isPdf(bytes)) {
+          const document = await this.#readers.pdf(bytes)
+          if (document !== undefined) {
+            const header = `[${path}: PDF text, ${document.pages} page${document.pages === 1 ? "" : "s"}, ${bytes.length} bytes; the exact file stands at ${reference(exact)}${document.truncated ? "; the text was cut at the reader's bound" : ""}]`
+            return memory.append(encodeUtf8(`${header}\n\n${document.text}`), [exact])
+          }
+        }
+        return exact
       },
       readFileWindow)
   }

@@ -32,6 +32,7 @@ export function feedRows(messages: WireConversation["messages"], now = new Date(
     if (!message.session) {
       if (message.role === "tool" || ("source" in message && message.source === "machine")) continue
       if (message.role !== "user" && !displayParts(message).some(part => part.kind === "data" || part.text.trim() !== "")) continue
+      if (message.role === "assistant" && isWorkingFragment(message)) continue
     }
     const time = message.time !== undefined && Number.isFinite(Date.parse(message.time)) ? message.time : undefined
     if (time !== undefined) {
@@ -41,6 +42,13 @@ export function feedRows(messages: WireConversation["messages"], now = new Date(
     rows.push({ kind: "message", id: message.id, message, ...(time === undefined ? {} : { time }) })
   }
   return rows
+}
+
+/** Words beside tool calls that begin mid-sentence are the tail of hidden working, not something said to the person. */
+export const isWorkingFragment = (message: WireMessage): boolean => {
+  if (message.role !== "assistant" || !(message.calls?.length)) return false
+  const words = message.content.flatMap(part => part.kind === "text" ? [part.text] : []).join("").trim()
+  return words !== "" && /^[a-z]/.test(words) && !message.content.some(part => part.kind === "data")
 }
 
 export function callState(call: ToolCall, result: ToolResult | undefined, busy: boolean): "running" | "returned" | "failed" | "incomplete" {

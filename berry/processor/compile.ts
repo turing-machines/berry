@@ -48,7 +48,7 @@ const quotedConversation = (messages: readonly ContextMessage[]): string => mess
     ? `assistant${message.calls === undefined || message.calls.length === 0 ? "" : `, calling ${message.calls.map((call) => `${call.tool} ${JSON.stringify(call.args)}`).join("; ")}`}`
     : message.role === "tool" ? `tool result for call ${message.call}`
     : "source" in message ? ("call" in message ? `machine, the result of call ${message.call}` : "machine") : "user"
-  const body = [...message.content.map((part) => part.kind === "text" ? part.text : `[${part.mediaType}, ${part.data.length} bytes, at sha256:${part.address}]`), ...(message.role === "assistant" ? (message.calls ?? []).map(invocationMetadata).filter(value => value !== undefined) : [])].join("\n")
+  const body = [...message.content.map((part) => part.kind === "text" ? part.text : `[${part.name === undefined ? part.mediaType : `${part.name}, ${part.mediaType}`}, ${part.data.length} bytes, at sha256:${part.address}]`), ...(message.role === "assistant" ? (message.calls ?? []).map(invocationMetadata).filter(value => value !== undefined) : [])].join("\n")
   return `--- message ${index + 1}, ${head}${message.address === undefined ? "" : `, source ${message.address}`}\n${body}`
 }).join("\n\n")
 
@@ -99,7 +99,7 @@ const scrolled = (messages: readonly ContextMessage[], mediaBytes: number, textB
           kind: "text" as const,
           text: `[${part.mediaType}, ${part.data.length} bytes at sha256:${part.address}; showing first ${textBytes} bytes. Load the address to read further.]\n${decodeUtf8(part.data.subarray(0, textBytes), false)}`,
         }
-        return { kind: "text", text: `[File: ${part.mediaType}, ${part.data.length} bytes, at sha256:${part.address}. These are stored file bytes, not extracted document text. Use the computer descriptor's file tools to write this address to a workspace file, then parse it with a suitable document library. A raw load inspects bytes; it does not extract document contents.]` }
+        return { kind: "text", text: `[File: ${part.name === undefined ? "" : `${part.name}, `}${part.mediaType}, ${part.data.length} bytes, at sha256:${part.address}. These are stored file bytes, not extracted document text. Write this address to a workspace file with write_file (from), then read_file it: a PDF reads as its text, page by page. A raw load inspects bytes; it does not extract document contents.]` }
       }
       const age = exchanges - exchange[at]!
       const recent = age < MEDIA_EXCHANGES
@@ -107,7 +107,7 @@ const scrolled = (messages: readonly ContextMessage[], mediaBytes: number, textB
       const rides = age === 0 ? pictures <= MEDIA_ALBUM : pictures <= MEDIA_PICTURES && (pictures === 1 || held <= mediaBytes)
       if (recent && part.data.length <= MEDIA_BYTES && rides) return part
       changed = true
-      return { kind: "text", text: `[${part.mediaType.split("/")[0]} did not ride this window: ${part.mediaType}, ${part.data.length} bytes, at sha256:${part.address}; ${mediaRoad(part.mediaType, part.data.length)}]` }
+      return { kind: "text", text: `[${part.mediaType.split("/")[0]} did not ride this window: ${part.name === undefined ? "" : `${part.name}, `}${part.mediaType}, ${part.data.length} bytes, at sha256:${part.address}; ${mediaRoad(part.mediaType, part.data.length)}]` }
     })
     out.unshift(changed ? Object.freeze({ ...message, content: Object.freeze(content) }) : message)
   }
@@ -174,7 +174,7 @@ const contentParts = (memory: Memory, content: Content): readonly MessagePart[] 
   if (part.kind === "text") return part
   const block = memory.get(part.address)
   if (block === undefined) throw new Error(`content data does not stand: ${part.address}`)
-  return { kind: "data", address: part.address.toString(), data: block.data(), mediaType: part.mediaType }
+  return { kind: "data", address: part.address.toString(), data: block.data(), mediaType: part.mediaType, ...(part.name === undefined ? {} : { name: part.name }) }
 })
 
 const continuationProjection = (memory: Memory, event: Extract<Event, { kind: "output" | "return" }>) => {

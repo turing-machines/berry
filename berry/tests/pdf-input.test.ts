@@ -43,7 +43,7 @@ test("hard text admission and compaction exclude separately bounded PDF bytes", 
   assert.equal(calls, 1, "binary attachment cannot trigger an unnecessary compactor or block the first model call")
 })
 
-test("one PDF graph input reaches native endpoints exactly and unsupported endpoints as an honest reference", async () => {
+test("one PDF graph input reaches every router model whole, native readers directly, and a vendor without files as an honest reference", async () => {
   const f = fixture()
   const catalog = ModelCatalog.fromText(`providers:
   router: {protocol: openrouter, auth_env: FIXTURE_KEY}
@@ -53,6 +53,7 @@ models:
   direct: {provider: vendor, wire: direct, max_output: 128, modalities: {input: [text, image, file], output: [text]}}
   vision: {provider: router, wire: vision, max_output: 128, modalities: {input: [text, image], output: [text]}}
   text: {provider: router, wire: text, max_output: 128, modalities: {input: [text], output: [text]}}
+  plain: {provider: vendor, wire: plain, max_output: 128, modalities: {input: [text], output: [text]}}
 `)
   type Part = { type: string; filename?: string; file_data?: string }
   const requests: { input: { content?: string | Part[] }[]; plugins?: unknown }[] = []
@@ -62,12 +63,13 @@ models:
       return new Response(JSON.stringify({ id: "response", status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "done" }] }] }), { headers: { "content-type": "application/json" } })
     } })
   const context = f.processor.compile(f.head)
-  for (const model of ["native", "direct", "vision", "text"]) await factory.create(model).generate(context)
+  for (const model of ["native", "direct", "vision", "text", "plain"]) await factory.create(model).generate(context)
   for (const [at, request] of requests.entries()) {
     const parts = request.input.flatMap(item => Array.isArray(item.content) ? item.content : [])
     const file = parts.find(part => part.type === "input_file")
-    if (at < 2) {
-      assert.ok(file?.file_data)
+    if (at < 4) {
+      // On the router road the document always rides whole: the model's own reader or the router's free text extraction.
+      assert.ok(file?.file_data, `model ${at} receives the file`)
       assert.equal(file.filename, `${f.address}.pdf`)
       assert.deepEqual(Buffer.from(file.file_data.split(",")[1]!, "base64"), f.bytes)
     } else {
@@ -76,7 +78,7 @@ models:
       assert.match(JSON.stringify(parts), new RegExp(String(f.address).slice(0, 12)))
       assert.ok(JSON.stringify(request).length < 10_000)
     }
-    assert.deepEqual(request.plugins, at === 0 ? [{ id: "file-parser", pdf: { engine: "native" } }] : undefined)
+    assert.deepEqual(request.plugins, at === 0 ? [{ id: "file-parser", pdf: { engine: "native" } }] : at === 2 || at === 3 ? [{ id: "file-parser", pdf: { engine: "pdf-text" } }] : undefined, `model ${at} plugins`)
   }
   assert.deepEqual(Buffer.from(f.memory.get(f.address)!.data()), f.bytes)
   assert.equal(mediaBytes(context), f.bytes.length)

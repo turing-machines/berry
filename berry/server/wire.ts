@@ -17,7 +17,7 @@ export type WirePart =
 
 export type WireInputPart =
   | Readonly<{ kind: "text"; text: string }>
-  | Readonly<{ kind: "data"; data: string; mediaType: string }>
+  | Readonly<{ kind: "data"; data: string; mediaType: string; name?: string }>
 
 export type WireMessage = (
   | Readonly<{ role: "user"; content: readonly WirePart[] }>

@@ -807,7 +807,7 @@ entry supplies the Address of its ordinary unit value.
 Input, output, and return content use this algebra:
 
 ```text
-text(value) | data(address, mediaType)
+text(value) | data(address, mediaType, name?)
 ```
 
 `data` projects the addressed Block's

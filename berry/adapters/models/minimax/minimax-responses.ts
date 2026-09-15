@@ -35,6 +35,9 @@ export class MiniMaxResponsesDialect extends ResponsesDialect {
         if (/^\s*<\/(?:mm:)?think>\s*$/.test(word) && !joined.slice(0, offset).includes("`")) { cut = offset + word.length; break }
         offset += word.length
       }
+      // The router can drop the closing too, leaving only the tail of a thought: it begins mid-sentence beside the
+      // calls it was reasoning towards (desktop 2026-09-15: "available.", "is.", "script." stood in the feed as replies).
+      if (cut === 0 && !/<\/?(?:mm:)?think>/.test(joined) && /^\s*[a-z]/.test(joined)) cut = joined.length
     }
     for (;;) {
       const boundary = /^\s*<(\/?)(think|mm:think)>/.exec(joined.slice(cut))

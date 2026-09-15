@@ -667,3 +667,19 @@ test("a read_file window names its path: a whole read is the whole value's windo
   assert.equal(paged?.continuation(61, 21), 'read_file {"path":"notes/a.txt","start_line":61,"end_line":81}')
   assert.equal(readFileWindow({ from: "x" }), undefined, "no path, no window")
 })
+
+test("read_file reads a PDF as its words while the exact file stands at its own address", async () => {
+  const memory = volatileMemory()
+  const { pdfDocument } = await import("./pdf-text.test.ts")
+  const { pdfText } = await import("../adapters/documents/pdf-text.ts")
+  const pdf = pdfDocument(["Quarterly results", "Revenue grew twelve percent."])
+  const held: FileValue = Object.freeze({ kind: "file", size: pdf.length, read: () => pdf.slice() })
+  const tools = new FileTools({ read: async () => held, write: async () => undefined }, limits, undefined, { pdf: pdfText })
+  const tool = selected(tools, "read_file")
+  const value = await tool.execute(memory, invocation(memory, tool, materialize(memory, context(), { path: "report.pdf" }, "read_file")))
+  const words = text(memory.get(value)!.data())
+  assert.match(words, /^\[report\.pdf: PDF text, 1 page, \d+ bytes; the exact file stands at sha256:[0-9a-f]{64}\]\n\n--- page 1 of 1 ---\n/)
+  assert.match(words, /Revenue grew twelve percent\./)
+  const exact = memory.get(value)!.edges[0]!
+  assert.deepEqual(memory.get(exact)!.data(), pdf, "the exact bytes are one edge away for write_file and for tools that want them")
+})
