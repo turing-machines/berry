@@ -29,6 +29,15 @@ export async function* lines(input: AsyncIterable<Uint8Array>, limit: number): A
   if (buffer.length > 0) throw new Error("Input ended without a terminating newline")
 }
 
+/** The argument names a tool requires, from its declared schema: a call is spelled from the server that is running, not
+ * from a remembered version of it (WebArena, 2026-09-15: every task first named element references ref where the pinned
+ * Playwright MCP requires target, and screenshots want scale). */
+export function requiredArguments(tool: Record<string, Json>): readonly string[] {
+  const schema = tool["inputSchema"]
+  const required = isJsonObject(schema) ? schema["required"] : undefined
+  return Array.isArray(required) ? required.filter((name): name is string => typeof name === "string") : []
+}
+
 /** One ordinary process owns one stdio MCP session. Machine knows neither. */
 export class McpClient {
   readonly #child: ChildProcessWithoutNullStreams
@@ -116,7 +125,9 @@ export class McpClient {
     if (!isJsonObject(result) || !["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"].includes(String(result["protocolVersion"]))) throw new Error("Unsupported MCP protocol version")
     this.#write({ jsonrpc: "2.0", method: "notifications/initialized" })
     const tools = await this.#tools(deadline)
-    return { ready: true, operational: false, tools: tools.slice(0, 64).map(tool => tool["name"]!), toolCount: tools.length }
+    const listed = tools.slice(0, 64)
+    const required = listed.flatMap(tool => { const names = requiredArguments(tool); return names.length ? [[tool["name"]!, names]] : [] })
+    return { ready: true, operational: false, tools: listed.map(tool => tool["name"]!), toolCount: tools.length, required: Object.fromEntries(required) }
   }
 
   async #tools(deadline: number): Promise<readonly Record<string, Json>[]> {
@@ -194,7 +205,8 @@ export class McpClient {
       if (tool === undefined && describe === undefined) {
         const page: Json[] = []
         for (const item of tools.slice(cursor)) {
-          const compact = { name: item["name"]!, description: String(item["description"] ?? "").slice(0, 200) }
+          const required = requiredArguments(item)
+          const compact = { name: item["name"]!, description: String(item["description"] ?? "").slice(0, 200), ...(required.length ? { required } : {}) }
           if (Buffer.byteLength(JSON.stringify(page)) + Buffer.byteLength(JSON.stringify(compact)) > 6000) break
           page.push(compact)
         }

@@ -29,7 +29,9 @@ On native Windows (PowerShell):
 {"command":"& $env:BERRY_NODE $env:BERRY_MCP_CLIENT $env:BERRY_NODE $env:BERRY_BROWSER_SERVER --cdp-endpoint '<driver URL from receipt>' --output-dir ."}
 ```
 No package installation, driver script or additional browser launch is needed.
-The ready line lists available MCP tool names. It proves protocol readiness;
+The ready line lists available MCP tool names and each tool's required argument
+names; spell arguments as that running server names them, not as a remembered
+version did. It proves protocol readiness;
 call browser_snapshot with filename:"page.md", then read_file that saved snapshot
 to inspect the actual page before claiming it is usable.
 
@@ -49,7 +51,7 @@ Keep the returned process handle. Send one JSON line per request through stdin:
 {"process":"<process>","text":"{\"id\":1,\"tool\":\"browser_snapshot\",\"args\":{}}\n","waitMs":20000}
 ```
 The client accepts these requests:
-- {id} lists tool names and descriptions. Follow nextCursor with {id,cursor}.
+- {id} lists tool names, descriptions and required arguments. Follow nextCursor with {id,cursor}.
 - {id,describe:"browser_click"} returns the exact foreign tool schema.
 - {id,tool:"browser_click",args:{...}} invokes that tool on the same session.
 Use the advertised schema; MCP arguments are not shell arguments or machine tools.
