@@ -121,6 +121,16 @@ class Runner(unittest.TestCase):
     def test_malformed_answers_are_not_repaired_and_errors_stay_in_the_denominator(self):
         with self.assertRaises(ValueError):
             run.parse_response("Done! I think it worked.")
+        with self.assertRaises(ValueError):
+            run.parse_response('{"task_type":"NAVIGATE","status":"SUCCESS","retrieved_data":null} and that is all.')
+        with self.assertRaises(ValueError):
+            run.parse_response('_type":"RETRIEVE","status":"SUCCESS","retrieved_data":["Top"],"error_details":null}')
+        expected = {"task_type": "NAVIGATE", "status": "SUCCESS", "retrieved_data": None, "error_details": None}
+        # Narration before the object, a fence around it, and nested braces inside it leave the object itself untouched.
+        self.assertEqual(run.parse_response('I reached the page {as asked}.\n\n{"task_type":"NAVIGATE","status":"SUCCESS","retrieved_data":null}'), expected)
+        self.assertEqual(run.parse_response('Done.\n```json\n{"task_type":"NAVIGATE","status":"SUCCESS","retrieved_data":null}\n```'), expected)
+        nested = run.parse_response('{"task_type":"RETRIEVE","status":"SUCCESS","retrieved_data":[{"name":"A {B}","count":1}]}')
+        self.assertEqual(nested["retrieved_data"], [{"name": "A {B}", "count": 1}])
         summary = run.summarize([{"score": 1}, {"score": 0, "error": "browser failed"}])
         self.assertEqual(summary["attempts"], 2)
         self.assertEqual(summary["success_rate"], 0.5)

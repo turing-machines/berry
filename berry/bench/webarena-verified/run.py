@@ -6,6 +6,7 @@ import importlib.metadata
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -71,10 +72,22 @@ def agent_input(task, config):
 
 
 def parse_response(answer):
+    """The JSON object the answer ends with is the response, unmodified. Words before it, and one fence around it, are the
+    model's narration of what it verified, not its return (2026-09-15: two of eight attempts narrated the page they had
+    reached, then gave the JSON; the objects were correct). Nothing follows the object, and no object is repaired."""
     text = answer.strip()
-    if text.startswith("```json\n") and text.endswith("\n```"):
-        text = text[8:-4]
-    return FinalAgentResponse.model_validate(json.loads(text)).model_dump(mode="json")
+    fence = re.fullmatch(r"(?s).*?```(?:json)?[ \t]*\n(.*?)\n[ \t]*```", text)
+    if fence:
+        text = fence.group(1).strip()
+    decoder = json.JSONDecoder()
+    for start in reversed([index for index, char in enumerate(text) if char == "{"]):
+        try:
+            value, end = decoder.raw_decode(text, start)
+        except json.JSONDecodeError:
+            continue
+        if text[end:].strip() == "":
+            return FinalAgentResponse.model_validate(value).model_dump(mode="json")
+    raise ValueError("The answer does not end with a JSON object")
 
 
 def site_port(url):

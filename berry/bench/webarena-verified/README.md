@@ -89,7 +89,8 @@ from its Computer filesystem. The agent uses normal browser tools;
 UI sign-ins are prepared before the agent clock and excluded from the HAR; the
 Magento admin signs in through the benchmark's auto-login header, `username:password`
 on every admin request, which the recorded HAR therefore carries.
-All model answers remain unmodified; one enclosing JSON code fence is accepted.
+The JSON object the answer ends with is the response, unmodified; words before
+it and one enclosing code fence are accepted as narration, nothing after it is.
 A malformed answer, incomplete recording or infrastructure failure remains a
 zero in the reported denominator and is also identified as an error.
 
