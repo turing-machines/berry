@@ -7,8 +7,11 @@ import { reference } from "../processor/references.ts"
 import type { ComputerEvent } from "./computer.ts"
 import { livenessWords, type Liveness } from "../processor/liveness.ts"
 
-/** A stream within this bound rests in the receipt; a longer one rests once as its own Block the receipt names. */
-export const INLINE_BYTES = 8_192
+/** A stream within this bound rests in the receipt; a longer one rests once as its own Block the receipt names.
+ * The bound is the size of what one line usually says when the model needs all of it at once (WebArena 2026-09-15:
+ * a page snapshot through the browser MCP is 5 to 30 KB, and past the old 8 KiB every observation cost a second
+ * generation to read the rest, a fifth to a third of all generations); it sits under the result window. */
+export const INLINE_BYTES = 48 * 1024
 export const STILL_RUNNING = "still running: stdin {process, until: \"exit\"} reads it to its end in one call, the wait bounded by the run's remaining clock; stdin {process, waitMs} returns at the next pause in its output or after waitMs; stop ends the process"
 
 /** What one observation of a process delivered: its state, the events since the last observation, whether output

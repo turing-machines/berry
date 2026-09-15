@@ -18,7 +18,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (name === "slow") { await new Promise(resolve => setTimeout(resolve, 2000)); continue }
     if (name === "die") process.exit(3)
     const result = name === "image" ? { content: [{ type: "image", mimeType: "image/png", data: "AQID" }] }
-      : name === "large" ? { content: [{ type: "text", text: "x".repeat(30000) }] }
+      : name === "large" ? { content: [{ type: "text", text: "x".repeat(100000) }] }
       : name === "error" ? { isError: true, content: [{ type: "text", text: "Foreign refusal" }] }
       : { content: [{ type: "text", text: JSON.stringify(args) }] }
     send({ id: call.id, result })

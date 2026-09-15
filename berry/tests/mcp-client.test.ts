@@ -3,7 +3,8 @@ import test from "node:test"
 import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { McpClient, lines } from "../seed/mcp/client.ts"
+import { McpClient, OUTPUT_BYTES, lines } from "../seed/mcp/client.ts"
+import { INLINE_BYTES } from "../world/receipt.ts"
 import { jsonObject, type Json } from "../utils/json.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import { HostComputer } from "../adapters/computer/host-computer.ts"
@@ -47,17 +48,23 @@ test("MCP images and oversized results become complete ordinary files", async t 
   assert.equal(part["data"], undefined)
   assert.deepEqual(await readFile(String(part["path"])), Buffer.from([1, 2, 3]))
   const large = await call({ id: "large", tool: "large" })
-  assert.ok(JSON.stringify(large).length < 2000)
+  assert.ok(Buffer.byteLength(JSON.stringify(large)) < OUTPUT_BYTES, "past the bound the reply carries a preview and the path, never the result")
+  assert.match(String(jsonObject(large["result"], "preview")["note"]), /Preview only/)
   const saved = await readFile(String(large["path"]), "utf8")
-  assert.equal(saved, JSON.stringify({ content: [{ type: "text", text: "x".repeat(30000) }] }))
+  assert.equal(saved, JSON.stringify({ content: [{ type: "text", text: "x".repeat(100000) }] }))
 })
 
 test("MCP bounds nested receipt output before Computer has to hide the saved-file path", async t => {
   const { call } = await fixture(t)
-  const args = { rows: Array.from({ length: 103 }, (_, index) => ({ index, text: '中文\n"quoted"  '.repeat(12) })) }
+  // Quote-heavy rows just under the inline bound: escaped once more on the receipt's road, the reply still rests inline.
+  const rows = (length: number) => ({ rows: Array.from({ length }, (_, index) => ({ index, text: '中文\n"quoted"  '.repeat(12) })) })
+  let args = rows(1)
+  for (let length = 1; Buffer.byteLength(JSON.stringify({ content: [{ type: "text", text: JSON.stringify(rows(length + 1)) }] })) <= OUTPUT_BYTES; length++) args = rows(length + 1)
   const reply = await call({ id: "dataset", tool: "echo", args })
   assert.equal(reply["ok"], true)
-  assert.ok(Buffer.byteLength(JSON.stringify({ events: [{ stdout: JSON.stringify(reply) }] })) < 8000)
+  assert.ok(Number(reply["bytes"]) > OUTPUT_BYTES * 0.9 && Number(reply["bytes"]) <= OUTPUT_BYTES, `near the bound: ${reply["bytes"]}`)
+  assert.equal(jsonObject(reply["result"], "result")["note"], undefined, "within the bound the whole result is inline")
+  assert.ok(Buffer.byteLength(JSON.stringify({ events: [{ stdout: JSON.stringify(reply) }] })) < INLINE_BYTES, "the receipt's stdout stays within the receipt's inline bound")
   const result = JSON.parse(await readFile(String(reply["path"]), "utf8"))
   assert.deepEqual(JSON.parse(result.content[0].text), args)
 })

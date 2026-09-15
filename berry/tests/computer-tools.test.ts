@@ -793,13 +793,13 @@ test("a long stream rests as its own Block the receipt names with size and head"
   const tools = hostTools(workspace)
   const memory = volatileMemory()
   try {
-    const receipt = await observe(tools, memory, "exec", { command: "head -c 20000 /dev/zero | tr '\\0' a" })
+    const receipt = await observe(tools, memory, "exec", { command: `head -c ${INLINE_BYTES + 10_000} /dev/zero | tr '\\0' a` })
     const stdout = receipt["stdout"] as Record<string, unknown>
-    assert.equal(stdout["bytes"], 20000)
+    assert.equal(stdout["bytes"], INLINE_BYTES + 10_000)
     assert.match(String(stdout["address"]), /^sha256:[0-9a-f]{64}$/)
-    assert.equal(String(stdout["head"]).length, 4096, "the part shown is the bound's worth: one bound for a stream within it and past it, halved when both streams overflow")
+    assert.equal(String(stdout["head"]).length, INLINE_BYTES / 2, "the part shown is the bound's worth: one bound for a stream within it and past it, halved when both streams overflow")
     const block = memory.get(Address.parse(String(stdout["address"]).slice(7)))
-    assert.equal(block?.data().length, 20000)
+    assert.equal(block?.data().length, INLINE_BYTES + 10_000)
   } finally {
     await tools.shutdown()
     rmSync(workspace, { recursive: true, force: true })
@@ -958,10 +958,11 @@ test("stdin to a process that has exited writes nothing and delivers the exit; t
     assert.equal(late["written"], 0)
     assert.equal(late["state"], "exited")
     assert.match(String(late["note"]), /the process had exited before this input; nothing was written, and its exit is delivered here/)
-    const wide = await observe(tools, memory, "exec", { command: "head -c 6000 /dev/zero | tr '\\0' a; head -c 6000 /dev/zero | tr '\\0' b >&2" })
+    const each = Math.floor(INLINE_BYTES * 3 / 4)
+    const wide = await observe(tools, memory, "exec", { command: `head -c ${each} /dev/zero | tr '\\0' a; head -c ${each} /dev/zero | tr '\\0' b >&2` })
     const out = wide["stdout"]; const err = wide["stderr"]
     assert.ok(typeof out === "object" || typeof err === "object", "past the shared bound the larger stream rests as a Block")
-    assert.ok(JSON.stringify(wide).length < 16384, "the receipt fits the result window")
+    assert.ok(JSON.stringify(wide).length < 64 * 1024, "the receipt fits the default result window (BERRY_RESULT_BYTES)")
   } finally {
     await tools.shutdown()
     rmSync(workspace, { recursive: true, force: true })

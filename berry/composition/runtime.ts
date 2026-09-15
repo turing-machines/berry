@@ -289,7 +289,8 @@ class Runtime {
         }
         return { generate: (context, signal) => model.generate(context, signal, wall()) }
       },
-      resultBytes: this.environment.integer("BERRY_RESULT_BYTES", 16 * 1024),
+      // The shown part of a result: above the receipt's inline bound with its own escaping, so an inline stream is never cut a second time.
+      resultBytes: this.environment.integer("BERRY_RESULT_BYTES", 64 * 1024),
       inspection: {
         blocks: this.environment.integer("BERRY_INSPECTION_BLOCKS", 100_000),
         bytes: this.environment.integer("BERRY_INSPECTION_BYTES", 64 * 1024 * 1024),
