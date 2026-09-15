@@ -1,12 +1,13 @@
 import { Ionicons } from "@expo/vector-icons"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ActivityIndicator, Pressable, ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native"
+import { Pressable, ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native"
 import type { MediaEntry } from "./presentation-types.ts"
-import { useWorkspacePresentation } from "./presentation-context.tsx"
+import { usePresentationSnapshot, useWorkspacePresentation } from "./presentation-context.tsx"
+import { CallControls } from "./call-controls.tsx"
 import { Composer } from "./composer.tsx"
 import { FeedRow } from "./rows.tsx"
-import { feedRows } from "./feed-rows.ts"
-import { ToolActivity } from "./tool-activity.tsx"
+import { feedRows, workStatus } from "./feed-rows.ts"
+import { Typing } from "./typing.tsx"
 import { color, layout, themedStyles } from "./theme"
 import type { MachineHandle } from "./use-machine.ts"
 import type { WireJson } from "../../../server/wire.ts"
@@ -23,6 +24,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = fal
   session?: string
 }>) => {
   const presentation = useWorkspacePresentation()
+  const snapshot = usePresentationSnapshot(presentation)
   const anchor = useRef(presentation?.snapshot().scroll[session] ?? null)
   const positions = useRef(new Map<string, number>())
   const restored = useRef(false)
@@ -32,8 +34,8 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = fal
   const [atTail, setAtTail] = useState(true)
   const [composerHeight, setComposerHeight] = useState(readOnly ? 0 : 76)
   const messages = machine.conversation?.messages ?? []
-  const results = useMemo(() => new Map(messages.flatMap((message) => message.role === "tool" ? [[message.call, message] as const] : [])), [messages])
   const entries = useMemo(() => feedRows(messages), [messages])
+  const working = workStatus(messages, machine.busy)
   const available = useRef(new Set<string>())
   available.current = new Set(entries.map(entry => entry.id))
   const answers = new Map<string, WireJson[]>()
@@ -76,7 +78,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = fal
     else if (entry) presentation?.scroll(session, { entry: entry[0], offset: contentOffset.y - entry[1] })
   }
 
-  const status = machine.busy ? "working" : machine.status
+  const editable = snapshot.ready && !snapshot.locked
   const openScreen = (prefix: string): void => {
     const addresses = machine.conversation?.addresses.filter(address => address.startsWith(prefix)) ?? []
     if (addresses.length === 1) onScreen(addresses[0]!)
@@ -85,7 +87,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = fal
     <View style={styles.pane}>
       <ScrollView
         ref={scroll}
-        contentContainerStyle={[styles.feed, { paddingBottom: composerHeight + TAIL_GAP }]}
+        contentContainerStyle={[styles.feed, { paddingTop: readOnly ? 26 : 62, paddingBottom: composerHeight + TAIL_GAP }]}
         onContentSizeChange={pin}
         onLayout={pin}
         onScroll={onScroll}
@@ -95,17 +97,13 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = fal
         {machine.conversation !== undefined && messages.length === 0 && <Text style={styles.empty}>The machine is ready.</Text>}
         {entries.map(entry => <View key={`${entry.kind}:${entry.id}`} onLayout={event => { positions.current.set(entry.id, event.nativeEvent.layout.y); pin() }}>
           {entry.kind === "day"
-            ? <View style={styles.day} accessibilityRole="header"><View style={styles.dayLine} /><Text style={styles.dayLabel}>{entry.label}</Text><View style={styles.dayLine} /></View>
-            : entry.kind === "calls"
-            ? <ToolActivity calls={entry.calls} results={results} busy={machine.busy} />
+            ? <View style={styles.day} accessibilityRole="header"><Text style={styles.dayLabel}>{entry.label}</Text></View>
             : <FeedRow message={entry.message} {...(entry.time === undefined ? {} : { time: entry.time })} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />}
         </View>)}
+        {working !== undefined && <Typing label={working} />}
         {machine.error !== undefined && <Text selectable style={styles.error}>{machine.error}</Text>}
       </ScrollView>
-      <View style={styles.status}>
-        {machine.busy ? <ActivityIndicator size={10} color={color.inkMuted} /> : <View style={[styles.statusDot, { backgroundColor: machine.status === "terminal" ? color.okDot : color.inkFaint }]} />}
-        <Text style={styles.statusText}>{status}</Text>
-      </View>
+      {!readOnly && <CallControls url={machine.callUrl} disabled={!editable || machine.busy} />}
       {!atTail && (
         <Pressable accessibilityLabel="Jump to latest" onPress={() => {
           following.current = true
@@ -115,21 +113,17 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = fal
           <Ionicons name="arrow-down" size={15} color={color.ink} />
         </Pressable>
       )}
-      {!readOnly && <Composer busy={machine.busy} callUrl={machine.callUrl} onSend={machine.send} onStop={machine.interrupt} onHeight={setComposerHeight} />}
+      {!readOnly && <Composer busy={machine.busy} onSend={machine.send} onStop={machine.interrupt} onHeight={setComposerHeight} />}
     </View>
   )
 }
 
 const styles = themedStyles(() => ({
   pane: { flex: 1, minWidth: 0, backgroundColor: color.ground },
-  feed: { width: "100%", maxWidth: layout.contentMaxWidth, alignSelf: "center", paddingHorizontal: 18, paddingTop: 26, gap: 10 },
+  feed: { width: "100%", maxWidth: layout.contentMaxWidth, alignSelf: "center", paddingHorizontal: 18, gap: 10 },
   empty: { color: color.inkMuted, fontSize: 13, textAlign: "center", paddingTop: 36 },
-  day: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 6 },
-  dayLine: { flex: 1, height: 1, backgroundColor: color.border },
+  day: { alignItems: "center", paddingVertical: 8 },
   dayLabel: { color: color.inkMuted, fontSize: 12, fontWeight: "600", borderRadius: 12, paddingHorizontal: 10, paddingVertical: 3, backgroundColor: color.fill, overflow: "hidden" },
   error: { color: color.noticeText, backgroundColor: color.noticeBg, borderWidth: 1, borderColor: color.noticeEdge, borderRadius: 10, padding: 12, fontSize: 12 },
-  status: { position: "absolute", top: 8, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 6, borderRadius: 12, paddingHorizontal: 9, paddingVertical: 4, backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, boxShadow: `0 2px 8px ${color.shadowSoft}` },
-  statusDot: { width: 6, height: 6, borderRadius: 3 },
-  statusText: { color: color.inkMuted, fontSize: 10 },
   jump: { position: "absolute", alignSelf: "center", width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, boxShadow: `0 3px 10px ${color.shadowSoft}` },
 }))

@@ -10,13 +10,11 @@ import type { DraftAttachment } from "./presentation-types.ts"
 import { usePresentationSnapshot, useWorkspacePresentation } from "./presentation-context.tsx"
 import { color, layout, themedStyles } from "./theme"
 import { clientEnvironment } from "./client-environment"
-import { CallControls } from "./call-controls.tsx"
 
 const INPUT_MIN_HEIGHT = 44
 const INPUT_MAX_HEIGHT = 148
 
-export const Composer = ({ busy, callUrl, onSend, onStop, onHeight }: Readonly<{
-  callUrl: string
+export const Composer = ({ busy, onSend, onStop, onHeight }: Readonly<{
   busy: boolean
   onSend(content: readonly WireInputPart[]): Promise<boolean>
   onStop(): Promise<void>
@@ -96,9 +94,10 @@ export const Composer = ({ busy, callUrl, onSend, onStop, onHeight }: Readonly<{
 
   const editable = state.ready && !state.locked
   const canSend = editable && !submitting && (draft.trim() !== "" || attachments.length > 0)
+  // While the machine works the one action is Stop; a draft turns it into Send, clearing the draft turns it back.
+  const stopping = busy && draft.trim() === "" && attachments.length === 0
   return (
     <View style={styles.float} onLayout={(event) => onHeight(event.nativeEvent.layout.height)}>
-      <CallControls url={callUrl} disabled={!editable || busy || submitting} />
       <View style={styles.card}>
         <ComposerStrip attachments={attachments} onRemove={(index) => store?.draft({ text: draft, attachments: attachments.filter((_, at) => at !== index) })} />
         <View style={styles.row}>
@@ -123,14 +122,13 @@ export const Composer = ({ busy, callUrl, onSend, onStop, onHeight }: Readonly<{
             style={[styles.input, { height: inputHeight }]}
             value={draft}
           />
-          {busy && (
-            <Pressable accessibilityRole="button" accessibilityLabel="Stop" onPress={() => void onStop()} style={[styles.action, styles.stop]}>
-              <Ionicons name="stop" size={18} color={color.onAccent} />
+          {stopping
+            ? <Pressable accessibilityRole="button" accessibilityLabel="Stop" onPress={() => void onStop()} style={[styles.action, styles.stop]}>
+              <Ionicons name="stop" size={18} color={color.accentGroundInk} />
             </Pressable>
-          )}
-          <Pressable accessibilityRole="button" accessibilityLabel="Send" disabled={!canSend} onPress={() => void submit()} style={[styles.action, !canSend && styles.disabled]}>
-            <Ionicons name="arrow-up" size={20} color={color.onAccent} />
-          </Pressable>
+            : <Pressable accessibilityRole="button" accessibilityLabel="Send" disabled={!canSend} onPress={() => void submit()} style={[styles.action, !canSend && styles.disabled]}>
+              <Ionicons name="arrow-up" size={20} color={color.onAccent} />
+            </Pressable>}
         </View>
       </View>
     </View>

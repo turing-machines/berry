@@ -113,15 +113,20 @@ test("Glass previews documents and plays uploaded media without restoring accept
   await page.getByLabel("Send", { exact: true }).click()
   await page.locator("audio").waitFor()
   await page.locator("video").waitFor()
-  const activity = page.getByRole("button", { name: "Show 3 tool calls", exact: true })
-  await activity.waitFor()
-  assert.equal(await page.getByRole("button", { name: "Show store", exact: true }).count(), 0)
-  await activity.click()
-  assert.equal(await page.getByRole("button", { name: "Show store", exact: true }).count(), 3)
-  await page.getByRole("button", { name: "Show store", exact: true }).first().click()
-  await page.getByText('"first"', { exact: false }).first().waitFor()
-  await page.getByRole("button", { name: "Hide 3 tool calls", exact: true }).click()
-  for (const selector of ["audio", "video"]) {
+  // Tool work stays out of the feed: the machine's stores are visible through the API, never as feed rows.
+  const stored = () => page.evaluate(async base => {
+    const conversation = await (await fetch(`${base}/conversation`)).json() as { messages: { role: string; calls?: { tool: string }[] }[] }
+    return conversation.messages.flatMap(message => message.role === "assistant" ? message.calls ?? [] : []).filter(call => call.tool === "store").length
+  }, base)
+  for (const deadline = Date.now() + 20_000; await stored() < 3;) { assert.ok(Date.now() < deadline, "the machine stores three values"); await new Promise(resolve => setTimeout(resolve, 100)) }
+  assert.equal(await page.getByText("store", { exact: true }).count(), 0, "tool names never reach the feed")
+  assert.equal(await page.getByText('"first"', { exact: false }).count(), 0, "tool arguments never reach the feed")
+  // The clip is a first-frame tile in the feed, the way a messenger shows a video; playback lives in the dock's viewer.
+  const tile = page.locator("video:not([controls])")
+  await page.waitForFunction(element => (element as unknown as PlayingMedia).readyState >= 1, await tile.elementHandle())
+  assert.equal(await tile.evaluate(element => (element as unknown as PlayingMedia).paused), true, "tiles never autoplay")
+  for (const selector of ["audio", "video[controls]"]) {
+    if (selector !== "audio") await page.getByLabel("Open video/webm", { exact: true }).click()
     const player = page.locator(selector)
     await page.waitForFunction(element => (element as unknown as PlayingMedia).readyState >= 2, await player.elementHandle())
     assert.equal(await player.evaluate(element => (element as unknown as PlayingMedia).paused), true, "uploads never autoplay")
@@ -131,6 +136,7 @@ test("Glass previews documents and plays uploaded media without restoring accept
     await player.evaluate(element => { const media = element as unknown as PlayingMedia; media.pause(); media.currentTime = 1 })
     await page.waitForFunction(element => { const media = element as unknown as PlayingMedia; return !media.seeking && media.currentTime >= 1 }, await player.elementHandle())
     assert.equal(await player.evaluate(element => (element as unknown as PlayingMedia).error), null)
+    if (selector !== "audio") { await page.getByLabel("Close side dock", { exact: true }).last().click(); await page.locator("video[controls]").waitFor({ state: "detached" }) }
   }
   assert.equal(await page.getByLabel("Remove voice.wav", { exact: true }).count(), 0)
   await page.getByRole("link", { name: "Open Shared link title", exact: true }).nth(1).waitFor()
