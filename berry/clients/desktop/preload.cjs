@@ -30,7 +30,8 @@ contextBridge.exposeInMainWorld("berryShell", {
   accountWorkspace: () => ipcRenderer.invoke("account:workspace"),
   accountSignOut: () => ipcRenderer.invoke("account:sign-out"),
   devConnect: () => ipcRenderer.invoke("dev:connect"),
-  openProfile: () => ipcRenderer.invoke("account:open"),
+  // The account lives in the app on every client; the shell only carries its requests with the session it holds.
+  accountRequest: request => ipcRenderer.invoke("account:request", request),
   socialSignIn: provider => ipcRenderer.invoke("account:social", provider),
   cancelSocialSignIn: () => ipcRenderer.invoke("account:social-cancel"),
   // The client HANDS its resolved appearance so the native window

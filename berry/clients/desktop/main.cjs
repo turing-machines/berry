@@ -150,7 +150,9 @@ app.whenReady().then(() => {
     const target = path.resolve(root, `.${file}`)
     if (!target.startsWith(`${root}${path.sep}`)) return new Response("Not found", { status: 404 })
     const machine = DEV?.machine ?? localRuntime?.origin
-    if (file === "/index.html" && machine) return new Response(fs.readFileSync(target, "utf8").replace("<head>", `<head><meta name="berry-server" content="${machine}"><meta name="berry-profile" content="/profile">`), { headers: { "content-type": "text/html; charset=utf-8" } })
+    const account = DEV ? undefined : localRuntime?.accountOrigin
+    const metas = `${machine ? `<meta name="berry-server" content="${machine}"><meta name="berry-profile" content="/profile">` : ""}${account ? `<meta name="berry-account" content="${account}">` : ""}`
+    if (file === "/index.html" && metas) return new Response(fs.readFileSync(target, "utf8").replace("<head>", `<head>${metas}`), { headers: { "content-type": "text/html; charset=utf-8" } })
     return net.fetch(pathToFileURL(target).toString())
   })
 
@@ -321,11 +323,22 @@ app.whenReady().then(() => {
     }
     return browserHosts.bind(guest, wireUrl)
   })
-  ipcMain.handle("account:open", async event => {
-    if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || !event.senderFrame.url.startsWith("berry://app/")) return { ok: false, error: "refused" }
-    if (DEV) await win.loadURL(`${DEV.cloud}/profile`)
-    else await localRuntime.openProfile()
-    return { ok: true }
+  // The account page runs inside berry://app; the shell carries its requests to the account origin with the
+  // session it holds, so no page ever leaves the app. Only /api routes, bounded bodies, JSON or a download.
+  ipcMain.handle("account:request", async (event, raw) => {
+    if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || !event.senderFrame.url.startsWith("berry://app/") || !localRuntime) throw new Error("refused")
+    const origin = localRuntime.accountOrigin
+    if (typeof raw !== "object" || raw === null || typeof raw.url !== "string" || !raw.url.startsWith(`${origin}/api/`) || raw.url.includes("\\")) throw new Error("refused")
+    const method = ["GET", "POST", "PUT", "DELETE"].includes(raw.method) ? raw.method : "GET"
+    const body = typeof raw.body === "string" && raw.body.length <= 65536 ? raw.body : undefined
+    const contentType = typeof raw.headers?.["content-type"] === "string" && raw.headers["content-type"].length <= 128 ? raw.headers["content-type"] : undefined
+    const response = await appSession.fetch(raw.url, { method, credentials: "include", redirect: "error", signal: AbortSignal.timeout(300_000),
+      headers: { origin, ...(contentType ? { "content-type": contentType } : {}) }, ...(body === undefined ? {} : { body }) })
+    const type = response.headers.get("content-type") ?? "application/octet-stream"
+    const bytes = Buffer.from(await response.arrayBuffer())
+    if (bytes.length > 64 * 1024 * 1024) throw new Error("account response too large")
+    const textual = /^(?:application\/json|text\/)/.test(type)
+    return { status: response.status, contentType: type, body: textual ? bytes.toString("utf8") : bytes.toString("base64"), encoding: textual ? "utf8" : "base64" }
   })
   ipcMain.handle("account:workspace", async event => {
     if (!localRuntime) return { handled: false }

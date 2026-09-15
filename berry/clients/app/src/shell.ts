@@ -11,8 +11,13 @@ export type DesktopUpdateState = Readonly<{
 }>
 export type UpdateAction = "check" | "download" | "install" | "cancel" | "automatic"
 
+/** One account request through the shell: the shell's session carries the cookies, the page never leaves the app. */
+export type ShellAccountRequest = Readonly<{ url: string; method: string; headers?: Readonly<Record<string, string>>; body?: string }>
+export type ShellAccountResponse = Readonly<{ status: number; contentType: string; body: string; encoding: "utf8" | "base64" }>
+
 export type BerryShellApi = Readonly<{
   shell: string
+  accountRequest?: (request: ShellAccountRequest) => Promise<ShellAccountResponse>
   /** Posts a notice as the system's own notification; tapping it brings the window back and reports the notice. */
   notify?: (notice: WireNotice) => Promise<void>
   onNoticeOpen?: (listener: (notice: WireNotice) => void) => () => void
@@ -28,7 +33,6 @@ export type BerryShellApi = Readonly<{
   devConnect?: () => Promise<{ ok: boolean; error?: string }>
   socialSignIn?: (provider: string) => Promise<{ ok: boolean; error?: string }>
   cancelSocialSignIn?: () => Promise<{ ok: boolean; error?: string }>
-  openProfile?: () => Promise<Readonly<{ ok: boolean; error?: string }>>
   paneHost?: (guest: number, wire: string) => Promise<Readonly<{ ok: boolean; error?: string }>>
   paneRelease?: (wire: string) => Promise<void>
   theme?: (appearance: Readonly<{
@@ -44,4 +48,21 @@ export type BerryShellApi = Readonly<{
 export const shellOf = (): BerryShellApi | undefined => {
   const held = (globalThis as { berryShell?: BerryShellApi }).berryShell
   return held?.shell === "berry-desktop" ? held : undefined
+}
+
+const decodeBase64 = (text: string): Uint8Array => {
+  const binary = atob(text)
+  const bytes = new Uint8Array(binary.length)
+  for (let at = 0; at < binary.length; at++) bytes[at] = binary.charCodeAt(at)
+  return bytes
+}
+
+/** A fetch whose transport is the shell: the account client stays one code on every client. */
+export const shellFetch = (shell: BerryShellApi): typeof fetch => async (input, init) => {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+  const headers: Record<string, string> = {}
+  if (init?.headers) for (const [key, value] of new Headers(init.headers as HeadersInit)) headers[key] = value
+  const result = await shell.accountRequest!({ url, method: init?.method ?? "GET", headers, ...(typeof init?.body === "string" ? { body: init.body } : {}) })
+  const body = result.encoding === "base64" ? decodeBase64(result.body) : result.body
+  return new Response(result.status === 204 ? null : body as BodyInit, { status: result.status, headers: { "content-type": result.contentType } })
 }

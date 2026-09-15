@@ -52,8 +52,9 @@ class LocalDesktop {
   }
   get origin() { return this.#runtime.origin }
   get accountOrigin() { return this.#accountOrigin }
-  setup() { return this.#window.loadURL(`${this.#accountOrigin}/account`) }
-  openProfile(section = "") { return this.#window.loadURL(`${this.#accountOrigin}/profile${section ? "#" + section : ""}`) }
+  // Sign-in and the account are pages of the app itself; the shell only names them.
+  setup() { return this.#window.loadURL("berry://app/index.html?account") }
+  openProfile(section = "") { return this.#window.loadURL(`berry://app/index.html?profile${section ? "#" + section : ""}`) }
   ensure() {
     if (this.#closed || this.#updating) return Promise.resolve()
     if (this.#recovering) return this.#recovering
@@ -83,7 +84,7 @@ class LocalDesktop {
   }
   #trusted(event) {
     return !this.#closed && !this.#updating && event.sender === this.#window.webContents && event.senderFrame === this.#window.webContents.mainFrame &&
-      new URL(event.senderFrame.url).origin === this.#accountOrigin
+      (event.senderFrame.url.startsWith("berry://app/") || new URL(event.senderFrame.url).origin === this.#accountOrigin)
   }
   #change(event, action) {
     const task = this.#changing.then(async () => {

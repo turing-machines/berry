@@ -97,13 +97,8 @@ export function Workspace({ ui, setUi, onProfile, endpoint }: { ui: UiState; set
   }
   const [menu, setMenu] = useState(false)
   const openInfo = (): void => show({ kind: "info", server })
-  const openAccount = (): void => {
-    void saved?.flush().then(() => {
-      const shell = shellOf()
-      if (shell?.openProfile) void shell.openProfile()
-      else if (PROFILE === "/profile" || endpoint) onProfile()
-    }).catch(() => {})
-  }
+  const openAccount = (): void => { void saved?.flush().catch(() => {}).finally(onProfile) }
+  const hasAccount = PROFILE === "/profile" || endpoint !== undefined || shellOf()?.accountRequest !== undefined
   // The presence line is the whole machine state a person needs: here, thinking, or reconnecting.
   const working = workStatus(machine.conversation?.messages ?? [], machine.busy)
   const presence = !machine.live ? "reconnecting…" : working === undefined ? "online" : working.charAt(0).toLowerCase() + working.slice(1)
@@ -159,29 +154,29 @@ export function Workspace({ ui, setUi, onProfile, endpoint }: { ui: UiState; set
           <Pressable accessibilityLabel="Dismiss menu" style={styles.menuBackdrop} onPress={() => setMenu(false)} />
           <View style={styles.menu}>
             <MenuItem icon="information-circle-outline" label="Conversation info" onPress={() => { setMenu(false); openInfo() }} />
-            {(PROFILE || endpoint) && <MenuItem icon="person-circle-outline" label="Account" onPress={() => { setMenu(false); openAccount() }} />}
+            {hasAccount && <MenuItem icon="person-circle-outline" label="Account" onPress={() => { setMenu(false); openAccount() }} />}
             <MenuItem icon="settings-outline" label="Settings" onPress={() => { setMenu(false); setSettings(true) }} />
           </View>
         </>}
       </View>
       {settings && (
         <SettingsSheet
-          theme={ui.theme}
-          server={server}
-          mediaInDock={ui.mediaInDock}
-          notify={ui.notify}
-          onTheme={(theme) => setUi((held) => ({ ...held, theme }))}
-          onMediaInDock={(mediaInDock) => setUi((held) => ({ ...held, mediaInDock }))}
-          onNotify={(notify) => setUi((held) => ({ ...held, notify }))}
-          models={machine.models}
-          currentModel={machine.currentModel}
-          onSelectModel={(name) => void machine.selectModel(name)}
-          onDetails={() => show({ kind: "state" })}
-          {...(!machine.busy && machine.status !== "terminal" ? { onResume: () => void machine.resume() } : {})}
-          {...(PROFILE || endpoint ? { onAccount: openAccount } : {})}
-          {...(!HOST_ENDPOINT && !endpoint ? { onServer: (value: string) => setUi((held) => ({ ...held, server: value === DEFAULT_URL ? "" : value })) } : {})}
+          appearance={{
+            theme: ui.theme, mediaInDock: ui.mediaInDock, notify: ui.notify,
+            onTheme: (theme) => setUi((held) => ({ ...held, theme })),
+            onMediaInDock: (mediaInDock) => setUi((held) => ({ ...held, mediaInDock })),
+            onNotify: (notify) => setUi((held) => ({ ...held, notify })),
+          }}
+          machine={{
+            server, models: machine.models, currentModel: machine.currentModel,
+            onSelectModel: (name) => void machine.selectModel(name),
+            onDetails: () => show({ kind: "state" }),
+            ...(!machine.busy && machine.status !== "terminal" ? { onResume: () => void machine.resume() } : {}),
+            ...(!HOST_ENDPOINT && !endpoint ? { onServer: (value: string) => setUi((held) => ({ ...held, server: value === DEFAULT_URL ? "" : value })) } : {}),
+            ...(machine.generation ? { onReset: machine.reset } : {}),
+          }}
+          {...(hasAccount ? { onAccount: openAccount } : {})}
           onClose={() => setSettings(false)}
-          {...(machine.generation ? { onReset: machine.reset } : {})}
         />
       )}
       {snapshot.error && <Pressable accessibilityRole="button" accessibilityLabel="Retry saving workspace" onPress={() => void (snapshot.ready ? saved?.flush().catch(() => {}) : saved?.load())}><Text style={{ color: color.noticeText, padding: 12 }}>{snapshot.error}</Text></Pressable>}

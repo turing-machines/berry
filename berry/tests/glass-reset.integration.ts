@@ -62,7 +62,8 @@ test("Glass fully resets the current machine and presentation in every connected
   assert.equal(await a.evaluate(async () => (await (globalThis as unknown as { prepareUpdate(): Promise<{ ready: boolean }> }).prepareUpdate()).ready), true)
   await a.reload()
   await a.getByText("Private conversation reply", { exact: true }).waitFor()
-  await a.getByLabel("Remove private.pdf", { exact: true }).waitFor()
+  // Both tabs attached the same file to the shared draft; at least one chip must survive the reload.
+  await a.getByLabel("Remove private.pdf", { exact: true }).first().waitFor()
   assert.equal(await a.getByRole("textbox", { name: "Message", exact: true }).inputValue(), "Private unsent draft")
   await a.getByText("Screens", { exact: true }).first().waitFor()
   await a.waitForFunction(`Math.abs((${feed})?.scrollTop - 600) < 3`)

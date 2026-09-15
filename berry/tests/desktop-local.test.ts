@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 
 const { LocalDesktop } = createRequire(import.meta.url)("../clients/desktop/local-desktop.cjs")
 
-test("Desktop opens only its account server and pairs a local runtime after human admission", async t => {
+test("Desktop signs in inside its own app and pairs a local runtime after human admission", async t => {
   const directory = mkdtempSync(join(tmpdir(), "berry-local-account-"))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const origin = "https://accounts.example"
@@ -46,7 +46,7 @@ test("Desktop opens only its account server and pairs a local runtime after huma
   t.after(() => desktop.stop())
   writeFileSync(join(directory, "machine", "retained.txt"), "local data")
   await desktop.restore()
-  assert.equal(frame.url, origin + "/account")
+  assert.equal(frame.url, "berry://app/index.html?account", "sign-in is a page of the app itself")
   assert.equal(starts.length, 0, "opening the login page does not start compute")
   const event = { sender: contents, senderFrame: frame }
   assert.deepEqual(await desktop.workspace(event), { ok: true })
@@ -85,14 +85,14 @@ test("Desktop opens only its account server and pairs a local runtime after huma
   assert.match((await desktop.workspace(event)).error, /unsupported installation configuration/)
   assert.equal(starts.length, admitted, "an invalid renewal is not treated as offline permission to boot a stale catalog")
   await desktop.openProfile()
-  assert.equal(frame.url, origin + "/profile")
+  assert.equal(frame.url, "berry://app/index.html?profile", "the account is a page of the app itself")
   frame.url = "https://other.example/profile"
   const before = requests
   assert.deepEqual(await desktop.workspace(event), { ok: false, error: "refused" })
   assert.equal(requests, before)
   await desktop.openProfile()
   assert.deepEqual(await desktop.signOut(event), { ok: true })
-  assert.equal(frame.url, origin + "/account")
+  assert.equal(frame.url, "berry://app/index.html?account")
   assert.equal(readFileSync(join(directory, "machine", "retained.txt"), "utf8"), "local data")
   assert.ok(stops > 0)
 })

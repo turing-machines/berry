@@ -17,6 +17,7 @@ export default function App() {
   const [route, setRoute] = useState(() => new URL("/account", cloudOrigin))
   const [ui, setUi] = useState<UiState>(DEFAULT_UI_STATE)
   const [ready, setReady] = useState(false)
+  const [fromWorkspace, setFromWorkspace] = useState(false)
   const system = useColorScheme() === "dark" ? "dark" : "light"
   applyAppearance(ui.theme, system)
   const client = useMemo(() => new AccountClient(cloudOrigin, clientEnvironment.request, provider => clientEnvironment.socialSignIn(provider)), [])
@@ -64,8 +65,8 @@ export default function App() {
     <StatusBar style={(ui.theme === "system" ? system : ui.theme) === "dark" ? "light" : "dark"} />
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
       {!ready ? <WorkspaceLoading /> : account ? <AccountEntry client={client} route={route} navigate={navigate} />
-        : route.pathname === "/profile" ? <AccountProfile client={client} route={route} navigate={navigate} />
-        : <Workspace ui={ui} setUi={setUi} endpoint={cloudOrigin} onProfile={() => navigate("/profile")} />}
+        : route.pathname === "/profile" ? <AccountProfile client={client} route={route} navigate={navigate} ui={ui} setUi={setUi} {...(fromWorkspace ? { onBack: () => { setFromWorkspace(false); navigate("/") } } : {})} />
+        : <Workspace ui={ui} setUi={setUi} endpoint={cloudOrigin} onProfile={() => { setFromWorkspace(true); navigate("/profile") }} />}
     </KeyboardAvoidingView>
   </SafeAreaView></SafeAreaProvider>
 }

@@ -1,4 +1,4 @@
-import { createElement, useCallback, useEffect, useMemo, useState } from "react"
+import { createElement, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Platform, View } from "react-native"
 import { StatusBar } from "expo-status-bar"
 import { AccountClient } from "./src/account-client.ts"
@@ -7,7 +7,7 @@ import { AccountProfile } from "./src/account-profile.tsx"
 import { Action, Note, WorkspaceLoading, accountStyles } from "./src/account-ui.tsx"
 import { darkMedia, documentOf } from "./src/dom.ts"
 import { guestScrollbarCss, tokensOf } from "./src/palette.ts"
-import { shellOf } from "./src/shell.ts"
+import { shellOf, shellFetch } from "./src/shell.ts"
 import { color, THEME_CSS } from "./src/theme"
 import { uiStore } from "./src/ui-state.ts"
 import { Workspace } from "./src/workspace.tsx"
@@ -15,21 +15,45 @@ import { EmbeddedScreen } from "./src/embedded-screen.tsx"
 import { PresentationLifecycle, PresentationLifecycleContext, usePresentationUpdate } from "./src/presentation-context.tsx"
 
 const locationURL = () => new URL(documentOf()?.location.href ?? "http://localhost/")
+const ACCOUNT_ORIGIN = documentOf()?.querySelector('meta[name="berry-account"]')?.getAttribute("content") ?? undefined
+const PAGES = ["account", "profile", "reset-password", "billing-return"] as const
+/** The desktop app lives at one address; its pages are named in the query so no page ever leaves the app. */
+const pageOf = (route: URL): string => {
+  if (route.protocol === "berry:") return PAGES.find(page => route.searchParams.has(page)) ?? ""
+  return route.pathname.replace(/^\//, "")
+}
+
 export default function App() {
   const presentation = useMemo(() => new PresentationLifecycle(), [])
   const updating = usePresentationUpdate(presentation)
   const [ui, setUi] = useState(() => uiStore.held())
   const [appearanceReady, setAppearanceReady] = useState(() => !shellOf()?.themePreference)
   const [route, setRoute] = useState(locationURL)
-  const client = useMemo(() => ["http:", "https:"].includes(route.protocol) ? new AccountClient(route.origin) : undefined, [route.origin])
+  const client = useMemo(() => {
+    if (["http:", "https:"].includes(route.protocol)) return new AccountClient(route.origin)
+    const shell = shellOf()
+    // The desktop reaches its account through the shell's own session; the page never leaves berry://app.
+    if (route.protocol === "berry:" && ACCOUNT_ORIGIN && shell?.accountRequest) return new AccountClient(ACCOUNT_ORIGIN, shellFetch(shell))
+    return undefined
+  }, [route.protocol, route.origin])
+  const fromWorkspace = useRef(false)
   const navigate = useCallback((path: string, replace = false) => {
     const document = documentOf()
-    if (document) {
-      const url = new URL(path, document.location.href)
-      if (url.origin !== document.location.origin) throw new Error("Account navigation must stay on its origin")
-      globalThis.history[replace ? "replaceState" : "pushState"](null, "", url.href)
+    if (!document) return
+    if (document.location.protocol === "berry:") {
+      const target = new URL(path, "berry://app/")
+      const url = new URL("berry://app/index.html")
+      const page = target.pathname.replace(/^\//, "")
+      if (page) url.searchParams.set(page, "")
+      for (const [key, value] of target.searchParams) url.searchParams.set(key, value)
+      url.hash = target.hash
       setRoute(url)
+      return
     }
+    const url = new URL(path, document.location.href)
+    if (url.origin !== document.location.origin) throw new Error("Account navigation must stay on its origin")
+    globalThis.history[replace ? "replaceState" : "pushState"](null, "", url.href)
+    setRoute(url)
   }, [])
   useEffect(() => {
     const changed = () => setRoute(locationURL())
@@ -61,9 +85,12 @@ export default function App() {
     media?.addEventListener("change", report)
     return () => media?.removeEventListener("change", report)
   }, [ui.theme, appearanceReady])
-  const account = ["/account", "/reset-password"].includes(route.pathname)
-  const profile = route.pathname === "/profile"
-  useEffect(() => { if (documentOf() && (account || profile)) documentOf()!.title = `${profile ? "Profile" : "Welcome"} · Berry` }, [account, profile])
+  const page = pageOf(route)
+  const account = page === "account" || page === "reset-password"
+  const profile = page === "profile"
+  useEffect(() => { if (documentOf() && (account || profile)) documentOf()!.title = `${profile ? "Account" : "Welcome"} · Berry` }, [account, profile])
+  const openProfile = useCallback(() => { fromWorkspace.current = true; navigate("/profile") }, [navigate])
+  const backToChat = useCallback(() => { fromWorkspace.current = false; navigate("/", true) }, [navigate])
   return <PresentationLifecycleContext.Provider value={presentation}><View style={{ flex: 1, backgroundColor: color.ground }}>
     {Platform.OS === "web" && createElement("style", null, THEME_CSS)}
     <StatusBar style={ui.theme === "dark" ? "light" : ui.theme === "light" ? "dark" : "auto"} />
@@ -71,11 +98,11 @@ export default function App() {
       : route.pathname === "/embed/screen" && /^[a-f0-9]{64}$/.test(route.searchParams.get("address") ?? "")
       ? <EmbeddedScreen route={route} />
       : client && account ? <AccountEntry client={client} route={route} navigate={navigate} />
-      : client && profile ? <AccountProfile client={client} route={route} navigate={navigate} />
-      : route.pathname === "/billing-return" ? <View style={[accountStyles.content, { justifyContent: "center", gap: 20 }]}>
+      : client && profile ? <AccountProfile client={client} route={route} navigate={navigate} ui={ui} setUi={setUi} {...(fromWorkspace.current ? { onBack: backToChat } : {})} />
+      : page === "billing-return" ? <View style={[accountStyles.content, { justifyContent: "center", gap: 20 }]}>
         <Note>Your plan updates after Stripe confirms payment. Closing checkout does not activate a subscription.</Note>
         <Action label="Back to your plan" onPress={() => navigate("/profile#plan", true)} />
-      </View> : <Workspace ui={ui} setUi={setUi} onProfile={() => navigate("/profile")} />}
+      </View> : <Workspace ui={ui} setUi={setUi} onProfile={openProfile} />}
     {updating && <View style={{ position: "absolute", inset: 0, backgroundColor: color.ground }}><WorkspaceLoading /></View>}
   </View></PresentationLifecycleContext.Provider>
 }

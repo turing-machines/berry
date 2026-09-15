@@ -1,21 +1,30 @@
-import { useCallback, useEffect, useRef, useState } from "react"
-import { ScrollView, Text, View, useWindowDimensions } from "react-native"
+import { Ionicons } from "@expo/vector-icons"
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react"
+import { Pressable, ScrollView, Text, View } from "react-native"
 import { AccountClient, AccountError, billingDestination, planNotice, type AccountMethods, type AccountPlan, type AccountUser, type Balance, type Installation } from "./account-client.ts"
 import { openExternal, openWorkspace, signOut, type Navigate } from "./account-navigation.ts"
 import { Action, Field, Message, Note, Panel, WorkspaceLoading, accountStyles as styles } from "./account-ui.tsx"
+import { SettingsPanel } from "./settings-sheet.tsx"
 import { color, themedStyles } from "./theme"
 import { shellOf } from "./shell.ts"
-import { DesktopUpdates } from "./desktop-updates.tsx"
+import type { UiState } from "./ui-state.ts"
 import { AccountDataPanel } from "./account-data.tsx"
 
 const dollars = (nano: string) => (Number(nano) / 1e9).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 })
 const date = (value: string) => new Date(value).toLocaleDateString()
+type Section = "account" | "appearance" | "plan" | "security" | "data" | "desktop"
 
-export function AccountProfile({ client, route, navigate }: {
+/** The account page is a screen of the same app on every client: a back arrow, section pills and grouped
+ * cards. Appearance is the same settings panel the chat opens; nothing is styled twice. */
+export function AccountProfile({ client, route, navigate, ui, setUi, onBack }: {
   client: AccountClient; route: URL; navigate: Navigate
+  ui: UiState; setUi: Dispatch<SetStateAction<UiState>>
+  /** Returns to the workspace already open behind this page; without it, the workspace is opened afresh. */
+  onBack?(): void
 }) {
   const desktop = shellOf()?.desktopPreferences
-  const section = ["account", "plan", "security", "data", ...(desktop ? ["desktop"] : [])].includes(route.hash.slice(1)) ? route.hash.slice(1) : "account"
+  const sections: readonly (readonly [Section, string])[] = [["account", "Account"], ["appearance", "Appearance"], ["plan", "Plan & usage"], ["security", "Security"], ["data", "Your data"], ...(desktop ? [["desktop", "Desktop"] as const] : [])]
+  const section: Section = sections.some(([key]) => key === route.hash.slice(1)) ? route.hash.slice(1) as Section : "account"
   const [background, setBackground] = useState<boolean>()
   useEffect(() => { if (desktop && section === "desktop") void desktop().then(value => setBackground(value.background)).catch(() => {}) }, [desktop, section])
   const [user, setUser] = useState<AccountUser>()
@@ -30,8 +39,6 @@ export function AccountProfile({ client, route, navigate }: {
   const [opening, setOpening] = useState(false)
   const lock = useRef(false)
   const alive = useRef(true)
-  const { width } = useWindowDimensions()
-  const narrow = width < 760
   const fail = (error: unknown) => {
     if (!alive.current) return
     if (error instanceof AccountError && error.status === 401) navigate("/account?next=profile", true)
@@ -85,72 +92,86 @@ export function AccountProfile({ client, route, navigate }: {
     const { url } = await client.request<{ url: string }>(path, body)
     await openExternal(billingDestination(url))
   })
+  const back = () => {
+    if (onBack) { onBack(); return }
+    void perform(async () => {
+      setOpening(true)
+      try { await openWorkspace(client, navigate) }
+      finally { if (alive.current) setOpening(false) }
+    })
+  }
   const selected = plan?.plans.find(item => item.id === plan.current)
   const next = plan?.plans.find(item => item.id === plan.nextPlan)
   if (loading || opening) return <WorkspaceLoading />
-  return <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-    <View style={[styles.frame, !narrow && { flexDirection: "row", gap: 48 }]}>
-      <View style={[profile.navigation, !narrow && { width: 220 }]}>
-        <Text style={styles.brand}>Berry</Text><Note>Your settings</Note>
-        <View style={narrow ? styles.row : profile.menu}>
-          {([['account', 'Account', 'person-outline'], ['plan', 'Plan & usage', 'card-outline'], ['security', 'Security', 'shield-checkmark-outline']] as const).map(([key, label, icon]) =>
-            <Action key={key} label={label} icon={icon} selected={section === key} onPress={() => { setMessage(""); navigate(`/profile#${key}`) }} />)}
-          {desktop && <Action label="Desktop" icon="desktop-outline" selected={section === "desktop"} onPress={() => { setMessage(""); navigate("/profile#desktop") }} />}
-          {(methods?.data || shellOf()?.exportData) && <Action label="Your data" icon="archive-outline" selected={section === "data"} onPress={() => { setMessage(""); navigate("/profile#data") }} />}
-        </View>
-        <Action label="Back to Berry" icon="arrow-back-outline" disabled={busy} onPress={() => void perform(async () => {
-          setOpening(true)
-          try { await openWorkspace(client, navigate) }
-          finally { if (alive.current) setOpening(false) }
-        })} />
-        <Action label="Sign out" icon="log-out-outline" disabled={busy} onPress={() => void perform(() => signOut(client, navigate))} />
-      </View>
-      <View style={profile.main}>
+  return <View style={styles.screen}>
+    <View style={profile.bar}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Back to Berry" disabled={busy} onPress={back} style={profile.back}>
+        <Ionicons name="chevron-back" size={22} color={color.accent} />
+        <Text style={profile.backText}>Chat</Text>
+      </Pressable>
+      <Text style={profile.title}>Account</Text>
+      <View style={profile.back} />
+    </View>
+    <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <View style={styles.frame}>
+        {user && <View style={profile.identity}>
+          <View style={profile.avatar}><Text style={profile.avatarText}>{(user.name || user.email).slice(0, 1).toUpperCase()}</Text></View>
+          <Text style={profile.name}>{user.name || user.email}</Text>
+          <Text style={profile.email}>{user.email}</Text>
+        </View>}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={profile.tabs}>
+          {sections.filter(([key]) => key !== "data" || methods?.data || shellOf()?.exportData).map(([key, label]) =>
+            <Action key={key} label={label} selected={section === key} onPress={() => { setMessage(""); navigate(`/profile#${key}`) }} />)}
+        </ScrollView>
         <Message text={message} />
         {section === "plan" && !message && <Message text={planNotice(route.searchParams.get("notice")) ?? ""} />}
         {!loading && !user && <Action label="Retry profile" onPress={() => navigate("/account?next=profile", true)} />}
         {user && section === "data" && <AccountDataPanel client={client} email={user.email} enabled={methods?.data === true} />}
         {user && section === "account" && <>
-          <Text style={styles.heading}>Account</Text><Note>Your identity across Berry. Your local and cloud machines keep their own files.</Note>
           <Panel><Field label="Display name" value={name} onChange={setName} disabled={busy} />
             <Field label="Email" email value={user.email} readOnly />
             <Note>{user.emailVerified ? "Verified email" : "Email verification pending"} · Used to sign in and receive account notifications.</Note>
-            <Action label="Save changes" primary disabled={busy} onPress={() => void perform(async () => {
+            <View style={styles.row}><Action label="Save changes" primary disabled={busy} onPress={() => void perform(async () => {
               if (!name.trim()) throw new Error("Enter a display name.")
               await client.request("/api/auth/update-user", { name: name.trim() }); setMessage("Profile saved.")
-            })} />
+            })} /></View>
           </Panel>
+          <Note>Your identity across Berry. Your local and cloud machines keep their own files.</Note>
         </>}
+        {user && section === "appearance" && <Panel>
+          <SettingsPanel appearance={{
+            theme: ui.theme, mediaInDock: ui.mediaInDock, notify: ui.notify,
+            onTheme: theme => setUi(held => ({ ...held, theme })),
+            onMediaInDock: mediaInDock => setUi(held => ({ ...held, mediaInDock })),
+            onNotify: notify => setUi(held => ({ ...held, notify })),
+          }} />
+        </Panel>}
         {user && section === "desktop" && desktop && <>
-          <Text style={styles.heading}>Desktop</Text>
-          <DesktopUpdates />
           <Panel><Text style={styles.subheading}>Background activity</Text>
             <Note>Keep Berry running when you close its window. Tasks continue on this computer. Use Quit Berry in the tray menu to stop the runtime and exit.</Note>
-            <Action label={background === false ? "Keep running in background" : "Stop Berry when closing the window"} disabled={busy || background === undefined} onPress={() => void perform(async () => {
+            <View style={styles.row}><Action label={background === false ? "Keep running in background" : "Stop Berry when closing the window"} disabled={busy || background === undefined} onPress={() => void perform(async () => {
               const value = await desktop({ background: !background }); setBackground(value.background)
-            })} />
+            })} /></View>
           </Panel>
         </>}
         {user && section === "security" && <>
-          <Text style={styles.heading}>Security</Text><Note>Manage sign-in and access to your account’s AI allowance.</Note>
           {methods?.emailDelivery && <Panel><Text style={styles.subheading}>Password</Text><Note>We’ll email you a secure link to set or reset your password.</Note>
-            <Action label="Send password reset email" disabled={busy} onPress={() => void perform(async () => {
+            <View style={styles.row}><Action label="Send password reset email" disabled={busy} onPress={() => void perform(async () => {
               await client.request("/api/auth/request-password-reset", { email: user.email, redirectTo: client.origin + "/reset-password" }); setMessage("Check your email for a password reset link.")
-            })} /></Panel>}
+            })} /></View></Panel>}
           <Panel><Text style={styles.subheading}>Local installations</Text><Note>Revoking access stops an installation from using your account’s AI allowance. Its local files stay on that computer.</Note>
-            {!installations && <Action label="Load installations" disabled={busy} onPress={() => void perform(readInstallations)} />}
+            {!installations && <View style={styles.row}><Action label="Load installations" disabled={busy} onPress={() => void perform(readInstallations)} /></View>}
             {installations?.length === 0 && <Note>No active local installations.</Note>}
             {installations?.map(item => <View key={item.id} style={profile.installation}><Text style={styles.subheading}>{item.label}</Text>
               <Note>Added {new Date(item.createdAt).toLocaleString()} · expires {date(item.expiresAt)} · ID {item.id.slice(0, 8)}</Note>
-              <Action label="Revoke access" disabled={busy} onPress={() => void perform(async () => { await client.request(`/api/installations/${encodeURIComponent(item.id)}`, undefined, "DELETE"); await readInstallations() })} /></View>)}
+              <View style={styles.row}><Action label="Revoke access" disabled={busy} onPress={() => void perform(async () => { await client.request(`/api/installations/${encodeURIComponent(item.id)}`, undefined, "DELETE"); await readInstallations() })} /></View></View>)}
           </Panel>
         </>}
         {user && section === "plan" && <>
-          <Text style={styles.heading}>Plan & usage</Text><Note>One plan for your account. Desktop and cloud share the same usage balance.</Note>
-          {!plan || !balance ? <Action label="Load plans" disabled={busy} onPress={() => void perform(readPlan)} /> : <>
+          {!plan || !balance ? <View style={styles.row}><Action label="Load plans" disabled={busy} onPress={() => void perform(readPlan)} /></View> : <>
             <Panel><Text style={styles.subheading}>{selected?.name ?? "No active subscription"}{plan.development ? " · Development" : ""}</Text>
               {plan.expires && <Note>Credit expires {date(plan.expires)}</Note>}
-              <View style={[styles.row, { gap: 28 }]}>{([['available', 'Available'], ['charged', 'Used'], ['held', 'In progress']] as const).map(([key, label]) => <View key={key}><Note>{label}</Note><Text style={profile.amount}>{dollars(balance[key])}</Text></View>)}</View>
+              <View style={[styles.row, { gap: 24 }]}>{([['available', 'Available'], ['charged', 'Used'], ['held', 'In progress']] as const).map(([key, label]) => <View key={key}><Note>{label}</Note><Text style={profile.amount}>{dollars(balance[key])}</Text></View>)}</View>
               <Note>AI usage credit, shown in USD. Your subscription price includes the service as well.</Note>
               {plan.limits && <Note>Up to {plan.limits.concurrentInference} AI requests at once across Desktop and Cloud.</Note>}
               {plan.cancelsAt ? <Note>Subscription ends {date(plan.cancelsAt)}. Your paid period remains available until then, subject to refunds or payment disputes.</Note>
@@ -158,34 +179,47 @@ export function AccountProfile({ client, route, navigate }: {
               {plan.changePending ? <Note>A plan change is being reconciled. Your paid allowance is unchanged; refresh billing before choosing another plan.</Note>
                 : ["past_due", "unpaid", "incomplete"].includes(plan.subscriptionStatus ?? "") ? <Note>Payment needs attention. Open Manage subscription to update your payment method. An unpaid renewal does not add allowance.</Note>
                 : Number(balance.deficit) > 0 ? <Note>Your allowance needs a billing review. Existing usage is preserved; contact support before continuing paid AI work.</Note> : null}
+              <View style={styles.row}>
+                {plan.portal && <Action label="Manage subscription" disabled={busy} onPress={() => billing("/api/billing/portal")} />}
+                {plan.checkout && <Action label="Refresh billing" disabled={busy} onPress={() => void perform(refreshBilling)} />}
+              </View>
             </Panel>
-            <View style={styles.row}>
-              {plan.portal && <Action label="Manage subscription" disabled={busy} onPress={() => billing("/api/billing/portal")} />}
-              {plan.checkout && <Action label="Refresh billing" disabled={busy} onPress={() => void perform(refreshBilling)} />}
-            </View>
             <Text style={styles.subheading}>Plans</Text>
-            <View style={profile.plans}>{plan.plans.filter(item => item.price > 0).map(item => <View key={item.id} style={profile.plan}><Panel>
-              <Text style={styles.subheading}>{item.name}</Text><Text style={profile.amount}>${item.price}<Text style={styles.note}> / month</Text></Text>
+            {plan.plans.filter(item => item.price > 0).map(item => <Panel key={item.id}>
+              <View style={styles.row}><Text style={styles.subheading}>{item.name}</Text>{item.id === plan.current && <Text style={profile.current}>Current plan</Text>}</View>
+              <Text style={profile.amount}>${item.price}<Text style={styles.note}> / month</Text></Text>
               <Note>${Number(item.allowance) / 1e9} monthly AI allowance</Note>
-              {item.id === plan.current && <Text style={profile.current}>Current plan</Text>}
-              {plan.canChange ? item.id === plan.nextPlan ? <Note>Selected for next renewal</Note> : <Action label="Choose for next renewal" disabled={busy || plan.changePending} onPress={() => void perform(async () => {
-                await client.request("/api/billing/change", { plan: item.id }); await readPlan(); setMessage(`${item.name} selected for next renewal. Your current allowance has not changed.`)
-              })} /> : plan.checkout && !["active", "past_due", "unpaid", "paused", "incomplete"].includes(plan.subscriptionStatus ?? "")
-                ? <Action label={plan.sandbox ? "Try sandbox checkout" : "Subscribe"} primary disabled={busy} onPress={() => billing("/api/billing/checkout", { plan: item.id })} />
-                : <Note>{plan.checkout ? "Manage your existing subscription first." : "Coming soon"}</Note>}
-            </Panel></View>)}</View>
+              <View style={styles.row}>
+                {plan.canChange ? item.id === plan.nextPlan ? <Note>Selected for next renewal</Note> : <Action label="Choose for next renewal" disabled={busy || plan.changePending} onPress={() => void perform(async () => {
+                  await client.request("/api/billing/change", { plan: item.id }); await readPlan(); setMessage(`${item.name} selected for next renewal. Your current allowance has not changed.`)
+                })} /> : plan.checkout && !["active", "past_due", "unpaid", "paused", "incomplete"].includes(plan.subscriptionStatus ?? "")
+                  ? <Action label={plan.sandbox ? "Try sandbox checkout" : "Subscribe"} primary disabled={busy} onPress={() => billing("/api/billing/checkout", { plan: item.id })} />
+                  : <Note>{plan.checkout ? "Manage your existing subscription first." : "Coming soon"}</Note>}
+              </View>
+            </Panel>)}
             <Note>{plan.sandbox ? "Stripe sandbox: use test payment details. No real payment is collected. Plan changes apply at the next renewal, with no charge today. Confirmed refunds reduce allowance; payment disputes can suspend it."
               : plan.development ? "Development account: usage is metered against test credit. Billing is not connected; no payment is collected."
               : plan.checkout ? "Manage your subscription and payment details securely through Stripe." : "Subscriptions are not available for purchase yet."}</Note>
           </>}
         </>}
+        {user && <View style={[styles.row, profile.leave]}><Action label="Sign out" icon="log-out-outline" disabled={busy} onPress={() => void perform(() => signOut(client, navigate))} /></View>}
       </View>
-    </View>
-  </ScrollView>
+    </ScrollView>
+  </View>
 }
 const profile = themedStyles(() => ({
-  navigation: { gap: 14 }, menu: { gap: 6, paddingVertical: 16 },
-  main: { flex: 1, minWidth: 0, gap: 18 }, plans: { flexDirection: "row", flexWrap: "wrap", gap: 14 },
-  plan: { flexGrow: 1, flexBasis: 210, minWidth: 0 }, amount: { fontSize: 23, fontWeight: "600", color: color.ink },
-  current: { color: color.accent, fontWeight: "600" }, installation: { gap: 14, borderTopWidth: 1, borderColor: color.border, paddingTop: 16 },
+  bar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 8, paddingVertical: 6, backgroundColor: color.surface, borderBottomWidth: 1, borderBottomColor: color.border },
+  back: { minWidth: 76, flexDirection: "row", alignItems: "center", gap: 2, paddingVertical: 6, paddingRight: 8 },
+  backText: { color: color.accent, fontSize: 15 },
+  title: { color: color.ink, fontSize: 15, fontWeight: "700" },
+  identity: { alignItems: "center", gap: 2, paddingVertical: 8 },
+  avatar: { width: 72, height: 72, borderRadius: 36, backgroundColor: color.bubbleOut, alignItems: "center", justifyContent: "center", marginBottom: 6 },
+  avatarText: { color: color.bubbleOutInk, fontSize: 28, fontWeight: "700" },
+  name: { color: color.ink, fontSize: 18, fontWeight: "700" },
+  email: { color: color.inkMuted, fontSize: 13 },
+  tabs: { flexDirection: "row", gap: 8, paddingVertical: 2 },
+  amount: { fontSize: 22, fontWeight: "600", color: color.ink },
+  current: { color: color.accent, fontWeight: "600", fontSize: 12 },
+  installation: { gap: 10, borderTopWidth: 1, borderColor: color.border, paddingTop: 12 },
+  leave: { paddingTop: 10 },
 }))
