@@ -61,8 +61,9 @@ the job installs `git archive` of one selected commit, including its worker and
 seed, and requires the installed npm lockfile to match that revision. Uncommitted
 runtime edits do not enter a run. Docker image IDs are pinned at job start.
 The launcher and Python lockfile must also match the pinned revision. Extracted
-runtime snapshots live under `.berry/webarena-runtimes/`, outside the agent-hidden
-benchmark results directory, so installed seed/MCP executables remain accessible.
+runtime snapshots live under `.berry/webarena-runtimes/` for the job's duration,
+outside the agent-hidden benchmark results directory, so installed seed/MCP
+executables remain accessible; the job removes its snapshot when it ends.
 
 ```sh
 bash bench/webarena-verified/run.sh --site shopping_admin -l 3

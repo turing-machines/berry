@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -295,6 +296,8 @@ def main():
                     rows.append(row)
                     write_json(output / "summary.json", summarize(rows))
                     print(json.dumps({key: value for key, value in row.items() if key != "berry"}), flush=True)
+        # The snapshot served the job's workers and the agents' MCP client; the results keep its identity in the manifest.
+        shutil.rmtree(runtime, ignore_errors=True)
         if any(row.get("error") for row in rows):
             sys.exit(1)
 
