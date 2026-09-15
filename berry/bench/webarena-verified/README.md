@@ -83,8 +83,9 @@ overrides. No second-look continuation or verifier feedback is injected.
 
 The task input contains only the objective, start URLs, site names and a response
 format contract. The agent chooses its own task type and success/error status.
-Expected answers, evaluator configuration, recordings and other attempts are
-hidden from its Computer filesystem. The agent uses normal browser tools;
+Expected answers, evaluator configuration, recordings, other attempts and the
+adapter itself, including its archived copy with the test accounts, are hidden
+from its Computer filesystem. The agent uses normal browser tools;
 UI sign-ins are prepared before the agent clock and excluded from the HAR; the
 Magento admin signs in through the benchmark's auto-login header, `username:password`
 on every admin request, which the recorded HAR therefore carries.

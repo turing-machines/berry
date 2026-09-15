@@ -56,6 +56,16 @@ class Runner(unittest.TestCase):
         self.assertEqual(run.auth_headers(benchmark, site, env), {benchmark.get_custom_auth_header_name(site): "admin:admin1234"})
         self.assertEqual(run.auth_headers(benchmark, WebArenaSite.REDDIT, config.get_environment(WebArenaSite.REDDIT)), {})
 
+    def test_the_archived_adapter_is_hidden_while_the_archived_seed_stays_visible(self):
+        config = run.WebArenaVerifiedConfig.from_file(run.HERE / "config.example.json")
+        runtime, output = Path("/runtime"), Path("/output")
+        hidden = run.hidden_paths(runtime, output, 2, config, run.HERE / "config.example.json")
+        # The agent of one attempt read the archived config.example.json and signed in with its test account (2026-09-15).
+        self.assertIn(runtime / "bench", hidden)
+        self.assertNotIn(runtime / "seed", hidden)
+        self.assertTrue(all(any(p.is_relative_to(h) for h in hidden) for p in (run.HERE / "config.example.json", config.test_data_file.resolve(), output / "1", output / "2")))
+        self.assertNotIn(output / "3", hidden)
+
     def test_official_grader_requires_network_evidence_and_hides_expected_values(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)

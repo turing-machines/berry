@@ -100,6 +100,17 @@ def auth_headers(benchmark, site, env):
     return {header: f"{credentials['username']}:{credentials['password']}"}
 
 
+def hidden_paths(runtime, output, attempts, config, config_path):
+    """What the agent's Computer never sees: this adapter and its archived copy (test accounts), the evaluator's Python
+    environment with the dataset, provider keys, and every attempt directory. The archived seed and MCP client stay visible."""
+    hidden = [HERE, runtime / "bench", Path(sys.prefix), ROOT.parent / ".env", ROOT / ".env",
+              *[output / str(k) for k in range(1, attempts + 1)]]
+    for path in (config.test_data_file.resolve(), config_path.resolve()):
+        if not any(path.is_relative_to(parent) for parent in hidden):
+            hidden.append(path)
+    return hidden
+
+
 def merge_hars(directory):
     pages, entries = [], []
     files = sorted(directory.glob("*.har"))
@@ -213,11 +224,7 @@ def main():
                     "bounds": {key: value for key, value in os.environ.items() if key in (
                         "BERRY_STEPS", "BERRY_MAX_OUTPUT", "BERRY_CONTEXT_TOKENS", "BERRY_CONTEXT_BYTES", "BERRY_REASONING_CHARS")}}
         write_json(output / "manifest.json", manifest)
-        hidden = [HERE, Path(sys.prefix), ROOT.parent / ".env", ROOT / ".env",
-                  *[output / str(k) for k in range(1, args.attempts + 1)]]
-        for path in (config.test_data_file.resolve(), args.config.resolve()):
-            if not any(path.is_relative_to(parent) for parent in hidden):
-                hidden.append(path)
+        hidden = hidden_paths(runtime, output, args.attempts, config, args.config)
         rows = []
         for attempt in range(1, args.attempts + 1):
             for task in tasks:
