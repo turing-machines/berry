@@ -49,7 +49,8 @@ test("a hosted browser receipt uses its composed driver door without exposing th
   const value = JSON.parse(new TextDecoder().decode(memory.get(result)!.data()))
   const token = /^wss:\/\/driver\.example\/machine\/fixture\/browser\/([^/]+)\/drive$/.exec(value.driver)?.[1]
   assert.ok(token)
-  assert.ok(String(value.automation).includes(`--cdp-endpoint '${value.driver}'`) && String(value.automation).includes("BERRY_MCP_CLIENT") && String(value.automation).includes("BERRY_BROWSER_SERVER"), "the receipt spells the line that starts the MCP browser client on this driver")
+  // The page's automation is a connection the machine makes itself; a computer that cannot run it leaves the page standing and the receipt saying why.
+  assert.match(String(value.automation?.error), /fixture cannot execute commands/)
   assert.ok(runtime.browsers.find(token, "drive"))
   assert.equal(runtime.browsers.find(token, "host"), undefined)
   assert.equal(value.host, undefined)

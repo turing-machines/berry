@@ -32,7 +32,8 @@ import type { Call, CallOptions } from "../world/call.ts"
 import type { MediaPeers } from "../world/media.ts"
 import { WebRtcPeers } from "../adapters/media/webrtc-peer.ts"
 import { ModelCatalog } from "../adapters/models/model-catalog.ts"
-import { appendValue } from "../processor/invocation.ts"
+import { appendValue, CALL_NAME } from "../processor/invocation.ts"
+import { PROCESSOR_TOOL_NAMES } from "../processor/tools.ts"
 import { ContextBindings } from "./context-bindings.ts"
 import { RuntimeCompatibility } from "./runtime-compatibility.ts"
 import { readContextDescriptor, routinesOf } from "../processor/context-descriptor.ts"
@@ -47,7 +48,8 @@ import { Build } from "./build.ts"
 import { pace, walls, wallsInARow, reserveOf } from "./governor.ts"
 import { Diagnostics } from "./diagnostics.ts"
 import { compileSeed, offeredBy } from "./seed.ts"
-import type { Tool } from "../processor/invocation.ts"
+import type { Tool, ToolInvocation } from "../processor/invocation.ts"
+import { requestId } from "../processor/record.ts"
 import type { ToolDefinition } from "../model.ts"
 import { readSource } from "./source.ts"
 import type { Computer } from "../world/computer.ts"
@@ -91,6 +93,8 @@ class Runtime {
   readonly browsers: Browsers
   readonly casts: Casts
   readonly #browserHost: ProcessBrowserHost | undefined
+  /** The machine's MCP connections: made by the model or by a page opening, listed and ended here. */
+  readonly mcp: Mcp
   readonly modelNames: readonly string[]
   readonly liveModelNames: readonly string[]
   readonly #calls: LiveCalls
@@ -127,12 +131,26 @@ class Runtime {
     if (!["http:", "https:"].includes(browserDoor.protocol) || browserDoor.username || browserDoor.password || browserDoor.search || browserDoor.hash) throw new Error("browser door must be an HTTP(S) base URL without credentials")
     this.casts = new Casts(displayOptions)
     this.#browserHost = options.browserCommand === undefined ? undefined : new ProcessBrowserHost(options.browserCommand, this.casts)
-    // The line that starts the machine's own MCP browser client on a driver, spelled for the Computer's shell, rides the open
-    // receipt: the model spawns it as given instead of probing the environment for its parts first (WebArena 2026-09-15:
-    // 17 of 24 attempts spent a generation on env before spawning).
-    const automation = (driver: string): string => process.platform === "win32" && options.computer === undefined
-      ? `& $env:BERRY_NODE $env:BERRY_MCP_CLIENT $env:BERRY_NODE $env:BERRY_BROWSER_SERVER --cdp-endpoint '${driver}' --output-dir .`
-      : `"$BERRY_NODE" "$BERRY_MCP_CLIENT" "$BERRY_NODE" "$BERRY_BROWSER_SERVER" --cdp-endpoint '${driver}' --output-dir .`
+    // MCP connections are the machine's: the server's shell line runs behind the installed client, spelled for the
+    // Computer's shell; the Computer base launches and ends the process, and the connection's tools stand as bindings
+    // while it does. The names the machine's own tools hold stay theirs. The browser connects the pinned Playwright
+    // server on its driver when a page opens (WebArena 2026-09-15: 17 of 24 attempts spent a generation probing env
+    // before spawning the client by hand, and every attempt framed its own stdin lines).
+    const windows = process.platform === "win32" && options.computer === undefined
+    let connected: Tool[] = []
+    this.mcp = new Mcp(
+      { launch: (id, command, signal) => this.#computerTools.launch(id, command, signal), end: id => this.#computerTools.end(id) },
+      command => windows ? `& $env:BERRY_NODE $env:BERRY_MCP_CLIENT ${command}` : `"$BERRY_NODE" "$BERRY_MCP_CLIENT" ${command}`,
+      () => [...connected.map(tool => tool.definition.name), ...PROCESSOR_TOOL_NAMES, CALL_NAME],
+      () => performance.now(),
+    )
+    const browserServer = (driver: string): string => windows
+      ? `$env:BERRY_NODE $env:BERRY_BROWSER_SERVER --cdp-endpoint '${driver}' --output-dir .`
+      : `"$BERRY_NODE" "$BERRY_BROWSER_SERVER" --cdp-endpoint '${driver}' --output-dir .`
+    const automation = {
+      connect: (driver: string, memory: Memory, invocation: ToolInvocation, signal?: AbortSignal) => this.mcp.connect(memory, requestId(invocation.request, invocation.slot), browserServer(driver), "browser", undefined, signal),
+      disconnect: (connection: string) => this.mcp.disconnect(connection),
+    }
     this.browsers = new Browsers({ ...displayOptions, door: browserDoor.href.replace(/\/$/, ""), automation,
       ...(this.#browserHost === undefined ? {} : { open: (session) => this.#browserHost!.open(session) }) })
 
@@ -246,7 +264,7 @@ class Runtime {
       entries: fileEntries,
       depth: fileDepth,
     }, worldFiles, { pdf: pdfText })
-    const connected: Tool[] = [
+    connected = [
       new MessageTool((...args) => machine.send(...args)),
       new LaunchTool((...args) => machine.launchFrom(...args)),
       this.browsers,
@@ -256,7 +274,7 @@ class Runtime {
         offered: (): ReadonlyMap<string, ToolDefinition> => offered,
       }),
       ...this.#computerTools.tools,
-      new Mcp(this.#computerTools, () => performance.now()),
+      this.mcp,
       ...fileTools.tools,
       new WebFetch({
         files,
@@ -284,6 +302,7 @@ class Runtime {
     const machine = new Machine({
       memory,
       heads,
+      connected: () => this.mcp.tools,
       model: (target, registers) => {
         const live = this.#calls.select(target, registers)
         if (live !== undefined) return live
@@ -364,6 +383,7 @@ class Runtime {
     this.browsers.shutdown()
     await this.#browserHost?.close()
     this.casts.shutdown()
+    await this.mcp.shutdown()
     await this.#computerTools.shutdown(force)
   }
 
@@ -434,6 +454,8 @@ export class Composition {
   get world(): World { return this.#current.world }
   get browsers(): Browsers { return this.#current.browsers }
   get casts(): Casts { return this.#current.casts }
+  /** The machine's MCP connections, made by the model or by a page opening. */
+  get mcp(): Mcp { return this.#current.mcp }
   get modelName(): string { return this.#current.modelName }
   get modelNames(): readonly string[] { return this.#current.modelNames }
   get liveModelNames(): readonly string[] { return this.#current.liveModelNames }

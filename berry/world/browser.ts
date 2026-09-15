@@ -14,8 +14,9 @@ export type BrowserOptions = Readonly<{
   door: string
   limit: number
   open?: (session: BrowserSession) => void
-  /** The shell line that starts this machine's MCP browser client on a driver, spelled for the Computer's shell. */
-  automation?: (driver: string) => string
+  /** The page's automation: a connection of the machine made on the driver when the page opens and ended when it
+   * closes; the open receipt carries the connection's receipt, or the failure that left the page without automation. */
+  automation?: Readonly<{ connect(driver: string, memory: Memory, invocation: ToolInvocation, signal?: AbortSignal): Promise<Json>; disconnect(connection: string): Promise<unknown> }>
 }>
 
 /** A browser target owns one host, one driver and one expiring human claim. */
@@ -25,6 +26,8 @@ export class BrowserSession {
   readonly url: string
   readonly hostToken: string
   readonly driveToken: string
+  /** The automation connection made when this page opened, ended with it. */
+  connection: string | undefined
   readonly #options: BrowserOptions
   #host: BrowserPeer | undefined
   #driver: BrowserPeer | undefined
@@ -191,7 +194,7 @@ export class Browsers implements Tool {
   readonly #sessions = new Map<string, BrowserSession>()
   readonly definition = {
     name: "browser",
-    description: "Open, list or close a browser on this machine. Glass shows its live page. Open returns a CDP WebSocket URL: drive the visible page with a CDP client or Playwright 1.60+ chromium.connectOverCDP(driver, {noDefaults:true}) through exec. Use the existing context and page; host-global browser operations are unavailable. Open also returns automation, the shell line that starts this machine's MCP browser client on that driver: spawn it as given. The host must connect within 15 seconds of the driver. Browser input is live outside interaction; record observations through ordinary tools. Sessions end on close or machine shutdown, and a disconnected driver must reconnect explicitly.",
+    description: "Open, list or close a browser on this machine. Glass shows its live page. Open returns a CDP WebSocket URL: drive the visible page with a CDP client or Playwright 1.60+ chromium.connectOverCDP(driver, {noDefaults:true}) through exec. Use the existing context and page; host-global browser operations are unavailable. Open connects the page's automation: the receipt's automation names the connection and the browser tools now offered by name (browser_snapshot, browser_click, browser_type, browser_navigate, browser_evaluate and the rest); call them directly, no process to start. Close ends the automation with the page. The host must connect within 15 seconds of the driver. Browser input is live outside interaction; record observations through ordinary tools. Sessions end on close or machine shutdown, and a disconnected driver must reconnect explicitly.",
     parameters: { type: "object", properties: { action: { enum: ["open", "list", "close"] }, url: { type: "string" }, title: { type: "string" }, session: { type: "string" } }, required: ["action"], additionalProperties: false },
   } as const
 
@@ -223,8 +226,10 @@ export class Browsers implements Tool {
   }
 
   close(id: string): void {
-    this.#sessions.get(id)?.close()
+    const session = this.#sessions.get(id)
+    session?.close()
     this.#sessions.delete(id)
+    if (session?.connection !== undefined) void this.#options.automation?.disconnect(session.connection).catch(() => undefined)
   }
 
   shutdown(): void {
@@ -243,7 +248,17 @@ export class Browsers implements Tool {
       const session = this.open(`${invocation.request}:${invocation.slot}`, args["url"], typeof args["title"] === "string" ? args["title"] : "Browser")
       if (session.managed) await session.ready(signal)
       const driver = `${this.#options.door.replace(/^http/, "ws")}/browser/${session.driveToken}/drive`
-      result = { ...session.snapshot(), driver, ...(this.#options.automation === undefined ? {} : { automation: this.#options.automation(driver) }) }
+      let automation: Json | undefined
+      if (this.#options.automation !== undefined) {
+        try {
+          automation = await this.#options.automation.connect(driver, memory, invocation, signal)
+          if (isJsonObject(automation) && typeof automation["connection"] === "string") session.connection = automation["connection"]
+        } catch (error) {
+          // The page stands without its automation; the receipt says why, and the model may connect a server itself.
+          automation = { error: error instanceof Error ? error.message : String(error) }
+        }
+      }
+      result = { ...session.snapshot(), driver, ...(automation === undefined ? {} : { automation }) }
     } else throw new Error("browser requires action open with url, list, or close with session")
     return appendValue(memory, result)
   }

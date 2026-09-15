@@ -10,40 +10,38 @@ Load the computer instructions before starting a process:
 
 Open the page the user will see with
 browser {action:"open",url:"https://example.com",title:"Research"}.
-Keep the receipt's id, driver WebSocket URL and automation line. The id selects
-the session for browser {action:"close",session:"<id>"}; the driver URL connects
-automation; automation is the exact spawn command for this machine's shell.
-Neither is a CDP targetId or sessionId. The Browser panel shows the live page.
-connected:true in browser {action:"list"} establishes the browser host connection.
-The initial connected:false can precede host startup; it does not describe MCP
-readiness. A driver waits at most 15 seconds for the host. Cloud starts the browser
-on its worker; Desktop mounts its local page when the panel is open. Inspect the
-session's error if connection fails. One session accepts one driver at a time.
+Opening a page connects its automation: the receipt's automation names the
+connection and the browser tools now offered by name, such as browser_snapshot,
+browser_navigate, browser_click, browser_type and browser_evaluate. Call them
+directly, as any tool; nothing is started by hand. The receipt's id selects the
+session for browser {action:"close",session:"<id>"}, which ends the automation
+with the page; the driver URL is the page's, not a CDP targetId or sessionId.
+The Browser panel shows the live page. connected:true in browser {action:"list"}
+establishes the browser host connection; the initial connected:false can precede
+host startup. Cloud starts the browser on its worker; Desktop mounts its local
+page when the panel is open. Inspect the session's error if connection fails, and
+automation.error if the page stands without its tools. One session accepts one
+driver at a time.
 
-Start the installed client once with spawn and the receipt's automation line.
-Keep its process handle. Use mcp with that process for all protocol requests:
-
-- {process} lists the catalog; follow nextCursor with {process,cursor}.
-- {process,describe:"browser_click"} returns the running server's schema.
-- {process,tool:"browser_click",args:{...}} calls the foreign tool.
-
-The MCP module assigns request IDs and waits for the matching reply across output
-pauses. It never resends a request. Inspect ok and result.isError. indeterminate
-means the action may have happened and the connection was stopped; start a new
-client and inspect the actual page before repeating a mutation.
-
-Use the running catalog's argument names and fresh element references, such as
-e12, from browser_snapshot. Protocol readiness does not establish page readiness.
-For extraction, browser_evaluate with filename saves its returned object or array
-as plain JSON. For example:
+Each call's receipt carries ok and the foreign result: inspect result.isError.
+indeterminate means the action may have happened and the connection ended; open
+the page again and inspect it before repeating a mutation. A reply names path and
+bytes for its complete JSON result, artifacts, the absolute paths of the files the
+result links, and their text in artifactText when it fits; read a file by path
+only when it does not. Use fresh element references, such as e12, from
+browser_snapshot: navigation and DOM changes invalidate them.
+For extraction, browser_evaluate with filename saves its returned object or
+array as plain JSON. For example:
 ```json
-{"process":"<process>","tool":"browser_evaluate","args":{"function":"() => ({title: document.title, url: location.href})","filename":"page-data.json"}}
+{"function":"() => ({title: document.title, url: location.href})","filename":"page-data.json"}
 ```
 Analyze that saved file directly. Preserve collected source text; derived fields
 belong beside it. For small diagnostics, omit filename and use the inline result.
 
-stop ends the client and its MCP server. Leave the user's page open for
-inspection unless asked to close it with browser {action:"close",session:"<id>"}.
+Any other MCP server connects the same way: mcp {action:"connect",command:"<the
+server's shell line>",name:"<name>"} starts it, records its catalog and offers its
+tools by name until mcp {action:"disconnect",connection:"<id>"}. Leave the user's
+page open for inspection unless asked to close it.
 
 Use the browser's ready operations:
 - browser_snapshot reads the accessible page structure and element references.

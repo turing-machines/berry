@@ -792,6 +792,11 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     const connected = tools.addressed(address)
     bindings.set(address.toString(), connected ?? { address, definition: routineDefinition(readContextDescriptor(memory, address)) })
   }
+  // A connection's tools stand where connections are made: a frame that offers a connecting tool offers the tools of
+  // every standing connection, by their own names and addresses, and a frame without one never sees them.
+  if ([...bindings.values()].some(binding => tools.addressed(binding.address)?.connects === true)) {
+    for (const binding of tools.bindings) if (binding.connection !== undefined) bindings.set(binding.address.toString(), binding)
+  }
   const byName = new Map<string, typeof contexts>()
   for (const binding of bindings.values()) byName.set(binding.definition.name, [...(byName.get(binding.definition.name) ?? []), binding])
   const conflicts = [...byName].filter(([name, candidates]) => candidates.length > 1 || name === CALL_NAME)

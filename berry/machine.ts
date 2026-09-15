@@ -69,6 +69,8 @@ export type MachineOptions = Readonly<{
   /** The pictures scroll: bytes of pictures a window shows, newest first; the composition ties it to the byte bound. */
   mediaBytes?: number
   tools?: readonly Tool[]
+  /** The tools the machine's standing connections bring, read as they stand. */
+  connected?: () => readonly Tool[]
   observe?: MachineObserver
   yield?: (signal?: AbortSignal) => Promise<void>
   frameSteps?: number
@@ -242,7 +244,7 @@ export class Machine {
     this.#frameSteps = options.frameSteps
     this.#clock = options.clock
     this.#utcNow = options.utcNow
-    this.#processor = new Processor(options.memory, { resultBytes: options.resultBytes, ...(options.inspection === undefined ? {} : { inspection: options.inspection }), ...(options.mediaBytes === undefined ? {} : { mediaBytes: options.mediaBytes }), ...(options.tools === undefined ? {} : { tools: options.tools }), ...(options.observe === undefined ? {} : { observe: options.observe }) })
+    this.#processor = new Processor(options.memory, { resultBytes: options.resultBytes, ...(options.connected === undefined ? {} : { connected: options.connected }), ...(options.inspection === undefined ? {} : { inspection: options.inspection }), ...(options.mediaBytes === undefined ? {} : { mediaBytes: options.mediaBytes }), ...(options.tools === undefined ? {} : { tools: options.tools }), ...(options.observe === undefined ? {} : { observe: options.observe }) })
     this.#tree = new ExecutionTree(this.#processor)
   }
 

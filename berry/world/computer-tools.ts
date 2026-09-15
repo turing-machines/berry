@@ -174,6 +174,25 @@ export class ComputerTools {
     return this.#revived
   }
 
+  /** A process the machine starts for one of its own modules (a protocol connection), launched and journaled as a
+   * spawned one is and held in the ledger under its id: the same process table, the same journal, the same end. */
+  async launch(id: string, command: string, signal?: AbortSignal): Promise<ProcessAttachment> {
+    await this.#revived
+    if (this.#attachments.has(id)) throw new Error(`process already stands: ${id}`)
+    const attachment = await this.#launch(id, "spawn", { command }, signal)
+    this.#attachments.set(id, attachment)
+    return attachment
+  }
+
+  /** The ordinary end of a process, as stop gives it: stopped, settled, its exit delivered once. */
+  async end(id: string): Promise<Observation> {
+    return this.withProcess(id, async (attachment, held) => {
+      const observation = await attachment.stop()
+      this.#settle(held, "exited")
+      return observation
+    })
+  }
+
   /** One consumer holds a process's input and output cursor for an operation.
    * Protocol modules compose these same atoms without owning another reader. */
   async withProcess<T>(name: string, operation: (attachment: ProcessAttachment, id: string) => Promise<T>): Promise<T> {

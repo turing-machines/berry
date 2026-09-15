@@ -238,7 +238,7 @@ export class McpClient {
       if (!(typeof candidate === "string" && candidate.length > 0 && candidate.length <= 128) && !(typeof candidate === "number" && Number.isSafeInteger(candidate))) throw new Error("id must be a short nonempty string or safe integer")
       id = candidate!
       if (this.ended) throw this.#failure ?? new Error("MCP session is closed")
-      if (Object.keys(input).some(key => !["id", "tool", "args", "describe", "cursor", "timeoutMs"].includes(key))) throw new Error("Allowed fields: id, tool, args, describe, cursor, timeoutMs")
+      if (Object.keys(input).some(key => !["id", "tool", "args", "describe", "cursor", "timeoutMs", "catalog"].includes(key))) throw new Error("Allowed fields: id, tool, args, describe, cursor, timeoutMs, catalog")
       const timeout = input["timeoutMs"] ?? 50_000
       if (typeof timeout !== "number" || !Number.isSafeInteger(timeout) || timeout < 1 || timeout > 300_000) throw new Error("timeoutMs must be an integer in 1..300000")
       const tool = input["tool"], describe = input["describe"]
@@ -248,6 +248,8 @@ export class McpClient {
       if (typeof cursor !== "number" || !Number.isSafeInteger(cursor) || cursor < 0 || ((tool !== undefined || describe !== undefined) && input["cursor"] !== undefined)) throw new Error("cursor is a nonnegative integer for catalog listing only")
       const deadline = Date.now() + timeout
       const tools = await this.#tools(deadline)
+      // The whole catalog as declared, for the machine that binds the server's tools; the model reads the paged listing.
+      if (input["catalog"] === true) return { id, ok: true, result: { tools: tools.map(item => ({ name: item["name"]!, description: item["description"] ?? null, inputSchema: item["inputSchema"] ?? null })) } }
       if (tool === undefined && describe === undefined) {
         const page: Json[] = []
         for (const item of tools.slice(cursor)) {

@@ -147,6 +147,10 @@ export type Window = Readonly<{ kind: "lines" | "bytes"; start: number; end?: nu
 
 export interface Tool {
   readonly definition: ToolDefinition
+  /** The connection this tool came with: it is offered where connections are made and retires with the connection. */
+  readonly connection?: string
+  /** A tool that makes connections: where it is offered, the tools of the standing connections are offered too. */
+  readonly connects?: true
   execute(memory: Memory, invocation: ToolInvocation, signal?: AbortSignal): Promise<Address>
   /** The window the given arguments ask for; absent when the whole value was requested. */
   window?(args: Json | undefined, resultBytes: number): Window | undefined
@@ -155,33 +159,62 @@ export interface Tool {
 type ToolBinding = Readonly<{
   address: Address
   definition: ToolDefinition
+  connection?: string
+  connects?: true
   execute: Tool["execute"]
   window?: Tool["window"]
 }>
 
-export class ToolSet {
-  readonly bindings: readonly ToolBinding[]
+const bindTool = (memory: Memory, tool: Tool): ToolBinding => {
+  const definition = toolDefinition({
+    description: tool.definition.description,
+    name: tool.definition.name,
+    parameters: tool.definition.parameters,
+  }, "tool definition")
+  if (definition.name === CALL_NAME) throw new Error(`${definition.name} is a processor projection`)
+  return Object.freeze({
+    address: toolDefinitionAddress(memory, definition),
+    definition,
+    ...(tool.connection === undefined ? {} : { connection: tool.connection }),
+    ...(tool.connects === true ? { connects: true as const } : {}),
+    execute: tool.execute.bind(tool),
+    ...(tool.window === undefined ? {} : { window: tool.window.bind(tool) }),
+  })
+}
 
-  constructor(memory: Memory, tools: readonly Tool[]) {
+/** The machine's tools, bound once, and the tools its standing connections bring, bound as they stand: a connected tool
+ * is a binding like any other, addressed by its definition, and is gone when its connection is; a connected name that
+ * collides with a standing one stays unbound, first come first bound, and the connection's receipt names it. */
+export class ToolSet {
+  readonly #memory: Memory
+  readonly #standing: readonly ToolBinding[]
+  readonly #connected: () => readonly Tool[]
+  readonly #bound = new WeakMap<Tool, ToolBinding>()
+
+  constructor(memory: Memory, tools: readonly Tool[], connected: () => readonly Tool[] = () => []) {
+    this.#memory = memory
+    this.#connected = connected
     const names = new Set<string>()
-    this.bindings = Object.freeze(tools.map((tool): ToolBinding => {
-      const definition = toolDefinition({
-        description: tool.definition.description,
-        name: tool.definition.name,
-        parameters: tool.definition.parameters,
-      }, "tool definition")
-      const address = toolDefinitionAddress(memory, definition)
-      const { name } = definition
-      if (name === CALL_NAME) throw new Error(`${name} is a processor projection`)
-      if (names.has(name)) throw new Error(`duplicate tool name: ${name}`)
-      names.add(name)
-      return Object.freeze({
-        address,
-        definition,
-        execute: tool.execute.bind(tool),
-        ...(tool.window === undefined ? {} : { window: tool.window.bind(tool) }),
-      })
+    this.#standing = Object.freeze(tools.map((tool): ToolBinding => {
+      if (tool.connection !== undefined) throw new Error(`${tool.definition.name} is a connected tool; connected tools stand through the connections, not the machine's own list`)
+      const binding = bindTool(memory, tool)
+      if (names.has(binding.definition.name)) throw new Error(`duplicate tool name: ${binding.definition.name}`)
+      names.add(binding.definition.name)
+      return binding
     }))
+  }
+
+  get bindings(): readonly ToolBinding[] {
+    const names = new Set(this.#standing.map((binding) => binding.definition.name))
+    const bindings = [...this.#standing]
+    for (const tool of this.#connected()) {
+      if (names.has(tool.definition.name)) continue
+      let binding = this.#bound.get(tool)
+      if (binding === undefined) { binding = bindTool(this.#memory, tool); this.#bound.set(tool, binding) }
+      names.add(binding.definition.name)
+      bindings.push(binding)
+    }
+    return bindings
   }
 
   named(name: string): ToolBinding | undefined {

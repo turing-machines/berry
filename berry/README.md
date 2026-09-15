@@ -577,15 +577,16 @@ Hosts with separate guest and Glass network paths can supply `BERRY_BROWSER_DOOR
 as the HTTP(S) base URL for driver receipts. It must have no credentials, query
 or fragment. Session capability checks still apply at the destination.
 The generic [stdio MCP client](seed/mcp/client.ts) and pinned
-`@playwright/mcp@0.0.79` server are supplied with the installation. Composition
-exposes their executable paths as `BERRY_MCP_CLIENT` and `BERRY_BROWSER_SERVER`
-on Computer. `spawn` runs `node "$BERRY_MCP_CLIENT" node "$BERRY_BROWSER_SERVER"
---cdp-endpoint '<driver URL>' --output-dir .`. `stdin` sends catalog, describe and tool-call
-requests to that persistent process; `stop` disconnects it. The MCP client writes
-image/audio content and every result to ordinary workspace files for `read_file`;
-only results up to 48 KiB also appear inline. For datasets, `browser_evaluate`
-with `filename` writes plain JSON directly. `browser_snapshot` with `filename`
-writes a readable snapshot instead of wrapping it inside JSON text.
+`@playwright/mcp@0.0.79` server are supplied with the installation. Opening a
+browser connects the server on the page's driver: the open receipt names the
+connection and the browser tools now offered by name (`browser_snapshot`,
+`browser_click`, `browser_evaluate` and the rest), and closing the page
+disconnects them. Any other MCP server connects with `mcp {action:"connect",
+command:"<its shell line>"}`, which records its catalog as a Block and offers
+its tools until `mcp {action:"disconnect"}`. Every call's receipt carries the
+foreign result with `path` and `bytes` of the saved JSON, `artifacts` and their
+`artifactText`; results up to 48 KiB also appear inline. For datasets,
+`browser_evaluate` with `filename` writes plain JSON directly.
 MCP is a user-space program, not a Machine operation or tool registry. The agent
 does not install or write driver code.
 

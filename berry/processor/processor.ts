@@ -64,6 +64,8 @@ export type ProcessorOptions = Readonly<{
   /** The pictures scroll: the bytes of pictures a window shows, newest first; default MEDIA_WINDOW_BYTES. */
   mediaBytes?: number
   tools?: readonly Tool[]
+  /** The tools the machine's standing connections bring, read as they stand. */
+  connected?: () => readonly Tool[]
   observe?: ProcessorObserver
 }>
 
@@ -121,7 +123,7 @@ export class Processor {
     this.#resultBytes = options.resultBytes
     this.#mediaBytes = options.mediaBytes ?? MEDIA_WINDOW_BYTES
     if (!Number.isSafeInteger(this.#mediaBytes) || this.#mediaBytes < 0) throw new Error("mediaBytes must be a non-negative integer")
-    this.#tools = new ToolSet(memory, [...processorTools(options.resultBytes, options.inspection), ...(options.tools ?? [])])
+    this.#tools = new ToolSet(memory, [...processorTools(options.resultBytes, options.inspection), ...(options.tools ?? [])], options.connected)
     this.#execution = new ExecutionIndex(memory, this.#tools)
     this.#observe = observeSafely(options.observe)
   }

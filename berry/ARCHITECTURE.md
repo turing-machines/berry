@@ -3106,28 +3106,35 @@ control; it is not machine history. The browser-work source owns browser
 operation instructions and the direct browser tool edge; screen-work owns
 application publication and interaction teaching. Browser automation uses the
 pinned Playwright MCP server over a generic stdio client program in seed/mcp.
-Composition supplies executable paths BERRY_MCP_CLIENT and BERRY_BROWSER_SERVER
-to Computer. Ordinary spawn and stop launch and end that process;
-loading the descriptor does not start it or install software. The client discovers
-the foreign catalog, describes schemas and dispatches serial MCP calls in one
-persistent session. Foreign tools never become machine bindings. The client's
-JSON-line interface uses the existing owned, journaled stdio channel.
-The separate world/mcp module aggregates ComputerTools and ProcessAttachment's
-write/observe/stop atoms through exclusive access. It assigns the invocation's
+An MCP connection is an object of the machine. `mcp connect` takes the server's
+own shell line, runs it behind the installed client through the Computer base,
+which launches, journals and ends the process as it does a spawned one, reads
+the server's catalog through the client and records it as a Block, and binds
+every declared tool by its own name for as long as the connection stands. A
+bound tool is a binding like the machine's own, addressed by its definition;
+the record names each call by that address and the catalog by its own, so an
+inspector reads the call without the process. A connected name that collides
+with a standing one stays unbound and the connection's receipt says so. A frame
+offers the tools of every standing connection where it offers the connecting
+tool, and never elsewhere; a connection ends with `mcp disconnect`, with its
+process, or with the machine's shutdown, and nothing of an ended connection is
+offered. Opening a browser connects the pinned server on the page's driver and
+closing the page disconnects it; the model starts nothing by hand and frames no
+protocol. The world/mcp module aggregates ComputerTools and ProcessAttachment's
+write/observe/stop atoms through exclusive access: it assigns the request's
 identity, frames the request, waits through output pauses for its matching reply
 under one deadline, and never replays an uncertain dispatch. One graph request
 shares one effect. Truncated, lost or timed-out responses close that connection
 and report an indeterminate outcome. No second process table, event reader,
-launch implementation or shell is introduced. Foreign names are literal;
-schema lookup uses the explicit describe field, never a guessed tool alias.
+launch implementation or shell is introduced; foreign names are literal.
 Image/audio payloads become ordinary
 workspace files. Every call result, including a small one, is saved as complete
 JSON with exact text and binary file references; its reply carries the path and
 byte count separately from the foreign result. Oversized results project only
 a preview. Analysis reads saved bytes instead of having the model transcribe
 an observed dataset. These files do not enter Memory until an ordinary file read.
-Inline MCP output is limited to 4 KiB, leaving room for the enclosing Computer
-receipt. Browser source uses Playwright's native filename option for snapshots
+Inline MCP output is limited to 48 KiB, half the enclosing Computer receipt's
+inline bound. Browser source uses Playwright's native filename option for snapshots
 and evaluation results: extraction writes plain JSON directly, without parsing
 vendor prose sections or reconstructing data from the model window.
 Requests, responses, catalog traversal and shutdown have finite bounds. A timeout
