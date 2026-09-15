@@ -181,6 +181,15 @@ export interface Model {
  * imply a persistent, duplex connection. */
 export type ModelInteraction = "request" | "live"
 
+/** A retry budget ended without a model response. Raw transport evidence stays
+ * in the cause; machine and client projections receive a stable explanation. */
+export class ModelUnavailable extends Error {
+  constructor(cause: unknown) {
+    super("The AI service is temporarily unavailable. Please try again shortly.", { cause })
+    this.name = "ModelUnavailable"
+  }
+}
+
 /** A reviewed public failure code, separate from private SDK diagnostics. */
 export class LiveFault extends Error {
   readonly code: string

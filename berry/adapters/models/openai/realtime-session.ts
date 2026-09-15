@@ -168,7 +168,8 @@ export class OpenAIRealtimeSession implements LiveSession {
           const held = this.#inputs.get(id)!
           if (held.text === undefined) break
           this.#queue.shift()
-          held.address = await this.#options.onInput(held.text)
+          // A transcript the record refuses is dropped, never a hangup; the provider keeps what was said.
+          try { held.address = await this.#options.onInput(held.text) } catch { this.#inputs.delete(id); continue }
           if (this.#ended) return
           if (!held.address || [...this.#inputs.values()].some(other => other !== held && other.address === held.address)) throw new Error("Speech ingress must return a unique input-event address")
         }

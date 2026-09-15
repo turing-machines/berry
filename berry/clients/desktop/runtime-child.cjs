@@ -35,7 +35,6 @@ async function boot(configuration) {
   await new Promise((resolve, reject) => reservation.close(error => error ? reject(error) : resolve()))
   phase = "compose-machine"
   runtime = new Composition({ catalog, services: { default: { mode: "cloud", gateway: configuration.gateway, token: configuration.credentials.BERRY_CLOUD_TOKEN } }, processLifetime: "machine", environment: {
-    BERRY_MODEL_ATTEMPTS: "3", BERRY_MODEL_TIMEOUT_MS: "300000", BERRY_MODEL_PATIENCE_MS: "30000",
     BERRY_DIR: join(configuration.directory, "state"), BERRY_WORKSPACE: join(configuration.directory, "workspace"),
     BERRY_MODEL: configuration.model, BERRY_PORT: String(port), BERRY_WEB: "off", BERRY_COMPUTER_UNSAFE: "1",
     LOG: "info", LOG_FILE: join(configuration.directory, "runtime.log"),

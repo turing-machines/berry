@@ -160,6 +160,34 @@ test("transport projects a durable session chip and reads its feed through the o
   } finally { await server.close(); await f.world.shutdown() }
 })
 
+test("a root model failure is not projected into an independent session feed", { timeout: 5000 }, async () => {
+  let failed = false, turns = 0, rootTurns = 0
+  const f = await fixture(async name => {
+    if (name === "worker") { turns++; return parked }
+    rootTurns++
+    if (failed) throw new Error("root-only failure")
+    return parked
+  })
+  const server = new BerryServer({ world: f.world })
+  await server.listen(0, "127.0.0.1")
+  const base = `http://127.0.0.1:${server.address()!.port}`
+  try {
+    const sessid = await f.world.launch(f.worker, appendValue(f.memory, {}))
+    await until(() => turns === 1 && rootTurns === 1 && !f.world.working())
+    await f.finish(sessid)
+    await f.world.interrupt()
+    await until(() => !f.world.busy)
+    failed = true
+    await f.world.accept([{ kind: "text", text: "Trigger root failure" }])
+    await until(() => f.world.failure !== undefined)
+    const root = await (await fetch(`${base}/state`)).json() as StatePage
+    const child = await (await fetch(`${base}/state?sessid=${sessid}`)).json() as StatePage
+    assert.equal(root.failure, "root-only failure")
+    assert.equal(child.failure, undefined, "the root run's failure is the root's own")
+    assert.equal(child.status, "terminal")
+  } finally { await server.close(); await f.world.shutdown() }
+})
+
 test("session admission bounds residency without charging ended history or mutating a rejected launch", { timeout: 5000 }, async () => {
   let turns = 0
   const f = (await fixture(async name => name === "root" ? ScriptedModel.say("Chat") : (++turns, parked), 20, 2))

@@ -18,12 +18,13 @@ type Options = Readonly<{
  * its name, the name and transport code of its cause, its status and its request identity; never a message. */
 const modelError = (error: unknown): Readonly<Record<string, unknown>> => {
   if (!(error instanceof Error)) return { name: "UnknownError" }
+  const transport = "status" in error ? error : error.cause instanceof Error ? error.cause : error
   return {
     name: error.name,
     ...(error.cause instanceof Error ? { causeName: error.cause.name } : {}),
     ...(error.cause instanceof Error && "code" in error.cause && typeof error.cause.code === "string" && /^(?:UND_ERR_[A-Z_]+|E[A-Z]+)$/.test(error.cause.code) ? { causeCode: error.cause.code } : {}),
-    ...("status" in error && typeof error.status === "number" ? { status: error.status } : {}),
-    ...("requestID" in error && typeof error.requestID === "string" ? { requestId: error.requestID } : {}),
+    ...("status" in transport && typeof transport.status === "number" ? { status: transport.status } : {}),
+    ...("requestID" in transport && typeof transport.requestID === "string" ? { requestId: transport.requestID } : {}),
   }
 }
 

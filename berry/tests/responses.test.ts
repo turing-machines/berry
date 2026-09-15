@@ -5,11 +5,59 @@ import { responsesGeneration, responsesInput } from "../adapters/models/response
 import { ResponsesModel } from "../adapters/models/responses/responses-model.ts"
 import type { Context } from "../model.ts"
 import { addressLabel } from "../model.ts"
+import { ModelUnavailable } from "../model.ts"
 
 const identity = { provider: "openrouter" as const, model: "fixture", endpoint: "https://provider.invalid/v1", modalities: { input: ["text", "image"] as const, output: ["text"] as const } }
 const message = { type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "partial" }] }
 const call = { type: "function_call", call_id: "native", status: "completed", name: "store", arguments: '{"value":1}' }
 const response = (value: unknown) => responsesGeneration(identity, value as Response)
+
+test("empty gateway failures remain one generation until recovery; exhaustion is safe to display", { timeout: 10000 }, async () => {
+  const context: Context = { request: "gateway", system: "instructions", messages: [], tools: [], addresses: [] }
+  const keys: string[] = []
+  const create = (maxAttempts: number, patienceMs?: number) => new ResponsesModel({ ...identity, key: "fixture", maxOutput: 8,
+    maxRequestBytes: 100000, maxAttempts, timeoutMs: 1000, ...(patienceMs === undefined ? {} : { patienceMs }),
+    fetch: async (_url, options) => {
+      keys.push(new Headers(options?.headers).get("idempotency-key")!)
+      if (keys.length <= 3) return new Response(null, { status: 502 })
+      return new Response(JSON.stringify({ id: "ok", status: "completed", output: [message] }), { headers: { "content-type": "application/json" } })
+    },
+  })
+  assert.equal((await create(4).generate(context)).finishReason, "stop")
+  assert.equal(keys.length, 4)
+  assert.equal(new Set(keys).size, 1, "retries cannot mint new paid operations")
+  keys.length = 0
+  await assert.rejects(create(12, 1).generate(context), error => {
+    assert.ok(error instanceof ModelUnavailable)
+    assert.doesNotMatch(error.message, /502|no body/)
+    assert.match(String(error.cause), /502/)
+    return true
+  })
+  assert.equal(keys.length, 1, "the remaining patience cannot accommodate another delay")
+})
+
+test("retry respects the provider minimum and cancellation interrupts its wait", async () => {
+  const context: Context = { request: "retry-after", system: "instructions", messages: [], tools: [], addresses: [] }
+  let attempts = 0
+  const model = new ResponsesModel({ ...identity, key: "fixture", maxOutput: 8, maxRequestBytes: 100000,
+    maxAttempts: 12, timeoutMs: 1000, patienceMs: 1000, fetch: async () => {
+      attempts++
+      return new Response(null, { status: 503, headers: { "retry-after": "60" } })
+    },
+  })
+  await assert.rejects(model.generate(context), ModelUnavailable)
+  assert.equal(attempts, 1, "cannot retry sooner than Retry-After or beyond patience")
+  const controller = new AbortController()
+  const waiting = new ResponsesModel({ ...identity, key: "fixture", maxOutput: 8, maxRequestBytes: 100000,
+    maxAttempts: 12, timeoutMs: 1000, patienceMs: 60000, fetch: async () => {
+      attempts++
+      setTimeout(() => controller.abort(), 20)
+      return new Response(null, { status: 502 })
+    },
+  })
+  await assert.rejects(waiting.generate(context, controller.signal), error => (error as Error).name === "AbortError")
+  assert.equal(attempts, 2)
+})
 
 test("generation transport retries preserve an operation ID and explicit non-retryable errors stop", async () => {
   const context: Context = { request: "identity", system: "instructions", messages: [], tools: [], addresses: [] }
@@ -137,7 +185,7 @@ test("Responses replay drops incompatible content and preserves native phase for
     assert.equal(body.store, false)
     return new globalThis.Response(JSON.stringify({ status: "failed", error: { code: "server_error" } }), { headers: { "content-type": "application/json" } })
   } })
-  await assert.rejects(model.generate(context), /Responses error: server_error/)
+  await assert.rejects(model.generate(context), error => error instanceof ModelUnavailable && /Responses error: server_error/.test(String((error.cause as Error).message)))
   assert.equal(requests, 1)
 })
 

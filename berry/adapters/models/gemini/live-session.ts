@@ -351,7 +351,10 @@ export class GeminiLiveSession implements LiveSession {
     if (!this.#inputText.trim()) { this.#inputText = ""; return }
     const text = this.#inputText
     this.#inputText = ""
-    const address = await this.#options.onInput(text)
+    // Words the record refuses (a barrier, a closing call) are dropped, never a hangup: the provider keeps its own
+    // context of what was said and the session keeps listening.
+    let address: string
+    try { address = await this.#options.onInput(text) } catch { this.#dropped += 1; return }
     if (this.#ended) throw this.#ended
     if (!address || this.#heard.has(address)) throw new Error("Gemini speech ingress must return a unique input-event address")
     if (this.#heard.size >= 2048) throw new Error("Gemini speech context bound exceeded")

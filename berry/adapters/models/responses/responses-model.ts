@@ -4,12 +4,13 @@ import type { Response, ResponseCreateParamsNonStreaming } from "openai/resource
 import { setTimeout as delay } from "node:timers/promises"
 import { isJsonObject, type Json } from "../../../utils/json.ts"
 import type { Logger, WireSink } from "../../../utils/log.ts"
-import { REASONING_EFFORTS, contextInstructions, type AddressFormat, type ReasoningEffort, type Context, type Generation, type Model, type GenerationOptions, REASONING_WALL_REASON, REASONING_WALL_CAUSE } from "../../../model.ts"
+import { REASONING_EFFORTS, contextInstructions, type AddressFormat, type ReasoningEffort, type Context, type Generation, type Model, type GenerationOptions, REASONING_WALL_REASON, REASONING_WALL_CAUSE, ModelUnavailable } from "../../../model.ts"
 import { assertRequestBytes, responsesGeneration, responsesInput, responsesTool, ResponsesError, type ResponsesIdentity, GENERATION_WALL, STREAM_IDLE } from "./responses-codec.ts"
 import { observeGeneration } from "../model-diagnostics.ts"
 import { ResponsesMedia } from "./responses-media.ts"
 import type { ModalityDefinition } from "../../../model.ts"
 import { ResponsesDialect } from "./responses-dialect.ts"
+import { RetryBackoff } from "./retry-backoff.ts"
 
 /** The wall's word: the rejection a wall-cut generation carries, spelled letter for letter as processor/processor.ts
  * names REASONING_WALL_REASON from the model contract; the processor counts it as a spiral. */
@@ -74,8 +75,6 @@ const explicitSchema = (schema: Json): Json => {
   out["type"] = unique.length === 1 ? unique[0]! : unique
   return out
 }
-
-const BACKOFF_CAP_MS = 30_000
 
 /** A failure the next attempt may outlive: the router found no endpoint, the host is rate limited or failing, the
  * request timed out or the connection broke. The SDK's own retries are off: this loop is the one retry mechanism. */
@@ -181,6 +180,7 @@ export class ResponsesModel implements Model {
       // 2026-09-10: a look's retries, patient for the whole deadline, ran 480 s past the run's end into the kill).
       const patience = Math.min(options.patienceMs === undefined || options.patienceMs <= 0 ? Infinity : options.patienceMs, generation?.generationWallMs ?? Infinity)
       const started = performance.now()
+      const backoff = new RetryBackoff()
       for (let attempt = 1; ; attempt++) {
         try {
           const client = this.#client.withOptions({ fetch })
@@ -194,8 +194,12 @@ export class ResponsesModel implements Model {
           return { completion, generation: withUsage(responsesGeneration(this.#identity, completion, dialect), completion) }
         } catch (error) {
           const reason = retryReason(error, options.provider)
-          const waitMs = Math.min(500 * 2 ** (attempt - 1), BACKOFF_CAP_MS)
-          if (reason === undefined || signal?.aborted === true || attempt >= options.maxAttempts || (Number.isFinite(patience) && performance.now() - started + waitMs > patience)) throw error
+          if (signal?.aborted === true) throw error
+          const waitMs = backoff.delay(attempt, error instanceof OpenAI.APIError ? error.headers : undefined)
+          if (reason === undefined || attempt >= options.maxAttempts || (Number.isFinite(patience) && performance.now() - started + waitMs > patience)) {
+            if (reason !== undefined) throw new ModelUnavailable(error)
+            throw error
+          }
           log.warn("model.retry", { attempt, maxAttempts: options.maxAttempts, reason, waitMs, patienceMs: patience })
           await delay(waitMs, undefined, signal === undefined ? undefined : { signal })
         }

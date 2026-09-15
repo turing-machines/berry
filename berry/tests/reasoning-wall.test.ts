@@ -3,7 +3,7 @@ import OpenAI from "openai"
 import test from "node:test"
 import { ResponsesModel } from "../adapters/models/responses/responses-model.ts"
 import type { Context } from "../model.ts"
-import { REASONING_WALL_REASON, REASONING_WALL_CAUSE } from "../model.ts"
+import { ModelUnavailable, REASONING_WALL_REASON, REASONING_WALL_CAUSE } from "../model.ts"
 import { LogConfig, Logger } from "../utils/log.ts"
 
 const context: Context = { request: "r", system: "S", messages: [{ role: "user", content: [{ kind: "text", text: "hi" }] }], tools: [], addresses: [] }
@@ -23,7 +23,10 @@ test("streaming preserves HTTP refusals and retries only transient statuses", as
         status, headers: { "content-type": "application/json", "x-request-id": "fixture-request" },
       })
     }
-    await assert.rejects(new ResponsesModel({ ...modelOptions(fetch, 1000), maxAttempts: 2 }).generate(context), error => {
+    await assert.rejects(new ResponsesModel({ ...modelOptions(fetch, 1000), maxAttempts: 2 }).generate(context), raised => {
+      // A refusal reaches the caller as it is; an exhausted transient retry is the stable "unavailable" with the raw refusal as its cause.
+      const error = raised instanceof ModelUnavailable ? raised.cause : raised
+      assert.equal(raised instanceof ModelUnavailable, [429, 503].includes(status), `status ${status}`)
       assert.ok(error instanceof OpenAI.APIError)
       assert.equal(error.status, status)
       assert.equal(error.code, "fixture_error")
@@ -157,7 +160,8 @@ test("a stream that ends before its final event is a broken connection the retry
   const generation = await new ResponsesModel({ ...modelOptions(fetch, 1000), maxAttempts: 3 }).generate(context)
   assert.equal(attempts, 3, "a body cut inside its final event and a body cut at an event boundary are each retried")
   assert.deepEqual(generation.items, [{ kind: "text", text: "whole" }])
-  await assert.rejects(new ResponsesModel({ ...modelOptions(async () => new Response(created, { headers: { "content-type": "text/event-stream" } }), 1000), maxAttempts: 1 }).generate(context), /stream ended before its final event/)
+  await assert.rejects(new ResponsesModel({ ...modelOptions(async () => new Response(created, { headers: { "content-type": "text/event-stream" } }), 1000), maxAttempts: 1 }).generate(context),
+    error => error instanceof ModelUnavailable && /stream ended before its final event/.test(String((error.cause as Error).message)))
 })
 
 test("the wall in the budget's unit: a hidden stream past reasoningWallMs with nothing visible ends as the same empty limited generation", async () => {

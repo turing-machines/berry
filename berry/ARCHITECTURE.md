@@ -209,7 +209,7 @@ Successful unmount removes the parent's exit subscription immediately; old
 mounts must not be retained by an unresolved executor-exit promise. Child heap
 and descriptors are measured separately from parent control-object retention.
 Cohort size, executor count and placement remain host policy; Cloud composes them
-above this adapter and deploys a cohort of one until measured. A returned
+above this adapter and selects a bounded cohort from measurements. A returned
 MachineHost handle cannot be reused after close. Mounting the same machine again
 restores its durable selection; closing the pool joins admitted startup and
 cannot publish a late mount receipt.
@@ -1497,7 +1497,17 @@ and the road of parts. A provider failure reported inside a response body (`serv
 `rate_limit_exceeded`) is retried like its HTTP kin, and so is a 403 whose
 words name the provider's policy rather than the request (ten streams refused
 in one minute with "Access denied by security policy", 2026-09-09, every run
-ended at its first ask); a denial of the key is not. `BERRY_MAX_OUTPUT` is deployment policy over one
+ended at its first ask); a denial of the key is not. One generation retains one
+operation identity across exponential retries: a 500 ms base doubles to a 30 s
+ceiling with 20% jitter. `Retry-After` seconds or HTTP dates are minimum delays;
+the remaining patience and attempt limit decide whether another attempt fits.
+Cancellation interrupts backoff. Desktop and hosted machines inherit this common
+policy; Desktop does not shorten it to three attempts. Retryable failures remain
+inside the adapter until recovery or exhaustion. Exhaustion raises
+`ModelUnavailable` with a stable public message and the raw transport cause only
+in diagnostics. The root run's failure is projected only into its own state page,
+never copied into an independent session's transcript or state page.
+`BERRY_MAX_OUTPUT` is deployment policy over one
 generation's output, and `BERRY_REASONING_EFFORT` over the configured model's hidden
 reasoning; the catalog holds the model's own ceiling and effort. A
 raw call whose visible target cannot decode as a ContextDescriptor and is not

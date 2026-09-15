@@ -96,6 +96,25 @@ const until = async (condition: () => boolean) => {
   }
 }
 
+test("a transcript the record refuses is dropped, never a hangup: the Realtime session keeps listening", { timeout: 7000 }, async t => {
+  let refuse = true
+  const accepted: string[] = []
+  const events: LiveEvent[] = []
+  const f = await fixture(t, { onEvent: event => { events.push(event) }, onInput: async text => { if (refuse) throw new Error("Berry is preparing to restart. Please try again shortly."); accepted.push(text); return `input-${accepted.length}` } })
+  const session = await f.opening
+  await f.next("session.update")
+  f.send({ type: "input_audio_buffer.committed", item_id: "mic-1" })
+  f.transcript("mic-1", "Lost words")
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal(events.some(event => event.kind === "end"), false, "a refused transcript never ends the call")
+  refuse = false
+  f.send({ type: "input_audio_buffer.committed", item_id: "mic-2" })
+  f.transcript("mic-2", "Kept words")
+  await until(() => accepted.length === 1)
+  assert.deepEqual(accepted, ["Kept words"])
+  session.close()
+})
+
 test("catalog separates live interaction from audio modality and ordinary model selection", () => {
   const held = catalog("http://127.0.0.1")
   assert.deepEqual(held.names("request"), ["chat"])

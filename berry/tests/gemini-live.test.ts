@@ -245,6 +245,26 @@ test("Gemini usage publishes one final snapshot per response with distinct occur
   assert.equal(usage[0]!.total.output, 6, "intermediate snapshots are replaced, never summed")
 })
 
+test("a transcript the record refuses is dropped, never a hangup: the session keeps listening and the next words land", { timeout: 7000 }, async t => {
+  let refuse = true
+  const accepted: string[] = []
+  const f = await fixture(t, context(), { onInput: async text => { if (refuse) throw new Error("Berry is preparing to restart. Please try again shortly."); accepted.push(text); return `speech-${accepted.length}` } })
+  const session = await f.opening
+  await session.generate(context())
+  f.send({ serverContent: { inputTranscription: { text: "Lost words", finished: true } } })
+  await until(() => f.inputs.length === 1)
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal(f.events.some(event => event.kind === "end"), false, "a refused transcript never ends the call")
+  refuse = false
+  f.send({ serverContent: { inputTranscription: { text: "Kept words", finished: true } } })
+  await until(() => accepted.length === 1)
+  assert.deepEqual(accepted, ["Kept words"])
+  const generation = session.generate(context([{ ...input("kept", "Kept words"), event: "speech-1" }]))
+  f.finish("Answer")
+  assert.equal((await generation).finishReason, "yield")
+  assert.equal(f.events.some(event => event.kind === "end"), false)
+})
+
 test("automatic native speech is persisted once and never echoed back as a new user utterance", { timeout: 7000 }, async t => {
   const f = await fixture(t)
   const session = await f.opening

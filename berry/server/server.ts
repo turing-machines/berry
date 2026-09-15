@@ -683,6 +683,9 @@ export class BerryServer {
   #state(sessid?: Address): StatePage {
     const { execution: selected, working } = this.#world.observe(sessid)
     if (selected === undefined || selected.registers.frame !== undefined) throw new Error("session is outside this machine")
+    // The run's failure belongs to the root. Independent session feeds cannot
+    // display that failure as though it were their own transcript or outcome.
+    const failure = sessid === undefined || selected.registers.sessid.equals(this.#world.execution()!.registers.sessid) ? this.#world.failure : undefined
     return {
       head: selected.registers.head.toString(),
       busy: working,
@@ -690,7 +693,7 @@ export class BerryServer {
       model: this.#models?.current() ?? null,
       models: this.#models?.names() ?? [],
       ...(this.#options.runtime === undefined ? {} : { identity: this.#options.runtime.identity, generation: this.#options.runtime.generation }),
-      ...(this.#world.failure === undefined ? {} : { failure: this.#world.failure }),
+      ...(failure === undefined ? {} : { failure }),
     }
   }
 

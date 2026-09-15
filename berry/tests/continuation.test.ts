@@ -12,10 +12,13 @@ import { readEvent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
 import { encodeJson } from "../utils/json.ts"
 import { parseJson } from "../utils/parse-json.cjs"
-import { addressLabel, type Context } from "../model.ts"
+import { ModelUnavailable, addressLabel, type Context } from "../model.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Address } from "../memory/address.ts"
 import { responsesGeneration, responsesInput } from "../adapters/models/responses/responses-codec.ts"
+
+/** An exhausted transient retry is the stable "unavailable"; the raw transport cause names what happened. */
+const unavailable = (cause: RegExp) => (error: unknown) => error instanceof ModelUnavailable && cause.test(String((error.cause as Error).message))
 
 const options = { resultBytes: 4096 }
 
@@ -167,10 +170,10 @@ test("a route without endpoints is retried with patience measured in time, not a
   assert.equal(calls, 3)
   assert.deepEqual(patient.items, [{ kind: "text", text: "back" }])
   calls = 0
-  await assert.rejects(new ResponsesModel({ ...base, patienceMs: 1 }).generate(processor.compile(origin)), /No endpoints found/)
+  await assert.rejects(new ResponsesModel({ ...base, patienceMs: 1 }).generate(processor.compile(origin)), unavailable(/No endpoints found/))
   assert.equal(calls, 1, "the wall bound refuses a second attempt")
   calls = 0
-  await assert.rejects(new ResponsesModel({ ...base, maxAttempts: 2, patienceMs: 10_000 }).generate(processor.compile(origin)), /No endpoints found/)
+  await assert.rejects(new ResponsesModel({ ...base, maxAttempts: 2, patienceMs: 10_000 }).generate(processor.compile(origin)), unavailable(/No endpoints found/))
   assert.equal(calls, 2, "the attempt bound holds under an open wall")
 })
 
@@ -209,7 +212,7 @@ test("a raw transport failure is retried like the SDK's wrapped one", async () =
   assert.equal(calls, 2)
   assert.deepEqual(generation.items, [{ kind: "text", text: "back" }])
   calls = 0
-  await assert.rejects(new ResponsesModel({ ...base, maxAttempts: 1 }).generate(processor.compile(origin)), /Connection error|terminated/)
+  await assert.rejects(new ResponsesModel({ ...base, maxAttempts: 1 }).generate(processor.compile(origin)), unavailable(/Connection error|terminated/))
   assert.equal(calls, 1, "one attempt is one attempt: a fixture that fails stays terminal")
 })
 

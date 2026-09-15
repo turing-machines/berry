@@ -93,6 +93,29 @@ test("remote live failures retain reviewed codes while private causes stay at th
   } finally { await host.close() }
 })
 
+test("a transcript the record refuses is dropped on the remote wire, never a hangup", { timeout: 10_000 }, async () => {
+  let options!: LiveOptions
+  let closed = 0
+  const host = await endpoint(async (_operation, _model, supplied) => { options = supplied; return { rate: { input: 16000, output: 24000 }, input() {}, close() { closed++ }, generate: async () => ({ items: [], finishReason: "yield" }) } })
+  const events: string[] = []
+  const accepted: string[] = []
+  let refuse = true
+  try {
+    const client = await RemoteLiveSession.open(host.url, "fixture", "voice", { context, onEvent: event => { events.push(event.kind) },
+      onInput: async text => { if (refuse) throw new Error("Berry is preparing to restart. Please try again shortly."); accepted.push(text); return `sha256:${"e".repeat(64)}` } })
+    await options.onInput("Lost words")
+    await delay(50)
+    assert.ok(!events.includes("end"), "a refused transcript never ends the call")
+    refuse = false
+    await options.onInput("Kept words")
+    for (let i = 0; accepted.length < 1 && i < 50; i++) await delay(10)
+    assert.deepEqual(accepted, ["Kept words"])
+    assert.equal((await client.generate(context)).finishReason, "yield")
+    assert.equal(closed, 0)
+    client.close()
+  } finally { await host.close() }
+})
+
 test("a cancelled remote generation fails only itself: the session stays and the next generation answers", { timeout: 10_000 }, async () => {
   let closed = 0, generations = 0
   const host = await endpoint(async (_operation, _model) => ({ rate: { input: 16000, output: 24000 }, input() {}, close() { closed++ },

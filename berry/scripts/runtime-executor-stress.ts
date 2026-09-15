@@ -6,21 +6,33 @@ import { randomUUID } from "node:crypto"
 import { setTimeout as delay } from "node:timers/promises"
 import { RuntimeExecutor, type RuntimeMount } from "../adapters/transport/runtime-executor.ts"
 import { parseJson } from "../utils/parse-json.cjs"
+import { createRequire } from "node:module"
+import { StressBrowser, StressCall, stressPdf } from "./stress-media.ts"
+import { processTree } from "./stress-process-tree.ts"
+import { createServer } from "node:http"
 
-// Usage: runtime-executor-stress.ts [cohort] [machines] [seconds]
+// Usage: runtime-executor-stress.ts [cohort] [machines] [seconds] [lifecycle|mixed] [paceMs]
 // Sustained mixed traffic across shared executors: one noisy history, reset
 // churn, park/wake churn, update barriers and short chat, with one executor
 // lost to an uncertain unmount at 60% of the run. Every acknowledged input must
 // stand in its machine's trace at the end, including after executor loss.
-const [cohortText = "4", machinesText = "8", secondsText = "30"] = process.argv.slice(2)
+const [cohortText = "4", machinesText = "8", secondsText = "30", mode = "lifecycle", paceText = "0", extra] = process.argv.slice(2)
 const cohort = Number(cohortText), machines = Number(machinesText), seconds = Number(secondsText)
+const paceMs = Number(paceText), mixed = mode === "mixed"
+assert.ok(!extra && ["lifecycle", "mixed"].includes(mode) && Number.isInteger(paceMs) && paceMs >= 0 && paceMs <= 60000 && (!mixed || machines >= 8))
+const chromium = mixed ? (process.env.BERRY_TEST_CHROMIUM ?? createRequire(import.meta.url)("playwright").chromium.executablePath()) as string : undefined
 assert.ok(process.platform === "linux" && [cohort, machines].every(n => Number.isInteger(n) && n > 0 && n <= 32) && machines % cohort === 0 && machines >= 5
-  && Number.isInteger(seconds) && seconds >= 5 && seconds <= 600, "Usage: runtime-executor-stress.ts [cohort] [machines >= 5, divisible by cohort] [seconds 5..600], Linux only")
-type Lane = "noisy" | "churn" | "parker" | "updater" | "chat"
-const lanes: Lane[] = ["noisy", "churn", "parker", "updater"]
+  && Number.isInteger(seconds) && seconds >= 5 && seconds <= 3600, "Usage: runtime-executor-stress.ts [cohort] [machines >= 5, divisible by cohort] [seconds 5..3600] [lifecycle|mixed] [paceMs 0..60000], Linux only; mixed requires >=8 machines")
+type Lane = "noisy" | "churn" | "parker" | "updater" | "chat" | "browser" | "voice" | "pdf"
+const lanes: Lane[] = ["noisy", "churn", "parker", "updater", ...(mixed ? ["browser", "voice", "pdf"] as const : [])]
 const laneOf = (index: number): Lane => lanes[index] ?? "chat"
 const fixture = new URL("./runtime-executor-fixture.ts", import.meta.url).pathname
 const root = await mkdtemp(join(tmpdir(), "berry-executor-stress-"))
+const site = createServer((_request, response) => {
+  response.setHeader("content-type", "text/html")
+  response.end('<!doctype html><title>Stress browser</title><button onclick="this.textContent=Date.now()">Click</button><script>setInterval(()=>document.body.style.background=`hsl(${Date.now()%360},60%,50%)`,250)</script>')
+})
+let siteUrl = ""
 const executors: RuntimeExecutor[] = []
 const spawnExecutor = () => {
   const executor = new RuntimeExecutor({ command: process.execPath, args: [`--max-old-space-size=${192 * (cohort + 1)}`, fixture],
@@ -32,16 +44,17 @@ const percentile = (values: number[], p: number): number => Number([...values].s
 const summary = (values: number[]) => values.length ? { n: values.length, p50: percentile(values, .5), p95: percentile(values, .95), p99: percentile(values, .99), max: percentile(values, 1) } : null
 const wall = AbortSignal.timeout((seconds + 120) * 1000)
 const noise = "x".repeat(48 * 1024)
+const pdf = stressPdf().toString("base64")
 const failures: string[] = []
 const expectedLoss = new Set<RuntimeExecutor>()
 const running = new Map<Machine, Promise<void>>()
-const latency: Record<string, number[]> = { noisy: [], churn: [], parker: [], updater: [], chat: [], wake: [], wakeState: [], reset: [], prepare: [] }
+const latency: Record<string, number[]> = Object.fromEntries([...lanes, "chat", "wake", "wakeState", "reset", "prepare", "audioGap", "turn", "accept"].map(lane => [lane, []]))
 const counts = { turns: 0, resets: 0, wakes: 0, updates: 0, prepareDeferrals: 0, refusedDuringUpdate: 0, lost: 0, lossRecoveryMs: 0 }
 const pss = async (executor: RuntimeExecutor) => { try { return Number(/^Pss:\s+(\d+)/m.exec(await readFile(`/proc/${executor.pid}/smaps_rollup`, "utf8"))![1]) } catch { return null } }
 
 type Machine = { id: string; lane: Lane; mount: RuntimeMount; url: string; lost: boolean; sent: string[]; turn: number; executor: RuntimeExecutor }
 const mountMachine = async (executor: RuntimeExecutor, id: string, lane: Lane, sent: string[] = [], turn = 0): Promise<Machine> => {
-  const mount = executor.mount({ machine: id, revision: "1", incarnation: randomUUID() }, { root, id }, async () => null)
+  const mount = executor.mount({ machine: id, revision: "1", incarnation: randomUUID() }, { root, id, ...(chromium ? { chromium } : {}) }, async () => null)
   const machine: Machine = { id, lane, mount, url: "", lost: false, sent, turn, executor }
   void mount.closed.then(() => { machine.lost = true })
   machine.url = `http://127.0.0.1:${(await mount.ready as { port: number }).port}`
@@ -60,20 +73,30 @@ const state = async (machine: Machine, lane: string = machine.lane) => {
   return result.body as { busy: boolean; head: string; generation: string }
 }
 const turn = async (machine: Machine, expectRefusal = false): Promise<void> => {
+  const began = performance.now()
   const marker = `Task ${machine.turn} for ${machine.id}.`
-  const result = await call(machine, "/send", { method: "POST", body: JSON.stringify({ content: [{ kind: "text", text: machine.lane === "noisy" ? `${marker} ${noise}` : marker }] }) })
+  const content: unknown[] = [{ kind: "text", text: machine.lane === "noisy" ? `${marker} ${noise}` : marker }]
+  if (machine.lane === "pdf") content.push({ kind: "data", mediaType: "application/pdf", data: pdf })
+  const result = await call(machine, "/send", { method: "POST", body: JSON.stringify({ content }) })
   if (expectRefusal) {
     if (result.status === 503 && (result.body["fault"] as { code?: string } | undefined)?.code === "machine_updating") { counts.refusedDuringUpdate++; return }
     throw new Error(`${machine.id} was not refused during update: ${result.status}`)
   }
   if (result.status !== 202) throw new Error(`${machine.id} send ${result.status} ${JSON.stringify(result.body)}`)
+  latency.accept!.push(result.ms)
   machine.sent.push(marker); machine.turn++; counts.turns++
   while ((await state(machine)).busy) await delay(10, undefined, { signal: wall })
+  latency.turn!.push(performance.now() - began)
 }
-const deadline = performance.now() + seconds * 1000
+let deadline = Infinity
 const run = async (machine: Machine): Promise<void> => {
+  let media: StressBrowser | StressCall | undefined
   try {
+    if (machine.lane === "voice") media = new StressCall(machine.url, machine.id, wall)
+    if (machine.lane === "browser") media = new StressBrowser(machine.url, machine.id, wall, siteUrl)
+    await media?.start()
     while (performance.now() < deadline && !machine.lost) {
+      media?.check()
       await turn(machine)
       if (machine.turn % 10 === 0) { const page = await call(machine, "/conversation"); if (page.status !== 200) throw new Error(`${machine.id} conversation ${page.status}`) }
       if (machine.lane === "churn" && machine.turn % 5 === 0) {
@@ -110,6 +133,7 @@ const run = async (machine: Machine): Promise<void> => {
         await machine.mount.request(null)
         counts.updates++
       }
+      if (paceMs) await delay(paceMs, undefined, { signal: wall })
     }
   } catch (error) {
     // HTTP may close before the injected victim finishes draining. Match the
@@ -117,11 +141,21 @@ const run = async (machine: Machine): Promise<void> => {
     for (let waited = 0; waited < 100 && !machine.lost && expectedLoss.has(machine.executor); waited++) await delay(100, undefined, { signal: wall })
     if (machine.lost && expectedLoss.has(machine.executor)) return
     failures.push(`${machine.lane} ${machine.id}: ${error instanceof Error ? error.message : String(error)}`)
+  } finally {
+    if (media instanceof StressCall) latency.audioGap!.push(...media.gaps)
+    try { await media?.close() } catch (error) { if (!expectedLoss.has(machine.executor)) failures.push(`media cleanup: ${String(error)}`) }
   }
 }
 const observed: Record<string, unknown>[] = []
 const dead = new Set<RuntimeExecutor>()
+let sampling = false
+let sampler: ReturnType<typeof setInterval> | undefined
+let pendingSample: Promise<void> = Promise.resolve()
 try {
+  if (mixed) {
+    await new Promise<void>(resolve => site.listen(0, "127.0.0.1", resolve))
+    siteUrl = `http://127.0.0.1:${(site.address() as { port: number }).port}`
+  }
   const began = performance.now()
   const fleet: Machine[] = []
   for (let index = 0; index < machines; index++) {
@@ -129,7 +163,17 @@ try {
     fleet.push(await mountMachine(executors.at(-1)!, `machine-${index}`, laneOf(index)))
   }
   const startupMs = performance.now() - began
+  deadline = performance.now() + seconds * 1000
   observed.push({ at: "start", pssKiB: await Promise.all(executors.map(pss)) })
+  sampler = setInterval(() => {
+    if (sampling) return
+    sampling = true
+    pendingSample = Promise.all([processTree(process.pid), Promise.all(executors.filter(executor => !dead.has(executor)).map(async executor => {
+      try { return { pid: executor.pid, usage: await executor.sample() } }
+      catch (error) { return { pid: executor.pid, unavailable: String(error) } }
+    }))]).then(([tree, usage]) => { observed.push({ at: Math.round(performance.now() - began), tree, usage }) })
+      .catch(error => { failures.push(`tree observation: ${String(error)}`) }).finally(() => { sampling = false })
+  }, 5000)
   const victim = executors[executors.length - 1]!
   const fault = (async () => {
     await delay(seconds * 600, undefined, { signal: wall })
@@ -157,11 +201,13 @@ try {
     return Promise.all(casualties.map(run))
   })()
   for (const machine of fleet) running.set(machine, run(machine))
-  await Promise.all(running.values())
-  await fault
+  await Promise.all([...running.values(), fault])
   const workMs = performance.now() - began
+  clearInterval(sampler)
+  await pendingSample
   // Integrity: every acknowledged input since the machine's last reset stands in its trace.
   for (const machine of fleet) {
+    if (machine.lane === "pdf" && (await machine.mount.request({ kind: "evidence" }) as { pdfReads: number }).pdfReads < 1) failures.push("PDF never reached the model context")
     const trace = await call(machine, "/trace")
     if (trace.status !== 200) { failures.push(`${machine.id} trace ${trace.status}`); continue }
     const events = trace.body["events"] as { event: { kind: string; content?: { kind: string; text?: string }[] } }[]
@@ -171,9 +217,18 @@ try {
   const living = executors.filter(executor => !dead.has(executor))
   const usage = await Promise.all(living.map(async executor => ({ pid: executor.pid, usage: await executor.sample() })))
   observed.push({ at: "end", pssKiB: await Promise.all(living.map(pss)), heapMiB: usage.map(item => Number(((item.usage as { heapUsedBytes: number }).heapUsedBytes / 1048576).toFixed(1))) })
-  const report = { date: new Date().toISOString(), node: process.version, cohort, machines, seconds, startupMs: Math.round(startupMs), workMs: Math.round(workMs), counts,
+  const stops = await Promise.allSettled(executors.map(executor => executor.close()))
+  for (const stop of stops) if (stop.status === "rejected") failures.push(`unconfirmed executor stop: ${String(stop.reason)}`)
+  observed.push({ at: "stopped", tree: await processTree(process.pid) })
+  const report = { date: new Date().toISOString(), node: process.version, cohort, machines, seconds, mode, paceMs, startupMs: Math.round(startupMs), workMs: Math.round(workMs), counts,
     latencyMs: Object.fromEntries(Object.entries(latency).map(([lane, values]) => [lane, summary(values)])), observed, executors: usage, failures,
-    scope: "Local synthetic model (25 ms); real HTTP, public executor/pool, disk publication, reset, park/wake, update barriers and one executor loss; excludes Docker, browser, voice and provider traffic." }
+    scope: "Local scripted models; real HTTP, public executor/pool, disk, reset, park/wake, update barriers and executor loss. Mixed adds Chromium/cast, a valid PDF through native context, and WebRTC Opus echo with transcript inputs. Process tree includes load generator and media clients. Excludes Docker, external providers, document interpretation and release installation." }
   console.log(JSON.stringify(report))
   if (failures.length) process.exitCode = 1
-} finally { await Promise.allSettled(executors.map(executor => executor.close())); await rm(root, { recursive: true, force: true }) }
+} finally {
+  clearInterval(sampler); await pendingSample
+  await Promise.allSettled(executors.map(executor => executor.close()))
+  site.closeAllConnections()
+  if (site.listening) await new Promise<void>(resolve => site.close(() => resolve()))
+  await rm(root, { recursive: true, force: true })
+}
