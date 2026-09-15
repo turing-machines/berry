@@ -8,19 +8,20 @@ import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { compileSeed, seedOffer } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
-import { pressure } from "../processor/compaction.ts"
+import { compaction, pressure } from "../processor/compaction.ts"
 import { Machine } from "../machine.ts"
 import type { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
-import type { Memory } from "../memory/memory.ts"
+import { Memory } from "../memory/memory.ts"
+import { VolatileStorage } from "../adapters/storage/volatile-storage.ts"
 import { contextDescriptorData, readContextDescriptor, routinesOf } from "../processor/context-descriptor.ts"
 import { contextBytes } from "../processor/context-size.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { isObservation } from "../processor/compile.ts"
 import type { Context, Generation, Model } from "../model.ts"
 import { Processor } from "../processor/processor.ts"
-import { invocationAt, appendContent, readEvent } from "../processor/record.ts"
+import { invocationAt, appendContent, eventReader, readEvent } from "../processor/record.ts"
 import { reference, resolveReference } from "../processor/references.ts"
 import { decodeJson, type Json } from "../utils/json.ts"
 
@@ -631,4 +632,24 @@ test("the compactor is admitted under the clock: it starts only while the remain
   // One second more and the clock covers it: the same pressure starts the compactor.
   const covered = await attempt(19_000)
   assert.equal(covered.launches, 1)
+})
+
+test("the compaction decision shares the admission's reader instead of walking the line again", () => {
+  let reads = 0
+  const memory = new Memory(new VolatileStorage(), event => { if (event.kind === "memory.get") reads += 1 })
+  const compact = descriptor(memory, "compact")
+  const root = descriptor(memory, "root", [compact])
+  const processor = new Processor(memory, options)
+  let head = processor.origin(root, appendValue(memory, {}))
+  for (let n = 0; n < 40; n++) head = processor.input(head, [{ kind: "text", text: `turn ${n} ${"x".repeat(2000)}` }])
+  const policy = { contextBytes: 1 << 20, contextPressure: 0.8 }
+  const read = eventReader(memory)
+  const state = processor.state(head, read)
+  assert.ok(state.status === "ready")
+  reads = 0
+  assert.equal(compaction(memory, processor, state, compact, policy, { atWall: false, covered: true }, [compact], read).kind, "none")
+  assert.equal(reads, 0, `the compaction decision reread ${reads} Blocks after the admission walk`)
+  reads = 0
+  assert.equal(compaction(memory, processor, state, compact, policy, { atWall: false, covered: true }).kind, "none")
+  assert.ok(reads > 40, "a fresh reader reverifies the line through Memory")
 })

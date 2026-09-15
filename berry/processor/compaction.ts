@@ -4,7 +4,7 @@ import { decodeJson, isJsonObject } from "../utils/json.ts"
 import { contextBytes, mediaBytes } from "./context-size.ts"
 import { appendValue } from "./invocation.ts"
 import type { Processor, ProcessorState } from "./processor.ts"
-import { decodeContent, invocationAt, isInvocation, readEvent, requestId } from "./record.ts"
+import { decodeContent, eventReader, invocationAt, isInvocation, requestId, type EventReader } from "./record.ts"
 import { lastUsage, line, type Line } from "./registers.ts"
 
 /** Compaction is a policy over the record, decided here and executed by Machine: nothing in this file invokes,
@@ -18,14 +18,14 @@ export type WindowPolicy = Readonly<{ contextBytes: number; contextTokens?: numb
 export type Fill = Readonly<{ contextTokens?: number; inputTokens?: number; outputTokens?: number; fill?: number }>
 
 /** The fill of a frame's window as the model measured it: the newest generation's tokens over the context length. */
-export const windowFill = (memory: Memory, head: Address, contextTokens: number | undefined): Fill => {
-  const usage = lastUsage(memory, head)
+export const windowFill = (memory: Memory, head: Address, contextTokens: number | undefined, read: EventReader = eventReader(memory)): Fill => {
+  const usage = lastUsage(memory, head, read)
   if (contextTokens === undefined || usage === undefined) return {}
   // A usage measured before the base moved measured another window: after a compaction the fill is unknown until
   // the next generation (path-tracing 2026-09-09: "75 % full" spoken of a window a tenth full).
   let at = head
   for (let steps = 0; steps < 64; steps += 1) {
-    const event = readEvent(memory, at)
+    const event = read(at)
     if (event.kind === "base") return { contextTokens }
     if (event.kind === "output" || event.kind === "origin" || event.kind === "frame") break
     if (!("predecessor" in event)) break
@@ -61,21 +61,21 @@ type Ready = Extract<ProcessorState, { status: "ready" }>
 
 /** Whether a delivered compactor result may move the base: the result of a compactor started from this base, with
  * words, and a window that shrinks by more than the result's own message. */
-const adoption = (memory: Memory, processor: Processor, state: Pick<Ready, "registers"> & { compiled: Pick<Ready["compiled"], "context"> }, targets: readonly Address[], history: Line, recent: Line, beforeBytes: number): Compaction | undefined => {
+const adoption = (memory: Memory, processor: Processor, state: Pick<Ready, "registers"> & { compiled: Pick<Ready["compiled"], "context"> }, targets: readonly Address[], history: Line, recent: Line, beforeBytes: number, read: EventReader): Compaction | undefined => {
   for (const { event } of recent.toReversed()) {
-    if (event.kind !== "result" || !targets.some(target => invocationAt(memory, event.request, event.slot).tool.equals(target))) continue
-    const request = readEvent(memory, event.request)
+    if (event.kind !== "result" || !targets.some(target => invocationAt(memory, event.request, event.slot, read).tool.equals(target))) continue
+    const request = read(event.request)
     if (request.kind !== "output") throw new Error("result request is not an output")
-    const sourceBase = processor.registers(request.predecessor).base
+    const sourceBase = processor.registers(request.predecessor, read).base
     if (!sourceBase.equals(state.registers.base)) continue
     const selected = history.findLast(({ event: held }) => {
       if (held.kind !== "selection") return false
-      const returned = readEvent(memory, held.head)
+      const returned = read(held.head)
       if (returned.kind !== "return" || !returned.value.equals(event.value)) return false
-      const frame = line(memory, held.head, undefined, "computation")[0]?.event
+      const frame = line(memory, held.head, read, "computation")[0]?.event
       return frame?.kind === "frame" && frame.request.equals(event.request) && frame.slot === event.slot
     })?.event
-    if (selected?.kind !== "selection" || !processor.registers(selected.head).base.equals(sourceBase)) continue
+    if (selected?.kind !== "selection" || !processor.registers(selected.head, read).base.equals(sourceBase)) continue
     const block = memory.get(event.value)!
     try {
       if (!decodeContent(block).some(part => part.kind === "data" || part.text.trim() !== "")) continue
@@ -87,7 +87,7 @@ const adoption = (memory: Memory, processor: Processor, state: Pick<Ready, "regi
     // The base moves to the launching call batch: it, its receipts and every later message stay, the summary in its
     // chronological place; only the earlier prefix the compactor read leaves the window.
     const next = processor.setBase(state.registers.head, event.request)
-    const afterBytes = contextBytes(processor.compile(next))
+    const afterBytes = contextBytes(processor.compile(next, read))
     const returnedBytes = contextBytes({ system: "", tools: [], messages: state.compiled.context.messages.filter(message => message.role === "user" && "call" in message && message.call === requestId(event.request, event.slot)) })
     if (beforeBytes - afterBytes <= returnedBytes) continue
     return { kind: "adopt", next, base: event.request, result: event.value, beforeBytes, afterBytes }
@@ -97,21 +97,21 @@ const adoption = (memory: Memory, processor: Processor, state: Pick<Ready, "regi
 
 /** The decision at a ready boundary of a frame that is not itself the compactor: adopt a delivered summary, start
  * a compactor, or nothing. */
-export const completedCompaction = (memory: Memory, processor: Processor, head: Address, targets: readonly Address[]): Compaction | undefined => {
-  const history = line(memory, head, undefined, "computation")
-  const context = processor.compile(head)
-  return adoption(memory, processor, { registers: processor.registers(head), compiled: { context } }, targets,
-    history, history.slice(history.findLastIndex(({ event }) => event.kind === "base") + 1), contextBytes(context))
+export const completedCompaction = (memory: Memory, processor: Processor, head: Address, targets: readonly Address[], read: EventReader = eventReader(memory)): Compaction | undefined => {
+  const history = line(memory, head, read, "computation")
+  const context = processor.compile(head, read)
+  return adoption(memory, processor, { registers: processor.registers(head, read), compiled: { context } }, targets,
+    history, history.slice(history.findLastIndex(({ event }) => event.kind === "base") + 1), contextBytes(context), read)
 }
 
-export const compaction = (memory: Memory, processor: Processor, state: Ready, target: Address, policy: WindowPolicy, { atWall, covered }: Admission, targets: readonly Address[] = [target]): Compaction => {
+export const compaction = (memory: Memory, processor: Processor, state: Ready, target: Address, policy: WindowPolicy, { atWall, covered }: Admission, targets: readonly Address[] = [target], read: EventReader = eventReader(memory)): Compaction => {
   if (targets.some(candidate => state.compiled.target.equals(candidate))) return { kind: "none" }
   const head = state.registers.head
-  const history = line(memory, head, undefined, "computation")
+  const history = line(memory, head, read, "computation")
   const lastBase = history.findLastIndex(({ event }) => event.kind === "base")
   const recent = history.slice(lastBase + 1)
   const beforeBytes = contextBytes(state.compiled.context)
-  const adopted = adoption(memory, processor, state, targets, history, recent, beforeBytes)
+  const adopted = adoption(memory, processor, state, targets, history, recent, beforeBytes, read)
   if (adopted !== undefined) return adopted
   if (state.children.some(child => targets.some(candidate => child.tool.equals(candidate)))) return { kind: "none" }
   // One attempt per base, one more at the wall: below the hard bound a failed or unhelpful result stays ordinary
@@ -125,7 +125,7 @@ export const compaction = (memory: Memory, processor: Processor, state: Ready, t
   if (lastAttempt >= 0) {
     if (!atWall || !recent.slice(lastAttempt + 1).some(work)) return { kind: "none" }
   } else if (lastBase >= 0 && !recent.some(({ event }) => event.kind === "input" || event.kind === "output" || event.kind === "return")) return { kind: "none" }
-  const pressing = atWall ? "wall" : pressure(windowFill(memory, head, policy.contextTokens), beforeBytes - mediaBytes(state.compiled.context), policy)
+  const pressing = atWall ? "wall" : pressure(windowFill(memory, head, policy.contextTokens, read), beforeBytes - mediaBytes(state.compiled.context), policy)
   if (pressing === undefined) return { kind: "none" }
   if (!covered) return { kind: "none" }
   return { kind: "start", request: processor.invoke(head, target, appendValue(memory, {})), pressure: pressing }
@@ -134,15 +134,15 @@ export const compaction = (memory: Memory, processor: Processor, state: Ready, t
 /** Maintenance can settle after the answer. Preserve that answer without
  * admitting another Model generation; recorded results retain their ordinary
  * semantics, including histories produced before this scheduling policy. */
-export const maintenanceReturn = (memory: Memory, head: Address, targets: readonly Address[]): Address | undefined => {
+export const maintenanceReturn = (memory: Memory, head: Address, targets: readonly Address[], read: EventReader = eventReader(memory)): Address | undefined => {
   let at = head
   let maintenance = false
   for (;;) {
-    const event = readEvent(memory, at)
+    const event = read(at)
     if (event.kind === "return") return maintenance ? event.value : undefined
     if (event.kind === "result") {
-      const request = readEvent(memory, event.request)
-      if (request.kind !== "output" || request.source !== "machine" || !targets.some(candidate => invocationAt(memory, event.request, event.slot).tool.equals(candidate))) return undefined
+      const request = read(event.request)
+      if (request.kind !== "output" || request.source !== "machine" || !targets.some(candidate => invocationAt(memory, event.request, event.slot, read).tool.equals(candidate))) return undefined
       maintenance = true
     } else if (!["selection", "session", "base", "context", "observation"].includes(event.kind)) return undefined
     if (!("predecessor" in event)) return undefined

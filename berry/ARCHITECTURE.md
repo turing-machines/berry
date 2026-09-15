@@ -1636,7 +1636,10 @@ be reverified without decoding its already projected calls again. A machine
 state projection (the state page and its notifications) is one such observation:
 the selected computation, its working predicate and the root registers share one
 reader instead of decoding the same head and its held content once per getter;
-the next projection reverifies through Memory again. Processor also owns
+the next projection reverifies through Memory again. One turn's admission is
+likewise one observation: the state snapshot, its inheritance check, the window
+gauge, the observed state and the compaction decision share the reader created
+for that synchronous publish callback. Processor also owns
 a disposable execution index: register metadata, line length, and unresolved
 invocations for at most 4096 recently observed computations. Advancing a cached
 head folds only its new suffix; misses replay standing events. Joined child

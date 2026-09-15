@@ -188,8 +188,7 @@ export class Processor {
     return this.#output(head, [{ kind: "invoke", tool, argument }], {}, "machine")
   }
 
-  registers(head: Address) {
-    const read = eventReader(this.#memory)
+  registers(head: Address, read: EventReader = eventReader(this.#memory)) {
     return registers(this.#memory, line(this.#memory, head, read), read)
   }
 
@@ -220,8 +219,9 @@ export class Processor {
     return Object.freeze({ historyLength, registers: current, status, awaitingInput: projection.awaitingInput, children: Object.freeze([...projection.children.values()]), sessions: Object.freeze([...projection.sessions.values()]), tools: Object.freeze([...projection.tools.values()]) })
   }
 
-  state(head: Address): ProcessorState {
-    const read = eventReader(this.#memory)
+  /** One admission may share its reader with the decisions taken on the same
+   * synchronous snapshot; the reader retains verified decodings, never heads. */
+  state(head: Address, read: EventReader = eventReader(this.#memory)): ProcessorState {
     const standing = this.#standing(head, read)
     const { status, registers: current } = standing
     if (status !== "ready") return Object.freeze({ ...standing, status })
@@ -231,8 +231,7 @@ export class Processor {
     return Object.freeze({ ...standing, status: "ready", compiled })
   }
 
-  compile(head: Address): Context {
-    const read = eventReader(this.#memory)
+  compile(head: Address, read: EventReader = eventReader(this.#memory)): Context {
     const history = line(this.#memory, head, read)
     const state = registers(this.#memory, history, read)
     const context = compileContext(this.#memory, history, state, this.#tools, this.#resultBytes, read, this.#mediaBytes).context

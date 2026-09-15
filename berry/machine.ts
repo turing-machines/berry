@@ -780,9 +780,10 @@ export class Machine {
             let report: Extract<MachineTrace, { kind: "machine.compaction" }> | undefined
             await scope.publish(() => {
               let head = scope.head()
-              const value = maintenanceReturn(this.#memory, head, this.#compactionTargets)
+              const read = eventReader(this.#memory)
+              const value = maintenanceReturn(this.#memory, head, this.#compactionTargets, read)
               if (!value) return head
-              const decision = completedCompaction(this.#memory, this.#processor, head, this.#compactionTargets)
+              const decision = completedCompaction(this.#memory, this.#processor, head, this.#compactionTargets, read)
               if (decision?.kind === "adopt") {
                 head = decision.next
                 report = { kind: "machine.compaction", head: head.toString(), base: decision.base.toString(), result: decision.result.toString(), beforeBytes: decision.beforeBytes, afterBytes: decision.afterBytes }
@@ -814,19 +815,22 @@ export class Machine {
           await scope.publish(() => {
             cancellation.throwIfAborted()
             const current = scope.head()
-            state = this.#processor.state(current)
+            // One admission, one reader: the snapshot, its inheritance check, the
+            // gauge and the observed state share verified decodings of this line.
+            const read = eventReader(this.#memory)
+            state = this.#processor.state(current, read)
             if (state.status !== "ready") return current
             // Inheritance retains a frozen caller window alongside the frame's
             // own continuation. Reserve one additional window for any such frame,
             // derived from base, through the same bounded admission path.
-            const inherited = state.registers.frame !== undefined && !line(this.#memory, state.registers.head, undefined, "computation").some(entry => entry.address.equals(state.registers.base))
+            const inherited = state.registers.frame !== undefined && !line(this.#memory, state.registers.head, read, "computation").some(entry => entry.address.equals(state.registers.base))
             limitBytes = this.#contextBytes * (inherited ? 2 : 1)
             const compacting = this.#isCompaction(state.compiled.target)
             // The supplied snapshot needs a note, with room for one missing-evidence lookup before the final answer.
             // Recovery uses the same bounded final-admission rule as every other computation.
             const frameLimit = state.registers.frame === undefined ? undefined : compacting ? Math.min(this.#frameSteps ?? 2, 2) : this.#frameSteps
             if (frameLimit !== undefined && frameSteps >= frameLimit && finalAttempts !== 1) {
-              const last = readEvent(this.#memory, state.registers.head)
+              const last = read(state.registers.head)
               throw new InvocationFailure(new Error(`frame ${state.compiled.context.request} (${readContextDescriptor(this.#memory, state.compiled.target).name}) ended at its limit of ${frameLimit} generations in this run without a return: its last generation ${last.kind === "rejection" ? `was rejected (${last.reason})` : "made a call instead of ending with words"}; calling the routine again starts a fresh child`))
             }
             if (finalAttempts >= 2) { this.#observe?.({ kind: "machine.exhausted", head: state.registers.head.toString() }); throw new Exhausted() }
@@ -866,10 +870,10 @@ export class Machine {
               },
               ...(processes.length === 0 ? {} : { processes }),
               currentGenerationIncluded: true,
-              context: { projectionBytes: contextBytes(state.compiled.context), mediaBytes: mediaBytes(state.compiled.context), limitBytes, pressure: this.#contextPressure, observationIncluded: false, ...windowFill(this.#memory, state.registers.head, this.#contextTokens?.(state.compiled.target, state.registers)) },
+              context: { projectionBytes: contextBytes(state.compiled.context), mediaBytes: mediaBytes(state.compiled.context), limitBytes, pressure: this.#contextPressure, observationIncluded: false, ...windowFill(this.#memory, state.registers.head, this.#contextTokens?.(state.compiled.target, state.registers), read) },
             }), [])
             const observed = this.#processor.observation(scope.head(), value)
-            state = this.#processor.state(observed)
+            state = this.#processor.state(observed, read)
             if (state.status !== "ready") throw new Error("observation changed computation readiness")
             size = contextBytes(state.compiled.context) - mediaBytes(state.compiled.context)
             if (size > limitBytes) return current
@@ -994,13 +998,14 @@ export class Machine {
     let changed = false
     let report: Extract<MachineTrace, { kind: "machine.compaction" | "machine.compaction.start" }> | undefined
     await scope.publish(() => {
-      const state = this.#processor.state(scope.head())
+      const read = eventReader(this.#memory)
+      const state = this.#processor.state(scope.head(), read)
       if (state.status !== "ready") return scope.head()
       // The compactor is admitted under the clock: only while the remaining wall clock covers the return's reserve
       // and one more generation at the measured pace can its summary land before the deadline.
       const remaining = this.#remainingMs()
       const covered = remaining === undefined || remaining > this.#reserveMs() + this.#paceMedianMs()
-      const decision = compaction(this.#memory, this.#processor, state, target, this.#windowPolicy(state.compiled.target, state.registers), { atWall, covered }, this.#compactionTargets)
+      const decision = compaction(this.#memory, this.#processor, state, target, this.#windowPolicy(state.compiled.target, state.registers), { atWall, covered }, this.#compactionTargets, read)
       if (decision.kind === "adopt") {
         changed = true
         report = { kind: "machine.compaction", head: decision.next.toString(), base: decision.base.toString(), result: decision.result.toString(), beforeBytes: decision.beforeBytes, afterBytes: decision.afterBytes }
