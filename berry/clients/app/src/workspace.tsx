@@ -31,7 +31,7 @@ const DEFAULT_URL = defaultEndpoint(HOST_ENDPOINT, entryDocument?.baseURI)
 const PROFILE = entryDocument?.querySelector('meta[name="berry-profile"]')?.getAttribute("content")
 const NARROW_BREAKPOINT = 700
 /** The floating controls stand this tall over the feed; the feed begins below them. */
-export const CONTROLS_HEIGHT = 52
+export const CONTROLS_HEIGHT = 64
 // The desktop window has no title bar of its own: the strip the controls float in, the rail and the dock's tab row
 // drag the window, their buttons excepted, and whatever stands at the window's right edge keeps clear of the
 // caption buttons the shell paints there. A browser knows no titlebar area and the paddings fall to nothing.
@@ -244,7 +244,8 @@ const styles = themedStyles(() => ({
   screen: { flex: 1, backgroundColor: color.ground },
   row: { flex: 1, flexDirection: "row", alignItems: "stretch" },
   center: { flex: 1, minWidth: 0 },
-  controls: { position: "absolute", top: 0, left: 0, right: 0, height: CONTROLS_HEIGHT, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, paddingHorizontal: 12, zIndex: 2 },
+  // The pill and the buttons stand clear of the window's top edge, where the caption buttons and the frame are.
+  controls: { position: "absolute", top: 0, left: 0, right: 0, height: CONTROLS_HEIGHT, paddingTop: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, paddingHorizontal: 12, zIndex: 2 },
   pill: { flexDirection: "row", alignItems: "center", gap: 9, paddingLeft: 4, paddingRight: 14, height: 40, borderRadius: 20, backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, boxShadow: `0 2px 8px ${color.shadowSoft}` },
   pillOn: { borderColor: color.accent },
   avatar: { width: 32, height: 32, borderRadius: 16, backgroundColor: color.bubbleOut, alignItems: "center", justifyContent: "center" },
