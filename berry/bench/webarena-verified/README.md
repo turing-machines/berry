@@ -90,8 +90,10 @@ from its Computer filesystem. The agent uses normal browser tools;
 UI sign-ins are prepared before the agent clock and excluded from the HAR; the
 Magento admin signs in through the benchmark's auto-login header, `username:password`
 on every admin request, which the recorded HAR therefore carries.
-The JSON object the answer ends with is the response, unmodified; words before
-it and one enclosing code fence are accepted as narration, nothing after it is.
+The worker declares the benchmark's response schema as the root frame's returns
+contract, so the machine itself refuses a return that is not that JSON and the
+model returns again; the runner still reads the JSON object the answer ends with,
+unmodified, accepting words before it and one enclosing code fence as narration.
 A malformed answer, incomplete recording or infrastructure failure remains a
 zero in the reported denominator and is also identified as an error.
 

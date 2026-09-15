@@ -47,7 +47,7 @@ import { World } from "../world/world.ts"
 import { Build } from "./build.ts"
 import { pace, walls, wallsInARow, reserveOf } from "./governor.ts"
 import { Diagnostics } from "./diagnostics.ts"
-import { compileSeed, offeredBy } from "./seed.ts"
+import { compileSeed, offeredBy, withReturns } from "./seed.ts"
 import type { Tool, ToolInvocation } from "../processor/invocation.ts"
 import { requestId } from "../processor/record.ts"
 import type { ToolDefinition } from "../model.ts"
@@ -74,6 +74,9 @@ export type CompositionOptions = Readonly<{
   browserCommand?: readonly string[]
   /** Whether attached sessions stay on the computer or stop at orderly machine shutdown. */
   processLifetime?: "computer" | "machine"
+  /** The deployment's contract on the root's return: a JSON Schema the final answer must match, refused by the
+   * machine otherwise, so a structured deployment never takes a narration for its answer. */
+  returns?: Json
   /** Physical executor admission, shared by every session of this machine. */
   yield?: (signal?: AbortSignal) => Promise<void>
 }> & (Readonly<{ computer?: never; files?: never; fileIo?: FileIo }> | Readonly<{ computer: Computer; files: Files; fileIo?: never }>)
@@ -288,7 +291,7 @@ class Runtime {
     const offered: ReadonlyMap<string, ToolDefinition> = new Map([...offeredBy(connected), [WEB_SEARCH_DEFINITION.name, WEB_SEARCH_DEFINITION] as const])
     const source = readSource(join(ROOT, "seed"))
     const restored = heads.read() !== undefined
-    const bundle = compileSeed(source, "shell", offered)
+    const bundle = compileSeed(options.returns === undefined ? source : withReturns(source, "shell", options.returns), "shell", offered)
     const shell = importBundle(memory, bundle)
     try { new ContextBindings(memory, offered.values()).validate(shell) }
     catch (error) {

@@ -18,9 +18,21 @@ if (!address || typeof address === "string") throw new Error("Missing benchmark 
 const port = address.port
 await new Promise<void>(resolve => reservation.close(() => resolve()))
 const argument = `${task.intent}\n\nStart URLs:\n${task.start_urls.join("\n")}\n\nComplete this task through the browser using the browser-work instructions. Open the start URLs before working. The browser is authenticated. Work autonomously within these sites and keep the account signed in.\n\nReturn only the final response JSON: {"task_type":"RETRIEVE|MUTATE|NAVIGATE","status":"SUCCESS|NOT_FOUND_ERROR|ACTION_NOT_ALLOWED_ERROR|PERMISSION_DENIED_ERROR|DATA_VALIDATION_ERROR|UNKNOWN_ERROR","retrieved_data":[],"error_details":null}. task_type names the main objective: RETRIEVE when retrieving data is the objective, MUTATE when creating, updating or deleting data or state is, NAVIGATE when showing a specific page or location is. For RETRIEVE, return a list of the requested values, a count as [6] and a name as ["Name"], using objects only if requested; for MUTATE and NAVIGATE retrieved_data is null. Report an error status if the objective could not be achieved.\n\nWall-clock budget: ${process.env["BERRY_DEADLINE_S"]} seconds.`
+// The benchmark's response schema, as the deployment's contract on the root's return: the machine refuses a return that
+// is not this JSON and the model returns again, so a narration never stands as the answer.
+const returns = {
+  type: "object", additionalProperties: false, required: ["task_type", "status", "retrieved_data", "error_details"],
+  properties: {
+    task_type: { enum: ["RETRIEVE", "MUTATE", "NAVIGATE"] },
+    status: { enum: ["SUCCESS", "NOT_FOUND_ERROR", "ACTION_NOT_ALLOWED_ERROR", "PERMISSION_DENIED_ERROR", "DATA_VALIDATION_ERROR", "UNKNOWN_ERROR"] },
+    retrieved_data: { type: ["array", "null"] },
+    error_details: { type: ["string", "null"] },
+  },
+}
 const composition = new Composition({
   environment: { ...process.env, BERRY_PORT: String(port), BERRY_BROWSER_DOOR: `http://127.0.0.1:${port}` },
   argument,
+  returns,
   computerHidden: JSON.parse(process.env["BENCH_HIDDEN"] ?? "[]") as string[],
   processLifetime: "machine",
   browserCommand: [process.execPath, join(import.meta.dirname, "browser.mjs"), "--host", join(directory, "browser.json")],

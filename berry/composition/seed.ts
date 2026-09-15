@@ -1,3 +1,4 @@
+import type { Json } from "../utils/json.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { compileSource, selectSource } from "../compiler/compile.ts"
 import { link } from "../compiler/link.ts"
@@ -12,6 +13,16 @@ export const compileSeed = (source: SourceSet, root: string, offered?: ReadonlyM
   const memory = volatileMemory()
   const rootAddress = link(memory, compileSource(selectSource(source, root), root, offered))
   return exportBundle(memory, rootAddress)
+}
+
+/** A deployment's contract on the root: the root's source with a returns schema, so the machine refuses a return that is
+ * not the JSON the deployment asks for and the model returns again, instead of a narration standing as the answer
+ * (WebArena 2026-09-16: "Let me extract all 308 orders now" returned as the answer of a run that had the page open). The
+ * seed's own text is untouched; the contract is the deployment's, like its bounds and its argument. */
+export const withReturns = (source: SourceSet, root: string, returns: Json): SourceSet => {
+  const descriptor = source.get(root)
+  if (descriptor === undefined) throw new Error(`no source descriptor named ${root}`)
+  return new Map([...source, [root, Object.freeze({ ...descriptor, returns })]])
 }
 
 /** The tools a composition offers, by name: what the seed compiler links and the ToolSet binds, the same definitions. */

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import type { Json } from "../utils/json.ts"
 import test from "node:test"
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
@@ -21,11 +22,11 @@ models:
     max_output: 128
 `)
 
-const fixture = async (t: { after(fn: () => Promise<void>): void }, access?: AccessPolicy, configured: Record<string, string> = {}) => {
+const fixture = async (t: { after(fn: () => Promise<void>): void }, access?: AccessPolicy, configured: Record<string, string> = {}, extra: Readonly<{ returns?: Json; answer?: string }> = {}) => {
   const directory = mkdtempSync(join(tmpdir(), "berry-host-"))
   const environment = { BERRY_DIR: join(directory, "state"), BERRY_WORKSPACE: join(directory, "workspace"), BERRY_MODEL: "fixture", LOG: "off", ...configured }
-  const model: Model = { generate: async () => ({ items: [{ kind: "text", text: "fixture complete" }], finishReason: "stop" }) }
-  const runtime = new Composition({ environment, catalog, models: { create: () => model },
+  const model: Model = { generate: async () => ({ items: [{ kind: "text", text: extra.answer ?? "fixture complete" }], finishReason: "stop" }) }
+  const runtime = new Composition({ environment, catalog, models: { create: () => model }, ...(extra.returns === undefined ? {} : { returns: extra.returns }),
     files: new FileSystem({ root: environment.BERRY_WORKSPACE, create: true }),
     computer: { spawn: async () => { throw new Error("fixture cannot execute commands") } } })
   await runtime.ready
@@ -39,6 +40,18 @@ test("a fresh shell offers configured search and page reads without loading a de
   const tools = runtime.world.compile().tools.map(tool => tool.name)
   assert.ok(tools.includes("web_search"))
   assert.ok(tools.includes("web_fetch"))
+})
+
+test("a deployment's returns contract makes the machine refuse a narration as the answer and take the JSON it asks for", async t => {
+  const returns = { type: "object", required: ["answer"], additionalProperties: false, properties: { answer: { type: "string" } } }
+  const narrated = (await fixture(t, undefined, { BERRY_STEPS: "3" }, { returns, answer: "Let me look at the page now." }))
+  assert.deepEqual(narrated.runtime.world.compile().responseSchema, returns, "the root frame carries the deployment's schema")
+  await narrated.runtime.world.resume()
+  assert.notEqual(narrated.runtime.world.status, "terminal", "words that are not the JSON asked for never stand as the return")
+  const answered = (await fixture(t, undefined, { BERRY_STEPS: "3" }, { returns, answer: JSON.stringify({ answer: "42" }) }))
+  const result = await answered.runtime.world.resume()
+  assert.equal(answered.runtime.world.status, "terminal")
+  assert.equal(result.steps, 1, "the JSON asked for returns at once")
 })
 
 test("a hosted browser receipt uses its composed driver door without exposing the host capability", async t => {
