@@ -1,3 +1,4 @@
+import { framedScrollbarCss } from "../../../utils/html.ts"
 export const MONO_STACK = "ui-monospace, Menlo, monospace"
 
 export const LIGHT = {
@@ -80,13 +81,7 @@ const variable = (key: string): string => `--berry-${key}`
 export const varTokens = (): ColorTokens =>
   Object.fromEntries(Object.keys(LIGHT).map((key) => [key, `var(${variable(key)})`])) as ColorTokens
 
-/** Scrollbar rules for a document Glass frames but does not style: a browser guest or a screen frame.
- * Only the WebKit pseudo-elements, so a page's own scrollbar styling still wins by cascade. */
-export const framedScrollbarCss = (grip: string): string => [
-  `::-webkit-scrollbar{width:10px;height:10px}`,
-  `::-webkit-scrollbar-track{background:transparent}`,
-  `::-webkit-scrollbar-thumb{background:${grip};border-radius:8px;border:3px solid transparent;background-clip:padding-box}`,
-].join("")
+export { framedScrollbarCss }
 
 /** A browser guest follows the shell's pinned color scheme, which is the theme chosen in Glass. */
 export const guestScrollbarCss = (): string =>

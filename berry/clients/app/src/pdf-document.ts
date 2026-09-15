@@ -1,14 +1,18 @@
 import { encodeBase64 } from "../../../utils/base64.ts"
 import { main, worker } from "../assets/pdf-library.generated.cjs"
+import { framedScrollbarCss, tokensOf } from "./palette.ts"
 
 /** A local, passive PDF reader. File data never becomes HTML, script, a URL or account authority.
  * The pages stand one under the other and scroll as one document; the arrows step by page, the zoom rescales
  * every page; only pages near the view are drawn, so a long document costs a few canvases at a time. */
 export function pdfDocument(bytes: Uint8Array): string {
   const literal = (text: string) => JSON.stringify(text).replaceAll("<", "\\u003c")
+  // The reader stands on the media ground, dark in either theme, so it wears the dark palette: its ink, its fills and
+  // the one scrollbar rule every framed document in Glass shares.
+  const look = tokensOf("dark")
   return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; worker-src blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data: blob:; connect-src 'none'">
-<style>*{box-sizing:border-box}html,body{margin:0;height:100%;font:14px system-ui;background:#242428;color:#fafafa}body{display:flex;flex-direction:column}nav{display:flex;align-items:center;justify-content:center;gap:12px;padding:10px;flex:none}button{font:inherit;color:inherit;background:#3a3a40;border:0;border-radius:6px;padding:4px 10px;cursor:pointer}button:disabled{opacity:.4;cursor:default}main{flex:1;min-height:0;overflow:auto;padding:12px}.page{position:relative;margin:0 auto 12px;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.5)}.page canvas{display:block;width:100%;height:100%}#error{padding:16px;color:#ffb4b4}form{padding:10px;text-align:center}</style></head>
+<style>*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:${look.grip} transparent}${framedScrollbarCss(look.grip)}html,body{margin:0;height:100%;font:14px system-ui;background:${look.mediaGround};color:${look.overlayInk}}body{display:flex;flex-direction:column}nav{display:flex;align-items:center;justify-content:center;gap:12px;padding:10px;flex:none;color:${look.overlayMuted}}button{font:inherit;color:${look.overlayInk};background:${look.fill};border:0;border-radius:6px;padding:4px 10px;cursor:pointer}button:disabled{opacity:.4;cursor:default}main{flex:1;min-height:0;overflow:auto;padding:12px}.page{position:relative;margin:0 auto 12px;background:#fff;box-shadow:0 2px 12px ${look.shadow}}.page canvas{display:block;width:100%;height:100%}#error{padding:16px;color:${look.danger}}form{padding:10px;text-align:center}</style></head>
 <body><nav><button id="previous" disabled aria-label="Previous page">‹</button><span id="page">Loading PDF…</span><button id="next" disabled aria-label="Next page">›</button><button id="out" aria-label="Zoom out">−</button><button id="fit" aria-label="Fit width">fit</button><button id="in" aria-label="Zoom in">+</button></nav>
 <form id="password" hidden><label>Password <input id="secret" type="password" autocomplete="off"></label> <button>Unlock</button></form><div id="error" role="alert" hidden></div><main></main>
 <script type="module">
