@@ -6,7 +6,6 @@ import importlib.metadata
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import signal
 import subprocess
@@ -73,22 +72,16 @@ def agent_input(task, config):
 
 
 def parse_response(answer):
-    """The JSON object the answer ends with is the response, unmodified. Words before it, and one fence around it, are the
-    model's narration of what it verified, not its return (2026-09-15: two of eight attempts narrated the page they had
-    reached, then gave the JSON; the objects were correct). Nothing follows the object, and no object is repaired."""
-    text = answer.strip()
-    fence = re.fullmatch(r"(?s).*?```(?:json)?[ \t]*\n(.*?)\n[ \t]*```", text)
-    if fence:
-        text = fence.group(1).strip()
-    decoder = json.JSONDecoder()
-    for start in reversed([index for index, char in enumerate(text) if char == "{"]):
-        try:
-            value, end = decoder.raw_decode(text, start)
-        except json.JSONDecodeError:
-            continue
-        if text[end:].strip() == "":
-            return FinalAgentResponse.model_validate(value).model_dump(mode="json")
-    raise ValueError("The answer does not end with a JSON object")
+    """The answer is the JSON object alone. The worker declares the response schema as the root frame's returns contract,
+    so the machine refuses words before the object or a fence around it and the model returns again (2026-09-16, run 9:
+    three narrations refused, each followed by the JSON); one law, held by the machine, not repeated here. Nothing is repaired."""
+    try:
+        value = json.loads(answer)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"The answer is not one JSON object: {error}") from None
+    if not isinstance(value, dict):
+        raise ValueError("The answer is not one JSON object")
+    return FinalAgentResponse.model_validate(value).model_dump(mode="json")
 
 
 def site_port(url):

@@ -91,9 +91,9 @@ UI sign-ins are prepared before the agent clock and excluded from the HAR; the
 Magento admin signs in through the benchmark's auto-login header, `username:password`
 on every admin request, which the recorded HAR therefore carries.
 The worker declares the benchmark's response schema as the root frame's returns
-contract, so the machine itself refuses a return that is not that JSON and the
-model returns again; the runner still reads the JSON object the answer ends with,
-unmodified, accepting words before it and one enclosing code fence as narration.
+contract, so the machine itself refuses a return that is not that JSON, naming the
+contract, and the model returns again; the runner reads the answer as that JSON
+object alone and repairs nothing.
 A malformed answer, incomplete recording or infrastructure failure remains a
 zero in the reported denominator and is also identified as an error.
 

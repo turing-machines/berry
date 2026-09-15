@@ -65,6 +65,9 @@ test("MiniMax envelopes remain opaque across message, part and call boundaries",
   for (const tail of ["available.", "is.", "script.", " and then run it."]) assert.deepEqual(generation([reasoning, message(tail), call]).items, [{ kind: "call", tool: "store", arguments: { value: 1 } }], tail)
   assert.deepEqual(generation([reasoning, message("Let me read the file."), call]).items[0], { kind: "text", text: "Let me read the file." }, "a sentence said beside a call stays")
   assert.deepEqual(generation([message("available.")]).items, [{ kind: "text", text: "available." }], "without reasoning or calls there is no thinking to hide")
+  // A return is words without a call: the router's split leaves it beginning in lower case (WebArena 2026-09-16: "have the
+  // data I need."), and the tail rule, which needs a call beside the words, never touches it.
+  assert.deepEqual(generation([reasoning, message("have the data I need. The customer is Jane Smith.")]).items, [{ kind: "text", text: "have the data I need. The customer is Jane Smith." }], "a lower-case return with reasoning and no call stays whole")
   assert.deepEqual(generation([message("<think>private</think>\nVisible answer")]).items, [{ kind: "text", text: "\nVisible answer" }])
   assert.deepEqual(generation([message("</think>")]).items, [])
   assert.deepEqual(generation([message("<think>never finished")]).items, [])

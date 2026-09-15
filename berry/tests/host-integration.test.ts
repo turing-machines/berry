@@ -48,6 +48,7 @@ test("a deployment's returns contract makes the machine refuse a narration as th
   assert.deepEqual(narrated.runtime.world.compile().responseSchema, returns, "the root frame carries the deployment's schema")
   await narrated.runtime.world.resume()
   assert.notEqual(narrated.runtime.world.status, "terminal", "words that are not the JSON asked for never stand as the return")
+  assert.match(JSON.stringify(narrated.runtime.world.compile().messages), /one JSON value matching its result schema, alone/, "the refusal names the contract, not only the parser's token")
   const answered = (await fixture(t, undefined, { BERRY_STEPS: "3" }, { returns, answer: JSON.stringify({ answer: "42" }) }))
   const result = await answered.runtime.world.resume()
   assert.equal(answered.runtime.world.status, "terminal")

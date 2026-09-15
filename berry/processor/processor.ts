@@ -40,6 +40,9 @@ class Rejected extends Error {
   }
 }
 export const LAST_GENERATION_CALL_REASON = "this is the frame's last admitted generation: no call is accepted, the words that end the turn are its return; answer from what the receipts already say"
+/** The contract's word: a frame under a result schema returns that JSON value alone; the refusal names the contract, not
+ * only the parser's token (WebArena 2026-09-16: three narrations before the JSON were refused as "Unexpected token 'I'"). */
+export const RESULT_SCHEMA_REASON = "this frame returns one JSON value matching its result schema, alone: no words before it, no fence around it"
 
 export type ProcessorTrace =
   | Readonly<{ kind: "processor.origin"; head: string; target: string; argument: string }>
@@ -303,7 +306,8 @@ export class Processor {
       if (generation.finishReason === "stop" && invocations.length === 0 && !waitingForChildren && compiled.context.responseSchema !== undefined && (!unread || compiled.lastGeneration)) {
         if (items.some(item => item.kind !== "text")) throw new Error("structured result must contain JSON text only")
         const text = items.map(item => item.kind === "text" ? item.text : "").join("")
-        validateSchema(parseJson(text, { repair: false }) as Json, compiled.context.responseSchema, "result")
+        try { validateSchema(parseJson(text, { repair: false }) as Json, compiled.context.responseSchema, "result") }
+        catch (error) { throw new Error(`${RESULT_SCHEMA_REASON}; ${errorMessage(error)}`) }
       }
       // the return cycle keeps the prefix: the tools stay declared at the last generation; a call made anyway is refused.
       if (compiled.lastGeneration && invocations.length > 0) throw new Error(LAST_GENERATION_CALL_REASON)

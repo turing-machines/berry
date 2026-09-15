@@ -126,9 +126,15 @@ class Runner(unittest.TestCase):
         with self.assertRaises(ValueError):
             run.parse_response('_type":"RETRIEVE","status":"SUCCESS","retrieved_data":["Top"],"error_details":null}')
         expected = {"task_type": "NAVIGATE", "status": "SUCCESS", "retrieved_data": None, "error_details": None}
-        # Narration before the object, a fence around it, and nested braces inside it leave the object itself untouched.
-        self.assertEqual(run.parse_response('I reached the page {as asked}.\n\n{"task_type":"NAVIGATE","status":"SUCCESS","retrieved_data":null}'), expected)
-        self.assertEqual(run.parse_response('Done.\n```json\n{"task_type":"NAVIGATE","status":"SUCCESS","retrieved_data":null}\n```'), expected)
+        # Narration before the object and a fence around it are refused by the machine's returns contract before they
+        # reach the runner; the runner holds no second copy of that law.
+        with self.assertRaises(ValueError):
+            run.parse_response('I reached the page {as asked}.\n\n{"task_type":"NAVIGATE","status":"SUCCESS","retrieved_data":null}')
+        with self.assertRaises(ValueError):
+            run.parse_response('Done.\n```json\n{"task_type":"NAVIGATE","status":"SUCCESS","retrieved_data":null}\n```')
+        with self.assertRaises(ValueError):
+            run.parse_response('[{"task_type":"NAVIGATE","status":"SUCCESS","retrieved_data":null}]')
+        self.assertEqual(run.parse_response(' {"task_type":"NAVIGATE","status":"SUCCESS","retrieved_data":null}\n'), expected)
         nested = run.parse_response('{"task_type":"RETRIEVE","status":"SUCCESS","retrieved_data":[{"name":"A {B}","count":1}]}')
         self.assertEqual(nested["retrieved_data"], [{"name": "A {B}", "count": 1}])
         summary = run.summarize([{"score": 1}, {"score": 0, "error": "browser failed"}])

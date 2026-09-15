@@ -25,7 +25,9 @@ driver at a time.
 
 Each call's receipt carries ok and the foreign result: inspect result.isError.
 indeterminate means the action may have happened and the connection ended; open
-the page again and inspect it before repeating a mutation. A reply names path and
+the page again and inspect it before repeating a mutation. A change is done when
+the page shows it saved: a request composed by hand and sent is not a save until
+the page confirms it. A reply names path and
 bytes for its complete JSON result, artifacts, the absolute paths of the files the
 result links, and their text in artifactText when it fits; read a file by path
 only when it does not. Use fresh element references, such as e12, from
@@ -99,7 +101,9 @@ the subject, and do not generalize a convenience sample to an audience.
 
 When the user requests collection through the browser, use the displayed page
 and its pagination. Direct HTTP downloads or another scraper do not establish
-what was observed here. Do not invent selectors, tokens or page contents.
+what was observed here, nor does a site's API called from a script or a session
+opened with guessed credentials; never guess credentials. Do not invent
+selectors, tokens or page contents.
 
 The MCP server attaches to one existing page and its descendants with
 noDefaults:true. Do not request a separate browser, isolated context or new tab.
