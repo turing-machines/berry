@@ -2087,7 +2087,7 @@ was offered, never about what was read, understood or needed, at no read of
 its own, and a child's coverage never transfers to its caller
 (`processor/coverage.ts`). The task stands in the system region: the
 argument is the frame's task, constant for the frame's life, so it rides the
-system text whole, or its head with its address past 48 KiB, spelled short as
+system text whole, or its head with its address past 96 KiB, spelled short as
 the messages are, and never leaves the window with the base; the opening
 message names only its address, an inherited window's preface carries the
 parent's task, and the bench hands the instruction to the machine as its

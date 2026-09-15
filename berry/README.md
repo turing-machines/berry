@@ -583,7 +583,7 @@ on Computer. `spawn` runs `node "$BERRY_MCP_CLIENT" node "$BERRY_BROWSER_SERVER"
 --cdp-endpoint '<driver URL>' --output-dir .`. `stdin` sends catalog, describe and tool-call
 requests to that persistent process; `stop` disconnects it. The MCP client writes
 image/audio content and every result to ordinary workspace files for `read_file`;
-only results up to 24 KiB also appear inline. For datasets, `browser_evaluate`
+only results up to 48 KiB also appear inline. For datasets, `browser_evaluate`
 with `filename` writes plain JSON directly. `browser_snapshot` with `filename`
 writes a readable snapshot instead of wrapping it inside JSON text.
 MCP is a user-space program, not a Machine operation or tool registry. The agent

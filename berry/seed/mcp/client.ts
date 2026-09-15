@@ -9,10 +9,10 @@ import { isJsonObject, type Json } from "../../utils/json.ts"
 
 const WIRE_BYTES = 16 * 1024 * 1024
 const INPUT_BYTES = 1024 * 1024
-// Half the Computer receipt's inline bound (48 KiB): the reply's text is escaped once more on the receipt's road, and
-// quote-heavy text near doubles, so a reply within this bound always rests inline. A page snapshot of up to about
-// 20 KB then arrives in the reply itself, read in the same generation that asked for it.
-export const OUTPUT_BYTES = 24 * 1024
+// Half the Computer receipt's inline bound (96 KiB): the reply's text is escaped once more on the receipt's road, and
+// quote-heavy text near doubles, so a reply within this bound always rests inline. 94 % of page snapshots measured on
+// WebArena (2026-09-15, 240 of them) fit 48 KiB and arrive in the reply itself, read in the generation that asked.
+export const OUTPUT_BYTES = 48 * 1024
 const PREVIEW_BYTES = 4 * 1024
 
 /** Framing stays bounded even when a peer never sends its terminating newline. */
