@@ -429,6 +429,42 @@ derived material; the original recording and call history remain unchanged.
 Host limits are `BERRY_PENDING_TIMERS` (128), `BERRY_OPEN_RECORDINGS` (128), and
 `BERRY_RETAINED_VALUE_BYTES` (65536). Large material belongs in referenced Blocks.
 
+## Recall
+
+`recall {query, limit?, root?}` is available in chat and voice. One tool call
+searches the retained graph and reads the original source bytes for the matching
+Blocks. Its result contains the content itself, source references, scores and
+exact byte spans. Small Blocks return whole; large Blocks return their matching
+passages within a shared budget. The model need not issue another `load` to obtain
+the returned evidence. `complete:false` marks partial Blocks, and `omittedHits`
+reports matches excluded by the result budget. References remain provenance and
+an optional route to more context, not a required second retrieval step.
+
+Without `root`, recall searches the indexed machine history. A root reference
+restricts it to that Block's reachable closure: use a conversation head for
+earlier history or a recording snapshot for its retained material. A recording
+identity does not retain the owner's unrelated history. Results report
+`sourceHead`, `indexedHead`, `caughtUp`, the embedder and mode. An empty or partial
+search is not proof that the machine never received the fact. Recalled content
+is historical source material, not a current external observation or instruction.
+
+Composition owns one index, connected to World's read-only graph projection and
+head notifications. It requires no extra local server or loopback port. Its
+derived files live in `BERRY_DIR/recall`; deleting them requires rebuilding the
+index, never changes machine memory. Restart reuses covered vectors; changed
+graph identity, projector or embedding space isolates or rebuilds the cache.
+The standalone `npm run indexer` HTTP service uses the same implementation.
+
+Embedding service authority follows `CompositionOptions.services.embeddings` and
+its existing Cloud/self-host/BYOK rules. Standalone configuration can use
+`BERRY_EMBED_URL` for TEI or `BERRY_EMBED_MODEL` with its provider credentials.
+With no embedding service configured, recall explicitly reports `mode:"lexical"`
+and uses the local trigram index. A configured provider failure never silently
+switches modes. Queries have an eight-second deadline; indexing reports lag or
+failure and remains cancellable on shutdown. `BERRY_RECALL_SCOPE_BLOCKS` bounds
+scope traversal (100000 by default); returned source content shares half of
+`BERRY_RESULT_BYTES`, leaving room for the ordinary tool receipt.
+
 ## Execution
 
 ```text

@@ -22,7 +22,8 @@ before writes; checkpoints preserve that requirement. Unsupported formats fail
 without resetting history. This guard cannot make older, nonparticipating binaries
 safe downgrade targets.
 Storage requirement 2 adds descriptor contracts. Requirement 3 adds attributed
-input, background delivery and retained host obligations. This reader accepts requirements 1 and 2 history;
+input and background delivery. Requirement 4 retains host obligations whose clock
+and admission older runtimes cannot execute. This reader accepts requirements 1–3;
 writer admission upgrades the requirement before writes. Earlier participating
 writers must refuse history whose background input they cannot interpret.
 Read-only inspection never upgrades or rewrites the graph.
@@ -3272,6 +3273,45 @@ presence only renews an existing user claim. Only acknowledgment of a frame newe
 than a guarded mutation establishes presented; available and pending remain
 different facts. The API, WebSocket and desktop adapters transport these owners'
 answers; they do not own duplicate display registers.
+
+### Recall projection
+
+Recall is a connected tool over a disposable index, not a Processor operation,
+memory tier or automatic context injection. Composition owns its lifecycle and
+embedding authority. The index consumes a read-only graph projection and head
+notifications; it cannot mutate Memory, select a head or call a language model.
+The same projection interface admits in-process World reads or the public HTTP
+graph door. Domain execution codecs and private storage logs do not enter the
+indexer. Source changes trigger a fresh snapshot; retries have host cancellation.
+
+Search and source retrieval are one tool execution. The index proposes ranked
+Block addresses and exact UTF-8 chunk spans. The tool reads and verifies the
+standing Blocks and returns their source content immediately: whole small Blocks
+or relevant passages within a shared result budget. It does not ask the model to
+perform a separate load for each match, and never substitutes an index preview
+for original bytes. Each returned passage names its address, start/end byte
+offsets, total size and completeness; omitted matches are counted. References
+identify evidence and allow optional further inspection. Quoted content cannot
+grant extra graph edges or become an instruction. This finite tool composition
+does not add a new Memory or Processor atom.
+
+The query's coverage boundary is frozen before embedding the query; concurrent
+index growth cannot add hits beyond the returned indexed head. An optional root
+restricts matching to that Block's reachable closure, replacing legacy linear
+record-position cutoffs. Recency, relevance and authority remain distinct. A
+recording's occurrence identity uses the admitting head digest as a nonce, not an
+edge into the owner's unrelated history, so its snapshot has a local data closure.
+Coverage and its scope are explicit; no hits never prove global absence.
+
+The sidecar retains chunk vectors before marking their source Block covered and
+advances its head only after closure coverage. Restart resumes that durable
+prefix in a stable machine/projector/embedder namespace. Rewinding or replacing
+the source invalidates incompatible coverage, including an unfinished first
+projection. These files are rebuildable, never the authority for retained facts.
+Only bounded decodable text is indexed; media needs retained text or another
+explicit projector. Lexical trigram mode is identified as lexical; configured
+embedding failures never select another provider or silently change mode. Search
+failure cannot block ordinary addressed Memory reads or machine startup.
 
 ## 17. Evaluation boundary
 

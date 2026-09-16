@@ -27,6 +27,10 @@ import { MessageTool } from "../world/message-tool.ts"
 import { LaunchTool } from "../world/launch-tool.ts"
 import { Timers } from "../world/timers.ts"
 import { Recordings } from "../world/recordings.ts"
+import { Recall } from "../world/recall.ts"
+import { SemanticIndex } from "../indexer/semantic.ts"
+import { Address } from "../memory/address.ts"
+import { encodeHex } from "../utils/hex.ts"
 import { Memory } from "../memory/memory.ts"
 import { importBundle } from "../memory/bundle.ts"
 import { LiveCalls, type LiveModels } from "./live-calls.ts"
@@ -96,6 +100,11 @@ class Runtime {
   readonly world: World
   readonly timers: Timers
   readonly recordings: Recordings
+  #recall: SemanticIndex | undefined
+  get recall(): SemanticIndex {
+    if (!this.#recall) throw new Error("Recall index is not ready; use load or history by address meanwhile")
+    return this.#recall
+  }
   readonly ready: Promise<void>
   readonly browsers: Browsers
   readonly casts: Casts
@@ -173,7 +182,10 @@ class Runtime {
     // 1100 s left); without a deadline the patience is five minutes.
     const deadlineS = this.environment.integer("BERRY_DEADLINE_S", 0)
     if (options.services && options.models) throw new Error("configured_services_cannot_override_models")
-    const services = new Services(options.services ?? { default: { mode: "byok", environment: this.environment.snapshot() } }, catalog)
+    const embedUrl = this.environment.get("BERRY_EMBED_URL")
+    const services = new Services(options.services ?? { default: { mode: "byok", environment: this.environment.snapshot() },
+      ...(embedUrl ? { embeddings: { mode: "self-host" as const, endpoint: embedUrl } } : {}),
+    }, catalog)
     this.#factory = options.models ?? services.models({
       maxAttempts: this.environment.integer("BERRY_MODEL_ATTEMPTS", deadlineS > 0 ? 60 : 12),
       // The window's album of native media rides whole (48 MiB of bytes as base64 in JSON); the gateway admits the same.
@@ -278,6 +290,7 @@ class Runtime {
     }, { entries: this.environment.integer("BERRY_PENDING_TIMERS", 128), valueBytes: this.environment.integer("BERRY_RETAINED_VALUE_BYTES", 64 * 1024) })
     this.recordings = new Recordings(memory, () => this.world, { entries: this.environment.integer("BERRY_OPEN_RECORDINGS", 128), valueBytes: this.environment.integer("BERRY_RETAINED_VALUE_BYTES", 64 * 1024) })
     connected = [
+      new Recall({ search: (query, signal) => this.recall.search(query, signal) }, Math.floor(this.environment.integer("BERRY_RESULT_BYTES", 128 * 1024) / 2)),
       this.timers,
       this.recordings,
       new MessageTool((...args) => machine.send(...args)),
@@ -373,6 +386,23 @@ class Runtime {
     })
     this.ready = started.then(async () => {
       await Promise.all([retained, this.#computerTools.revived, this.#calls.recover()])
+      this.#recall = await SemanticIndex.start({
+        source: {
+          identity: this.world.sessions()[0]!.sessid.toString(),
+          snapshot: async signal => { signal?.throwIfAborted(); return { head: this.world.head.toString() } },
+          read: async (value, signal) => {
+            signal?.throwIfAborted()
+            const block = this.world.read(Address.parse(value))
+            if (!block) throw new Error(`recall block is absent: ${value}`)
+            return { address: value, data: encodeHex(block.data()), edges: block.edges.map(String) }
+          },
+          listen: wake => ({ close: this.world.subscribe(() => wake()) }),
+        },
+        directory: join(directory, "recall"),
+        ...(services.embeddings === undefined ? {} : { embedder: services.embeddings }),
+        scopeBlocks: this.environment.integer("BERRY_RECALL_SCOPE_BLOCKS", 100_000),
+        log: { info: (message, data) => this.logger.debug(`recall.${message}`, data), fault: (message, data) => this.logger.fault(`recall.${message}`, data) },
+      })
       this.timers.start()
     })
   }
@@ -397,6 +427,7 @@ class Runtime {
 
   async shutdown(force = false): Promise<void> {
     await this.timers.close()
+    await this.#recall?.close()
     await this.#calls.shutdown()
     await this.world.shutdown()
     this.browsers.shutdown()
@@ -468,6 +499,7 @@ export class Composition {
   get environment(): Environment { return this.#current.environment }
   get timers(): Timers { return this.#current.timers }
   get recordings(): Recordings { return this.#current.recordings }
+  get recall(): SemanticIndex { return this.#current.recall }
   get logger(): Logger { return this.#current.logger }
   get bind(): string { return this.#current.bind }
   get port(): number { return this.#current.port }

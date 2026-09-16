@@ -153,6 +153,10 @@ for (const file of files("world")) {
   permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../memory/") || specifier.startsWith("../processor/") || specifier === "../model.ts" || pureUtility(specifier) || specifier === "../machine.ts")
 }
 
+for (const file of files("indexer")) permit(file, specifier => specifier.startsWith("./") || specifier.startsWith("node:") || pureUtility(specifier)
+  || ["../server/wire.ts", "../world/embedding.ts", "../world/recall.ts", "../adapters/embeddings/trigram.ts"].includes(specifier)
+  || (file === "indexer/main.ts" && specifier === "../composition/embeddings.ts"))
+
 for (const file of files("server")) {
   permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../memory/") || specifier.startsWith("../processor/") || specifier.startsWith("../world/") || specifier.startsWith("../utils/") || specifier.startsWith("node:") || specifier === "ws" || (file === "server/call-socket.ts" && specifier === "../model.ts"))
 }

@@ -143,7 +143,7 @@ export class Timers implements Tool {
     } else throw new Error("timer.action.kind is input, launch or invoke")
     const result = await this.#world().publish(VIA, head => {
       if ([...this.#records.at(head).values()].filter(item => item.value.status === "pending").length >= this.#limits.entries) throw new Error(`at most ${this.#limits.entries} timers may be pending`)
-      const id = appendValue(this.#memory, { createdFrom: reference(head), at, action })
+      const id = appendValue(this.#memory, { occurrence: head.toString(), at, action })
       return { value: appendValue(this.#memory, { id: reference(id), at, action, status: "pending" }) }
     }, invocation, signal)
     return result!.value

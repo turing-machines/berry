@@ -2,15 +2,22 @@ import { record } from "../utils/objects.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import { HEARTBEAT_TIMEOUT_MS, type Notification, type StatePage, type WireBlock } from "../server/wire.ts"
 
-type FeedSnapshot = Readonly<{ head: string }>
+export type FeedSnapshot = Readonly<{ head: string; identity?: string }>
+export interface GraphSource {
+  readonly identity: string
+  snapshot(signal?: AbortSignal): Promise<FeedSnapshot>
+  read(address: string, signal?: AbortSignal): Promise<WireBlock>
+  listen(wake: () => void, fault: (error: unknown) => void): Readonly<{ close(): void }>
+}
 
 export const isCanonicalAddress = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{64}$/.test(value)
 
 
 /** Read-only consumer of the machine's public graph projection. */
-export class GraphFeed {
+export class GraphFeed implements GraphSource {
   readonly #door: string
   readonly #fetch: typeof globalThis.fetch
+  get identity(): string { return this.#door }
 
   constructor(door: string, fetcher: typeof globalThis.fetch = globalThis.fetch) {
     const parsed = new URL(door)
@@ -22,7 +29,7 @@ export class GraphFeed {
   async snapshot(signal?: AbortSignal): Promise<FeedSnapshot> {
     const page = record(await this.#json("/state", signal)) as StatePage | undefined
     if (page === undefined || !isCanonicalAddress(page.head) || typeof page.busy !== "boolean" || !["terminal", "waiting", "ready"].includes(page.status)) throw new Error("machine state is invalid")
-    return { head: page.head }
+    return { head: page.head, ...(page.identity === undefined ? {} : { identity: `${page.identity}:${page.generation ?? ""}` }) }
   }
 
   async read(address: string, signal?: AbortSignal): Promise<WireBlock> {

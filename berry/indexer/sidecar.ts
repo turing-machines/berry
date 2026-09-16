@@ -9,21 +9,25 @@ import { isCanonicalAddress } from "./feed.ts"
 export type SemanticChunk = Readonly<{
   address: string
   preview: string
+  start: number
+  end: number
   vector: Float32Array
 }>
 
 type SemanticHit = Readonly<{
   address: string
   preview: string
+  start: number
+  end: number
   score: number
 }>
 
-type Meta = Readonly<{ scope: string; dimension: number; indexedHead?: string }>
+type Meta = Readonly<{ scope: string; dimension: number; anchor?: string; indexedHead?: string }>
 
 /** Disposable coverage proof and vectors for one machine × projector. */
 export class SemanticSidecar {
   readonly #directory: string
-  readonly #covered = new Set<string>()
+  readonly #covered = new Map<string, number>()
   readonly #ordinals = new Map<string, number>()
   readonly #chunks: SemanticChunk[] = []
   #meta: Meta
@@ -33,24 +37,25 @@ export class SemanticSidecar {
     this.#meta = meta
   }
 
-  static open(root: string, scope: string): SemanticSidecar {
+  static open(root: string, scope: string, reset = false, anchor?: string): SemanticSidecar {
     const directory = join(root, createHash("sha256").update(scope).digest("hex"))
     mkdirSync(directory, { recursive: true })
     const metaPath = join(directory, "meta.json")
     try {
+      if (reset) throw new Error("scope rewound")
       const meta = parseJson(readFileSync(metaPath, "utf8")) as Meta
-      if (meta.scope !== scope || !Number.isSafeInteger(meta.dimension) || meta.dimension < 0 || (meta.indexedHead !== undefined && !isCanonicalAddress(meta.indexedHead))) throw new Error("scope mismatch")
+      if (meta.scope !== scope || !Number.isSafeInteger(meta.dimension) || meta.dimension < 0 || (meta.indexedHead !== undefined && !isCanonicalAddress(meta.indexedHead)) || (meta.anchor !== undefined && !isCanonicalAddress(meta.anchor))) throw new Error("scope mismatch")
       const sidecar = new SemanticSidecar(directory, meta)
       for (const address of readFileSync(join(directory, "covered"), "utf8").split("\n")) {
         if (address === "") continue
         if (!isCanonicalAddress(address)) throw new Error("invalid covered address")
-        sidecar.#covered.add(address)
+        if (!sidecar.#covered.has(address)) sidecar.#covered.set(address, sidecar.#covered.size)
       }
       let dimension = meta.dimension
       for (const line of readFileSync(join(directory, "vectors.jsonl"), "utf8").split("\n")) {
         if (line === "") continue
         const row = parseJson(line) as Omit<SemanticChunk, "vector"> & { vector: string }
-        if (!isCanonicalAddress(row.address) || typeof row.preview !== "string" || typeof row.vector !== "string") throw new Error("invalid semantic row")
+        if (!isCanonicalAddress(row.address) || typeof row.preview !== "string" || typeof row.vector !== "string" || !Number.isSafeInteger(row.start) || !Number.isSafeInteger(row.end) || row.start < 0 || row.end <= row.start) throw new Error("invalid semantic row")
         const ordinal = sidecar.#ordinals.get(row.address) ?? 0
         sidecar.#ordinals.set(row.address, ordinal + 1)
         const bytes = decodeBase64(row.vector)
@@ -67,7 +72,7 @@ export class SemanticSidecar {
       }
       return sidecar
     } catch {
-      const sidecar = new SemanticSidecar(directory, { scope, dimension: 0 })
+      const sidecar = new SemanticSidecar(directory, { scope, dimension: 0, ...(anchor === undefined ? {} : { anchor }) })
       writeFileSync(join(directory, "covered"), "")
       writeFileSync(join(directory, "vectors.jsonl"), "")
       sidecar.#writeMeta()
@@ -78,6 +83,7 @@ export class SemanticSidecar {
   get indexedHead(): string | undefined {
     return this.#meta.indexedHead
   }
+  get anchor(): string | undefined { return this.#meta.anchor }
 
   get blocks(): number {
     return this.#covered.size
@@ -87,8 +93,9 @@ export class SemanticSidecar {
     return this.#chunks.length
   }
 
-  covers(address: string): boolean {
-    return this.#covered.has(address)
+  covers(address: string, through?: string): boolean {
+    const ordinal = this.#covered.get(address)
+    return ordinal !== undefined && (through === undefined || ordinal <= (this.#covered.get(through) ?? -1))
   }
 
   staged(address: string): number {
@@ -109,12 +116,13 @@ export class SemanticSidecar {
     for (let at = 0; at < chunks.length; at += 1) {
       const chunk = chunks[at] as SemanticChunk
       if (chunk.address !== address || chunk.preview === "") throw new Error("semantic chunk does not continue its staged block")
+      if (!Number.isSafeInteger(chunk.start) || !Number.isSafeInteger(chunk.end) || chunk.start < 0 || chunk.end <= chunk.start) throw new Error("semantic chunk requires a byte span")
       if (chunk.vector.length === 0) throw new Error("semantic vector must not be empty")
       if (chunk.vector.some((value) => !Number.isFinite(value))) throw new Error("semantic vector must be finite")
       if (this.#meta.dimension !== 0 && chunk.vector.length !== this.#meta.dimension) throw new Error("semantic vector dimension changed inside one projector")
       if (this.#meta.dimension === 0) this.#meta = { ...this.#meta, dimension: chunk.vector.length }
       const encoded = encodeBase64(new Uint8Array(chunk.vector.buffer, chunk.vector.byteOffset, chunk.vector.byteLength))
-      lines += `${JSON.stringify({ address: chunk.address, preview: chunk.preview, vector: encoded })}\n`
+      lines += `${JSON.stringify({ address: chunk.address, preview: chunk.preview, start: chunk.start, end: chunk.end, vector: encoded })}\n`
       additions.push(chunk)
     }
     if (lines !== "") appendFileSync(join(this.#directory, "vectors.jsonl"), lines, { flush: true })
@@ -129,7 +137,7 @@ export class SemanticSidecar {
     if (!isCanonicalAddress(address)) throw new Error("coverage requires a canonical address")
     if (this.#covered.has(address)) return
     appendFileSync(join(this.#directory, "covered"), `${address}\n`, { flush: true })
-    this.#covered.add(address)
+    this.#covered.set(address, this.#covered.size)
     this.#writeMeta()
   }
 
@@ -139,12 +147,18 @@ export class SemanticSidecar {
     this.#writeMeta()
   }
 
-  search(query: Float32Array, limit: number): readonly SemanticHit[] {
+  search(query: Float32Array, limit: number, scope?: Readonly<{ through: string; within?: ReadonlySet<string> }>): readonly SemanticHit[] {
     if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error("search limit must be a positive integer")
     if (this.#meta.dimension !== 0 && query.length !== this.#meta.dimension) throw new Error("query vector belongs to another space")
-    const scored = this.#chunks.filter((chunk) => this.#covered.has(chunk.address)).map((chunk): SemanticHit => {
-      return { address: chunk.address, preview: chunk.preview, score: dotProduct(query, chunk.vector) }
-    }).sort((left, right) => right.score - left.score)
+    if (query.some(value => !Number.isFinite(value))) throw new Error("query vector must be finite")
+    const through = scope === undefined ? Infinity : this.#covered.get(scope.through)
+    if (through === undefined) throw new Error("search head is not covered")
+    const scored = this.#chunks.filter(chunk => {
+      const ordinal = this.#covered.get(chunk.address)
+      return ordinal !== undefined && ordinal <= through && (scope?.within === undefined || scope.within.has(chunk.address))
+    }).map((chunk): SemanticHit => {
+      return { address: chunk.address, preview: chunk.preview, start: chunk.start, end: chunk.end, score: dotProduct(query, chunk.vector) }
+    }).filter(hit => hit.score > 0).sort((left, right) => right.score - left.score || left.address.localeCompare(right.address))
     const seen = new Set<string>()
     const hits: SemanticHit[] = []
     for (const hit of scored) {

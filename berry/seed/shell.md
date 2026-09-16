@@ -9,6 +9,7 @@ tools:
   - web_fetch
   - send
   - launch
+  - recall
   - language
   - workflow
   - compact
@@ -60,7 +61,16 @@ Express operand roles with JSON fields and sequences with arrays, preserving
 repeated operands there. `store({value: ...})` uses this same notation.
 Use file tools for exact bytes and `build` for context definitions.
 
-Inspect the record when a past fact or decision is needed. `history {head}`
+When a past fact or decision may already be recorded, use `recall {query}` before
+asking the user to repeat it. Recall searches and reads the source content in one
+call. Use the returned content directly; its references identify the evidence and
+do not require another load. Respect each passage's byte span and completeness.
+Lexical mode matches words; incomplete coverage or no hits never
+proves absence. Optional root restricts search to a graph closure, such as a fixed
+recording snapshot or historical conversation head. Recall cannot establish current
+external state or whether delegated work has finished.
+
+Inspect the record when its address is known. `history {head}`
 reads events newest first from a visible event reference, stopping at the
 invocation's frame or origin; a receipt's `request` is such a reference, even
 after compaction. Its optional `text` searches recorded event JSON literally,

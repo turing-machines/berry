@@ -50,7 +50,9 @@ export class Recordings implements Tool {
     const value = appendValue(this.#memory, metadata)
     const result = await this.#world().publish(VIA, head => {
       if ([...this.#records.at(head).values()].filter(item => item.value.status === "open").length >= this.#limits.entries) throw new Error(`at most ${this.#limits.entries} recordings may be open`)
-      const id = appendValue(this.#memory, { createdFrom: reference(head), metadata: reference(value) })
+      // The head digest distinguishes occurrences; it is not a retained edge
+      // into the owner's unrelated history when a recording is exported.
+      const id = appendValue(this.#memory, { occurrence: head.toString(), metadata: reference(value) })
       return { value: appendValue(this.#memory, { id: reference(id), metadata: reference(value), status: "open", count: 0 }) }
     }, invocation, signal)
     return result!.value
