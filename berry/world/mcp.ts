@@ -26,7 +26,17 @@ export class McpConnection {
 
   get closed(): boolean { return this.#closed }
 
-  async request(id: string, args: Readonly<Record<string, Json>>, timeoutMs: number, signal?: AbortSignal): Promise<Json> {
+  /** Requests to one connection go one after another: a generation that makes two calls on the same server has the
+   * second wait for the first, never refused (WebArena 2026-09-16: two of the model's paired calls answered "already
+   * has an outstanding request" and were made again a generation later). */
+  #queue: Promise<unknown> = Promise.resolve()
+  request(id: string, args: Readonly<Record<string, Json>>, timeoutMs: number, signal?: AbortSignal): Promise<Json> {
+    const turn = this.#queue.then(() => this.#request(id, args, timeoutMs, signal))
+    this.#queue = turn.catch(() => undefined)
+    return turn
+  }
+
+  async #request(id: string, args: Readonly<Record<string, Json>>, timeoutMs: number, signal?: AbortSignal): Promise<Json> {
     if (this.#closed) throw new Error("MCP connection is closed")
     if (this.#busy) throw new Error("MCP connection already has an outstanding request")
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000) throw new Error("MCP timeout must be in 1..300000")

@@ -13,6 +13,10 @@ import { JsonToolValues } from "../json-tool-values.ts"
  * number alone after a full stop is a decimal the reasoning wrote. A fragment after a space ("…what tools are" +
  * "available.") is the model's own boundary and stays where it is. */
 const misfiled = (reasoning: string): string | undefined => /[.!?:\n](\p{Lu}\p{L}{0,31}|(?=[\p{Lu}\p{N}]*\p{N})(?=[\p{Lu}\p{N}]*\p{Lu})[\p{Lu}\p{N}]{1,32})$/u.exec(reasoning)?.[1]
+  // The head of a JSON value misfiled the same way: the reasoning ends with the opening brace and the start of the
+  // first key, the reply begins with the key's rest (WebArena 2026-09-16: `{"task` in the reasoning, `_type":"MUTATE",…}`
+  // in the reply, refused three times as no JSON value).
+  ?? /(\{"[A-Za-z_]{0,32})$/.exec(reasoning)?.[1]
 
 /** The router's own tool-call markup, seen inside a call's arguments when its parse of the model's native call went
  * wrong (WebArena 62, 2026-09-16: `{"index":197,"request-headers]<]minimax[":"[</request-headers>"}`; a whole call

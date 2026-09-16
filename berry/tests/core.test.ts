@@ -1513,6 +1513,8 @@ test("the window's notation is never the model's content: a block tag or a label
   assert.match(said("[address=sha256:c1a8a2a4cb35"), /^rejected: the generation ended before any text or tool call/, "the head of a label alone is no words")
   assert.equal(said("the words\n[address=sha256:c1a8a2a4cb35"), "the words", "an unclosed label after the words is the notation")
   assert.equal(said("the words.[address=sha256:c1a8a2a4cb35]"), "the words.", "a closed label glued to the tail of the words is the notation too")
+  assert.equal(said("the words.[address=sha256:c1a8a2a4cb35] ."), "the words.", "a closed label followed by a stray full stop is the notation too")
+  assert.equal(said("256:c5d77c2d68de] The Name filter needs the full name"), "The Name filter needs the full name", "a label whose head the router cut off is the notation still")
   assert.match(said("see sha256:0123456789ab for the receipt"), /^rejected: content names no visible Block/, "a reference inside the prose is the model's own and stands to the visibility check")
   assert.match(said('<block address="sha256:0123456789ab"></block>'), /^rejected: the generation ended before any text or tool call/, "words that were nothing but notation are no words")
 })

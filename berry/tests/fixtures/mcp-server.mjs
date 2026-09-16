@@ -42,14 +42,14 @@ for await (const line of createInterface({ input: process.stdin })) {
     const result = name === "image" ? { content: [{ type: "image", mimeType: "image/png", data: "AQID" }] }
       : name === "large" ? { content: [{ type: "text", text: "x".repeat(300000) }] }
       : name === "error" ? { isError: true, content: [{ type: "text", text: "Foreign refusal" }] }
-      : name === "browser_click" && args?.target !== "e3" ? { isError: true, content: [{ type: "text", text: "### Error\nError: Ref e65 not found in the current page snapshot. Try capturing new snapshot." }] }
+      : name === "browser_click" && args?.target !== "e3" && args?.target !== "f1e65" ? { isError: true, content: [{ type: "text", text: "### Error\nError: Ref e65 not found in the current page snapshot. Try capturing new snapshot." }] }
       : name === "browser_click" ? { content: [{ type: "text", text: `### Ran Playwright code\n\`\`\`js\nawait page.getByRole('button', { name: 'Filters' }).click();\n\`\`\`\n### Page\n- Page URL: http://shop.example/admin/orders\n- Page Title: Orders\n### Snapshot\n\`\`\`yaml\n${PAGE}    - generic [ref=e9]: 3 records found\n\`\`\`` }] }
       : name === "browser_navigate" ? { content: [{ type: "text", text: pageOf(String(args?.url ?? "http://shop.example/admin/orders").includes("/other-origin") ? "http://other.example/x" : String(args?.url ?? "http://shop.example/admin/orders"), String(args?.url ?? "").includes("/grid") ? GRID : PAGE) }] }
       : name === "browser_evaluate" && String(args?.function ?? "").includes("nav a[href]") ? { content: [{ type: "text", text: `### Result\n${JSON.stringify(LINKS, null, 2)}\n### Ran Playwright code\n\`\`\`js\nawait page.evaluate(links);\n\`\`\`` }] }
       : name === "browser_evaluate" && String(args?.function ?? "").includes("throw") ? { isError: true, content: [{ type: "text", text: "### Result\nError: thrown on the page" }] }
       : name === "browser_evaluate" ? { content: [{ type: "text", text: "### Result\n42\n### Ran Playwright code\n```js\nawait page.evaluate('() => 42');\n```" }] }
       : name === "browser_type" ? { content: [{ type: "text", text: "### Ran Playwright code\n```js\nawait page.locator('#filter').fill('WT');\n```" }] }
-      : name === "browser_snapshot" ? { content: [{ type: "text", text: `### Page\n- Page URL: http://shop.example/admin/orders\n- Page Title: Orders\n### Snapshot\n\`\`\`yaml\n${PAGE}    - button "Search" [ref=e70] [cursor=pointer]\n    - generic [ref=e9]: 3 records found\n\`\`\`` }] }
+      : name === "browser_snapshot" ? { content: [{ type: "text", text: `### Page\n- Page URL: http://shop.example/admin/orders\n- Page Title: Orders\n### Snapshot\n\`\`\`yaml\n${PAGE}    - button "Search" [ref=e70] [cursor=pointer]\n    - button "Filters" [ref=f1e65]\n    - generic [ref=e9]: 3 records found\n\`\`\`` }] }
       : { content: [{ type: "text", text: JSON.stringify(args) }] }
     send({ id: call.id, result })
   }

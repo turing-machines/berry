@@ -132,6 +132,16 @@ test("a frame offers a connection's tools where it offers the connecting tool, a
   assert.ok(!offered(connecting).includes("echo"), "after disconnect the connecting frame offers the connecting tool alone")
 })
 
+test("two calls of one generation on one connection are answered in turn, never refused", async t => {
+  const { mcp, memory, server, invocation } = await fixture(t)
+  await mcp.connect(memory, "connect:3", server, "fixture")
+  const echo = mcp.tools.find(tool => tool.definition.name === "echo")!
+  const [first, second] = await Promise.all([echo.execute(memory, invocation(echo, { value: 1 })), echo.execute(memory, invocation(echo, { value: 2 }))])
+  const read = (address: Address) => jsonObject(decodeJson(memory.get(address)!.data()), "reply")
+  assert.equal(read(first)["ok"], true)
+  assert.equal(read(second)["ok"], true, "the second call waited for the first instead of failing on an outstanding request")
+})
+
 test("a result that lands after its connection ended is named from the record, and the window compiles", async t => {
   const { mcp, memory, server } = await fixture(t)
   await mcp.connect(memory, "connect:2", server, "fixture")

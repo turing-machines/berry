@@ -44,6 +44,9 @@ export const LAST_GENERATION_CALL_REASON = "this is the frame's last admitted ge
  * only the parser's token (WebArena 2026-09-16: three narrations before the JSON were refused as "Unexpected token 'I'").
  * Words before the value are its notes, kept beside the return; a value that is not the JSON asked for, or none, is refused. */
 export const RESULT_SCHEMA_REASON = "this frame returns one JSON value matching its result schema: the value ends the turn, alone or after the words that led to it, and nothing follows it"
+/** Words that announce an act and stop: the road is the act in the same generation, not the words again (WebArena 290,
+ * 2026-09-16: eight generations in a row said "let me extract the data" and made no call). */
+export const WORDS_WITHOUT_VALUE_REASON = `${RESULT_SCHEMA_REASON}; these words end with no JSON value: to act, put the tool call in this same generation after the words; to answer, end with the JSON`
 
 /** The JSON value the words end with: the text whole, or its tail from the first opening brace or bracket whose suffix
  * parses, a closing fence stripped; the words before it are the notes. The reader is total here as everywhere: a
@@ -367,11 +370,12 @@ export class Processor {
       })
       const invocations = items.filter(isInvocation)
       const waitingForChildren = items.length === 0 && state.children.length > 0 && !compiled.lastGeneration
-      if (generation.finishReason === "stop" && invocations.length === 0 && !waitingForChildren && compiled.context.responseSchema !== undefined && (!unread || compiled.lastGeneration)) {
+      // An empty generation under a schema keeps the empty generation's own reason and road, below.
+      if (generation.finishReason === "stop" && invocations.length === 0 && items.length > 0 && !waitingForChildren && compiled.context.responseSchema !== undefined && (!unread || compiled.lastGeneration)) {
         if (items.some(item => item.kind !== "text")) throw new Error("structured result must contain JSON text only")
         const text = items.map(item => item.kind === "text" ? item.text : "").join("")
         const found = trailingJson(text)
-        if (found === undefined) throw new Error(`${RESULT_SCHEMA_REASON}; no JSON value ends these words`)
+        if (found === undefined) throw new Error(WORDS_WITHOUT_VALUE_REASON)
         try { validateSchema(found.value, compiled.context.responseSchema, "result") }
         catch (error) { throw new Error(`${RESULT_SCHEMA_REASON}; ${errorMessage(error)}`) }
         // The notes rest beside the return: the words before the value are the frame's working, kept as data the

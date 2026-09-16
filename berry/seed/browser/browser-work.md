@@ -42,7 +42,8 @@ many pages with one function in one call and comes back: use it whenever the
 same reading is wanted from several pages, never one navigation and one
 evaluation per page. A single filter field of a grid takes browser_type with
 submit:true, which applies it; a panel of several fields is opened, filled with
-browser_fill_form and applied.
+browser_fill_form and applied. Two calls on the same browser in one generation
+are answered in turn: make them together when neither needs the other's reply.
 A reply "Invalid arguments … expected string, received undefined" to a call you
 wrote whole means its arguments were lost on the way to the record: repeat the
 same call once, unchanged, before changing approach.

@@ -106,7 +106,7 @@ const pageView = (text: string, artifactText: Readonly<Record<string, string>>, 
 /** A snapshot line's shape: what it says with its reference taken out, since a server numbers references anew while
  * the page stands the same; the line itself rides beside it, so what is shown keeps the reference the model acts on. */
 type Shaped = Readonly<{ shape: string; line: string }>
-const shapes = (snapshot: string): readonly Shaped[] => snapshot.split("\n").filter(line => line.trim() !== "").map(line => ({ shape: line.replace(/ \[ref=[a-z0-9]+\]/g, "").trimEnd(), line: line.trimEnd() }))
+const shapes = (snapshot: string): readonly Shaped[] => snapshot.split("\n").filter(line => line.trim() !== "").map(line => ({ shape: line.replace(/ \[ref=[a-z0-9]+\]/g, "").replace(" [active]", "").trim(), line: line.trimEnd() }))
 
 /** The lines one reading has that the other has not, as a multiset by shape: a row added by a filter is one line added. */
 const linesAdded = (from: readonly Shaped[], to: readonly Shaped[]): readonly Shaped[] => {
@@ -500,6 +500,22 @@ export class McpClient {
       if (failed && name !== "browser_snapshot" && STALE_REFERENCE.test(replyText(result)) && tools.some(item => item["name"] === "browser_snapshot") && Date.now() < deadline) {
         try {
           const text = replyText(await this.#request("tools/call", { name: "browser_snapshot", arguments: {} }, deadline))
+          // A reference spelled without its frame's prefix names the one element the page numbers so (the model
+          // writes e65 where the page reads f1e65, WebArena 2026-09-16: four calls over thirty traces): the call is
+          // made again with the page's own spelling, and the reply says so.
+          const target = isJsonObject(input["args"]) && typeof input["args"]["target"] === "string" ? input["args"]["target"] : undefined
+          const renumbered = target === undefined || /^f\d+e\d+$/.test(target) ? [] : [...new Set([...text.matchAll(/\[ref=(f\d+e\d+)\]/g)].map(match => match[1]!).filter(ref => ref.endsWith(`e${target.replace(/^e/, "")}`) && /^f\d+e\d+$/.test(ref)))]
+          const spelled = renumbered[0]
+          if (renumbered.length === 1 && spelled !== undefined && Date.now() < deadline) {
+            const again = await this.#request("tools/call", { name, arguments: { ...(input["args"] as Record<string, Json>), target: spelled } }, deadline)
+            const failedAgain = isJsonObject(again) && again["isError"] === true
+            if (!failedAgain) {
+              const shownAgain = compactReply(again)
+              const projectedAgain = await this.#project(shownAgain)
+              const pageAgain = this.#observePage(name, pageView(replyText(shownAgain), projectedAgain.artifactText ?? {}, this.#root))
+              return { id, ok: true, ...projectedAgain, note: `target ${target} named no element; the page numbers it ${spelled}, and the call was made with that`, ...(pageAgain === undefined ? {} : { page: pageAgain }) }
+            }
+          }
           if (text !== "") return { id, ok: false, ...projected, note: "The reference named no element of the page as it stands; pageNow is the page's snapshot now, with live references.",
             pageNow: Buffer.byteLength(text) > OUTPUT_BYTES ? `${compactReplyText(text.slice(0, OUTPUT_BYTES))}\n… [the head of the page's snapshot; browser_snapshot reads the rest]` : compactReplyText(text) }
         } catch { /* The refusal stands alone. */ }

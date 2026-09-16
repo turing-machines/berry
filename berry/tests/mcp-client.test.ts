@@ -56,13 +56,19 @@ test("ordinary MCP process negotiates once, traverses the catalog and retains ex
 
 test("a stale element reference is refused with the page as it stands, so the next call names a live one", async t => {
   const { call, root } = await fixture(t)
-  const reply = await call({ id: "stale", tool: "browser_click", args: { target: "e65" } })
-  assert.equal(reply["ok"], false, "the refusal stands")
+  const reply = await call({ id: "stale", tool: "browser_click", args: { target: "e99" } })
+  assert.equal(reply["ok"], false, "the refusal stands when the page numbers no such element")
   assert.match(String(reply["pageNow"]), /\[ref=e70\]/, "the page's snapshot now rides the refusal")
   assert.match(String(reply["note"]), /pageNow is the page's snapshot now/)
   assert.deepEqual((await readFile(join(root, "calls.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line).name), ["browser_click", "browser_snapshot"], "one snapshot follows the refusal, no more")
   const plain = await call({ id: "plain", tool: "error" })
   assert.equal(plain["pageNow"], undefined, "other refusals carry no page")
+  // A reference spelled without its frame's prefix is read as the page numbers it, and the call is made with that.
+  const renumbered = await call({ id: "bare", tool: "browser_click", args: { target: "e65", element: "Filters" } })
+  assert.equal(renumbered["ok"], true)
+  assert.match(String(renumbered["note"]), /target e65 named no element; the page numbers it f1e65/)
+  const calls = (await readFile(join(root, "calls.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line))
+  assert.deepEqual(calls.slice(-3).map(entry => [entry.name, entry.args?.target]), [["browser_click", "e65"], ["browser_snapshot", undefined], ["browser_click", "f1e65"]], "the refusal, the page, the call with the page's own spelling")
 })
 
 test("a browser reply carries what changed on the page, how many calls read it unchanged, and its snapshot compacted", async t => {
@@ -79,9 +85,10 @@ test("a browser reply carries what changed on the page, how many calls read it u
   assert.deepEqual(clicked["page"], { url: "http://shop.example/admin/orders", title: "Orders", change: "the same URL, 1 line added, 0 removed", added: ["- generic [ref=e9]: 3 records found"] }, "the reply of an action says what the action changed, the added lines with their references")
   assert.equal(clicked["links"], undefined, "an origin's links are read once")
   const first = await call({ id: "read1", tool: "browser_snapshot" })
-  assert.equal(jsonObject(first["page"], "page")["change"], "the same URL, 1 line added, 0 removed")
+  assert.equal(jsonObject(first["page"], "page")["change"], "the same URL, 2 lines added, 0 removed")
   const second = await call({ id: "read2", tool: "browser_snapshot" })
   assert.deepEqual(second["page"], { url: "http://shop.example/admin/orders", title: "Orders", change: "unchanged: the page reads as the last reply showed it" })
+  assert.equal(foldSnapshot("x"), "x")
   const third = await call({ id: "read3", tool: "browser_snapshot" })
   assert.equal(jsonObject(third["page"], "page")["readings"], "2 calls have read this page since it last showed a change, at call 3", "a page read again and again is counted where the model reads it")
   const evaluated = await call({ id: "eval", tool: "browser_evaluate", args: { function: "() => 42" } })

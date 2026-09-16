@@ -134,8 +134,12 @@ const ECHOED_LABEL = new RegExp(String.raw`^[ \t]*\[(?:address=)?${REFERENCE_PRE
 const ECHOED_HEAD = new RegExp(String.raw`^\s*(?:\[(?:address=)?|address=|=)?${REFERENCE_PREFIX}[0-9a-f]{${SHORT_HEX},64}\]\s*`)
 // The label closed or not: the model glues the whole of it to its last words as often as its head (desktop 2026-09-16:
 // "…take a snapshot.[address=sha256:8a3a89bf9a32]" refused twice, each a regeneration).
-const ECHOED_TAIL = new RegExp(String.raw`\s*\[(?:address=)?${REFERENCE_PREFIX}[0-9a-f]{${SHORT_HEX},64}\]?\s*$`)
-export const bareContent = (text: string): string => text.replace(ECHOED_TAG, "").replace(ECHOED_LABEL, "").replace(ECHOED_HEAD, "").replace(ECHOED_TAIL, "")
+const ECHOED_TAIL = new RegExp(String.raw`\s*\[(?:address=)?${REFERENCE_PREFIX}[0-9a-f]{${SHORT_HEX},64}\]?[\s.]*$`)
+/** The label's head cut off with the reply's first token (the router misfiles it into reasoning): what remains at the
+ * head of the words is the address's tail and the closing bracket, notation still (WebArena 2026-09-16: "256:c5d7…]
+ * The Name filter…"). */
+const ECHOED_CUT_HEAD = new RegExp(String.raw`^\s*(?:\[?(?:address=)?(?:sha)?)?256:[0-9a-f]{${SHORT_HEX},64}\]\s*`)
+export const bareContent = (text: string): string => text.replace(ECHOED_TAG, "").replace(ECHOED_LABEL, "").replace(ECHOED_HEAD, "").replace(ECHOED_CUT_HEAD, "").replace(ECHOED_TAIL, "")
 export const renderBlock = (address: string, text: string, visible: readonly string[] = [], format: AddressFormat = "line"): string =>
   `${addressLabel(address, visible, format)}\n${text}${format === "xml" ? `\n${addressClosing(format)}` : ""}`
 
