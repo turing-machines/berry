@@ -1,5 +1,7 @@
 import { Ionicons } from "@expo/vector-icons"
-import { Alert, Pressable, Text, View } from "react-native"
+import { useCallback, useEffect, useRef } from "react"
+import { Alert, Platform, Pressable, Text, View } from "react-native"
+import type { Slot } from "./browser-layer.tsx"
 import { clientEnvironment } from "./client-environment"
 import { downloadUri, MediaSurface } from "./attachments.tsx"
 import { ActivityPane } from "./activity-pane.tsx"
@@ -13,13 +15,30 @@ import { SessionPane } from "./session-pane.tsx"
 import { color, themedStyles } from "./theme"
 import type { MachineHandle } from "./use-machine.ts"
 
+/** Where the dock shows the browser. On the web the pages are laid over this slot from the workspace's browser
+ * layer, so that leaving the tab never unmounts them; the slot reports its place in the window and, on leaving,
+ * that it is gone. */
+const BrowserSlot = ({ container, onSlot }: Readonly<{ container: number; onSlot(slot: Slot | undefined): void }>) => {
+  const ref = useRef<View>(null)
+  const measure = useCallback(() => {
+    const rect = (ref.current as unknown as { getBoundingClientRect?(): DOMRect } | null)?.getBoundingClientRect?.()
+    if (rect !== undefined && rect.width > 0 && rect.height > 0) onSlot({ x: rect.x, y: rect.y, width: rect.width, height: rect.height })
+  }, [onSlot])
+  useEffect(() => { measure() }, [measure, container])
+  useEffect(() => () => onSlot(undefined), [onSlot])
+  return <View ref={ref} style={styles.slot} onLayout={measure} />
+}
+
 /** The dock's pages that the Berry card leads to; each keeps the way back to the card, the way a details page does. */
 const FROM_INFO = new Set<DockContent["kind"]>(["activity", "state", "screens", "browser", "session", "screen"])
 
-export const AuxDock = ({ content, machine, server, narrow = false, onClose, onContent, onMedia }: Readonly<{
+export const AuxDock = ({ content, machine, server, container, narrow = false, onClose, onContent, onMedia, onBrowserSlot }: Readonly<{
   content: DockContent
   machine: MachineHandle
   server: string
+  /** The workspace's width: the browser slot measures itself again when it changes. */
+  container: number
+  onBrowserSlot(slot: Slot | undefined): void
   /** On a phone the pane is the whole screen and closes with a back arrow. */
   narrow?: boolean
   onClose(): void
@@ -42,7 +61,7 @@ export const AuxDock = ({ content, machine, server, narrow = false, onClose, onC
         <Ionicons name={narrow ? "chevron-back" : "chevron-forward"} size={16} color={color.inkSecondary} />
       </Pressable>
     </View>
-    {content.kind === "state" ? <StatePanel machine={machine} /> : content.kind === "activity" ? <ActivityPane machine={machine} /> : content.kind === "info" ? <InfoPane machine={machine} server={content.server} onContent={onContent} onMedia={onMedia} /> : content.kind === "session" ? <SessionPane key={`${content.server}/${content.sessid}`} server={content.server} sessid={content.sessid} onContent={onContent} /> : content.kind === "screens" ? <ScreensPane server={content.server} head={machine.head} /> : content.kind === "browser" ? <BrowserPane server={content.server} /> : content.kind === "screen" ? <ScreenPane key={`${content.server}/${content.address}`} server={content.server} address={content.address} /> : (
+    {content.kind === "state" ? <StatePanel machine={machine} /> : content.kind === "activity" ? <ActivityPane machine={machine} /> : content.kind === "info" ? <InfoPane machine={machine} server={content.server} onContent={onContent} onMedia={onMedia} /> : content.kind === "session" ? <SessionPane key={`${content.server}/${content.sessid}`} server={content.server} sessid={content.sessid} onContent={onContent} /> : content.kind === "screens" ? <ScreensPane server={content.server} head={machine.head} /> : content.kind === "browser" ? (Platform.OS === "web" ? <BrowserSlot container={container} onSlot={onBrowserSlot} /> : <BrowserPane server={content.server} />) : content.kind === "screen" ? <ScreenPane key={`${content.server}/${content.address}`} server={content.server} address={content.address} /> : (
       <MediaSurface entries={content.entries} index={content.index} onIndex={index => onContent({ ...content, index })} onClose={onClose} tone="panel" label="Dismiss media" />
     )}
   </View>
@@ -54,4 +73,5 @@ const styles = themedStyles(() => ({
   tab: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", borderTopLeftRadius: 8, borderTopRightRadius: 8, borderWidth: 1, borderBottomWidth: 0, borderColor: color.border, backgroundColor: color.surface, paddingHorizontal: 10, paddingVertical: 5 },
   tabText: { flex: 1, color: color.ink, fontSize: 11, fontWeight: "600" },
   close: { padding: 6 },
+  slot: { flex: 1, minHeight: 0 },
 }))

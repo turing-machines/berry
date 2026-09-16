@@ -14,10 +14,12 @@ import { screenReport } from "./screen-report.ts"
 
 const TAIL_GAP = 64
 
-export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = false, session = "root", topInset = 0 }: Readonly<{
+export const ChatPane = ({ machine, onMedia, onScreen, onSession, onActivity, readOnly = false, session = "root", topInset = 0 }: Readonly<{
   machine: MachineHandle
   /** Room at the top for controls that float over the feed. */
   topInset?: number
+  /** A tap on the typing bubble opens what Berry is doing. */
+  onActivity?(): void
   onMedia(entries: readonly MediaEntry[], index: number): void
   onScreen(address: string): void
   onSession?(sessid: string): void
@@ -86,7 +88,8 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = fal
             ? <DaySeparator label={entry.label} />
             : <FeedRow message={entry.message} {...(entry.time === undefined ? {} : { time: entry.time })} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />}
         </View>)}
-        {working !== undefined && <Typing />}
+        {working !== undefined && (onActivity === undefined ? <Typing />
+          : <Pressable accessibilityRole="button" accessibilityLabel="What Berry is doing" onPress={onActivity} style={styles.typing}><Typing /></Pressable>)}
         {machine.error !== undefined && <View style={styles.trouble} accessibilityRole="alert">
           <Text style={styles.troubleText}>{troubleWords(machine.error)}</Text>
           {!readOnly && <Pressable accessibilityRole="button" accessibilityLabel="Try again" onPress={() => void machine.resume()} style={styles.troubleAction}><Text style={styles.troubleActionText}>Try again</Text></Pressable>}
@@ -114,6 +117,7 @@ const styles = themedStyles(() => ({
   pane: { flex: 1, minWidth: 0, backgroundColor: color.ground },
   feed: { width: "100%", maxWidth: layout.contentMaxWidth, alignSelf: "center", paddingHorizontal: 18, gap: 10 },
   empty: { color: color.inkMuted, fontSize: 13, textAlign: "center", paddingTop: 36 },
+  typing: { alignSelf: "flex-start" },
   trouble: { alignSelf: "flex-start", maxWidth: "92%", flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10, backgroundColor: color.noticeBg, borderWidth: 1, borderColor: color.noticeEdge, borderRadius: 16, borderBottomLeftRadius: 5, paddingHorizontal: 14, paddingVertical: 9 },
   troubleText: { flexShrink: 1, color: color.noticeText, fontSize: 14, lineHeight: 20 },
   troubleAction: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14, backgroundColor: color.surface },

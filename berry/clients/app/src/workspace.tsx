@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons"
 import { createElement, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react"
 import { Platform, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native"
 import { AuxDock } from "./aux-dock.tsx"
+import { BrowserLayer, type Slot } from "./browser-layer.tsx"
 import type { DockContent, MediaEntry } from "./presentation-types.ts"
 import type { AccountClient } from "./account-client.ts"
 import type { Navigate } from "./account-navigation.ts"
@@ -67,6 +68,8 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
   account?: string
 }) {
   const [container, setContainer] = useState(0)
+  const [rowHeight, setRowHeight] = useState(0)
+  const [browserSlot, setBrowserSlot] = useState<Slot>()
   const server = endpoint ?? (HOST_ENDPOINT ? DEFAULT_URL : ui.server || DEFAULT_URL)
   const machine = useMachine(server)
   const lifecycle = useContext(PresentationLifecycleContext)
@@ -166,17 +169,19 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
   const infoOpen = ui.dock.open && dockContent.kind === "info"
   const chat = place === "chat"
   const dockOpen = chat && ui.dock.open
+  const browserShown = dockOpen && dockContent.kind === "browser"
+  const layerWidth = Math.min(container || dockWidth, dockWidth)
   const chrome = Platform.OS === "web" ? { dataSet: { ...(narrow ? {} : { rail: "" }), ...(dockOpen ? {} : { edge: "" }) } } : {}
   return (
     <SafeAreaView style={styles.screen}>
       {Platform.OS === "web" && createElement("style", null, `${SHELL_CHROME_CSS}\n${PROSE_CSS}`)}
       {snapshot.error && <Pressable accessibilityRole="button" accessibilityLabel="Retry saving workspace" onPress={() => void (snapshot.ready ? saved?.flush().catch(() => {}) : saved?.load())}><Text style={{ color: color.noticeText, padding: 12 }}>{snapshot.error}</Text></Pressable>}
       <WorkspacePresentationContext.Provider value={saved}>
-      <View key={presentation} style={styles.row} onLayout={(event) => setContainer(event.nativeEvent.layout.width)}>
+      <View key={presentation} style={styles.row} onLayout={(event) => { setContainer(event.nativeEvent.layout.width); setRowHeight(event.nativeEvent.layout.height) }}>
         {!narrow && <Rail place={place} onPlace={onPlace} {...(hasAccount ? { account: account ?? "" } : {})} />}
         <View style={styles.center}>
           {chat ? <>
-            <ChatPane machine={machine} topInset={CONTROLS_HEIGHT} onMedia={openMedia} onSession={sessid => show({ kind: "session", sessid, server })} onScreen={(address) => show({ kind: "screen", address, server })} />
+            <ChatPane machine={machine} topInset={CONTROLS_HEIGHT} onMedia={openMedia} onSession={sessid => show({ kind: "session", sessid, server })} onScreen={(address) => show({ kind: "screen", address, server })} onActivity={() => show({ kind: "activity" })} />
             {/* The controls float over the glass: the presence pill at the left, the call and the rest at the right. */}
             <View id="berry-titlebar" style={styles.controls} {...chrome}>
               <Pressable role="button" accessibilityLabel="Conversation info" accessibilityState={{ expanded: infoOpen }} onPress={toggleInfo} style={[styles.pill, infoOpen && styles.pillOn]}>
@@ -240,10 +245,13 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
         {narrow && dockOpen && <Pressable accessibilityLabel="Dismiss side dock" style={styles.backdrop} onPress={closeDock} />}
         {dockOpen && (
           <View style={narrow ? [styles.overlay, { width: container }] : [styles.dock, { width: dockWidth }]}>
-            <AuxDock content={dockContent} machine={machine} server={server} narrow={narrow} onClose={closeDock} onContent={setDockContent} onMedia={openMedia} />
+            <AuxDock content={dockContent} machine={machine} server={server} container={container} narrow={narrow} onClose={closeDock} onContent={setDockContent} onMedia={openMedia} onBrowserSlot={setBrowserSlot} />
           </View>
         )}
       </View>
+      {/* The machine's browser pages outlive the dock's tabs: see the layer. */}
+      {Platform.OS === "web" && machine.browsers.length > 0 && <BrowserLayer server={server} slot={browserShown ? browserSlot : undefined}
+        fallback={{ x: Math.max(0, container - layerWidth), y: 0, width: layerWidth, height: rowHeight || 600 }} />}
       </WorkspacePresentationContext.Provider>
       {/* On a phone the places of the rail stand in one menu; it closes on a tap anywhere else, and the screen stays the person's. */}
       {menu && <>
