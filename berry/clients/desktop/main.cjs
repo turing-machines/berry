@@ -133,6 +133,9 @@ app.whenReady().then(() => {
   // full permission deny stands, checks included.
   session.fromPartition("persist:attach").setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
   session.fromPartition("persist:attach").setPermissionCheckHandler(() => false)
+  // Foreign sites read the shell's name in the user agent as automation (YouTube 2026-09-16: "Sign in to confirm
+  // you're not a bot" over every watch page): the guests browse as the Chrome they are.
+  session.fromPartition("persist:attach").setUserAgent(app.userAgentFallback.replace(/\s(?:Electron|[Bb]erry[\w-]*)\/\S+/g, ""))
 
   const appSession = session.defaultSession
   appSession.setPermissionRequestHandler((contents, permission, callback, details) => {

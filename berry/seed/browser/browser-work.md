@@ -77,6 +77,17 @@ or treating it as complete. MCP may itself return artifact paths in text.
 Keep source text unchanged; derived scores and normalized fields belong beside
 it. Persist and check the extracted row count before analysis.
 
+What the DOM holds is read before more is loaded: extract the entries already
+present (their text, not the tree), save them, then scroll for the rest. A
+consent wall, sign-in prompt or "not a bot" dialog is one overlay element over a
+page already loaded beneath it: hide or remove that element and its backdrop
+only. Never hide, remove or restyle its ancestors, html or body: the page
+beneath collapses to zero height and reads as empty. YouTube scrolls the
+document itself: document.body has no height there, and comments load as
+document.scrollingElement scrolls. Looking is a call: the intention to take a
+screenshot or a snapshot is browser_take_screenshot or browser_snapshot in the
+same response, never words alone, which end the turn with the task waiting.
+
 Inspect actual elements before selecting entries. A zero selector count is not
 evidence of absent content, virtualization or shadow DOM. After a scroll that
 does not advance, inspect a fresh screenshot or snapshot with boxes:true before
