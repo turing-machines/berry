@@ -47,6 +47,8 @@ jobs:
           cache: npm
           cache-dependency-path: berry/package-lock.json
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      # node-pty ships no Linux prebuild and its install script is skipped above: the shared terminal's PTY is built here.
+      - run: npm rebuild node-pty
       - run: npm --prefix clients/app ci --ignore-scripts --no-audit --no-fund
       - name: Prepare Linux isolation for the real host adapter tests
         run: |

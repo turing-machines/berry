@@ -96,6 +96,25 @@ test("a deployment's returns contract makes the machine refuse a narration as th
   assert.equal(new TextDecoder().decode(noted.runtime.world.read(returned.notes)!.data()), "The page shows the answer.")
 })
 
+test("a prelude's connection outlives the settle run that made it, so the next step calls the server's tool", async t => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-host-prelude-"))
+  const environment = { ...process.env, BERRY_DIR: join(directory, "state"), BERRY_WORKSPACE: join(directory, "workspace"), BERRY_MODEL: "fixture", LOG: "off", BERRY_STEPS: "3" }
+  const model: Model = { generate: async () => ({ items: [{ kind: "text", text: "fixture complete" }], finishReason: "stop" }) }
+  const runtime = new Composition({ environment, catalog, models: { create: () => model } })
+  t.after(async () => { await runtime.shutdown(); rmSync(directory, { recursive: true, force: true }) })
+  await runtime.ready
+  // The computer's shell sees no variable of this test: the server is named by absolute paths.
+  const server = process.platform === "win32" ? `& "${process.execPath}" "${join(import.meta.dirname, "fixtures/mcp-server.mjs")}"` : `"${process.execPath}" "${join(import.meta.dirname, "fixtures/mcp-server.mjs")}"`
+  // A connection's tools are offered where a connecting tool is: the browser skill offers mcp, so its reading comes first.
+  await runtime.prelude([{ skill: "browser-work" }, { tool: "mcp", args: { action: "connect", command: server, name: "fixture" } }, { tool: "echo", args: { value: 42 } }])
+  assert.equal(runtime.world.status, "ready")
+  const standing = runtime.mcp.list() as Readonly<{ standing: boolean }>[]
+  assert.equal(standing[0]?.standing, true, "the connection stands after the run that made it ended")
+  const text = JSON.stringify(runtime.world.compile().messages)
+  assert.match(text, /value.{1,12}42/, "the connected tool's receipt stands in the window")
+  assert.ok(runtime.world.compile().tools.some(tool => tool.name === "echo"), "the connection's tools are offered to the model's first generation")
+})
+
 test("a deployment's prelude reads a skill and lands the machine's own receipts before the first generation", async t => {
   const { runtime } = (await fixture(t, undefined, { BERRY_STEPS: "3" }))
   await runtime.prelude([{ skill: "computer-work" }, { tool: "store", args: { value: { scene: "prepared" } } }])

@@ -179,9 +179,15 @@ export class Mcp implements Tool {
     if (this.#connections.has(id)) throw new Error(`connection already stands: ${id}`)
     if (!/^[A-Za-z0-9_-]{1,32}$/.test(name)) throw new Error("mcp connection name is 1 to 32 letters, digits, _ or -")
     const timeout = Math.max(1, Math.floor(Math.min(timeoutMs, 300_000)))
-    const attachment = await this.#processes.launch(id, this.#line(command), signal)
+    // The connection's process lives as long as the connection, never as long as the run that made it: the run's
+    // cancellation bounds the handshake alone, and a handshake it cuts ends the process (2026-09-16: a prelude's
+    // settle run ended right after the browser opened, and the page's automation went down with the run).
+    signal?.throwIfAborted()
+    const attachment = await this.#processes.launch(id, this.#line(command))
     const link = new McpConnection({ write: (...args) => attachment.write(...args), observe: (...args) => attachment.observe(...args), stop: () => this.#processes.end(id) }, this.#clock)
-    const reply = await link.request(`${id}:catalog`, { catalog: true }, timeout, signal)
+    let reply: Json
+    try { reply = await link.request(`${id}:catalog`, { catalog: true }, timeout, signal) }
+    catch (error) { await link.close().catch(() => undefined); throw error }
     if (!isJsonObject(reply) || reply["ok"] !== true || !isJsonObject(reply["result"]) || !Array.isArray(reply["result"]["tools"])) {
       await link.close()
       throw new Error(`MCP server did not stand: ${isJsonObject(reply) && typeof reply["error"] === "string" ? reply["error"] : "no catalog"}`)
