@@ -41,6 +41,13 @@ test("MiniMax JSON values preserve types and native continuations without changi
     const replayed = responsesInput({ ...c, messages: [without, c.messages[1]!] }, identity, "line", scoped).find(item => item.type === "function_call")
     assert.equal(replayed?.arguments, JSON.stringify(native))
   }
+  // What the router lost or garbled is not the call the model wrote: dropped, named, written again.
+  for (const [arguments_, why] of [["{}", "empty where the tool requires to and value"], ['{"to":"caller","value]<]minimax[":"[</value>"}', "the router's markup inside a key"]] as const) {
+    const g = responsesGeneration(identity, { status: "completed", output: [{ type: "function_call", call_id: "lost", name: "send", arguments: arguments_ }] } as never, scoped)
+    assert.deepEqual(g.items, [], why)
+    assert.equal(g.finishReason, "limit", why)
+    assert.match(g.limit ?? "", /did not arrive whole/, why)
+  }
   assert.throws(() => scoped.decode("send", { to: "caller", value: [] }), /JSON text/)
   assert.deepEqual(scoped.decode("send", ["caller", "news"]), ["caller", "news"], "Processor refuses malformed parameter shapes")
 })

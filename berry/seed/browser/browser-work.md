@@ -114,10 +114,12 @@ Only cite tests actually run and read. Distinguish text tone from attitude towar
 the subject, and do not generalize a convenience sample to an audience.
 
 When the user requests collection through the browser, use the displayed page
-and its pagination. Direct HTTP downloads or another scraper do not establish
-what was observed here, nor does a site's API called from a script or a session
-opened with guessed credentials; never guess credentials. Do not invent
-selectors, tokens or page contents.
+and its pagination. The page's own data request, the one its grid sends with
+the page's form key, repeated from the page for every page of rows, is the
+page's reading and stands as evidence. Direct HTTP downloads or another scraper
+do not establish what was observed here, nor does a site's REST API called from
+a script or a session opened with guessed credentials; never guess credentials.
+Do not invent selectors, tokens or page contents.
 
 The MCP server attaches to one existing page and its descendants with
 noDefaults:true. Do not request a separate browser, isolated context or new tab.

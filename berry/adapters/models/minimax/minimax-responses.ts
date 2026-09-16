@@ -1,5 +1,5 @@
 import { bareContent, type ToolDefinition } from "../../../model.ts"
-import { jsonObject, type Json } from "../../../utils/json.ts"
+import { isJsonObject, jsonObject, type Json } from "../../../utils/json.ts"
 import { ResponsesDialect } from "../responses/responses-dialect.ts"
 import { JsonToolValues } from "../json-tool-values.ts"
 
@@ -12,6 +12,14 @@ import { JsonToolValues } from "../json-tool-values.ts"
  * own boundary and stays where it is. */
 const misfiled = (reasoning: string): string | undefined => /[.!?:\n](\p{Lu}\p{L}{0,31})$/u.exec(reasoning)?.[1]
 
+/** The router's own tool-call markup, seen inside a call's arguments when its parse of the model's native call went
+ * wrong (WebArena 62, 2026-09-16: `{"index":197,"request-headers]<]minimax[":"[</request-headers>"}`; a whole call
+ * garbled into reasoning as `]<]minimax[>[</function>]…`). No argument the model meant holds it. */
+const ROUTER_MARKUP = /\]<\]minimax\[|<\]minimax\[>/
+const damaged = (value: Json): boolean => typeof value === "string" ? ROUTER_MARKUP.test(value)
+  : Array.isArray(value) ? value.some(damaged)
+  : isJsonObject(value) ? Object.entries(value).some(([key, item]) => ROUTER_MARKUP.test(key) || damaged(item)) : false
+
 /** MiniMax's interleaved thinking envelope, including router-split prefixes.
  * Decode after assembly: delimiters may span parts and surround native calls.
  * Only a leading protocol envelope is hidden; prose and quoted examples remain.
@@ -19,13 +27,22 @@ const misfiled = (reasoning: string): string | undefined => /[.!?:\n](\p{Lu}\p{L
  * https://github.com/vllm-project/vllm/issues/45687 */
 export class MiniMaxResponsesDialect extends ResponsesDialect {
   readonly #values: ReadonlyMap<string, JsonToolValues>
+  readonly #required: ReadonlyMap<string, readonly string[]>
   constructor(tools: readonly ToolDefinition[] = []) {
     super()
     this.#values = new Map(tools.map(tool => [tool.name, new JsonToolValues(tool.parameters, true)]))
+    this.#required = new Map(tools.map(tool => [tool.name, Array.isArray(tool.parameters["required"]) ? tool.parameters["required"].filter((name): name is string => typeof name === "string") : []]))
   }
   override bind(tools: readonly ToolDefinition[]): ResponsesDialect { return new MiniMaxResponsesDialect(tools) }
   override parameters(tool: ToolDefinition): Readonly<Record<string, Json>> { return this.#values.get(tool.name)?.schema ?? tool.parameters }
-  override decode(tool: string, value: Json): Json { return this.#values.has(tool) ? this.#values.get(tool)!.decode(value) : value }
+  /** What the router lost or garbled on the way is not the call the model wrote: the call is dropped as one whose
+   * argument text did not arrive whole, named in the refusal, and the next generation writes it again (desktop
+   * 2026-09-16: four browser_evaluate calls of twenty came as {} with hundreds of output tokens behind each). */
+  override decode(tool: string, value: Json): Json {
+    if (damaged(value)) throw new Error("the call's arguments carry the router's own markup: they did not arrive whole")
+    if (isJsonObject(value) && Object.keys(value).length === 0 && (this.#required.get(tool)?.length ?? 0) > 0) throw new Error("the call's arguments arrived empty where the tool requires some: they did not arrive whole")
+    return this.#values.has(tool) ? this.#values.get(tool)!.decode(value) : value
+  }
   override encode(tool: string, value: Json): Json { return this.#values.has(tool) ? this.#values.get(tool)!.encode(value) : value }
   override text(output: readonly Json[]): ReadonlyMap<Json, string> {
     const parts = [...super.text(output)]
