@@ -1,4 +1,4 @@
-import type { WireConversation, WireJson, WireMessage } from "../../../server/wire.ts"
+import { isReply, type WireConversation, type WireJson, type WireMessage } from "../../../server/wire.ts"
 import { displayParts } from "./message-parts.ts"
 import { parseJson } from "../../../utils/parse-json.cjs"
 import { isJsonObject } from "../../../utils/json.ts"
@@ -33,7 +33,7 @@ export function feedRows(messages: WireConversation["messages"], now = new Date(
     if (!message.session) {
       if (message.role === "tool" || ("source" in message && message.source === "machine")) continue
       if (message.role !== "user" && !displayParts(message).some(part => part.kind === "data" || part.text.trim() !== "")) continue
-      if (message.role === "assistant" && isWorkingFragment(message)) continue
+      if (!isReply(message) && message.role === "assistant") continue
     }
     const time = message.time !== undefined && Number.isFinite(Date.parse(message.time)) ? message.time : undefined
     if (time !== undefined) {
@@ -46,14 +46,9 @@ export function feedRows(messages: WireConversation["messages"], now = new Date(
 }
 
 /** Words beside tool calls that begin mid-sentence are the tail of hidden working, not something said to the person. */
-export const isWorkingFragment = (message: WireMessage): boolean => {
-  if (message.role !== "assistant" || !(message.calls?.length)) return false
-  const words = message.content.flatMap(part => part.kind === "text" ? [part.text] : []).join("").trim()
-  return words !== "" && /^[a-z]/.test(words) && !message.content.some(part => part.kind === "data")
-}
-
 export type CallState = "running" | "returned" | "failed" | "incomplete"
 export type ActivityLine = Readonly<{ kind: "day"; id: string; label: string }>
+  | Readonly<{ kind: "note"; id: string; text: string }>
   | Readonly<{ kind: "call"; id: string; text: string; detail?: string; state: CallState }>
 
 const gist = (value: unknown, limit = 80): string => {
@@ -117,9 +112,9 @@ export const callDetail = (result: ToolResult | undefined, state: CallState): st
   return text ? gist(text, 160) : undefined
 }
 
-/** What the feed keeps out of sight, as a list a person can read: one line per call in the order it happened,
- * under the day it belongs to, the way the chat names its days. Words beside the calls and the fields of the
- * receipts stay where they are; the machine details hold them. */
+/** What the feed keeps out of sight, as a list a person can read: each step's own note in Berry's words, then a
+ * line per call in the order it happened, under the day it belongs to, the way the chat names its days. The
+ * fields of the receipts stay where they are; the machine details hold them. */
 export function activityLines(messages: WireConversation["messages"], busy: boolean, now = new Date()): readonly ActivityLine[] {
   const results = new Map(messages.flatMap(message => message.role === "tool" ? [[message.call, message] as const] : []))
   const lines: ActivityLine[] = []
@@ -131,6 +126,8 @@ export function activityLines(messages: WireConversation["messages"], busy: bool
       const date = new Date(time), key = dayKey(date)
       if (key !== day) { day = key; lines.push({ kind: "day", id: `day:${key}`, label: dayLabel(date, now) }) }
     }
+    const note = message.content.flatMap(part => part.kind === "text" ? [part.text] : []).join("").replace(/\s+/g, " ").trim()
+    if (note !== "") lines.push({ kind: "note", id: `${message.id}:note`, text: note.length > 600 ? `${note.slice(0, 599)}…` : note })
     for (const call of message.calls) {
       const result = results.get(call.id)
       const state = callState(call, result, busy)

@@ -2,7 +2,7 @@ import type { World } from "../world/world.ts"
 import { Address } from "../memory/address.ts"
 import { readEvent } from "../processor/record.ts"
 import { Conversation } from "./conversation.ts"
-import type { NoticesPage, WireMessage, WireNotice } from "./wire.ts"
+import { isReply, type NoticesPage, type WireMessage, type WireNotice } from "./wire.ts"
 
 /** The machine's name on a notice: what a person sees on their lock screen. */
 export const NOTICE_TITLE = "Berry"
@@ -74,7 +74,7 @@ export class Notices {
     const notices: WireNotice[] = []
     if (known && after.size) {
       for (const message of new Conversation(this.#world).page(head).messages) {
-        if (!after.has(message.id) || message.role !== "assistant") continue
+        if (!after.has(message.id) || !isReply(message)) continue
         const body = noticeBody(message)
         if (body === undefined) continue
         notices.push({ id: message.id, kind: "reply", ...(message.time === undefined ? {} : { time: message.time }), title: NOTICE_TITLE, body })

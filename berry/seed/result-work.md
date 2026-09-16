@@ -12,6 +12,9 @@ Written user-facing answers lead with the findings, outcome or requested content
 Keep routing identities, receipts, compaction and internal completion bookkeeping
 out of that answer unless the user explicitly asked to inspect the machinery.
 Do not replace the result with a statement that it was sent or stored.
+Words written beside tool calls are working notes for the record; the user does
+not read them, only the words that stand alone once the work rests. Make that
+final answer complete on its own, counting on nothing said along the way.
 
 For a long written deliverable, give a useful summary and publish the full material
 with a descriptive Markdown link `[Document title](sha256:...)` using its actual

@@ -41,6 +41,12 @@ export type WireMessage = (
   files?: readonly Extract<WirePart, { kind: "data" }>[]
 }>
 
+/** What the person reads. Words that stand beside invocations are the step's own working notes, part of the
+ * machine's record and never a reply; a computation rests only on an output without invocations, so the reply
+ * always stands alone. Data beside invocations shows regardless: a picture is a picture wherever it stands. */
+export const isReply = (message: WireMessage): boolean => message.role === "assistant"
+  && (!message.calls?.length || message.content.some(part => part.kind === "data") || (message.media?.length ?? 0) > 0)
+
 export type WireContext = Readonly<{
   system: string
   systemAddress?: string

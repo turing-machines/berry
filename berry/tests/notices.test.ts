@@ -33,7 +33,10 @@ test("notices are the root replies after the head a client last saw; an unknown 
   const seen = clock(asked, "2026-09-16T08:00:00.000Z")
   const replied = appendEvent(memory, { kind: "return", predecessor: seen, value: appendContent(memory, [{ kind: "text", text: "**Lisbon** it is. See [the plan](https://example.org/plan)." }]) })
   const observed = clock(replied, "2026-09-16T08:01:00.000Z")
-  const picture = appendEvent(memory, { kind: "output", predecessor: observed, items: [{ kind: "data", address: memory.append(new Uint8Array([1, 2, 3]), []), mediaType: "image/png" }] })
+  // Words beside a call are the step's working note: the record says so, and no notice is made of them.
+  const note = appendEvent(memory, { kind: "output", predecessor: observed, items: [{ kind: "text", text: "Reddit blocks the fetch. Loading the browser." },
+    { kind: "invoke", tool: appendValue(memory, { name: "web_search", description: "Search the web", parameters: { type: "object" } }), argument: appendValue(memory, { query: "Lisbon" }) }] })
+  const picture = appendEvent(memory, { kind: "output", predecessor: note, items: [{ kind: "data", address: memory.append(new Uint8Array([1, 2, 3]), []), mediaType: "image/png" }] })
   const silent = appendEvent(memory, { kind: "output", predecessor: picture, items: [{ kind: "text", text: "   " }] })
   const machine = appendEvent(memory, { kind: "return", predecessor: silent, source: "machine", value: appendContent(memory, [{ kind: "text", text: "internal observation" }]) })
   const head = clock(machine, "2026-09-16T08:02:00.000Z")

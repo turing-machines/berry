@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { activityLines, callState, callWords, feedRows, isWorkingFragment, workStatus, type ToolCall, type ToolResult } from "../clients/app/src/feed-rows.ts"
-import type { WireConversation } from "../server/wire.ts"
+import { activityLines, callState, callWords, feedRows, workStatus, type ToolCall, type ToolResult } from "../clients/app/src/feed-rows.ts"
+import { isReply, type WireConversation } from "../server/wire.ts"
 
 const call = (id: string, tool = "load"): ToolCall => ({ id, tool, args: {}, request: "a".repeat(64), target: "b".repeat(64), argument: "c".repeat(64) })
 const result = (id: string, text = "done"): ToolResult & { id: string } => ({ role: "tool", id: `receipt-${id}`, call: id, address: "d".repeat(64), content: [{ kind: "text", text }] })
@@ -13,21 +13,24 @@ test("the feed carries visible messages only: tool work and machine observations
     result("1"), result("2"),
     { id: "second", role: "assistant", content: [], calls: [call("3", "read_file")] },
     { id: "machine", role: "user", source: "machine", content: [{ kind: "text", text: "observation" }] },
-    { id: "answer", role: "assistant", content: [{ kind: "text", text: "Found it" }], calls: [call("4")] },
+    { id: "note", role: "assistant", content: [{ kind: "text", text: "Found it, storing." }], calls: [call("4")] },
     { id: "media", role: "assistant", content: [], media: [{ kind: "data", address: "e".repeat(64), mediaType: "image/png" }] },
+    { id: "answer", role: "assistant", content: [{ kind: "text", text: "Found it" }] },
   ]
-  assert.deepEqual(feedRows(messages).map(row => [row.kind, row.id]), [["message", "user"], ["message", "answer"], ["message", "media"]])
+  assert.deepEqual(feedRows(messages).map(row => [row.kind, row.id]), [["message", "user"], ["message", "media"], ["message", "answer"]])
 })
 
-test("words beside tool calls that begin mid-sentence are hidden working, never a reply in the feed", () => {
+test("what the person reads is decided by the record, never by the words: beside calls a note, alone a reply", () => {
   const messages: WireConversation["messages"] = [
     { id: "tail", role: "assistant", content: [{ kind: "text", text: "available." }], calls: [call("1", "exec")] },
-    { id: "said", role: "assistant", content: [{ kind: "text", text: "On it. Let me read the file." }], calls: [call("2", "read_file")] },
+    { id: "said", role: "assistant", content: [{ kind: "text", text: "Reddit blocks the fetch. Loading the browser to read it there." }], calls: [call("2", "browser")] },
+    { id: "picture", role: "assistant", content: [{ kind: "data", address: "e".repeat(64), mediaType: "image/png" }], calls: [call("3", "store")] },
     { id: "reply", role: "assistant", content: [{ kind: "text", text: "the summary is short." }] },
   ]
-  assert.deepEqual(feedRows(messages).map(row => row.id), ["said", "reply"], "a fragment beside calls is skipped; a sentence beside calls and a plain reply stay")
-  assert.equal(isWorkingFragment(messages[0]!), true)
-  assert.equal(isWorkingFragment(messages[2]!), false, "words without calls are a reply however they begin")
+  assert.deepEqual(feedRows(messages).map(row => row.id), ["picture", "reply"], "words beside calls stay out whatever their case; a picture beside calls and words alone come through")
+  assert.equal(isReply(messages[1]!), false, "a full sentence beside a call is still the step's note")
+  assert.equal(isReply(messages[3]!), true, "words without calls are a reply however they begin")
+  assert.equal(isReply({ role: "tool", call: "1", address: "d".repeat(64), content: [] }), false)
 })
 
 test("the working status names the running activity in plain words and is silent while idle", () => {
@@ -75,9 +78,9 @@ test("the activity reads as plain words, one line per call under the day it happ
     { id: "final", role: "assistant", content: [{ kind: "text", text: "A dog on a board." }] },
   ]
   const lines = activityLines(messages, true, new Date("2026-09-15T16:30:00.000Z"))
-  assert.deepEqual(lines.map(line => line.kind === "day" ? `day:${line.label}` : `${line.state}:${line.text}`),
-    ["day:Today", "returned:Ran a command: ffmpeg -i video.mp4 -frames:v 1 frame0.jpg", "failed:Read frame_4s.jpg", "running:Searched the web for “AI agents news”", `running:Set a reminder for ${new Date("2026-09-17T09:00:00+03:00").toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`],
-    "one day separator, then a line per call in order; words alone are the reply, not activity")
+  assert.deepEqual(lines.map(line => line.kind === "day" ? `day:${line.label}` : line.kind === "note" ? `note:${line.text}` : `${line.state}:${line.text}`),
+    ["day:Today", "note:extracting frames", "returned:Ran a command: ffmpeg -i video.mp4 -frames:v 1 frame0.jpg", "failed:Read frame_4s.jpg", "running:Searched the web for “AI agents news”", `running:Set a reminder for ${new Date("2026-09-17T09:00:00+03:00").toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`],
+    "one day separator, the step's own note, then a line per call in order; words alone are the reply, not activity")
   const calls = lines.filter((line): line is Extract<typeof line, { kind: "call" }> => line.kind === "call")
   assert.equal(calls[0]!.detail, "Done: frame0.jpg")
   assert.match(calls[1]!.detail!, /^Failed: filesystem value does not stand/)
