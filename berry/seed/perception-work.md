@@ -8,10 +8,13 @@ tools:
   - launch
 ---
 Time admits ordinary work; it is not a sleeping model turn. Use timer set with
-an explicit ISO timestamp and timezone. Its action is input (root or a computation
-identity, value, optional wake:false), launch (routine tool reference and args),
-or invoke (callable tool reference and args). Use launch for independent routine
-work; invoke waits for the machine to be idle. A pending timer survives restart
+an explicit ISO timestamp and timezone. The action names its kind:
+`{kind: "input", value: "..."}` delivers the value to the root conversation as a
+new message (`to` is root unless a visible computation reference is named;
+`wake: false` keeps it as background evidence); `{kind: "launch", tool: <routine
+reference>, args: ...}` starts an independent routine; `{kind: "invoke", tool:
+<connected tool reference>, args: ...}` runs a tool once the machine is idle.
+Use launch for independent routine work; invoke waits for the machine to be idle. A pending timer survives restart
 and is eligible when the host returns. It cannot power on a stopped host. Save
 the returned id to cancel or inspect it; cancel after firing cannot undo work.
 A timer is one occurrence, not a recurring schedule. A routine can arrange its

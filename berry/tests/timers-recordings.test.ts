@@ -254,7 +254,13 @@ test("timer refuses ambiguous or invalid dates and admission bounds without sele
     await assert.rejects(f.timers.set(at, { kind: "input", to: "root", value: "Invalid" }), /timer.at/)
   }
   await assert.rejects(f.recordings.open("x".repeat(65536)), /exceeds/)
+  await assert.rejects(f.timers.set("2026-09-16T12:00:00Z", { input: { to: "root", value: "Wrapped" } }), /timer\.action\.kind is input, launch or invoke/, "a wrapper form names the field it is missing")
+  await assert.rejects(f.timers.set("2026-09-16T12:00:00Z", { kind: "input", to: "caller", value: "Nowhere" }), /root or a visible sha256: computation reference/)
   assert.ok(f.world.head.equals(head))
+  // The root conversation is the recipient unless another is named.
+  const unnamed = valueAt(f.memory, await f.timers.set("2026-09-16T12:00:00Z", { kind: "input", value: "For the root" }))
+  assert.equal((unnamed.action as { to: string }).to, "root")
+  await f.timers.cancel(unnamed.id as string)
   const timers = new Timers(f.memory, () => f.world, { now: () => NOW, later: () => () => {} }, { entries: 1, valueBytes: 4096 })
   const id = valueAt(f.memory, await timers.set("2026-09-16T12:00:00Z", { kind: "input", to: "root", value: "First" })).id as string
   await assert.rejects(timers.set("2026-09-16T12:00:00Z", { kind: "input", to: "root", value: "Second" }), /at most 1/)

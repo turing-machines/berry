@@ -11,11 +11,23 @@ import { observeSafely } from "../utils/observation.ts"
 import { boundedValue, RecordedValues, retentionLimits, type RetentionLimits } from "./recorded-values.ts"
 import type { World, HostEffect } from "./world.ts"
 
+/** The shape is spelled out, property by property, because a bare object left the model guessing (desktop
+ * 2026-09-16: five calls in wrapper forms such as {input: {...}} and with a made-up recipient before one stood). */
 export const TIMER_DEFINITION: ToolDefinition = {
   name: "timer",
-  description: "Persist a one-shot obligation. set takes an ISO timestamp with timezone and action: input {to: root or computation reference, value, wake?: false}, launch {tool: routine reference, args}, or invoke {tool: connected tool reference, args}. Fires no earlier than at while the host is online; overdue work resumes after restart. cancel takes id; list returns pending timers. A launched routine is independent; invoke waits until the machine is idle. Cancellation cannot undo a fired action.",
+  description: "Persist one obligation for a later time. set: {op:\"set\", at:\"2026-09-17T09:00:00+03:00\", action:{kind:\"input\", value:\"Review today's tasks\"}} delivers the value to the root conversation at that time, as a new message (add to:\"root\" explicitly or a visible computation reference; wake:false keeps it as background evidence). action:{kind:\"launch\", tool:<routine reference>, args:<its argument>} starts an independent routine; action:{kind:\"invoke\", tool:<connected tool reference>, args:<its argument>} runs a tool once the machine is idle. Fires no earlier than at while the host is online; overdue work resumes after restart; cancel cannot undo a fired action. cancel: {op:\"cancel\", id:<the id set returned>}. list: {op:\"list\"}.",
   parameters: { type: "object", additionalProperties: false, required: ["op"], properties: {
-    op: { enum: ["set", "cancel", "list"] }, at: { type: "string" }, id: { type: "string", pattern: REFERENCE_PATTERN }, action: { type: "object" },
+    op: { enum: ["set", "cancel", "list"] },
+    at: { type: "string", description: "ISO 8601 time with a timezone offset or Z; for set" },
+    id: { type: "string", pattern: REFERENCE_PATTERN, description: "the id a set returned; for cancel only" },
+    action: { type: "object", additionalProperties: false, required: ["kind"], properties: {
+      kind: { enum: ["input", "launch", "invoke"] },
+      to: { type: "string", description: "input: root (the default) or a visible sha256: computation reference" },
+      value: { description: "input: the message to deliver, text or JSON" },
+      wake: { type: "boolean", description: "input: false keeps the delivery as background evidence that wakes nothing" },
+      tool: { type: "string", pattern: REFERENCE_PATTERN, description: "launch: a routine reference; invoke: a connected tool reference" },
+      args: { description: "launch or invoke: the routine's or tool's argument" },
+    } },
   } },
 }
 
@@ -103,8 +115,10 @@ export class Timers implements Tool {
       exactArguments(args, ["op", "id"])
       return this.cancel(reference(argumentEdge(memory, invocation.argument, args.id, "timer.id")), invocation, signal)
     }
+    if (args.op !== "set") throw new Error("timer requires set, cancel or list")
+    if (args.id !== undefined) throw new Error("set takes no id: the id is what set returns; give it to cancel")
     exactArguments(args, ["op", "at", "action"])
-    if (args.op !== "set" || typeof args.at !== "string") throw new Error("timer requires set, cancel or list")
+    if (typeof args.at !== "string") throw new Error("timer.at requires an ISO timestamp with timezone, such as 2026-09-17T09:00:00+03:00")
     appendValue(memory, args.action!, "timer.action", (value, path) => { argumentEdge(memory, invocation.argument, value, path) })
     return this.set(args.at, args.action!, invocation, signal)
   }
@@ -114,17 +128,19 @@ export class Timers implements Tool {
     if (Number(at.slice(11, 13)) > 23 || new Date(`${at.slice(0, 10)}T00:00:00Z`).toISOString().slice(0, 10) !== at.slice(0, 10)) throw new Error("timer.at requires a valid calendar date and time")
     at = new Date(Date.parse(at)).toISOString()
     boundedValue(actionValue, this.#limits.valueBytes)
-    const action = jsonObject(decodeJson(this.#memory.get(appendValue(this.#memory, actionValue))!.data()), "timer.action")
-    boundedValue(action, this.#limits.valueBytes)
+    const given = jsonObject(decodeJson(this.#memory.get(appendValue(this.#memory, actionValue))!.data()), "timer.action")
+    boundedValue(given, this.#limits.valueBytes)
+    // The root conversation is the recipient unless a visible computation is named; "root" spells it.
+    const action: Record<string, Json> = given.kind === "input" && given.to === undefined ? { ...given, to: "root" } : { ...given }
     if (action.kind === "input") {
-      exactArguments(action, ["kind", "to", "value"], ["wake"])
-      if (action.to !== "root") parseReference(action.to, "timer.action.to")
+      exactArguments(action, ["kind", "value", "to"], ["wake"])
+      if (action.to !== "root") { try { parseReference(action.to, "timer.action.to") } catch { throw new Error("timer.action.to is root or a visible sha256: computation reference") } }
       if (action.wake !== undefined && action.wake !== false) throw new Error("timer input wake must be false or absent")
     } else if (action.kind === "launch" || action.kind === "invoke") {
       exactArguments(action, ["kind", "tool", "args"])
       const target = parseReference(action.tool, "timer.action.tool")
       if (action.kind === "launch") readContextDescriptor(this.#memory, target)
-    } else throw new Error("timer.action requires input, launch or invoke")
+    } else throw new Error("timer.action.kind is input, launch or invoke")
     const result = await this.#world().publish(VIA, head => {
       if ([...this.#records.at(head).values()].filter(item => item.value.status === "pending").length >= this.#limits.entries) throw new Error(`at most ${this.#limits.entries} timers may be pending`)
       const id = appendValue(this.#memory, { createdFrom: reference(head), at, action })
