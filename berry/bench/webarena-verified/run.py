@@ -1,5 +1,6 @@
 """Official WebArena-Verified tasks and grader around the production Berry runtime."""
 import argparse
+import contextlib
 import fcntl
 import hashlib
 import importlib.metadata
@@ -197,16 +198,20 @@ def main():
         return
     output = (args.output or HERE / "results" / time.strftime("%Y%m%d-%H%M%S")).resolve()
     output.mkdir(parents=True, exist_ok=False)
-    # All invocations use the same dedicated container names, irrespective of config path.
-    with (HERE / "environments.lockfile").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    # All invocations use the same dedicated container name and port per site, irrespective of config path, so two
+    # runs never share a site at once; runs on disjoint sites proceed together, each holding its sites' locks.
+    sites = sorted({site for task in tasks for site in task.sites})
+    with contextlib.ExitStack() as locks:
+        for site in sites:
+            lock = locks.enter_context((HERE / f"environments-{site}.lockfile").open("w"))
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         runtime, identity = snapshot(output, args.commit)
         browser_script = runtime / "bench/webarena-verified/browser.mjs"
         node = command(["which", "node"])
         chromium = os.getenv("BENCH_CHROMIUM") or command([node, str(browser_script), "--executable"])
         model = args.model.removeprefix("berry/")
         managers, browser_sites, images = {}, {}, {}
-        for site in sorted({site for task in tasks for site in task.sites}):
+        for site in sites:
             env = config.get_environment(site)
             if env is None or not env.active_url:
                 raise ValueError(f"Missing URL for {site}")
