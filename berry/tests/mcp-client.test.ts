@@ -21,7 +21,7 @@ const fixture = async (t: { after(fn: () => Promise<void>): void }) => {
 test("ordinary MCP process negotiates once, traverses the catalog and retains exact foreign arguments", async t => {
   const { ready, call, root } = await fixture(t)
   assert.equal(ready["operational"], false)
-  assert.equal(ready["toolCount"], 12, "the server's eleven tools and the client's own page reader")
+  assert.equal(ready["toolCount"], 13, "the server's twelve tools and the client's own page reader")
   assert.ok((ready["tools"] as Json[]).includes(READ_PAGES), "the reader is offered beside the server's tools")
   assert.deepEqual(ready["required"], { error: { reason: "why it fails" }, browser_read_pages: { urls: "the pages to read, in order", function: "the JavaScript function to run on each page, as browser_evaluate takes it: () => { … } returning a JSON value" } }, "the ready line spells each tool's required arguments, with their meaning, from the running server's schema and the client's own tool")
   const catalog = jsonObject((await call({ id: 0 }))["result"], "catalog")
@@ -69,6 +69,16 @@ test("a stale element reference is refused with the page as it stands, so the ne
   assert.match(String(renumbered["note"]), /target e65 named no element; the page numbers it f1e65/)
   const calls = (await readFile(join(root, "calls.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line))
   assert.deepEqual(calls.slice(-3).map(entry => [entry.name, entry.args?.target]), [["browser_click", "e65"], ["browser_snapshot", undefined], ["browser_click", "f1e65"]], "the refusal, the page, the call with the page's own spelling")
+  // The snapshot's own notation around a target is stripped before the call, and the reply says so.
+  const noted = await call({ id: "notation", tool: "browser_click", args: { target: "ref=e3", element: "Filters" } })
+  assert.equal(noted["ok"], true)
+  assert.match(String(noted["note"]), /target ref=e3 read as e3/)
+  // A stale reference inside a form's fields is repaired where it stands.
+  const filled = await call({ id: "form", tool: "browser_fill_form", args: { fields: [{ element: "Attribute Code", target: "e78", type: "textbox", value: "color" }] } })
+  assert.equal(filled["ok"], true)
+  assert.match(String(filled["note"]), /target e78 named no element; the page numbers it f1e78/)
+  const formCalls = (await readFile(join(root, "calls.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line)).filter(entry => entry.name === "browser_fill_form")
+  assert.deepEqual(formCalls.map(entry => entry.args.fields[0].target), ["e78", "f1e78"], "the form is filled again with the page's own spelling")
 })
 
 test("a browser reply carries what changed on the page, how many calls read it unchanged, and its snapshot compacted", async t => {
@@ -85,7 +95,7 @@ test("a browser reply carries what changed on the page, how many calls read it u
   assert.deepEqual(clicked["page"], { url: "http://shop.example/admin/orders", title: "Orders", change: "the same URL, 1 line added, 0 removed", added: ["- generic [ref=e9]: 3 records found"] }, "the reply of an action says what the action changed, the added lines with their references")
   assert.equal(clicked["links"], undefined, "an origin's links are read once")
   const first = await call({ id: "read1", tool: "browser_snapshot" })
-  assert.equal(jsonObject(first["page"], "page")["change"], "the same URL, 2 lines added, 0 removed")
+  assert.equal(jsonObject(first["page"], "page")["change"], "the same URL, 3 lines added, 0 removed")
   const second = await call({ id: "read2", tool: "browser_snapshot" })
   assert.deepEqual(second["page"], { url: "http://shop.example/admin/orders", title: "Orders", change: "unchanged: the page reads as the last reply showed it" })
   assert.equal(foldSnapshot("x"), "x")
@@ -110,9 +120,9 @@ test("a long table or list rides by its head and its count; the frame of the pag
   assert.match(text, /columnheader "ID" \[ref=g6\]/, "the header row stands whole")
   assert.match(text, /row "5 Order 5" \[ref=g14\]/, "the fifth row stands")
   assert.doesNotMatch(text, /row "6 Order 6"/, "the sixth row is folded")
-  assert.match(text, /- … 7 more rows not shown, 12 in all: read them with browser_evaluate, or narrow the table with the page's own filter/, "one line says how many more and how to read them")
+  assert.match(text, /- … 7 more rows not shown; all 12 stand in this page's DOM: read them there with browser_evaluate, or narrow the table with the page's own filter/, "one line says how many more, where they stand and how to read them")
   assert.match(text, /option "Status 8" \[ref=g107\]/); assert.doesNotMatch(text, /option "Status 9"/)
-  assert.match(text, /- … 22 more items not shown, 30 in all: read them with browser_evaluate/)
+  assert.match(text, /- … 22 more items not shown; all 30 stand in this page's DOM: read them there with browser_evaluate/)
   assert.match(text, /listbox "Status" \[ref=g90\]/, "the list itself and its reference stay")
   const small = foldSnapshot("- table [ref=t1]:\n  - rowgroup [ref=t2]:\n    - row \"a\" [ref=t3]\n    - row \"b\" [ref=t4]\n")
   assert.match(small, /row "b"/, "a short table is not folded")
@@ -124,7 +134,7 @@ test("a long table or list rides by its head and its count; the frame of the pag
   const linked = await call({ id: "linked", tool: "echo", args: { note: "See [Snapshot](./page-grid.yml)" } })
   const shown = (linked["artifactText"] as Record<string, string>)[join(root, "page-grid.yml")]!
   assert.doesNotMatch(shown, /\[the head:/, "no head is cut when the folded page fits")
-  assert.match(shown, /- … 2995 more rows not shown, 3000 in all/)
+  assert.match(shown, /- … 2995 more rows not shown; all 3000 stand in this page's DOM/)
   assert.match(shown, /3000 records found/, "what stands after the table stays in view")
   assert.match(shown, /button "Filters" \[ref=p2\]/)
 })

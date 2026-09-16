@@ -55,6 +55,31 @@ const READ_PAGES_TOOL: Readonly<Record<string, Json>> = {
     return: { type: "boolean", description: "come back to the page this call started on (default true)" },
   } },
 }
+/** A target spelled in the snapshot's own notation (ref=e12, [ref=e12]) names the reference inside it: the notation
+ * is stripped wherever a target stands in the arguments, and the reply says so (WebArena 246, 2026-09-16: two calls
+ * refused for "ref=f1e116"). */
+const TARGET_NOTATION = /^\[?ref=([A-Za-z0-9]+)\]?$/
+const plainTargets = (value: Json, notes: string[]): Json => {
+  if (Array.isArray(value)) return value.map(item => plainTargets(item, notes))
+  if (!isJsonObject(value)) return value
+  const out: Record<string, Json> = {}
+  for (const [key, item] of Object.entries(value)) {
+    const match = key === "target" && typeof item === "string" ? TARGET_NOTATION.exec(item) : null
+    if (match && match[1] !== undefined && match[1] !== item) { notes.push(`target ${item} read as ${match[1]}`); out[key] = match[1] }
+    else out[key] = plainTargets(item, notes)
+  }
+  return out
+}
+/** The same arguments with one reference respelled wherever it stands, in a top-level target or a form's fields. */
+const respelled = (value: Json, from: string, to: string): Json => {
+  if (Array.isArray(value)) return value.map(item => respelled(item, from, to))
+  if (!isJsonObject(value)) return value
+  const out: Record<string, Json> = {}
+  for (const [key, item] of Object.entries(value)) out[key] = key === "target" && item === from ? to : respelled(item, from, to)
+  return out
+}
+const STALE_REF = /Ref (\S+) not found in the current page snapshot/
+
 /** The value a browser server's evaluate reply carries, as JSON when it parses and as text otherwise. */
 const evaluatedValue = (text: string): Json => {
   const at = text.indexOf("### Result\n")
@@ -163,7 +188,7 @@ export const foldSnapshot = (snapshot: string): string => {
           out.push(line)
           fold(at + 1, cut)
           const unit = rows ? "row" : "item"
-          out.push(`${" ".repeat(indent + 2)}- … ${members.length - kept} more ${unit}s not shown, ${members.length} in all: read them with browser_evaluate${rows ? ", or narrow the table with the page's own filter" : ""}`)
+          out.push(`${" ".repeat(indent + 2)}- … ${members.length - kept} more ${unit}s not shown; all ${members.length} stand in this page's DOM: read them there with browser_evaluate${rows ? ", or narrow the table with the page's own filter" : ""}`)
           at = end
           continue
         }
@@ -484,7 +509,9 @@ export class McpClient {
       if (Date.now() >= deadline) throw new Error("Request expired before dispatch")
       dispatched = true
       if (name === READ_PAGES) return { id, ...await this.#readPages(input["args"] ?? {}, deadline) }
-      const result = await this.#request("tools/call", { name, arguments: input["args"] ?? {} }, deadline)
+      const notes: string[] = []
+      const args = plainTargets(input["args"] ?? {}, notes)
+      const result = await this.#request("tools/call", { name, arguments: args }, deadline)
       const failed = isJsonObject(result) && result["isError"] === true
       // The reply the model reads: its page compacted; the server's own file beside it stays whole.
       const shown = compactReply(result)
@@ -502,25 +529,26 @@ export class McpClient {
           const text = replyText(await this.#request("tools/call", { name: "browser_snapshot", arguments: {} }, deadline))
           // A reference spelled without its frame's prefix names the one element the page numbers so (the model
           // writes e65 where the page reads f1e65, WebArena 2026-09-16: four calls over thirty traces): the call is
-          // made again with the page's own spelling, and the reply says so.
-          const target = isJsonObject(input["args"]) && typeof input["args"]["target"] === "string" ? input["args"]["target"] : undefined
+          // made again with the page's own spelling wherever the reference stands in its arguments, and the reply
+          // says so.
+          const target = STALE_REF.exec(replyText(result))?.[1]
           const renumbered = target === undefined || /^f\d+e\d+$/.test(target) ? [] : [...new Set([...text.matchAll(/\[ref=(f\d+e\d+)\]/g)].map(match => match[1]!).filter(ref => ref.endsWith(`e${target.replace(/^e/, "")}`) && /^f\d+e\d+$/.test(ref)))]
           const spelled = renumbered[0]
           if (renumbered.length === 1 && spelled !== undefined && Date.now() < deadline) {
-            const again = await this.#request("tools/call", { name, arguments: { ...(input["args"] as Record<string, Json>), target: spelled } }, deadline)
+            const again = await this.#request("tools/call", { name, arguments: respelled(args, target!, spelled) }, deadline)
             const failedAgain = isJsonObject(again) && again["isError"] === true
             if (!failedAgain) {
               const shownAgain = compactReply(again)
               const projectedAgain = await this.#project(shownAgain)
               const pageAgain = this.#observePage(name, pageView(replyText(shownAgain), projectedAgain.artifactText ?? {}, this.#root))
-              return { id, ok: true, ...projectedAgain, note: `target ${target} named no element; the page numbers it ${spelled}, and the call was made with that`, ...(pageAgain === undefined ? {} : { page: pageAgain }) }
+              return { id, ok: true, ...projectedAgain, note: [...notes, `target ${target} named no element; the page numbers it ${spelled}, and the call was made with that`].join("; "), ...(pageAgain === undefined ? {} : { page: pageAgain }) }
             }
           }
           if (text !== "") return { id, ok: false, ...projected, note: "The reference named no element of the page as it stands; pageNow is the page's snapshot now, with live references.",
             pageNow: Buffer.byteLength(text) > OUTPUT_BYTES ? `${compactReplyText(text.slice(0, OUTPUT_BYTES))}\n… [the head of the page's snapshot; browser_snapshot reads the rest]` : compactReplyText(text) }
         } catch { /* The refusal stands alone. */ }
       }
-      return { id, ok: !failed, ...projected, ...(page === undefined ? {} : { page }), ...(links === undefined ? {} : { links }) }
+      return { id, ok: !failed, ...projected, ...(notes.length === 0 ? {} : { note: notes.join("; ") }), ...(page === undefined ? {} : { page }), ...(links === undefined ? {} : { links }) }
     } catch (error) {
       return { id, ok: false, error: errorMessage(error), ...(dispatched ? { indeterminate: true } : {}) }
     }
