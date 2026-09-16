@@ -97,7 +97,7 @@ test("a browser reply carries what changed on the page, how many calls read it u
 })
 
 test("a long table or list rides by its head and its count; the frame of the page stays whole", async t => {
-  const { call } = await fixture(t)
+  const { call, root } = await fixture(t)
   const grid = await call({ id: "grid", tool: "browser_navigate", args: { url: "http://shop.example/admin/grid" } })
   const text = (jsonObject(grid["result"], "result")["content"] as Json[]).map(part => String(jsonObject(part, "part")["text"])).join("\n")
   assert.match(text, /columnheader "ID" \[ref=g6\]/, "the header row stands whole")
@@ -109,6 +109,17 @@ test("a long table or list rides by its head and its count; the frame of the pag
   assert.match(text, /listbox "Status" \[ref=g90\]/, "the list itself and its reference stay")
   const small = foldSnapshot("- table [ref=t1]:\n  - rowgroup [ref=t2]:\n    - row \"a\" [ref=t3]\n    - row \"b\" [ref=t4]\n")
   assert.match(small, /row "b"/, "a short table is not folded")
+  // A linked page file past the reply's bound folds whole before the bound is asked, so the grid rides whole and no head is cut.
+  const rows = Array.from({ length: 3000 }, (_, i) => `      - row "${i} Order ${i}" [ref=h${i}]:\n        - cell "${i}" [ref=c${i}]`).join("\n")
+  const page = `- generic [active] [ref=p1]:\n  - button "Filters" [ref=p2]\n  - table [ref=p3]:\n    - rowgroup [ref=p4]:\n      - row "ID" [ref=p5]:\n        - columnheader "ID" [ref=p6]\n    - rowgroup [ref=p7]:\n${rows}\n  - generic [ref=p9]: 3000 records found\n`
+  assert.ok(Buffer.byteLength(page) > OUTPUT_BYTES, "the page on disk is past the bound")
+  await writeFile(join(root, "page-grid.yml"), page)
+  const linked = await call({ id: "linked", tool: "echo", args: { note: "See [Snapshot](./page-grid.yml)" } })
+  const shown = (linked["artifactText"] as Record<string, string>)[join(root, "page-grid.yml")]!
+  assert.doesNotMatch(shown, /\[the head:/, "no head is cut when the folded page fits")
+  assert.match(shown, /- … 2995 more rows not shown, 3000 in all/)
+  assert.match(shown, /3000 records found/, "what stands after the table stays in view")
+  assert.match(shown, /button "Filters" \[ref=p2\]/)
 })
 
 test("the client's page reader takes many pages with one function in one call and comes back", async t => {

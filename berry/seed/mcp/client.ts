@@ -264,11 +264,13 @@ const linkedText = async (artifacts: readonly string[], budget: number): Promise
   let remaining = budget
   for (const path of artifacts) {
     if (!TEXT_ARTIFACT.test(path)) continue
-    let data: Buffer
-    try { data = await readFile(path) } catch { continue }
-    const compact = TEXT_SNAPSHOT.test(path)
+    let read: Buffer
+    try { read = await readFile(path) } catch { continue }
+    // A page snapshot is compacted and folded whole before the bound is asked: a grid of 230 KB folds to 9 KB and
+    // rides whole; the head is the road for what stays large after that.
+    const data = TEXT_SNAPSHOT.test(path) ? Buffer.from(compactSnapshot(read.toString("utf8")), "utf8") : read
     if (data.length <= remaining) {
-      text[path] = compact ? compactSnapshot(data.toString("utf8")) : data.toString("utf8")
+      text[path] = data.toString("utf8")
       remaining -= data.length
       continue
     }
@@ -279,8 +281,7 @@ const linkedText = async (artifacts: readonly string[], budget: number): Promise
     while (end > 0 && (data[end]! & 0xc0) === 0x80) end--
     const line = data.subarray(0, end).lastIndexOf("\n")
     if (line > end / 2) end = line + 1
-    const shown = data.subarray(0, end).toString("utf8")
-    text[path] = `${compact ? compactSnapshot(shown) : shown}\n… [the head: ${end} of ${data.length} bytes; read the file by path for the rest]`
+    text[path] = `${data.subarray(0, end).toString("utf8")}\n… [the head: ${end} of ${data.length} bytes; read the file by path for the rest]`
     remaining -= end
   }
   return text
