@@ -45,7 +45,10 @@ jobs:
         with: { node-version: 24.13.1, cache: npm, cache-dependency-path: berry/clients/app/package-lock.json }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
+      # The SDK repository no longer carries the legacy "tools" package the action installs by default (2026-09-16:
+      # "Failed to find package 'tools'"); Gradle fetches the platforms and build tools the app declares.
       - uses: android-actions/setup-android@v3
+        with: { packages: platform-tools }
       - uses: gradle/actions/setup-gradle@v4
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm --prefix clients/app ci --ignore-scripts --no-audit --no-fund
