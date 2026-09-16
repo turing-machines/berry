@@ -1,10 +1,9 @@
 import { takeOption } from "../utils/cli.ts"
 import assert from "node:assert/strict"
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { loadEnvFile } from "node:process"
-import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import { ModelFactory } from "../adapters/models/model-factory.ts"
 import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { VolatileStorage, volatileMemory } from "../adapters/storage/volatile-storage.ts"
@@ -24,6 +23,7 @@ import { errorMessage } from "../utils/errors.cjs"
 import { decodeJson, type Json } from "../utils/json.ts"
 import { Logger, LogConfig, StderrSink, WireDirectory } from "../utils/log.ts"
 import { evalValue } from "./eval-value.ts"
+import { loadCatalog } from "./eval-catalog.ts"
 import {
   checkInspectionAnswer, checkInspectionGeneration, exhaustedInspectionScope, inspectionContext,
   inspectionModes, inspectionScenarios, prepareInspection, scriptedInspection,
@@ -179,7 +179,7 @@ if (import.meta.main) {
   const models = argv.length === 0 ? ["scripted"] : argv
   const directory = process.env.EVAL_DIR === undefined ? mkdtempSync(join(tmpdir(), "berry-inspection-eval-")) : resolve(process.env.EVAL_DIR)
   mkdirSync(directory, { recursive: true })
-  const catalog = ModelCatalog.fromText(readFileSync(new URL("../catalog/models.yaml", import.meta.url), "utf8"))
+  const catalog = loadCatalog()
   const summaries: (Awaited<ReturnType<typeof runInspection>>["summary"] & { model: string })[] = []
   const fingerprint = new Map<string, string>()
   console.log(json({ directory, models, scenarios, modes, sizes, runs, limits }))

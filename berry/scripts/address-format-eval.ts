@@ -1,15 +1,15 @@
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { loadEnvFile } from "node:process"
 import { fileURLToPath } from "node:url"
-import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import { ModelFactory } from "../adapters/models/model-factory.ts"
 import type { Context, ContextMessage } from "../model.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { isJsonObject, type Json } from "../utils/json.ts"
 import { parseJson } from "../utils/parse-json.cjs"
+import { loadCatalog } from "./eval-catalog.ts"
 
 /** Presentation experiments stay outside the production renderer. This measures
  * observable retrieval and binding, not inaccessible internal attention weights. */
@@ -166,12 +166,12 @@ const main = async (): Promise<void> => {
   const formats = option("--formats", addressFormats.join(",")).split(",") as AddressFormat[]
   if (![runs, concurrency, timeoutMs, maxOutput, ...sizes].every(Number.isSafeInteger) || runs < 1 || runs > 20 || concurrency < 1 || concurrency > 4 || timeoutMs < 1000 || timeoutMs > 180000 || maxOutput < 1024 || maxOutput > 32768 || sizes.some(size => size < 12 || size > 1024) || formats.some(format => !addressFormats.includes(format))) throw new Error("invalid format-evaluation bounds or formats")
   if (argv.some(arg => arg.startsWith("--"))) throw new Error("unknown format-evaluation option")
-  const models = argv.length > 0 ? argv : ["gpt-5-mini", "minimax-m3"]
+  const models = argv.length > 0 ? argv : ["minimax-m3"]
   const environment = new URL("../../.env", import.meta.url)
   if (existsSync(environment)) loadEnvFile(environment)
   const directory = process.env.EVAL_DIR === undefined ? mkdtempSync(join(tmpdir(), "berry-address-formats-")) : resolve(process.env.EVAL_DIR)
   mkdirSync(directory, { recursive: true })
-  const catalog = ModelCatalog.fromText(readFileSync(new URL("../catalog/models.yaml", import.meta.url), "utf8"))
+  const catalog = loadCatalog()
   const jobs: { format: AddressFormat; size: number; position: Position; seed: number }[] = []
   for (let seed = 1; seed <= runs; seed++) for (const size of sizes) for (const [at, position] of positions.entries()) {
     const rotation = (seed + at + sizes.indexOf(size)) % formats.length

@@ -1,13 +1,13 @@
 import { fileURLToPath } from "node:url"
 import { Environment } from "../utils/env.ts"
-import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import { ModelFactory } from "../adapters/models/model-factory.ts"
 import type { Context, LiveSession } from "../model.ts"
+import { loadCatalog } from "./eval-catalog.ts"
 
 // A bounded provider smoke test, not a call UI or a second machine runner.
 const environment = new Environment(process.env)
 environment.load(fileURLToPath(new URL("../../.env", import.meta.url)))
-const catalog = ModelCatalog.fromFile(fileURLToPath(new URL("../catalog/models.yaml", import.meta.url)))
+const catalog = loadCatalog(environment.snapshot())
 const name = process.argv[2] ?? "gemini-live"
 const factory = new ModelFactory({ catalog, authority: () => ({ environment: environment.snapshot() }), maxAttempts: 1,
   maxRequestBytes: 65536, timeoutMs: 20_000, fetch: globalThis.fetch })

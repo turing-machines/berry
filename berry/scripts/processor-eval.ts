@@ -1,7 +1,7 @@
 import { countValues } from "../utils/collections.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { encodeJson } from "../utils/json.ts"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { loadEnvFile } from "node:process"
@@ -16,16 +16,16 @@ import { Machine, type MachineTrace } from "../machine.ts"
 import { Address } from "../memory/address.ts"
 import { importBundle } from "../memory/bundle.ts"
 import { closure } from "../memory/graph.ts"
-import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import type { Context, Generation, Model } from "../model.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"
 import { decodeContent, readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
 import { checkProcessor, type ProcessorRequirements } from "./processor-check.ts"
+import { loadCatalog } from "./eval-catalog.ts"
 
 const environment = new URL("../../.env", import.meta.url)
 if (existsSync(environment)) loadEnvFile(environment)
-const catalog = ModelCatalog.fromText(readFileSync(new URL("../catalog/models.yaml", import.meta.url), "utf8"))
+const catalog = loadCatalog()
 const directory = process.env["EVAL_DIR"] === undefined ? mkdtempSync(join(tmpdir(), "berry-processor-")) : resolve(process.env["EVAL_DIR"])
 mkdirSync(directory, { recursive: true })
 

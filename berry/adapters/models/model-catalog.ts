@@ -19,10 +19,14 @@ type Provider = Readonly<{
   baseUrl?: string
 }>
 
+/** What the pinned host charges, USD per million tokens: a fact about the part, never a meter. */
+type Price = Readonly<{ input: number; cached?: number; output: number }>
+
 type ModelEntry = Readonly<{
   provider: Provider
   wire: string
   maxOutput: number
+  price?: Price
   /** The model's context length in its own tokens, when the catalog names it: the capacity of its window. */
   context?: number
   reasoningEffort?: ReasoningEffort
@@ -43,10 +47,25 @@ type ModelEntry = Readonly<{
 const refuse = (path: string, diagnostic: string): never => {
   throw new Error(`catalog ${path}: ${diagnostic}`)
 }
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
 
 const positiveInteger = (path: string, value: unknown): number => {
   if (!Number.isSafeInteger(value) || (value as number) <= 0) refuse(path, "expected a positive integer")
   return value as number
+}
+
+const priceOr = (path: string, value: unknown): Price | undefined => {
+  if (value === undefined) return undefined
+  if (!isRecord(value) || Object.keys(value).some((key) => !["input", "cached", "output"].includes(key))) refuse(path, "a mapping of input, cached (optional) and output, USD per million tokens")
+  const rate = (name: "input" | "cached" | "output"): number | undefined => {
+    const held = (value as Record<string, unknown>)[name]
+    if (held === undefined && name === "cached") return undefined
+    if (typeof held !== "number" || !Number.isFinite(held) || held < 0) refuse(`${path}.${name}`, "a non-negative USD amount per million tokens")
+    return held as number
+  }
+  const cached = rate("cached")
+  return { input: rate("input")!, output: rate("output")!, ...(cached === undefined ? {} : { cached }) }
 }
 
 const wordsOr = (path: string, value: unknown, expected: string): readonly string[] | undefined => {
@@ -54,9 +73,6 @@ const wordsOr = (path: string, value: unknown, expected: string): readonly strin
   if (!Array.isArray(value) || value.length === 0 || value.some((held) => typeof held !== "string" || held === "")) refuse(path, expected)
   return value as string[]
 }
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-
 const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
   const root: unknown = parse(text)
   if (!isRecord(root)) refuse("", "the catalog is a mapping with providers: and models:")
@@ -111,6 +127,7 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
     if (reasoningFloor !== undefined && !(REASONING_EFFORTS as readonly unknown[]).includes(reasoningFloor)) {
       refuse(`models.${name}.reasoning_floor`, `expected ${REASONING_EFFORTS.join(", ")}`)
     }
+    const price = priceOr(`models.${name}.price`, held["price"])
     const upstream = wordsOr(`models.${name}.upstream`, held["upstream"], "a non-empty list of upstream host names, in order of preference")
     if (upstream !== undefined && (provider as Provider).protocol !== "openrouter") {
       refuse(`models.${name}.upstream`, "only a router (the openrouter protocol) picks an upstream host — an openai endpoint is its own host")
@@ -133,6 +150,7 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
       wire: wire as string,
       maxOutput,
       ...(context === undefined ? {} : { context }),
+      ...(price === undefined ? {} : { price }),
       modalities: modalities!,
       interaction: interaction as ModelInteraction,
       addressFormat: addressFormat as AddressFormat,

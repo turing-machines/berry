@@ -175,7 +175,8 @@ class Runtime {
     const diagnostics = new Diagnostics(this.logger, () => performance.now())
     const persistence = new FilePersistence(directory, { ...(options.storageReserve === undefined ? {} : { reserve: options.storageReserve }) })
     const memory = new Memory(persistence.storage, diagnostics.observe)
-    const catalog = options.catalog ?? ModelCatalog.fromFile(join(ROOT, "catalog", "models.yaml"))
+    // The catalog is the deployment's: BERRY_CATALOG names the file, the package's own catalog is the BYOK example.
+    const catalog = options.catalog ?? ModelCatalog.fromFile(this.environment.get("BERRY_CATALOG") ?? join(ROOT, "catalog", "models.yaml"))
     this.modelNames = catalog.names("request")
     // Under a deadline the road is retried while the run has clock: a provider's outage is waited out rather than
     // faulted on with time to spare (caffe-cifar-10 2026-09-09: five server errors in 300 s, the run faulted with
@@ -253,6 +254,7 @@ class Runtime {
         BERRY_NODE: this.environment.get("BERRY_NODE") ?? process.execPath,
         ELECTRON_RUN_AS_NODE: this.environment.get("ELECTRON_RUN_AS_NODE"),
         BERRY_MCP_CLIENT: join(ROOT, "seed", "mcp", `client${extname(import.meta.filename)}`),
+        BERRY_TERMINAL: join(ROOT, "seed", "terminal", `main${extname(import.meta.filename)}`),
         BERRY_BROWSER_SERVER: join(dirname(createRequire(import.meta.url).resolve("@playwright/mcp/package.json")), "cli.js"),
         HOME: workspace,
         ...(isolated ? { TMPDIR: temporary } : {}),

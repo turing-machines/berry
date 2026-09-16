@@ -22,6 +22,10 @@ const pureUtility = (specifier: string): boolean => /^\.\.?\/utils\//.test(speci
 for (const file of [...files("seed/browser"), ...files("seed/mcp")]) {
   permit(file, specifier => specifier.startsWith("node:") || specifier.startsWith("../../utils/"))
 }
+for (const file of files("seed/terminal")) {
+  permit(file, specifier => specifier.startsWith("node:") || specifier.startsWith("./") || specifier.startsWith("../../utils/")
+    || ["node-pty", "ws", "@xterm/headless", "@xterm/addon-serialize"].includes(specifier))
+}
 for (const file of files("utils")) {
   permit(file, (specifier) => specifier.startsWith("./") && !specifier.includes("..") && (hostUtilities.has(file.slice("utils/".length)) || !hostUtilities.has(specifier.slice(2)))
     || (["utils/env.ts", "utils/log.ts"].includes(file) && specifier === "node:fs")
@@ -109,7 +113,7 @@ for (const file of files("composition")) permit(file, specifier => !specifier.st
   || ["../adapters/models/model-factory.ts", "../adapters/models/model-catalog.ts"].includes(specifier))
 if (/reasoningFloor|reasoning_floor|\.provider\.protocol/.test(source("composition/runtime.ts"))) violations.push("composition/runtime.ts lowers model effort to endpoint capabilities; this belongs to adapters")
 
-for (const file of ["machine.ts", "model.ts", "clients/desktop/main.cjs", "clients/desktop/browser-host.cjs", ...["adapters", "compiler", "processor", "world", "server", "indexer", "composition", "infra", "scripts", "clients/app/src", "utils", "seed/browser", "seed/mcp"].flatMap(files)].filter((file) => file !== "utils/parse-json.cjs")) {
+for (const file of ["machine.ts", "model.ts", "clients/desktop/main.cjs", "clients/desktop/browser-host.cjs", ...["adapters", "compiler", "processor", "world", "server", "indexer", "composition", "infra", "scripts", "clients/app/src", "utils", "seed/browser", "seed/mcp", "seed/terminal"].flatMap(files)].filter((file) => file !== "utils/parse-json.cjs")) {
   if (/\bJSON\s*\.\s*parse\s*\(/.test(source(file)) || /\bresponse\s*\.\s*json\s*\(/.test(source(file))) violations.push(`${file} bypasses the shared JSON parser`)
   if (imports(file).some((specifier) => specifier === "jsonrepair" || specifier.startsWith("jsonrepair/"))) violations.push(`${file} bypasses the shared JSON repair owner`)
 }
@@ -134,14 +138,14 @@ for (const file of modelAdapters) {
     if (file.startsWith(`${models}remote/`)) return target.startsWith(`${models}remote/`) || target === "ws" || target === "node:crypto"
     if (file === `${models}model-factory.ts`) return modelAdapters.includes(target) || target === `${models}model-catalog.ts`
     if (file.startsWith(`${models}openai/`)) return target.startsWith(`${models}openai/`) || target.startsWith("openai/")
-    if ([`${models}gemini/tool-schema.ts`, `${models}minimax/minimax-responses.ts`].includes(file) && target === `${models}json-tool-values.ts`) return true
+    if ([`${models}gemini/tool-schema.ts`, `${models}minimax/minimax-responses.ts`, `${models}xiaomi/mimo-responses.ts`].includes(file) && target === `${models}json-tool-values.ts`) return true
     if (file.startsWith(`${models}gemini/`)) return target.startsWith(`${models}gemini/`) || target === "@google/genai"
       || (file.endsWith("live-session.ts") && target === "node:crypto")
       || ([`${models}gemini/live-worker.ts`, `${models}gemini/live-connection.ts`].includes(file) && target === "node:worker_threads")
     if (file.startsWith(`${models}responses/`)) return target.startsWith(`${models}responses/`)
       || target === `${models}model-diagnostics.ts` || target === "openai" || target.startsWith("openai/")
       || (file.endsWith("responses-model.ts") && ["node:timers/promises", "node:crypto"].includes(target))
-    if (file === `${models}minimax/minimax-responses.ts`) return target === `${models}responses/responses-dialect.ts`
+    if (file === `${models}minimax/minimax-responses.ts` || file === `${models}xiaomi/mimo-responses.ts`) return target === `${models}responses/responses-dialect.ts`
     return file === `${models}model-diagnostics.ts` && target.startsWith("openai/")
   })
 }

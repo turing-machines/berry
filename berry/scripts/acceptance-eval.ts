@@ -3,7 +3,6 @@ import { resolve } from "node:path"
 import { loadEnvFile } from "node:process"
 import { pathToFileURL } from "node:url"
 import { ModelFactory } from "../adapters/models/model-factory.ts"
-import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import { ResponsesError } from "../adapters/models/responses/responses-codec.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { parseSourceBlock } from "../compiler/source-format.ts"
@@ -14,6 +13,7 @@ import { readEvent } from "../processor/record.ts"
 import { encodeUtf8 } from "../utils/utf8.ts"
 import { type Json, isJsonObject } from "../utils/json.ts"
 import { evalValue } from "./eval-value.ts"
+import { loadCatalog } from "./eval-catalog.ts"
 
 // Paired evidence, outside the benchmark domains. The oracle is never part of the model's task or receipt.
 export const acceptanceCases = [
@@ -49,7 +49,7 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(p
   mkdirSync(directory, { recursive: true })
   const current = new URL("../seed/terminal-work.md", import.meta.url)
   const policies = [{ name: "current", file: current }, ...(process.env["EVAL_BASELINE_POLICY"] === undefined ? [] : [{ name: "baseline", file: pathToFileURL(resolve(process.env["EVAL_BASELINE_POLICY"])) }])]
-  const catalog = ModelCatalog.fromText(readFileSync(new URL("../catalog/models.yaml", import.meta.url), "utf8"))
+  const catalog = loadCatalog()
   const factory = new ModelFactory({ catalog, authority: () => ({ environment: process.env }), maxAttempts: 6, maxRequestBytes: 1024 * 1024, timeoutMs: 90_000, streamIdleMs: 60_000, maxConcurrency: 2, fetch: globalThis.fetch })
   const model = factory.create(name, { maxOutput: 4096 })
   const jobs = policies.flatMap(policy => {

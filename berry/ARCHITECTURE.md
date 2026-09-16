@@ -149,7 +149,7 @@ Composition policy; a bare Machine restores its recorded context unchanged.
 Composition selects each entrypoint's source dependency closure using the
 compiler's own traversal, then compiles that closed definition graph. Shell and voice
 have the same source format, loader, compiler and distribution. Adjacent TypeScript
-programs and their compiled JavaScript distribution are installed Computer software, executed as ordinary processes rather
+programs, their HTML assets and their compiled JavaScript distribution are installed Computer software, executed as ordinary processes rather
 than descriptor bodies. They have no machine-layer imports or graph authority.
 Their dependencies are installation dependencies pinned by the lockfile, and
 composition supplies their installed paths explicitly in the Computer environment.
@@ -288,7 +288,8 @@ types without reinterpreting arbitrary tool JSON as transport markers. Host
 authentication, monetary policy and vendor credentials remain outside the machine.
 Desktop installation validation fences every provider to the account inference
 endpoint and installation credential. It does not pin model/provider counts or
-names; the public catalog owns model semantics. Renewed catalogs reach the local
+names; the catalog the Cloud projects owns model semantics, and the public package
+ships only a BYOK example (`BERRY_CATALOG` names another file). Renewed catalogs reach the local
 runtime on startup, and an invalid renewal cannot silently restore stale capabilities.
 Session discovery and workspace admission render a centered progress indicator;
 there is no signed-in confirmation step. A plan refusal leads to the plan screen

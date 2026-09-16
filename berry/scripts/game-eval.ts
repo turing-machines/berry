@@ -19,7 +19,6 @@ import { readSource } from "../composition/source.ts"
 import { Machine } from "../machine.ts"
 import { importBundle } from "../memory/bundle.ts"
 import { Memory } from "../memory/memory.ts"
-import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { reference, parseReference } from "../processor/references.ts"
 import { readEvent } from "../processor/record.ts"
@@ -30,6 +29,7 @@ import { GameBrowserTools, admitGameArtifact } from "./game-browser-tools.ts"
 import { gameArtifact, writeGameArtifact } from "./game-artifact.ts"
 import { reviewGame } from "./game-review.ts"
 import { acceptGame, repairGame, type GameAcceptance } from "./game-acceptance.ts"
+import { loadCatalog } from "./eval-catalog.ts"
 
 const root = resolve(import.meta.dirname, "..")
 const environment = join(root, "..", ".env")
@@ -40,7 +40,7 @@ const integer = (name: string, fallback: number): number => {
   return value
 }
 const models = process.argv.slice(2).filter((arg) => !arg.startsWith("--"))
-if (models.length === 0) models.push("minimax-m3", "gpt-5-mini", "glm-5.3")
+if (models.length === 0) models.push("minimax-m3")
 if (new Set(models).size !== models.length) throw new Error("duplicate evaluation model")
 const directory = resolve(process.env["EVAL_DIR"] ?? join(root, ".berry", "game-evals", new Date().toISOString().replaceAll(":", "-")))
 mkdirSync(directory, { recursive: true })
@@ -55,7 +55,7 @@ if (!resumed) {
 }
 const limits = { rounds: integer("EVAL_ROUNDS", 4), timeoutMs: integer("EVAL_TIMEOUT_MS", 1_200_000), requestTimeoutMs: integer("EVAL_REQUEST_TIMEOUT_MS", 300_000), maxSteps: integer("EVAL_STEPS", 384), frameSteps: integer("EVAL_FRAME_STEPS", 128), maxConcurrency: integer("EVAL_MODEL_CONCURRENCY", 6), maxOutput: integer("EVAL_MAX_OUTPUT", 24_000) }
 const brief = process.env["EVAL_BRIEF"] ?? "Create a detailed, polished, playable Mario-style 2D platformer for a browser: an animated plumber hero, three distinct levels, running and variable jumps, coins, enemies, power-ups, checkpoints, hazards, secrets and a final goal. Include cohesive detailed graphics, layered scenery, animation, particles, melodic looping music and distinct sound effects. Provide title, HUD, pause, mute, restart and victory screens. Build, actually playtest, fix observed defects, and deliver complete local source/assets plus dist/index.html. Use your recursive studio context to organize meaningful parallel work. A playable vertical slice should exist early; finish and package the best complete game within the explicit budget. Required controls: ArrowLeft/ArrowRight, Space, Enter, Escape, M. Provide read-only window.__gameState() telemetry from the actual simulation as specified by design. No external runtime services or CDN dependencies. Write a Node build.mjs; the final directory is /workspace/release. Browser tools provide native image/audio review, full logs and persistent sessions. Use their evidence to repair the actual game."
-const catalog = ModelCatalog.fromFile(join(root, "catalog/models.yaml"))
+const catalog = loadCatalog()
 for (const model of models) catalog.entry(model)
 const cancellation = new AbortController()
 const stop = (): void => cancellation.abort(new Error("game evaluation interrupted by operator"))
@@ -78,7 +78,10 @@ const run = async (name: string) => {
   const fileLimits = { bytes: 32 * 1024 * 1024, entries: 20_000, depth: 64 }
   const files = new FileTools(new FileSystem({ root: workspace, create: true, spellings: { "/workspace": workspace }, limits: fileLimits }), fileLimits)
   const factory = new ModelFactory({ wire: WireDirectory.fromEnvironment(process.env), maxRequestBytes: 8 * 1024 * 1024, catalog, authority: () => ({ environment: process.env }), maxAttempts: 2, timeoutMs: limits.requestTimeoutMs, maxConcurrency: limits.maxConcurrency, fetch: globalThis.fetch, log: log.channel("model") })
-  const reviewers = { visual: factory.create(process.env["EVAL_VISUAL_MODEL"] ?? "gpt-5-mini", { maxOutput: 6000 }), audio: factory.create(process.env["EVAL_AUDIO_MODEL"] ?? "gpt-audio-mini", { maxOutput: 3000 }) }
+  // The reviewers read pictures and sound: the baseline sees, and the catalog's first row that hears listens, unless named.
+  const audioModel = process.env["EVAL_AUDIO_MODEL"] ?? catalog.names("request").find(row => catalog.entry(row).modalities.input.includes("audio"))
+  if (audioModel === undefined) throw new Error("set EVAL_AUDIO_MODEL to a catalog row that reads audio")
+  const reviewers = { visual: factory.create(process.env["EVAL_VISUAL_MODEL"] ?? "minimax-m3", { maxOutput: 6000 }), audio: factory.create(audioModel, { maxOutput: 3000 }) }
   const browserTools = new GameBrowserTools({ workspace, evidence: join(output, "browser"), chromium, reviewers, brief })
   let totalSteps = 0
   const model = factory.create(name, { maxOutput: limits.maxOutput })

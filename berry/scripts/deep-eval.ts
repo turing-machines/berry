@@ -1,5 +1,5 @@
 import { takeOption } from "../utils/cli.ts"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { loadEnvFile } from "node:process"
@@ -9,12 +9,12 @@ import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { Diagnostics } from "../composition/diagnostics.ts"
 import { Machine, type MachineObserver } from "../machine.ts"
-import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { Logger, LogConfig, StderrSink, WireDirectory } from "../utils/log.ts"
 import { checkDeep } from "./deep-check.ts"
 import { deepScenarios, prepareDeep } from "./deep-workload.ts"
 import { scriptedDeep } from "./deep-scripted.ts"
+import { loadCatalog } from "./eval-catalog.ts"
 
 const environment = new URL("../../.env", import.meta.url)
 if (existsSync(environment)) loadEnvFile(environment)
@@ -24,10 +24,10 @@ const scenarioName = takeOption(argv, "--scenario", "all")
 if (!Number.isSafeInteger(runs) || runs < 1 || runs > 10) throw new Error("runs must be 1 through 10")
 const scenarios = deepScenarios.filter(scenario => scenarioName === "all" || scenario.name === scenarioName)
 if (scenarios.length === 0) throw new Error(`unknown scenario: ${scenarioName}`)
-const models = argv.length === 0 ? ["minimax-m3", "gpt-5-mini", "glm-5.3"] : argv
+const models = argv.length === 0 ? ["minimax-m3"] : argv
 const directory = process.env.EVAL_DIR === undefined ? mkdtempSync(join(tmpdir(), "berry-deep-")) : resolve(process.env.EVAL_DIR)
 mkdirSync(directory, { recursive: true })
-const catalog = ModelCatalog.fromText(readFileSync(new URL("../catalog/models.yaml", import.meta.url), "utf8"))
+const catalog = loadCatalog()
 const limits = { steps: 256, frameSteps: 24, timeoutMs: 900_000, maxOutput: 4096 }
 let failed = false
 // Each provider gets its own bounded queue; independent model suites can progress together.

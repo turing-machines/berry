@@ -59,7 +59,10 @@ and include evidence links; search snippets alone may omit essential qualificati
    was printed. Leave `stderr` visible: `2>/dev/null` hides a missing program,
    which the shell reports as exit 127 and the receipt names in words. A
    stream past the inline bound rests as a Block the receipt names: `load`
-   reads it, `write_file {"path","from"}` places it whole. The receipt's
+   reads it, `write_file {"path","from"}` places it whole. `from` names a
+   Block whose bytes are the file, a read, a stream, a returned file; words
+   meant as content ride as `text`, never through `store`, whose Block is the
+   value's JSON, a string with its quotes. The receipt's
    `journal` is the directory whose `out` and `err` hold the line's whole
    output: copy bytes from there (`cp`, `xxd -r`), never retype them. Output
    to a file is buffered and a last stage (`| tail`, `| sort`) holds its input

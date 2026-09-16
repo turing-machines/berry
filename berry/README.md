@@ -763,17 +763,36 @@ a Terminal-Bench score or a comparison against a system without routines.
 npm run arch
 npm run check
 npm run eval:core
+npm run eval:catalog
 npm run eval:processor -- minimax-m3
-npm run eval:deep -- --runs 3 minimax-m3 gpt-5-mini glm-5.3
-npm run eval:compaction -- --runs 2 minimax-m3 gpt-5-mini glm-5.3
+npm run eval:deep -- --runs 3 minimax-m3 gpt-5.6-luna glm-5.3
+npm run eval:compaction -- --runs 2 minimax-m3 gpt-5.6-luna glm-5.3
 npm run eval:memory -- scripted
-npm run eval:memory -- --sizes 8,32,128 --runs 3 gpt-5-mini
-npm run eval:address-format -- gpt-5-mini minimax-m3 --sizes 32,256 --runs 2
-npm run eval:workflow -- minimax-m3 gpt-5-mini glm-5.3
-LOG=trace npm run eval:recursion -- minimax-m3 gpt-5-mini glm-5.3
-LOG=trace npm run eval:fanout -- minimax-m3 gpt-5-mini glm-5.3
-LOG=trace EVAL_WORKERS=100 npm run eval:stress -- minimax-m3 gpt-5-mini glm-5.3
+npm run eval:memory -- --sizes 8,32,128 --runs 3 gpt-5.6-luna
+npm run eval:address-format -- gpt-5.6-luna minimax-m3 --sizes 32,256 --runs 2
+npm run eval:workflow -- minimax-m3 gpt-5.6-luna glm-5.3
+LOG=trace npm run eval:recursion -- minimax-m3 gpt-5.6-luna glm-5.3
+LOG=trace npm run eval:fanout -- minimax-m3 gpt-5.6-luna glm-5.3
+LOG=trace EVAL_WORKERS=100 npm run eval:stress -- minimax-m3 gpt-5.6-luna glm-5.3
 ```
+
+`eval:catalog` is the standing proof of the model catalog: every request row
+runs the production `Composition` with the complete shell seed through the
+basic capabilities an operator uses in the first minute — a word back, a value
+stored and loaded through the machine's own tools, a file written and read on
+the attached computer, a command run in its terminal, two independent calls
+carried in one response, and a picture seen where the row reads images. Each
+trial is one fresh machine judged from the record and the workspace against a
+nonce, never from the model's claim; the router's generation ledger names the
+host that served it and what it charged. Name rows to narrow the matrix,
+`--probe` one probe, `--runs` repetitions, `--parallel` the models in flight,
+and `--upstream Host` to measure a host before pinning it in the catalog.
+Artifacts (log, wire, record bundle, workspace) sit under `EVAL_DIR`, with
+`report.md` as the table. `BERRY_CATALOG` names the catalog file the eval and
+the Composition read; the package's own `catalog/models.yaml` is the BYOK
+example holding the baseline `minimax-m3`, and the business catalog, the rows a
+hosted account is offered with their pinned hosts and prices, is the Cloud's
+(`cloud/catalog/models.yaml`, `npm run eval:catalog` there proves it).
 
 `eval:compaction` checks a no-compaction control, fact retention, artifact
 retrieval, a correction arriving during summarization, three consecutive
@@ -881,7 +900,7 @@ errors remain visible; results among decoded answers are also reported separatel
 The shared JSON repair reader is used only by the oracle.
 
 `--formats`, `--sizes`, `--runs`, `--concurrency` (per model), `--timeout-ms`, and
-`--max-output` bound the matrix. The default models are `gpt-5-mini` and
+`--max-output` bound the matrix. The default models are `gpt-5.6-luna` and
 `minimax-m3`; this command makes live provider requests. Both use low reasoning
 effort, with 8192 output tokens by default shared by hidden reasoning and final
 answers. `EVAL_DIR` or a fresh temporary directory
@@ -923,7 +942,7 @@ never carry payloads; `model.generate.end` records only each call's name and raw
 argument byte length plus the provider status. The wire directory may contain
 provider error echoes of credentials or input, so keep it local.
 
-`EVAL_RUNS=3 node scripts/result-eval.ts minimax-m3 gpt-5-mini glm-5.3`
+`EVAL_RUNS=3 node scripts/result-eval.ts minimax-m3 gpt-5.6-luna glm-5.3`
 isolates five known result-consumption failures: artifact handoff, child/descendant
 perspective, an explicitly loaded child artifact, a completed parallel batch,
 and dependent-stage provenance. Each run
@@ -1038,7 +1057,7 @@ and Bundle export retain their full traversal and integrity checks.
 
 The single-file recursive game studio is
 `tests/fixtures/platformer/main.md`. Run its Mario task on three Models in
-parallel with `LOG=trace npm run eval:game -- minimax-m3 gpt-5-mini glm-5.3`.
+parallel with `LOG=trace npm run eval:game -- minimax-m3 gpt-5.6-luna glm-5.3`.
 Each Model receives the same compiled Bundle, its exact root reference for
 runtime recursion, and an independent durable machine and workspace. Outputs
 default to `.berry/game-evals/<timestamp>/<model>/`; set EVAL_DIR to choose a
@@ -1067,7 +1086,7 @@ six live sessions. Log/media limits explicitly mark incomplete observations.
 
 Image and audio reviewers consume native media and return concrete findings to
 the production Model, including when that Model accepts only text. Defaults are
-EVAL_VISUAL_MODEL=gpt-5-mini and EVAL_AUDIO_MODEL=gpt-audio-mini; these are additional
+EVAL_VISUAL_MODEL=gpt-5.6-luna and EVAL_AUDIO_MODEL=gemini-3.8-flash; these are additional
 bounded provider calls. Review failures remain unverified. Original evidence and
 review requests/responses are retained in Memory. Perceptual verdicts concern
 observed samples and are not guarantees about unseen content.
@@ -1135,7 +1154,7 @@ Trace timings include diagnostic overhead and concurrent durations overlap;
 their sum is not wall time. Use a lower level when benchmarking throughput.
 
 ```sh
-LOG=trace EVAL_DIR=/tmp/berry-eval npm run eval:workflow -- minimax-m3 gpt-5-mini glm-5.3
+LOG=trace EVAL_DIR=/tmp/berry-eval npm run eval:workflow -- minimax-m3 gpt-5.6-luna glm-5.3
 ```
 
 Workflow eval writes a per-model `.jsonl`, `.summary.json`, and selected-head

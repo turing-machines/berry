@@ -6,6 +6,7 @@ import { ResponsesModel } from "../adapters/models/responses/responses-model.ts"
 import type { Context } from "../model.ts"
 import { addressLabel } from "../model.ts"
 import { ModelUnavailable } from "../model.ts"
+import { parseJson } from "../utils/parse-json.cjs"
 
 const identity = { provider: "openrouter" as const, model: "fixture", endpoint: "https://provider.invalid/v1", modalities: { input: ["text", "image"] as const, output: ["text"] as const } }
 const message = { type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "partial" }] }
@@ -223,4 +224,23 @@ test("a provider's denial that names its policy, not the request, is retried wit
   assert.equal(attempts.get("policy"), 2)
   await assert.rejects(model.generate(ask("key")), /invalid api key|403/, "a denial of the request itself is not a transient")
   assert.equal(attempts.get("key"), 1, "no retry on a denial that names the key")
+})
+
+test("the router's schema flavor states a type on every node and items on every array", async () => {
+  let body: Readonly<Record<string, unknown>> | undefined
+  const fetch = (async (_input: string | URL | Request, init?: RequestInit): Promise<globalThis.Response> => {
+    body = parseJson(String(init?.body)) as Readonly<Record<string, unknown>>
+    return new globalThis.Response(JSON.stringify({ status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "done" }] }] }), { headers: { "content-type": "application/json" } })
+  }) as typeof globalThis.fetch
+  const model = new ResponsesModel({ provider: "openrouter", maxRequestBytes: 8 * 1024 * 1024, key: "key", model: "fixture", maxOutput: 8, maxAttempts: 1, timeoutMs: 1000, fetch })
+  await model.generate({ request: "request", system: "SYSTEM", addresses: [], messages: [{ role: "user", content: [{ kind: "text", text: "go" }] }], tools: [
+    { name: "store", description: "any value", parameters: { type: "object", additionalProperties: false, required: ["value"], properties: { value: {}, list: { type: "array" }, names: { type: "array", items: { type: "string" } } } } },
+  ] })
+  const tools = body?.["tools"] as readonly Readonly<{ parameters: { properties: Record<string, Record<string, unknown>> } }>[]
+  const { value, list, names } = tools[0]!.parameters.properties
+  const every = ["null", "boolean", "number", "string", "array", "object"]
+  assert.deepEqual(value!["type"], every, "an unconstrained value names every type")
+  assert.deepEqual(value!["items"], { type: every, items: { type: every.filter(type => type !== "array") } }, "and items to a bounded depth, each with a type (Google refuses an array without items)")
+  assert.deepEqual(list!["items"], { type: every, items: { type: every.filter(type => type !== "array") } }, "a bare array gets the same items")
+  assert.deepEqual(names, { type: "array", items: { type: "string" } }, "declared items stand as written")
 })

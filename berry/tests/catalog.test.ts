@@ -1,0 +1,30 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { readFileSync } from "node:fs"
+import { ModelCatalog } from "../adapters/models/model-catalog.ts"
+
+const shipped = readFileSync(new URL("../catalog/models.yaml", import.meta.url), "utf8")
+const row = (body: string): string => `providers:\n  openrouter:\n    protocol: openrouter\n    auth_env: OPENROUTER_API_KEY\nmodels:\n  probe:\n    provider: openrouter\n    wire: vendor/model\n    modalities: {input: [text], output: [text]}\n    max_output: 1024\n${body}`
+
+test("the package's example catalog boots the baseline and names a price and a pinned host on every router row", () => {
+  const catalog = ModelCatalog.fromText(shipped)
+  assert.deepEqual(catalog.names("request"), ["minimax-m3"], "the example holds the baseline alone: the business catalog is the Cloud's")
+  for (const name of catalog.names("request")) {
+    const entry = catalog.entry(name)
+    assert.ok(entry.price !== undefined, `${name} names its price`)
+    assert.ok(entry.price.input >= 0 && entry.price.output > 0, `${name} charges for output`)
+    assert.ok(entry.price.cached === undefined || entry.price.cached <= entry.price.input, `${name}: a cached prefix costs no more than fresh input`)
+    assert.ok(entry.context !== undefined && entry.maxOutput <= entry.context, `${name}: the output ceiling fits the window`)
+    if (entry.provider.protocol === "openrouter") assert.ok(entry.upstream !== undefined && entry.upstream.length > 0, `${name} pins its host`)
+  }
+})
+
+test("a price is a mapping of USD per million tokens", () => {
+  assert.equal(ModelCatalog.fromText(row("")).entry("probe").price, undefined)
+  assert.deepEqual(ModelCatalog.fromText(row("    price: {input: 0.2, output: 1.2}")).entry("probe").price, { input: 0.2, output: 1.2 })
+  assert.deepEqual(ModelCatalog.fromText(row("    price: {input: 0.2, cached: 0.02, output: 1.2}")).entry("probe").price, { input: 0.2, cached: 0.02, output: 1.2 })
+  assert.throws(() => ModelCatalog.fromText(row("    price: {input: 0.2}")), /price\.output/)
+  assert.throws(() => ModelCatalog.fromText(row("    price: {input: -1, output: 1}")), /price\.input/)
+  assert.throws(() => ModelCatalog.fromText(row("    price: {input: 1, output: 1, tokens: 3}")), /price: a mapping/)
+  assert.throws(() => ModelCatalog.fromText(row("    price: 1.2")), /price: a mapping/)
+})

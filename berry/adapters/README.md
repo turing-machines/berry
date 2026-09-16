@@ -17,6 +17,7 @@ account policy or import private Cloud code.
 | `models/` | Catalog, factory, concurrency, diagnostics and scripted execution. |
 | `models/responses/` | Shared Responses transport, codec and default text dialect. |
 | `models/minimax/` | MiniMax thinking-envelope interpretation. |
+| `models/xiaomi/` | MiMo's JSON-text values: the host cuts a parameter of several declared types. |
 
 The ModelFactory injects a concrete dialect into ResponsesModel. The codec uses
 that dialect for visible generation and replay compatibility, preserving opaque

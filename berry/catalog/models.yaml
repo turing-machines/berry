@@ -1,17 +1,29 @@
 # The model catalog: every model the machine can run as its compute organ.
 #
+# This file is the package's example, the catalog a BYOK machine boots with
+# until its operator writes their own: name a file in BERRY_CATALOG to run any
+# other. The business catalog, the rows a hosted account is offered with their
+# reviewed rates, is the Cloud's and lives with it (cloud/catalog/models.yaml);
+# the Cloud projects it into every hosted runtime and paired Desktop.
+#
 # A provider names a vendor adapter (its protocol) and the environment
 # variable holding the key — never the key itself. An OpenAI-compatible
 # self-hosted Responses server rides the openai protocol with its own base_url.
 #
 # Every model declares input and output modalities independently.
-# Verified against https://openrouter.ai/api/v1/models on 2026-09-13.
 # file includes native PDF input; unsupported transport formats remain file references.
 #
 # upstream pins the hosts a router (openrouter) runs the model on, in order,
 # no fallback beyond the list: one wire id is served by several hosts whose
 # serving stacks differ, and a host whose tool-call parser drops calls on
 # the floor reads as a model that halts mid-task.
+#
+# price is what the pinned host charges, USD per million tokens: input, cached
+# input (a prefix the host already holds), output. A fact about the part; the
+# Cloud derives its rate cards from the same field in its own catalog.
+#
+# scripts/catalog-eval.ts is the standing proof that every row of a catalog
+# runs the machine's basic capabilities: `npm run eval:catalog`.
 #
 providers:
   gemini:
@@ -42,47 +54,9 @@ models:
     modalities: {input: [text, image, audio], output: [text, audio]}
     context: 32000
     max_output: 4096
-  # The OpenAI rows ride the router: one key serves the whole catalog.
-  gpt-5:
-    provider: openrouter
-    # context: the model's window in its own tokens (OpenRouter model list, 2026-09-08); compaction starts at BERRY_CONTEXT_PRESSURE of it
-    wire: openai/gpt-5
-    modalities: {input: [text, image, file], output: [text]}
-    context: 400000
-    max_output: 128000
-  gpt-5-mini:
-    provider: openrouter
-    wire: openai/gpt-5-mini
-    modalities: {input: [text, image, file], output: [text]}
-    address_format: line
-    context: 400000
-    max_output: 128000
-    reasoning_floor: minimal
-  gpt-4o-mini:
-    provider: openrouter
-    wire: openai/gpt-4o-mini
-    modalities: {input: [text, image, file], output: [text]}
-    context: 128000
-    max_output: 16384
-  gpt-audio-mini:
-    provider: openrouter
-    wire: openai/gpt-audio-mini
-    modalities: {input: [text, audio], output: [text, audio]}
-    context: 128000
-    max_output: 4096
-  claude-sonnet:
-    provider: openrouter
-    wire: anthropic/claude-sonnet-4
-    modalities: {input: [image, text, file], output: [text]}
-    context: 1000000
-    max_output: 64000
-  claude-sonnet-5-high:
-    provider: openrouter
-    wire: anthropic/claude-sonnet-5
-    modalities: {input: [text, image, file], output: [text]}
-    context: 1000000
-    max_output: 128000
-    reasoning_effort: high
+
+  # The baseline: the row every eval of the machine is read against, and the composition's default model.
+  # Verified against https://openrouter.ai/api/v1/models/minimax/minimax-m3/endpoints on 2026-09-16.
   minimax-m3:
     provider: openrouter
     wire: minimax/minimax-m3
@@ -93,58 +67,4 @@ models:
     upstream: [MiniMax]
     max_output: 262144
     reasoning_floor: none
-  glm-5.3:
-    provider: openrouter
-    wire: z-ai/glm-5.3
-    modalities: {input: [text], output: [text]}
-    context: 1310720
-    # 2026-08-28: one upstream host exists (Z.ai) — pin on the first multi-host sighting
-    max_output: 131072
-    reasoning_floor: low
-  glm-5.3-flash:
-    provider: openrouter
-    wire: z-ai/glm-5.3-flash
-    modalities: {input: [text, image, video], output: [text]}
-    context: 1310720
-    max_output: 131072
-  qwen3-coder:
-    provider: openrouter
-    wire: qwen/qwen3-coder
-    modalities: {input: [text], output: [text]}
-    context: 262144
-    max_output: 65536
-  deepseek-chat:
-    provider: openrouter
-    wire: deepseek/deepseek-chat
-    modalities: {input: [text], output: [text]}
-    context: 163840
-    # measured 2026-09-02 on a two-call bundle: DeepInfra dropped both calls 1 of 2 (45 tokens generated, none streamed); StreamLake 0 of 2
-    upstream: [StreamLake]
-    max_output: 16000
-  deepseek-v4.1-flash:
-    provider: openrouter
-    wire: deepseek/deepseek-v4.1-flash
-    modalities: {input: [text, image], output: [text]}
-    # Verified 2026-09-10: https://openrouter.ai/api/v1/models/deepseek/deepseek-v4.1-flash/endpoints
-    # Pin the vendor endpoint: other hosts advertise different context/output caps and caching support.
-    upstream: [DeepSeek]
-    context: 1048576
-    max_output: 384000
-    # Thinking efforts: low, high (default), max. Optional thinking can be disabled with none.
-    reasoning_effort: high
-    reasoning_floor: none
-    # Address presentation uses the catalog's line default until measured for this model.
-    # Vendor pricing, USD per 1M tokens (input / cached input / output):
-    # off-peak 0.15 / 0.003 / 0.60; peak 0.30 / 0.006 / 1.20.
-    # Peak: Mon-Fri 01:00-04:00 and 06:00-10:00 UTC; https://api-docs.deepseek.com/quick_start/pricing/
-  kimi-k3:
-    provider: openrouter
-    wire: moonshotai/kimi-k3
-    modalities: {input: [text, image, video], output: [text]}
-    context: 1048576
-    # 2026-09-01: eighteen router hosts at fp4/mxfp4/bf16 — Chutes serves it without `tools` at all, DeepInfra caps
-    # completion at 16384; the vendor's own host is the one whose serving stack the model was shipped on
-    upstream: [Moonshot AI]
-    # the router advertises 943718 (its 90%-of-window default on every host); BaseTen names the model's own
-    # 262144 cap, the same reservation minimax-m3 rides
-    max_output: 262144
+    price: {input: 0.30, cached: 0.06, output: 1.20}

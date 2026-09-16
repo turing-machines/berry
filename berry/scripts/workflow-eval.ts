@@ -4,7 +4,7 @@ import { parseJson } from "../utils/parse-json.cjs"
 import { LogConfig, Logger, StderrSink, WireDirectory } from "../utils/log.ts"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { createReadStream, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { monitorEventLoopDelay } from "node:perf_hooks"
@@ -22,7 +22,6 @@ import { Machine, type MachineTrace } from "../machine.ts"
 import { importBundle } from "../memory/bundle.ts"
 import { closure } from "../memory/graph.ts"
 import { Memory } from "../memory/memory.ts"
-import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"
 import type { Model } from "../model.ts"
 import { isObservation } from "../processor/compile.ts"
@@ -32,12 +31,13 @@ import { checkRecursion } from "./recursion-check.ts"
 import { checkFanout, checkStress, fanoutJobs } from "./fanout-check.ts"
 import { checkWorkflow } from "./workflow-check.ts"
 import { stressJobs } from "./stress-workload.ts"
+import { loadCatalog } from "./eval-catalog.ts"
 
 const environment = new URL("../../.env", import.meta.url)
 if (existsSync(environment)) loadEnvFile(environment)
 
 const root = join(import.meta.dirname, "..")
-const catalog = ModelCatalog.fromText(readFileSync(join(root, "catalog", "models.yaml"), "utf8"))
+const catalog = loadCatalog()
 const recursion = process.argv[2] === "--recursion"
 const fanout = process.argv[2] === "--fanout"
 const stress = process.argv[2] === "--stress"
@@ -45,7 +45,7 @@ const injectAddressTypo = process.env["EVAL_INJECT_ADDRESS_TYPO"] === "1"
 if (injectAddressTypo && !stress) throw new Error("EVAL_INJECT_ADDRESS_TYPO requires --stress")
 const scenario = recursion ? "recursion" : fanout ? "fanout" : stress ? "stress" : "workflow"
 const suppliedModels = process.argv.slice(recursion || fanout || stress ? 3 : 2)
-const models = suppliedModels.length > 0 ? suppliedModels : ["minimax-m3", "gpt-5-mini", "glm-5.3"]
+const models = suppliedModels.length > 0 ? suppliedModels : ["minimax-m3"]
 const workers = stress ? Number(process.env["EVAL_WORKERS"] ?? 100) : 10
 if (!Number.isSafeInteger(workers) || workers < 1 || workers > 1_000) throw new Error("EVAL_WORKERS must be an integer from 1 through 1000")
 const limits = { frameSteps: Number(process.env["EVAL_FRAME_STEPS"] ?? 64), maxConcurrency: Number(process.env["EVAL_MODEL_CONCURRENCY"] ?? 64), requestTimeoutMs: Number(process.env["EVAL_REQUEST_TIMEOUT_MS"] ?? 180_000), maxSteps: stress ? workers * 4 + 64 : 64, timeoutMs: Number(process.env["EVAL_TIMEOUT_MS"] ?? 900_000), mainMaxOutput: stress ? Math.min(128_000, Math.max(32_768, workers * 128)) : 4_096, workerMaxOutput: 4_096 }

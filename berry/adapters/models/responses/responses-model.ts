@@ -57,7 +57,13 @@ const schemaTypes = (schema: Json): readonly string[] => !isJsonObject(schema) ?
   : typeof schema["type"] === "string" ? [schema["type"]]
   : Array.isArray(schema["type"]) ? schema["type"].filter((value): value is string => typeof value === "string") : TYPES
 
-/** Router upstreams may require explicit types even for unconstrained JSON values. */
+/** An unconstrained array's items, spelled to a bounded depth: Google's host refuses an array node without items
+ * (gemini-3.8-flash 2026-09-16: `parameters.properties[value].any_of[3].items: missing field` on every request that
+ * offered `store`), and states a type on the items too. The hint ends at arrays of scalars and objects; the record's
+ * own schema, not this spelling, admits the value. */
+const anyItems = (depth: number): Json => depth === 0 ? { type: TYPES.filter(type => type !== "array") } : { type: [...TYPES], items: anyItems(depth - 1) }
+
+/** Router upstreams may require explicit types even for unconstrained JSON values, and items on every array. */
 const explicitSchema = (schema: Json): Json => {
   if (Array.isArray(schema)) return schema.map(explicitSchema)
   if (!isJsonObject(schema)) return schema
@@ -66,13 +72,15 @@ const explicitSchema = (schema: Json): Json => {
   if (out["items"] !== undefined) out["items"] = explicitSchema(out["items"])
   for (const key of ["anyOf", "oneOf", "allOf"]) if (Array.isArray(out[key])) out[key] = out[key].map(explicitSchema)
   if (isJsonObject(out["additionalProperties"])) out["additionalProperties"] = explicitSchema(out["additionalProperties"])
-  if (out["type"] !== undefined) return out
-  const valueType = (value: Json): string => value === null ? "null" : Array.isArray(value) ? "array" : typeof value === "number" && Number.isInteger(value) ? "integer" : typeof value
-  const types = out["const"] !== undefined ? [valueType(out["const"])] : Array.isArray(out["enum"]) ? out["enum"].map(valueType)
-    : Array.isArray(out["anyOf"]) ? out["anyOf"].flatMap(schemaTypes)
-    : out["properties"] !== undefined || out["additionalProperties"] !== undefined ? ["object"] : out["items"] !== undefined ? ["array"] : TYPES
-  const unique = [...new Set(types)]
-  out["type"] = unique.length === 1 ? unique[0]! : unique
+  if (out["type"] === undefined) {
+    const valueType = (value: Json): string => value === null ? "null" : Array.isArray(value) ? "array" : typeof value === "number" && Number.isInteger(value) ? "integer" : typeof value
+    const types = out["const"] !== undefined ? [valueType(out["const"])] : Array.isArray(out["enum"]) ? out["enum"].map(valueType)
+      : Array.isArray(out["anyOf"]) ? out["anyOf"].flatMap(schemaTypes)
+      : out["properties"] !== undefined || out["additionalProperties"] !== undefined ? ["object"] : out["items"] !== undefined ? ["array"] : TYPES
+    const unique = [...new Set(types)]
+    out["type"] = unique.length === 1 ? unique[0]! : unique
+  }
+  if (out["items"] === undefined && schemaTypes(out).includes("array")) out["items"] = anyItems(1)
   return out
 }
 

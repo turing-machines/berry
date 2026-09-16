@@ -1,6 +1,6 @@
 import { takeOption } from "../utils/cli.ts"
 import assert from "node:assert/strict"
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { loadEnvFile } from "node:process"
@@ -15,7 +15,6 @@ import { readSource } from "../composition/source.ts"
 import { Machine, type MachineObserver } from "../machine.ts"
 import { Address } from "../memory/address.ts"
 import { importBundle } from "../memory/bundle.ts"
-import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import { contextBytes } from "../processor/context-size.ts"
 import type { Context, Generation } from "../model.ts"
 import { Processor } from "../processor/processor.ts"
@@ -27,6 +26,7 @@ import { decodeJson, isJsonObject } from "../utils/json.ts"
 import { Logger, LogConfig, StderrSink, WireDirectory } from "../utils/log.ts"
 import { evalValue } from "./eval-value.ts"
 import { checkCompactionAnswer, compactionHistory, compactionScenarios, prepareCompaction } from "./compaction-workload.ts"
+import { loadCatalog } from "./eval-catalog.ts"
 
 const environment = new URL("../../.env", import.meta.url)
 if (existsSync(environment)) loadEnvFile(environment)
@@ -43,11 +43,11 @@ if (windowLimit !== undefined && (!Number.isSafeInteger(windowLimit) || windowLi
 if (launch !== "auto" && launch !== "manual") throw new Error("launch must be auto or manual")
 const scenarios = compactionScenarios.filter(scenario => selected === "all" || scenario === selected)
 if (scenarios.length === 0) throw new Error(`unknown scenario: ${selected}`)
-const models = argv.length === 0 ? ["minimax-m3", "gpt-5-mini", "glm-5.3"] : argv
+const models = argv.length === 0 ? ["minimax-m3"] : argv
 const directory = process.env.EVAL_DIR === undefined ? mkdtempSync(join(tmpdir(), "berry-compaction-eval-")) : resolve(process.env.EVAL_DIR)
 mkdirSync(directory, { recursive: true })
 const seed = ((source) => compileSeed(source, "shell", seedOffer(source)))(readSource(new URL("../seed", import.meta.url).pathname))
-const catalog = ModelCatalog.fromText(readFileSync(new URL("../catalog/models.yaml", import.meta.url), "utf8"))
+const catalog = loadCatalog()
 const limits = { contextBytes: contextLimit, windowBytes: windowLimit, launch, resultBytes: 4096, steps: 48, frameSteps: 16, timeoutMs: 300_000, requestTimeoutMs: 90_000, maxOutput: 8192 }
 const json = (value: unknown) => JSON.stringify(value, (_key, held: unknown) => held instanceof Uint8Array ? { bytes: held.length } : held)
 let failed = false

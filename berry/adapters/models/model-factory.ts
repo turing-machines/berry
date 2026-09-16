@@ -4,6 +4,7 @@ import type { Model, ReasoningEffort, LiveOptions, LiveSession } from "../../mod
 import { ResponsesModel } from "./responses/responses-model.ts"
 import { ModelScheduler } from "./model-scheduler.ts"
 import { MiniMaxResponsesDialect } from "./minimax/minimax-responses.ts"
+import { MiMoResponsesDialect } from "./xiaomi/mimo-responses.ts"
 import { OpenAIRealtimeSession } from "./openai/realtime-session.ts"
 import { GeminiLiveSession } from "./gemini/live-session.ts"
 import { RemoteLiveSession } from "./remote/live-session.ts"
@@ -62,7 +63,8 @@ export class ModelFactory {
       ...(this.#options.wire === undefined ? {} : { wire: this.#options.wire }),
     }
     const model = new ResponsesModel({ ...options, provider: entry.provider.protocol,
-      ...(entry.provider.protocol === "openrouter" && entry.wire.startsWith("minimax/") ? { dialect: new MiniMaxResponsesDialect() } : {}),
+      ...(entry.provider.protocol === "openrouter" && entry.wire.startsWith("minimax/") ? { dialect: new MiniMaxResponsesDialect() }
+        : entry.provider.protocol === "openrouter" && entry.wire.startsWith("xiaomi/") ? { dialect: new MiMoResponsesDialect() } : {}),
     })
     const scheduler = this.#scheduler
     return scheduler === undefined ? model : { generate: (context, signal, options) => scheduler.generate(model, context, signal, options) }

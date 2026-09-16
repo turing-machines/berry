@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { loadEnvFile } from "node:process"
@@ -7,22 +7,22 @@ import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { Machine } from "../machine.ts"
 import { importBundle } from "../memory/bundle.ts"
-import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { Logger, LogConfig, StderrSink, WireDirectory } from "../utils/log.ts"
 import { checkDeep } from "./deep-check.ts"
 import { scriptedDeep } from "./deep-scripted.ts"
 import { prepareResult, resultScenarios } from "./result-workload.ts"
+import { loadCatalog } from "./eval-catalog.ts"
 
 const environment = new URL("../../.env", import.meta.url)
 if (existsSync(environment)) loadEnvFile(environment)
 const models = process.argv.slice(2)
-if (models.length === 0) models.push("minimax-m3", "gpt-5-mini", "glm-5.3")
+if (models.length === 0) models.push("minimax-m3")
 const runs = Number(process.env.EVAL_RUNS ?? 3)
 if (!Number.isSafeInteger(runs) || runs < 1 || runs > 10) throw new Error("EVAL_RUNS must be 1 through 10")
 const directory = process.env.EVAL_DIR === undefined ? mkdtempSync(join(tmpdir(), "berry-results-")) : resolve(process.env.EVAL_DIR)
 mkdirSync(directory, { recursive: true })
-const catalog = ModelCatalog.fromText(readFileSync(new URL("../catalog/models.yaml", import.meta.url), "utf8"))
+const catalog = loadCatalog()
 let failed = false
 const suites = await Promise.allSettled(models.map(async name => {
   for (let run = 1; run <= runs; run += 1) for (const scenario of resultScenarios) {
