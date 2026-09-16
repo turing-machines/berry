@@ -15,6 +15,9 @@ const ISOLATOR = "bwrap"
 const ISOLATOR_ARGS_FD = 3
 const SANDBOX_WORKSPACE = "/workspace"
 const SPECIAL_ROOTS = new Set(["/dev", "/proc", "/tmp", SANDBOX_WORKSPACE])
+/** A survivor named as a shell may be the line's own fork before its exec; its name is read again after this long. */
+const SURVIVOR_NAME_MS = 40
+const SHELL_NAMED = /^\d+ (?:bash|sh|dash|zsh|ksh)$/
 const EPILOGUE = '"$@"; rc=$?; set -- /proc/[0-9]*; left=$(($# - 2)); if [ "$left" -gt 0 ]; then printf "\\n[%s process(es) this command started were still running and end with it]\\n" "$left" >&2; fi; exit $rc\n'
 /** The output files are read this often while the process lives, and once more after it exits. */
 const POLL_MS = 50
@@ -370,14 +373,22 @@ class HostProcess implements ComputerProcess {
     child.once("exit", (code, signal) => {
       // The wall ends the group: under termination the exit is delivered once the grace has run and the group was
       // killed, so the survivors named are the ones that escaped the group, not the ones about to die.
-      const settle = (): void => {
-        const left = this.#groupOutlives && child.pid !== undefined ? this.#platform.left(before, child.pid, mark) : []
+      const survivors = (): readonly string[] => this.#groupOutlives && child.pid !== undefined ? this.#platform.left(before, child.pid, mark) : []
+      const settle = (left: readonly string[]): void => {
         this.#exit = { kind: "exit", code, signal, ...(left.length === 0 ? {} : { left: left.slice(0, LEFT_NAMED) }), ...(this.#overflow === undefined ? {} : { overflow: this.#overflow }) }
         if (this.journal !== undefined) try { writeFileSync(join(this.journal, JOURNAL.exit), `${code ?? ""} ${signal ?? ""}\n`) } catch { /* the journal's directory is gone */ }
         this.#wake?.()
       }
-      if (this.#ended === undefined) settle()
-      else void this.#ended.then(settle)
+      // A survivor still named as the shell at the shell's exit is its fork on the way into its own program ("sleep 2 &"
+      // read as "bash" on a loaded runner, 2026-09-16): its name is read once more a moment later, so the receipt names
+      // the program the line left, not the instant of its birth.
+      const name = (): void => {
+        const left = survivors()
+        if (left.some(entry => SHELL_NAMED.test(entry))) setTimeout(() => settle(survivors()), SURVIVOR_NAME_MS)
+        else settle(left)
+      }
+      if (this.#ended === undefined) name()
+      else void this.#ended.then(name)
     })
     if (lifetime.aborted) this.terminate()
     else lifetime.addEventListener("abort", this.#abort, { once: true })
