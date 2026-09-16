@@ -96,8 +96,27 @@ Self-hosting does not require a provider key; BYOK does not imply local hosting.
 Catalog destinations and connection authority are validated before boot, and
 unavailable capabilities never fall back to another route or ambient keys.
 Each service retains its typed protocol. Request/live models, search and embeddings
-use shared selection rules; future ASR/TTS adapters must join those same rules.
+use shared selection rules; acoustic features join them through a typed service
+port, and future ASR/TTS adapters must join those same rules.
 Public HTTP reads and local computation do not acquire paid-service authority.
+
+Audio inference is a supporting Cloud service, independent of machine placement.
+Clients own capture, playback and device echo cancellation; neither clients nor
+machine executors load acoustic model weights. Cloud owns account admission,
+allowance and owner-voice profile authority. A private acoustic worker receives
+bounded PCM and an internal service credential, never an account database or
+machine head. Shared model weights do not imply shared recurrent state. Native
+inference retains its capacity until actual settlement, including disconnected
+callers. Failure is unavailable evidence, never silence or a non-owner decision.
+The first unary acoustic port accepts at most fifteen seconds of mono 16 kHz
+PCM16 and returns speech ranges and normalized speaker vectors on the original
+sample clock. Its model identity includes weights and preprocessing. Independent
+utterance requests do not promise streaming state or cross-request continuity.
+Cloud service routing reuses the existing admission and monetary journal;
+owner labels remain observations, never authentication or permission to execute.
+Streaming ASR/TTS and durable owner-profile enrollment are subsequent integration
+stages described in `cloud/docs/audio.md`; this unary capability does not replace
+the existing native live-model call path.
 
 The host samples UTC time as ordinary observation evidence independently of
 the scheduler's monotonic clock. Time-sensitive work uses that observation,

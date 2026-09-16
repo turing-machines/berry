@@ -8,6 +8,8 @@ export { RuntimeChannel, runtimeRoute, type RuntimeRoute } from "./adapters/tran
 export { RuntimeExecutor, RuntimeMount, RuntimeExecutorServer, type RuntimeEndpoint, type ExecutorCapacity } from "./adapters/transport/runtime-executor.ts"
 export { RuntimeCompatibility, RUNTIME_COMPATIBILITY } from "./composition/runtime-compatibility.ts"
 export type { ServiceAccess } from "./composition/service-access.ts"
+export type { AcousticFeatures, AcousticObservation } from "./world/audio.ts"
+export { RemoteAcousticFeatures, MAX_AUDIO_SAMPLES } from "./adapters/audio/remote.ts"
 export { SerperSearch } from "./adapters/web/serper-search.ts"
 export { searchQuery, type Search, type SearchQuery, type SearchResponse } from "./world/search.ts"
 export type { Embedder } from "./world/embedding.ts"

@@ -6,6 +6,8 @@ import { RemoteSearch } from "../adapters/web/remote-search.ts"
 import type { Search } from "../world/search.ts"
 import type { Embedder } from "../world/embedding.ts"
 import { embeddingService } from "./embeddings.ts"
+import { RemoteAcousticFeatures } from "../adapters/audio/remote.ts"
+import type { AcousticFeatures } from "../world/audio.ts"
 
 import { cloudGateway, type ServiceAccess } from "./service-access.ts"
 
@@ -13,6 +15,7 @@ import { cloudGateway, type ServiceAccess } from "./service-access.ts"
 export class Services {
   readonly search: Search | undefined
   readonly embeddings: Embedder | undefined
+  readonly audio: AcousticFeatures | undefined
   readonly #access: ServiceAccess
   readonly #catalog: ModelCatalog
   readonly #fetch: typeof globalThis.fetch
@@ -22,6 +25,9 @@ export class Services {
     this.#fetch = (url, options) => fetch(url, { ...options, redirect: "error" })
     const embeddings = access.embeddings ?? (access.default?.mode === "byok" && !access.default.environment.BERRY_EMBED_MODEL ? undefined : access.default)
     this.embeddings = embeddings ? embeddingService(embeddings, fetch) : undefined
+    const audio = access.audio ?? (access.default?.mode === "cloud" ? access.default : undefined)
+    if (audio?.mode === "byok") throw new Error("audio_byok_not_supported")
+    this.audio = audio ? new RemoteAcousticFeatures(audio.mode === "cloud" ? `${cloudGateway(audio)}/audio/features` : audio.endpoint, audio.mode === "cloud" ? audio.token : audio.key, fetch) : undefined
     for (const name of Object.keys(access.models ?? {})) catalog.entry(name)
     for (const name of catalog.names()) this.#model(name)
     const search = access.search ?? access.default

@@ -8,6 +8,7 @@ export type ServiceAccess = Readonly<{
   models?: Readonly<Record<string, ServiceConnection>>
   search?: ServiceConnection
   embeddings?: ServiceConnection
+  audio?: ServiceConnection
 }>
 
 export function cloudGateway(connection: CloudService): string {
