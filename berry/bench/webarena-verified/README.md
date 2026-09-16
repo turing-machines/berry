@@ -84,6 +84,10 @@ overrides. No second-look continuation or verifier feedback is injected.
 
 The task input contains only the objective, start URLs, site names and a response
 format contract. The agent chooses its own task type and success/error status.
+The contract is one paragraph common to every site, the response schema in
+words, followed by a paragraph per site of the task with the facts that site's
+evaluator expects and its pages do not state (`facts` in `task.ts`); a task on
+another site never sees them, and the harness itself knows no site.
 Expected answers, evaluator configuration, recordings, other attempts and the
 adapter itself, including its archived copy with the test accounts, are hidden
 from its Computer filesystem. The agent uses normal browser tools;
