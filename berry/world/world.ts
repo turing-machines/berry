@@ -8,7 +8,8 @@ import type { Machine, RunResult, HostPublication, PublishedValue } from "../mac
 import type { ToolInvocation } from "../processor/invocation.ts"
 import type { Context } from "../model.ts"
 import type { ExecutionTrace, InputContent, ProcessorStatus } from "../processor/processor.ts"
-import { inputOptions, type InputOptions } from "../processor/record.ts"
+import { inputOptions, readEvent, type InputOptions } from "../processor/record.ts"
+import { decodeJson, isJsonObject } from "../utils/json.ts"
 export type { InputOptions, InputOrigin } from "../processor/record.ts"
 export type { InputContent } from "../processor/processor.ts"
 export type { HostEffect, HostPublication } from "../machine.ts"
@@ -117,18 +118,34 @@ export class World {
   }
 
   /** The machine's own invocations before the model's next generation: each tool runs and its result lands as the
-   * machine's, with no generation between, and the model reads them all in its next window. The run is not resumed. */
-  async settle(invocations: readonly Readonly<{ tool: Address; argument: Address }>[]): Promise<Address> {
+   * machine's, with no generation between, and the model reads them all in its next window. The run is not resumed.
+   * The answer says whether the last receipt was a failure: a step that could not be done stands in the window as
+   * the failure it met, and what depended on it is the caller's to skip. */
+  async settle(invocations: readonly Readonly<{ tool: Address; argument: Address }>[]): Promise<Readonly<{ head: Address; failed: boolean }>> {
     this.#admit()
     if (this.busy) throw new Error("cannot settle while the machine is running")
     return this.#accepted(async () => {
       let head = this.#machine.head
+      let failed = false
       for (const { tool, argument } of invocations) {
         await this.#machine.invoke(tool, argument)
         head = await this.#machine.settle()
+        failed = this.#failedResult(head)
       }
-      return head
+      return { head, failed }
     }, false)
+  }
+
+  /** Whether the event at the head is a result whose value is a failure, as the machine records a tool's failure. */
+  #failedResult(head: Address): boolean {
+    try {
+      const event = readEvent({ get: (address: Address) => this.#machine.read(address) }, head)
+      if (event.kind !== "result") return false
+      const block = this.#machine.read(event.value)
+      if (block === undefined) return false
+      const value = decodeJson(block.data())
+      return isJsonObject(value) && typeof value["error"] === "string"
+    } catch { return false }
   }
 
   /** An explicit outside invocation, never fabricated operator speech. */

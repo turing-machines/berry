@@ -491,6 +491,10 @@ class Runtime {
    * runs were the skill load, the browser open and the first snapshot, 15 percent of all generations). Each step is
    * resolved when its turn comes: a tool a page's automation binds is named after the open that bound it. */
   async prelude(steps: readonly PreludeStep[]): Promise<void> {
+    // The prelude never faults the run: a step that failed stands in the window as the failure it met, and the steps
+    // after it that name a tool the machine no longer offers are skipped; the model begins from what stands
+    // (WebArena 2026-09-16: the browser did not start within its bound and the snapshot step faulted the run).
+    let failed = false
     for (const step of steps) {
       let tool: Address | undefined
       let argument: Address
@@ -503,8 +507,12 @@ class Runtime {
         tool = this.world.tool(step.tool)
         argument = appendValue(this.#memory, step.args)
       }
-      if (tool === undefined) throw new Error(`the prelude names no tool the machine offers: ${"skill" in step ? LOAD_NAME : step.tool}`)
-      await this.world.settle([{ tool, argument }])
+      if (tool === undefined) {
+        if (failed) continue
+        throw new Error(`the prelude names no tool the machine offers: ${"skill" in step ? LOAD_NAME : step.tool}`)
+      }
+      const settled = await this.world.settle([{ tool, argument }])
+      failed ||= settled.failed
     }
   }
 

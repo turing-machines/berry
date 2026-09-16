@@ -127,6 +127,10 @@ test("a deployment's prelude reads a skill and lands the machine's own receipts 
   assert.match(text, /scene.{1,12}prepared/, "the second step's receipt stands in the window too")
   await assert.rejects(runtime.prelude([{ skill: "no-such-skill" }]), /names no skill/)
   await assert.rejects(runtime.prelude([{ tool: "no_such_tool", args: {} }]), /names no tool/)
+  // A step that fails stands as its failure, and a later step naming a tool that failure left unoffered is skipped, never a fault.
+  await runtime.prelude([{ tool: "exec", args: { command: "true" } }, { tool: "browser_snapshot", args: {} }])
+  assert.equal(runtime.world.status, "ready")
+  assert.match(JSON.stringify(runtime.world.compile().messages), /fixture cannot execute commands/, "the failed step's receipt stands in the window")
   const result = await runtime.world.resume()
   assert.equal(result.steps, 1, "the model's first generation is the run's first step")
   assert.equal(runtime.world.status, "terminal")
