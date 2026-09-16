@@ -59,7 +59,8 @@ export class RemoteLiveSession implements LiveSession {
     const wire = new WebSocket(url, { headers: { authorization: `Bearer ${key}` }, handshakeTimeout: 15_000, maxPayload: 8 * 1024 * 1024, followRedirects: false })
     wire.on("error", () => {}) // Terminating an unfinished handshake emits an asynchronous error.
     return new Promise((resolve, reject) => {
-      const fail = () => { cleanup(); wire.terminate(); reject(new Error("live inference could not connect")) }
+      // A Cloud that does not answer is a reviewed code the person can act on, not a private failure of the model.
+      const fail = () => { cleanup(); wire.terminate(); reject(new LiveFault("live_unreachable")) }
       const timer = setTimeout(fail, 30_000)
       const cleanup = () => { clearTimeout(timer); options.signal?.removeEventListener("abort", fail); wire.removeListener("error", fail); wire.removeListener("close", fail); wire.removeListener("message", ready) }
       const ready = (data: WebSocket.RawData) => {

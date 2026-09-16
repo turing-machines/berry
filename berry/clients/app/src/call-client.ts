@@ -88,7 +88,11 @@ export class CallClient {
   #code(code: string): string {
     if (code === "gemini_ws_1011") return "The voice connection was interrupted. Your conversation is saved; call again to continue."
     if (code === "live_duration_expired") return "Your scheduled call time has ended. Your conversation is saved."
-    if (["live_allowance_ended", "budget_exhausted"].includes(code)) return "The call needs more AI allowance. Check Plan & usage before calling again."
+    if (["live_allowance_ended", "budget_exhausted", "budget_reconciliation_required", "grant_expired"].includes(code)) return "The call needs more AI allowance. Check Plan & usage before calling again."
+    if (code === "live_unreachable") return "Berry can't reach its Cloud right now. Check your connection and call again."
+    if (code === "plan_expired" || code === "account_closed") return "Your plan has ended. Check Plan & usage before calling again."
+    if (code === "inference_concurrency_exceeded") return "Berry is busy with other AI requests. Give it a moment and call again."
+    if (code === "live_admission_failed") return "The voice service couldn't start this call. Please try again."
     if (code === "live_access_ended") return "Your account access to this call ended. Sign in again if needed."
     if (code === "live_usage_stalled") return "The voice service stopped responding reliably. Your conversation is saved. Please call again."
     if (code === "call_host_closed") return "The machine closed this call."

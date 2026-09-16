@@ -93,6 +93,11 @@ test("remote live failures retain reviewed codes while private causes stay at th
   } finally { await host.close() }
 })
 
+test("a Cloud that cannot be reached ends the dial with a reviewed code, never a private failure", { timeout: 10_000 }, async () => {
+  await assert.rejects(RemoteLiveSession.open("http://127.0.0.1:1", "fixture", "voice", { context, onInput: () => "", onEvent: () => {} }),
+    (error: Error) => error instanceof LiveFault && error.code === "live_unreachable")
+})
+
 test("a transcript the record refuses is dropped on the remote wire, never a hangup", { timeout: 10_000 }, async () => {
   let options!: LiveOptions
   let closed = 0
