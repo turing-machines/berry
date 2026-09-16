@@ -1,6 +1,5 @@
 import type { World } from "../world/world.ts"
-import { Address } from "../memory/address.ts"
-import { readEvent } from "../processor/record.ts"
+import type { Address } from "../memory/address.ts"
 import { Conversation } from "./conversation.ts"
 import { isReply, type NoticesPage, type WireMessage, type WireNotice } from "./wire.ts"
 
@@ -57,24 +56,13 @@ export class Notices {
   constructor(world: Pick<World, "head" | "read">) { this.#world = world }
 
   page(head: Address, since: Address | undefined, attended: boolean): NoticesPage {
-    const reader = { get: (address: Address) => this.#world.read(address) }
-    // Only a `since` on the current line names replies after it; a fresh or reset client starts from the head.
-    const after = new Set<string>()
-    let known = false
-    if (since !== undefined) {
-      let cursor: Address | undefined = head
-      for (let steps = 0; cursor !== undefined && steps < NOTICE_REACH; steps++) {
-        if (cursor.equals(since)) { known = true; break }
-        after.add(cursor.toString())
-        const event = readEvent(reader, cursor)
-        if (event.kind === "origin") break
-        cursor = "predecessor" in event ? event.predecessor : undefined
-      }
-    }
+    // Only a `since` on the current line names replies after it; a fresh or reset client starts from the head. The
+    // page is the feed's own window from that event on, the event itself read again and left out here.
     const notices: WireNotice[] = []
-    if (known && after.size) {
-      for (const message of new Conversation(this.#world).page(head).messages) {
-        if (!after.has(message.id) || !isReply(message)) continue
+    if (since !== undefined) {
+      const page = new Conversation(this.#world).page(head, [], { since, reach: NOTICE_REACH })
+      if (page.stale !== true) for (const message of page.messages) {
+        if (message.id === since.toString() || !isReply(message)) continue
         const body = noticeBody(message)
         if (body === undefined) continue
         notices.push({ id: message.id, kind: "reply", ...(message.time === undefined ? {} : { time: message.time }), title: NOTICE_TITLE, body })

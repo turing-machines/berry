@@ -76,8 +76,14 @@ export class Api {
     return this.#request(`/compile${this.#scope}`) as Promise<WireContext>
   }
 
-  conversation(): Promise<WireConversation> {
-    return this.#request(`/conversation${this.#scope}`) as Promise<WireConversation>
+  /** One page of the session's line: the newest `limit`, the `limit` before a message, or everything since one. */
+  conversation(window: Readonly<{ limit?: number; before?: string; since?: string }> = {}): Promise<WireConversation> {
+    const query = new URLSearchParams(this.#scope.replace(/^\?/, ""))
+    if (window.limit !== undefined) query.set("limit", String(window.limit))
+    if (window.before !== undefined) query.set("before", window.before)
+    if (window.since !== undefined) query.set("since", window.since)
+    const text = query.toString()
+    return this.#request(`/conversation${text === "" ? "" : `?${text}`}`) as Promise<WireConversation>
   }
 
   /** Replies after the head this client last saw with the person present. */

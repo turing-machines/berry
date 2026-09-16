@@ -25,6 +25,9 @@ import { mediaParts, MessageMedia } from "./media.ts"
 import { Screens } from "./screen.ts"
 import { Conversation } from "./conversation.ts"
 import { Notices } from "./notices.ts"
+
+/** The most messages one page of a feed carries: a reader pages, never pulls a line whole through one answer. */
+const CONVERSATION_PAGE_LIMIT = 500
 import { SCREEN_SANDBOX, SCREEN_REPORT_BYTES } from "./wire.ts"
 import type { Browsers, BrowserPeer } from "../world/browser.ts"
 import type { Casts } from "../world/cast.ts"
@@ -552,7 +555,16 @@ export class BerryServer {
       const sessid = url.searchParams.has("sessid") ? queryAddress(url.searchParams.get("sessid")) : undefined
       const selected = this.#world.execution(sessid)
       if (selected === undefined || selected.registers.frame !== undefined) { fault(response, 404, "session_absent"); return }
-      answer(response, 200, new Conversation(this.#world).page(selected.registers.head, this.#sessions()), { "cache-control": "no-store" })
+      // The window: at most `limit` messages, before a message the reader holds or since one; absent, the whole line.
+      const limit = url.searchParams.get("limit")
+      if (limit !== null && !(/^[1-9]\d{0,3}$/.test(limit) && Number(limit) <= CONVERSATION_PAGE_LIMIT)) { fault(response, 400, "window_invalid", `limit is 1..${CONVERSATION_PAGE_LIMIT}`); return }
+      if (url.searchParams.has("before") && url.searchParams.has("since")) { fault(response, 400, "window_invalid", "a window reads before a message or since one, not both"); return }
+      const window = {
+        ...(limit === null ? {} : { limit: Number(limit) }),
+        ...(url.searchParams.has("before") ? { before: queryAddress(url.searchParams.get("before")) } : {}),
+        ...(url.searchParams.has("since") ? { since: queryAddress(url.searchParams.get("since")) } : {}),
+      }
+      answer(response, 200, new Conversation(this.#world).page(selected.registers.head, this.#sessions(), window), { "cache-control": "no-store" })
       return
     }
     if (route === "GET /sessions") {

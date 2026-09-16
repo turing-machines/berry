@@ -5,6 +5,7 @@ import { Api } from "./api.ts"
 import { attentive, subscribeAttention } from "./attention"
 import { HEARTBEAT_TIMEOUT_MS } from "../../../server/wire.ts"
 import { clientEnvironment } from "./client-environment"
+import { joinFeed, nextWindow, PAGE, type Feed } from "./feed-store.ts"
 import { useActive } from "./use-active.ts"
 
 export type MachineHandle = Readonly<{
@@ -19,7 +20,13 @@ export type MachineHandle = Readonly<{
   currentModel: string | null
   models: readonly string[]
   context: WireContext | undefined
+  /** The window this client holds of the line: a tail, the older pages it asked for, the messages since. */
   conversation: WireConversation | undefined
+  /** Whether a page of older messages waits before the window. */
+  olderAvailable: boolean
+  loadingOlder: boolean
+  /** Join the next older page to the front of the window. */
+  older(): Promise<void>
   /** Replies after the head this client last saw with the person present. */
   notices(since?: string): Promise<NoticesPage>
   browsers: readonly WireBrowser[]
@@ -40,11 +47,15 @@ export const useMachine = (url: string, sessid?: string): MachineHandle => {
   const api = useMemo(() => new Api(url, sessid), [url, sessid])
   const [state, setState] = useState<StatePage>(empty)
   const [context, setContext] = useState<WireContext>()
-  const [conversation, setConversation] = useState<WireConversation>()
+  const [feed, setFeed] = useState<Feed>()
+  const held = useRef<Feed>(undefined)
+  const [loadingOlder, setLoadingOlder] = useState(false)
+  const loading = useRef(false)
   const [browsers, setBrowsers] = useState<readonly WireBrowser[]>([])
   const [live, setLive] = useState(false)
   const [error, setError] = useState<string>()
   const refreshNumber = useRef(0)
+  const hold = (next: Feed | undefined): void => { held.current = next; setFeed(next) }
 
   const refresh = useCallback(async (): Promise<void> => {
     const number = ++refreshNumber.current
@@ -54,21 +65,23 @@ export const useMachine = (url: string, sessid?: string): MachineHandle => {
         if (number === refreshNumber.current) {
           setState(before)
           setContext(undefined)
-          setConversation(undefined)
+          hold(undefined)
           setBrowsers([])
         }
         return
       }
       const nextContext = await api.compile()
-      const nextConversation = await api.conversation()
+      // The window grows at its end: only what the line says since the newest message held is asked for.
+      const window = held.current
+      const page = await api.conversation(nextWindow(window))
       const nextState = await api.state()
       const nextBrowsers = await api.browsers()
       if (number !== refreshNumber.current) return
-      if (before.generation !== nextState.generation || before.head !== nextState.head || nextConversation.head !== nextState.head) return
+      if (before.generation !== nextState.generation || before.head !== nextState.head || page.head !== nextState.head) return
       setState(nextState)
       setBrowsers(nextBrowsers)
       setContext(nextContext)
-      setConversation(nextConversation)
+      hold(joinFeed(window, page, window === undefined ? "tail" : "newer"))
       setError(undefined)
     } catch (fault) {
       if (number === refreshNumber.current) setError(errorMessage(fault))
@@ -138,6 +151,20 @@ export const useMachine = (url: string, sessid?: string): MachineHandle => {
     }
   }, [api, refresh, active])
 
+  const older = useCallback(async (): Promise<void> => {
+    const window = held.current
+    if (window?.older === undefined || loading.current) return
+    loading.current = true
+    setLoadingOlder(true)
+    try {
+      const page = await api.conversation({ limit: PAGE, before: window.older })
+      // The window may have grown at its end meanwhile; the older page still joins its front unless the line changed.
+      const current = held.current
+      if (current?.older === window.older) hold(joinFeed(current, page, "older"))
+    } catch (fault) { setError(errorMessage(fault)) }
+    finally { loading.current = false; setLoadingOlder(false) }
+  }, [api])
+
   const perform = useCallback(async (operation: () => Promise<void>): Promise<boolean> => {
     setError(undefined)
     try {
@@ -159,7 +186,7 @@ export const useMachine = (url: string, sessid?: string): MachineHandle => {
       const next = await api.reset(state.generation)
       refreshNumber.current++
       setContext(undefined)
-      setConversation(undefined)
+      hold(undefined)
       setBrowsers([])
       setError(undefined)
       setState(next)
@@ -173,7 +200,10 @@ export const useMachine = (url: string, sessid?: string): MachineHandle => {
     currentModel: state.model,
     models: state.models,
     context,
-    conversation,
+    conversation: feed,
+    olderAvailable: feed?.older !== undefined,
+    loadingOlder,
+    older,
     notices: (since) => api.notices(since),
     browsers,
     error: error ?? state.failure,

@@ -62,11 +62,19 @@ export type WireBlock = Readonly<{
   edges: readonly string[]
 }>
 
+/** One page of a session's line, the window every long feed reads by: `?limit=N` the newest N messages,
+ * `?before=<id>` the N older than a message the reader holds, `?since=<id>` the messages from one on, that one
+ * included and read again with the clocks that followed it. A message's `id` is its event on the line, the cursor. */
 export type WireConversation = Readonly<{
   head: string
   /** `time` is the wall clock of the admission that carried the message, taken from the record's observations. */
   messages: readonly (WireMessage & Readonly<{ id: string; time?: string }>)[]
   addresses: readonly string[]
+  /** The cursor for the page of older messages; absent when the page reaches the line's origin. */
+  older?: string
+  /** The `since` the reader named is not on this line within reach: this is the newest page instead, and the
+   * reader starts over from it. */
+  stale?: true
 }>
 
 export type WireSession = Readonly<{ sessid: string; head: string; name: string; status: "terminal" | "waiting" | "ready"; busy: boolean

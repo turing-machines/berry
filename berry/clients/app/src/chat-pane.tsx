@@ -13,6 +13,8 @@ import type { WireJson } from "../../../server/wire.ts"
 import { screenReport } from "./screen-report.ts"
 
 const TAIL_GAP = 64
+/** Within this many points of the top, the page of older messages is asked for: the feed reads the line by pages. */
+const TOP_REACH = 320
 
 export const ChatPane = ({ machine, onMedia, onScreen, onSession, onActivity, readOnly = false, session = "root", topInset = 0 }: Readonly<{
   machine: MachineHandle
@@ -31,6 +33,10 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onActivity, re
   // The feed opens at its end, where a conversation is, and shows itself once it stands there: no scrolling to watch.
   const following = useRef(true)
   const lastOffset = useRef(0)
+  // An older page joins the front of the feed: the content the person was reading keeps its place on the screen.
+  const anchor = useRef<Readonly<{ height: number; y: number }>>(undefined)
+  const viewport = useRef(0)
+  const contentHeight = useRef(0)
   const [atTail, setAtTail] = useState(true)
   const [settled, setSettled] = useState(false)
   const [composerHeight, setComposerHeight] = useState(readOnly ? 0 : 76)
@@ -50,20 +56,44 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onActivity, re
     // The viewport settles after the content: the composer takes its height, fonts land; the end is asked again once
     // the frame is laid out, and the feed shows itself standing there.
     clearTimeout(settle.current)
-    settle.current = setTimeout(() => { toEnd(); if (machine.conversation !== undefined) setSettled(true) }, 120)
+    settle.current = setTimeout(() => {
+      toEnd()
+      if (machine.conversation !== undefined) setSettled(true)
+      // A window shorter than the screen leaves nothing to scroll: the older page is asked for until the screen is full.
+      if (contentHeight.current < viewport.current + TOP_REACH) reach.current(contentHeight.current, lastOffset.current)
+    }, 120)
   }, [machine.conversation !== undefined])
   useEffect(() => () => clearTimeout(settle.current), [])
 
   useEffect(pin, [messages.length, pin, composerHeight])
 
+  const reachOlder = (height: number, y: number): void => {
+    if (!machine.olderAvailable || machine.loadingOlder || anchor.current !== undefined) return
+    anchor.current = { height, y }
+    void machine.older().finally(() => { setTimeout(() => { anchor.current = undefined }, 300) })
+  }
+  const reach = useRef(reachOlder)
+  reach.current = reachOlder
+  const onContentSizeChange = (_width: number, height: number): void => {
+    contentHeight.current = height
+    const held = anchor.current
+    if (held !== undefined && height !== held.height) {
+      anchor.current = undefined
+      if (!following.current) scroll.current?.scrollTo({ y: held.y + (height - held.height), animated: false })
+    }
+    pin()
+  }
+
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>): void => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
+    viewport.current = layoutMeasurement.height
     const tail = contentOffset.y + layoutMeasurement.height >= contentSize.height - 24
     const movedUp = contentOffset.y < lastOffset.current - 2
     lastOffset.current = contentOffset.y
     if (movedUp && !tail) following.current = false
     if (tail) following.current = true
     setAtTail(following.current)
+    if (contentOffset.y < TOP_REACH && !tail) reachOlder(contentSize.height, contentOffset.y)
   }
 
   const openScreen = (prefix: string): void => {
@@ -76,8 +106,8 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onActivity, re
         ref={scroll}
         style={{ opacity: settled ? 1 : 0 }}
         contentContainerStyle={[styles.feed, { paddingTop: 26 + topInset, paddingBottom: composerHeight + TAIL_GAP }]}
-        onContentSizeChange={pin}
-        onLayout={pin}
+        onContentSizeChange={onContentSizeChange}
+        onLayout={event => { viewport.current = event.nativeEvent.layout.height; pin() }}
         onScroll={onScroll}
         scrollEventThrottle={32}
       >
@@ -95,6 +125,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onActivity, re
           {!readOnly && <Pressable accessibilityRole="button" accessibilityLabel="Try again" onPress={() => void machine.resume()} style={styles.troubleAction}><Text style={styles.troubleActionText}>Try again</Text></Pressable>}
         </View>}
       </ScrollView>
+      {machine.loadingOlder && <View style={[styles.loading, { top: topInset + 8 }]} pointerEvents="none"><Text style={styles.loadingText}>Loading earlier messages…</Text></View>}
       {!atTail && (
         <Pressable accessibilityLabel="Jump to latest" onPress={() => {
           following.current = true
@@ -123,4 +154,6 @@ const styles = themedStyles(() => ({
   troubleAction: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14, backgroundColor: color.surface },
   troubleActionText: { color: color.accent, fontSize: 13, fontWeight: "600" },
   jump: { position: "absolute", alignSelf: "center", width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, boxShadow: `0 3px 10px ${color.shadowSoft}` },
+  loading: { position: "absolute", alignSelf: "center", paddingHorizontal: 12, paddingVertical: 5, borderRadius: 12, backgroundColor: color.surface, borderWidth: 1, borderColor: color.border },
+  loadingText: { color: color.inkMuted, fontSize: 12 },
 }))

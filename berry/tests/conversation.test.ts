@@ -1,4 +1,4 @@
-import type { Address } from "../memory/address.ts"
+import { Address } from "../memory/address.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
@@ -96,4 +96,66 @@ test("conversation messages carry the wall time of their admission from the reco
   const odd = appendEvent(memory, { kind: "observation", predecessor: replied, value: appendValue(memory, { utc: "not a time" }) })
   const last = appendEvent(memory, { kind: "return", predecessor: odd, value: appendContent(memory, [{ kind: "text", text: "Still here." }]) })
   assert.equal(new Conversation({ head: last, read }).page().messages.at(-1)!.time, "2026-09-16T08:00:00.000Z", "an unreadable clock falls back to the last seen")
+})
+
+test("the conversation pages over its line by the one window law: a tail, older pages to the origin, a since page read again, a stale since", () => {
+  const memory = volatileMemory()
+  const empty = appendValue(memory, {})
+  const read = (address: Parameters<typeof memory.get>[0]) => memory.get(address)
+  const tool = toolDefinitionAddress(memory, { name: "read_file", description: "Read bytes", parameters: { type: "object" } })
+  let head = appendEvent(memory, { kind: "origin", target: empty, argument: empty })
+  const clock = (index: number): string => `2026-09-${String(10 + Math.floor(index / 4)).padStart(2, "0")}T0${index % 4}:00:00.000Z`
+  for (let index = 0; index < 12; index++) {
+    head = appendEvent(memory, { kind: "input", predecessor: head, content: [{ kind: "text", text: `question ${index}` }], contentAddress: appendContent(memory, [{ kind: "text", text: `question ${index}` }]) })
+    head = appendEvent(memory, { kind: "observation", predecessor: head, value: appendValue(memory, { utc: clock(index), run: {} }) })
+    const argument = appendValue(memory, { path: `/workspace/f${index}.txt` })
+    const request = appendEvent(memory, { kind: "output", predecessor: head, items: [{ kind: "invoke", tool, argument }] })
+    head = appendEvent(memory, { kind: "result", predecessor: request, request, slot: 0, value: memory.append(new TextEncoder().encode(`bytes ${index}\n`), []) })
+    head = appendEvent(memory, { kind: "return", predecessor: head, value: appendContent(memory, [{ kind: "text", text: `answer ${index}: see f${index}.txt` }]) })
+  }
+  const conversation = new Conversation({ head, read })
+  const whole = conversation.page()
+  assert.equal(whole.messages.length, 48, "twelve exchanges of four messages")
+  assert.equal(whole.older, undefined)
+  // The tail: the newest five, the older cursor naming the oldest of them.
+  const tail = conversation.page(head, [], { limit: 5 })
+  assert.deepEqual(tail.messages, whole.messages.slice(-5))
+  assert.equal(tail.older, tail.messages[0]!.id)
+  assert.ok(tail.addresses.every(address => whole.addresses.includes(address)) && tail.messages.every(message => message.address === undefined || tail.addresses.includes(message.address)), "a page's visible addresses are its own messages' and no others")
+  assert.ok(tail.addresses.length < whole.addresses.length)
+  // Older pages, until the origin: their concatenation is the whole line, times and files included, however the
+  // cuts fall between a call and its result or a reply and the file version it names.
+  let cursor: string | undefined = tail.older
+  let joined: typeof whole.messages = tail.messages
+  let pages = 1
+  while (cursor !== undefined) {
+    const older = conversation.page(head, [], { limit: 7, before: Address.parse(cursor) })
+    assert.ok(older.messages.length > 0 && older.messages.length <= 7)
+    joined = [...older.messages, ...joined]
+    cursor = older.older
+    pages += 1
+  }
+  assert.deepEqual(joined, whole.messages)
+  assert.ok(pages >= 7)
+  assert.deepEqual(conversation.page(head, [], { limit: 7, before: Address.parse(whole.messages[0]!.id) }), { head: head.toString(), addresses: [], messages: [] }, "before the oldest message stands nothing")
+  assert.equal(conversation.page(head, [], { limit: 48 }).older, undefined, "a page that reaches the origin names no older cursor")
+  // A since page: from the named message on, that one included, with the clocks that followed it.
+  const since = Address.parse(whole.messages[40]!.id)
+  const newer = conversation.page(head, [], { since })
+  assert.deepEqual(newer.messages, whole.messages.slice(40))
+  assert.equal(newer.older, undefined)
+  assert.equal(newer.stale, undefined)
+  assert.deepEqual(conversation.page(head, [], { since: head }).messages, whole.messages.slice(-1), "since the head is the last message alone")
+  // A since the line does not show within reach is answered with the newest page, marked stale.
+  const stale = conversation.page(head, [], { since: empty, limit: 5, reach: 8 })
+  assert.equal(stale.stale, true)
+  assert.deepEqual(stale.messages, tail.messages)
+  assert.throws(() => conversation.page(head, [], { since, before: since }), /not both/)
+  // The person's message takes the clock of the admission that followed it, also on the boundary of a since page.
+  const asked = appendEvent(memory, { kind: "input", predecessor: head, content: [{ kind: "text", text: "one more" }], contentAddress: appendContent(memory, [{ kind: "text", text: "one more" }]) })
+  assert.equal(new Conversation({ head: asked, read }).page(asked, [], { since: asked }).messages[0]!.time, clock(11), "without an admission yet, the last clock seen, found beyond the page")
+  const admitted = appendEvent(memory, { kind: "observation", predecessor: asked, value: appendValue(memory, { utc: "2026-09-16T12:00:00.000Z", run: {} }) })
+  const replied = appendEvent(memory, { kind: "return", predecessor: admitted, value: appendContent(memory, [{ kind: "text", text: "done" }]) })
+  assert.deepEqual(new Conversation({ head: replied, read }).page(replied, [], { since: asked }).messages.map(message => [message.role, message.time]),
+    [["user", "2026-09-16T12:00:00.000Z"], ["assistant", "2026-09-16T12:00:00.000Z"]], "the since message is read again with the clock that followed it")
 })
