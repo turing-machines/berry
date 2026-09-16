@@ -19,6 +19,13 @@ test("installed runtime performs a native file task, isolates provider credentia
     for await (const chunk of request) chunks.push(chunk)
     const body = JSON.parse(Buffer.concat(chunks).toString())
     assert.equal(request.headers.authorization, "Bearer fixture-account-token")
+    // The recall index embeds the record through the same gateway before the first generation (graph recall,
+    // 2026-09-16): one vector per text, in the Cloud bridge's shape, and no inference call counted for it.
+    if (request.url?.endsWith("/embeddings")) {
+      response.writeHead(200, { "content-type": "application/json" })
+      response.end(JSON.stringify((body.texts as string[]).map(() => [1, 0, 0])))
+      return
+    }
     let output
     if (++calls === 1) {
       const match = /computer-work.{0,600}?load: sha256:([a-f0-9]{12,64})/.exec(JSON.stringify(body))
