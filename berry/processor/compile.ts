@@ -747,7 +747,13 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
         const message = { role: "tool" as const, call: id, address: reference(event.value), content: projection.content }
         if (loaded !== undefined) readExports.set(message, loaded.exports)
         receipt(message)
-      } else deliver({ role: "user", source: "machine", call: id, address: reference(event.value), content: projection.content })
+      } else {
+        // A reading the machine made offers its tools as the model's own reading would: the skill a prelude read
+        // stands in the window with its interface.
+        const message: ContextMessage = { role: "user", source: "machine", call: id, address: reference(event.value), content: projection.content }
+        if (loaded !== undefined) readExports.set(message, loaded.exports)
+        deliver(message)
+      }
       selected.delete(id)
     }
     if (event.kind === "output" || event.kind === "return" || event.kind === "rejection") {

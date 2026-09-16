@@ -92,8 +92,12 @@ Magento admin signs in through the benchmark's auto-login header, `username:pass
 on every admin request, which the recorded HAR therefore carries.
 The worker declares the benchmark's response schema as the root frame's returns
 contract, so the machine itself refuses a return that is not that JSON, naming the
-contract, and the model returns again; the runner reads the answer as that JSON
-object alone and repairs nothing.
+contract, and the model returns again; words before the JSON stand as the return's
+notes, the value alone is the answer; the runner reads it as that JSON object and
+repairs nothing. Before the model's first generation the worker prepares the
+scene through the composition's prelude: the machine itself reads the browser-work
+skill, opens the first start URL and takes the page's snapshot, and the three
+receipts stand in the window as machine-initiated invocations.
 A malformed answer, incomplete recording or infrastructure failure remains a
 zero in the reported denominator and is also identified as an error.
 

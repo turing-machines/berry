@@ -30,6 +30,64 @@ const STALE_REFERENCE = /Ref \S+ not found in the current page snapshot/
 const replyText = (value: Json): string => isJsonObject(value) && Array.isArray(value["content"])
   ? value["content"].map(part => isJsonObject(part) && typeof part["text"] === "string" ? part["text"] : "").join("\n") : ""
 
+/** The tools of a browser server that read the page without acting on it: their replies carry no page, and the page
+ * stands as the last reply that carried one showed it. */
+const READING_TOOLS: ReadonlySet<string> = new Set(["browser_snapshot", "browser_evaluate", "browser_find", "browser_console_messages", "browser_network_requests", "browser_take_screenshot"])
+
+/** A page as a browser server's reply shows it: the URL and title under "### Page", and the snapshot text, inline in
+ * its fence or in the file the reply links (its head, past the bound). Absent when the reply shows no page. */
+type PageView = Readonly<{ url?: string; title?: string; snapshot?: string }>
+const pageView = (text: string, artifactText: Readonly<Record<string, string>>, root: string): PageView | undefined => {
+  if (!/^### (?:Page|Snapshot)$/m.test(text)) return undefined
+  const url = /^- Page URL: (.+)$/m.exec(text)?.[1]?.trim()
+  const title = /^- Page Title: (.+)$/m.exec(text)?.[1]?.trim()
+  const inline = /^### Snapshot\n```yaml\n([\s\S]*?)\n```/m.exec(text)?.[1]
+  const linked = /^### Snapshot\n- \[[^\]]*\]\(((?:\.{1,2}\/)?[^)\s:]+)\)/m.exec(text)?.[1]
+  const snapshot = inline ?? (linked === undefined ? undefined : artifactText[resolve(root, linked)])
+  return { ...(url === undefined ? {} : { url }), ...(title === undefined ? {} : { title }), ...(snapshot === undefined ? {} : { snapshot }) }
+}
+
+/** A snapshot line's shape: what it says with its reference taken out, since a server numbers references anew while
+ * the page stands the same. */
+const shapes = (snapshot: string): readonly string[] => snapshot.split("\n").map(line => line.replace(/ \[ref=[a-z0-9]+\]/g, "").trimEnd()).filter(line => line.trim() !== "")
+
+/** The lines one reading has that the other has not, as a multiset: a row added by a filter is one line added. */
+const linesAdded = (from: readonly string[], to: readonly string[]): readonly string[] => {
+  const counts = new Map<string, number>()
+  for (const line of from) counts.set(line, (counts.get(line) ?? 0) + 1)
+  const added: string[] = []
+  for (const line of to) {
+    const held = counts.get(line) ?? 0
+    if (held > 0) counts.set(line, held - 1)
+    else added.push(line)
+  }
+  return added
+}
+
+/** The aria snapshot without what no decision reads: a bare wrapper, a line that holds nothing but a reference, gives
+ * its place to its children, and the cursor hint on every link and button states no fact the role does not. A quarter
+ * of a page's bytes on median (660 WebArena pages, 2026-09-16), every reference the model acts on kept: 3 of 234
+ * targets in the traces named a bare wrapper, and the child in its place answers the same click. */
+const BARE_WRAPPER = /^- generic \[ref=[a-z0-9]+\]:\s*$/
+export const compactSnapshot = (snapshot: string): string => {
+  const out: string[] = []
+  const dropped: number[] = []
+  for (const line of snapshot.split("\n")) {
+    const indent = line.length - line.trimStart().length
+    while (dropped.length > 0 && indent <= dropped[dropped.length - 1]!) dropped.pop()
+    const body = line.slice(indent)
+    if (BARE_WRAPPER.test(body)) { dropped.push(indent); continue }
+    out.push(`${" ".repeat(Math.max(0, indent - 2 * dropped.length))}${body.replaceAll(" [cursor=pointer]", "")}`)
+  }
+  return out.join("\n")
+}
+/** A reply's text with its inline snapshot compacted; the linked file on disk stays whole. */
+const compactReplyText = (text: string): string => text.replace(/^(### Snapshot\n```yaml\n)([\s\S]*?)(\n```)/m, (_match, open: string, body: string, close: string) => `${open}${compactSnapshot(body)}${close}`)
+const compactReply = (value: Json): Json => {
+  if (!isJsonObject(value) || !Array.isArray(value["content"])) return value
+  return { ...value, content: value["content"].map(part => isJsonObject(part) && typeof part["text"] === "string" ? { ...part, text: compactReplyText(part["text"]) } : part) }
+}
+
 /** Framing stays bounded even when a peer never sends its terminating newline. */
 export async function* lines(input: AsyncIterable<Uint8Array>, limit: number): AsyncGenerator<string> {
   let buffer = Buffer.alloc(0)
@@ -83,6 +141,8 @@ const linkedArtifacts = (value: Json, root: string): readonly string[] => {
  * 29 of 200 generations read the snapshot file an action had just linked). Binary files and text past the bound stay
  * files the model reads by path. */
 const TEXT_ARTIFACT = /\.(?:md|markdown|ya?ml|txt|json|csv|log|html?)$/i
+/** A page snapshot the server wrote beside its reply, compacted on its way into the reply as an inline one is. */
+const TEXT_SNAPSHOT = /page-[^/\\]*\.ya?ml$/i
 const linkedText = async (artifacts: readonly string[], budget: number): Promise<Readonly<Record<string, string>>> => {
   const text: Record<string, string> = {}
   let remaining = budget
@@ -90,8 +150,9 @@ const linkedText = async (artifacts: readonly string[], budget: number): Promise
     if (!TEXT_ARTIFACT.test(path)) continue
     let data: Buffer
     try { data = await readFile(path) } catch { continue }
+    const compact = TEXT_SNAPSHOT.test(path)
     if (data.length <= remaining) {
-      text[path] = data.toString("utf8")
+      text[path] = compact ? compactSnapshot(data.toString("utf8")) : data.toString("utf8")
       remaining -= data.length
       continue
     }
@@ -102,7 +163,8 @@ const linkedText = async (artifacts: readonly string[], budget: number): Promise
     while (end > 0 && (data[end]! & 0xc0) === 0x80) end--
     const line = data.subarray(0, end).lastIndexOf("\n")
     if (line > end / 2) end = line + 1
-    text[path] = `${data.subarray(0, end).toString("utf8")}\n… [the head: ${end} of ${data.length} bytes; read the file by path for the rest]`
+    const shown = data.subarray(0, end).toString("utf8")
+    text[path] = `${compact ? compactSnapshot(shown) : shown}\n… [the head: ${end} of ${data.length} bytes; read the file by path for the rest]`
     remaining -= end
   }
   return text
@@ -118,6 +180,9 @@ export class McpClient {
   #closed = false
   #directory: string | undefined
   #catalog: readonly Record<string, Json>[] | undefined
+  /** The page as the last reply that showed one read it, and how many calls have read it since it last changed. */
+  #page: Readonly<{ url?: string; title?: string; lines: readonly string[]; since: number; readings: number }> | undefined
+  #calls = 0
   #finish: () => void = () => {}
   readonly #finished = new Promise<void>(resolve => { this.#finish = resolve })
 
@@ -275,7 +340,7 @@ export class McpClient {
       const deadline = Date.now() + timeout
       const tools = await this.#tools(deadline)
       // The whole catalog as declared, for the machine that binds the server's tools; the model reads the paged listing.
-      if (input["catalog"] === true) return { id, ok: true, result: { tools: tools.map(item => ({ name: item["name"]!, description: item["description"] ?? null, inputSchema: item["inputSchema"] ?? null })) } }
+      if (input["catalog"] === true) return { id, ok: true, result: { tools: tools.map(item => ({ name: item["name"]!, description: item["description"] ?? null, inputSchema: item["inputSchema"] ?? null, ...(item["annotations"] === undefined ? {} : { annotations: item["annotations"] }) })) } }
       if (tool === undefined && describe === undefined) {
         const page: Json[] = []
         for (const item of tools.slice(cursor)) {
@@ -294,17 +359,52 @@ export class McpClient {
       dispatched = true
       const result = await this.#request("tools/call", { name, arguments: input["args"] ?? {} }, deadline)
       const failed = isJsonObject(result) && result["isError"] === true
-      const projected = await this.#project(result)
+      // The reply the model reads: its page compacted; the server's own file beside it stays whole.
+      const shown = compactReply(result)
+      const projected = await this.#project(shown)
+      const page = failed ? undefined : this.#observePage(name, pageView(replyText(shown), projected.artifactText ?? {}, this.#root))
       if (failed && name !== "browser_snapshot" && STALE_REFERENCE.test(replyText(result)) && tools.some(item => item["name"] === "browser_snapshot") && Date.now() < deadline) {
         try {
           const text = replyText(await this.#request("tools/call", { name: "browser_snapshot", arguments: {} }, deadline))
           if (text !== "") return { id, ok: false, ...projected, note: "The reference named no element of the page as it stands; pageNow is the page's snapshot now, with live references.",
-            pageNow: Buffer.byteLength(text) > OUTPUT_BYTES ? `${text.slice(0, OUTPUT_BYTES)}\n… [the head of the page's snapshot; browser_snapshot reads the rest]` : text }
+            pageNow: Buffer.byteLength(text) > OUTPUT_BYTES ? `${compactReplyText(text.slice(0, OUTPUT_BYTES))}\n… [the head of the page's snapshot; browser_snapshot reads the rest]` : compactReplyText(text) }
         } catch { /* The refusal stands alone. */ }
       }
-      return { id, ok: !failed, ...projected }
+      return { id, ok: !failed, ...projected, ...(page === undefined ? {} : { page }) }
     } catch (error) {
       return { id, ok: false, error: errorMessage(error), ...(dispatched ? { indeterminate: true } : {}) }
+    }
+  }
+
+  /** What a reply's page is against the last one shown: the same page, or what changed, so the generation that acted
+   * reads the change in the receipt instead of asking for the page again (WebArena 2026-09-16: 31 snapshots asked
+   * right after an action whose reply carried the page); and how many calls have read the page since it last changed,
+   * so a loop over an unchanging page is a fact the model reads, not a feeling (task 185: 49 generations, seven
+   * readings of one empty list in a row). */
+  #observePage(tool: string, view: PageView | undefined): Json | undefined {
+    this.#calls += 1
+    const readings = (): Readonly<Record<string, Json>> => this.#page === undefined || this.#page.readings < 2 ? {}
+      : { readings: `${this.#page.readings} calls have read this page since it last showed a change, at call ${this.#page.since}` }
+    if (view?.snapshot === undefined) {
+      if (this.#page === undefined || !READING_TOOLS.has(tool)) return undefined
+      this.#page = { ...this.#page, readings: this.#page.readings + 1 }
+      const noted = readings()
+      return Object.keys(noted).length === 0 ? undefined : noted
+    }
+    const lines = shapes(view.snapshot)
+    const before = this.#page
+    const named = { ...(view.url === undefined ? {} : { url: view.url }), ...(view.title === undefined ? {} : { title: view.title }) }
+    if (before !== undefined && before.url === view.url && before.lines.length === lines.length && before.lines.every((line, at) => line === lines[at])) {
+      this.#page = { ...before, readings: before.readings + 1 }
+      return { ...named, change: "unchanged: the page reads as the last reply showed it", ...readings() }
+    }
+    const added = before === undefined ? [] : linesAdded(before.lines, lines)
+    const removed = before === undefined ? 0 : linesAdded(lines, before.lines).length
+    this.#page = { ...named, lines, since: this.#calls, readings: 0 }
+    return {
+      ...named,
+      change: before === undefined ? "the first page shown" : before.url !== view.url ? "a new page" : `the same URL, ${added.length} line${added.length === 1 ? "" : "s"} added, ${removed} removed`,
+      ...(added.length === 0 ? {} : { added: added.slice(0, 8).map(line => line.trim().slice(0, 160)) }),
     }
   }
 

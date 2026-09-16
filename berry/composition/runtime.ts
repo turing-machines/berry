@@ -42,7 +42,9 @@ import { appendValue, CALL_NAME } from "../processor/invocation.ts"
 import { PROCESSOR_TOOL_NAMES } from "../processor/tools.ts"
 import { ContextBindings } from "./context-bindings.ts"
 import { RuntimeCompatibility } from "./runtime-compatibility.ts"
-import { readContextDescriptor, routinesOf } from "../processor/context-descriptor.ts"
+import { contextDescriptorAt, readContextDescriptor, routinesOf } from "../processor/context-descriptor.ts"
+import { reference } from "../processor/references.ts"
+import { LOAD_NAME } from "../processor/tools.ts"
 import type { Json } from "../utils/json.ts"
 import { REASONING_EFFORTS, type ReasoningEffort, type Model } from "../model.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
@@ -62,6 +64,10 @@ import type { Computer } from "../world/computer.ts"
 import { pdfText } from "../adapters/documents/pdf-text.ts"
 
 const ROOT = join(import.meta.dirname, "..")
+
+/** One step of a deployment's prelude: a skill of the seed read by its name, or a tool called by the name the window
+ * offers once the steps before it have landed. */
+export type PreludeStep = Readonly<{ skill: string }> | Readonly<{ tool: string; args: Json }>
 
 export type CompositionOptions = Readonly<{
   environment: Readonly<Record<string, string | undefined>>
@@ -109,6 +115,9 @@ class Runtime {
   readonly browsers: Browsers
   readonly casts: Casts
   readonly #browserHost: ProcessBrowserHost | undefined
+  readonly #memory: Memory
+  /** The shell as this generation imported it: the root every prelude's skill is named from. */
+  readonly #shell: Address
   /** The machine's MCP connections: made by the model or by a page opening, listed and ended here. */
   readonly mcp: Mcp
   readonly modelNames: readonly string[]
@@ -175,6 +184,7 @@ class Runtime {
     const diagnostics = new Diagnostics(this.logger, () => performance.now())
     const persistence = new FilePersistence(directory, { ...(options.storageReserve === undefined ? {} : { reserve: options.storageReserve }) })
     const memory = new Memory(persistence.storage, diagnostics.observe)
+    this.#memory = memory
     // The catalog is the deployment's: BERRY_CATALOG names the file, the package's own catalog is the BYOK example.
     const catalog = options.catalog ?? ModelCatalog.fromFile(this.environment.get("BERRY_CATALOG") ?? join(ROOT, "catalog", "models.yaml"))
     this.modelNames = catalog.names("request")
@@ -320,6 +330,7 @@ class Runtime {
     const restored = heads.read() !== undefined
     const bundle = compileSeed(options.returns === undefined ? source : withReturns(source, "shell", options.returns), "shell", offered)
     const shell = importBundle(memory, bundle)
+    this.#shell = shell
     try { new ContextBindings(memory, offered.values()).validate(shell) }
     catch (error) {
       void this.#computerTools.revived.then(() => this.#computerTools.shutdown()).catch(() => undefined)
@@ -443,6 +454,45 @@ class Runtime {
     return { busy: this.world.busy || this.#calls.active || this.timers.pending().length > 0, processes: this.#computerTools.running, browsers: this.browsers.list().length, casts: this.casts.list().length }
   }
 
+  /** The machine's own invocations before the model's first generation: a skill read, a page opened, its snapshot
+   * taken, each landing as the machine's receipt in the window, so the model begins from the scene the deployment
+   * prepared instead of spending a generation on each (WebArena 2026-09-16: the first three generations of 31 of 34
+   * runs were the skill load, the browser open and the first snapshot, 15 percent of all generations). Each step is
+   * resolved when its turn comes: a tool a page's automation binds is named after the open that bound it. */
+  async prelude(steps: readonly PreludeStep[]): Promise<void> {
+    for (const step of steps) {
+      let tool: Address | undefined
+      let argument: Address
+      if ("skill" in step) {
+        const skill = this.#descriptorNamed(step.skill)
+        if (skill === undefined) throw new Error(`the prelude names no skill of the seed: ${step.skill}`)
+        tool = this.world.tool(LOAD_NAME)
+        argument = appendValue(this.#memory, { from: reference(skill) })
+      } else {
+        tool = this.world.tool(step.tool)
+        argument = appendValue(this.#memory, step.args)
+      }
+      if (tool === undefined) throw new Error(`the prelude names no tool the machine offers: ${"skill" in step ? LOAD_NAME : step.tool}`)
+      await this.world.settle([{ tool, argument }])
+    }
+  }
+
+  /** A descriptor of the seed by its name, reached from the shell through the readings it lists and the routines it holds. */
+  #descriptorNamed(name: string): Address | undefined {
+    const seen = new Set<string>()
+    const queue: Address[] = [this.#shell]
+    while (queue.length > 0) {
+      const address = queue.shift()!
+      if (seen.has(address.toString())) continue
+      seen.add(address.toString())
+      const descriptor = contextDescriptorAt(this.#memory, address)
+      if (descriptor === undefined) continue
+      if (descriptor.name === name) return address
+      queue.push(...(this.#memory.get(descriptor.system)?.edges ?? []), ...descriptor.tools)
+    }
+    return undefined
+  }
+
   prepareUpdate(): Readonly<{ ready: boolean; reason?: string }> {
     if (this.#calls.active) return { ready: false, reason: "Your call is still active." }
     if (this.world.busy) return { ready: false, reason: "Berry is finishing your work." }
@@ -514,6 +564,8 @@ export class Composition {
   get modelName(): string { return this.#current.modelName }
   get modelNames(): readonly string[] { return this.#current.modelNames }
   get liveModelNames(): readonly string[] { return this.#current.liveModelNames }
+  /** The machine's own invocations before the model's first generation; see Runtime.prelude. */
+  prelude(steps: readonly PreludeStep[]): Promise<void> { return this.#current.prelude(steps) }
   get generation(): string { return this.#generation }
   get lifetime(): AbortSignal { return this.#lifetime.signal }
   get resetting(): boolean { return this.#unavailable || this.#reset !== undefined || !this.#runtime }

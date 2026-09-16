@@ -25,6 +25,13 @@ automation.error if the page stands without its tools. One session accepts one
 driver at a time.
 
 Each call's receipt carries ok and the foreign result: inspect result.isError.
+The receipt of a call that shows the page names it under page: url, title and
+change, whether the URL is new or the same and which lines the page gained or
+lost since the last reply that showed it, so the reply of a click or a
+navigation is the reading of its outcome and a snapshot after it reads the
+same page again. page.readings counts the calls that have read the page since
+it last showed a change: a page read again without an action between reads the
+same.
 A reply "Invalid arguments … expected string, received undefined" to a call you
 wrote whole means its arguments were lost on the way to the record: repeat the
 same call once, unchanged, before changing approach.

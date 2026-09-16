@@ -394,6 +394,29 @@ export class Machine {
     return true
   }
 
+  /** The address of a tool this machine offers by name: the record's own, the composition's and a standing connection's. */
+  tool(name: string): Address | undefined {
+    return this.#processor.tool(name)
+  }
+
+  /** The machine's own invocations settle: the pending tools of the root line run and their results land, and no
+   * generation is admitted, so the model's next generation reads them as the machine's own receipts. The root alone:
+   * a settle is the prelude of a run, before any other session stands. */
+  settle(signal?: AbortSignal): Promise<Address> {
+    if (this.#stopping) throw new Error("machine is stopping")
+    if (this.#persistenceFailure) throw this.#persistenceFailure
+    if (this.#driving) throw new Error("machine is already running")
+    if (this.#processor.execution(this.head).sessions.some(session => this.#processor.status(session.head) !== "terminal")) throw new Error("settle requires the root alone")
+    const budgets: RunBudget[] = []
+    this.#driving = true
+    this.#paused.clear()
+    return (async () => {
+      try { await this.#schedule(0, budgets, signal) }
+      finally { this.#driving = false }
+      return this.head
+    })()
+  }
+
   /** Outside scheduling cannot overtake an admitted Model decision. */
   invoke(tool: Address, argument: Address): Promise<Address> {
     return this.#serialize(async () => {

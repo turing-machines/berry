@@ -61,7 +61,8 @@ export type Event =
   | Readonly<{ kind: "rejection"; predecessor: Address; reason: string; cause?: string; value?: Address; usage?: Usage }>
   /** limit: the words of a cut that ended the generation after these items were complete, so the calls are made and the loss is named. */
   | Readonly<{ kind: "output"; predecessor: Address; items: readonly OutputItem[]; contentAddress?: Address; continuation?: Data; source?: "machine"; usage?: Usage; limit?: string; draft?: Address; awaitInput?: true }>
-  | Readonly<{ kind: "return"; predecessor: Address; value: Address; continuation?: Data; usage?: Usage; source?: "machine" }>
+  /** A return's notes: the words a structured return was said with, before the value, kept as data beside it. */
+  | Readonly<{ kind: "return"; predecessor: Address; value: Address; continuation?: Data; usage?: Usage; source?: "machine"; notes?: Address }>
   | Readonly<{ kind: "result"; predecessor: Address; request: Address; slot: number; value: Address }>
 
 export const contentEdges = (content: Content): readonly Address[] => content.flatMap((part) => part.kind === "text" ? [] : [part.address])
@@ -79,7 +80,7 @@ const eventEdges = (event: Event): readonly Address[] => {
     case "context": values = [event.predecessor, event.target]; break
     case "rejection": values = event.value === undefined ? [event.predecessor] : [event.predecessor, event.value]; break
     case "output": values = [event.predecessor, ...(event.contentAddress === undefined ? [] : [event.contentAddress]), ...event.items.flatMap((item) => isInvocation(item) ? [item.tool, item.argument] : event.contentAddress === undefined ? contentEdges([item]) : [])]; break
-    case "return": values = [event.predecessor, event.value]; break
+    case "return": values = event.notes === undefined ? [event.predecessor, event.value] : [event.predecessor, event.value, event.notes]; break
     case "result": values = [event.predecessor, event.request, event.value]; break
   }
   if ((event.kind === "output" || event.kind === "return") && event.continuation !== undefined) values = [...values, event.continuation.address]
@@ -122,7 +123,7 @@ const eventJson = (event: Event, edges: readonly Address[]): Json => {
       let part = 0
       return { event: "output", predecessor: edge(event.predecessor), ...(event.contentAddress === undefined ? {} : { content: edge(event.contentAddress) }), items: event.items.map((item) => isInvocation(item) ? invocationJson(item, edge) : event.contentAddress === undefined ? contentJson(item, edge) : { content: part++ }), ...continuation, ...usage, ...(event.limit === undefined ? {} : { limit: event.limit }), ...(event.draft === undefined ? {} : { draft: edge(event.draft) }), ...(event.source === undefined ? {} : { source: event.source }), ...(event.awaitInput === undefined ? {} : { awaitInput: event.awaitInput }) }
     }
-    case "return": return { event: "return", predecessor: edge(event.predecessor), value: edge(event.value), ...continuation, ...usage, ...(event.source === undefined ? {} : { source: event.source }) }
+    case "return": return { event: "return", predecessor: edge(event.predecessor), value: edge(event.value), ...continuation, ...usage, ...(event.source === undefined ? {} : { source: event.source }), ...(event.notes === undefined ? {} : { notes: edge(event.notes) }) }
     case "result": return { event: "result", predecessor: edge(event.predecessor), request: edge(event.request), slot: event.slot, value: edge(event.value) }
   }
 }
@@ -179,7 +180,7 @@ const parseEvent = (value: Json, edges: readonly Address[], get: (address: Addre
   const event = jsonObject(value, "event")
   const kind = event["event"]
   const source = (kind === "input" || kind === "return") && event["source"] !== undefined ? (() => {
-    if (event["source"] !== "machine" || (kind === "return" && (event["continuation"] !== undefined || event["usage"] !== undefined))) throw new Error("invalid machine event authorship")
+    if (event["source"] !== "machine" || (kind === "return" && (event["continuation"] !== undefined || event["usage"] !== undefined || event["notes"] !== undefined))) throw new Error("invalid machine event authorship")
     return { source: "machine" as const }
   })() : {}
   const heldContent = (value: Json): Readonly<{ contentAddress: Address; content: Content }> => {
@@ -232,6 +233,7 @@ const parseEvent = (value: Json, edges: readonly Address[], get: (address: Addre
       ...source,
       ...parseContinuation(event["continuation"], edges),
       ...parseUsage(event["usage"]),
+      ...(event["notes"] === undefined ? {} : { notes: edgeAt(edges, event["notes"], "return notes") }),
     }
   }
   if (kind === "result") {

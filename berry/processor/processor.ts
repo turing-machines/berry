@@ -40,9 +40,33 @@ class Rejected extends Error {
   }
 }
 export const LAST_GENERATION_CALL_REASON = "this is the frame's last admitted generation: no call is accepted, the words that end the turn are its return; answer from what the receipts already say"
-/** The contract's word: a frame under a result schema returns that JSON value alone; the refusal names the contract, not
- * only the parser's token (WebArena 2026-09-16: three narrations before the JSON were refused as "Unexpected token 'I'"). */
-export const RESULT_SCHEMA_REASON = "this frame returns one JSON value matching its result schema, alone: no words before it, no fence around it"
+/** The contract's word: a frame under a result schema returns that JSON value; the refusal names the contract, not
+ * only the parser's token (WebArena 2026-09-16: three narrations before the JSON were refused as "Unexpected token 'I'").
+ * Words before the value are its notes, kept beside the return; a value that is not the JSON asked for, or none, is refused. */
+export const RESULT_SCHEMA_REASON = "this frame returns one JSON value matching its result schema: the value ends the turn, alone or after the words that led to it, and nothing follows it"
+
+/** The JSON value the words end with: the text whole, or its tail from the first opening brace or bracket whose suffix
+ * parses, a closing fence stripped; the words before it are the notes. The reader is total here as everywhere: a
+ * value the schema accepts is the return whatever was said before it, and a generation is never spent again on
+ * words the record can set aside (WebArena 2026-09-16: 22 of 693 generations were refused for the words before a
+ * valid value, each refusal a generation more). Undefined when no tail parses. */
+const CANDIDATES = 512
+export const trailingJson = (text: string): Readonly<{ value: Json; text: string; notes?: string }> | undefined => {
+  const parse = (candidate: string): Json | undefined => { try { return parseJson(candidate, { repair: false }) as Json } catch { return undefined } }
+  const whole = parse(text)
+  if (whole !== undefined) return { value: whole, text }
+  let seen = 0
+  for (const match of text.matchAll(/[{[]/g)) {
+    if (++seen > CANDIDATES) break
+    let tail = text.slice(match.index).trimEnd()
+    if (tail.endsWith("```")) tail = tail.slice(0, -3).trimEnd()
+    const value = parse(tail)
+    if (value === undefined) continue
+    const notes = text.slice(0, match.index).replace(/```(?:json)?\s*$/, "").trim()
+    return { value, text: tail, ...(notes === "" ? {} : { notes }) }
+  }
+  return undefined
+}
 
 export type ProcessorTrace =
   | Readonly<{ kind: "processor.origin"; head: string; target: string; argument: string }>
@@ -231,6 +255,11 @@ export class Processor {
     return registers(this.#memory, line(this.#memory, head, read), read)
   }
 
+  /** The address of a tool this processor offers by name: the record's own, the machine's and a standing connection's. */
+  tool(name: string): Address | undefined {
+    return this.#tools.named(name)?.address
+  }
+
   trace(head: Address): ExecutionTrace {
     const read = eventReader(this.#memory)
     const root = line(this.#memory, head, read)
@@ -306,6 +335,7 @@ export class Processor {
     this.#observe?.({ kind: "processor.step.begin", head: before.head.toString(), sessid: before.sessid.toString(), ...(before.frame === undefined ? {} : { frame: before.frame.toString() }) })
     let items: OutputItem[]
     let continuation: Readonly<{ continuation?: Data }> = {}
+    let notes: Address | undefined
     const draft = generation.draft === undefined ? undefined : this.#memory.append(generation.draft, [])
     try {
       if (generation.finishReason === "yield" && (generation.limit !== undefined || generation.draft !== undefined || compiled.lastGeneration)) throw new Error("yield requires an open invocation with no incomplete generation")
@@ -331,8 +361,16 @@ export class Processor {
       if (generation.finishReason === "stop" && invocations.length === 0 && !waitingForChildren && compiled.context.responseSchema !== undefined && (!unread || compiled.lastGeneration)) {
         if (items.some(item => item.kind !== "text")) throw new Error("structured result must contain JSON text only")
         const text = items.map(item => item.kind === "text" ? item.text : "").join("")
-        try { validateSchema(parseJson(text, { repair: false }) as Json, compiled.context.responseSchema, "result") }
+        const found = trailingJson(text)
+        if (found === undefined) throw new Error(`${RESULT_SCHEMA_REASON}; no JSON value ends these words`)
+        try { validateSchema(found.value, compiled.context.responseSchema, "result") }
         catch (error) { throw new Error(`${RESULT_SCHEMA_REASON}; ${errorMessage(error)}`) }
+        // The notes rest beside the return: the words before the value are the frame's working, kept as data the
+        // return names, and the value alone is what the caller reads.
+        if (found.notes !== undefined) {
+          notes = this.#memory.append(encodeUtf8(found.notes), [])
+          items = [{ kind: "text", text: found.text }]
+        }
       }
       // the return cycle keeps the prefix: the tools stay declared at the last generation; a call made anyway is refused.
       if (compiled.lastGeneration && invocations.length > 0) throw new Error(LAST_GENERATION_CALL_REASON)
@@ -381,7 +419,7 @@ export class Processor {
     // the frame is not asked again, so the arrival is recorded before the return as evidence.
     if (generation.finishReason === "stop" && (!unread || compiled.lastGeneration)) {
       const value = appendContent(this.#memory, content)
-      const completed = appendEvent(this.#memory, { kind: "return", predecessor: head, value, ...continuation, ...(generation.usage === undefined ? {} : { usage: generation.usage }) })
+      const completed = appendEvent(this.#memory, { kind: "return", predecessor: head, value, ...continuation, ...(notes === undefined ? {} : { notes }), ...(generation.usage === undefined ? {} : { usage: generation.usage }) })
       this.#observe?.({ kind: "processor.return", address: completed.toString(), value: value.toString() })
       this.#observe?.({ kind: "processor.step.end", before: before.head.toString(), after: completed.toString() })
       return completed

@@ -95,6 +95,26 @@ export class World {
     return sessid
   }
 
+  /** The address of a tool the machine offers by name. */
+  tool(name: string): Address | undefined {
+    return this.#machine.tool(name)
+  }
+
+  /** The machine's own invocations before the model's next generation: each tool runs and its result lands as the
+   * machine's, with no generation between, and the model reads them all in its next window. The run is not resumed. */
+  async settle(invocations: readonly Readonly<{ tool: Address; argument: Address }>[]): Promise<Address> {
+    this.#admit()
+    if (this.busy) throw new Error("cannot settle while the machine is running")
+    return this.#accepted(async () => {
+      let head = this.#machine.head
+      for (const { tool, argument } of invocations) {
+        await this.#machine.invoke(tool, argument)
+        head = await this.#machine.settle()
+      }
+      return head
+    }, false)
+  }
+
   /** An explicit outside invocation, never fabricated operator speech. */
   async invoke(tool: Address, argument: Address): Promise<Address> {
     this.#admit()

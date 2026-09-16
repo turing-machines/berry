@@ -223,6 +223,19 @@ that distribution and public documentation; internal module subpaths are not
 package exports. External hosts import `Composition`, `BerryServer` and the
 documented adapter/access interfaces from `berry-machine`.
 
+A deployment can prepare the scene before the model's first generation.
+`runtime.prelude(steps)` makes the machine's own invocations on the root, in
+order, each settling before the next, and admits no generation. A step names a
+skill of the seed (`{ skill: "browser-work" }`, read with `load` as the model
+would read it, its tools offered by that reading) or a tool by the name the
+window offers once the steps before it have landed (`{ tool: "browser", args }`,
+then `{ tool: "browser_snapshot", args: {} }`, bound by the open). The receipts
+stand in the window as machine-initiated invocations and the model begins from
+the prepared page. `World.settle` is the primitive: the pending invocations of
+the root run to their results with no generation between. The WebArena harness
+prepares the skill, the start URL and the first snapshot this way; they were the
+first three generations of nearly every run.
+
 External hosts can also construct the stock provider adapters with the exported
 `ModelFactory`. Each generation sends a stable HTTP idempotency key across its
 transport retries; a response declaring `retryable: false` stops automatic
@@ -493,6 +506,14 @@ the child's own frame retains execution ownership.
 `sessid` is the computation-space identifier analogous to an ASID. Context frames
 inherit it. Model selection is Machine scheduling state and is never embedded
 in a Block, Bundle, register, or invocation.
+
+A root under a `returns` schema (a deployment's contract on its answer) returns
+the JSON value the words end with: the whole text, or its tail from the first
+opening brace or bracket whose suffix parses, a closing fence stripped. Words
+before the value are the return's notes, kept as data the `return` event names
+(`notes`), and the value alone is the return the caller reads. A text that ends
+with no value the schema accepts is refused with the contract's reason, and the
+frame returns again.
 
 Before each Model generation, Machine records an addressed observation of the
 shared run budget and the current computation's own step usage. The runtime's

@@ -1,5 +1,5 @@
 /** Supported host integration. Private compositions import only this package surface. */
-export { Composition, type CompositionOptions } from "./composition/runtime.ts"
+export { Composition, type CompositionOptions, type PreludeStep } from "./composition/runtime.ts"
 export { MachineHost, type MachineHostOptions } from "./composition/machine-host.ts"
 export { RuntimePool, type RuntimePoolOptions } from "./composition/runtime-pool.ts"
 export { LinuxWriterLocks } from "./adapters/storage/linux-writer-lock.ts"
