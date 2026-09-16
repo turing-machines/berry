@@ -68,6 +68,13 @@ test("MiniMax envelopes remain opaque across message, part and call boundaries",
   // A return is words without a call: the router's split leaves it beginning in lower case (WebArena 2026-09-16: "have the
   // data I need."), and the tail rule, which needs a call beside the words, never touches it.
   assert.deepEqual(generation([reasoning, message("have the data I need. The customer is Jane Smith.")]).items, [{ kind: "text", text: "have the data I need. The customer is Jane Smith." }], "a lower-case return with reasoning and no call stays whole")
+  // The router files the reply's first token under reasoning when the closing tag rides in it: a sentence end glued to a
+  // capitalized fragment is the reply's head and comes back; a fragment after a space is the model's own boundary.
+  const thought = (text: string) => ({ ...reasoning, content: [{ type: "reasoning_text", text }] })
+  assert.deepEqual(generation([thought("This is a simple greeting that doesn't require any tool calls.При"), message("вет! Чем могу помочь?")]).items, [{ kind: "text", text: "Привет! Чем могу помочь?" }], "the misfiled head of a reply comes back")
+  assert.deepEqual(generation([thought("Let me search directly by URL.You"), message("Tube загружен. Сейчас найду видео."), call]).items[0], { kind: "text", text: "YouTube загружен. Сейчас найду видео." }, "and of a note beside a call")
+  assert.deepEqual(generation([thought("Let me load the skill first to understand what tools are"), message("available."), call]).items, [{ kind: "call", tool: "store", arguments: { value: 1 } }], "a fragment after a space is the model's own boundary: the tail stays hidden")
+  assert.deepEqual(generation([thought("Let me check the current state.["), message("address=sha256:8b7b25ec13a3]\n\n"), call]).items, [{ kind: "call", tool: "store", arguments: { value: 1 } }], "a split label is not a word: the notation goes and the call stands alone")
   assert.deepEqual(generation([message("<think>private</think>\nVisible answer")]).items, [{ kind: "text", text: "\nVisible answer" }])
   assert.deepEqual(generation([message("</think>")]).items, [])
   assert.deepEqual(generation([message("<think>never finished")]).items, [])

@@ -130,7 +130,9 @@ const ECHOED_LABEL = new RegExp(String.raw`^[ \t]*\[(?:address=)?${REFERENCE_PRE
 // 2026-09-15: three whole answers were refused, each a regeneration, for "=sha256:…]" left before the words, and a
 // turn ended on "[address=sha256:…" alone). A fragment of the notation is the notation.
 const ECHOED_HEAD = new RegExp(String.raw`^\s*(?:\[(?:address=)?|address=|=)?${REFERENCE_PREFIX}[0-9a-f]{${SHORT_HEX},64}\]\s*`)
-const ECHOED_TAIL = new RegExp(String.raw`\s*\[(?:address=)?${REFERENCE_PREFIX}[0-9a-f]{${SHORT_HEX},64}\s*$`)
+// The label closed or not: the model glues the whole of it to its last words as often as its head (desktop 2026-09-16:
+// "…take a snapshot.[address=sha256:8a3a89bf9a32]" refused twice, each a regeneration).
+const ECHOED_TAIL = new RegExp(String.raw`\s*\[(?:address=)?${REFERENCE_PREFIX}[0-9a-f]{${SHORT_HEX},64}\]?\s*$`)
 export const bareContent = (text: string): string => text.replace(ECHOED_TAG, "").replace(ECHOED_LABEL, "").replace(ECHOED_HEAD, "").replace(ECHOED_TAIL, "")
 export const renderBlock = (address: string, text: string, visible: readonly string[] = [], format: AddressFormat = "line"): string =>
   `${addressLabel(address, visible, format)}\n${text}${format === "xml" ? `\n${addressClosing(format)}` : ""}`

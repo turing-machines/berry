@@ -3,6 +3,14 @@ import { jsonObject, type Json } from "../../../utils/json.ts"
 import { ResponsesDialect } from "../responses/responses-dialect.ts"
 import { JsonToolValues } from "../json-tool-values.ts"
 
+/** The router files the reply's first token under reasoning when the model's closing tag rides in that token: the
+ * reasoning ends with a sentence and, glued to its full stop, the head of the reply, and the visible words begin
+ * mid-word (desktop 2026-09-16, the Cloud's receipts: "…any tool calls.При" + "вет! Чем могу помочь?", "…directly by
+ * URL.You" + "Tube загружен"). A sentence end glued to a capitalized fragment is never prose; it is the reply's head,
+ * and the words get it back. A fragment after a space ("…what tools are" + "available.") is the model's own
+ * boundary and stays where it is. */
+const misfiled = (reasoning: string): string | undefined => /[.!?:\n](\p{Lu}\p{L}{0,31})$/u.exec(reasoning)?.[1]
+
 /** MiniMax's interleaved thinking envelope, including router-split prefixes.
  * Decode after assembly: delimiters may span parts and surround native calls.
  * Only a leading protocol envelope is hidden; prose and quoted examples remain.
@@ -22,8 +30,13 @@ export class MiniMaxResponsesDialect extends ResponsesDialect {
     const parts = [...super.text(output)]
     // Source notation cannot turn a native thinking prefix into public prose.
     const words = parts.map(([, word]) => bareContent(word))
-    const joined = words.join("")
     const items = output.map(value => jsonObject(value, "Responses output item"))
+    const reasoningBefore = items.find(item => item["type"] === "reasoning" && items.indexOf(item) < items.findIndex(item => item["type"] === "message"))
+    const head = reasoningBefore === undefined ? undefined : misfiled((Array.isArray(reasoningBefore["content"]) ? reasoningBefore["content"] : [])
+      .map(part => { const value = jsonObject(part, "reasoning content"); return typeof value["text"] === "string" ? value["text"] : "" }).join(""))
+    const first = words.findIndex(word => word !== "")
+    if (head !== undefined && first >= 0 && /^\p{L}/u.test(words[first]!)) words[first] = head + words[first]!
+    const joined = words.join("")
     let cut = 0
     const reasoned = items.some(item => item["type"] === "reasoning")
     const calling = items.some(item => item["type"] === "function_call")
