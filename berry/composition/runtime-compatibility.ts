@@ -7,7 +7,7 @@ import { line, registers } from "../processor/registers.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 
 /** Host format policy; it never rewrites addressed data or selects a machine head. */
-export const RUNTIME_COMPATIBILITY = Object.freeze({ storage: 2, protocol: 1 })
+export const RUNTIME_COMPATIBILITY = Object.freeze({ storage: 3, protocol: 1 })
 
 export class RuntimeCompatibility {
   readonly #directory: string
@@ -18,7 +18,7 @@ export class RuntimeCompatibility {
     if (!existsSync(file)) return undefined
     try {
       const value = parseJson(readFileSync(file, "utf8")) as { storage?: unknown } | null
-      if ((value?.storage !== 1 && value?.storage !== RUNTIME_COMPATIBILITY.storage) || Object.keys(value).join(",") !== "storage") throw new Error("unsupported format")
+      if ((value?.storage !== 1 && value?.storage !== 2 && value?.storage !== RUNTIME_COMPATIBILITY.storage) || Object.keys(value).join(",") !== "storage") throw new Error("unsupported format")
       return value.storage as number
     } catch { throw Object.assign(new Error("This machine requires a compatible Berry version. Its files and history have not been changed."), { code: "runtime_incompatible" }) }
   }

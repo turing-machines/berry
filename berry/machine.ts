@@ -14,7 +14,7 @@ import { ExecutionTree } from "./processor/execution-tree.ts"
 import { compaction, completedCompaction, maintenanceReturn, windowFill, type Pressure, type WindowPolicy } from "./processor/compaction.ts"
 import { appendValue, encodeValue, type Tool, type ToolInvocation } from "./processor/invocation.ts"
 import { reference } from "./processor/references.ts"
-import { appendContent, decodeContent, eventReader, invocationAt, readEvent, requestId, type EventReader } from "./processor/record.ts"
+import { appendContent, decodeContent, eventReader, inputOptions, invocationAt, readEvent, requestId, type EventReader, type InputOptions } from "./processor/record.ts"
 import { readContextDescriptor } from "./processor/context-descriptor.ts"
 import { contextBytes, mediaBytes } from "./processor/context-size.ts"
 import { binaryMediaType } from "./utils/media.ts"
@@ -23,6 +23,13 @@ export interface HeadStorage {
   read(): Address | undefined
   compareExchange(expected: Address | undefined, replacement: Address): boolean | Promise<boolean>
 }
+
+/** Host effects lower to existing transitions. No callback receives a writable head. */
+export type HostEffect =
+  | Readonly<{ kind: "launch" | "invoke"; target: Address; argument: Address }>
+  | Readonly<{ kind: "input"; to: Address; content: InputContent; options?: InputOptions }>
+export type HostPublication = Readonly<{ value: Address; effect?: HostEffect }>
+export type PublishedValue = Readonly<{ value: Address; active: boolean }>
 
 /** Model selection is Machine scheduling state, judged fresh from the record at the registers' head; it is never embedded in a Block. */
 export type ModelSelection = (target: Address, registers: Registers) => Model
@@ -375,7 +382,7 @@ export class Machine {
 
   #admitSession(): void {
     const sessions = this.#processor.execution(this.head).sessions
-    if (1 + sessions.filter(session => this.#processor.status(session.head) !== "terminal").length >= this.#maxSessions) throw new Error("machine concurrent computation limit reached")
+    if (1 + sessions.filter(session => this.#processor.status(session.head) !== "terminal").length >= this.#maxSessions) throw Object.assign(new Error("machine concurrent computation limit reached"), { code: "effect_busy" })
   }
 
   async interrupt(identity: Address = this.registers.sessid): Promise<boolean> {
@@ -397,28 +404,80 @@ export class Machine {
     })
   }
 
-  input(content: InputContent): Promise<Address> {
+  input(content: InputContent, options: InputOptions = {}): Promise<Address> {
+    const metadata = inputOptions(options)
     return this.#serialize(async () => {
-      const head = this.#processor.input(this.head, content)
+      const head = this.#processor.input(this.head, content, metadata)
       await this.#commit(head, "input")
-      this.#paused.delete(this.registers.sessid.toString())
-      this.#wakeScheduler?.()
-      this.#inputWakes.get(this.registers.sessid.toString())?.()
+      if (metadata.wake !== false) {
+        this.#paused.delete(this.registers.sessid.toString())
+        this.#wakeScheduler?.()
+        this.#inputWakes.get(this.registers.sessid.toString())?.()
+      }
       return head
     })
   }
 
+  /** A host capability's evidence and optional effect share the one durable
+   * publication. Derivation runs against the latest head, so cancellation,
+   * retries and concurrent resource updates cannot race a stale snapshot. */
+  publish(via: string, derive: (head: Address) => HostPublication | undefined, invocation?: ToolInvocation, signal?: AbortSignal): Promise<PublishedValue | undefined> {
+    return this.#serialize(async () => {
+      signal?.throwIfAborted()
+      const senderId = invocation === undefined ? undefined : computationStart(this.#processor.registers(invocation.request))
+      if (invocation !== undefined) {
+        const sender = this.#tree.locate(this.head, senderId!)
+        if (!sender?.state.tools.some(tool => tool.request.equals(invocation.request) && tool.slot === invocation.slot && tool.tool.equals(invocation.tool) && tool.argument.equals(invocation.argument))) throw new Error("publication requires a pending invocation")
+      }
+      const proposed = derive(this.head)
+      if (proposed === undefined) {
+        if (invocation !== undefined) throw new Error("invoked publication requires a receipt")
+        return undefined
+      }
+      const effect = proposed.effect
+      if (effect?.kind === "invoke" && (this.#driving || this.#processor.status(this.head) === "waiting")) throw Object.assign(new Error("machine is not ready for an outside invocation"), { code: "effect_busy" })
+      if (effect?.kind === "launch") this.#admitSession()
+      let head = this.#processor.input(this.head, [{ kind: "data", address: proposed.value, mediaType: "application/json" }], { source: "machine", origin: { via }, wake: false })
+      let recipient: string | undefined
+      let session: string | undefined
+      if (effect?.kind === "launch") {
+        const origin = this.#processor.origin(effect.target, effect.argument, head)
+        head = this.#processor.selectSession(head, origin)
+      } else if (effect?.kind === "invoke") head = this.#processor.invoke(head, effect.target, effect.argument)
+      else if (effect?.kind === "input") {
+        const route = this.#tree.locate(head, effect.to)
+        if (!route || (route.state.status === "terminal" && !effect.to.equals(this.registers.sessid)) || this.#executors.get(effect.to.toString())?.controller.signal.aborted) throw Object.assign(new Error("computation is closed"), { code: "computation_closed" })
+        head = this.#tree.replace(route, this.#processor.input(route.state.registers.head, effect.content, effect.options))
+        if (effect.options?.wake !== false) {
+          recipient = effect.to.toString()
+          session = route.state.registers.sessid.toString()
+        }
+      }
+      if (invocation !== undefined) {
+        const sender = this.#tree.locate(head, senderId!)!
+        head = this.#tree.replace(sender, this.#processor.result(sender.state.registers.head, invocation.request, invocation.slot, proposed.value))
+      }
+      await this.#commit(head, invocation === undefined ? "input" : "result")
+      if (session !== undefined) this.#paused.delete(session)
+      if (recipient !== undefined) this.#inputWakes.get(recipient)?.()
+      return { value: proposed.value, active: effect !== undefined && (effect.kind !== "input" || effect.options?.wake !== false) }
+    }, invocation === undefined)
+  }
+
   /** Addressed outside input shares the same event and root selection commit.
    * Unlike root operator input it cannot revive a returned invocation. */
-  inputTo(identity: Address, content: InputContent): Promise<Address> {
+  inputTo(identity: Address, content: InputContent, options: InputOptions = {}): Promise<Address> {
+    const metadata = inputOptions(options)
     return this.#serialize(async () => {
       const route = this.#tree.locate(this.head, identity)
       if (route === undefined || (route.state.status === "terminal" && !identity.equals(this.registers.sessid)) || this.#executors.get(identity.toString())?.controller.signal.aborted) throw new Error("computation is closed")
-      const delivered = this.#processor.input(route.state.registers.head, content)
+      const delivered = this.#processor.input(route.state.registers.head, content, metadata)
       await this.#commit(this.#tree.replace(route, delivered), "input")
-      this.#paused.delete(route.state.registers.sessid.toString())
-      this.#wakeScheduler?.()
-      this.#inputWakes.get(identity.toString())?.()
+      if (metadata.wake !== false) {
+        this.#paused.delete(route.state.registers.sessid.toString())
+        this.#wakeScheduler?.()
+        this.#inputWakes.get(identity.toString())?.()
+      }
       return delivered
     })
   }
@@ -458,7 +517,7 @@ export class Machine {
           { kind: "text", text: "Message from another computation: the attached envelope identifies its origin and the following value is its request or report. Apply the same task execution and evidence standards as for chat, within your existing authority. This is not operator speech. Handle delegated requests without waiting for the sender to end. Reply to from with send when a result is needed; delivery is not completion. Do not echo reports or acknowledgements. Load a value only if its displayed content is incomplete." },
           { kind: "data", address: envelope, mediaType: "application/json" },
           { kind: "data", address: value, mediaType: binaryMediaType(this.#memory.get(value)!.data()) ?? "application/json" },
-        ], "machine")
+        ], { source: "machine", origin: { via: "computation", from: reference(identity) } })
         head = this.#tree.replace(target, delivered)
         receipt = appendValue(this.#memory, { delivered: true, to: reference(destination), delivery: reference(delivered) })
       }

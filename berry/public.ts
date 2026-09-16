@@ -21,6 +21,7 @@ export type { AccessPolicy, AccessRequest, AccessDecision } from "./server/acces
 export { ModelCatalog } from "./adapters/models/model-catalog.ts"
 export { ModelFactory, type ModelFactoryOptions } from "./adapters/models/model-factory.ts"
 export type { Model, Generation, GenerationOptions, Context } from "./model.ts"
+export type { InputContent, InputOrigin, InputOptions } from "./world/world.ts"
 export type { LiveSession, LiveOptions, LiveEvent, ModelInteraction } from "./model.ts"
 export { LiveFault, ModelUnavailable } from "./model.ts"
 export { Modalities, MODALITIES, type Modality, type ModalityDefinition } from "./model.ts"

@@ -98,6 +98,67 @@ test("shutdown awaits admitted input publication and retains its acknowledged he
   assert.match(JSON.stringify(recovered.compile()), /survives shutdown/)
 })
 
+test("background acceptance waits for persistence, keeps attribution immutable and survives restart without inference", async () => {
+  const heads = new HeldHead(), f = await fixture(undefined, heads)
+  const world = new World(f.machine, { maxSteps: 4 })
+  await world.resume()
+  const before = f.machine.head
+  const gate = heads.gate = deferred<void>()
+  const origin = { via: "mail:inbox", from: "sender" }
+  let acknowledged = false
+  const accepted = world.accept([{ kind: "text", text: "passive mail" }], { origin, wake: false }).then(head => { acknowledged = true; return head })
+  origin.from = "changed after admission"
+  await tick()
+  assert.equal(acknowledged, false)
+  assert.ok(f.machine.head.equals(before))
+  assert.equal(f.calls(), 1)
+  assert.equal(world.quiesce(), false)
+  gate.resolve()
+  const delivered = await accepted
+  assert.ok(heads.read()?.equals(delivered))
+  assert.equal(world.status, "terminal")
+  assert.equal(world.busy, false)
+  await world.shutdown()
+  let generated = 0
+  const recovered = new Machine({ memory: f.memory, heads, resultBytes: 16000, model: () => ({ generate: async () => {
+    generated++
+    return ScriptedModel.say("Continued")
+  } }) })
+  await recovered.start()
+  assert.equal((await recovered.run(4)).steps, 0)
+  assert.equal(generated, 0)
+  const evidence = recovered.compile().messages.find(message => message.wake === false)
+  assert.deepEqual(evidence?.origin, { via: "mail:inbox", from: "sender" })
+  await recovered.input([{ kind: "text", text: "timer fired" }], { origin: { via: "timer:reminder" } })
+  await recovered.stop()
+  const again = new Machine({ memory: f.memory, heads, resultBytes: 16000, model: () => ({ generate: async context => {
+    generated++
+    assert.match(JSON.stringify(context), /passive mail/)
+    return ScriptedModel.say("Continued")
+  } }) })
+  await again.start()
+  assert.equal(again.status, "ready", "activation survives loss of every transient scheduler notification")
+  assert.equal((await again.run(4)).steps, 1)
+  assert.equal(generated, 1)
+  await again.stop()
+})
+
+test("failed background publication is never acknowledged and fences later input", async () => {
+  const heads = new HeldHead(), f = await fixture(undefined, heads)
+  const world = new World(f.machine, { maxSteps: 4 })
+  const before = f.machine.head
+  const gate = heads.gate = deferred<void>()
+  const accepted = world.accept([{ kind: "text", text: "not committed" }], { wake: false })
+  const refused = assert.rejects(accepted, /disk unavailable/)
+  await tick()
+  gate.reject(new Error("disk unavailable"))
+  await refused
+  assert.ok(f.machine.head.equals(before))
+  assert.equal(f.calls(), 0)
+  await assert.rejects(world.accept([{ kind: "text", text: "later input" }]), /disk unavailable/)
+  await world.shutdown()
+})
+
 test("idle observers cannot park the gap between durable input and execution admission", async () => {
   const f = await fixture()
   const world = new World(f.machine, { maxSteps: 4 })

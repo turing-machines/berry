@@ -10,6 +10,7 @@ import { Composition, BerryServer, ModelCatalog, FileSystem, type AccessPolicy, 
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { HostComputer } from "../adapters/computer/host-computer.ts"
+import { decodeJson, jsonObject } from "../utils/json.ts"
 
 const catalog = ModelCatalog.fromText(`providers:
   fixture:
@@ -34,6 +35,36 @@ const fixture = async (t: { after(fn: () => Promise<void>): void }, access?: Acc
   t.after(async () => { await runtime.world.interrupt(); await server.close(); await runtime.shutdown(); rmSync(directory, { recursive: true, force: true }) })
   return { runtime, server, environment }
 }
+
+test("host timers retain residency and survive update shutdown with passive recordings", async t => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-host-timer-"))
+  const environment = { BERRY_DIR: join(directory, "state"), BERRY_WORKSPACE: join(directory, "workspace"), BERRY_MODEL: "fixture", LOG: "off" }
+  let generated = 0
+  const options: CompositionOptions = { environment, catalog,
+    files: new FileSystem({ root: environment.BERRY_WORKSPACE, create: true }), computer: { spawn: async () => { throw new Error("unused") } },
+    models: { create: () => ({ generate: async () => { generated++; return { items: [{ kind: "text", text: "Done" }], finishReason: "stop" } } }) },
+  }
+  let runtime = new Composition(options)
+  t.after(async () => { await runtime.shutdown(); rmSync(directory, { recursive: true, force: true }) })
+  await runtime.ready
+  await runtime.world.resume()
+  const read = (address: Parameters<typeof runtime.world.read>[0]) => jsonObject(decodeJson(runtime.world.read(address)!.data()), "host value")
+  const id = read(await runtime.recordings.open({ source: "host recorder" })).id as string
+  const snapshot = await runtime.recordings.append(id, 0, { text: "Keep this" })
+  const scheduled = read(await runtime.timers.set("2099-01-01T00:00:00Z", { kind: "input", to: "root", value: "Due later" }))
+  assert.equal(runtime.activity.busy, true, "pending timers prevent automatic host parking")
+  assert.equal(runtime.world.busy, false, "a future timer owns no model run")
+  assert.deepEqual(await runtime.prepareUpdate(), { ready: true })
+  await runtime.shutdown()
+  runtime = new Composition(options)
+  await runtime.ready
+  assert.equal(runtime.timers.pending().length, 1)
+  assert.ok(runtime.recordings.snapshot(id).equals(snapshot))
+  assert.equal(generated, 1)
+  await runtime.timers.cancel(scheduled.id as string)
+  assert.equal(runtime.activity.busy, false)
+  assert.equal(runtime.world.sessions().length, 1)
+})
 
 test("a fresh shell offers configured search and page reads without loading a descriptor", async t => {
   const { runtime } = (await fixture(t, undefined, { SERPER_API_KEY: "isolated-search-fixture" }))

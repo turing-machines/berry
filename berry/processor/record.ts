@@ -26,12 +26,34 @@ export const isOutputContent = (item: OutputItem): item is ContentItem => !isInv
 
 export const requestId = (request: Address, slot: number): string => `${request}:${slot}`
 
+/** Attribution is supplied by the admitting host, never inferred from payload text.
+ * The actor is identified within the source; neither spelling grants authority. */
+export type InputOrigin = Readonly<{ via: string; from?: string }>
+export type InputOptions = Readonly<{ source?: "machine"; origin?: InputOrigin; wake?: false }>
+
+export const inputOptions = (value: InputOptions): InputOptions => {
+  if (value.source !== undefined && value.source !== "machine") throw new Error("invalid input authorship")
+  if (value.wake !== undefined && value.wake !== false) throw new Error("input wake must be false or absent")
+  const origin = value.origin
+  if (origin !== undefined && (!isJsonObject(origin) || typeof origin.via !== "string" || !origin.via.trim()
+    || (origin.from !== undefined && (typeof origin.from !== "string" || !origin.from.trim()))
+    || Object.keys(origin).some(key => key !== "via" && key !== "from"))) throw new Error("invalid input origin")
+  return {
+    ...(value.source === undefined ? {} : { source: value.source }),
+    ...(origin === undefined ? {} : { origin: { via: origin.via, ...(origin.from === undefined ? {} : { from: origin.from }) } }),
+    ...(value.wake === undefined ? {} : { wake: value.wake }),
+  }
+}
+
+/** Arrival and activation are independent. Results keep their own settlement law. */
+export const wakesInput = (event: Event): boolean => event.kind === "input" && event.wake !== false
+
 export type Event =
   | Readonly<{ kind: "origin"; target: Address; argument: Address; parent?: Address }>
   | Readonly<{ kind: "session"; predecessor: Address; head: Address }>
   | Readonly<{ kind: "frame"; request: Address; slot: number }>
   | Readonly<{ kind: "selection"; predecessor: Address; head: Address }>
-  | Readonly<{ kind: "input"; predecessor: Address; content: Content; contentAddress?: Address; source?: "machine" }>
+  | (Readonly<{ kind: "input"; predecessor: Address; content: Content; contentAddress?: Address }> & InputOptions)
   | Readonly<{ kind: "observation"; predecessor: Address; value: Address }>
   | Readonly<{ kind: "base"; predecessor: Address; value: Address }>
   | Readonly<{ kind: "context"; predecessor: Address; target: Address }>
@@ -91,7 +113,7 @@ const eventJson = (event: Event, edges: readonly Address[]): Json => {
     case "frame": return { event: "frame", request: edge(event.request), slot: event.slot }
     case "session":
     case "selection": return { event: event.kind, predecessor: edge(event.predecessor), head: edge(event.head) }
-    case "input": return { event: "input", predecessor: edge(event.predecessor), content: event.contentAddress === undefined ? event.content.map((part) => contentJson(part, edge)) : edge(event.contentAddress), ...(event.source === undefined ? {} : { source: event.source }) }
+    case "input": return { event: "input", predecessor: edge(event.predecessor), content: event.contentAddress === undefined ? event.content.map((part) => contentJson(part, edge)) : edge(event.contentAddress), ...inputOptions(event) }
     case "observation": return { event: "observation", predecessor: edge(event.predecessor), value: edge(event.value) }
     case "base": return { event: "base", predecessor: edge(event.predecessor), value: edge(event.value) }
     case "context": return { event: "context", predecessor: edge(event.predecessor), target: edge(event.target) }
@@ -169,7 +191,10 @@ const parseEvent = (value: Json, edges: readonly Address[], get: (address: Addre
   if (kind === "origin") return { kind, target: edgeAt(edges, event["target"], "origin target"), argument: edgeAt(edges, event["argument"], "origin argument"), ...(event["parent"] === undefined ? {} : { parent: edgeAt(edges, event["parent"], "origin parent") }) }
   if (kind === "frame") return { kind, request: edgeAt(edges, event["request"], "frame request"), slot: natural(event["slot"], "frame slot") }
   if (kind === "selection" || kind === "session") return { kind, predecessor: edgeAt(edges, event["predecessor"], "selection predecessor"), head: edgeAt(edges, event["head"], "selection head") }
-  if (kind === "input") return { kind, predecessor: edgeAt(edges, event["predecessor"], "input predecessor"), ...(typeof event["content"] === "number" ? heldContent(event["content"]) : { content: parseContent(event["content"], edges) }), ...source }
+  if (kind === "input") return { kind, predecessor: edgeAt(edges, event["predecessor"], "input predecessor"), ...(typeof event["content"] === "number" ? heldContent(event["content"]) : { content: parseContent(event["content"], edges) }), ...inputOptions({ ...source,
+    ...(event["origin"] === undefined ? {} : { origin: event["origin"] as InputOrigin }),
+    ...(event["wake"] === undefined ? {} : { wake: event["wake"] as false }),
+  }) }
   if (kind === "observation") return { kind, predecessor: edgeAt(edges, event["predecessor"], "observation predecessor"), value: edgeAt(edges, event["value"], "observation value") }
   if (kind === "base") return { kind, predecessor: edgeAt(edges, event["predecessor"], "base predecessor"), value: edgeAt(edges, event["value"], "base value") }
   if (kind === "context") return { kind, predecessor: edgeAt(edges, event["predecessor"], "context predecessor"), target: edgeAt(edges, event["target"], "context target") }

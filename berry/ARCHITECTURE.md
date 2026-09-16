@@ -21,9 +21,11 @@ models or installing tools. Participating writers establish their format require
 before writes; checkpoints preserve that requirement. Unsupported formats fail
 without resetting history. This guard cannot make older, nonparticipating binaries
 safe downgrade targets.
-Storage requirement 2 adds descriptor contracts. This reader accepts requirement
-1 history; writer admission upgrades the requirement before writing contract-bearing
-descriptors. Read-only inspection never upgrades or rewrites the graph.
+Storage requirement 2 adds descriptor contracts. Requirement 3 adds attributed
+input, background delivery and retained host obligations. This reader accepts requirements 1 and 2 history;
+writer admission upgrades the requirement before writes. Earlier participating
+writers must refuse history whose background input they cannot interpret.
+Read-only inspection never upgrades or rewrites the graph.
 
 Update preparation is shared by local and hosted Composition. It refuses active
 calls, generations, Computer processes and unsettled executable work. Once ready,
@@ -738,7 +740,7 @@ origin(target, argument, parent?)
 frame(request, slot)
 selection(predecessor, head)
 session(predecessor, head)
-input(predecessor, content, source?)
+input(predecessor, content, source?, origin?, wake?)
 observation(predecessor, value)
 base(predecessor, value)
 context(predecessor, target)
@@ -747,6 +749,105 @@ output(predecessor, items, continuation?, source?, awaitInput?)
 return(predecessor, value, continuation?, source?)
 result(predecessor, request, slot, value)
 ```
+
+Perception is the admission of sourced evidence into a computation's history.
+It is a contract over the existing input, observation and result transitions,
+not another event kind, Memory operation, sensory journal or executor. Results
+retain their request/slot settlement law. Observations retain their decision
+boundary. An input carries an occurrence of delivered content, independently
+of whether that occurrence requests another decision.
+
+An input's optional `origin = {via, from?}` identifies its source and an actor
+within that source. Both are nonempty strings supplied by the admitting host.
+The provenance of legacy/operator input remains its existing World admission;
+`source="machine"` still distinguishes machine authorship. Provenance is data,
+not an authority grant or a graph edge. Payload text cannot assign its own
+origin, elevate its sender or select its activation policy. An adapter must
+authenticate and scope its source before invoking World; the ordinary operator
+HTTP door accepts content only. Source identifiers need not be platform names.
+Routing chooses a computation independently of the source. No rule equates a
+channel with a session or requires a separate session per source.
+
+Absent `wake` retains ordinary activating input semantics. `wake=false` records
+background evidence without changing readiness, clearing an input/routine wait,
+unpausing execution, settling a call or reopening a returned computation. It
+does not cancel a prior activation. Such evidence enters the next compiled
+window under ordinary delivery, visibility and media bounds; retention never
+promises that all content fits one Model decision. Background input during a
+generation does not itself prevent that generation from stopping or yielding.
+Only activating input or a result requires continuation for an unread arrival.
+Returned child frames and independent sessions reject either delivery mode;
+the long-lived root may retain background evidence while its answer stands.
+Two equal payloads may be different occurrences. External retry identities,
+deduplication, source cursors and sampling policies belong to adapters; content
+hash equality is not delivery deduplication or proof of exactly-once effects.
+
+Input attention is recorded, so reconstruction derives the same readiness from
+the selected history. The scheduler's transient notification is not a second
+truth. World acknowledges either delivery mode only after durable publication;
+activating delivery also requests execution, while background delivery does not
+start a run. A restored host resumes eligible work through ordinary scheduling.
+Activation permits a decision subject to existing waits and budgets; it does
+not require speech or grant permission to execute a task.
+
+Composition supplies source policy, including subscriptions and time-based
+arrivals, through this same door. Model-selected subscriptions are ordinary
+tool effects. No clock, webhook, messenger, camera or MCP protocol enters the
+Processor algebra. Raw media may use the live transport; the host must state
+which evidence it persists. A transcript alone cannot promise faithful replay
+of its audio. Internal diagnostics and transport control are not perceptions
+unless explicitly admitted as evidence; automatic inference from logs is absent.
+
+Timers and passive recordings are host capabilities expressed with this algebra,
+not Processor atoms. Their current state is projected from machine-authored
+background input on the root line (`host:timers`, `host:recordings`). These source
+names belong to the trusted host; adapters cannot admit payload-supplied source
+names. Mutable projections and clock handles are disposable. The selected graph
+is the only durable authority, including after compaction, export and restart.
+
+A host publication derives an immutable value against the latest serialized
+head. It may compose one ordinary input, invoke or independent origin with that
+value. When called by a connected tool, its exact pending request/slot result is
+included in the same head CAS. Thus a crash selects neither the effect nor its
+acknowledgement, or both; it cannot select a receipt without the admitted work.
+Only an activating effect asks World to run. This is a finite composition of
+existing transitions, not a transaction log, delayed invocation kind or second
+execution queue. External effects after invocation still require their own
+idempotency contracts; atomic admission is not exactly-once external execution.
+
+A timer records one absolute UTC due time and an input, launch or invoke action.
+Its immutable identity distinguishes repeated equal requests. At clock admission
+the writer rechecks time and pending status. Fired state and the ordinary action
+share one publication; cancellation and firing therefore have a single order.
+Cancellation after firing cannot retract work. A closed input recipient records
+a failed outcome; busy admission retains the pending obligation. A busy invoke
+cannot hold later due inputs or launches. The physical clock is injected and
+rechecks at bounded intervals; it never calls the Model directly. Stopping it
+cancels waits, not obligations. On restart overdue occurrences are eligible once;
+no timer promises real-time deadlines or wakes a powered-off host. Composition
+keeps hosts with pending timers active rather than allowing automatic idle
+parking. An explicit update barrier defers admission and preserves obligations.
+Recurrence, local-calendar policy and chains of work are ordinary routine policy.
+
+A passive recording is an immutable manifest identifying an ordered chain of
+material Blocks. It owns neither a session nor a frame. Admission uses an explicit
+zero-based source sequence: a retry of the same sequence and value is acknowledged,
+a conflicting value or gap is refused. Raw media references, transcripts, speaker
+labels and source timestamps remain source data. Ingestion stores a new manifest
+as background evidence without starting a run. Closing prevents new chunks but
+still acknowledges identical retries of admitted chunks. A snapshot is a fixed
+manifest Address; later collection cannot change its contents. A transcript alone
+does not imply retained audio or faithful acoustic replay. Capture, ASR and source
+authentication belong to adapters, not to the recording value.
+
+Processing a snapshot is an ordinary invocation: call opens a child frame and
+launch opens an independent session only when work is requested. The seed's
+summarize routine reads the supplied recording snapshot or conversation head and
+returns new values with evidence references. There is no summary event, recorder
+executor or implicit change from background evidence into a command. Summarizing
+a live recording again uses a new snapshot; processing a historical snapshot never
+silently selects the latest data. Host quotas bound pending timers, open recordings
+and admitted value bytes; larger material is passed by ordinary Block reference.
 
 An observation is a Machine-supplied value sampled for a ready computation's
 next Model decision. Its predecessor selects that exact computation and decision
@@ -783,7 +884,8 @@ ordinary result projection. A Generation cannot mint machine authorship.
 A response may yield without returning its invocation. `finishReason: yield`
 records ordinary output with `awaitInput: true`; it admits no tool calls, cut
 generation or final-budget admission. This decision survives export and restart.
-Input or a result clears the wait; mere child progress does not. If input arrived
+Activating input or a result clears the wait; background input and mere child
+progress do not. If activating input arrived
 during the generating snapshot, the output stays ready to consume it instead of
 parking over unread work. Machine waits without polling the Model, bounded by
 its input timeout and caller cancellation. No voice, socket or media type enters
@@ -1004,7 +1106,11 @@ The same execution directive applies to every origin and child frame: the
 context has already been invoked. Even an empty-object argument names its Block
 in the system region. This changes only
 the Context presentation, never the argument Block or its identity. Input becomes
-its user content, output becomes an assistant message with optional calls, and a
+its user content with structured `origin` and `wake=false` metadata when present.
+Portable provider presentation labels that origin and background status outside
+the addressed content, preserving its bytes and granting no origin references.
+Background delivery does not advance the media exchange age. Output becomes an
+assistant message with optional calls, and a
 rejected invalid Generation becomes one user-role correction for the next Model
 step without becoming operator input. A routine's first selection projects one
 native tool receipt `{invocation, status:"running", message}`; subsequent selections remain
@@ -1414,7 +1520,7 @@ direct media edges; those dependencies stand in its value Block. There is no mod
 operand. The internal return event records a stop. With open children it suspends
 the caller; child selections alone do not wake it, while a result or operator
 input makes it ready again. With no open invocations it is terminal. A stop cannot
-accompany an invocation. If input or a result arrived during generation, stop is
+accompany an invocation. If activating input or a result arrived during generation, stop is
 instead recorded as nonterminal output so the next decision consumes that evidence.
 
 Final text remains exact text, including JSON-looking text. Its references use
@@ -1427,8 +1533,8 @@ occurs. A final message may contain the answer itself or hand off one or more
 stored artifacts. The caller receives the message address, its native content,
 and its bound references. The same text binding applies to materialized strings;
 outside file bytes retain their explicitly supplied graph edges. A computation is
-terminal exactly when its latest non-selection event is a return and its segment
-has no unresolved invocation. Open connected tools always suspend generation;
+terminal when its return still stands and its segment has no unresolved
+invocation; background inputs preserve that standing return. Open connected tools always suspend generation;
 open routines alone do not.
 
 Content decoding validates canonical bytes, media indices and the recorded edge
@@ -2161,7 +2267,8 @@ Concurrent independent spaces have an explicitly composed positive bound
 host composition). Completed histories do not consume residency. Admission
 failure leaves the selected graph unchanged. Exhausting an independent session's
 step budget records its terminal failure without consuming another space's budget.
-Input wakes its selected recipient. The main chat can rest between turns while
+Activating input wakes its selected recipient; background delivery preserves its
+readiness. The main chat can rest between turns while
 other sessions remain active, and send can wake that resting chat. A returned
 independent session cannot be revived by a late message. Session failure closes
 its own invocations without cancelling another space. Chat interruption stops its
@@ -2222,8 +2329,9 @@ head or opens another origin. Active child executors read their current selectio
 from that same tree; they do not retain independently writable child heads.
 The running receipt exposes the minted frame Address as its stable delivery
 identity. This grants that immutable initial frame, not later child progress.
-Returned frames cannot receive addressed input. Ordinary root operator input
-retains its existing ability to start another turn.
+Returned frames cannot receive addressed input, including background evidence.
+Ordinary root operator input retains its existing ability to start another turn;
+root background input records evidence while preserving the standing answer.
 
 World also accepts an explicit root invocation through Machine's sole head
 owner. It lowers through Processor.invoke with machine authorship and mints no

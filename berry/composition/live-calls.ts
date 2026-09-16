@@ -163,7 +163,7 @@ class BoundCall implements Call, Model {
         ...(this.#options.voice === undefined ? {} : { voice: this.#options.voice }),
         onInput: async text => {
           if (this.#retired || this.#ending !== undefined) throw new Error("call is closed")
-          const delivered = await this.#world.acceptTo(this.identity, [{ kind: "text", text }])
+          const delivered = await this.#world.acceptTo(this.identity, [{ kind: "text", text }], { origin: { via: "call" } })
           return reference(delivered)
         },
         onEvent: event => {

@@ -25,6 +25,8 @@ import type { ServiceAccess } from "./service-access.ts"
 import { Machine } from "../machine.ts"
 import { MessageTool } from "../world/message-tool.ts"
 import { LaunchTool } from "../world/launch-tool.ts"
+import { Timers } from "../world/timers.ts"
+import { Recordings } from "../world/recordings.ts"
 import { Memory } from "../memory/memory.ts"
 import { importBundle } from "../memory/bundle.ts"
 import { LiveCalls, type LiveModels } from "./live-calls.ts"
@@ -92,6 +94,8 @@ class Runtime {
   readonly port: number
   readonly door: string
   readonly world: World
+  readonly timers: Timers
+  readonly recordings: Recordings
   readonly ready: Promise<void>
   readonly browsers: Browsers
   readonly casts: Casts
@@ -267,7 +271,15 @@ class Runtime {
       entries: fileEntries,
       depth: fileDepth,
     }, worldFiles, { pdf: pdfText })
+    this.timers = new Timers(memory, () => this.world, {
+      now: Date.now,
+      later: displayOptions.later,
+      fault: error => this.logger.fault("timer.fault", { error: String(error) }),
+    }, { entries: this.environment.integer("BERRY_PENDING_TIMERS", 128), valueBytes: this.environment.integer("BERRY_RETAINED_VALUE_BYTES", 64 * 1024) })
+    this.recordings = new Recordings(memory, () => this.world, { entries: this.environment.integer("BERRY_OPEN_RECORDINGS", 128), valueBytes: this.environment.integer("BERRY_RETAINED_VALUE_BYTES", 64 * 1024) })
     connected = [
+      this.timers,
+      this.recordings,
       new MessageTool((...args) => machine.send(...args)),
       new LaunchTool((...args) => machine.launchFrom(...args)),
       this.browsers,
@@ -359,7 +371,10 @@ class Runtime {
     this.#calls = new LiveCalls(memory, this.world, voice, this.#factory.openLive === undefined ? undefined : {
       openLive: (name, options) => this.#factory.openLive!(name, options),
     })
-    this.ready = started.then(async () => { await Promise.all([retained, this.#computerTools.revived, this.#calls.recover()]) })
+    this.ready = started.then(async () => {
+      await Promise.all([retained, this.#computerTools.revived, this.#calls.recover()])
+      this.timers.start()
+    })
   }
 
   get callName(): string { return this.#calls.name }
@@ -381,6 +396,7 @@ class Runtime {
   }
 
   async shutdown(force = false): Promise<void> {
+    await this.timers.close()
     await this.#calls.shutdown()
     await this.world.shutdown()
     this.browsers.shutdown()
@@ -391,7 +407,7 @@ class Runtime {
   }
 
   get activity(): Readonly<{ busy: boolean; processes: number; browsers: number; casts: number }> {
-    return { busy: this.world.busy || this.#calls.active, processes: this.#computerTools.running, browsers: this.browsers.list().length, casts: this.casts.list().length }
+    return { busy: this.world.busy || this.#calls.active || this.timers.pending().length > 0, processes: this.#computerTools.running, browsers: this.browsers.list().length, casts: this.casts.list().length }
   }
 
   prepareUpdate(): Readonly<{ ready: boolean; reason?: string }> {
@@ -450,6 +466,8 @@ export class Composition {
     return this.#runtime
   }
   get environment(): Environment { return this.#current.environment }
+  get timers(): Timers { return this.#current.timers }
+  get recordings(): Recordings { return this.#current.recordings }
   get logger(): Logger { return this.#current.logger }
   get bind(): string { return this.#current.bind }
   get port(): number { return this.#current.port }

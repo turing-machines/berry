@@ -11,7 +11,7 @@ import type { Memory } from "../memory/memory.ts"
 import type { Context, Generation, Usage, GenerationItem } from "../model.ts"
 import { REASONING_WALL_REASON, REASONING_WALL_CAUSE, EMPTY_STOP_CAUSE, CUT_WORDS_CAUSE, bareContent } from "../model.ts"
 import { compile as compileContext, MEDIA_WINDOW_BYTES, type Compiled } from "./compile.ts"
-import { appendContent, appendEvent, decodeContent, eventReader, isInvocation, isOutputContent, requestId, type Content, type Data, type EventReader, type Invocation, type OutputItem } from "./record.ts"
+import { appendContent, appendEvent, decodeContent, eventReader, inputOptions, isInvocation, isOutputContent, requestId, wakesInput, type Content, type Data, type EventReader, type InputOptions, type Invocation, type OutputItem } from "./record.ts"
 import { contextInvocation, line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { ExecutionIndex, standingReturn, type Child, type Session, type PendingTool, type ProcessorStatus } from "./execution.ts"
 export type { Child, PendingTool, ProcessorStatus } from "./execution.ts"
@@ -156,13 +156,14 @@ export class Processor {
     return selected
   }
 
-  input(head: Address, content: InputContent, source?: "machine"): Address {
+  input(head: Address, content: InputContent, options: InputOptions = {}): Address {
+    const metadata = inputOptions(options)
     registers(this.#memory, line(this.#memory, head))
     const recorded: Content = content.map((part) => {
       if (part.kind !== "data" || "address" in part) return part
       return { kind: "data", address: this.#memory.append(part.data, []), mediaType: mediaType(part.mediaType), ...(part.name === undefined ? {} : { name: part.name }) }
     })
-    const after = appendEvent(this.#memory, { kind: "input", predecessor: head, content: recorded, ...(source === undefined ? {} : { source }) })
+    const after = appendEvent(this.#memory, { kind: "input", predecessor: head, content: recorded, ...metadata })
     this.#observe?.({ kind: "processor.input", before: head.toString(), after: after.toString() })
     return after
   }
@@ -268,7 +269,7 @@ export class Processor {
       while (cursor !== undefined && !cursor.equals(state.registers.head)) {
         const event = read(cursor)
         if (event.kind !== "selection" && event.kind !== "session" && event.kind !== "input" && event.kind !== "result") throw new Error("generation cannot overtake another decision")
-        unread ||= event.kind !== "selection" && event.kind !== "session"
+        unread ||= wakesInput(event) || event.kind === "result"
         cursor = predecessor(this.#memory, event, read)
       }
       if (cursor === undefined) throw new Error("generation head does not extend its snapshot")

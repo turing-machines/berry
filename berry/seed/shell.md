@@ -44,6 +44,8 @@ instructions. If the tools are no longer offered, load the descriptor again.
 
 [[messaging-work]]
 
+[[perception-work]]
+
 [[terminal-work]]
 
 Pass ordinary text and JSON directly as tool arguments.

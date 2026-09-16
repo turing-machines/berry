@@ -4,7 +4,7 @@ import type { Memory } from "../memory/memory.ts"
 import { decodeJson, isJsonObject } from "../utils/json.ts"
 import { contextDescriptorAt, readContextDescriptor, type ContextDescriptor } from "./context-descriptor.ts"
 import type { Tool, ToolInvocation, ToolSet } from "./invocation.ts"
-import { eventReader, isInvocation, requestId, type Event, type EventReader } from "./record.ts"
+import { eventReader, isInvocation, requestId, wakesInput, type Event, type EventReader } from "./record.ts"
 import { advanceRegisters, computationStart, predecessor, type Line, type Registers } from "./registers.ts"
 
 /** The return cycle: an observation stating that the generation it admits is the frame's last makes the return
@@ -25,7 +25,7 @@ export const standingReturn = (memory: Memory, head: Address, read: EventReader 
   while (cursor !== undefined) {
     const event = read(cursor)
     if (event.kind === "return") return event
-    if (event.kind !== "result" && event.kind !== "selection" && event.kind !== "session" && event.kind !== "context") return undefined
+    if (event.kind !== "result" && event.kind !== "selection" && event.kind !== "session" && event.kind !== "context" && !(event.kind === "input" && !wakesInput(event))) return undefined
     cursor = predecessor(memory, event, read)
   }
   return undefined
@@ -217,13 +217,13 @@ export class ExecutionIndex {
       if (target !== undefined && --target.count === 0) prior.targets.delete(invocation.tool.toString())
     }
     prior.current = current
-    if (event.kind === "input") prior.blocking.clear()
+    if (wakesInput(event)) prior.blocking.clear()
     prior.length += 1
     if (event.kind === "observation") prior.final = statesLastGeneration(this.#memory.get(event.value))
     if (event.kind === "return") prior.standing = true
-    else if (event.kind === "output" || event.kind === "rejection" || event.kind === "input" || (event.kind === "result" && !prior.final)) prior.standing = false
+    else if (event.kind === "output" || event.kind === "rejection" || wakesInput(event) || (event.kind === "result" && !prior.final)) prior.standing = false
     if (event.kind === "output") prior.awaitingInput = event.awaitInput === true
-    else if (event.kind === "input" || event.kind === "result" || event.kind === "return" || event.kind === "rejection") prior.awaitingInput = false
+    else if (wakesInput(event) || event.kind === "result" || event.kind === "return" || event.kind === "rejection") prior.awaitingInput = false
     return prior
   }
 

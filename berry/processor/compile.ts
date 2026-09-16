@@ -98,7 +98,7 @@ const scrolled = (messages: readonly ContextMessage[], mediaBytes: number, textB
   // An exchange begins with the person's own message; receipts, deliveries and observations continue it.
   const exchange: number[] = []
   let exchanges = 0
-  for (const message of messages) { if (message.role === "user" && !("source" in message)) exchanges += 1; exchange.push(exchanges) }
+  for (const message of messages) { if (message.role === "user" && !("source" in message) && message.wake !== false) exchanges += 1; exchange.push(exchanges) }
   const out: ContextMessage[] = []
   for (let at = messages.length - 1; at >= 0; at -= 1) {
     const message = messages[at]!
@@ -419,8 +419,8 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   }).sort((left, right) => left.definition.name < right.definition.name ? -1 : left.definition.name > right.definition.name ? 1 : 0)
   const base = history.findIndex(({ address }) => address.equals(computationStart(state)))
   if (base < 0) throw new Error("base is not on the selected line")
-  /** A routine's name for the window: the current descriptor's own tools, itself, or the descriptor it names. */
-  const descriptorName = (tool: Address): string => contexts.find(binding => binding.address.equals(tool))?.definition.name
+  /** Host invocations can address connected tools as well as routines. */
+  const descriptorName = (tool: Address): string => tools.addressed(tool)?.definition.name ?? contexts.find(binding => binding.address.equals(tool))?.definition.name
     ?? (tool.equals(invoked.target) ? descriptor.name : readContextDescriptor(memory, tool).name)
   const addresses = new Set<string>(text.edges.filter((edge) => system.includes(reference(edge))).map(String))
   addresses.add(systemAddress.toString())
@@ -639,7 +639,8 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
         try { text = decodeUtf8(block.data().subarray(0, resultBytes), false) } catch { continue }
         for (const edge of block.edges) if (text.includes(reference(edge))) addresses.add(edge.toString())
       }
-      deliver({ role: "user", address: reference(event.contentAddress ?? address), event: reference(address), content: contentParts(memory, event.content), ...(event.source === undefined ? {} : { source: event.source }) })
+      deliver({ role: "user", address: reference(event.contentAddress ?? address), event: reference(address), content: contentParts(memory, event.content), ...(event.source === undefined ? {} : { source: event.source }),
+        ...(event.origin === undefined ? {} : { origin: event.origin }), ...(event.wake === undefined ? {} : { wake: event.wake }) })
     }
     if (event.kind === "rejection") {
       // the cut rests: the words that streamed before a cut stand as data the rejection names, never as a decision.

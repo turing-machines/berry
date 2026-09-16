@@ -159,6 +159,29 @@ These modules do not import Memory, Processor, Machine, World, or clients.
 
 ## Host integration
 
+Hosts can admit sourced evidence through `runtime.world.accept(content, options)`
+or `acceptTo(computationIdentity, content, options)`. These are the same durable
+input doors used by operator messages; no sensory queue or separate journal is
+required. For example, an authenticated mail adapter can retain a message without
+starting inference:
+
+```ts
+await runtime.world.accept([{ kind: "text", text: messageText }], {
+  origin: { via: "mail:personal", from: senderIdentity },
+  wake: false,
+})
+```
+
+Omit `wake` to request continuation under the ordinary scheduling rules. Background
+input preserves a resting computation and appears in a later decision's bounded
+context. Its acceptance still waits for durable publication. Origin is supplied
+by trusted host integration, scoped to the authenticated source; it never grants
+tool authority. `POST /send` remains an operator content door and does not accept
+caller-chosen origin or wake metadata. Timers, subscriptions and messenger/media
+bridges belong to host adapters; this contract does not install those services.
+Closed child/independent computations refuse both delivery modes. The main chat
+can retain background input after answering and consume it on a subsequent turn.
+
 The optional `cloud/` directory is a Git submodule backed by the private
 `turing-machines/berry-cloud` repository. The public checkout records only its
 commit reference. Open-source builds and local BYOK do not need the submodule.
@@ -362,6 +385,49 @@ deployment must compose an access policy; CORS is not authentication. The
 standalone CLI remains available locally with direct provider keys and no
 account service. Web/native sign-in UI and a production identity provider are
 separate integration work; this API does not install them automatically.
+
+## Timers and passive recordings
+
+Load the shell's `perception-work` skill to offer `timer`, `recording`, `summarize`
+and `launch`. These are connected tools and seed routines over the ordinary graph;
+no additional Processor event or storage database is involved. Trusted integrations
+use `composition.timers` and `composition.recordings` after `composition.ready`.
+They must authenticate their sources before using these host capabilities.
+
+`timer {op:"set", at:"2026-09-17T09:00:00+03:00", action:{kind:"input",
+to:"root", value:"Review today's tasks"}}` retains one occurrence. Actions can
+also be `{kind:"launch", tool:<routine reference>, args:...}` or
+`{kind:"invoke", tool:<callable reference>, args:...}`. Launch creates independent
+work; invoke waits for idle admission and retains normal result handling. Input
+can name an open computation reference and may set `wake:false` to remain passive.
+Set returns a manifest whose `id` is used by `timer {op:"cancel", id:...}`;
+`timer {op:"list"}` lists pending occurrences. A cancellation after admission
+does not undo work, and external side effects retain their ordinary retry rules.
+
+The clock starts with the runtime. Pending timers survive shutdown and become
+eligible when an overdue host starts again. They do not power on a stopped machine.
+Pending timers keep a hosted runtime from idle parking; explicit updates may
+quiesce it without cancelling them. Recurring calendar schedules are routine
+policy; this primitive records a single absolute instant with an explicit timezone.
+
+For passive collection, `recording {op:"open", metadata:...}` returns a manifest
+with an `id`. Supply `recording {op:"append", id:..., sequence:0, value:...}`,
+then sequence 1, 2, and so on. Equal retries of an admitted sequence are safe;
+changed content or a gap is refused. Each value can hold transcript text, source
+metadata or references to media Blocks. Capture and transcription require a source
+adapter; opening this resource alone does not access a microphone.
+
+`recording {op:"snapshot", id:...}` returns an immutable manifest while collection
+continues. `close` with the same id stops new chunks; `list` returns open manifests.
+The manifest links `tail`; each chunk contains `sequence`, `value`, and optionally
+`previous`. Read them with ordinary `load`. Collection creates no session, frame or
+Model generation. Invoke `summarize {source:<snapshot reference>, task:...}` to
+process a snapshot in a child frame, or launch that descriptor independently. The
+same routine accepts a fixed conversation head for call summaries. Its result is
+derived material; the original recording and call history remain unchanged.
+
+Host limits are `BERRY_PENDING_TIMERS` (128), `BERRY_OPEN_RECORDINGS` (128), and
+`BERRY_RETAINED_VALUE_BYTES` (65536). Large material belongs in referenced Blocks.
 
 ## Execution
 

@@ -32,6 +32,8 @@ export type WireMessage = (
   | Readonly<{ role: "tool"; call: string; address: string; content: readonly WirePart[] }>
 ) & Readonly<{
   address?: string
+  origin?: Readonly<{ via: string; from?: string }>
+  wake?: false
   session?: WireSession
   /** Display references from the standing message value, outside model media limits. */
   media?: readonly Extract<WirePart, { kind: "data" }>[]
@@ -92,7 +94,7 @@ export type WireTraceEvent =
   | Readonly<{ kind: "session"; predecessor: string; head: string }>
   | Readonly<{ kind: "frame"; request: string; slot: number }>
   | Readonly<{ kind: "selection"; predecessor: string; head: string }>
-  | Readonly<{ kind: "input"; predecessor: string; content: readonly WireTraceContentItem[]; contentAddress?: string; source?: "machine" }>
+  | Readonly<{ kind: "input"; predecessor: string; content: readonly WireTraceContentItem[]; contentAddress?: string; source?: "machine"; origin?: Readonly<{ via: string; from?: string }>; wake?: false }>
   | Readonly<{ kind: "observation"; predecessor: string; value: string }>
   | Readonly<{ kind: "base"; predecessor: string; value: string }>
   | Readonly<{ kind: "context"; predecessor: string; target: string }>

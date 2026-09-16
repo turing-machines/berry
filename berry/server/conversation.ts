@@ -74,7 +74,9 @@ export class Conversation {
           launches.add(session.sessid)
           add(address, { role: "user", source: "machine", content: [], session })
         }
-      } else if (event.kind === "input" && event.source !== "machine") add(address, { role: "user", address: (event.contentAddress ?? address).toString(), content: content(event.content) })
+      } else if (event.kind === "input" && event.source !== "machine") add(address, { role: "user", address: (event.contentAddress ?? address).toString(),
+        ...(event.origin === undefined ? {} : { origin: event.origin }), ...(event.wake === undefined ? {} : { wake: event.wake }),
+        content: content(event.content) })
       else if (event.kind === "output" && event.source !== "machine") {
         const invocations = event.items.filter(item => item.kind === "invoke").map((item, slot) => {
           const block = this.#world.read(item.tool)!

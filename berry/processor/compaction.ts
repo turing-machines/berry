@@ -4,7 +4,7 @@ import { decodeJson, isJsonObject } from "../utils/json.ts"
 import { contextBytes, mediaBytes } from "./context-size.ts"
 import { appendValue } from "./invocation.ts"
 import type { Processor, ProcessorState } from "./processor.ts"
-import { decodeContent, eventReader, invocationAt, isInvocation, requestId, type EventReader } from "./record.ts"
+import { decodeContent, eventReader, invocationAt, isInvocation, requestId, wakesInput, type EventReader } from "./record.ts"
 import { lastUsage, line, type Line } from "./registers.ts"
 
 /** Compaction is a policy over the record, decided here and executed by Machine: nothing in this file invokes,
@@ -144,7 +144,7 @@ export const maintenanceReturn = (memory: Memory, head: Address, targets: readon
       const request = read(event.request)
       if (request.kind !== "output" || request.source !== "machine" || !targets.some(candidate => invocationAt(memory, event.request, event.slot, read).tool.equals(candidate))) return undefined
       maintenance = true
-    } else if (!["selection", "session", "base", "context", "observation"].includes(event.kind)) return undefined
+    } else if (!["selection", "session", "base", "context", "observation"].includes(event.kind) && !(event.kind === "input" && !wakesInput(event))) return undefined
     if (!("predecessor" in event)) return undefined
     at = event.predecessor
   }

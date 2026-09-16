@@ -3,9 +3,14 @@ import { observeSafely } from "../utils/observation.ts"
 import type { Address } from "../memory/address.ts"
 import type { Block } from "../memory/block.ts"
 import type { Bundle } from "../memory/bundle.ts"
-import type { Machine, RunResult } from "../machine.ts"
+import type { Machine, RunResult, HostPublication, PublishedValue } from "../machine.ts"
+import type { ToolInvocation } from "../processor/invocation.ts"
 import type { Context } from "../model.ts"
 import type { ExecutionTrace, InputContent, ProcessorStatus } from "../processor/processor.ts"
+import { inputOptions, type InputOptions } from "../processor/record.ts"
+export type { InputOptions, InputOrigin } from "../processor/record.ts"
+export type { InputContent } from "../processor/processor.ts"
+export type { HostEffect, HostPublication } from "../machine.ts"
 
 export type WorldTrace =
   | Readonly<{ kind: "world.input"; head: string }>
@@ -122,18 +127,27 @@ export class World {
   }
 
   /** Acceptance is the durable input event, independent of its subsequent execution. */
-  async accept(content: InputContent): Promise<Address> {
+  async accept(content: InputContent, options: InputOptions = {}): Promise<Address> {
     this.#admit()
-    const head = await this.#accepted(() => this.#machine.input(content))
+    const metadata = inputOptions(options)
+    const head = await this.#accepted(() => this.#machine.input(content, metadata), metadata.wake !== false)
     this.#observe?.({ kind: "world.input", head: head.toString() })
     return head
   }
 
-  async acceptTo(identity: Address, content: InputContent): Promise<Address> {
+  async acceptTo(identity: Address, content: InputContent, options: InputOptions = {}): Promise<Address> {
     this.#admit()
-    const delivered = await this.#accepted(() => this.#machine.inputTo(identity, content))
+    const metadata = inputOptions(options)
+    const delivered = await this.#accepted(() => this.#machine.inputTo(identity, content, metadata), metadata.wake !== false)
     this.#observe?.({ kind: "world.input", head: this.#machine.head.toString() })
     return delivered
+  }
+
+  /** Trusted host capability: derive evidence and an effect at the writer's
+   * admission boundary, without introducing a second state owner. */
+  async publish(via: string, derive: (head: Address) => HostPublication | undefined, invocation?: ToolInvocation, signal?: AbortSignal): Promise<PublishedValue | undefined> {
+    this.#admit()
+    return this.#accepted(() => this.#machine.publish(via, derive, invocation, signal), result => result?.active === true)
   }
 
   async finish(identity: Address, value: Address, options: Readonly<{ resume?: boolean }> = {}): Promise<boolean> {
@@ -170,7 +184,7 @@ export class World {
   #closed = false
   readonly #accepting = new Set<Promise<unknown>>()
 
-  async #accepted<T>(action: () => Promise<T>): Promise<T> {
+  async #accepted<T>(action: () => Promise<T>, wake: boolean | ((result: T) => boolean) = true): Promise<T> {
     this.#settling++
     this.#notifyActivity(true)
     let operation: Promise<T> | undefined
@@ -180,7 +194,7 @@ export class World {
       const result = await operation
       // Execution admission precedes the idle notification. A quiescence observer
       // cannot park accepted input in the gap between persistence and scheduling.
-      void this.resume().catch(() => undefined)
+      if (typeof wake === "function" ? wake(result) : wake) void this.resume().catch(() => undefined)
       return result
     }
     finally {
