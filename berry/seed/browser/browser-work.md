@@ -72,7 +72,8 @@ Use the browser's ready operations:
 - browser_snapshot reads the accessible page structure and element references.
   A click or navigation reply already links the new page's snapshot and carries
   its text: read that before asking for another. A refusal of a stale reference
-  carries pageNow, the page's snapshot now: take the live reference from it. On a large page, snapshot the
+  carries pageNow, the page's snapshot now: take the live reference from it. An act whose reply says it was
+  performed and only the wait after it ran out is done: read page, never repeat the act. On a large page, snapshot the
   element you need with target, or query the DOM with browser_evaluate. Use
   fresh references from this page; navigation and DOM changes can invalidate them.
 - browser_navigate, browser_click, browser_type and browser_press_key perform

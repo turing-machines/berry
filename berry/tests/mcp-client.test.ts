@@ -69,6 +69,10 @@ test("a stale element reference is refused with the page as it stands, so the ne
   assert.match(String(renumbered["note"]), /target e65 named no element; the page numbers it f1e65/)
   const calls = (await readFile(join(root, "calls.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line))
   assert.deepEqual(calls.slice(-3).map(entry => [entry.name, entry.args?.target]), [["browser_click", "e65"], ["browser_snapshot", undefined], ["browser_click", "f1e65"]], "the refusal, the page, the call with the page's own spelling")
+  // A reference whose frame prefix bears the wrong letter names the element the page numbers with the same numbers.
+  const misspelled = await call({ id: "letter", tool: "browser_click", args: { target: "e1e65", element: "Filters" } })
+  assert.equal(misspelled["ok"], true)
+  assert.match(String(misspelled["note"]), /target e1e65 named no element; the page numbers it f1e65/)
   // The snapshot's own notation around a target is stripped before the call, and the reply says so.
   const noted = await call({ id: "notation", tool: "browser_click", args: { target: "ref=e3", element: "Filters" } })
   assert.equal(noted["ok"], true)
@@ -111,6 +115,13 @@ test("a browser reply carries what changed on the page, how many calls read it u
   assert.deepEqual(calls.slice(-2), ["browser_type", "browser_snapshot"], "the client's own reading follows the act")
   const elsewhere = await call({ id: "other", tool: "browser_navigate", args: { url: "http://shop.example/other-origin" } })
   assert.ok(Array.isArray(elsewhere["links"]), "a new origin's links are read once more")
+  // An act the server performed whose wait after it ran out stands: the reply says so and carries the page now.
+  const performed = await call({ id: "done", tool: "browser_click", args: { target: "e77", element: "Create submission" } })
+  assert.equal(performed["ok"], true, "the act was performed; the server's wait is not the act")
+  assert.match(String(performed["note"]), /the act was performed; the server's wait for what follows it ran out, and page is the page as it stands now/)
+  assert.equal(jsonObject(performed["page"], "page")["change"], "a new page", "the page after the act is read by the client and compared with the last one shown")
+  const after = (await readFile(join(root, "calls.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line).name)
+  assert.deepEqual(after.slice(-2), ["browser_click", "browser_snapshot"], "the client's own reading follows the act")
 })
 
 test("a long table or list rides by its head and its count; the frame of the page stays whole", async t => {

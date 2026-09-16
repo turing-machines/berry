@@ -79,6 +79,10 @@ const respelled = (value: Json, from: string, to: string): Json => {
   return out
 }
 const STALE_REF = /Ref (\S+) not found in the current page snapshot/
+/** A browser server's refusal whose call log says the act was performed and only the wait after it ran out
+ * (Playwright: "click action done" then "waiting for scheduled navigations to finish", 5 s; a forum's submit,
+ * WebArena reddit 2026-09-17: six of nine traces spent a generation on a snapshot after it): the act stands. */
+const ACT_DONE_TIMEOUT = /Timeout \d+ms exceeded[\s\S]*- [\w ]+ action done/
 
 /** The value a browser server's evaluate reply carries, as JSON when it parses and as text otherwise. */
 const evaluatedValue = (text: string): Json => {
@@ -522,17 +526,27 @@ export class McpClient {
         try { view = pageView(compactReplyText(replyText(await this.#request("tools/call", { name: "browser_snapshot", arguments: {} }, deadline))), {}, this.#root) }
         catch { /* The act's reply stands alone. */ }
       }
-      const page = failed ? undefined : this.#observePage(name, view)
-      const links = failed ? undefined : await this.#links(view, tools, deadline)
+      // An act the server performed whose wait after it ran out: the act stands, so the reply carries the page as it
+      // is now and says so, and the model reads the change instead of asking for the page or acting twice.
+      const performed = failed && !READING_TOOLS.has(name) && ACT_DONE_TIMEOUT.test(replyText(result)) && tools.some(item => item["name"] === "browser_snapshot") && Date.now() < deadline
+      if (performed) {
+        try {
+          view = pageView(compactReplyText(replyText(await this.#request("tools/call", { name: "browser_snapshot", arguments: {} }, deadline))), {}, this.#root)
+          notes.push("the act was performed; the server's wait for what follows it ran out, and page is the page as it stands now")
+        } catch { /* The refusal stands alone. */ }
+      }
+      const page = failed && !performed ? undefined : this.#observePage(name, view)
+      const links = failed && !performed ? undefined : await this.#links(view, tools, deadline)
       if (failed && name !== "browser_snapshot" && STALE_REFERENCE.test(replyText(result)) && tools.some(item => item["name"] === "browser_snapshot") && Date.now() < deadline) {
         try {
           const text = replyText(await this.#request("tools/call", { name: "browser_snapshot", arguments: {} }, deadline))
-          // A reference spelled without its frame's prefix names the one element the page numbers so (the model
-          // writes e65 where the page reads f1e65, WebArena 2026-09-16: four calls over thirty traces): the call is
-          // made again with the page's own spelling wherever the reference stands in its arguments, and the reply
-          // says so.
+          // A reference spelled without its frame's prefix, or with the prefix's letter wrong, names the one element
+          // the page numbers so (the model writes e65 where the page reads f1e65, WebArena 2026-09-16: four calls over
+          // thirty traces; e9e108 for f9e108, 2026-09-17): the call is made again with the page's own spelling
+          // wherever the reference stands in its arguments, and the reply says so.
           const target = STALE_REF.exec(replyText(result))?.[1]
-          const renumbered = target === undefined || /^f\d+e\d+$/.test(target) ? [] : [...new Set([...text.matchAll(/\[ref=(f\d+e\d+)\]/g)].map(match => match[1]!).filter(ref => ref.endsWith(`e${target.replace(/^e/, "")}`) && /^f\d+e\d+$/.test(ref)))]
+          const spelling = target === undefined || /^f\d+e\d+$/.test(target) ? undefined : /^(?:[a-z](\d+))?e(\d+)$/.exec(target)
+          const renumbered = spelling === undefined ? [] : [...new Set([...text.matchAll(/\[ref=(f(\d+)e(\d+))\]/g)].filter(match => match[3] === spelling[2] && (spelling[1] === undefined || match[2] === spelling[1])).map(match => match[1]!))]
           const spelled = renumbered[0]
           if (renumbered.length === 1 && spelled !== undefined && Date.now() < deadline) {
             const again = await this.#request("tools/call", { name, arguments: respelled(args, target!, spelled) }, deadline)
@@ -548,7 +562,7 @@ export class McpClient {
             pageNow: Buffer.byteLength(text) > OUTPUT_BYTES ? `${compactReplyText(text.slice(0, OUTPUT_BYTES))}\n… [the head of the page's snapshot; browser_snapshot reads the rest]` : compactReplyText(text) }
         } catch { /* The refusal stands alone. */ }
       }
-      return { id, ok: !failed, ...projected, ...(notes.length === 0 ? {} : { note: notes.join("; ") }), ...(page === undefined ? {} : { page }), ...(links === undefined ? {} : { links }) }
+      return { id, ok: !failed || performed, ...projected, ...(notes.length === 0 ? {} : { note: notes.join("; ") }), ...(page === undefined ? {} : { page }), ...(links === undefined ? {} : { links }) }
     } catch (error) {
       return { id, ok: false, error: errorMessage(error), ...(dispatched ? { indeterminate: true } : {}) }
     }
