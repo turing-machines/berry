@@ -964,7 +964,7 @@ test("stdin to a process that has exited writes nothing and delivers the exit; t
     const wide = await observe(tools, memory, "exec", { command: `head -c ${each} /dev/zero | tr '\\0' a; head -c ${each} /dev/zero | tr '\\0' b >&2` })
     const out = wide["stdout"]; const err = wide["stderr"]
     assert.ok(typeof out === "object" || typeof err === "object", "past the shared bound the larger stream rests as a Block")
-    assert.ok(JSON.stringify(wide).length < 128 * 1024, "the receipt fits the default result window (BERRY_RESULT_BYTES)")
+    assert.ok(JSON.stringify(wide).length < 1024 * 1024, "the receipt fits the default result window (BERRY_RESULT_BYTES)")
   } finally {
     await tools.shutdown()
     rmSync(workspace, { recursive: true, force: true })

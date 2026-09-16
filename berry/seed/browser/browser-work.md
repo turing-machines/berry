@@ -4,6 +4,7 @@ description: "Operate this machine's visible browser through Playwright MCP: nav
 tools:
   - browser
   - mcp
+  - read_file
 ---
 Load the computer instructions before starting a process:
 [[../computer-work]]. This reading and its direct tools stay in the current frame.
@@ -32,8 +33,8 @@ the page again and inspect it before repeating a mutation. A change is done when
 the page shows it saved: a request composed by hand and sent is not a save until
 the page confirms it. A reply names path and
 bytes for its complete JSON result, artifacts, the absolute paths of the files the
-result links, and their text in artifactText when it fits; read a file by path
-only when it does not. Use fresh element references, such as e12, from
+result links, and their text in artifactText when it fits, else its head with
+the byte count; read a file by path only for what the head leaves out. Use fresh element references, such as e12, from
 browser_snapshot: navigation and DOM changes invalidate them.
 For extraction, browser_evaluate with filename saves its returned object or
 array as plain JSON. For example:
@@ -50,8 +51,10 @@ page open for inspection unless asked to close it.
 
 Use the browser's ready operations:
 - browser_snapshot reads the accessible page structure and element references.
-  Read the saved snapshot when the reply is only a preview. Use fresh references
-  from this page; navigation and DOM changes can invalidate them.
+  A click or navigation reply already links the new page's snapshot and carries
+  its text: read that before asking for another. On a large page, snapshot the
+  element you need with target, or query the DOM with browser_evaluate. Use
+  fresh references from this page; navigation and DOM changes can invalidate them.
 - browser_navigate, browser_click, browser_type and browser_press_key perform
   ordinary interaction. Read their returned page observations before acting again.
   A click that times out because another element intercepts pointer events

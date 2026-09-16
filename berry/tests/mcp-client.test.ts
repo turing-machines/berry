@@ -47,7 +47,10 @@ test("ordinary MCP process negotiates once, traverses the catalog and retains ex
   await writeFile(join(root, "shot.png"), Buffer.from([1, 2, 3]))
   const linked = await call({ id: 11, tool: "echo", args: { note: "See [Snapshot](./page.yml), [Big](./big.md), [Shot](./shot.png) and [Result](out/data.json), not [site](https://example.com/x)" } })
   assert.deepEqual(linked["artifacts"], [join(root, "page.yml"), join(root, "big.md"), join(root, "shot.png"), join(root, "out/data.json")], "relative links in a result resolve to absolute paths the model reads directly")
-  assert.deepEqual(linked["artifactText"], { [join(root, "page.yml")]: "- heading \"Dashboard\" [ref=e1]\n" }, "a linked text file within the bound rides the reply; binary, oversized and missing files stay paths")
+  const texts = linked["artifactText"] as Record<string, string>
+  assert.equal(texts[join(root, "page.yml")], "- heading \"Dashboard\" [ref=e1]\n", "a linked text file within the bound rides the reply whole")
+  assert.match(texts[join(root, "big.md")]!, new RegExp(`^x{12288}\\n… \\[the head: 12288 of ${OUTPUT_BYTES} bytes; read the file by path for the rest\\]$`), "an oversized text file rides by its head, marked with what is left")
+  assert.deepEqual(Object.keys(texts).sort(), [join(root, "big.md"), join(root, "page.yml")].sort(), "binary and missing files stay paths")
 })
 
 test("MCP images and oversized results become complete ordinary files", async t => {
@@ -60,7 +63,7 @@ test("MCP images and oversized results become complete ordinary files", async t 
   assert.ok(Buffer.byteLength(JSON.stringify(large)) < OUTPUT_BYTES, "past the bound the reply carries a preview and the path, never the result")
   assert.match(String(jsonObject(large["result"], "preview")["note"]), /Preview only/)
   const saved = await readFile(String(large["path"]), "utf8")
-  assert.equal(saved, JSON.stringify({ content: [{ type: "text", text: "x".repeat(100000) }] }))
+  assert.equal(saved, JSON.stringify({ content: [{ type: "text", text: "x".repeat(300000) }] }))
 })
 
 test("MCP bounds nested receipt output before Computer has to hide the saved-file path", async t => {

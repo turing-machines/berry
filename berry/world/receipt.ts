@@ -12,7 +12,7 @@ import { livenessWords, type Liveness } from "../processor/liveness.ts"
  * 240 page snapshots through the browser MCP: median 9 KB, 94 % within 48 KiB, the rest product grids of 160 KB and
  * more that no one reads whole; past the old 8 KiB every observation cost a second generation). Twice the MCP reply
  * bound, for the reply's own escaping on the receipt's road; under the result window. */
-export const INLINE_BYTES = 96 * 1024
+export const INLINE_BYTES = 512 * 1024
 export const STILL_RUNNING = "still running: stdin {process, until: \"exit\"} reads it to its end in one call, the wait bounded by the run's remaining clock; stdin {process, waitMs} returns at the next pause in its output or after waitMs; stop ends the process"
 
 /** What one observation of a process delivered: its state, the events since the last observation, whether output

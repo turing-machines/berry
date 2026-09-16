@@ -3253,8 +3253,10 @@ JSON with exact text and binary file references; its reply carries the path and
 byte count separately from the foreign result. Oversized results project only
 a preview. Analysis reads saved bytes instead of having the model transcribe
 an observed dataset. These files do not enter Memory until an ordinary file read.
-Inline MCP output is limited to 48 KiB, half the enclosing Computer receipt's
-inline bound. Browser source uses Playwright's native filename option for snapshots
+Inline MCP output is limited to 256 KiB, half the enclosing Computer receipt's
+inline bound of 512 KiB, so a 200-row grid's snapshot arrives in the reply that
+made it; a linked text artifact past the bound rides by its head, marked with
+the bytes left, for the file read to complete. Browser source uses Playwright's native filename option for snapshots
 and evaluation results: extraction writes plain JSON directly, without parsing
 vendor prose sections or reconstructing data from the model window.
 Requests, responses, catalog traversal and shutdown have finite bounds. A timeout

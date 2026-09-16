@@ -197,7 +197,7 @@ class Runtime {
       log: this.logger.channel("model"),
       wire: WireDirectory.fromEnvironment(this.environment.snapshot()),
     })
-    this.#modelName = this.environment.get("BERRY_MODEL") ?? "gpt-4o-mini"
+    this.#modelName = this.environment.get("BERRY_MODEL") ?? "minimax-m3"
     // BERRY_MAX_OUTPUT is deployment policy over one generation's output; the catalog holds the model's own ceiling.
     const maxOutput = this.environment.integer("BERRY_MAX_OUTPUT", 0)
     // BERRY_REASONING_CHARS is the reasoning wall: hidden reasoning one generation may spend before its first visible
@@ -345,7 +345,7 @@ class Runtime {
         return { generate: (context, signal) => model.generate(context, signal, wall()) }
       },
       // The shown part of a result: above the receipt's inline bound with its own escaping, so an inline stream is never cut a second time.
-      resultBytes: this.environment.integer("BERRY_RESULT_BYTES", 128 * 1024),
+      resultBytes: this.environment.integer("BERRY_RESULT_BYTES", 1024 * 1024),
       inspection: {
         blocks: this.environment.integer("BERRY_INSPECTION_BLOCKS", 100_000),
         bytes: this.environment.integer("BERRY_INSPECTION_BYTES", 64 * 1024 * 1024),
