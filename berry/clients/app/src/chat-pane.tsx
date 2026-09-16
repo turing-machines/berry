@@ -85,7 +85,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = fal
             ? <View style={styles.day} accessibilityRole="header"><Text style={styles.dayLabel}>{entry.label}</Text></View>
             : <FeedRow message={entry.message} {...(entry.time === undefined ? {} : { time: entry.time })} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />}
         </View>)}
-        {working !== undefined && <Typing label={working} />}
+        {working !== undefined && <Typing />}
         {machine.error !== undefined && <View style={styles.trouble} accessibilityRole="alert">
           <Text style={styles.troubleText}>{troubleWords(machine.error)}</Text>
           {!readOnly && <Pressable accessibilityRole="button" accessibilityLabel="Try again" onPress={() => void machine.resume()} style={styles.troubleAction}><Text style={styles.troubleActionText}>Try again</Text></Pressable>}

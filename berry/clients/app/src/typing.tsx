@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react"
-import { Animated, Text, View } from "react-native"
+import { Animated, View } from "react-native"
 import { color, themedStyles } from "./theme"
 
 const Dot = ({ delay }: Readonly<{ delay: number }>) => {
@@ -20,11 +20,11 @@ const Dot = ({ delay }: Readonly<{ delay: number }>) => {
   }]} />
 }
 
-/** The machine is composing: a messenger's typing bubble, with what it is doing in a word or two. */
-export const Typing = ({ label }: Readonly<{ label: string }>) => (
+/** The machine is composing: a messenger's typing bubble and nothing beside it; what it is doing stands in the
+ * presence pill, where a person looks for it, not twice on the screen. */
+export const Typing = () => (
   <View style={styles.row} accessibilityLiveRegion="polite">
     <View style={styles.bubble} accessibilityLabel="Berry is typing">{[0, 160, 320].map(delay => <Dot key={delay} delay={delay} />)}</View>
-    <Text style={styles.label}>{label}</Text>
   </View>
 )
 
@@ -32,5 +32,4 @@ const styles = themedStyles(() => ({
   row: { flexDirection: "row", alignItems: "center", gap: 10, alignSelf: "flex-start", marginTop: 2 },
   bubble: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 14, paddingVertical: 13, borderRadius: 16, borderBottomLeftRadius: 4, backgroundColor: color.fill },
   dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: color.inkMuted },
-  label: { color: color.inkMuted, fontSize: 12 },
 }))
