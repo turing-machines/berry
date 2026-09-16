@@ -4,6 +4,7 @@ import { Pressable, ScrollView, Text, View, type NativeScrollEvent, type NativeS
 import type { MediaEntry } from "./presentation-types.ts"
 import { Composer } from "./composer.tsx"
 import { FeedRow } from "./rows.tsx"
+import { DaySeparator } from "./day-separator.tsx"
 import { feedRows, workStatus } from "./feed-rows.ts"
 import { Typing } from "./typing.tsx"
 import { color, layout, themedStyles } from "./theme"
@@ -82,7 +83,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, readOnly = fal
         {machine.conversation !== undefined && messages.length === 0 && <Text style={styles.empty}>The machine is ready.</Text>}
         {entries.map(entry => <View key={`${entry.kind}:${entry.id}`} onLayout={pin}>
           {entry.kind === "day"
-            ? <View style={styles.day} accessibilityRole="header"><Text style={styles.dayLabel}>{entry.label}</Text></View>
+            ? <DaySeparator label={entry.label} />
             : <FeedRow message={entry.message} {...(entry.time === undefined ? {} : { time: entry.time })} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />}
         </View>)}
         {working !== undefined && <Typing />}
@@ -113,8 +114,6 @@ const styles = themedStyles(() => ({
   pane: { flex: 1, minWidth: 0, backgroundColor: color.ground },
   feed: { width: "100%", maxWidth: layout.contentMaxWidth, alignSelf: "center", paddingHorizontal: 18, gap: 10 },
   empty: { color: color.inkMuted, fontSize: 13, textAlign: "center", paddingTop: 36 },
-  day: { alignItems: "center", paddingVertical: 8 },
-  dayLabel: { color: color.inkMuted, fontSize: 12, fontWeight: "600", borderRadius: 12, paddingHorizontal: 10, paddingVertical: 3, backgroundColor: color.fill, overflow: "hidden" },
   trouble: { alignSelf: "flex-start", maxWidth: "92%", flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10, backgroundColor: color.noticeBg, borderWidth: 1, borderColor: color.noticeEdge, borderRadius: 16, borderBottomLeftRadius: 5, paddingHorizontal: 14, paddingVertical: 9 },
   troubleText: { flexShrink: 1, color: color.noticeText, fontSize: 14, lineHeight: 20 },
   troubleAction: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14, backgroundColor: color.surface },

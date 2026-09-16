@@ -1,69 +1,56 @@
 import { Ionicons } from "@expo/vector-icons"
 import { useRef, useState } from "react"
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native"
-import { activitySteps, timeLabel, type ActivityCall } from "./feed-rows.ts"
-import { color, font, themedStyles } from "./theme"
+import { DaySeparator } from "./day-separator.tsx"
+import { activityLines, type ActivityLine } from "./feed-rows.ts"
+import { color, themedStyles } from "./theme"
 import type { MachineHandle } from "./use-machine.ts"
 
-const ARGS_LIMIT = 220
+const Glyph = ({ state }: Readonly<{ state: Extract<ActivityLine, { kind: "call" }>["state"] }>) => {
+  if (state === "running") return <ActivityIndicator size={12} color={color.accent} />
+  if (state === "returned") return <Ionicons name="checkmark-circle" size={15} color={color.okDot} />
+  if (state === "failed") return <Ionicons name="close-circle" size={15} color={color.danger} />
+  return <Ionicons name="remove-circle-outline" size={15} color={color.inkFaint} />
+}
 
-/** One call as a log line: the tool, its argument in a line, and what came back, unfolded on a tap. */
-const CallLine = ({ call }: Readonly<{ call: ActivityCall }>) => {
+/** One thing Berry did, in words; what came of it unfolds on a tap, and a failure says so at once. */
+const Line = ({ line }: Readonly<{ line: Extract<ActivityLine, { kind: "call" }> }>) => {
   const [open, setOpen] = useState(false)
-  const args = JSON.stringify(call.args)
-  const shortArgs = args.length > ARGS_LIMIT ? `${args.slice(0, ARGS_LIMIT)}…` : args
+  const shown = line.detail !== undefined && (open || line.state === "failed")
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`${open ? "Hide" : "Show"} ${call.tool} result`} onPress={() => setOpen(held => !held)} style={styles.call}>
-      <View style={styles.callHead}>
-        {call.state === "running" ? <ActivityIndicator size={12} color={color.accent} />
-          : <Ionicons name={call.state === "returned" ? "checkmark-circle" : call.state === "failed" ? "close-circle" : "remove-circle-outline"} size={14}
-            color={call.state === "returned" ? color.okDot : call.state === "failed" ? color.danger : color.inkFaint} />}
-        <Text style={styles.tool}>{call.tool}</Text>
-        <Text style={styles.state}>{call.state}</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel={line.text} disabled={line.detail === undefined} onPress={() => setOpen(held => !held)} style={styles.line}>
+      <View style={styles.glyph}><Glyph state={line.state} /></View>
+      <View style={styles.words}>
+        <Text style={styles.text}>{line.text}</Text>
+        {shown && <Text style={[styles.detail, line.state === "failed" && styles.failure]}>{line.detail}</Text>}
       </View>
-      <Text numberOfLines={open ? undefined : 2} selectable style={styles.args}>{shortArgs}</Text>
-      {open && call.result !== undefined && <Text selectable style={styles.result}>{call.result}</Text>}
     </Pressable>
   )
 }
 
-/** What the feed keeps out of sight, as a log for whoever opens it: each step of the machine's work with the
- * calls it made and their outcomes, a rule between steps, following the newest. */
+/** What Berry does for the person, as a list a person can read: one line per thing done, under the day it happened,
+ * following the newest. The fields and receipts stay in the machine details. */
 export const ActivityPane = ({ machine }: Readonly<{ machine: MachineHandle }>) => {
-  const steps = activitySteps(machine.conversation?.messages ?? [], machine.busy)
+  const lines = activityLines(machine.conversation?.messages ?? [], machine.busy)
   const scroll = useRef<ScrollView>(null)
+  const thinking = machine.busy && !lines.some(line => line.kind === "call" && line.state === "running")
   return (
     <ScrollView ref={scroll} style={styles.scroll} contentContainerStyle={styles.body} onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: false })}>
-      {steps.length === 0 && <Text style={styles.empty}>{machine.busy ? "Berry is thinking…" : "Nothing is running. Berry's tool calls appear here as it works."}</Text>}
-      {steps.map((step, index) => (
-        <View key={step.id} style={styles.step}>
-          <View style={styles.separator} accessibilityRole="header">
-            <View style={styles.rule} />
-            <Text style={styles.stepLabel}>{`Step ${index + 1}${step.time === undefined ? "" : ` · ${timeLabel(step.time)}`}`}</Text>
-            <View style={styles.rule} />
-          </View>
-          {step.words !== undefined && <Text selectable style={styles.words}>{step.words}</Text>}
-          {step.calls.map(call => <CallLine key={call.id} call={call} />)}
-        </View>
-      ))}
-      {machine.busy && steps.length > 0 && steps.at(-1)!.calls.every(call => call.state !== "running") && <Text style={styles.empty}>Thinking…</Text>}
+      {lines.length === 0 && !thinking && <Text style={styles.empty}>Nothing yet. What Berry does for you appears here as it works.</Text>}
+      {lines.map(line => line.kind === "day" ? <DaySeparator key={line.id} label={line.label} /> : <Line key={line.id} line={line} />)}
+      {thinking && <Text style={styles.empty}>Thinking…</Text>}
     </ScrollView>
   )
 }
 
 const styles = themedStyles(() => ({
   scroll: { flex: 1 },
-  body: { paddingHorizontal: 12, paddingVertical: 10, gap: 6, paddingBottom: 30 },
-  empty: { color: color.inkMuted, fontSize: 12, paddingVertical: 8 },
-  step: { gap: 6 },
-  separator: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 6 },
-  rule: { flex: 1, height: 1, backgroundColor: color.border },
-  stepLabel: { color: color.inkSection, fontSize: 10, fontWeight: "700", letterSpacing: 0.6 },
-  words: { color: color.inkSecondary, fontSize: 12, lineHeight: 17 },
-  call: { gap: 3, paddingVertical: 4, paddingLeft: 8, borderLeftWidth: 2, borderLeftColor: color.border },
-  callHead: { flexDirection: "row", alignItems: "center", gap: 6 },
-  tool: { flex: 1, color: color.ink, fontFamily: font.mono, fontSize: 11.5, fontWeight: "600" },
-  state: { color: color.inkMuted, fontSize: 10 },
-  args: { color: color.inkMuted, fontFamily: font.mono, fontSize: 10.5, lineHeight: 14 },
-  result: { color: color.inkSecondary, fontFamily: font.mono, fontSize: 10.5, lineHeight: 14, paddingTop: 2 },
+  body: { paddingHorizontal: 14, paddingVertical: 8, paddingBottom: 30 },
+  empty: { color: color.inkMuted, fontSize: 13, paddingVertical: 10 },
+  line: { flexDirection: "row", alignItems: "flex-start", gap: 10, paddingVertical: 7 },
+  glyph: { width: 18, height: 20, alignItems: "center", justifyContent: "center" },
+  words: { flex: 1, minWidth: 0, gap: 2 },
+  text: { color: color.ink, fontSize: 13.5, lineHeight: 19 },
+  detail: { color: color.inkMuted, fontSize: 12, lineHeight: 17 },
+  failure: { color: color.danger },
 }))

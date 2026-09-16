@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { activitySteps, callState, feedRows, isWorkingFragment, workStatus, type ToolCall, type ToolResult } from "../clients/app/src/feed-rows.ts"
+import { activityLines, callState, callWords, feedRows, isWorkingFragment, workStatus, type ToolCall, type ToolResult } from "../clients/app/src/feed-rows.ts"
 import type { WireConversation } from "../server/wire.ts"
 
 const call = (id: string, tool = "load"): ToolCall => ({ id, tool, args: {}, request: "a".repeat(64), target: "b".repeat(64), argument: "c".repeat(64) })
@@ -64,21 +64,26 @@ test("a session chip stays visible while the tool work around it does not", () =
   assert.deepEqual(feedRows(messages).map(row => [row.kind, row.id]), [["message", "launch"]])
 })
 
-test("the activity log lists every step the feed hides: its calls in order, their outcome and a short receipt", () => {
+test("the activity reads as plain words, one line per call under the day it happened, never a field of JSON", () => {
   const messages: WireConversation["messages"] = [
     { id: "user", role: "user", content: [{ kind: "text", text: "Look at the clip" }] },
-    { id: "first", role: "assistant", time: "2026-09-15T16:09:29.000Z", content: [{ kind: "text", text: "extracting frames" }], calls: [call("1", "exec"), call("2", "read_file")] },
-    result("1", JSON.stringify({ exitCode: 0, stdout: "frame0.jpg" })),
+    { id: "first", role: "assistant", time: "2026-09-15T16:09:29.000Z", content: [{ kind: "text", text: "extracting frames" }],
+      calls: [{ ...call("1", "exec"), args: { command: "ffmpeg -i video.mp4 -frames:v 1 frame0.jpg" } }, { ...call("2", "read_file"), args: { path: "frame_4s.jpg" } }] },
+    result("1", JSON.stringify({ exitCode: 0, stdout: "frame0.jpg\n", stderr: "" })),
     result("2", JSON.stringify({ invocation: "2", error: "filesystem value does not stand: frame_4s.jpg" })),
-    { id: "second", role: "assistant", content: [], calls: [call("3", "exec")] },
+    { id: "second", role: "assistant", time: "2026-09-15T16:10:00.000Z", content: [], calls: [{ ...call("3", "web_search"), args: { query: "AI agents news" } }, { ...call("4", "timer"), args: { op: "set", at: "2026-09-17T09:00:00+03:00", action: { kind: "input", value: "x" } } }] },
     { id: "final", role: "assistant", content: [{ kind: "text", text: "A dog on a board." }] },
   ]
-  const steps = activitySteps(messages, true)
-  assert.deepEqual(steps.map(step => step.id), ["first", "second"], "a generation with calls is a step; words alone are the reply, not a step")
-  assert.equal(steps[0]!.time, "2026-09-15T16:09:29.000Z")
-  assert.equal(steps[0]!.words, "extracting frames")
-  assert.deepEqual(steps[0]!.calls.map(item => [item.tool, item.state]), [["exec", "returned"], ["read_file", "failed"]])
-  assert.match(steps[0]!.calls[0]!.result!, /frame0\.jpg/)
-  assert.deepEqual(steps[1]!.calls.map(item => [item.tool, item.state]), [["exec", "running"]], "a call without a receipt runs while the machine is busy")
-  assert.equal(activitySteps(messages, false)[1]!.calls[0]!.state, "incomplete")
+  const lines = activityLines(messages, true, new Date("2026-09-15T16:30:00.000Z"))
+  assert.deepEqual(lines.map(line => line.kind === "day" ? `day:${line.label}` : `${line.state}:${line.text}`),
+    ["day:Today", "returned:Ran a command: ffmpeg -i video.mp4 -frames:v 1 frame0.jpg", "failed:Read frame_4s.jpg", "running:Searched the web for “AI agents news”", `running:Set a reminder for ${new Date("2026-09-17T09:00:00+03:00").toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`],
+    "one day separator, then a line per call in order; words alone are the reply, not activity")
+  const calls = lines.filter((line): line is Extract<typeof line, { kind: "call" }> => line.kind === "call")
+  assert.equal(calls[0]!.detail, "Done: frame0.jpg")
+  assert.match(calls[1]!.detail!, /^Failed: filesystem value does not stand/)
+  assert.equal(calls[2]!.detail, "Working…")
+  assert.ok(calls.every(line => !/[{}\[\]"]/.test(line.text)), "no field of JSON reaches the person")
+  assert.equal(activityLines(messages, false).filter(line => line.kind === "call").at(-1)!.state, "incomplete")
+  assert.equal(callWords("web_fetch", { url: "https://example.com/news/today" }), "Read a page at example.com/news/today")
+  assert.equal(callWords("some_new_tool", {}), "Used some new tool")
 })

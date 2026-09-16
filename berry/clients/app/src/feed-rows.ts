@@ -1,6 +1,7 @@
 import type { WireConversation, WireJson, WireMessage } from "../../../server/wire.ts"
 import { displayParts } from "./message-parts.ts"
 import { parseJson } from "../../../utils/parse-json.cjs"
+import { isJsonObject } from "../../../utils/json.ts"
 
 export type ToolCall = NonNullable<Extract<WireMessage, { role: "assistant" }>["calls"]>[number]
 export type ToolResult = Extract<WireMessage, { role: "tool" }>
@@ -51,31 +52,96 @@ export const isWorkingFragment = (message: WireMessage): boolean => {
   return words !== "" && /^[a-z]/.test(words) && !message.content.some(part => part.kind === "data")
 }
 
-export type ActivityCall = Readonly<{ id: string; tool: string; args: WireJson; state: "running" | "returned" | "failed" | "incomplete"; result?: string }>
-export type ActivityStep = Readonly<{ id: string; time?: string; words?: string; calls: readonly ActivityCall[] }>
+export type CallState = "running" | "returned" | "failed" | "incomplete"
+export type ActivityLine = Readonly<{ kind: "day"; id: string; label: string }>
+  | Readonly<{ kind: "call"; id: string; text: string; detail?: string; state: CallState }>
 
-const RESULT_LIMIT = 600
-const resultExcerpt = (result: ToolResult): string =>
-  result.content.map(part => part.kind === "text" ? part.text : `[${part.mediaType}]`).join(" ").replace(/\s+/g, " ").trim().slice(0, RESULT_LIMIT)
+const gist = (value: unknown, limit = 80): string => {
+  if (typeof value !== "string") return ""
+  const text = value.replace(/\s+/g, " ").trim()
+  return text.length > limit ? `${text.slice(0, limit - 1)}…` : text
+}
+const site = (url: string): string => { try { const value = new URL(url); return gist(value.hostname + (value.pathname === "/" ? "" : value.pathname), 60) } catch { return gist(url, 60) } }
+const when = (iso: string): string => {
+  const date = new Date(iso)
+  return Number.isFinite(date.getTime()) ? date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : iso
+}
+const fields = (args: WireJson): Readonly<Record<string, unknown>> => isJsonObject(args) ? args : {}
 
-/** What happened inside the work the feed keeps out of sight: every generation that made calls is a step, its
- * calls in order with their outcome and a short receipt, the way a log reads for whoever opens it. */
-export function activitySteps(messages: WireConversation["messages"], busy: boolean): readonly ActivityStep[] {
-  const results = new Map(messages.flatMap(message => message.role === "tool" ? [[message.call, message] as const] : []))
-  const steps: ActivityStep[] = []
-  for (const message of messages) {
-    if (message.role !== "assistant" || message.session || !message.calls?.length) continue
-    const words = message.content.flatMap(part => part.kind === "text" ? [part.text.trim()] : []).filter(Boolean).join(" ")
-    const time = message.time !== undefined && Number.isFinite(Date.parse(message.time)) ? message.time : undefined
-    steps.push({ id: message.id, ...(time === undefined ? {} : { time }), ...(words === "" ? {} : { words }), calls: message.calls.map(call => {
-      const result = results.get(call.id)
-      return { id: call.id, tool: call.tool, args: call.args, state: callState(call, result, busy), ...(result === undefined ? {} : { result: resultExcerpt(result) }) }
-    }) })
-  }
-  return steps
+/** What a call was, as a person would say it: the tool's kind and the one thing it was about, never its fields. */
+export const callWords = (tool: string, args: WireJson): string => {
+  const a = fields(args)
+  const of = (key: string, limit = 80): string => gist(a[key], limit)
+  if (/search/.test(tool)) return of("query") ? `Searched the web for “${of("query")}”` : "Searched the web"
+  if (/fetch/.test(tool)) return of("url") ? `Read a page at ${site(of("url", 200))}` : "Read a web page"
+  if (/browser|page|navigate/.test(tool)) return of("url") ? `Opened ${site(of("url", 200))} in the browser` : a.action === "close" ? "Closed a browser page" : "Used the browser"
+  if (/^exec$|^spawn$|shell|command/.test(tool)) return of("command") ? `Ran a command: ${of("command")}` : "Ran a command"
+  if (tool === "stdin") return "Typed into a running command"
+  if (tool === "stop") return "Stopped a running command"
+  if (/^read/.test(tool)) return of("path") ? `Read ${of("path")}` : "Read a file"
+  if (/^write|^edit|^append/.test(tool)) return of("path") ? `Wrote ${of("path")}` : "Wrote a file"
+  if (/^list/.test(tool)) return of("path") ? `Looked through ${of("path")}` : "Looked through the files"
+  if (/^delete|^remove/.test(tool)) return of("path") ? `Deleted ${of("path")}` : "Deleted a file"
+  if (tool === "load") return "Opened something from memory"
+  if (tool === "store") return "Saved a note"
+  if (/history|diff|referrers/.test(tool)) return "Looked back at earlier work"
+  if (tool === "launch" || tool === "call") return "Started a task"
+  if (tool === "send") return "Sent a message to a task"
+  if (tool === "timer") return a.op === "cancel" ? "Cancelled a reminder" : a.op === "list" ? "Checked the reminders" : of("at") ? `Set a reminder for ${when(of("at"))}` : "Set a reminder"
+  if (tool === "recording") return a.op === "open" ? "Started a recording" : a.op === "close" ? "Finished a recording" : a.op === "list" ? "Checked the recordings" : "Added to a recording"
+  if (tool === "mcp") return of("action") ? `Used a connected tool: ${of("action")}` : "Used a connected tool"
+  if (/summar/.test(tool)) return "Summarized"
+  return `Used ${tool.replace(/[_-]+/g, " ")}`
 }
 
-export function callState(call: ToolCall, result: ToolResult | undefined, busy: boolean): "running" | "returned" | "failed" | "incomplete" {
+const firstLine = (value: unknown): string => typeof value === "string" ? gist(value.split("\n").find(line => line.trim() !== "") ?? "", 120) : ""
+const size = (bytes: number): string => bytes < 1024 ? `${bytes} bytes` : bytes < 1048576 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1048576).toFixed(1)} MB`
+
+/** What came of a call, in a line: a failure's words, a command's exit and first line, a file's size, a count. */
+export const callDetail = (result: ToolResult | undefined, state: CallState): string | undefined => {
+  if (result === undefined) return state === "running" ? "Working…" : undefined
+  const text = result.content.map(part => part.kind === "text" ? part.text : "").join(" ").trim()
+  let value: unknown
+  try { value = parseJson(text) } catch { value = undefined }
+  if (isJsonObject(value)) {
+    if (typeof value.error === "string" && value.error) return `Failed: ${gist(value.error, 160)}`
+    if (typeof value.exitCode === "number") {
+      const out = firstLine(value.stdout) || firstLine(value.stderr)
+      return value.exitCode === 0 ? (out ? `Done: ${out}` : "Done") : `Exited with ${value.exitCode}${out ? `: ${out}` : ""}`
+    }
+    if (typeof value.outcome === "string" && typeof value.bytes === "number") return `${value.outcome}, ${size(value.bytes)}`
+    if (Array.isArray(value.results)) return `${value.results.length} results`
+    if (typeof value.status === "string") return value.status === "pending" ? "Pending" : gist(value.status, 40)
+    return undefined
+  }
+  return text ? gist(text, 160) : undefined
+}
+
+/** What the feed keeps out of sight, as a list a person can read: one line per call in the order it happened,
+ * under the day it belongs to, the way the chat names its days. Words beside the calls and the fields of the
+ * receipts stay where they are; the machine details hold them. */
+export function activityLines(messages: WireConversation["messages"], busy: boolean, now = new Date()): readonly ActivityLine[] {
+  const results = new Map(messages.flatMap(message => message.role === "tool" ? [[message.call, message] as const] : []))
+  const lines: ActivityLine[] = []
+  let day: string | undefined
+  for (const message of messages) {
+    if (message.role !== "assistant" || message.session || !message.calls?.length) continue
+    const time = message.time !== undefined && Number.isFinite(Date.parse(message.time)) ? message.time : undefined
+    if (time !== undefined) {
+      const date = new Date(time), key = dayKey(date)
+      if (key !== day) { day = key; lines.push({ kind: "day", id: `day:${key}`, label: dayLabel(date, now) }) }
+    }
+    for (const call of message.calls) {
+      const result = results.get(call.id)
+      const state = callState(call, result, busy)
+      const detail = callDetail(result, state)
+      lines.push({ kind: "call", id: call.id, text: callWords(call.tool, call.args), ...(detail === undefined ? {} : { detail }), state })
+    }
+  }
+  return lines
+}
+
+export function callState(call: ToolCall, result: ToolResult | undefined, busy: boolean): CallState {
   if (!result) return busy ? "running" : "incomplete"
   for (const part of result.content) {
     if (part.kind !== "text" || !part.text.trimStart().startsWith("{")) continue
