@@ -1,5 +1,5 @@
 import { parseJson } from "../../../utils/parse-json.cjs"
-import type { StatePage, WireContext, WireConversation, WireFault, WireInputPart, WireScreen, WireJson, NoticesPage } from "../../../server/wire.ts"
+import type { StatePage, WireContext, WireConversation, WireFault, WireInputPart, WireScreen, WireJson, NoticesPage, UsagePage } from "../../../server/wire.ts"
 import type { WireBrowser } from "../../../server/wire.ts"
 import { clientEnvironment } from "./client-environment"
 import { PreviewCache, type PreviewLoader } from "./preview-cache.ts"
@@ -84,6 +84,11 @@ export class Api {
     if (window.since !== undefined) query.set("since", window.since)
     const text = query.toString()
     return this.#request(`/conversation${text === "" ? "" : `?${text}`}`) as Promise<WireConversation>
+  }
+
+  /** What the machine's generations have cost, and the budget they stand under. */
+  usage(): Promise<UsagePage> {
+    return this.#request("/usage") as Promise<UsagePage>
   }
 
   /** Replies after the head this client last saw with the person present. */

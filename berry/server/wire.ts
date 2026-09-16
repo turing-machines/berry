@@ -144,6 +144,12 @@ export type WireNotice = Readonly<{ id: string; kind: "reply"; time?: string; ti
 /** Replies after the head a client last saw while attentive, oldest first, and whether anyone is looking now. */
 export type NoticesPage = Readonly<{ head: string; attended: boolean; notices: readonly WireNotice[] }>
 
+/** What the machine's generations have cost, priced by its catalog from the record's own usage: the budget when
+ * one stands, the spend against it, the tokens, and the same by model; `unpriced` counts generations the catalog
+ * names no price for. */
+export type UsageSpend = Readonly<{ usd: number; tokens: Readonly<{ input: number; output: number; cached: number; reasoning: number }>; generations: number; unpriced?: number }>
+export type UsagePage = Readonly<{ budgetUsd?: number; spentUsd: number; tokens: UsageSpend["tokens"]; generations: number; unpriced?: number; models: Readonly<Record<string, UsageSpend>> }>
+
 export type WireFault = Readonly<{ fault: Readonly<{ code: string; hint?: string }> }>
 
 export const HEARTBEAT_MS = 15_000

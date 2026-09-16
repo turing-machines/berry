@@ -1,6 +1,6 @@
 import { errorMessage } from "../../../utils/errors.cjs"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import type { NoticesPage, StatePage, WireContext, WireConversation, WireInputPart, WireJson, WireBrowser } from "../../../server/wire.ts"
+import type { NoticesPage, StatePage, UsagePage, WireContext, WireConversation, WireInputPart, WireJson, WireBrowser } from "../../../server/wire.ts"
 import { Api } from "./api.ts"
 import { attentive, subscribeAttention } from "./attention"
 import { HEARTBEAT_TIMEOUT_MS } from "../../../server/wire.ts"
@@ -29,6 +29,8 @@ export type MachineHandle = Readonly<{
   older(): Promise<void>
   /** Replies after the head this client last saw with the person present. */
   notices(since?: string): Promise<NoticesPage>
+  /** What the machine's generations have cost, and the budget they stand under. */
+  usage(): Promise<UsagePage>
   browsers: readonly WireBrowser[]
   error: string | undefined
   data(address: string): string
@@ -205,6 +207,7 @@ export const useMachine = (url: string, sessid?: string): MachineHandle => {
     loadingOlder,
     older,
     notices: (since) => api.notices(since),
+    usage: () => api.usage(),
     browsers,
     error: error ?? state.failure,
     data: (address) => api.data(address),

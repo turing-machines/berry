@@ -176,10 +176,10 @@ export class ComputerTools {
 
   /** A process the machine starts for one of its own modules (a protocol connection), launched and journaled as a
    * spawned one is and held in the ledger under its id: the same process table, the same journal, the same end. */
-  async launch(id: string, command: string, signal?: AbortSignal): Promise<ProcessAttachment> {
+  async launch(id: string, command: string, signal?: AbortSignal, environment?: Readonly<Record<string, string>>): Promise<ProcessAttachment> {
     await this.#revived
     if (this.#attachments.has(id)) throw new Error(`process already stands: ${id}`)
-    const attachment = await this.#launch(id, "spawn", { command }, signal)
+    const attachment = await this.#launch(id, "spawn", { command, ...(environment === undefined ? {} : { environment }) }, signal)
     this.#attachments.set(id, attachment)
     return attachment
   }

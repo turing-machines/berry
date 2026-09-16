@@ -1,4 +1,8 @@
 import { Environment } from "../utils/env.ts"
+import { SpendMeter } from "./meter.ts"
+import { Redactor } from "../utils/redact.ts"
+import { guardGeneration, guardTools } from "../world/guard.ts"
+import type { UsagePage } from "../server/wire.ts"
 import { LogConfig, Logger, StderrSink, WireDirectory } from "../utils/log.ts"
 import { dirname, extname, join, resolve, sep } from "node:path"
 import { createRequire } from "node:module"
@@ -46,7 +50,7 @@ import { contextDescriptorAt, readContextDescriptor, routinesOf } from "../proce
 import { reference } from "../processor/references.ts"
 import { LOAD_NAME } from "../processor/tools.ts"
 import type { Json } from "../utils/json.ts"
-import { REASONING_EFFORTS, type ReasoningEffort, type Model } from "../model.ts"
+import { REASONING_EFFORTS, type ReasoningEffort, type Model, type Generation } from "../model.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 import { Mcp } from "../world/mcp.ts"
 import { Workspace } from "../world/workspace.ts"
@@ -135,10 +139,24 @@ class Runtime {
   /** The wall's ceiling: hidden reasoning one generation may spend whatever remains, in milliseconds. */
   readonly #reasoningCeilingMs: number
   #model: Model
+  /** What the machine's generations cost, off the record and priced by the catalog; the budget's wall in USD. */
+  readonly meter: SpendMeter
+  /** The guard at every door: the secrets the composition holds are marked, never written, wherever bytes enter
+   * the record, the log or a provider. */
+  readonly redactor: Redactor
+  /** The secrets file's values, by name: what an MCP server's line may name as {env:NAME}; never the machine's own. */
+  readonly #secrets: Readonly<Record<string, string | undefined>>
 
   constructor(options: CompositionOptions) {
     this.environment = new Environment(options.environment)
-    this.logger = new Logger("berry", new LogConfig(this.environment.get("LOG")), new StderrSink(this.environment.get("LOG_FILE")))
+    // The secrets file: BERRY_SECRETS, or secrets.env beside the record. Its values reach an MCP server's process by
+    // name and the guard by value; they never join the machine's environment, and the Computer never reads the file.
+    const secretsFile = resolve(this.environment.get("BERRY_SECRETS") ?? join(resolve(this.environment.get("BERRY_DIR") ?? join(ROOT, ".berry")), "secrets.env"))
+    const secrets = new Environment({})
+    secrets.load(secretsFile)
+    this.#secrets = secrets.snapshot()
+    this.redactor = Redactor.fromEnvironment(this.environment.snapshot(), this.#secrets)
+    this.logger = new Logger("berry", new LogConfig(this.environment.get("LOG")), this.redactor.sink(new StderrSink(this.environment.get("LOG_FILE"))))
     this.bind = this.environment.get("BERRY_BIND") ?? "127.0.0.1"
     this.port = this.environment.integer("BERRY_PORT", 8787)
     this.door = `http://${doorHost(this.bind)}:${this.port}`
@@ -164,10 +182,11 @@ class Runtime {
     const windows = process.platform === "win32" && options.computer === undefined
     let connected: Tool[] = []
     this.mcp = new Mcp(
-      { launch: (id, command, signal) => this.#computerTools.launch(id, command, signal), end: id => this.#computerTools.end(id) },
+      { launch: (id, command, signal, environment) => this.#computerTools.launch(id, command, signal, environment), end: id => this.#computerTools.end(id) },
       command => windows ? `& $env:BERRY_NODE $env:BERRY_MCP_CLIENT ${command}` : `"$BERRY_NODE" "$BERRY_MCP_CLIENT" ${command}`,
       () => [...connected.map(tool => tool.definition.name), ...PROCESSOR_TOOL_NAMES, CALL_NAME],
       () => performance.now(),
+      { secret: name => this.#secrets[name], variable: name => windows ? `$env:${name}` : `"$${name}"` },
     )
     const browserServer = (driver: string): string => windows
       ? `$env:BERRY_NODE $env:BERRY_BROWSER_SERVER --cdp-endpoint '${driver}' --output-dir .`
@@ -187,6 +206,7 @@ class Runtime {
     this.#memory = memory
     // The catalog is the deployment's: BERRY_CATALOG names the file, the package's own catalog is the BYOK example.
     const catalog = options.catalog ?? ModelCatalog.fromFile(this.environment.get("BERRY_CATALOG") ?? join(ROOT, "catalog", "models.yaml"))
+    this.meter = new SpendMeter(catalog, this.environment.get("BERRY_BUDGET_USD") === undefined || this.environment.get("BERRY_BUDGET_USD") === "" ? undefined : Number(this.environment.get("BERRY_BUDGET_USD")))
     this.modelNames = catalog.names("request")
     // Under a deadline the road is retried while the run has clock: a provider's outage is waited out rather than
     // faulted on with time to spare (caffe-cifar-10 2026-09-09: five server errors in 300 s, the run faulted with
@@ -256,7 +276,7 @@ class Runtime {
     const computer = options.computer ?? new HostComputer({
       root: workspace,
       ...(isolated ? { temporary } : {}),
-      hidden: [directory, join(ROOT, "..", ".env"), ...(options.computerHidden ?? [])],
+      hidden: [directory, join(ROOT, "..", ".env"), secretsFile, ...(options.computerHidden ?? [])],
       isolated,
       journal: this.environment.get("BERRY_JOURNAL_DIR") ?? join(directory, "journal"),
       journalBytes: this.environment.integer("BERRY_JOURNAL_BYTES", 64 * 1024 * 1024),
@@ -323,8 +343,7 @@ class Runtime {
       }),
     ]
     // The tool list is the surface: the seed's descriptors name what they hold, and a name the composition never
-    // offers is refused at birth; a tool the composition holds back for want of its key (web_search) is still a
-    // name, so a descriptor may declare it wherever the key stands.
+    // offers is refused at birth; web_search is a name wherever a search service stands, keyed or keyless.
     const offered: ReadonlyMap<string, ToolDefinition> = new Map([...offeredBy(connected), [WEB_SEARCH_DEFINITION.name, WEB_SEARCH_DEFINITION] as const])
     const source = readSource(join(ROOT, "seed"))
     const restored = heads.read() !== undefined
@@ -343,11 +362,10 @@ class Runtime {
     const machine = new Machine({
       memory,
       heads,
-      connected: () => this.mcp.tools,
+      connected: () => guardTools(this.redactor, this.mcp.tools),
       model: (target, registers) => {
         const live = this.#calls.select(target, registers)
-        if (live !== undefined) return live
-        const model = this.#model
+        const model = live ?? this.#model
         // The walls in the budget's unit, the governor's policy over the record's measured pace (db-wal-recovery
         // 2026-09-08: walls of 64, 43, 27, 20 and 12 s against a natural deliberation of 54 s, before the wall stood
         // above the pace).
@@ -355,7 +373,17 @@ class Runtime {
           if (this.#deadlineAt === undefined) return {}
           return walls(Math.max(0, this.#deadlineAt - performance.now()), pace(memory, registers.head) ?? 0, reserveOf(memory, registers.head) ?? returnReserveMs, { reasoningShare: this.#reasoningShare, reasoningCeilingMs: this.#reasoningCeilingMs }, wallsInARow(memory, registers.head))
         }
-        return { generate: (context, signal) => model.generate(context, signal, wall()) }
+        // The budget's wall stands before the generation, and what the generation cost joins the meter as it lands;
+        // the guard stands at the provider door, over the words and over the fault a provider echoes a key in.
+        const meter = this.meter, redactor = this.redactor
+        return { generate: async (context, signal) => {
+          meter.admit()
+          let generation: Generation
+          try { generation = await (live === undefined ? model.generate(context, signal, wall()) : live.generate(context, signal)) }
+          catch (error) { throw redactor.error(error) }
+          if (generation.usage !== undefined) meter.add(generation.usage)
+          return guardGeneration(redactor, generation)
+        } }
       },
       // The shown part of a result: above the receipt's inline bound with its own escaping, so an inline stream is never cut a second time.
       resultBytes: this.environment.integer("BERRY_RESULT_BYTES", 1024 * 1024),
@@ -375,7 +403,7 @@ class Runtime {
       // video presses the byte wall before it breaks the request, and older frames stay one read_file away.
       mediaBytes: Math.floor(contextBytes / 2),
       compaction: root => routinesOf(memory, readContextDescriptor(memory, root)).find(address => readContextDescriptor(memory, address).name === "compact"),
-      tools: connected,
+      tools: guardTools(this.redactor, connected),
       observe: diagnostics.observe,
       yield: options.yield ?? createHostYield(),
       frameSteps: this.environment.integer("BERRY_FRAME_STEPS", 256),
@@ -392,12 +420,15 @@ class Runtime {
     this.world = new World(machine, {
       maxSteps: this.environment.integer("BERRY_STEPS", 256),
       observe: diagnostics.observe,
+      redact: this.redactor,
     })
     this.liveModelNames = this.#factory.openLive === undefined ? [] : catalog.names("live")
     this.#calls = new LiveCalls(memory, this.world, voice, this.#factory.openLive === undefined ? undefined : {
       openLive: (name, options) => this.#factory.openLive!(name, options),
     })
     this.ready = started.then(async () => {
+      // The record is the meter's source: what every session's line already cost is folded once, at birth.
+      this.meter.seed(memory, this.world.sessions().map(session => session.head))
       await Promise.all([retained, this.#computerTools.revived, this.#calls.recover()])
       this.#recall = await SemanticIndex.start({
         source: {
@@ -564,6 +595,8 @@ export class Composition {
   get modelName(): string { return this.#current.modelName }
   get modelNames(): readonly string[] { return this.#current.modelNames }
   get liveModelNames(): readonly string[] { return this.#current.liveModelNames }
+  /** What this machine's generations have cost, and the budget they stand under. */
+  usage(): UsagePage { return this.#current.meter.page() }
   /** The machine's own invocations before the model's first generation; see Runtime.prelude. */
   prelude(steps: readonly PreludeStep[]): Promise<void> { return this.#current.prelude(steps) }
   get generation(): string { return this.#generation }

@@ -8,7 +8,9 @@ const row = (body: string): string => `providers:\n  openrouter:\n    protocol: 
 
 test("the package's example catalog boots the baseline and names a price and a pinned host on every router row", () => {
   const catalog = ModelCatalog.fromText(shipped)
-  assert.deepEqual(catalog.names("request"), ["minimax-m3"], "the example holds the baseline alone: the business catalog is the Cloud's")
+  assert.deepEqual(catalog.names("request"), ["minimax-m3", "claude-opus-5"], "the example holds the baseline and the direct Anthropic road: the business catalog is the Cloud's")
+  assert.equal(catalog.entry("claude-opus-5").provider.protocol, "anthropic")
+  assert.equal(catalog.entry("claude-opus-5").reasoningFloor, "low", "thinking stays on where the model runs it whatever is asked")
   for (const name of catalog.names("request")) {
     const entry = catalog.entry(name)
     assert.ok(entry.price !== undefined, `${name} names its price`)

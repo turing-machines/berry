@@ -10,6 +10,7 @@ import { contextDescriptorData, toolDefinitionAddress } from "../processor/conte
 import { Processor } from "../processor/processor.ts"
 import { decodeJson, jsonObject, type Json } from "../utils/json.ts"
 import { Address } from "../memory/address.ts"
+import { edgeSet } from "../memory/block.ts"
 import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -117,7 +118,9 @@ test("a frame offers a connection's tools where it offers the connecting tool, a
   const processor = new Processor(memory, { resultBytes: 10_000, tools: [mcp], connected: () => mcp.tools })
   const gate = toolDefinitionAddress(memory, mcp.definition)
   const text = memory.append(new TextEncoder().encode("instructions"), [])
-  const connecting = memory.append(contextDescriptorData({ name: "connecting", description: "a frame that may connect", parameters: { type: "object" } }, 0), [text, gate])
+  // The block's edges are a sorted set: the system's index is found, never assumed.
+  const edges = edgeSet([text, gate])
+  const connecting = memory.append(contextDescriptorData({ name: "connecting", description: "a frame that may connect", parameters: { type: "object" } }, edges.findIndex(edge => edge.equals(text))), edges)
   const plain = memory.append(contextDescriptorData({ name: "plain", description: "a frame without connections", parameters: { type: "object" } }, 0), [text])
   const offered = (descriptor: ReturnType<typeof memory.append>) => processor.compile(processor.origin(descriptor, appendValue(memory, {}))).tools.map(tool => tool.name)
   const withConnections = offered(connecting)

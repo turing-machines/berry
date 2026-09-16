@@ -1,5 +1,6 @@
 import { Ionicons } from "@expo/vector-icons"
 import { useEffect, useState, type ReactNode } from "react"
+import type { UsagePage } from "../../../server/wire.ts"
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native"
 import { Action, Field, Note, Panel, accountStyles } from "./account-ui.tsx"
 import { notifier } from "./notify"
@@ -30,6 +31,8 @@ export type MachineSettings = Readonly<{
   currentModel: string | null
   onSelectModel(name: string): void
   onDetails(): void
+  /** What the machine's generations have cost; absent where the machine does not meter its spend. */
+  usage?(): Promise<UsagePage>
   onServer?(server: string): void
   onResume?(): void
   onReset?(): Promise<void>
@@ -44,6 +47,14 @@ const Choice = <T,>({ value, options, onChange }: Readonly<{ value: T; options: 
     ))}
   </View>
 )
+
+/** The spend as a person reads it: dollars spent, against the budget when one stands, and the generations counted. */
+export const spendWords = (page: UsagePage): string => {
+  const dollars = (usd: number): string => usd < 0.01 && usd > 0 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(2)}`
+  const against = page.budgetUsd === undefined ? "" : ` of ${dollars(page.budgetUsd)}`
+  const unpriced = page.unpriced === undefined ? "" : `, ${page.unpriced} unpriced`
+  return `${dollars(page.spentUsd)}${against} · ${page.generations} generation${page.generations === 1 ? "" : "s"}${unpriced}`
+}
 
 const Row = ({ label, children }: Readonly<{ label: string; children: ReactNode }>) => (
   <View style={styles.row}><Text style={styles.label}>{label}</Text>{children}</View>
@@ -95,6 +106,15 @@ export const SettingsScreen = ({ appearance, machine, onDone }: Readonly<{
   const [resetting, setResetting] = useState(false)
   const [failure, setFailure] = useState<string>()
   const [permission, setPermission] = useState(notifier.permission())
+  // The spend is read when the advanced panel opens: a page of the record, never a guess kept in the client.
+  const [spend, setSpend] = useState<UsagePage | "unmetered">()
+  const usage = machine?.usage
+  useEffect(() => {
+    if (!advanced || usage === undefined) return
+    let stale = false
+    usage().then(page => { if (!stale) setSpend(page) }).catch(() => { if (!stale) setSpend("unmetered") })
+    return () => { stale = true }
+  }, [advanced, usage])
   // Turning notices on is the gesture a browser needs to ask; the shell and a phone answer for themselves.
   const enableNotify = async (value: boolean): Promise<void> => {
     appearance.onNotify(value)
@@ -145,6 +165,7 @@ export const SettingsScreen = ({ appearance, machine, onDone }: Readonly<{
                 </Pressable>
               ))}
             </ScrollView>}
+            {spend !== undefined && spend !== "unmetered" && <Row label="AI spend"><Text numberOfLines={1} style={styles.value}>{spendWords(spend)}</Text></Row>}
             <Row label="Machine details"><Pressable accessibilityRole="button" accessibilityLabel="Show machine details" onPress={() => { onDone(); machine.onDetails() }} style={styles.mode}><Text style={styles.link}>Show</Text></Pressable></Row>
             {machine.onResume && <Row label="Continue paused work"><Pressable accessibilityRole="button" accessibilityLabel="Resume machine" onPress={() => { onDone(); machine.onResume?.() }} style={styles.mode}><Text style={styles.link}>Resume</Text></Pressable></Row>}
           </Panel>}

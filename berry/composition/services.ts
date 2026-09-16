@@ -1,6 +1,7 @@
 import { ModelFactory, type ModelFactoryOptions } from "../adapters/models/model-factory.ts"
 import type { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import { SerperSearch } from "../adapters/web/serper-search.ts"
+import { DuckDuckGoSearch } from "../adapters/web/duckduckgo-search.ts"
 import { RemoteSearch } from "../adapters/web/remote-search.ts"
 import type { Search } from "../world/search.ts"
 import type { Embedder } from "../world/embedding.ts"
@@ -28,9 +29,9 @@ export class Services {
     else if (search.mode === "cloud") this.search = new RemoteSearch(`${cloudGateway(search)}/search`, search.token, fetch)
     else if (search.mode === "self-host") this.search = new RemoteSearch(search.endpoint, search.key, fetch)
     else {
+      // A key buys the paid engine; without one the machine still searches, through the engine that needs none.
       const key = search.environment.SERPER_API_KEY
-      if (!key && access.search) throw new Error("search BYOK key is required")
-      this.search = key ? new SerperSearch({ key, fetch, timeoutMs: 30_000, maxBytes: 1_048_576 }) : undefined
+      this.search = key ? new SerperSearch({ key, fetch, timeoutMs: 30_000, maxBytes: 1_048_576 }) : new DuckDuckGoSearch({ fetch, timeoutMs: 30_000, maxBytes: 1_048_576 })
     }
   }
   models(options: Omit<ModelFactoryOptions, "catalog" | "authority" | "fetch">): ModelFactory {

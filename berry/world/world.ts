@@ -1,5 +1,6 @@
 import { errorMessage } from "../utils/errors.cjs"
 import { observeSafely } from "../utils/observation.ts"
+import type { Redactor } from "../utils/redact.ts"
 import type { Address } from "../memory/address.ts"
 import type { Block } from "../memory/block.ts"
 import type { Bundle } from "../memory/bundle.ts"
@@ -23,6 +24,8 @@ export type WorldOptions = Readonly<{
   maxSteps: number
   observe?: (event: WorldTrace) => void
   fault?: (error: unknown) => void
+  /** The guard at the input door: a person's words and text attachments hold the marks of the secrets they carried. */
+  redact?: Pick<Redactor, "text" | "bytes">
 }>
 
 
@@ -32,6 +35,7 @@ export class World {
   readonly #maxSteps: number
   readonly #observe: ((event: WorldTrace) => void) | undefined
   readonly #fault: (error: unknown) => void
+  readonly #redact: Pick<Redactor, "text" | "bytes"> | undefined
   readonly #activity = new Set<(busy: boolean) => void>()
   #active: Readonly<{ controller: AbortController; result: Promise<RunResult> }> | undefined
   #failure: string | undefined
@@ -60,6 +64,18 @@ export class World {
     this.#maxSteps = options.maxSteps
     this.#observe = observeSafely(options.observe)
     this.#fault = observeSafely(options.fault) ?? (() => undefined)
+    this.#redact = options.redact
+  }
+
+  /** Text parts and text attachments through the guard; a picture or a document of another kind stands as given. */
+  #guarded(content: InputContent): InputContent {
+    const redact = this.#redact
+    if (redact === undefined) return content
+    return content.map(part => {
+      if (part.kind === "text") { const text = redact.text(part.text); return text === part.text ? part : { ...part, text } }
+      if (part.kind === "data" && "data" in part && (/^text\//.test(part.mediaType) || /^application\/(json|x-ndjson|xml|yaml|x-yaml|toml)$/.test(part.mediaType))) { const data = redact.bytes(part.data); return data === part.data ? part : { ...part, data } }
+      return part
+    })
   }
 
   get head(): Address {
@@ -147,17 +163,19 @@ export class World {
   }
 
   /** Acceptance is the durable input event, independent of its subsequent execution. */
-  async accept(content: InputContent, options: InputOptions = {}): Promise<Address> {
+  async accept(given: InputContent, options: InputOptions = {}): Promise<Address> {
     this.#admit()
     const metadata = inputOptions(options)
+    const content = this.#guarded(given)
     const head = await this.#accepted(() => this.#machine.input(content, metadata), metadata.wake !== false)
     this.#observe?.({ kind: "world.input", head: head.toString() })
     return head
   }
 
-  async acceptTo(identity: Address, content: InputContent, options: InputOptions = {}): Promise<Address> {
+  async acceptTo(identity: Address, given: InputContent, options: InputOptions = {}): Promise<Address> {
     this.#admit()
     const metadata = inputOptions(options)
+    const content = this.#guarded(given)
     const delivered = await this.#accepted(() => this.#machine.inputTo(identity, content, metadata), metadata.wake !== false)
     this.#observe?.({ kind: "world.input", head: this.#machine.head.toString() })
     return delivered

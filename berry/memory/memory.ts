@@ -27,6 +27,11 @@ export class Memory {
     this.#observe = observeSafely(observe)
   }
 
+  /** The storage and observer this memory stands over, for a view of the same record: the guard's, whose append
+   * redacts. A view is another Memory over the same bytes, never a second record. */
+  get storage(): ByteStorage { return this.#storage }
+  get observer(): MemoryObserver | undefined { return this.#observe }
+
   append(data: Uint8Array, edges: Iterable<Address>): Address {
     const block = new Block(data, edges)
     const bytes = block.bytes()

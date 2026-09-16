@@ -2,6 +2,7 @@ import type { Logger, WireSink } from "../../utils/log.ts"
 import type { ModelCatalog } from "./model-catalog.ts"
 import type { Model, ReasoningEffort, LiveOptions, LiveSession } from "../../model.ts"
 import { ResponsesModel } from "./responses/responses-model.ts"
+import { AnthropicModel } from "./anthropic/anthropic-model.ts"
 import { ModelScheduler } from "./model-scheduler.ts"
 import { MiniMaxResponsesDialect } from "./minimax/minimax-responses.ts"
 import { MiMoResponsesDialect } from "./xiaomi/mimo-responses.ts"
@@ -62,7 +63,8 @@ export class ModelFactory {
       ...(this.#options.log === undefined ? {} : { log: this.#options.log }),
       ...(this.#options.wire === undefined ? {} : { wire: this.#options.wire }),
     }
-    const model = new ResponsesModel({ ...options, provider: entry.provider.protocol,
+    const { upstream: _upstream, authentication: _authentication, ...direct } = options
+    const model: Model = entry.provider.protocol === "anthropic" ? new AnthropicModel(direct) : new ResponsesModel({ ...options, provider: entry.provider.protocol,
       ...(entry.provider.protocol === "openrouter" && entry.wire.startsWith("minimax/") ? { dialect: new MiniMaxResponsesDialect() }
         : entry.provider.protocol === "openrouter" && entry.wire.startsWith("xiaomi/") ? { dialect: new MiMoResponsesDialect() } : {}),
     })

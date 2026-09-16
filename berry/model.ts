@@ -58,7 +58,9 @@ export type Continuation = Readonly<{ data: Uint8Array; mediaType: string }>
  * model itself measured it. */
 /** The provider's own count of a generation: input and output tokens; of the input, the tokens the provider served
  * from its cache, and of the output, the tokens of hidden reasoning, each when the provider says so. */
-export type Usage = Readonly<{ input: number; output: number; cached?: number; reasoning?: number }>
+export type Usage = Readonly<{ input: number; output: number; cached?: number; reasoning?: number
+  /** The wire id of the model that produced it, so the record prices its own generations. */
+  model?: string }>
 
 export type Generation = Readonly<{
   items: readonly GenerationItem[]

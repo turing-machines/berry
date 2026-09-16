@@ -6,7 +6,7 @@ import { isJsonObject, type Json } from "../../../utils/json.ts"
 import type { Logger, WireSink } from "../../../utils/log.ts"
 import { REASONING_EFFORTS, contextInstructions, type AddressFormat, type ReasoningEffort, type Context, type Generation, type Model, type GenerationOptions, REASONING_WALL_REASON, REASONING_WALL_CAUSE, ModelUnavailable } from "../../../model.ts"
 import { assertRequestBytes, responsesGeneration, responsesInput, responsesTool, ResponsesError, type ResponsesIdentity, GENERATION_WALL, STREAM_IDLE } from "./responses-codec.ts"
-import { observeGeneration } from "../model-diagnostics.ts"
+import { observeGeneration, type GenerationExchange } from "../model-diagnostics.ts"
 import { ResponsesMedia } from "./responses-media.ts"
 import type { ModalityDefinition } from "../../../model.ts"
 import { ResponsesDialect } from "./responses-dialect.ts"
@@ -98,12 +98,19 @@ const brokenTransport = (error: unknown): boolean => {
 }
 
 /** The provider's own token count rides the generation: the fill of the model's window, measured by the model. */
-const withUsage = (generation: Generation, completion: Response): Generation => {
+const withUsage = (generation: Generation, completion: Response, model: string): Generation => {
   if (completion.usage == null) return generation
   const cached = completion.usage.input_tokens_details?.cached_tokens
   const reasoning = completion.usage.output_tokens_details?.reasoning_tokens
-  return { ...generation, usage: { input: completion.usage.input_tokens, output: completion.usage.output_tokens, ...(Number.isSafeInteger(cached) && cached >= 0 ? { cached } : {}), ...(Number.isSafeInteger(reasoning) && reasoning >= 0 ? { reasoning } : {}) } }
+  return { ...generation, usage: { input: completion.usage.input_tokens, output: completion.usage.output_tokens, ...(Number.isSafeInteger(cached) && cached >= 0 ? { cached } : {}), ...(Number.isSafeInteger(reasoning) && reasoning >= 0 ? { reasoning } : {}), model } }
 }
+
+/** The exchange in the fold's words: the completion's identity and status, each call's raw argument bytes, the count. */
+const responsesExchange = (completion: Response): GenerationExchange => ({
+  id: completion.id, status: completion.status, incomplete: completion.incomplete_details?.reason,
+  calls: (completion.output ?? []).flatMap(item => item.type === "function_call" ? [{ tool: item.name, argumentBytes: Buffer.byteLength(item.arguments) }] : []),
+  ...(completion.usage == null ? {} : { usage: { inputTokens: completion.usage.input_tokens, outputTokens: completion.usage.output_tokens, totalTokens: completion.usage.total_tokens, cachedTokens: completion.usage.input_tokens_details?.cached_tokens, reasoningTokens: completion.usage.output_tokens_details?.reasoning_tokens } }),
+})
 
 const retryReason = (error: unknown, provider: ResponsesIdentity["provider"]): "route" | "rate" | "server" | "connection" | undefined => {
   if (error instanceof OpenAI.APIError && isJsonObject(error.error) && error.error["retryable"] === false) return undefined
@@ -161,7 +168,6 @@ export class ResponsesModel implements Model {
     const options = this.#options
     // One logical generation, including transport retries. No identity is reused by a new generation; a replay the
     // gateway cannot resolve (its first attempt's outcome unknown, left to recovery) continues under a fresh one.
-    let operation = randomUUID()
     const dialect = this.#dialect.bind(context.tools)
     const requested = generation?.reasoningEffort ?? options.reasoningEffort
     // A protocol is not a capability. Unknown floors cannot establish that
@@ -170,6 +176,15 @@ export class ResponsesModel implements Model {
       : options.reasoningFloor !== undefined && REASONING_EFFORTS.indexOf(requested) < REASONING_EFFORTS.indexOf(options.reasoningFloor) ? options.reasoningFloor
       : generation?.reasoningEffort === "none" && options.reasoningFloor === undefined ? undefined : requested
     return observeGeneration({ ...options, context, ...(signal === undefined ? {} : { signal }) }, async (fetch, log) => {
+      const { completion, generation: made } = await this.#attempts(context, fetch, log, signal, generation, dialect, requested, reasoningEffort)
+      return { exchange: responsesExchange(completion), generation: made }
+    })
+  }
+
+  async #attempts(context: Context, fetch: typeof globalThis.fetch, log: Logger, signal: AbortSignal | undefined, generation: GenerationOptions | undefined, dialect: ResponsesDialect, requested: ReasoningEffort | undefined, reasoningEffort: ReasoningEffort | undefined): Promise<Readonly<{ completion: Response; generation: Generation }>> {
+    const options = this.#options
+    let operation = randomUUID()
+    {
       log.debug("model.reasoning.effort", { requested: requested ?? "default", applied: reasoningEffort ?? "default", floor: options.reasoningFloor ?? "unknown" })
       const request: ResponseCreateParamsNonStreaming & Readonly<{ provider?: Readonly<{ order: readonly string[]; allow_fallbacks: false }> }> = {
         model: options.model, instructions: contextInstructions(context, options.addressFormat), input: responsesInput(context, this.#identity, options.addressFormat, dialect),
@@ -201,7 +216,7 @@ export class ResponsesModel implements Model {
           const clocked = generation?.reasoningWallMs !== undefined || generation?.generationWallMs !== undefined
           if (options.reasoningWall !== undefined || options.streamIdleMs !== undefined || clocked) return await this.#walled(client, request, clocked ? { ms: generation?.reasoningWallMs, totalMs: generation?.generationWallMs } : { chars: options.reasoningWall }, log, signal, started, operation, dialect)
           const completion = await client.responses.create(request, requestOptions)
-          return { completion, generation: withUsage(responsesGeneration(this.#identity, completion, dialect), completion) }
+          return { completion, generation: withUsage(responsesGeneration(this.#identity, completion, dialect), completion, options.model) }
         } catch (error) {
           if (signal?.aborted === true) throw error
           const unresolved = error instanceof OpenAI.APIError && error.status === 409 && isJsonObject(error.error) && error.error["code"] === "operation_unresolved"
@@ -216,7 +231,7 @@ export class ResponsesModel implements Model {
           await delay(waitMs, undefined, signal === undefined ? undefined : { signal })
         }
       }
-    })
+    }
   }
 
   /** One streamed generation under the walls. The final event carries the whole response, read by the same codec as
@@ -325,7 +340,7 @@ export class ResponsesModel implements Model {
       for (const timer of timers) clearTimeout(timer)
       clearTimeout(idle!)
     }
-    if (final !== undefined) return { completion: final, generation: withUsage(responsesGeneration(this.#identity, final, dialect), final) }
+    if (final !== undefined) return { completion: final, generation: withUsage(responsesGeneration(this.#identity, final, dialect), final, this.#identity.model) }
     if (fell === "reasoning") return reasoningWalled()
     if (fell === "generation" || fell === "idle") return generationWalled(fell === "idle" ? STREAM_IDLE : GENERATION_WALL)
     streamEnd("ended")

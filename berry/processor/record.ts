@@ -108,7 +108,7 @@ const eventJson = (event: Event, edges: readonly Address[]): Json => {
   const edge = indexer(edges)
   const continuation = (event.kind === "output" || event.kind === "return") && event.continuation !== undefined
     ? { continuation: contentJson(event.continuation, edge) } : {}
-  const usage = (event.kind === "output" || event.kind === "return" || event.kind === "rejection") && event.usage !== undefined ? { usage: { input: event.usage.input, output: event.usage.output, ...(event.usage.cached === undefined ? {} : { cached: event.usage.cached }), ...(event.usage.reasoning === undefined ? {} : { reasoning: event.usage.reasoning }) } } : {}
+  const usage = (event.kind === "output" || event.kind === "return" || event.kind === "rejection") && event.usage !== undefined ? { usage: { input: event.usage.input, output: event.usage.output, ...(event.usage.cached === undefined ? {} : { cached: event.usage.cached }), ...(event.usage.reasoning === undefined ? {} : { reasoning: event.usage.reasoning }), ...(event.usage.model === undefined ? {} : { model: event.usage.model }) } } : {}
   switch (event.kind) {
     case "origin": return { event: "origin", target: edge(event.target), argument: edge(event.argument), ...(event.parent === undefined ? {} : { parent: edge(event.parent) }) }
     case "frame": return { event: "frame", request: edge(event.request), slot: event.slot }
@@ -166,7 +166,9 @@ const parseUsage = (value: Json | undefined): Readonly<{ usage?: Usage }> => {
     if (!Number.isSafeInteger(value) || (value as number) < 0) throw new Error(`usage.${key} must be a non-negative integer`)
     return { [key]: value as number }
   }
-  return { usage: { input: input as number, output: output as number, ...detail("cached"), ...detail("reasoning") } }
+  const model = held["model"]
+  if (model !== undefined && (typeof model !== "string" || model === "" || model.length > 256)) throw new Error("usage.model must be the wire id of the model")
+  return { usage: { input: input as number, output: output as number, ...detail("cached"), ...detail("reasoning"), ...(model === undefined ? {} : { model: model as string }) } }
 }
 
 const parseContinuation = (value: Json | undefined, edges: readonly Address[]): Readonly<{ continuation?: Data }> => {

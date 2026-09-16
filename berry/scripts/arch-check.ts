@@ -103,6 +103,7 @@ for (const file of files("adapters/web")) {
   if (file === "adapters/web/public-http.ts") { adapter(file, node); continue }
   if (file === "adapters/web/link-previews.ts") { adapter(file, target => utility(target) || ["htmlparser2", "server/link-preview.ts", "server/wire.ts", "adapters/web/public-http.ts", "adapters/web/oembed.ts"].includes(target)); continue }
   if (file === "adapters/web/oembed.ts") { adapter(file, target => utility(target) || target === "adapters/web/public-http.ts"); continue }
+  if (file === "adapters/web/duckduckgo-search.ts") { adapter(file, target => utility(target) || ["htmlparser2", "world/search.ts"].includes(target)); continue }
   adapter(file, target => utility(target) || target.startsWith("adapters/web/") || target.startsWith("memory/") || target.startsWith("processor/")
     || ["model.ts", "world/files.ts", "world/search.ts", "html-to-text"].includes(target))
 }
@@ -142,8 +143,10 @@ for (const file of modelAdapters) {
     if (file.startsWith(`${models}gemini/`)) return target.startsWith(`${models}gemini/`) || target === "@google/genai"
       || (file.endsWith("live-session.ts") && target === "node:crypto")
       || ([`${models}gemini/live-worker.ts`, `${models}gemini/live-connection.ts`].includes(file) && target === "node:worker_threads")
+    if (file.startsWith(`${models}anthropic/`)) return target.startsWith(`${models}anthropic/`) || target === "@anthropic-ai/sdk" || target.startsWith("@anthropic-ai/sdk/")
+      || [`${models}generation-cuts.ts`, `${models}model-diagnostics.ts`, `${models}responses/retry-backoff.ts`, "node:timers/promises"].includes(target)
     if (file.startsWith(`${models}responses/`)) return target.startsWith(`${models}responses/`)
-      || target === `${models}model-diagnostics.ts` || target === "openai" || target.startsWith("openai/")
+      || target === `${models}model-diagnostics.ts` || target === `${models}generation-cuts.ts` || target === "openai" || target.startsWith("openai/")
       || (file.endsWith("responses-model.ts") && ["node:timers/promises", "node:crypto"].includes(target))
     if (file === `${models}minimax/minimax-responses.ts` || file === `${models}xiaomi/mimo-responses.ts`) return target === `${models}responses/responses-dialect.ts`
     return file === `${models}model-diagnostics.ts` && target.startsWith("openai/")

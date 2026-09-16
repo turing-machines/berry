@@ -83,14 +83,32 @@ export class McpConnection {
 /** What the connection manager needs of the Computer base: a process it starts for itself, held in the ledger under its
  * id, and the ordinary end of one. No second process table. */
 export type ConnectionProcesses = Readonly<{
-  launch(id: string, command: string, signal?: AbortSignal): Promise<ProcessAttachment>
+  launch(id: string, command: string, signal?: AbortSignal, environment?: Readonly<Record<string, string>>): Promise<ProcessAttachment>
   end(id: string): Promise<Observation>
+}>
+
+/** What a connection may name of the composition: a secret by its name in the secrets file, and the shell's own
+ * spelling of a variable, so the server's line carries the name and the process's environment the value. */
+export type ConnectionSecrets = Readonly<{
+  secret?: (name: string) => string | undefined
+  variable?: (name: string) => string
+}>
+
+/** The placeholder a server's line or environment names a secret by: the name in the secrets file, never the value. */
+const PLACEHOLDER = /\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g
+
+export type ConnectOptions = Readonly<{
+  /** Values for the server's process by name; a value may be a placeholder. */
+  environment?: Readonly<Record<string, string>>
+  /** Only the tools the server declares read-only (annotations.readOnlyHint) are bound; the rest stay unbound. */
+  readOnly?: boolean
 }>
 
 type Connection = Readonly<{
   id: string
   name: string
   command: string
+  readOnly: boolean
   attachment: ProcessAttachment
   link: McpConnection
   catalog: Address
@@ -114,25 +132,29 @@ export class Mcp implements Tool {
   readonly #line: (command: string) => string
   readonly #reserved: () => Iterable<string>
   readonly #clock: () => number
+  readonly #secrets: ConnectionSecrets
   readonly #connections = new Map<string, Connection>()
   readonly #effects = new Map<string, Promise<Address>>()
   readonly definition = {
     name: "mcp",
-    description: "Connect an MCP server to this machine or disconnect one. connect starts the server from its shell line through the installed MCP client, records its catalog and offers every tool of the server by name, in this frame and every frame that offers mcp, for as long as the connection stands; the receipt names the connection, the catalog Block and the tools bound. disconnect ends the connection and its process; its tools are offered no more. list names the standing connections. A browser opened with the browser tool connects its automation itself.",
+    description: "Connect an MCP server to this machine or disconnect one. connect starts the server from its shell line through the installed MCP client, records its catalog and offers every tool of the server by name, in this frame and every frame that offers mcp, for as long as the connection stands; the receipt names the connection, the catalog Block and the tools bound. A secret the server needs (a token, a key) is never written in the line or in the record: it is named as {env:NAME} in command or in environment, and the value comes from the person's secrets file, which this machine does not read; when the name is not there, the receipt says so, and the person adds it. disconnect ends the connection and its process; its tools are offered no more. list names the standing connections. A browser opened with the browser tool connects its automation itself.",
     parameters: { type: "object", required: ["action"], additionalProperties: false, properties: {
       action: { enum: ["connect", "disconnect", "list"] },
-      command: { type: "string", description: "connect: the server's own shell line, as its documentation gives it; the installed client is put in front of it" },
+      command: { type: "string", description: "connect: the server's own shell line, as its documentation gives it; the installed client is put in front of it. A secret is named {env:NAME}, never written" },
       name: { type: "string", description: "connect: a short name for the connection" },
+      environment: { type: "object", additionalProperties: { type: "string" }, description: "connect: variables for the server's process; a secret's value is {env:NAME}" },
+      readOnly: { type: "boolean", description: "connect: bind only the tools the server declares read-only; a server that can change things outside this machine is connected read-only unless the person asked for its changes" },
       connection: { type: "string", description: "disconnect: the connection to end" },
       timeoutMs: { type: "integer", minimum: 1, maximum: 300_000 },
     } },
   } as const
 
-  constructor(processes: ConnectionProcesses, line: (command: string) => string, reserved: () => Iterable<string>, clock: () => number) {
+  constructor(processes: ConnectionProcesses, line: (command: string) => string, reserved: () => Iterable<string>, clock: () => number, secrets: ConnectionSecrets = {}) {
     this.#processes = processes
     this.#line = line
     this.#reserved = reserved
     this.#clock = clock
+    this.#secrets = secrets
   }
 
   /** The tools of the standing connections, as they stand: a connection whose process ended or whose link closed
@@ -143,7 +165,7 @@ export class Mcp implements Tool {
 
   list(): Json {
     return [...this.#connections.values()].map(connection => ({
-      connection: connection.id, name: connection.name, catalog: reference(connection.catalog),
+      connection: connection.id, name: connection.name, catalog: reference(connection.catalog), ...(connection.readOnly ? { readOnly: true } : {}),
       standing: !connection.link.closed && !connection.attachment.exited, tools: connection.tools.map(tool => tool.definition.name),
     }))
   }
@@ -159,7 +181,7 @@ export class Mcp implements Tool {
 
   async #execute(memory: Memory, invocation: ToolInvocation, id: string, signal?: AbortSignal): Promise<Address> {
     const args = argumentObject(memory, invocation.argument, this.definition)
-    exactArguments(args, ["action"], ["command", "name", "connection", "timeoutMs"], "mcp")
+    exactArguments(args, ["action"], ["command", "name", "connection", "timeoutMs", "environment", "readOnly"], "mcp")
     const timeout = args["timeoutMs"]
     if (timeout !== undefined && (!Number.isSafeInteger(timeout) || (timeout as number) < 1 || (timeout as number) > 300_000)) throw new Error("mcp.timeoutMs must be in 1..300000")
     if (args["action"] === "list") return appendValue(memory, this.list())
@@ -170,20 +192,48 @@ export class Mcp implements Tool {
     if (args["action"] !== "connect") throw new Error("mcp.action is connect, disconnect or list")
     if (typeof args["command"] !== "string" || args["command"].trim() === "") throw new Error("mcp.connect takes the server's shell line as command")
     const name = typeof args["name"] === "string" && args["name"].trim() !== "" ? args["name"] : "mcp"
-    return appendValue(memory, await this.connect(memory, id, args["command"], name, Math.min((timeout as number | undefined) ?? CONNECT_TIMEOUT_MS, invocation.remainingMs ?? Infinity), signal))
+    const environment = args["environment"]
+    if (environment !== undefined && (!isJsonObject(environment) || Object.values(environment).some(value => typeof value !== "string"))) throw new Error("mcp.environment must be a string map")
+    if (args["readOnly"] !== undefined && typeof args["readOnly"] !== "boolean") throw new Error("mcp.readOnly is a boolean")
+    const options: ConnectOptions = { ...(environment === undefined ? {} : { environment: environment as Readonly<Record<string, string>> }), ...(args["readOnly"] === undefined ? {} : { readOnly: args["readOnly"] as boolean }) }
+    return appendValue(memory, await this.connect(memory, id, args["command"], name, Math.min((timeout as number | undefined) ?? CONNECT_TIMEOUT_MS, invocation.remainingMs ?? Infinity), signal, options))
+  }
+
+  /** The placeholders of a line and its environment resolved: each {env:NAME} becomes the shell's own reference to
+   * NAME, and NAME rides the process's environment with the secret's value. The record keeps the placeholders; an
+   * unknown name is a fault that teaches where the value goes. */
+  #resolve(command: string, environment: Readonly<Record<string, string>>): Readonly<{ line: string; environment: Readonly<Record<string, string>> }> {
+    const resolved: Record<string, string> = {}
+    const named = (name: string): string => {
+      const value = this.#secrets.secret?.(name)
+      if (value === undefined) throw new Error(`mcp.connect: {env:${name}} names no secret of this composition. A secret is a line NAME=value in the person's secrets file (BERRY_SECRETS, secrets.env beside the record), which this machine never reads: ask the person to add ${name} there, then connect again`)
+      resolved[name] = value
+      return (this.#secrets.variable ?? (held => `"$${held}"`))(name)
+    }
+    const line = command.replace(PLACEHOLDER, (_, name: string) => named(name))
+    for (const [name, value] of Object.entries(environment)) {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error(`mcp.environment names a variable as a shell does: ${name} is not one`)
+      const whole = /^\{env:([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(value)
+      if (whole !== null) { named(whole[1]!); resolved[name] = resolved[whole[1]!]! }
+      else if (PLACEHOLDER.test(value)) { PLACEHOLDER.lastIndex = 0; throw new Error(`mcp.environment.${name}: a secret's value is the whole placeholder, {env:NAME}, not part of a longer value`) }
+      else resolved[name] = value
+    }
+    return { line, environment: resolved }
   }
 
   /** Start the server behind the installed client, read its catalog, record it and bind its tools. The process is the
    * connection's id; a connection that fails to stand leaves no process behind. */
-  async connect(memory: Memory, id: string, command: string, name: string, timeoutMs = CONNECT_TIMEOUT_MS, signal?: AbortSignal): Promise<Json> {
+  async connect(memory: Memory, id: string, command: string, name: string, timeoutMs = CONNECT_TIMEOUT_MS, signal?: AbortSignal, options: ConnectOptions = {}): Promise<Json> {
     if (this.#connections.has(id)) throw new Error(`connection already stands: ${id}`)
     if (!/^[A-Za-z0-9_-]{1,32}$/.test(name)) throw new Error("mcp connection name is 1 to 32 letters, digits, _ or -")
     const timeout = Math.max(1, Math.floor(Math.min(timeoutMs, 300_000)))
+    const readOnly = options.readOnly === true
+    const resolved = this.#resolve(command, options.environment ?? {})
     // The connection's process lives as long as the connection, never as long as the run that made it: the run's
     // cancellation bounds the handshake alone, and a handshake it cuts ends the process (2026-09-16: a prelude's
     // settle run ended right after the browser opened, and the page's automation went down with the run).
     signal?.throwIfAborted()
-    const attachment = await this.#processes.launch(id, this.#line(command))
+    const attachment = await this.#processes.launch(id, this.#line(resolved.line), undefined, Object.keys(resolved.environment).length === 0 ? undefined : resolved.environment)
     const link = new McpConnection({ write: (...args) => attachment.write(...args), observe: (...args) => attachment.observe(...args), stop: () => this.#processes.end(id) }, this.#clock)
     let reply: Json
     try { reply = await link.request(`${id}:catalog`, { catalog: true }, timeout, signal) }
@@ -207,16 +257,18 @@ export class Mcp implements Tool {
           parameters: isJsonObject(entry["inputSchema"]) ? entry["inputSchema"] : { type: "object" },
         }, `${name} tool ${declaredName}`)
         if (reserved.has(definition.name)) throw new Error("the name is taken by a tool of this machine or of a standing connection")
+        if (readOnly && !(isJsonObject(entry["annotations"]) && entry["annotations"]["readOnlyHint"] === true)) throw new Error("the connection is read-only and the server does not declare this tool read-only (annotations.readOnlyHint)")
         reserved.add(definition.name)
         tools.push(this.#tool(id, definition))
       } catch (error) {
         unbound.push({ name: declaredName, reason: error instanceof Error ? error.message : String(error) })
       }
     }
-    const catalog = appendValue(memory, { connection: id, name, command, tools: declared })
-    const connection: Connection = Object.freeze({ id, name, command, attachment, link, catalog, tools: Object.freeze(tools), unbound: Object.freeze(unbound) })
+    // The record keeps the line and the environment as the model wrote them: placeholders, never values.
+    const catalog = appendValue(memory, { connection: id, name, command, ...(options.environment === undefined ? {} : { environment: options.environment }), ...(readOnly ? { readOnly: true } : {}), tools: declared })
+    const connection: Connection = Object.freeze({ id, name, command, readOnly, attachment, link, catalog, tools: Object.freeze(tools), unbound: Object.freeze(unbound) })
     this.#connections.set(id, connection)
-    return { connection: id, name, process: id, catalog: reference(catalog), tools: tools.map(tool => tool.definition.name), ...(unbound.length === 0 ? {} : { unbound }) }
+    return { connection: id, name, process: id, catalog: reference(catalog), ...(readOnly ? { readOnly: true } : {}), tools: tools.map(tool => tool.definition.name), ...(unbound.length === 0 ? {} : { unbound }) }
   }
 
   async disconnect(id: string): Promise<Json> {

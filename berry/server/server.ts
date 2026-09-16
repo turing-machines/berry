@@ -34,7 +34,7 @@ import type { Casts } from "../world/cast.ts"
 import type { CallHost } from "../world/call.ts"
 import type { MediaPeers } from "../world/media.ts"
 import { CallSocket } from "./call-socket.ts"
-import { HEARTBEAT_MS, type Notification, type StatePage, type TracePage, type WireContext, type WireTraceContentItem, type WireTraceEvent, type WireTraceItem } from "./wire.ts"
+import { HEARTBEAT_MS, type Notification, type StatePage, type TracePage, type WireContext, type WireTraceContentItem, type WireTraceEvent, type WireTraceItem, type UsagePage } from "./wire.ts"
 
 export type ModelSelectionPort = Readonly<{
   current(): string
@@ -53,6 +53,8 @@ export type ServerOptions = Readonly<{
   casts?: Casts
   calls?: CallHost
   media?: MediaPeers
+  /** What the machine's generations have cost, where the host meters spend without a composed runtime. */
+  usage?: () => UsagePage
 }> & (Readonly<{ world: World; runtime?: never }> | Readonly<{ world?: never; runtime: RuntimePort }>)
 
 /** Composed lifecycle; transport never owns a directory or account. */
@@ -68,6 +70,8 @@ type RuntimePort = Readonly<{
   updating?: boolean
   reset(): Promise<void>
   media?: MediaPeers
+  /** What the machine's generations have cost, and the budget they stand under. */
+  usage?(): UsagePage
 }> & Partial<CallHost>
 
 /** The wall-time span a session's own record shows: its first and last admission clocks. The record has no
@@ -569,6 +573,12 @@ export class BerryServer {
     }
     if (route === "GET /sessions") {
       answer(response, 200, this.#sessions(), { "cache-control": "no-store" })
+      return
+    }
+    if (route === "GET /usage") {
+      const usage = this.#options.runtime?.usage ?? this.#options.usage
+      if (usage === undefined) { fault(response, 404, "usage_absent", "this machine does not meter its spend"); return }
+      answer(response, 200, usage(), { "cache-control": "no-store" })
       return
     }
     if (route === "GET /notices") {

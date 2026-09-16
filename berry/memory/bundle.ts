@@ -55,6 +55,12 @@ export const exportBundle = (memory: Memory, root: Address): Bundle => {
 
 export const importBundle = (memory: Memory, bundle: Bundle): Address => {
   const decoded = parse(bundle)
-  for (const block of decoded.blocks) memory.append(block.data(), block.edges)
+  for (const block of decoded.blocks) {
+    // A bundle's block stands at its own address or not at all: a memory that changes bytes on the way in (the
+    // guard marking a secret the text carried) leaves the root's edges pointing at nothing, so the import refuses
+    // whole and says why, instead of a descriptor whose reading later finds an edge that does not stand.
+    const stored = memory.append(block.data(), block.edges)
+    if (!stored.equals(block.address)) throw new Error(`bundle block ${block.address} was not stored as given: its bytes changed on the way in (a secret the guard marked, which a bundle may not carry)`)
+  }
   return decoded.root
 }

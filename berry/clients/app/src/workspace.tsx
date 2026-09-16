@@ -223,6 +223,7 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
                   server, models: machine.models, currentModel: machine.currentModel,
                   onSelectModel: (name) => void machine.selectModel(name),
                   onDetails: () => show({ kind: "state" }),
+                  usage: machine.usage,
                   ...(!machine.busy && machine.status !== "terminal" ? { onResume: () => void machine.resume() } : {}),
                   ...(!HOST_ENDPOINT && !endpoint ? { onServer: (value: string) => setUi((held) => ({ ...held, server: value === DEFAULT_URL ? "" : value })) } : {}),
                   ...(machine.generation ? { onReset: machine.reset } : {}),

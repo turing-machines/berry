@@ -131,7 +131,7 @@ export const runInspection = async (options: Readonly<{
     const head = importBundle(restored, bundle)
     assert.deepEqual(new Processor(restored, { resultBytes: limits.resultBytes }).compile(head), machine.compile())
   } catch (error) { replay = false; errors.push(errorMessage(error)) }
-  const tokens = (field: keyof Usage): number | null => usage.length === 0 || usage.some(item => item[field] === undefined)
+  const tokens = (field: "input" | "output" | "cached" | "reasoning"): number | null => usage.length === 0 || usage.some(item => item[field] === undefined)
     ? null : usage.reduce((total, item) => total + item[field]!, 0)
   const summary = {
     scenario: options.scenario, mode: options.mode, size: options.size, run: options.run,

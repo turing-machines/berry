@@ -120,3 +120,33 @@ test("web_fetch bounds bodies and records unreachable doors as data", async () =
   const head = decodeJson(memory.get(await denied.execute(memory, invocation(memory, denied, argumentsFor(memory, { url: "https://example.test/missing", method: "HEAD" }))))!.data())
   assert.deepEqual(head, { declaredSize: 19, mediaType: "application/json", status: 404 }, "HEAD reads no body")
 })
+
+test("web_search without a key reads the keyless engine's page: titles, unwrapped addresses and snippets, in order", async () => {
+  const page = `<html><body><div id="links">
+    <div class="result results_links results_links_deep web-result">
+      <h2 class="result__title"><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.test%2Fone&amp;rut=abc">First <b>hit</b></a></h2>
+      <a class="result__snippet" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.test%2Fone">The first   snippet</a>
+    </div>
+    <div class="result"><h2><a class="result__a" href="https://example.test/two">Second</a></h2><div class="result__snippet">Second snippet</div></div>
+    <div class="result"><h2><a class="result__a" href="https://example.test/two">Second again</a></h2></div>
+    <div class="result"><h2><a class="result__a" href="javascript:alert(1)">Bad</a></h2></div>
+    <div class="result"><h2><a class="result__a" href="https://example.test/three">Third</a></h2></div>
+  </div></body></html>`
+  const { DuckDuckGoSearch } = await import("../adapters/web/duckduckgo-search.ts")
+  let asked = ""
+  const fetcher: typeof globalThis.fetch = async (input, init) => {
+    asked = String(input)
+    assert.equal(init?.method, "GET")
+    return new Response(page, { status: 200, headers: { "content-type": "text/html" } })
+  }
+  const memory = volatileMemory()
+  const tool = new WebSearch(new DuckDuckGoSearch({ fetch: fetcher, timeoutMs: 1_000, maxBytes: 100_000 }))
+  const result = await tool.execute(memory, invocation(memory, tool, argumentsFor(memory, { query: "berry machine", limit: 2 })))
+  assert.match(asked, /html\.duckduckgo\.com\/html\/\?q=berry%20machine/)
+  assert.deepEqual(decodeJson(memory.get(result)!.data()), { results: [
+    { snippet: "The first snippet", title: "First hit", url: "https://example.test/one" },
+    { snippet: "Second snippet", title: "Second", url: "https://example.test/two" },
+  ] })
+  const refused = new DuckDuckGoSearch({ fetch: async () => new Response("no", { status: 403 }), timeoutMs: 1_000, maxBytes: 100 })
+  await assert.rejects(refused.search({ query: "x", limit: 1 }, "op"), /search_provider_http_403/)
+})

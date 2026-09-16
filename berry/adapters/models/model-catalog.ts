@@ -6,10 +6,13 @@ import { Modalities, REASONING_EFFORTS, ADDRESS_FORMATS, type AddressFormat, typ
  * The model catalog: the machine's parts list for its compute organ. A
  * provider is a wire endpoint speaking a known protocol; a model entry
  * configures one wire model behind a catalog name. The catalog never holds a
- * key — it names the environment variable that does.
+ * key — it names the environment variable that does. Protocols: openai (the
+ * Responses API, a vendor's or a self-hosted server's), openrouter (the router,
+ * with its upstream pins), anthropic (the Messages API, direct), gemini and
+ * berry (live sessions).
  */
 
-type Protocol = "openai" | "openrouter" | "gemini" | "berry"
+type Protocol = "openai" | "openrouter" | "gemini" | "berry" | "anthropic"
 
 type Provider = Readonly<{
   protocol: Protocol
@@ -85,8 +88,8 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
     if (!isRecord(raw)) refuse(`providers.${name}`, "a mapping")
     const held = raw as { [key: string]: unknown }
     const protocol = held["protocol"]
-    if (protocol !== "openai" && protocol !== "openrouter" && protocol !== "gemini" && protocol !== "berry") {
-      refuse(`providers.${name}.protocol`, `unknown protocol ${String(protocol)} — known: openai, openrouter, gemini`)
+    if (protocol !== "openai" && protocol !== "openrouter" && protocol !== "gemini" && protocol !== "berry" && protocol !== "anthropic") {
+      refuse(`providers.${name}.protocol`, `unknown protocol ${String(protocol)} — known: openai, openrouter, gemini, anthropic`)
     }
     const authEnv = held["auth_env"]
     if (typeof authEnv !== "string" || authEnv === "") {
@@ -139,7 +142,7 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
     if (!modalities!.input.length || !modalities!.output.length) refuse(`models.${name}.modalities`, "input and output must be non-empty")
     const interaction = held["interaction"] ?? "request"
     if (interaction !== "request" && interaction !== "live") refuse(`models.${name}.interaction`, "expected request or live")
-    if (interaction === "live" && ((provider as Provider).protocol === "openrouter" || !modalities!.input.includes("audio") || !modalities!.output.includes("audio"))) {
+    if (interaction === "live" && ((provider as Provider).protocol === "openrouter" || (provider as Provider).protocol === "anthropic" || !modalities!.input.includes("audio") || !modalities!.output.includes("audio"))) {
       refuse(`models.${name}.interaction`, "live requires a direct endpoint and audio input/output")
     }
     if ((provider as Provider).protocol === "gemini" && interaction !== "live") refuse(`models.${name}.interaction`, "the Gemini adapter currently supports live interaction")

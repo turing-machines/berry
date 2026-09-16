@@ -8,7 +8,8 @@
 #
 # A provider names a vendor adapter (its protocol) and the environment
 # variable holding the key — never the key itself. An OpenAI-compatible
-# self-hosted Responses server rides the openai protocol with its own base_url.
+# self-hosted Responses server rides the openai protocol with its own base_url;
+# the anthropic protocol is the Messages API, direct, for a person's own key.
 #
 # Every model declares input and output modalities independently.
 # file includes native PDF input; unsupported transport formats remain file references.
@@ -26,6 +27,9 @@
 # runs the machine's basic capabilities: `npm run eval:catalog`.
 #
 providers:
+  anthropic:
+    protocol: anthropic
+    auth_env: ANTHROPIC_API_KEY
   gemini:
     protocol: gemini
     auth_env: GEMINI_API_KEY
@@ -68,3 +72,16 @@ models:
     max_output: 262144
     reasoning_floor: none
     price: {input: 0.30, cached: 0.06, output: 1.20}
+
+  # The direct road to Anthropic: the Messages API on the person's own key, no router between. Thinking stays
+  # adaptive and the effort sets its depth; the floor keeps it on, since Opus 5 runs adaptive whatever is asked.
+  # https://docs.anthropic.com/en/docs/about-claude/models (claude-opus-5: 1M context, 128K output, $5/$25)
+  claude-opus-5:
+    provider: anthropic
+    wire: claude-opus-5
+    modalities: {input: [text, image, file], output: [text]}
+    address_format: xml
+    context: 1000000
+    max_output: 128000
+    reasoning_floor: low
+    price: {input: 5.00, cached: 0.50, output: 25.00}

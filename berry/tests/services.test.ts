@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { Services } from "../composition/services.ts"
+import { DuckDuckGoSearch } from "../adapters/web/duckduckgo-search.ts"
 import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import type { Context } from "../model.ts"
 
@@ -25,7 +26,8 @@ test("Cloud authority fences every model and search; provider failure cannot fal
   }
   assert.throws(() => new Services({ default: { mode: "cloud", gateway: "https://cloud.example/api/inference?redirect=elsewhere", token: "account-token" } }, catalog()), /invalid_cloud/)
   assert.throws(() => new Services({ default: { mode: "cloud", gateway, token: "account-token" }, embeddings: { mode: "byok", environment: {} } }, catalog()), /BYOK model is required/)
-  assert.throws(() => new Services({ default: { mode: "cloud", gateway, token: "account-token" }, search: { mode: "byok", environment: {} } }, catalog()), /BYOK key is required/)
+  // A BYOK search without a key is not a fault: the machine searches through the engine that needs none.
+  assert.ok(new Services({ default: { mode: "cloud", gateway, token: "account-token" }, search: { mode: "byok", environment: {} } }, catalog()).search instanceof DuckDuckGoSearch)
 })
 
 test("BYOK search uses only the operator's provider key and never the Berry account endpoint", async () => {

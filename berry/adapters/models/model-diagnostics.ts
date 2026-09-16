@@ -1,6 +1,5 @@
 import { Logger, type WireSink } from "../../utils/log.ts"
 import { errorMessage } from "../../utils/errors.cjs"
-import type { Response } from "openai/resources/responses/responses"
 import type { Context, Generation } from "../../model.ts"
 import { contextInstructions } from "../../model.ts"
 
@@ -28,9 +27,20 @@ const modelError = (error: unknown): Readonly<Record<string, unknown>> => {
   }
 }
 
+/** What one provider exchange said of itself, in the adapter's own words, for the fold: the completion's identity and
+ * status, the raw byte length of each call's argument text as the provider sent it, before any reading, and the
+ * provider's token count. */
+export type GenerationExchange = Readonly<{
+  id?: string | undefined
+  status?: string | undefined
+  incomplete?: string | undefined
+  calls: readonly Readonly<{ tool: string; argumentBytes: number }>[]
+  usage?: Readonly<{ inputTokens: number; outputTokens: number; totalTokens?: number | undefined; cachedTokens?: number | undefined; reasoningTokens?: number | undefined }> | undefined
+}>
+
 export const observeGeneration = async (
   options: Options,
-  run: (fetch: typeof globalThis.fetch, log: Logger) => Promise<Readonly<{ completion: Response; generation: Generation }>>,
+  run: (fetch: typeof globalThis.fetch, log: Logger) => Promise<Readonly<{ exchange: GenerationExchange; generation: Generation }>>,
 ): Promise<Generation> => {
   const { context, signal } = options
   const log = (options.log ?? Logger.silent("model")).with({ provider: options.provider, model: options.model, request: context.request, turn: context.messages.length })
@@ -74,27 +84,19 @@ export const observeGeneration = async (
     }
   }
   try {
-    const { completion, generation } = await run(fetch, log)
-    const usage = completion.usage
+    const { exchange, generation } = await run(fetch, log)
     log[generation.finishReason === "limit" ? "warn" : "info"]("model.generate.end", () => ({
       ms: performance.now() - started,
       attempts,
-      completionId: completion.id,
+      completionId: exchange.id,
       finishReason: generation.finishReason,
-      ...(completion.status === undefined ? {} : { status: completion.status }),
-      ...(completion.incomplete_details?.reason === undefined ? {} : { incomplete: completion.incomplete_details.reason }),
+      ...(exchange.status === undefined ? {} : { status: exchange.status }),
+      ...(exchange.incomplete === undefined ? {} : { incomplete: exchange.incomplete }),
       continuationBytes: generation.continuation?.data.length ?? 0,
-      // Raw wire facts: the byte length of each call's argument text as the provider sent it, before any reading.
-      calls: completion.output.flatMap((item) => item.type === "function_call" ? [{ tool: item.name, argumentBytes: Buffer.byteLength(item.arguments) }] : []),
+      calls: exchange.calls,
       textBytes: generation.items.reduce((total, item) => total + (item.kind === "text" ? Buffer.byteLength(item.text) : 0), 0),
       dataBytes: generation.items.reduce((total, item) => total + (item.kind === "data" ? item.data.length : 0), 0),
-      ...(usage == null ? {} : { usage: {
-        inputTokens: usage.input_tokens,
-        outputTokens: usage.output_tokens,
-        totalTokens: usage.total_tokens,
-        cachedTokens: usage.input_tokens_details?.cached_tokens,
-        reasoningTokens: usage.output_tokens_details?.reasoning_tokens,
-      } }),
+      ...(exchange.usage === undefined ? {} : { usage: exchange.usage }),
     }))
     return generation
   } catch (error) {

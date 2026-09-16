@@ -571,6 +571,28 @@ Glass keeps these measurements out of the operator chat feed. Observations
 preserve the memory primitives and native invocation semantics; they do not
 claim task success.
 
+## Secrets
+
+The composition's secrets never become facts of the record. `BERRY_SECRETS` names
+the secrets file, `secrets.env` beside the record by default: `NAME=value` lines,
+one per secret. Its values reach an MCP server's process by name (`{env:NAME}`)
+and the guard by value; they never join the machine's environment, and the
+Computer never reads the file (it is hidden, like `.env` and the record).
+
+The guard is one redactor built at birth from every credential-shaped variable of
+the environment (`*_KEY`, `*_TOKEN`, `*_SECRET`, `*PASSWORD*`, `*_AUTH*` and the
+like, 8 characters or longer) and every value of the secrets file. It stands at
+every door bytes cross: the person's words and text attachments at the input
+door, every tool's result (a process's output, an MCP reply, a fetched page, a
+file read) through the guarded record view the tool executes over, a model's
+words and the arguments of its calls, the fault a provider echoes a key in, and
+every rendered log line. A known value is replaced by `[secret:NAME]`; a
+credential no name holds is caught by its shape (OpenAI, Anthropic, OpenRouter,
+GitHub, Google, Slack and AWS keys, a private key block, a JWT, a labelled
+`password:`/`token=` value) and marked by the shape's name. Bytes that are not
+UTF-8 text stand byte for byte. The model reads the mark and names the secret
+where it is needed, `{env:NAME}`; it never sees the value.
+
 ## Host boundaries
 
 The seed's `compact({})` routine summarizes an inherited snapshot in an ordinary
@@ -641,6 +663,14 @@ generation as an empty limited one, prompting the effort governor to reduce reas
 removes that reasoning bound. `BERRY_MODEL_STREAM_IDLE_MS` (60000) separately
 bounds stream silence, including after visible output starts. Headers and empty
 deltas do not count as progress. The total generation deadline still applies.
+`BERRY_BUDGET_USD` is the spend wall. Every generation's usage on the record names
+the model's wire, and the catalog row that carries it prices the generation: the
+input less its cached prefix at `price.input`, the prefix at `price.cached`, the
+output at `price.output`, USD per million tokens. The meter folds the record once at
+birth and each generation as it lands; past the budget no generation is bought, and
+the wall's words reach the person in the feed. `GET /usage` serves the spend, the
+budget, the tokens and the same by model; a generation whose row names no price is
+counted as unpriced, never as free.
 Incomplete tool arguments are retained as bounded diagnostic bytes with an
 address and byte coverage; they are never repaired into executable calls.
 `load` can read their complete contents without a computer: use line bounds for
@@ -718,6 +748,14 @@ its tools until `mcp {action:"disconnect"}`. Every call's receipt carries the
 foreign result with `path` and `bytes` of the saved JSON, `artifacts` and their
 `artifactText` (whole up to the bound, else its head with the byte count); results up to 96 KiB also appear inline. For datasets,
 `browser_evaluate` with `filename` writes plain JSON directly.
+A secret a server needs is never written in its line or in the record: the model
+names it `{env:NAME}` in `command` or in `environment`, the value comes from the
+secrets file, and the shell line carries the shell's own reference (`"$NAME"`,
+`$env:NAME`) while the process's environment carries the value. The catalog Block
+keeps the placeholders. An unknown name is a fault that names the file and the
+line to add. `readOnly: true` binds only the tools the server declares read-only
+(`annotations.readOnlyHint`); the rest are listed unbound, and the receipt, the
+catalog and `list` say the connection is read-only.
 MCP is a user-space program, not a Machine operation or tool registry. The agent
 does not install or write driver code.
 
@@ -815,6 +853,21 @@ example holding the baseline `minimax-m3`, and the business catalog, the rows a
 hosted account is offered with their pinned hosts and prices, is the Cloud's
 (`cloud/catalog/models.yaml`, `npm run eval:catalog` there proves it).
 
+A provider's `protocol` names the road: `openai` is the Responses API, a
+vendor's or a self-hosted server's own `base_url`; `openrouter` the router with
+its `upstream` pins; `anthropic` the Messages API direct, on the person's own
+`ANTHROPIC_API_KEY`, for those who run the machine on Claude with no router
+between. The direct road streams every generation under the same walls as the
+others, leaves thinking adaptive and sets its depth by the effort the governor
+asks (`none` leaves the model's default; a `reasoning_floor` keeps thinking on
+where the model runs it whatever is asked), caches the prompt at the
+instructions and at the newest user block, takes pictures and PDF documents in,
+and replays the model's own turns whole, hidden reasoning and signature with
+them; a turn whose thinking the API refuses (an edited history, another model's
+block) stands by its words on one retry. A refusal is a stop whose words name
+the reason; an overloaded or rate-limited API is retried within the attempts
+and the patience. The example catalog's `claude-opus-5` row is the shape.
+
 `eval:compaction` checks a no-compaction control, fact retention, artifact
 retrieval, a correction arriving during summarization, three consecutive
 compactions, restoration of a pending frame, a parallel worker, and recovery
@@ -880,8 +933,8 @@ renders `[sha256:a1b2c3d4e5f6]\ncontent`, `xml` renders
 `<block address="sha256:a1b2c3d4e5f6">\ncontent\n</block>`, and `address` renders
 `[address=sha256:a1b2c3d4e5f6]\ncontent`.
 GPT-5-mini uses `line`; MiniMax-M3 uses `address` (18 of 18 probes exact, 4 tokens
-fewer per block than `xml`). Other entries default to `line`
-until evaluated. These settings change provider rendering, never stored Blocks
+fewer per block than `xml`); Claude reads `xml`, the notation it is trained on.
+Other entries default to `line` until evaluated. These settings change provider rendering, never stored Blocks
 or the common `sha256:` operand notation.
 
 `eval:address-format` compares source presentations: a short `sha256:`
