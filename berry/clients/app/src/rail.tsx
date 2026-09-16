@@ -1,55 +1,60 @@
 import { Ionicons } from "@expo/vector-icons"
+import type { ReactNode } from "react"
 import { Pressable, Text, View } from "react-native"
 import { color, themedStyles } from "./theme"
 
-export const RAIL_WIDTH = 52
+export const RAIL_WIDTH = 68
 
-const RailButton = ({ icon, label, active = false, badge = false, onPress }: Readonly<{
-  icon: keyof typeof Ionicons.glyphMap; label: string; active?: boolean; badge?: boolean; onPress(): void
+/** The places of the app a person moves between: what stands selected here is what the workspace shows. */
+export type Place = "chat" | "settings" | "account"
+
+const RailButton = ({ icon, label, active, onPress, children }: Readonly<{
+  icon?: keyof typeof Ionicons.glyphMap; label: string; active: boolean; onPress(): void; children?: ReactNode
 }>) => (
   <Pressable role="button" accessibilityLabel={label} accessibilityState={{ selected: active }} onPress={onPress} hitSlop={4}
-    style={({ pressed }) => [styles.button, active && styles.buttonOn, pressed && styles.buttonPressed]}>
-    <Ionicons name={icon} size={21} color={active ? color.accent : color.inkSecondary} />
-    {badge && <View style={styles.badge} />}
+    style={({ pressed }) => [styles.button, pressed && styles.buttonPressed]}>
+    <View style={[styles.glyph, active && styles.glyphOn]}>
+      {children ?? <Ionicons name={icon!} size={21} color={active ? color.accent : color.inkSecondary} />}
+    </View>
+    <Text numberOfLines={1} style={[styles.label, active && styles.labelOn]}>{label}</Text>
   </Pressable>
 )
 
-/** The thin rail a desktop messenger keeps at its left: the places of the app as icons, the person's own
- * account as the circle at the bottom. The chat itself needs no header; its controls float over the glass. */
-export const Rail = ({ active, working, onChat, onActivity, onSettings, onAccount, account }: Readonly<{
-  active: "chat" | "activity" | "other"
-  /** The machine is working: a dot on the activity place says so without a word in the feed. */
-  working: boolean
-  onChat(): void
-  onActivity(): void
-  onSettings(): void
-  onAccount?(): void
-  /** The person's name or address, for the initial in the account circle. */
-  account?: string
+/** The sidebar a desktop app keeps at its left, always in view: the chat at the top, the settings and the
+ * person's own account at the bottom. One place is selected, and the workspace beside the rail shows it. */
+export const Rail = ({ place, onPlace, account }: Readonly<{
+  place: Place
+  onPlace(place: Place): void
+  /** The person's name or address for the initial in the account circle; absent where there is no account. */
+  account?: string | null
 }>) => (
   <View id="berry-rail" style={styles.rail}>
     <View style={styles.group}>
-      <RailButton icon="chatbubble-ellipses-outline" label="Chat" active={active === "chat"} onPress={onChat} />
-      <RailButton icon="pulse-outline" label="Activity" active={active === "activity"} badge={working} onPress={onActivity} />
+      <RailButton icon="chatbubble-ellipses-outline" label="Chat" active={place === "chat"} onPress={() => onPlace("chat")} />
     </View>
     <View style={styles.group}>
-      <RailButton icon="settings-outline" label="Settings" onPress={onSettings} />
-      {onAccount && (
-        <Pressable role="button" accessibilityLabel="Account" onPress={onAccount} hitSlop={4} style={({ pressed }) => [styles.account, pressed && styles.buttonPressed]}>
-          {account ? <Text style={styles.initial}>{account.slice(0, 1).toUpperCase()}</Text> : <Ionicons name="person" size={17} color={color.bubbleOutInk} />}
-        </Pressable>
+      <RailButton icon="settings-outline" label="Settings" active={place === "settings"} onPress={() => onPlace("settings")} />
+      {account !== undefined && (
+        <RailButton label="Account" active={place === "account"} onPress={() => onPlace("account")}>
+          <View style={[styles.circle, place === "account" && styles.circleOn]}>
+            {account ? <Text style={styles.initial}>{account.slice(0, 1).toUpperCase()}</Text> : <Ionicons name="person" size={15} color={color.bubbleOutInk} />}
+          </View>
+        </RailButton>
       )}
     </View>
   </View>
 )
 
 const styles = themedStyles(() => ({
-  rail: { width: RAIL_WIDTH, alignItems: "center", justifyContent: "space-between", paddingVertical: 10, backgroundColor: color.panel, borderRightWidth: 1, borderRightColor: color.border },
-  group: { alignItems: "center", gap: 6 },
-  button: { width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
-  buttonOn: { backgroundColor: color.accentSoft },
+  rail: { width: RAIL_WIDTH, alignItems: "center", justifyContent: "space-between", paddingTop: 10, paddingBottom: 12, backgroundColor: color.panel, borderRightWidth: 1, borderRightColor: color.border },
+  group: { alignItems: "center", gap: 10 },
+  button: { width: RAIL_WIDTH - 8, alignItems: "center", gap: 3 },
   buttonPressed: { opacity: 0.7 },
-  badge: { position: "absolute", top: 8, right: 8, width: 8, height: 8, borderRadius: 4, backgroundColor: color.okDot, borderWidth: 1.5, borderColor: color.panel },
-  account: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: color.bubbleOut, marginTop: 4 },
-  initial: { color: color.bubbleOutInk, fontSize: 14, fontWeight: "700" },
+  glyph: { width: 44, height: 32, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  glyphOn: { backgroundColor: color.accentSoft },
+  label: { color: color.inkMuted, fontSize: 10, fontWeight: "600" },
+  labelOn: { color: color.accent },
+  circle: { width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: color.bubbleOut },
+  circleOn: { borderWidth: 2, borderColor: color.accent },
+  initial: { color: color.bubbleOutInk, fontSize: 12, fontWeight: "700" },
 }))

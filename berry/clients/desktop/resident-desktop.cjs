@@ -33,12 +33,12 @@ class ResidentDesktop {
     void ensure().catch(() => {})
   }
   refresh() {
-    const { Menu, preferences, profile, app, retarget, diagnostics } = this.#options
+    const { Menu, preferences, settings, app, retarget, diagnostics } = this.#options
     const { background, devCloud, devCloudOrigin } = preferences.read()
     this.#tray.setToolTip(devCloud ? `Berry — dev cloud at ${devCloudOrigin}` : "Berry")
     this.#tray.setContextMenu(Menu.buildFromTemplate([
       { label: "Open Berry", click: () => this.open() },
-      { label: "Settings", click: () => { this.open(); void profile().catch(() => {}) } },
+      { label: "Settings", click: () => { this.open(); void settings().catch(() => {}) } },
       { type: "separator" },
       { label: "Keep running in background", type: "checkbox", checked: background,
         click: item => { preferences.write({ background: item.checked }); this.refresh() } },

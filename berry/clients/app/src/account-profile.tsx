@@ -1,33 +1,22 @@
-import { Ionicons } from "@expo/vector-icons"
-import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Pressable, ScrollView, Text, View } from "react-native"
 import { AccountClient, AccountError, billingDestination, planNotice, type AccountMethods, type AccountPlan, type AccountUser, type Balance, type Installation } from "./account-client.ts"
-import { openExternal, openWorkspace, signOut, type Navigate } from "./account-navigation.ts"
+import { openExternal, signOut, type Navigate } from "./account-navigation.ts"
 import { Action, Field, Message, Note, Panel, WorkspaceLoading, accountStyles as styles } from "./account-ui.tsx"
-import { SettingsPanel } from "./settings-sheet.tsx"
 import { color, themedStyles } from "./theme"
-import { shellOf, type DesktopPreferences } from "./shell.ts"
-import type { UiState } from "./ui-state.ts"
+import { shellOf } from "./shell.ts"
 import { AccountDataPanel } from "./account-data.tsx"
 
 const dollars = (nano: string) => (Number(nano) / 1e9).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 })
 const date = (value: string) => new Date(value).toLocaleDateString()
-type Section = "account" | "appearance" | "plan" | "security" | "data" | "desktop"
+type Section = "account" | "plan" | "security" | "data"
 
-/** The account page is a screen of the same app on every client: a back arrow, section pills and grouped
- * cards. Appearance is the same settings panel the chat opens; nothing is styled twice. */
-export function AccountProfile({ client, route, navigate, ui, setUi, onBack }: {
-  client: AccountClient; route: URL; navigate: Navigate
-  ui: UiState; setUi: Dispatch<SetStateAction<UiState>>
-  /** Returns to the workspace already open behind this page; without it, the workspace is opened afresh. */
-  onBack?(): void
-}) {
-  const desktop = shellOf()?.desktopPreferences
-  const sections: readonly (readonly [Section, string])[] = [["account", "Account"], ["appearance", "Appearance"], ["plan", "Plan & usage"], ["security", "Security"], ["data", "Your data"], ...(desktop ? [["desktop", "Desktop"] as const] : [])]
+/** The account as a screen of the workspace on every client: the person's identity, plan, security and data as
+ * section pills over grouped cards. The rail beside it is the way back; the screen's bar belongs to the workspace.
+ * What this computer does and how the app looks stand in the settings, not here. */
+export function AccountProfile({ client, route, navigate }: { client: AccountClient; route: URL; navigate: Navigate }) {
+  const sections: readonly (readonly [Section, string])[] = [["account", "Account"], ["plan", "Plan & usage"], ["security", "Security"], ["data", "Your data"]]
   const section: Section = sections.some(([key]) => key === route.hash.slice(1)) ? route.hash.slice(1) as Section : "account"
-  const [settings, setSettings] = useState<DesktopPreferences & Readonly<{ cloud: string }>>()
-  const [devOrigin, setDevOrigin] = useState("")
-  useEffect(() => { if (desktop && section === "desktop") void desktop().then(value => { setSettings(value); setDevOrigin(value.devCloudOrigin) }).catch(() => {}) }, [desktop, section])
   const [user, setUser] = useState<AccountUser>()
   const [name, setName] = useState("")
   const [methods, setMethods] = useState<AccountMethods>()
@@ -37,7 +26,6 @@ export function AccountProfile({ client, route, navigate, ui, setUi, onBack }: {
   const [message, setMessage] = useState("")
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(true)
-  const [opening, setOpening] = useState(false)
   const lock = useRef(false)
   const alive = useRef(true)
   const fail = (error: unknown) => {
@@ -93,27 +81,10 @@ export function AccountProfile({ client, route, navigate, ui, setUi, onBack }: {
     const { url } = await client.request<{ url: string }>(path, body)
     await openExternal(billingDestination(url))
   })
-  const back = () => {
-    if (onBack) { onBack(); return }
-    void perform(async () => {
-      setOpening(true)
-      try { await openWorkspace(client, navigate) }
-      finally { if (alive.current) setOpening(false) }
-    })
-  }
   const selected = plan?.plans.find(item => item.id === plan.current)
   const next = plan?.plans.find(item => item.id === plan.nextPlan)
-  if (loading || opening) return <WorkspaceLoading />
-  return <View style={styles.screen}>
-    <View style={profile.bar}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Back to Berry" disabled={busy} onPress={back} style={profile.back}>
-        <Ionicons name="chevron-back" size={22} color={color.accent} />
-        <Text style={profile.backText}>Chat</Text>
-      </Pressable>
-      <Text style={profile.title}>Account</Text>
-      <View style={profile.back} />
-    </View>
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+  if (loading) return <WorkspaceLoading />
+  return <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <View style={styles.frame}>
         {user && <View style={profile.identity}>
           <View style={profile.avatar}><Text style={profile.avatarText}>{(user.name || user.email).slice(0, 1).toUpperCase()}</Text></View>
@@ -138,31 +109,6 @@ export function AccountProfile({ client, route, navigate, ui, setUi, onBack }: {
             })} /></View>
           </Panel>
           <Note>Your identity across Berry. Your local and cloud machines keep their own files.</Note>
-        </>}
-        {user && section === "appearance" && <Panel>
-          <SettingsPanel appearance={{
-            theme: ui.theme, mediaInDock: ui.mediaInDock, notify: ui.notify,
-            onTheme: theme => setUi(held => ({ ...held, theme })),
-            onMediaInDock: mediaInDock => setUi(held => ({ ...held, mediaInDock })),
-            onNotify: notify => setUi(held => ({ ...held, notify })),
-          }} />
-        </Panel>}
-        {user && section === "desktop" && desktop && <>
-          <Panel><Text style={styles.subheading}>Background activity</Text>
-            <Note>Keep Berry running when you close its window. Tasks continue on this computer. Use Quit Berry in the tray menu to stop the runtime and exit.</Note>
-            <View style={styles.row}><Action label={settings?.background === false ? "Keep running in background" : "Stop Berry when closing the window"} disabled={busy || settings === undefined} onPress={() => void perform(async () => {
-              setSettings(await desktop({ background: settings?.background === false }))
-            })} /></View>
-          </Panel>
-          <Panel><Text style={styles.subheading}>Cloud</Text>
-            <Note>{settings ? `This computer pairs with ${settings.cloud}. ` : ""}A dev Cloud is Berry Cloud run on this computer: switching pairs the same machine there, with its own sign-in. The tray menu has the same switch.</Note>
-            <Field label="Dev Cloud address" value={devOrigin} onChange={setDevOrigin} url disabled={busy || settings === undefined}
-              onSubmit={() => void perform(async () => { setSettings(await desktop({ devCloudOrigin: devOrigin })) })} />
-            <View style={styles.row}>
-              <Action label="Save address" disabled={busy || settings === undefined || devOrigin === settings.devCloudOrigin} onPress={() => void perform(async () => { setSettings(await desktop({ devCloudOrigin: devOrigin })) })} />
-              <Action label={settings?.devCloud ? "Use Berry Cloud" : "Use the dev Cloud"} disabled={busy || settings === undefined} onPress={() => void perform(async () => { setSettings(await desktop({ devCloud: !settings?.devCloud })) })} />
-            </View>
-          </Panel>
         </>}
         {user && section === "security" && <>
           {methods?.emailDelivery && <Panel><Text style={styles.subheading}>Password</Text><Note>We’ll email you a secure link to set or reset your password.</Note>
@@ -219,13 +165,8 @@ export function AccountProfile({ client, route, navigate, ui, setUi, onBack }: {
         </View>}
       </View>
     </ScrollView>
-  </View>
 }
 const profile = themedStyles(() => ({
-  bar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 8, paddingVertical: 6, backgroundColor: color.surface, borderBottomWidth: 1, borderBottomColor: color.border },
-  back: { minWidth: 76, flexDirection: "row", alignItems: "center", gap: 2, paddingVertical: 6, paddingRight: 8 },
-  backText: { color: color.accent, fontSize: 15 },
-  title: { color: color.ink, fontSize: 15, fontWeight: "700" },
   identity: { alignItems: "center", gap: 2, paddingVertical: 8 },
   avatar: { width: 72, height: 72, borderRadius: 36, backgroundColor: color.bubbleOut, alignItems: "center", justifyContent: "center", marginBottom: 6 },
   avatarText: { color: color.bubbleOutInk, fontSize: 28, fontWeight: "700" },

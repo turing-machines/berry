@@ -6,18 +6,17 @@ import * as Linking from "expo-linking"
 import { StatusBar } from "expo-status-bar"
 import { AccountClient } from "./src/account-client.ts"
 import { AccountEntry } from "./src/account-entry.tsx"
-import { AccountProfile } from "./src/account-profile.tsx"
 import { WorkspaceLoading } from "./src/account-ui.tsx"
 import { clientEnvironment, cloudOrigin, appScheme } from "./src/client-environment.native.ts"
 import { applyAppearance, color } from "./src/theme.native.ts"
 import { DEFAULT_UI_STATE, type UiState } from "./src/ui-state.ts"
-import { Workspace } from "./src/workspace.tsx"
+import { Workspace, type Place } from "./src/workspace.tsx"
 
 export default function App() {
   const [route, setRoute] = useState(() => new URL("/account", cloudOrigin))
   const [ui, setUi] = useState<UiState>(DEFAULT_UI_STATE)
   const [ready, setReady] = useState(false)
-  const [fromWorkspace, setFromWorkspace] = useState(false)
+  const [place, setPlace] = useState<"chat" | "settings">("chat")
   const system = useColorScheme() === "dark" ? "dark" : "light"
   applyAppearance(ui.theme, system)
   const client = useMemo(() => new AccountClient(cloudOrigin, clientEnvironment.request, provider => clientEnvironment.socialSignIn(provider)), [])
@@ -55,18 +54,25 @@ export default function App() {
   useEffect(() => {
     const back = BackHandler.addEventListener("hardwareBackPress", () => {
       if (ui.dock.open) { setUi(held => ({ ...held, dock: { ...held.dock, open: false } })); return true }
-      if (route.pathname === "/profile") { navigate("/account"); return true }
+      if (route.pathname === "/profile") { navigate("/"); return true }
+      if (place === "settings") { setPlace("chat"); return true }
       return false
     })
     return () => back.remove()
-  }, [ui.dock.open, route.pathname, navigate])
+  }, [ui.dock.open, route.pathname, place, navigate])
   const account = route.pathname === "/account" || route.pathname === "/reset-password"
+  const profile = route.pathname === "/profile"
+  const screen: Place = profile ? "account" : place
+  const onPlace = useCallback((next: Place) => {
+    if (next === "account") { navigate("/profile"); return }
+    if (profile) navigate("/")
+    setPlace(next)
+  }, [navigate, profile])
   return <SafeAreaProvider><SafeAreaView style={{ flex: 1, backgroundColor: color.ground }}>
     <StatusBar style={(ui.theme === "system" ? system : ui.theme) === "dark" ? "light" : "dark"} />
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
       {!ready ? <WorkspaceLoading /> : account ? <AccountEntry client={client} route={route} navigate={navigate} />
-        : route.pathname === "/profile" ? <AccountProfile client={client} route={route} navigate={navigate} ui={ui} setUi={setUi} {...(fromWorkspace ? { onBack: () => { setFromWorkspace(false); navigate("/") } } : {})} />
-        : <Workspace ui={ui} setUi={setUi} endpoint={cloudOrigin} onProfile={() => { setFromWorkspace(true); navigate("/profile") }} />}
+        : <Workspace ui={ui} setUi={setUi} endpoint={cloudOrigin} place={screen} onPlace={onPlace} {...(profile ? { profile: { client, route, navigate } } : {})} />}
     </KeyboardAvoidingView>
   </SafeAreaView></SafeAreaProvider>
 }

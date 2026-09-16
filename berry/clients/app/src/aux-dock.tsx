@@ -13,9 +13,13 @@ import { SessionPane } from "./session-pane.tsx"
 import { color, themedStyles } from "./theme"
 import type { MachineHandle } from "./use-machine.ts"
 
-export const AuxDock = ({ content, machine, narrow = false, onClose, onContent, onMedia }: Readonly<{
+/** The dock's pages that the Berry card leads to; each keeps the way back to the card, the way a details page does. */
+const FROM_INFO = new Set<DockContent["kind"]>(["activity", "state", "screens", "browser", "session", "screen"])
+
+export const AuxDock = ({ content, machine, server, narrow = false, onClose, onContent, onMedia }: Readonly<{
   content: DockContent
   machine: MachineHandle
+  server: string
   /** On a phone the pane is the whole screen and closes with a back arrow. */
   narrow?: boolean
   onClose(): void
@@ -24,6 +28,9 @@ export const AuxDock = ({ content, machine, narrow = false, onClose, onContent, 
 }>) => (
   <View style={styles.pane}>
     <View id="berry-dock-tabs" style={styles.tabs}>
+      {FROM_INFO.has(content.kind) && <Pressable role="button" accessibilityLabel="Back to Berry" onPress={() => onContent({ kind: "info", server })} hitSlop={7} style={styles.close}>
+        <Ionicons name="chevron-back" size={16} color={color.inkSecondary} />
+      </Pressable>}
       <View style={styles.tab}>
         <Ionicons name={content.kind === "state" ? "options-outline" : content.kind === "info" ? "information-circle-outline" : content.kind === "activity" ? "pulse-outline" : "document-outline"} size={13} color={color.inkSecondary} />
         <Text numberOfLines={1} style={styles.tabText}>{content.kind === "state" ? "Machine details" : content.kind === "activity" ? "Activity" : content.kind === "info" ? "Berry" : content.kind === "session" ? "Conversation" : content.kind === "screen" || content.kind === "screens" ? "Screens" : content.kind === "browser" ? "Browser" : content.entries[content.index]?.name ?? content.entries[content.index]?.mediaType ?? "Data"}</Text>

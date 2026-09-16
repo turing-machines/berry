@@ -30,7 +30,7 @@ test("window close preserves runtime by default; tray and second launch reopen i
     destroy() { this.destroyed = true }
   }
   new ResidentDesktop({ app, window, Tray, icon: {}, Menu: { buildFromTemplate: (menu: any[]) => menu }, preferences,
-    stop: async () => { stopped++ }, ensure: async () => { checked++ }, profile: async () => {}, retarget: async () => { retargets++ }, diagnostics: () => { diagnostics++ } })
+    stop: async () => { stopped++ }, ensure: async () => { checked++ }, settings: async () => {}, retarget: async () => { retargets++ }, diagnostics: () => { diagnostics++ } })
   let prevented = false
   window.emit("close", { preventDefault() { prevented = true } })
   assert.equal(prevented, true)

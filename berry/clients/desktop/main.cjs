@@ -203,7 +203,7 @@ app.whenReady().then(() => {
     const icon = nativeImage.createFromPath(path.join(__dirname, "assets", "strawberry.png")).resize({ width: process.platform === "darwin" ? 18 : 32 })
     if (process.platform === "darwin") icon.setTemplateImage(true)
     resident = new ResidentDesktop({ app, window: win, Tray, Menu, icon, preferences,
-      ensure: () => localRuntime.ensure(), stop: () => localRuntime.stop(), profile: () => localRuntime.openProfile("desktop"),
+      ensure: () => localRuntime.ensure(), stop: () => localRuntime.stop(), settings: () => localRuntime.openSettings(),
       retarget: applyCloud, diagnostics: () => { void shell.openExternal(`${preferences.read().devCloudOrigin}/__dev`) } })
     const command = new UpdateCommand(process.env)
     const archive = packageArchive({ platform: process.platform, arch: process.arch, command,

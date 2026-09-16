@@ -3,6 +3,10 @@ import { createElement, useCallback, useContext, useEffect, useMemo, useRef, use
 import { Platform, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native"
 import { AuxDock } from "./aux-dock.tsx"
 import type { DockContent, MediaEntry } from "./presentation-types.ts"
+import type { AccountClient } from "./account-client.ts"
+import type { Navigate } from "./account-navigation.ts"
+import { AccountProfile } from "./account-profile.tsx"
+import { WorkspaceLoading } from "./account-ui.tsx"
 import { Viewer } from "./attachments.tsx"
 import { ChatPane } from "./chat-pane.tsx"
 import { DeviceStorage } from "./device-storage"
@@ -14,8 +18,8 @@ import { defaultEndpoint } from "./endpoint.ts"
 import { CallControls } from "./call-controls.tsx"
 import { workStatus } from "./feed-rows.ts"
 import { PROSE_CSS } from "./prose.ts"
-import { Rail, RAIL_WIDTH } from "./rail.tsx"
-import { SettingsSheet } from "./settings-sheet.tsx"
+import { Rail, RAIL_WIDTH, type Place } from "./rail.tsx"
+import { SettingsScreen } from "./settings-screen.tsx"
 import { DesktopUpdates } from "./desktop-updates.tsx"
 import { shellOf } from "./shell.ts"
 import { Splitter } from "./splitter-view.tsx"
@@ -24,6 +28,8 @@ import { color, themedStyles } from "./theme"
 import { DEFAULT_UI_STATE, uiStore, withSeen, type UiState } from "./ui-state.ts"
 import { useNotices } from "./notices.ts"
 import { useMachine } from "./use-machine.ts"
+
+export type { Place } from "./rail.tsx"
 
 const entryDocument = documentOf()
 const HOST_ENDPOINT = entryDocument?.querySelector('meta[name="berry-server"]')?.getAttribute("content")
@@ -45,13 +51,22 @@ const SHELL_CHROME_CSS = [
   `#berry-dock-tabs{padding-right:calc(7px + ${CAPTION_GAP})}`,
 ].join("\n")
 
-export function Workspace({ ui, setUi, onProfile, endpoint, account }: {
-  ui: UiState; setUi: Dispatch<SetStateAction<UiState>>; onProfile(): void; endpoint?: string
+/** The account page's way to its data and its own route: present while the app stands at the profile. */
+export type ProfileRoute = Readonly<{ client: AccountClient; route: URL; navigate: Navigate }>
+
+/** One app, one tree: the rail at the left is always in view, and the place selected there fills the workspace
+ * beside it. The chat keeps its dock and floating controls; the settings and the account are screens of the same
+ * workspace, so the machine stays connected while the person is there and the chat is where they left it. */
+export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, account }: {
+  ui: UiState; setUi: Dispatch<SetStateAction<UiState>>
+  place: Place
+  onPlace(place: Place): void
+  profile?: ProfileRoute
+  endpoint?: string
   /** The person's name or address, for the account circle. */
   account?: string
 }) {
   const [container, setContainer] = useState(0)
-  const [settings, setSettings] = useState(false)
   const server = endpoint ?? (HOST_ENDPOINT ? DEFAULT_URL : ui.server || DEFAULT_URL)
   const machine = useMachine(server)
   const lifecycle = useContext(PresentationLifecycleContext)
@@ -102,21 +117,20 @@ export function Workspace({ ui, setUi, onProfile, endpoint, account }: {
 
   useEffect(() => {
     const document = documentOf()
-    if (document !== undefined) document.title = machine.live ? "Berry" : "Berry · offline"
-  }, [machine.live])
+    if (document !== undefined) document.title = place === "settings" ? "Settings · Berry" : place === "account" ? "Account · Berry" : machine.live ? "Berry" : "Berry · offline"
+  }, [machine.live, place])
 
   const closeDock = useCallback(() => setUi((held) => ({ ...held, dock: { ...held.dock, open: false } })), [])
   const show = (content: DockContent): void => {
     setDockContent(content)
     setUi((held) => ({ ...held, dock: { ...held.dock, open: true } }))
   }
-  /** A place in the dock opens on one tap and closes on the next, the way a messenger's contact card does. */
-  const toggle = (content: Extract<DockContent, { kind: "info" | "activity" }>): void => {
-    if (ui.dock.open && dockContent.kind === content.kind) closeDock()
-    else show(content)
+  /** The Berry card opens on one tap of the pill and closes on the next, the way a messenger's contact card does. */
+  const toggleInfo = (): void => {
+    if (ui.dock.open && dockContent.kind === "info") closeDock()
+    else show({ kind: "info", server })
   }
   const [menu, setMenu] = useState(false)
-  const openAccount = (): void => { void saved?.flush().catch(() => {}).finally(onProfile) }
   const hasAccount = PROFILE === "/profile" || endpoint !== undefined || shellOf()?.accountRequest !== undefined
   // The presence line is the whole machine state a person needs: here, thinking, or reconnecting.
   const working = workStatus(machine.conversation?.messages ?? [], machine.busy)
@@ -124,7 +138,7 @@ export function Workspace({ ui, setUi, onProfile, endpoint, account }: {
   const [viewer, setViewer] = useState<Readonly<{ entries: readonly MediaEntry[]; index: number }>>()
   // A reply that lands while the person is away reaches them as the platform's own notification.
   const markSeen = useCallback((head: string) => setUi((held) => withSeen(held, server, head)), [server, setUi])
-  const openNotice = useCallback(() => { closeDock() }, [closeDock])
+  const openNotice = useCallback(() => { closeDock(); onPlace("chat") }, [closeDock, onPlace])
   useNotices({ machine, enabled: ui.notify, seen: ui.seen[server], onSeen: markSeen, onOpen: openNotice })
   const dockMedia = (entries: readonly MediaEntry[], index: number): void => {
     setViewer(undefined)
@@ -139,69 +153,81 @@ export function Workspace({ ui, setUi, onProfile, endpoint, account }: {
 
   useKeydown(useCallback((event: KeyboardEvent) => {
     if (!(event.metaKey || event.ctrlKey) || event.altKey) return
-    if (event.key.toLowerCase() === "j") {
+    if (event.key.toLowerCase() === "j" && place === "chat") {
       event.preventDefault()
       setUi((held) => ({ ...held, dock: { ...held.dock, open: !held.dock.open } }))
     }
     if (event.key === ",") {
       event.preventDefault()
-      setSettings((held) => !held)
+      onPlace(place === "settings" ? "chat" : "settings")
     }
-  }, []))
+  }, [place, onPlace]))
 
   const infoOpen = ui.dock.open && dockContent.kind === "info"
-  const activityOpen = ui.dock.open && dockContent.kind === "activity"
-  const dockAtEdge = ui.dock.open
+  const chat = place === "chat"
+  const dockOpen = chat && ui.dock.open
+  const chrome = Platform.OS === "web" ? { dataSet: { ...(narrow ? {} : { rail: "" }), ...(dockOpen ? {} : { edge: "" }) } } : {}
   return (
     <SafeAreaView style={styles.screen}>
       {Platform.OS === "web" && createElement("style", null, `${SHELL_CHROME_CSS}\n${PROSE_CSS}`)}
-      {settings && (
-        <SettingsSheet
-          appearance={{
-            theme: ui.theme, mediaInDock: ui.mediaInDock, notify: ui.notify,
-            onTheme: (theme) => setUi((held) => ({ ...held, theme })),
-            onMediaInDock: (mediaInDock) => setUi((held) => ({ ...held, mediaInDock })),
-            onNotify: (notify) => setUi((held) => ({ ...held, notify })),
-          }}
-          machine={{
-            server, models: machine.models, currentModel: machine.currentModel,
-            onSelectModel: (name) => void machine.selectModel(name),
-            onDetails: () => show({ kind: "state" }),
-            ...(!machine.busy && machine.status !== "terminal" ? { onResume: () => void machine.resume() } : {}),
-            ...(!HOST_ENDPOINT && !endpoint ? { onServer: (value: string) => setUi((held) => ({ ...held, server: value === DEFAULT_URL ? "" : value })) } : {}),
-            ...(machine.generation ? { onReset: machine.reset } : {}),
-          }}
-          {...(hasAccount ? { onAccount: openAccount } : {})}
-          onClose={() => setSettings(false)}
-        />
-      )}
       {snapshot.error && <Pressable accessibilityRole="button" accessibilityLabel="Retry saving workspace" onPress={() => void (snapshot.ready ? saved?.flush().catch(() => {}) : saved?.load())}><Text style={{ color: color.noticeText, padding: 12 }}>{snapshot.error}</Text></Pressable>}
       <WorkspacePresentationContext.Provider value={saved}>
       <View key={presentation} style={styles.row} onLayout={(event) => setContainer(event.nativeEvent.layout.width)}>
-        {!narrow && <Rail active={activityOpen ? "activity" : ui.dock.open ? "other" : "chat"} working={machine.busy}
-          onChat={closeDock} onActivity={() => toggle({ kind: "activity" })} onSettings={() => setSettings(true)}
-          {...(hasAccount ? { onAccount: openAccount } : {})} {...(account === undefined ? {} : { account })} />}
+        {!narrow && <Rail place={place} onPlace={onPlace} {...(hasAccount ? { account: account ?? "" } : {})} />}
         <View style={styles.center}>
-          <ChatPane machine={machine} topInset={CONTROLS_HEIGHT} onMedia={openMedia} onSession={sessid => show({ kind: "session", sessid, server })} onScreen={(address) => show({ kind: "screen", address, server })} />
-          {/* The controls float over the glass: the presence pill at the left, the call and the rest at the right. */}
-          <View id="berry-titlebar" style={styles.controls} {...(Platform.OS === "web" ? { dataSet: { ...(narrow ? {} : { rail: "" }), ...(dockAtEdge ? {} : { edge: "" }) } } : {})}>
-            <Pressable role="button" accessibilityLabel="Conversation info" accessibilityState={{ expanded: infoOpen }} onPress={() => toggle({ kind: "info", server })} style={[styles.pill, infoOpen && styles.pillOn]}>
-              <View style={styles.avatar}><Text style={styles.avatarText}>B</Text></View>
-              <View style={styles.words}>
-                <Text style={styles.name}>Berry</Text>
-                <Text numberOfLines={1} style={styles.presence}>{presence}</Text>
+          {chat ? <>
+            <ChatPane machine={machine} topInset={CONTROLS_HEIGHT} onMedia={openMedia} onSession={sessid => show({ kind: "session", sessid, server })} onScreen={(address) => show({ kind: "screen", address, server })} />
+            {/* The controls float over the glass: the presence pill at the left, the call and the rest at the right. */}
+            <View id="berry-titlebar" style={styles.controls} {...chrome}>
+              <Pressable role="button" accessibilityLabel="Conversation info" accessibilityState={{ expanded: infoOpen }} onPress={toggleInfo} style={[styles.pill, infoOpen && styles.pillOn]}>
+                <View style={styles.avatar}><Text style={styles.avatarText}>B</Text></View>
+                <View style={styles.words}>
+                  <Text style={styles.name}>Berry</Text>
+                  <Text numberOfLines={1} style={styles.presence}>{presence}</Text>
+                </View>
+              </Pressable>
+              <View style={styles.actions}>
+                <DesktopUpdates compact onOpen={() => onPlace("settings")} />
+                <CallControls url={machine.callUrl} disabled={!snapshot.ready || snapshot.locked || machine.busy} />
+                {narrow && <Pressable role="button" accessibilityLabel="Menu" onPress={() => setMenu(held => !held)} style={styles.round} hitSlop={4}>
+                  <Ionicons name="ellipsis-horizontal" size={18} color={color.ink} />
+                </Pressable>}
               </View>
-            </Pressable>
-            <View style={styles.actions}>
-              <DesktopUpdates compact onOpen={() => setSettings(true)} />
-              <CallControls url={machine.callUrl} disabled={!snapshot.ready || snapshot.locked || machine.busy} />
-              {narrow && <Pressable role="button" accessibilityLabel="Menu" onPress={() => setMenu(held => !held)} style={styles.round} hitSlop={4}>
-                <Ionicons name="ellipsis-horizontal" size={18} color={color.ink} />
-              </Pressable>}
             </View>
-          </View>
+          </> : <>
+            {/* A screen of the app: its name in the bar, and on a phone, where no rail stands, the way back to the chat. */}
+            <View id="berry-titlebar" style={styles.bar} {...chrome}>
+              <View style={styles.barSide}>
+                {narrow && <Pressable role="button" accessibilityLabel="Back to chat" onPress={() => onPlace("chat")} style={styles.back} hitSlop={4}>
+                  <Ionicons name="chevron-back" size={22} color={color.accent} />
+                  <Text style={styles.backText}>Chat</Text>
+                </Pressable>}
+              </View>
+              <Text style={styles.title} accessibilityRole="header">{place === "settings" ? "Settings" : "Account"}</Text>
+              <View style={styles.barSide} />
+            </View>
+            {place === "settings" ? (
+              <SettingsScreen
+                appearance={{
+                  theme: ui.theme, mediaInDock: ui.mediaInDock, notify: ui.notify,
+                  onTheme: (theme) => setUi((held) => ({ ...held, theme })),
+                  onMediaInDock: (mediaInDock) => setUi((held) => ({ ...held, mediaInDock })),
+                  onNotify: (notify) => setUi((held) => ({ ...held, notify })),
+                }}
+                machine={{
+                  server, models: machine.models, currentModel: machine.currentModel,
+                  onSelectModel: (name) => void machine.selectModel(name),
+                  onDetails: () => show({ kind: "state" }),
+                  ...(!machine.busy && machine.status !== "terminal" ? { onResume: () => void machine.resume() } : {}),
+                  ...(!HOST_ENDPOINT && !endpoint ? { onServer: (value: string) => setUi((held) => ({ ...held, server: value === DEFAULT_URL ? "" : value })) } : {}),
+                  ...(machine.generation ? { onReset: machine.reset } : {}),
+                }}
+                onDone={() => onPlace("chat")}
+              />
+            ) : profile ? <AccountProfile client={profile.client} route={profile.route} navigate={profile.navigate} /> : <WorkspaceLoading />}
+          </>}
         </View>
-        {!narrow && ui.dock.open && (
+        {!narrow && dockOpen && (
           <Splitter
             width={dockWidth}
             container={container}
@@ -211,10 +237,10 @@ export function Workspace({ ui, setUi, onProfile, endpoint, account }: {
             label="Resize side dock"
           />
         )}
-        {narrow && ui.dock.open && <Pressable accessibilityLabel="Dismiss side dock" style={styles.backdrop} onPress={closeDock} />}
-        {ui.dock.open && (
+        {narrow && dockOpen && <Pressable accessibilityLabel="Dismiss side dock" style={styles.backdrop} onPress={closeDock} />}
+        {dockOpen && (
           <View style={narrow ? [styles.overlay, { width: container }] : [styles.dock, { width: dockWidth }]}>
-            <AuxDock content={dockContent} machine={machine} narrow={narrow} onClose={closeDock} onContent={setDockContent} onMedia={openMedia} />
+            <AuxDock content={dockContent} machine={machine} server={server} narrow={narrow} onClose={closeDock} onContent={setDockContent} onMedia={openMedia} />
           </View>
         )}
       </View>
@@ -223,9 +249,8 @@ export function Workspace({ ui, setUi, onProfile, endpoint, account }: {
       {menu && <>
         <Pressable accessibilityLabel="Dismiss menu" style={styles.menuBackdrop} onPress={() => setMenu(false)} />
         <View style={styles.menu}>
-          <MenuItem icon="pulse-outline" label="Activity" onPress={() => { setMenu(false); show({ kind: "activity" }) }} />
-          {hasAccount && <MenuItem icon="person-circle-outline" label="Account" onPress={() => { setMenu(false); openAccount() }} />}
-          <MenuItem icon="settings-outline" label="Settings" onPress={() => { setMenu(false); setSettings(true) }} />
+          {hasAccount && <MenuItem icon="person-circle-outline" label="Account" onPress={() => { setMenu(false); onPlace("account") }} />}
+          <MenuItem icon="settings-outline" label="Settings" onPress={() => { setMenu(false); onPlace("settings") }} />
         </View>
       </>}
       {viewer && <Viewer entries={viewer.entries} index={viewer.index} onIndex={index => setViewer({ ...viewer, index })} onClose={() => setViewer(undefined)} onDock={() => dockMedia(viewer.entries, viewer.index)} />}
@@ -255,6 +280,12 @@ const styles = themedStyles(() => ({
   presence: { color: color.inkMuted, fontSize: 11, lineHeight: 14 },
   actions: { flexDirection: "row", alignItems: "center", gap: 8 },
   round: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: color.fill },
+  // A screen's bar stands where the chat's controls float, the same height, so the window's top reads the same everywhere.
+  bar: { height: CONTROLS_HEIGHT, paddingTop: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, backgroundColor: color.ground },
+  barSide: { minWidth: 76, flexDirection: "row", alignItems: "center" },
+  back: { flexDirection: "row", alignItems: "center", gap: 2, paddingVertical: 6, paddingRight: 8 },
+  backText: { color: color.accent, fontSize: 15 },
+  title: { color: color.ink, fontSize: 15, fontWeight: "700" },
   menuBackdrop: { ...(StyleSheet.absoluteFill as object), zIndex: 9 },
   menu: { position: "absolute", top: CONTROLS_HEIGHT, right: 12, minWidth: 220, backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, borderRadius: 12, paddingVertical: 6, boxShadow: `0 8px 24px ${color.shadow}`, zIndex: 10 },
   menuItem: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 9 },

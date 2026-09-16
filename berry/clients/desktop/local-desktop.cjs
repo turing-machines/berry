@@ -70,6 +70,7 @@ class LocalDesktop {
   // Sign-in and the account are pages of the app itself; the shell only names them.
   setup() { return this.#window.loadURL("berry://app/index.html?account") }
   openProfile(section = "") { return this.#window.loadURL(`berry://app/index.html?profile${section ? "#" + section : ""}`) }
+  openSettings() { return this.#window.loadURL("berry://app/index.html?settings") }
   ensure() {
     if (this.#closed || this.#updating) return Promise.resolve()
     if (this.#recovering) return this.#recovering

@@ -3,6 +3,7 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-nati
 import type { WireMessage } from "../../../server/wire.ts"
 import { dataEntries } from "./attachments.tsx"
 import { VideoTile } from "./video-tile"
+import { workStatus } from "./feed-rows.ts"
 import type { DockContent, MediaEntry } from "./presentation-types.ts"
 import { color, themedStyles } from "./theme"
 import type { MachineHandle } from "./use-machine.ts"
@@ -29,6 +30,9 @@ export const InfoPane = ({ machine, server, onContent, onMedia }: Readonly<{
   const documents = entries.filter(entry => !VISUAL.test(entry.mediaType))
   const threads = messages.flatMap((message: WireMessage) => message.session && !message.session.call ? [message.session] : [])
   const calls = messages.filter(message => message.session?.call).length
+  // What Berry is doing right now stands on the activity row, the way a live activity expands from its pill.
+  const working = workStatus(messages, machine.busy)
+  const acted = messages.some(message => message.role === "assistant" && (message.calls?.length ?? 0) > 0)
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.body}>
       <View style={styles.identity}>
@@ -37,6 +41,7 @@ export const InfoPane = ({ machine, server, onContent, onMedia }: Readonly<{
         <Text style={styles.subtitle}>{machine.live ? "Your machine, online" : "Your machine, reconnecting…"}</Text>
       </View>
       <View style={styles.group}>
+        <Row icon="pulse-outline" label="Activity" detail={working ?? (acted ? "What Berry has done for you" : "Nothing yet")} live={working !== undefined} onPress={() => onContent({ kind: "activity" })} />
         <Row icon="desktop-outline" label="Screens" detail="Pages Berry made for you" onPress={() => onContent({ kind: "screens", server })} />
         <Row icon="globe-outline" label="Browser" detail={machine.browsers.length ? `${machine.browsers.length} open` : "Nothing open"} onPress={() => onContent({ kind: "browser", server })} />
         {calls > 0 && <Row icon="call-outline" label="Calls" detail={`${calls} in this conversation`} />}
@@ -65,16 +70,15 @@ export const InfoPane = ({ machine, server, onContent, onMedia }: Readonly<{
         </View>}
       <Text style={styles.section}>ADVANCED</Text>
       <View style={styles.group}>
-        <Row icon="pulse-outline" label="Activity" detail="What Berry is doing, step by step" onPress={() => onContent({ kind: "activity" })} />
         <Row icon="hardware-chip-outline" label="Machine details" detail="For support and power users" onPress={() => onContent({ kind: "state" })} />
       </View>
     </ScrollView>
   )
 }
 
-const Row = ({ icon, label, detail, onPress }: Readonly<{ icon: keyof typeof Ionicons.glyphMap; label: string; detail?: string; onPress?(): void }>) => (
+const Row = ({ icon, label, detail, live = false, onPress }: Readonly<{ icon: keyof typeof Ionicons.glyphMap; label: string; detail?: string; live?: boolean; onPress?(): void }>) => (
   <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={onPress === undefined} onPress={onPress} style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
-    <View style={styles.rowGlyph}><Ionicons name={icon} size={18} color={color.accent} /></View>
+    <View style={styles.rowGlyph}><Ionicons name={icon} size={18} color={color.accent} />{live && <View style={styles.rowLive} />}</View>
     <View style={styles.rowWords}>
       <Text numberOfLines={1} style={styles.rowLabel}>{label}</Text>
       {detail !== undefined && <Text numberOfLines={1} style={styles.rowDetail}>{detail}</Text>}
@@ -96,6 +100,7 @@ const styles = themedStyles(() => ({
   row: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 12, paddingVertical: 10 },
   rowPressed: { backgroundColor: color.fill },
   rowGlyph: { width: 32, height: 32, borderRadius: 8, backgroundColor: color.accentSoft, alignItems: "center", justifyContent: "center" },
+  rowLive: { position: "absolute", top: -3, right: -3, width: 10, height: 10, borderRadius: 5, backgroundColor: color.okDot, borderWidth: 2, borderColor: color.surface },
   rowWords: { flex: 1, minWidth: 0, gap: 1 },
   rowLabel: { color: color.ink, fontSize: 14 },
   rowDetail: { color: color.inkMuted, fontSize: 12 },
