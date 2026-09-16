@@ -1009,6 +1009,12 @@ or address contains TEXT, it prints the compiled system text, messages, receipts
 and calls as of the observation that admitted that generation; `--tools` prints
 the native tool schemas instead and `--brief` only the final messages and calls.
 The window is a projection of the record, so nothing is logged twice.
+`node scripts/seam-audit.ts <results/<run>/1 | task dir>...` reads a round's
+records and classifies every generation by what decided it (a ritual, a reading
+after the act, a page read one per generation, a filter panel, a refused prior,
+a blind probe, a loop, or a decision), with the model seconds per class, the
+replies that rode by a page's head and the stale references that followed; the
+classes name the mechanisms, see `.claude/skills/seam-audit/SKILL.md`.
 `BERRY_WIRE_DIR=DIR` captures what the record cannot derive: every provider
 exchange as one JSON file per attempt with the request body, HTTP status and
 response body, in every eval script and the standing machine. Diagnostics logs

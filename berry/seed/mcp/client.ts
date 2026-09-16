@@ -33,6 +33,62 @@ const replyText = (value: Json): string => isJsonObject(value) && Array.isArray(
 /** The tools of a browser server that read the page without acting on it: their replies carry no page, and the page
  * stands as the last reply that carried one showed it. */
 const READING_TOOLS: ReadonlySet<string> = new Set(["browser_snapshot", "browser_evaluate", "browser_find", "browser_console_messages", "browser_network_requests", "browser_take_screenshot"])
+/** The acts whose reply the server sends without the page: the client reads the page after them and names what changed. */
+const PAGELESS_ACTS: ReadonlySet<string> = new Set(["browser_type", "browser_fill_form"])
+
+/** Many pages, one function, one call: the client's own tool over a browser server's navigate and evaluate, offered
+ * beside the server's tools whenever both stand. The model's prior reads pages one per generation, two generations
+ * each (WebArena 2026-09-16: 30 such pairs over 42 traces, 40 generations beyond the first); the list is the same
+ * prior at one call. Within the machine's bound on one call the pages that are not reached are named, and a second
+ * call takes them. */
+export const READ_PAGES = "browser_read_pages"
+const READ_PAGES_LIMIT = 50
+/** The seconds one page costs at least: a navigation and an evaluation, with the settle after each; the last page is
+ * not begun when less than this remains, so the return to the starting page still fits. */
+const PAGE_BUDGET_MS = 4_000
+const READ_PAGES_TOOL: Readonly<Record<string, Json>> = {
+  name: READ_PAGES,
+  description: `Read many pages with one function in one call: navigate to each url in turn, run the function there as browser_evaluate would, and return every value together, then come back to the page this call started on (return:false stays on the last page). Use it whenever the same reading is wanted from several pages: one call instead of one navigation and one evaluation per page. Up to ${READ_PAGES_LIMIT} urls; pages the call's time did not reach are listed under unreached, and a second call takes them.`,
+  inputSchema: { type: "object", required: ["urls", "function"], additionalProperties: false, properties: {
+    urls: { type: "array", minItems: 1, maxItems: READ_PAGES_LIMIT, items: { type: "string" }, description: "the pages to read, in order" },
+    function: { type: "string", description: "the JavaScript function to run on each page, as browser_evaluate takes it: () => { … } returning a JSON value" },
+    return: { type: "boolean", description: "come back to the page this call started on (default true)" },
+  } },
+}
+/** The value a browser server's evaluate reply carries, as JSON when it parses and as text otherwise. */
+const evaluatedValue = (text: string): Json => {
+  const at = text.indexOf("### Result\n")
+  const rest = at < 0 ? text : text.slice(at + "### Result\n".length)
+  const end = rest.indexOf("\n### ")
+  const raw = (end < 0 ? rest : rest.slice(0, end)).trim()
+  try { return parseJson(raw, { repair: false }) as Json } catch { return raw }
+}
+const finalUrl = (text: string): string | undefined => /^- Page URL: (.+)$/m.exec(text)?.[1]?.trim()
+
+/** The page's own ways out, read once per origin: every link of its navigation, hidden ones included, with the path of
+ * its menu, so the next page is named by its address instead of guessed or reached by two clicks (WebArena
+ * 2026-09-16: a menu's links are hidden until it opens and never in the snapshot; the model guessed a section's
+ * address, or clicked the menu and then the item, about one generation a task). */
+const LINKS_LIMIT = 300
+const LINKS_FUNCTION = `() => {
+  const label = (el) => (el.getAttribute('aria-label') || el.textContent || '').replace(/\\s+/g, ' ').trim();
+  const seen = new Map();
+  for (const a of document.querySelectorAll('nav a[href], [role=navigation] a[href], header a[href], [role=menubar] a[href], [role=menu] a[href]')) {
+    const href = a.href;
+    if (!href || !href.startsWith(location.origin) || /#$/.test(href) || href === location.href) continue;
+    const own = label(a);
+    if (!own) continue;
+    const path = [];
+    let el = a.parentElement;
+    while (el && path.length < 4) {
+      if (el.tagName === 'LI') { const head = el.querySelector(':scope > a, :scope > span, :scope > strong, :scope > div > a'); const text = head && head !== a ? label(head) : ''; if (text && text !== own) path.unshift(text); }
+      el = el.parentElement;
+    }
+    if (!seen.has(href)) seen.set(href, [...path, own].join(' › '));
+  }
+  return [...seen].slice(0, ${LINKS_LIMIT}).map(([href, text]) => ({ text, href }));
+}`
+const originOf = (url: string | undefined): string | undefined => { try { return url === undefined ? undefined : new URL(url).origin } catch { return undefined } }
 
 /** A page as a browser server's reply shows it: the URL and title under "### Page", and the snapshot text, inline in
  * its fence or in the file the reply links (its head, past the bound). Absent when the reply shows no page. */
@@ -48,20 +104,80 @@ const pageView = (text: string, artifactText: Readonly<Record<string, string>>, 
 }
 
 /** A snapshot line's shape: what it says with its reference taken out, since a server numbers references anew while
- * the page stands the same. */
-const shapes = (snapshot: string): readonly string[] => snapshot.split("\n").map(line => line.replace(/ \[ref=[a-z0-9]+\]/g, "").trimEnd()).filter(line => line.trim() !== "")
+ * the page stands the same; the line itself rides beside it, so what is shown keeps the reference the model acts on. */
+type Shaped = Readonly<{ shape: string; line: string }>
+const shapes = (snapshot: string): readonly Shaped[] => snapshot.split("\n").filter(line => line.trim() !== "").map(line => ({ shape: line.replace(/ \[ref=[a-z0-9]+\]/g, "").trimEnd(), line: line.trimEnd() }))
 
-/** The lines one reading has that the other has not, as a multiset: a row added by a filter is one line added. */
-const linesAdded = (from: readonly string[], to: readonly string[]): readonly string[] => {
+/** The lines one reading has that the other has not, as a multiset by shape: a row added by a filter is one line added. */
+const linesAdded = (from: readonly Shaped[], to: readonly Shaped[]): readonly Shaped[] => {
   const counts = new Map<string, number>()
-  for (const line of from) counts.set(line, (counts.get(line) ?? 0) + 1)
-  const added: string[] = []
-  for (const line of to) {
-    const held = counts.get(line) ?? 0
-    if (held > 0) counts.set(line, held - 1)
-    else added.push(line)
+  for (const { shape } of from) counts.set(shape, (counts.get(shape) ?? 0) + 1)
+  const added: Shaped[] = []
+  for (const held of to) {
+    const count = counts.get(held.shape) ?? 0
+    if (count > 0) counts.set(held.shape, count - 1)
+    else added.push(held)
   }
   return added
+}
+
+/** The frame of a page whole, its long data by the head and the count: a table's body keeps its first rows and a
+ * list its first items, and one line says how many more there are and how to read them. The model reads a grid's
+ * rows by its own script and narrows it with the page's own filter, and what it needs from the snapshot is the frame,
+ * the filters and the count (WebArena 2026-09-16: grids of 160–270 KB rode by a 12 KB head that ended in the menu,
+ * two clicks then named references of a page gone, and one asked for the whole page again; folded, the same grids
+ * are 8–11 KB and ride whole). Recursive: a table inside a row folds by the same law. */
+const KEPT_ROWS = 5
+const KEPT_ITEMS = 8
+const ROW_CONTAINERS = new Set(["rowgroup"])
+const ITEM_CONTAINERS = new Set(["list", "listbox", "menu", "tree", "tablist", "radiogroup"])
+const ITEM_ROLES = new Set(["listitem", "option", "menuitem", "menuitemcheckbox", "menuitemradio", "treeitem", "tab", "radio"])
+const roleOf = (body: string): string | undefined => /^- ([a-z]+)\b/.exec(body)?.[1]
+const indentOf = (line: string): number => line.length - line.trimStart().length
+export const foldSnapshot = (snapshot: string): string => {
+  const lines = snapshot.split("\n")
+  const out: string[] = []
+  // A subtree ends before the next line at the container's indentation or less; blank lines belong to nobody.
+  const subtreeEnd = (start: number, indent: number): number => {
+    let end = start + 1
+    while (end < lines.length && (lines[end]!.trim() === "" || indentOf(lines[end]!) > indent)) end += 1
+    return end
+  }
+  const fold = (from: number, to: number): void => {
+    let at = from
+    while (at < to) {
+      const line = lines[at]!
+      const indent = indentOf(line)
+      const body = line.slice(indent)
+      const role = roleOf(body)
+      if (role !== undefined && (ROW_CONTAINERS.has(role) || ITEM_CONTAINERS.has(role)) && body.endsWith(":")) {
+        const end = subtreeEnd(at, indent)
+        const children: number[] = []
+        for (let i = at + 1; i < end; i += 1) if (indentOf(lines[i]!) === indent + 2 && lines[i]!.slice(indent + 2).startsWith("- ")) children.push(i)
+        const rows = ROW_CONTAINERS.has(role)
+        const members = children.filter(i => { const r = roleOf(lines[i]!.slice(indent + 2)); return rows ? r === "row" : r !== undefined && ITEM_ROLES.has(r) })
+        const header = rows && members.length > 0 && lines.slice(members[0]!, members.length > 1 ? members[1] : end).some(held => /^\s*- columnheader\b/.test(held))
+        const kept = rows ? KEPT_ROWS : KEPT_ITEMS
+        if (!header && members.length > (rows ? kept : kept * 3)) {
+          const cut = members[kept]!
+          out.push(line)
+          fold(at + 1, cut)
+          const unit = rows ? "row" : "item"
+          out.push(`${" ".repeat(indent + 2)}- … ${members.length - kept} more ${unit}s not shown, ${members.length} in all: read them with browser_evaluate${rows ? ", or narrow the table with the page's own filter" : ""}`)
+          at = end
+          continue
+        }
+        out.push(line)
+        fold(at + 1, end)
+        at = end
+        continue
+      }
+      out.push(line)
+      at += 1
+    }
+  }
+  fold(0, lines.length)
+  return out.join("\n")
 }
 
 /** The aria snapshot without what no decision reads: a bare wrapper, a line that holds nothing but a reference, gives
@@ -79,7 +195,7 @@ export const compactSnapshot = (snapshot: string): string => {
     if (BARE_WRAPPER.test(body)) { dropped.push(indent); continue }
     out.push(`${" ".repeat(Math.max(0, indent - 2 * dropped.length))}${body.replaceAll(" [cursor=pointer]", "")}`)
   }
-  return out.join("\n")
+  return foldSnapshot(out.join("\n"))
 }
 /** A reply's text with its inline snapshot compacted; the linked file on disk stays whole. */
 const compactReplyText = (text: string): string => text.replace(/^(### Snapshot\n```yaml\n)([\s\S]*?)(\n```)/m, (_match, open: string, body: string, close: string) => `${open}${compactSnapshot(body)}${close}`)
@@ -181,8 +297,10 @@ export class McpClient {
   #directory: string | undefined
   #catalog: readonly Record<string, Json>[] | undefined
   /** The page as the last reply that showed one read it, and how many calls have read it since it last changed. */
-  #page: Readonly<{ url?: string; title?: string; lines: readonly string[]; since: number; readings: number }> | undefined
+  #page: Readonly<{ url?: string; title?: string; lines: readonly Shaped[]; since: number; readings: number }> | undefined
   #calls = 0
+  /** The origins whose links were read once already. */
+  readonly #origins = new Set<string>()
   #finish: () => void = () => {}
   readonly #finished = new Promise<void>(resolve => { this.#finish = resolve })
 
@@ -259,10 +377,17 @@ export class McpClient {
     const result = await this.#request("initialize", { protocolVersion: "2025-11-25", capabilities: { roots: { listChanged: false } }, clientInfo: { name: "berry-stdio-client", version: "1.0.0" } }, deadline)
     if (!isJsonObject(result) || !["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"].includes(String(result["protocolVersion"]))) throw new Error("Unsupported MCP protocol version")
     this.#write({ jsonrpc: "2.0", method: "notifications/initialized" })
-    const tools = await this.#tools(deadline)
+    const tools = await this.#offered(deadline)
     const listed = tools.slice(0, 64)
     const required = listed.flatMap(tool => { const names = requiredArguments(tool); return Object.keys(names).length ? [[tool["name"]!, names]] : [] })
     return { ready: true, operational: false, tools: listed.map(tool => tool["name"]!), toolCount: tools.length, required: Object.fromEntries(required) }
+  }
+
+  /** The catalog as offered: the server's tools, and the client's own page reader where the server can navigate and evaluate. */
+  async #offered(deadline: number): Promise<readonly Record<string, Json>[]> {
+    const tools = await this.#tools(deadline)
+    const names = new Set(tools.map(tool => tool["name"]))
+    return names.has("browser_navigate") && names.has("browser_evaluate") && !names.has(READ_PAGES) ? [...tools, READ_PAGES_TOOL] : tools
   }
 
   async #tools(deadline: number): Promise<readonly Record<string, Json>[]> {
@@ -338,7 +463,7 @@ export class McpClient {
       const cursor = input["cursor"] ?? 0
       if (typeof cursor !== "number" || !Number.isSafeInteger(cursor) || cursor < 0 || ((tool !== undefined || describe !== undefined) && input["cursor"] !== undefined)) throw new Error("cursor is a nonnegative integer for catalog listing only")
       const deadline = Date.now() + timeout
-      const tools = await this.#tools(deadline)
+      const tools = await this.#offered(deadline)
       // The whole catalog as declared, for the machine that binds the server's tools; the model reads the paged listing.
       if (input["catalog"] === true) return { id, ok: true, result: { tools: tools.map(item => ({ name: item["name"]!, description: item["description"] ?? null, inputSchema: item["inputSchema"] ?? null, ...(item["annotations"] === undefined ? {} : { annotations: item["annotations"] }) })) } }
       if (tool === undefined && describe === undefined) {
@@ -357,12 +482,20 @@ export class McpClient {
       if (describe !== undefined) return { id, ok: true, ...await this.#project(tools.find(item => item["name"] === name)!) }
       if (Date.now() >= deadline) throw new Error("Request expired before dispatch")
       dispatched = true
+      if (name === READ_PAGES) return { id, ...await this.#readPages(input["args"] ?? {}, deadline) }
       const result = await this.#request("tools/call", { name, arguments: input["args"] ?? {} }, deadline)
       const failed = isJsonObject(result) && result["isError"] === true
       // The reply the model reads: its page compacted; the server's own file beside it stays whole.
       const shown = compactReply(result)
       const projected = await this.#project(shown)
-      const page = failed ? undefined : this.#observePage(name, pageView(replyText(shown), projected.artifactText ?? {}, this.#root))
+      let view = pageView(replyText(shown), projected.artifactText ?? {}, this.#root)
+      // An act the server answers without the page: the client reads the page itself and names what the act changed.
+      if (!failed && view?.snapshot === undefined && PAGELESS_ACTS.has(name) && tools.some(item => item["name"] === "browser_snapshot") && Date.now() < deadline) {
+        try { view = pageView(compactReplyText(replyText(await this.#request("tools/call", { name: "browser_snapshot", arguments: {} }, deadline))), {}, this.#root) }
+        catch { /* The act's reply stands alone. */ }
+      }
+      const page = failed ? undefined : this.#observePage(name, view)
+      const links = failed ? undefined : await this.#links(view, tools, deadline)
       if (failed && name !== "browser_snapshot" && STALE_REFERENCE.test(replyText(result)) && tools.some(item => item["name"] === "browser_snapshot") && Date.now() < deadline) {
         try {
           const text = replyText(await this.#request("tools/call", { name: "browser_snapshot", arguments: {} }, deadline))
@@ -370,7 +503,7 @@ export class McpClient {
             pageNow: Buffer.byteLength(text) > OUTPUT_BYTES ? `${compactReplyText(text.slice(0, OUTPUT_BYTES))}\n… [the head of the page's snapshot; browser_snapshot reads the rest]` : compactReplyText(text) }
         } catch { /* The refusal stands alone. */ }
       }
-      return { id, ok: !failed, ...projected, ...(page === undefined ? {} : { page }) }
+      return { id, ok: !failed, ...projected, ...(page === undefined ? {} : { page }), ...(links === undefined ? {} : { links }) }
     } catch (error) {
       return { id, ok: false, error: errorMessage(error), ...(dispatched ? { indeterminate: true } : {}) }
     }
@@ -394,7 +527,7 @@ export class McpClient {
     const lines = shapes(view.snapshot)
     const before = this.#page
     const named = { ...(view.url === undefined ? {} : { url: view.url }), ...(view.title === undefined ? {} : { title: view.title }) }
-    if (before !== undefined && before.url === view.url && before.lines.length === lines.length && before.lines.every((line, at) => line === lines[at])) {
+    if (before !== undefined && before.url === view.url && before.lines.length === lines.length && before.lines.every((held, at) => held.shape === lines[at]!.shape)) {
       this.#page = { ...before, readings: before.readings + 1 }
       return { ...named, change: "unchanged: the page reads as the last reply showed it", ...readings() }
     }
@@ -404,8 +537,62 @@ export class McpClient {
     return {
       ...named,
       change: before === undefined ? "the first page shown" : before.url !== view.url ? "a new page" : `the same URL, ${added.length} line${added.length === 1 ? "" : "s"} added, ${removed} removed`,
-      ...(added.length === 0 ? {} : { added: added.slice(0, 8).map(line => line.trim().slice(0, 160)) }),
+      // The lines as they stand, references included: what is shown is what the model acts on.
+      ...(added.length === 0 ? {} : { added: added.slice(0, 8).map(({ line }) => line.trim().slice(0, 200)) }),
     }
+  }
+
+  /** The links of a page's navigation, once per origin, read by the client's own evaluation; absent after the first
+   * page of an origin, and absent where the page has none. */
+  async #links(view: PageView | undefined, tools: readonly Record<string, Json>[], deadline: number): Promise<Json | undefined> {
+    const origin = originOf(view?.url)
+    if (origin === undefined || this.#origins.has(origin) || !tools.some(item => item["name"] === "browser_evaluate") || Date.now() >= deadline) return undefined
+    this.#origins.add(origin)
+    try {
+      const value = evaluatedValue(replyText(await this.#request("tools/call", { name: "browser_evaluate", arguments: { function: LINKS_FUNCTION } }, deadline)))
+      return Array.isArray(value) && value.length > 0 ? value.slice(0, LINKS_LIMIT) : undefined
+    } catch { return undefined }
+  }
+
+  /** Many pages, one function: each page in turn, its value or its error, the pages the time did not reach, and the
+   * way back to the page the call began on. */
+  async #readPages(args: Json, deadline: number): Promise<Readonly<Record<string, Json>>> {
+    if (!isJsonObject(args) || !Array.isArray(args["urls"]) || args["urls"].length === 0 || args["urls"].length > READ_PAGES_LIMIT || args["urls"].some(url => typeof url !== "string") || typeof args["function"] !== "string") {
+      return { ok: false, error: `${READ_PAGES} takes urls, a list of 1 to ${READ_PAGES_LIMIT} strings, and function, the JavaScript function to run on each page` }
+    }
+    const urls = args["urls"] as readonly string[]
+    const back = args["return"] !== false
+    const origin = this.#page?.url
+    const pages: Json[] = []
+    const unreached: string[] = []
+    let lastView: PageView | undefined
+    let lastUrl: string | undefined
+    for (const url of urls) {
+      if (deadline - Date.now() < PAGE_BUDGET_MS * (back && origin !== undefined ? 2 : 1)) { unreached.push(url); continue }
+      try {
+        const navigated = await this.#request("tools/call", { name: "browser_navigate", arguments: { url } }, deadline)
+        const text = replyText(navigated)
+        lastUrl = finalUrl(text) ?? url
+        lastView = pageView(compactReplyText(text), {}, this.#root)
+        if (isJsonObject(navigated) && navigated["isError"] === true) { pages.push({ url, error: text.slice(0, 400) }); continue }
+        const evaluated = await this.#request("tools/call", { name: "browser_evaluate", arguments: { function: args["function"] } }, deadline)
+        const reply = replyText(evaluated)
+        if (isJsonObject(evaluated) && evaluated["isError"] === true) pages.push({ url, ...(lastUrl === url ? {} : { finalUrl: lastUrl }), error: reply.slice(0, 400) })
+        else pages.push({ url, ...(lastUrl === url ? {} : { finalUrl: lastUrl }), value: evaluatedValue(reply) })
+      } catch (error) { pages.push({ url, error: errorMessage(error) }); if (this.ended) break }
+    }
+    let returnedTo: string | undefined
+    if (back && origin !== undefined && origin !== lastUrl && !this.ended && Date.now() < deadline) {
+      try {
+        const text = replyText(await this.#request("tools/call", { name: "browser_navigate", arguments: { url: origin } }, deadline))
+        returnedTo = finalUrl(text) ?? origin
+        lastView = pageView(compactReplyText(text), {}, this.#root)
+      } catch { /* The last page read stands. */ }
+    }
+    const page = this.#observePage("browser_navigate", lastView)
+    const result = { content: [{ type: "text", text: JSON.stringify({ pages, ...(unreached.length === 0 ? {} : { unreached }), ...(returnedTo === undefined ? {} : { returnedTo }) }, null, 1) }] }
+    const projected = await this.#project(result)
+    return { ok: true, ...projected, ...(page === undefined ? {} : { page }) }
   }
 
   async close(): Promise<void> {

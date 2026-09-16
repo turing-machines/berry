@@ -29,9 +29,20 @@ The receipt of a call that shows the page names it under page: url, title and
 change, whether the URL is new or the same and which lines the page gained or
 lost since the last reply that showed it, so the reply of a click or a
 navigation is the reading of its outcome and a snapshot after it reads the
-same page again. page.readings counts the calls that have read the page since
-it last showed a change: a page read again without an action between reads the
-same.
+same page again; browser_type and browser_fill_form get the same page field
+from a reading the client makes for them. page.readings counts the calls that
+have read the page since it last showed a change: a page read again without an
+action between reads the same. A long table or list rides in the snapshot by
+its first rows and one line with the count of the rest: the rows past it are
+read with browser_evaluate, or the table is narrowed with the page's own
+filter. The first reply from a site carries links, its navigation's links with
+each menu's path: the next page is named by its address from that list, not
+guessed and not reached by clicking through the menu. browser_read_pages reads
+many pages with one function in one call and comes back: use it whenever the
+same reading is wanted from several pages, never one navigation and one
+evaluation per page. A single filter field of a grid takes browser_type with
+submit:true, which applies it; a panel of several fields is opened, filled with
+browser_fill_form and applied.
 A reply "Invalid arguments … expected string, received undefined" to a call you
 wrote whole means its arguments were lost on the way to the record: repeat the
 same call once, unchanged, before changing approach.

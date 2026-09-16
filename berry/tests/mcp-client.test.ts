@@ -3,7 +3,7 @@ import test from "node:test"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { McpClient, OUTPUT_BYTES, lines } from "../seed/mcp/client.ts"
+import { McpClient, OUTPUT_BYTES, READ_PAGES, lines, foldSnapshot } from "../seed/mcp/client.ts"
 import { INLINE_BYTES } from "../world/receipt.ts"
 import { jsonObject, type Json } from "../utils/json.ts"
 import { parseJson } from "../utils/parse-json.cjs"
@@ -21,8 +21,9 @@ const fixture = async (t: { after(fn: () => Promise<void>): void }) => {
 test("ordinary MCP process negotiates once, traverses the catalog and retains exact foreign arguments", async t => {
   const { ready, call, root } = await fixture(t)
   assert.equal(ready["operational"], false)
-  assert.equal(ready["toolCount"], 10)
-  assert.deepEqual(ready["required"], { error: { reason: "why it fails" } }, "the ready line spells each tool's required arguments, with their meaning, from the running server's schema")
+  assert.equal(ready["toolCount"], 12, "the server's eleven tools and the client's own page reader")
+  assert.ok((ready["tools"] as Json[]).includes(READ_PAGES), "the reader is offered beside the server's tools")
+  assert.deepEqual(ready["required"], { error: { reason: "why it fails" }, browser_read_pages: { urls: "the pages to read, in order", function: "the JavaScript function to run on each page, as browser_evaluate takes it: () => { … } returning a JSON value" } }, "the ready line spells each tool's required arguments, with their meaning, from the running server's schema and the client's own tool")
   const catalog = jsonObject((await call({ id: 0 }))["result"], "catalog")
   assert.deepEqual((catalog["tools"] as Json[]).find(item => jsonObject(item, "tool")["name"] === "error"), { name: "error", description: "error", required: { reason: "why it fails" } })
   const description = jsonObject((await call({ id: 1, describe: "echo" }))["result"], "description")
@@ -65,16 +66,18 @@ test("a stale element reference is refused with the page as it stands, so the ne
 })
 
 test("a browser reply carries what changed on the page, how many calls read it unchanged, and its snapshot compacted", async t => {
-  const { call } = await fixture(t)
+  const { call, root } = await fixture(t)
   const replyText = (reply: Record<string, Json>): string => (jsonObject(reply["result"], "result")["content"] as Json[]).map(part => String(jsonObject(part, "part")["text"])).join("\n")
   const opened = await call({ id: "nav", tool: "browser_navigate", args: { url: "http://shop.example/admin/orders" } })
   assert.equal(opened["ok"], true)
   assert.deepEqual(opened["page"], { url: "http://shop.example/admin/orders", title: "Orders", change: "the first page shown" })
+  assert.deepEqual(opened["links"], [{ text: "Sales › Orders", href: "http://shop.example/admin/sales/order/" }, { text: "Reports", href: "http://shop.example/admin/reports/" }], "the first page of an origin carries the navigation's links, the menu's path with each")
   const shown = replyText(opened)
   assert.ok(!shown.includes("[cursor=pointer]") && !/- generic \[ref=e2\]:/.test(shown), "the snapshot rides without cursor hints or bare wrappers")
   assert.match(shown, /^- generic \[active\] \[ref=e1\]:\n  - heading "Orders" \[level=1\] \[ref=e4\]\n  - link "Filters" \[ref=e3\]:\n    - \/url: "#"\n```/m, "a wrapper's children take its place one level up; a wrapper with a state of its own stays")
   const clicked = await call({ id: "click", tool: "browser_click", args: { target: "e3" } })
-  assert.deepEqual(clicked["page"], { url: "http://shop.example/admin/orders", title: "Orders", change: "the same URL, 1 line added, 0 removed", added: ["- generic: 3 records found"] }, "the reply of an action says what the action changed, references aside")
+  assert.deepEqual(clicked["page"], { url: "http://shop.example/admin/orders", title: "Orders", change: "the same URL, 1 line added, 0 removed", added: ["- generic [ref=e9]: 3 records found"] }, "the reply of an action says what the action changed, the added lines with their references")
+  assert.equal(clicked["links"], undefined, "an origin's links are read once")
   const first = await call({ id: "read1", tool: "browser_snapshot" })
   assert.equal(jsonObject(first["page"], "page")["change"], "the same URL, 1 line added, 0 removed")
   const second = await call({ id: "read2", tool: "browser_snapshot" })
@@ -84,6 +87,52 @@ test("a browser reply carries what changed on the page, how many calls read it u
   const evaluated = await call({ id: "eval", tool: "browser_evaluate", args: { function: "() => 42" } })
   assert.deepEqual(evaluated["page"], { readings: "3 calls have read this page since it last showed a change, at call 3" }, "a reading without a page counts against the page that stands")
   assert.equal((await call({ id: "plain", tool: "echo", args: { a: 1 } }))["page"], undefined, "a reply of another tool names no page")
+  const typed = await call({ id: "type", tool: "browser_type", args: { target: "e3", text: "WT" } })
+  assert.equal(typed["ok"], true)
+  assert.equal(jsonObject(typed["page"], "page")["change"], "unchanged: the page reads as the last reply showed it", "an act the server answers without the page gets the page read by the client and what it changed")
+  const calls = (await readFile(join(root, "calls.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line).name)
+  assert.deepEqual(calls.slice(-2), ["browser_type", "browser_snapshot"], "the client's own reading follows the act")
+  const elsewhere = await call({ id: "other", tool: "browser_navigate", args: { url: "http://shop.example/other-origin" } })
+  assert.ok(Array.isArray(elsewhere["links"]), "a new origin's links are read once more")
+})
+
+test("a long table or list rides by its head and its count; the frame of the page stays whole", async t => {
+  const { call } = await fixture(t)
+  const grid = await call({ id: "grid", tool: "browser_navigate", args: { url: "http://shop.example/admin/grid" } })
+  const text = (jsonObject(grid["result"], "result")["content"] as Json[]).map(part => String(jsonObject(part, "part")["text"])).join("\n")
+  assert.match(text, /columnheader "ID" \[ref=g6\]/, "the header row stands whole")
+  assert.match(text, /row "5 Order 5" \[ref=g14\]/, "the fifth row stands")
+  assert.doesNotMatch(text, /row "6 Order 6"/, "the sixth row is folded")
+  assert.match(text, /- … 7 more rows not shown, 12 in all: read them with browser_evaluate, or narrow the table with the page's own filter/, "one line says how many more and how to read them")
+  assert.match(text, /option "Status 8" \[ref=g107\]/); assert.doesNotMatch(text, /option "Status 9"/)
+  assert.match(text, /- … 22 more items not shown, 30 in all: read them with browser_evaluate/)
+  assert.match(text, /listbox "Status" \[ref=g90\]/, "the list itself and its reference stay")
+  const small = foldSnapshot("- table [ref=t1]:\n  - rowgroup [ref=t2]:\n    - row \"a\" [ref=t3]\n    - row \"b\" [ref=t4]\n")
+  assert.match(small, /row "b"/, "a short table is not folded")
+})
+
+test("the client's page reader takes many pages with one function in one call and comes back", async t => {
+  const { call, root } = await fixture(t)
+  await call({ id: "home", tool: "browser_navigate", args: { url: "http://shop.example/admin/orders" } })
+  const before = (await readFile(join(root, "calls.jsonl"), "utf8")).trim().split("\n").length
+  const read = await call({ id: "read", tool: READ_PAGES, args: { urls: ["http://shop.example/a", "http://shop.example/b"], function: "() => 42" } })
+  assert.equal(read["ok"], true)
+  const value = JSON.parse(String((jsonObject(read["result"], "result")["content"] as Json[]).map(part => jsonObject(part, "part")["text"])[0]))
+  assert.deepEqual(value, { pages: [{ url: "http://shop.example/a", value: 42 }, { url: "http://shop.example/b", value: 42 }], returnedTo: "http://shop.example/admin/orders" })
+  const calls = (await readFile(join(root, "calls.jsonl"), "utf8")).trim().split("\n").slice(before).map(line => JSON.parse(line))
+  assert.deepEqual(calls.map(entry => entry.name), ["browser_navigate", "browser_evaluate", "browser_navigate", "browser_evaluate", "browser_navigate"], "each page: a navigation and the function; then the way back")
+  assert.equal(calls[4].args.url, "http://shop.example/admin/orders")
+  assert.deepEqual(read["page"], { url: "http://shop.example/admin/orders", title: "Orders", change: "unchanged: the page reads as the last reply showed it" }, "the page after the call is the one it began on")
+  const thrown = await call({ id: "thrown", tool: READ_PAGES, args: { urls: ["http://shop.example/c"], function: "() => { throw new Error('x') }", return: false } })
+  const failed = JSON.parse(String((jsonObject(thrown["result"], "result")["content"] as Json[]).map(part => jsonObject(part, "part")["text"])[0]))
+  assert.match(String(failed.pages[0].error), /thrown on the page/, "a page's own failure is its entry, not the call's")
+  assert.equal(failed.returnedTo, undefined, "return:false stays on the last page")
+  const short = await call({ id: "short", tool: READ_PAGES, args: { urls: ["http://shop.example/d", "http://shop.example/e"], function: "() => 1" }, timeoutMs: 1000 })
+  const left = JSON.parse(String((jsonObject(short["result"], "result")["content"] as Json[]).map(part => jsonObject(part, "part")["text"])[0]))
+  assert.deepEqual(left.unreached, ["http://shop.example/d", "http://shop.example/e"], "pages the call's time does not reach are named, not silently dropped")
+  assert.equal((await call({ id: "bad", tool: READ_PAGES, args: { urls: [], function: "() => 1" } }))["ok"], false)
+  const described = await call({ id: "describe", describe: READ_PAGES })
+  assert.match(String(jsonObject(described["result"], "description")["description"]), /many pages with one function/)
 })
 
 test("MCP images and oversized results become complete ordinary files", async t => {
