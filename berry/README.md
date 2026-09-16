@@ -695,7 +695,7 @@ disconnects them. Any other MCP server connects with `mcp {action:"connect",
 command:"<its shell line>"}`, which records its catalog as a Block and offers
 its tools until `mcp {action:"disconnect"}`. Every call's receipt carries the
 foreign result with `path` and `bytes` of the saved JSON, `artifacts` and their
-`artifactText` (whole up to the bound, else its head with the byte count); results up to 256 KiB also appear inline. For datasets,
+`artifactText` (whole up to the bound, else its head with the byte count); results up to 96 KiB also appear inline. For datasets,
 `browser_evaluate` with `filename` writes plain JSON directly.
 MCP is a user-space program, not a Machine operation or tool registry. The agent
 does not install or write driver code.

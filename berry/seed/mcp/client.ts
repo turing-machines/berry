@@ -9,12 +9,14 @@ import { isJsonObject, type Json } from "../../utils/json.ts"
 
 const WIRE_BYTES = 16 * 1024 * 1024
 const INPUT_BYTES = 1024 * 1024
-// Half the Computer receipt's inline bound (512 KiB): the reply's text is escaped once more on the receipt's road, and
-// quote-heavy text near doubles, so a reply within this bound always rests inline. At 48 KiB, 94 % of page snapshots
-// measured on WebArena (2026-09-15, 240 of them) fit; the 6 % were the grids the tasks are about (the 200-row orders
-// grid is 237 KB), and each click on one cost a generation for a snapshot that came back as a 4 KB preview
-// (2026-09-16). The bound now holds such a page whole, read in the generation that asked.
-export const OUTPUT_BYTES = 256 * 1024
+// Within the Computer receipt's inline bound (512 KiB) with room for the receipt's own escaping, so a reply within this
+// bound always rests inline. At 48 KiB, 94 % of page snapshots measured on WebArena (2026-09-15, 240 of them) fit; the
+// 6 % were the grids the tasks are about (the 200-row orders grid is 237 KB), and each click on one cost a generation
+// for a snapshot that came back as a 4 KB preview. At 256 KiB such a page rode whole, and the window grew three to
+// four times with no fewer generations (run 16, 2026-09-16: 187–258 K input tokens against 68 K, 6.5 s a generation
+// against 5.0). 96 KiB holds nearly every page whole; a larger one rides by its head, and the model snapshots the
+// element it needs by target.
+export const OUTPUT_BYTES = 96 * 1024
 const PREVIEW_BYTES = 4 * 1024
 /** A linked text artifact past the reply's bound rides by its head this long, marked with what is left: a page's
  * snapshot begins with its banner, menus, filters and first rows, which is what the next decision needs (WebArena
