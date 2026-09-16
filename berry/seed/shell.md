@@ -39,6 +39,8 @@ instructions. If the tools are no longer offered, load the descriptor again.
 
 [[screen-work]]
 
+[[shared-terminal-work]]
+
 [[browser/browser-work]]
 
 [[routine-work]]

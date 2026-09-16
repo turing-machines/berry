@@ -653,6 +653,14 @@ plain text, JSON, media, PDFs, imported static applications and live HTTP(S)
 applications. Choice and form cards can appear inline in assistant messages.
 The authoring protocol and examples are in [seed/screen-work.md](seed/screen-work.md).
 
+Ask Berry to open a shared terminal to use an interactive shell together in the
+Browser panel. The installed [terminal program](seed/terminal/main.ts) runs through
+the ordinary Computer process tools; [shared-terminal-work](seed/shared-terminal-work.md)
+teaches the agent to open its page, send text/keys and read its VT screen. Windows
+uses ConPTY; Linux/macOS use native PTYs. xterm and its assets ship locally. The
+user and agent share one shell, including editor modes, cursor and selection bars.
+Closing the tab leaves the shell running; ask Berry to stop the terminal to end it.
+
 Screen revisions are ordinary immutable graph values published with
 `screen:sha256:<descriptor>` links. The latest publication for each title appears
 in Screens; historical links open their exact revision. `Screens` validates

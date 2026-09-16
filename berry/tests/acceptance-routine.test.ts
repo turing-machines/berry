@@ -81,7 +81,7 @@ test("production Composition boots the complete shell seed and shared routine te
     assert.ok(origin.kind === "origin")
     assert.equal(readContextDescriptor(restored, origin.target).name, "shell")
     const system = restored.get(readContextDescriptor(restored, origin.target).system)!
-    assert.equal(system.edges.length, 8)
+    assert.equal(system.edges.length, 9)
     for (const address of system.edges) {
       const descriptor = readContextDescriptor(restored, address)
       assert.ok(source.has(descriptor.name))
@@ -93,9 +93,9 @@ test("production Composition boots the complete shell seed and shared routine te
     const exports = readContextDescriptor(restored, computer).tools
     const bindings = exports.map(address => ({ definition: toolDefinition(decodeJson(restored.get(address)!.data()), "computer tool"), execute: async () => { throw new Error("fixture must not execute the host") } }))
     const browserBindings = readContextDescriptor(restored, browser).tools.map(address => ({ definition: toolDefinition(decodeJson(restored.get(address)!.data()), "browser tool"), execute: async () => { throw new Error("fixture must not execute the browser") } }))
-    assert.deepEqual(browserBindings.map(binding => binding.definition.name).sort(), ["browser", "mcp"])
+    assert.deepEqual(browserBindings.map(binding => binding.definition.name).sort(), ["browser", "mcp", "read_file"])
     assert.deepEqual(readContextDescriptor(restored, screen).tools, [])
-    const processor = new Processor(restored, { resultBytes: 16_384, tools: [...bindings, ...browserBindings] })
+    const processor = new Processor(restored, { resultBytes: 16_384, tools: [...bindings, ...browserBindings.filter(binding => !bindings.some(existing => existing.definition.name === binding.definition.name))] })
     const requested = processor.step(processor.state(head), ScriptedModel.call("load", { from: reference(computer) }))
     const load = processor.state(requested).tools[0]!
     const loaded = processor.result(requested, load.request, load.slot, await load.execute(restored, load))

@@ -26,7 +26,7 @@ const send = async (value: unknown): Promise<void> => {
 }
 const input = lines()
 const computer = () => new HostComputer({ root: "/workspace", isolated: false, environment: { HOME: "/workspace", TMPDIR: "/tmp", PATH: "/usr/local/bin:/usr/bin:/bin",
-  BERRY_NODE: process.execPath, BERRY_MCP_CLIENT: process.env.BERRY_MCP_CLIENT, BERRY_BROWSER_SERVER: process.env.BERRY_BROWSER_SERVER,
+  BERRY_NODE: process.execPath, BERRY_MCP_CLIENT: process.env.BERRY_MCP_CLIENT, BERRY_BROWSER_SERVER: process.env.BERRY_BROWSER_SERVER, BERRY_TERMINAL: process.env.BERRY_TERMINAL,
 }, journal: "/tmp/berry-journal", journalBytes: 4 * 1024 * 1024 })
 if (process.argv[2] === "files") {
   const files = new FileSystem({ root: "/workspace", confinement: "/" })

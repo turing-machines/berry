@@ -23,7 +23,7 @@ test("architecture rejects model, adapter and governor responsibility leaks", as
       if (entry.isFile() && /\.(ts|tsx|cjs)$/.test(entry.name)) copy(`${directory}/${entry.name}`)
     }
   }
-  for (const directory of ["memory", "compiler", "processor", "adapters", "world", "server", "indexer", "composition", "infra", "scripts", "clients/app/src", "utils", "seed/browser", "seed/mcp"]) copyDirectory(directory)
+  for (const directory of ["memory", "compiler", "processor", "adapters", "world", "server", "indexer", "composition", "infra", "scripts", "clients/app/src", "utils", "seed/browser", "seed/mcp", "seed/terminal"]) copyDirectory(directory)
   copy("machine.ts")
   copy("model.ts")
   copy("public.ts")
@@ -37,6 +37,7 @@ test("architecture rejects model, adapter and governor responsibility leaks", as
     { file: "public.ts", code: 'import "./cloud/src/machines/host.ts"', forbidden: "./cloud/src/machines/host.ts" },
     { file: "adapters/computer/docker/docker-sandbox.ts", code: 'import "../cloud/src/machines/placements.ts"', forbidden: "../cloud/src/machines/placements.ts" },
     { file: "seed/mcp/client.ts", code: 'import { Machine } from "../../machine.ts"', forbidden: "../../machine.ts" },
+    { file: "seed/terminal/main.ts", code: 'import { Machine } from "../../machine.ts"', forbidden: "../../machine.ts" },
     { file: "model.ts", code: 'import type { Memory } from "./memory/memory.ts"', forbidden: "./memory/memory.ts" },
     { file: "model.ts", code: 'import "node:fs"', forbidden: "node:fs" },
     { file: "processor/compile.ts", code: 'import { ModelCatalog } from "../adapters/models/model-catalog.ts"', forbidden: "../adapters/models/model-catalog.ts" },

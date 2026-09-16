@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Terminal</title><link rel="stylesheet" href="xterm.css">
+<style>
+html,body{height:100%;margin:0;background:#15171b;color:#d5dae3;font:12px system-ui}
+body{display:flex;flex-direction:column}header{display:flex;align-items:center;gap:16px;padding:9px 12px;border-bottom:1px solid #30343c}
+#status{flex:1;color:#9aa5b5}button{background:#292f39;color:inherit;border:1px solid #414957;border-radius:4px;padding:4px 10px;cursor:pointer}
+#terminal{flex:1;min-height:0;padding:8px}#agent{color:#bca7ff;visibility:hidden}
+</style></head><body><header><strong>Terminal</strong><span id="status">Connecting…</span><span id="agent">Agent is typing</span><button id="reconnect">Reconnect</button></header><div id="terminal"></div>
+<script src="xterm.js"></script><script src="fit.js"></script><script>
+const term=new Terminal({cursorBlink:true,scrollback:1000,fontFamily:'Consolas, monospace',fontSize:14,theme:{background:'#15171b',foreground:'#d5dae3'}})
+const fit=new FitAddon.FitAddon()
+term.loadAddon(fit)
+term.open(document.getElementById('terminal'))
+const status=document.getElementById('status'),agent=document.getElementById('agent')
+let socket,ready=false,badge,keyboardEvent,requested='',rendering=Promise.resolve(),buffered=0
+// Only keyboard/paste events supply input. Device replies come from the program's VT interpreter once.
+for(const event of ['keydown','keypress','input','paste'])document.getElementById('terminal').addEventListener(event,event=>keyboardEvent=event,true)
+const send=value=>{if(ready&&socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify(value))}
+term.onData(data=>{if(keyboardEvent?.eventPhase)send({text:data})})
+term.onBinary(data=>{if(keyboardEvent?.eventPhase)send({text:data})})
+function resize(){if(!ready)return;const size=fit.proposeDimensions();if(!size)return;const cols=Math.max(2,Math.min(240,size.cols)),rows=Math.max(2,Math.min(80,size.rows)),key=cols+':'+rows;if(requested===key)return;requested=key;send({cols,rows})}
+new ResizeObserver(resize).observe(document.getElementById('terminal'))
+function connect(){
+  socket?.close();ready=false;requested=''
+  const held=new WebSocket(location.href.replace(/^http/,'ws')+'ws');socket=held
+  status.textContent='Connecting…'
+  held.onmessage=event=>{
+    if(socket!==held)return
+    const message=JSON.parse(event.data)
+    const bytes=event.data.length
+    if(buffered+bytes>2*1024*1024){held.close();return}
+    buffered+=bytes
+    rendering=rendering.then(async()=>{
+    if(socket!==held)return
+    if(message.type==='init'){
+      document.title=message.title;document.querySelector('strong').textContent=message.title
+      term.reset();term.resize(message.cols,message.rows)
+      await new Promise(resolve=>term.write(message.data,resolve))
+      if(socket!==held)return
+      ready=true;status.textContent='Connected · shared keyboard';resize();term.focus()
+    }else if(message.type==='data')await new Promise(resolve=>term.write(message.data,resolve))
+    else if(message.type==='resize')term.resize(message.cols,message.rows)
+    else if(message.type==='agent'){agent.style.visibility='visible';clearTimeout(badge);badge=setTimeout(()=>agent.style.visibility='hidden',1500)}
+    else if(message.type==='exit'){ready=false;status.textContent='Shell exited · '+message.code}
+    else if(message.type==='error')status.textContent=message.message
+    }).catch(error=>{status.textContent=String(error);held.close()}).finally(()=>buffered-=bytes)
+  }
+  held.onclose=()=>{if(socket===held){ready=false;status.textContent='Disconnected · reconnect to the same terminal'}}
+  held.onerror=()=>{if(socket===held)status.textContent='Connection failed'}
+}
+document.getElementById('reconnect').onclick=connect
+connect()
+</script></body></html>

@@ -3085,6 +3085,28 @@ the model context.
 
 ### Screens and browser transport
 
+The shared terminal is installed Computer software in `seed/terminal`, with no
+Memory, Processor, Machine or World imports. Ordinary spawn/stdin/stop own its
+attachment and receipts. The program owns one native PTY (ConPTY on Windows),
+a loopback capability URL and a bounded xterm VT projection. Its page uses the
+existing browser transport in Glass, in the same namespace as Computer; remote
+viewers never need access to a worker's loopback port. No terminal registry,
+special screen kind or machine tool is introduced. Composition supplies its
+installed path; vendor PTY and xterm dependencies ship in the distribution.
+
+Human keyboard input and raw display bytes remain outside Memory. Agent input
+is a newline-framed JSON request over ordinary stdin: literal text and separately
+named keys, all validated before writing. A reply observes the interpreted screen,
+cursor and background highlights after an output pause or finite deadline; that
+pause does not establish command completion. Reads and scrollback are bounded.
+The interpreter answers terminal device queries once; viewers send only keyboard
+and paste input. The first viewer owns geometry. Reconnection serializes the
+standing VT buffer, never reruns a shell command. A slow viewer disconnects and
+can explicitly reconnect; queues, input, geometry and cleanup have finite bounds.
+Closing a viewer does not stop a Computer-owned shell. Shell exit or stop closes
+its listener and viewers. Runtime restoration follows ordinary Computer attachment
+semantics; a journal-only attachment never pretends to recover a writable PTY.
+
 Screens are an application protocol over ordinary values, read by `Screens`
 in server/screen.ts. A descriptor is canonical JSON `{title, content, mediaType}`
 with content a reference carried by an edge, or `{title, url}` for a live HTTP(S)

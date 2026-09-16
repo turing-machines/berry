@@ -207,6 +207,8 @@ If its tools are no longer offered, load the skill again before continuing.
 
 [[screen-work]]
 
+[[shared-terminal-work]]
+
 [[browser-work]]
 
 [[terminal-work]]

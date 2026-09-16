@@ -32,6 +32,11 @@ const npm = process.env["npm_execpath"] ?? require.resolve("npm/bin/npm-cli.js")
 // Runtime tools use their module entrypoints. Host-generated .bin links are not
 // portable when preparing a distribution for another operating system.
 run(process.execPath, [npm, "ci", "--omit=dev", "--ignore-scripts", "--bin-links=false", "--no-audit", "--no-fund"], runtime)
+// The vendor package carries Windows/macOS binaries; Linux builds its native PTY for the distribution host.
+if (platform === "linux") {
+  if (process.platform !== platform || process.arch !== arch) throw new Error("Linux PTY packaging requires a matching Linux build host")
+  run(process.execPath, [npm, "rebuild", "node-pty"], runtime)
+}
 run(process.execPath, [join(runtime, "dist", "vendor", "genai.cjs"), runtime], runtime)
 
 // The same vendor Node distribution executes the backend and installed tools.
