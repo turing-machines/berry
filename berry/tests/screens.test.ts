@@ -213,6 +213,31 @@ test("screen publications replace titles while malformed and historical values s
   assert.throws(() => screens.resolve(invalid), /title/)
 })
 
+test("an open page lands its receipt once its host stands, tells of every change, and a page nobody hosts leaves nothing", async () => {
+  const time = clock()
+  const browsers = new Browsers(time.options)
+  let changes = 0
+  browsers.subscribe(() => { changes += 1 })
+  const memory = volatileMemory()
+  const argument = appendValue(memory, { action: "open", url: "https://example.com", title: "Docs" })
+  const opening = browsers.execute(memory, { request: argument, tool: argument, argument, slot: 0 })
+  let landed = false
+  void opening.then(() => { landed = true }, () => { landed = true })
+  await new Promise(resolve => setTimeout(resolve, 5))
+  assert.equal(landed, false, "the receipt waits for the host")
+  assert.equal(changes, 1, "the opening is told")
+  const host = peer()
+  browsers.find(browsers.list()[0]!.host.split("/")[2]!, "host")!.host(host.wire, "glass")
+  const receipt = JSON.parse(new TextDecoder().decode(memory.get(await opening)!.data()))
+  assert.equal(receipt.connected, true, "the receipt names the host that stands")
+  assert.equal(changes, 2, "the host's arrival is told")
+  const orphan = browsers.execute(memory, { request: appendValue(memory, { action: "open", url: "https://example.org" }), tool: argument, argument: appendValue(memory, { action: "open", url: "https://example.org" }), slot: 1 })
+  const refused = assert.rejects(orphan, /No window hosted the page within 15000 ms/)
+  time.advance(15_000)
+  await refused
+  assert.deepEqual(browsers.list().map(item => item.url), ["https://example.com/"], "a page nobody hosted is not listed")
+})
+
 test("managed browser readiness resolves only on host attachment and rejects failure, cancellation and timeout", async () => {
   const time = clock()
   const browsers = new Browsers({ ...time.options, open: () => {} })

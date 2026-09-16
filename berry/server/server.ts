@@ -166,6 +166,7 @@ export class BerryServer {
   readonly #attention = new Map<WebSocket, boolean>()
   #unsubscribeHead: () => void = () => {}
   #unsubscribeActivity: () => void = () => {}
+  #unsubscribeBrowsers: () => void = () => {}
   readonly #heartbeat: ReturnType<typeof setInterval>
 
   constructor(options: ServerOptions) {
@@ -198,8 +199,11 @@ export class BerryServer {
   #watch(): void {
     this.#unsubscribeHead()
     this.#unsubscribeActivity()
+    this.#unsubscribeBrowsers()
     this.#unsubscribeHead = this.#world.subscribe(head => this.#broadcast({ kind: "head", head: head.toString() }))
     this.#unsubscribeActivity = this.#world.subscribeActivity(busy => this.#broadcast({ kind: "activity", busy }))
+    // A page opens before the receipt that names it lands: the viewer that hosts it must hear of it now, not at the next head.
+    this.#unsubscribeBrowsers = this.#browsers?.subscribe(() => this.#broadcast({ kind: "browsers" })) ?? (() => {})
   }
 
 
@@ -401,6 +405,7 @@ export class BerryServer {
     clearInterval(this.#heartbeat)
     this.#unsubscribeHead()
     this.#unsubscribeActivity()
+    this.#unsubscribeBrowsers()
     for (const socket of this.#webSockets.clients) socket.terminate()
     this.#webSockets.close()
     for (const socket of this.#browserSockets.clients) socket.terminate()

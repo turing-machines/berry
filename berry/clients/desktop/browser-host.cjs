@@ -101,16 +101,22 @@ class BrowserHosts {
           return
         }
         commands += 1
-        const deadline = setTimeout(dispose, 60000)
+        // A command that does not answer in a minute is answered for it, and the page stands: the driver's other
+        // commands go on (an evaluate that hangs must not destroy the page the machine is working in).
+        let settled = false
+        const settle = (value) => {
+          if (settled) return
+          settled = true
+          commands -= 1
+          clearTimeout(deadline)
+          deadlines.delete(deadline)
+          reply(value)
+        }
+        const deadline = setTimeout(() => settle({ error: { code: -32000, message: "Browser command timed out after 60000 ms" } }), 60000)
         deadlines.add(deadline)
         protocol.command(command)
-          .then((result) => reply({ result }))
-          .catch((error) => reply({ error: { code: -32000, message: errorMessage(error) } }))
-          .finally(() => {
-            commands -= 1
-            clearTimeout(deadline)
-            deadlines.delete(deadline)
-          })
+          .then((result) => settle({ result }))
+          .catch((error) => settle({ error: { code: -32000, message: errorMessage(error) } }))
       })
     })
   }

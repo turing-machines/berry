@@ -14,6 +14,8 @@ export type BrowserOptions = Readonly<{
   door: string
   limit: number
   open?: (session: BrowserSession) => void
+  /** Told of every change a list would show: a session opened or closed, a host or driver come or gone. */
+  changed?: () => void
   /** The page's automation: a connection of the machine made on the driver when the page opens and ended when it
    * closes; the open receipt carries the connection's receipt, or the failure that left the page without automation. */
   automation?: Readonly<{ connect(driver: string, memory: Memory, invocation: ToolInvocation, signal?: AbortSignal): Promise<Json>; disconnect(connection: string): Promise<unknown> }>
@@ -59,6 +61,8 @@ export class BrowserSession {
   }
 
   get managed(): boolean { return this.#options.open !== undefined }
+  /** Resolves once a host stands for the page: the process browser's own, or the Glass window that shows an
+   * unmanaged page. Within the bound or not at all: a page nobody hosts fails, with the reason named. */
   ready(signal?: AbortSignal): Promise<void> {
     return new Promise((resolve, reject) => {
       const finish = (): void => {
@@ -71,7 +75,7 @@ export class BrowserSession {
         else resolve()
       }
       const abort = (): void => { this.close(); finish() }
-      const cancel = this.#options.later(() => this.fail("Browser did not start within 15000 ms"), 15_000)
+      const cancel = this.#options.later(() => this.fail(this.managed ? "Browser did not start within 15000 ms" : "No window hosted the page within 15000 ms: Glass shows this machine's browser, so open Berry and try again"), 15_000)
       this.#readiness.add(finish)
       signal?.addEventListener("abort", abort, { once: true })
       if (signal?.aborted) abort()
@@ -81,6 +85,7 @@ export class BrowserSession {
   display(view: string): void {
     if (this.#view !== undefined || this.#ended) throw new Error("browser display is already selected or ended")
     this.#view = view
+    this.#options.changed?.()
   }
   fail(message: string): void { this.#error = message.slice(0, 500); this.close() }
 
@@ -95,12 +100,14 @@ export class BrowserSession {
     for (const message of this.#waiting) peer.send(message)
     this.#waiting = []
     this.#waitingBytes = 0
+    this.#options.changed?.()
     return () => {
       if (this.#host !== peer) return
       this.#host = undefined
       this.#driver?.close("browser host disconnected")
       this.#driver = undefined
       this.#requests.clear()
+      this.#options.changed?.()
     }
   }
 
@@ -120,6 +127,7 @@ export class BrowserSession {
       this.#waiting = []
       this.#waitingBytes = 0
     }, 15_000)
+    this.#options.changed?.()
     return () => {
       if (this.#driver !== peer) return
       this.#driver = undefined
@@ -127,6 +135,7 @@ export class BrowserSession {
       this.#waiting = []
       this.#waitingBytes = 0
       this.#cancelWait?.()
+      this.#options.changed?.()
     }
   }
 
@@ -185,6 +194,7 @@ export class BrowserSession {
     this.#waiting = []
     this.#waitingBytes = 0
     this.#requests.clear()
+    this.#options.changed?.()
   }
 }
 
@@ -192,9 +202,10 @@ export class BrowserSession {
 export class Browsers implements Tool {
   readonly #options: BrowserOptions
   readonly #sessions = new Map<string, BrowserSession>()
+  readonly #listeners = new Set<() => void>()
   readonly definition = {
     name: "browser",
-    description: "Open, list or close a browser on this machine. Glass shows its live page. Open returns a CDP WebSocket URL: drive the visible page with a CDP client or Playwright 1.60+ chromium.connectOverCDP(driver, {noDefaults:true}) through exec. Use the existing context and page; host-global browser operations are unavailable. Open connects the page's automation: the receipt's automation names the connection and the browser tools now offered by name (browser_snapshot, browser_click, browser_type, browser_navigate, browser_evaluate and the rest); call them directly, no process to start. Close ends the automation with the page. The host must connect within 15 seconds of the driver. Browser input is live outside interaction; record observations through ordinary tools. Sessions end on close or machine shutdown, and a disconnected driver must reconnect explicitly.",
+    description: "Open, list or close a browser on this machine. Glass shows its live page. Open returns a CDP WebSocket URL: drive the visible page with a CDP client or Playwright 1.60+ chromium.connectOverCDP(driver, {noDefaults:true}) through exec. Use the existing context and page; host-global browser operations are unavailable. Open returns once the page stands at its host, Glass or the machine's own browser, so the tools that follow find it; a page nobody hosts within 15 seconds fails and leaves no session. Open connects the page's automation: the receipt's automation names the connection and the browser tools now offered by name (browser_snapshot, browser_click, browser_type, browser_navigate, browser_evaluate and the rest); call them directly, no process to start. Close ends the automation with the page. Browser input is live outside interaction; record observations through ordinary tools. Sessions end on close or machine shutdown, and a disconnected driver must reconnect explicitly.",
     parameters: { type: "object", properties: { action: { enum: ["open", "list", "close"] }, url: { type: "string" }, title: { type: "string" }, session: { type: "string" } }, required: ["action"], additionalProperties: false },
   } as const
 
@@ -205,6 +216,15 @@ export class Browsers implements Tool {
 
   list() { return [...this.#sessions.values()].map(session => ({ ...session.snapshot(), host: `/browser/${session.hostToken}/host` })) }
 
+  /** Hears every change the list would show; a viewer refreshes on it instead of polling. */
+  subscribe(listener: () => void): () => void {
+    this.#listeners.add(listener)
+    return () => { this.#listeners.delete(listener) }
+  }
+  #changed(): void {
+    for (const listener of this.#listeners) { try { listener() } catch { /* A viewer's failure is its own. */ } }
+  }
+
   open(id: string, url: string, title = "Browser"): BrowserSession {
     const existing = this.#sessions.get(id)
     if (existing !== undefined) return existing
@@ -213,11 +233,12 @@ export class Browsers implements Tool {
     if (normalized === undefined || new URL(normalized).username !== "" || new URL(normalized).password !== "") throw new Error("browser url must be HTTP(S) without credentials")
     if (title.trim() === "" || title.length > 200) throw new Error("browser title must contain 1 to 200 characters")
     if (this.#sessions.size >= this.#options.limit) throw new Error("browser session limit reached; close a browser first")
-    const session = new BrowserSession(id, title, normalized, this.#options)
+    const session = new BrowserSession(id, title, normalized, { ...this.#options, changed: () => this.#changed() })
     for (const held of this.#sessions.values()) if ([held.hostToken, held.driveToken].some(token => token === session.hostToken || token === session.driveToken)) throw new Error("browser capability collision")
     this.#sessions.set(id, session)
     try { this.#options.open?.(session) }
     catch (error) { this.close(id); throw error }
+    this.#changed()
     return session
   }
 
@@ -230,6 +251,7 @@ export class Browsers implements Tool {
     session?.close()
     this.#sessions.delete(id)
     if (session?.connection !== undefined) void this.#options.automation?.disconnect(session.connection).catch(() => undefined)
+    if (session !== undefined) this.#changed()
   }
 
   shutdown(): void {
@@ -246,7 +268,10 @@ export class Browsers implements Tool {
       result = { closed: args["session"] }
     } else if (args["action"] === "open" && typeof args["url"] === "string") {
       const session = this.open(`${invocation.request}:${invocation.slot}`, args["url"], typeof args["title"] === "string" ? args["title"] : "Browser")
-      if (session.managed) await session.ready(signal)
+      // The receipt lands with the page at its host, so the tools that follow find it (desktop 2026-09-16: the tool
+      // called right after open met "No open pages available"); a page nobody hosts leaves nothing behind.
+      try { await session.ready(signal) }
+      catch (error) { this.close(session.id); throw error }
       const driver = `${this.#options.door.replace(/^http/, "ws")}/browser/${session.driveToken}/drive`
       let automation: Json | undefined
       if (this.#options.automation !== undefined) {

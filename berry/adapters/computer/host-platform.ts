@@ -59,7 +59,7 @@ export class LinuxPlatform extends PosixPlatform {
 
 export class WindowsPlatform implements HostPlatform {
   readonly detached = false
-  readonly description = "Windows PowerShell 5.1, without profiles. Use $env:NAME and PowerShell syntax; Bash syntax, heredocs and && are unavailable. Invoke a quoted executable with &: & $env:BERRY_NODE script.js. Output is UTF-8. Check native exit codes with $LASTEXITCODE; only the last native exit code is returned. Stop terminates the current process tree forcibly; detached descendants are not a sandbox."
+  readonly description = "Windows PowerShell 5.1, without profiles. Use $env:NAME and PowerShell syntax; Bash syntax, heredocs and && are unavailable: 2>nul opens a device, redirect to $null; there is no tail, head or grep, use Select-Object -First/-Last N and Select-String. Invoke a quoted executable with &: & $env:BERRY_NODE script.js. Output is UTF-8. Check native exit codes with $LASTEXITCODE; only the last native exit code is returned. Stop terminates the current process tree forcibly; detached descendants are not a sandbox."
   readonly #system: string
   constructor(systemRoot: string) {
     if (!systemRoot) throw new Error("Windows SystemRoot is required")

@@ -90,7 +90,11 @@ test("a hosted browser receipt uses its composed driver door without exposing th
   const { runtime } = (await fixture(t, undefined, { BERRY_BROWSER_DOOR: "https://driver.example/machine/fixture/" }))
   const memory = volatileMemory()
   const argument = appendValue(memory, { action: "open", url: "https://example.com" })
-  const result = await runtime.browsers.execute(memory, { request: argument, tool: argument, argument, slot: 0 })
+  const opening = runtime.browsers.execute(memory, { request: argument, tool: argument, argument, slot: 0 })
+  // The receipt waits for the page's host: here the Glass window that would show it.
+  for (let attempt = 0; runtime.browsers.list().length === 0 && attempt < 200; attempt++) await new Promise(resolve => setTimeout(resolve, 5))
+  runtime.browsers.find(runtime.browsers.list()[0]!.host.split("/")[2]!, "host")!.host({ send: () => {}, close: () => {} }, "glass")
+  const result = await opening
   const value = JSON.parse(new TextDecoder().decode(memory.get(result)!.data()))
   const token = /^wss:\/\/driver\.example\/machine\/fixture\/browser\/([^/]+)\/drive$/.exec(value.driver)?.[1]
   assert.ok(token)

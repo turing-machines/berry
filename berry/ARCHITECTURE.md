@@ -3153,6 +3153,14 @@ Glass keeps inactive Desktop browser tabs laid out at the pane's dimensions; sel
 tab changes visibility and input ownership, never collapses its guest viewport.
 A driver rendezvous waits at most 15 seconds and holds at most 1 MiB; after host
 loss its driver disconnects rather than silently reaching a replacement host.
+An open receipt lands only once the page's host stands, the process browser's
+own or the Glass window that shows an unmanaged page, so the tool called next
+finds the page; a page nobody hosts within 15 seconds fails and is not listed.
+Every change a browser list would show reaches viewers as a `browsers` wakeup
+on the events wire, so the window that hosts a page learns of it before the
+receipt that names it lands. A desktop host answers a command that has not
+returned in 60 seconds with an error and keeps the page; only a destroyed
+guest, a closed wire or its bounds end a host.
 Closing a session or composition invalidates its live capabilities. The shared
 PageProtocol adapter projects exactly one guest as a CDP page, preserves reply and descendant
 session IDs and refuses foreign target selection and host-global Browser/Target

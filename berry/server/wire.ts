@@ -124,6 +124,8 @@ export type TracePage = Readonly<{
 export type Notification =
   | Readonly<{ kind: "head"; head: string }>
   | Readonly<{ kind: "activity"; busy: boolean }>
+  /** The machine's browsers changed: one opened or closed, a host or driver came or went. A viewer refreshes. */
+  | Readonly<{ kind: "browsers" }>
   | Readonly<{ kind: "heartbeat" }>
 
 /** A client's word over its events socket: whether the person is looking at it right now. */
