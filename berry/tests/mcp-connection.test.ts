@@ -8,6 +8,7 @@ import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { appendValue, ToolSet, type Tool, type ToolInvocation } from "../processor/invocation.ts"
 import { contextDescriptorData, toolDefinitionAddress } from "../processor/context-descriptor.ts"
 import { Processor } from "../processor/processor.ts"
+import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import { decodeJson, jsonObject, type Json } from "../utils/json.ts"
 import { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
@@ -129,4 +130,28 @@ test("a frame offers a connection's tools where it offers the connecting tool, a
   assert.ok(!without.includes("mcp") && !without.includes("echo"), `a frame without the connecting tool sees no connection: ${without.join(", ")}`)
   await mcp.disconnect("connect:1")
   assert.ok(!offered(connecting).includes("echo"), "after disconnect the connecting frame offers the connecting tool alone")
+})
+
+test("a result that lands after its connection ended is named from the record, and the window compiles", async t => {
+  const { mcp, memory, server } = await fixture(t)
+  await mcp.connect(memory, "connect:2", server, "fixture")
+  const processor = new Processor(memory, { resultBytes: 10_000, tools: [mcp], connected: () => mcp.tools })
+  const gate = toolDefinitionAddress(memory, mcp.definition)
+  const text = memory.append(new TextEncoder().encode("instructions"), [])
+  const edges = edgeSet([text, gate])
+  const connecting = memory.append(contextDescriptorData({ name: "connecting", description: "a frame that may connect", parameters: { type: "object" } }, edges.findIndex(edge => edge.equals(text))), edges)
+  const origin = processor.origin(connecting, appendValue(memory, {}))
+  const requested = processor.step(processor.state(origin), ScriptedModel.call("die", {}))
+  const pending = processor.state(requested).tools[0]!
+  // The server dies under the call: the reply is indeterminate and the connection is gone before the result lands.
+  const value = await pending.execute(memory, pending)
+  assert.equal(mcp.tools.length, 0, "the connection ended with its process")
+  const landed = processor.result(requested, pending.request, pending.slot, value)
+  const context = processor.compile(landed)
+  const receipt = context.messages.find(message => message.role === "tool")
+  assert.ok(receipt, "the result stands in the window")
+  const asked = context.messages.find(message => message.role === "assistant")
+  assert.equal(asked?.calls?.[0]?.tool, "die", "the call is named from the definition the record holds, not from the connection")
+  assert.match(JSON.stringify(receipt), /indeterminate/, "the reply says the dispatch was not answered")
+  assert.ok(!context.tools.some(tool => tool.name === "die"), "the gone connection's tools are offered no more")
 })

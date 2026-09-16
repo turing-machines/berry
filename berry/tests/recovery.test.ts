@@ -206,6 +206,8 @@ test("a call to a tool of a connection that ended with the machine is answered a
   assert.ok(heads.read()!.equals(before))
 })
 
+// The law since 2026-09-16: a completed call keeps its name from the definition the record holds, and the tool's
+// address stays visible, so a call made through a connection that is gone reads as what it was.
 test("completed tool history does not require its former handler", async () => {
   const memory = volatileMemory()
   const definition = { name: "external", description: "external", parameters: schema }
@@ -225,7 +227,7 @@ test("completed tool history does not require its former handler", async () => {
 
   const context = new Processor(memory, processorOptions).compile(result)
   const call = context.messages.find((message) => message.role === "assistant" && message.calls !== undefined)
-  assert.equal(call?.role === "assistant" ? call.calls?.[0]?.tool : undefined, "call")
+  assert.equal(call?.role === "assistant" ? call.calls?.[0]?.tool : undefined, "external", "the call is named from the definition the record holds")
   assert.equal(context.addresses.includes(invocation.tool.toString()), true)
   assert.equal(context.addresses.includes(invocation.argument.toString()), true)
   assert.equal(context.messages.at(-1)?.role, "tool")

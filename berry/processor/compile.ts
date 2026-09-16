@@ -9,7 +9,7 @@ import { FOLD_WORDS, decodeText, shownLines, textLines } from "./text.ts"
 import type { Context, ContextMessage, MessagePart, ToolDefinition } from "../model.ts"
 import { computationStart, contextInvocation, line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { decodeContent, contentEdges, eventReader, invocationAt, isInvocation, isOutputContent, requestId, type Content, type Event, type EventReader, type Invocation, answerOf, rejectionCause } from "./record.ts"
-import { contextDescriptorAt, readContextDescriptor, routinesOf } from "./context-descriptor.ts"
+import { contextDescriptorAt, readContextDescriptor, routinesOf, toolDefinitionAt, toolNameAt } from "./context-descriptor.ts"
 import { callDefinition, encodeInvocation, encodeValue, invocationTargets, CALL_NAME, type ToolSet } from "./invocation.ts"
 import { standingReturn, statesLastGeneration } from "./execution.ts"
 import { reference, resolveReference, spokenReferences } from "./references.ts"
@@ -294,13 +294,17 @@ const foldedValue = (block: Block): Json | undefined => {
     : held]))
 }
 
-const toolCall = (block: Block, invocation: Invocation, contexts: Compiled["contexts"], tools: ToolSet, resultBytes: number): CallProjection => {
+const toolCall = (memory: Memory, block: Block, invocation: Invocation, contexts: Compiled["contexts"], tools: ToolSet, resultBytes: number): CallProjection => {
   const connected = tools.addressed(invocation.tool)
-  const definition = connected?.definition ?? contexts.find((binding) => binding.address.equals(invocation.tool))?.definition
+  const bound = connected?.definition ?? contexts.find((binding) => binding.address.equals(invocation.tool))?.definition
+  // A call keeps its name after its handler is gone: the definition the record holds spells it, and the tool's
+  // address stays visible, since no binding of this window names it.
+  const recorded = bound === undefined ? toolDefinitionAt(memory, invocation.tool) : undefined
+  const definition = bound ?? recorded
   const whole = block.data().length <= resultBytes
   const argument = whole ? inlineValue(block) : foldedValue(block)
   if (definition !== undefined && isJsonObject(argument)) {
-    return { call: { tool: definition.name, args: argument }, addresses: whole ? block.edges : [invocation.tool, invocation.argument, ...block.edges] }
+    return { call: { tool: definition.name, args: argument }, addresses: whole ? (recorded === undefined ? block.edges : [invocation.tool, ...block.edges]) : [invocation.tool, invocation.argument, ...block.edges] }
   }
   if (argument !== undefined) {
     return { call: { tool: CALL_NAME, args: { tool: reference(invocation.tool), argument } }, addresses: [invocation.tool, ...block.edges] }
@@ -421,7 +425,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   if (base < 0) throw new Error("base is not on the selected line")
   /** Host invocations can address connected tools as well as routines. */
   const descriptorName = (tool: Address): string => tools.addressed(tool)?.definition.name ?? contexts.find(binding => binding.address.equals(tool))?.definition.name
-    ?? (tool.equals(invoked.target) ? descriptor.name : readContextDescriptor(memory, tool).name)
+    ?? (tool.equals(invoked.target) ? descriptor.name : toolNameAt(memory, tool))
   const addresses = new Set<string>(text.edges.filter((edge) => system.includes(reference(edge))).map(String))
   addresses.add(systemAddress.toString())
   addresses.add(invoked.argument.toString())
@@ -667,7 +671,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       const words = event.items.filter(isOutputContent)
       const invocations = event.items.filter(isInvocation)
       for (const visible of contentEdges(words)) addresses.add(visible.toString())
-      const projected = invocations.map((item) => toolCall(argumentBlock(item.argument), item, contexts, tools, resultBytes))
+      const projected = invocations.map((item) => toolCall(memory, argumentBlock(item.argument), item, contexts, tools, resultBytes))
       for (const visible of projected.flatMap((held) => held.addresses)) addresses.add(visible.toString())
       const calls = projected.map(({ call }, slot) => ({ id: requestId(address, slot), ...call, request: reference(address), argument: reference(invocations[slot]!.argument), target: reference(invocations[slot]!.tool) }))
       for (const item of invocations) { addresses.add(item.argument.toString()); addresses.add(item.tool.toString()) }

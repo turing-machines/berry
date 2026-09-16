@@ -103,3 +103,21 @@ export const readContextDescriptor = (memory: Pick<Memory, "get">, address: Addr
   if (descriptor === undefined) throw new Error(`invalid context descriptor: ${address}`)
   return descriptor
 }
+
+/** The name of a tool by the address the record holds for it: a descriptor's, or a definition's, since a connected
+ * tool's address is its definition Block and the record keeps it after the connection is gone. A result that lands
+ * after its connection ended is named from the record, never refused (WebArena 2026-09-16: a 52 s call outlived the
+ * client's bound, the connection ended with it, and the result's transition faulted the machine on a name it held). */
+export const toolNameAt = (memory: Pick<Memory, "get">, address: Address): string => {
+  const name = contextDescriptorAt(memory, address)?.name ?? toolDefinitionAt(memory, address)?.name
+  if (name === undefined) throw new Error(`invalid context descriptor: ${address}`)
+  return name
+}
+
+/** The definition a tool's address holds, when the Block is one: what the record keeps of a connected tool after its
+ * connection is gone, so its calls stay spelled by name in the window. */
+export const toolDefinitionAt = (memory: Pick<Memory, "get">, address: Address): ToolDefinition | undefined => {
+  const block = memory.get(address)
+  if (block === undefined || block.edges.length > 0) return undefined
+  try { return toolDefinition(decodeJson(block.data()), "tool definition") } catch { return undefined }
+}
