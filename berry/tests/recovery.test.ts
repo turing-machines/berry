@@ -166,6 +166,46 @@ test("an unresolved invocation cannot disappear when its handler is absent after
   assert.throws(() => new Processor(memory, processorOptions).state(head), /neither a connected handler nor a selected context frame/)
 })
 
+test("a call to a tool of a connection that ended with the machine is answered at restart, and the line reads on", async () => {
+  const memory = volatileMemory()
+  const tool: Tool = {
+    definition: { name: "browser_evaluate", description: "run script in the page", parameters: schema },
+    execute: () => new Promise(() => {}),
+  }
+  const root = descriptor(memory, "root", [toolDefinitionAddress(memory, tool.definition)])
+  // The machine that made the call: its connection stands, the call is pending when it stops.
+  const connected = new Processor(memory, { ...processorOptions, tools: [tool] })
+  const origin = connected.origin(root, memory.append(encodeJson({}), []))
+  const stopped = connected.step(connected.state(origin), ScriptedModel.call("browser_evaluate", { script: "1" }))
+  assert.equal(connected.state(stopped).status, "waiting")
+  const heads = new VolatileHead()
+  assert.ok(heads.compareExchange(undefined, stopped))
+  // The machine born later: the connection is gone with the process, and no binding offers the tool.
+  let generations = 0
+  const traced: string[] = []
+  // The machine is observed, as a composed one is: the answer's trace names the tool though nothing offers it.
+  const machine = new Machine({ memory, heads, resultBytes: processorOptions.resultBytes, observe: event => { if (event.kind === "processor.result") traced.push(event.name) }, model: () => ({ generate: async () => { generations++; return ScriptedModel.say("connecting again") } }) })
+  await machine.start()
+  assert.equal(machine.status, "ready", "the restored line reads on: the call is answered, the model is asked next")
+  const context = machine.compile()
+  const answer = context.messages.at(-1)
+  assert.equal(answer?.role, "tool", "the answer stands as the call's result")
+  const words = JSON.stringify(answer?.content)
+  assert.match(words, /browser_evaluate was not called: it belongs to a connection that ended when this machine stopped/)
+  assert.match(words, /Make the connection again/)
+  assert.equal(context.messages.filter(message => message.role === "assistant").length, 1, "the call itself stands in the window with its argument")
+  assert.ok(!heads.read()!.equals(stopped), "the answer is on the record, the head moved past it")
+  assert.deepEqual(traced, ["browser_evaluate"], "the trace names the tool off its definition block")
+  await machine.run(2)
+  assert.equal(generations, 1, "the model reads the loss and decides")
+  await machine.stop()
+  // Started once more, nothing is answered twice: the line already stands.
+  const again = new Machine({ memory, heads, resultBytes: processorOptions.resultBytes, model: () => ({ generate: async () => ScriptedModel.say("still") }) })
+  const before = heads.read()!
+  await again.start()
+  assert.ok(heads.read()!.equals(before))
+})
+
 test("completed tool history does not require its former handler", async () => {
   const memory = volatileMemory()
   const definition = { name: "external", description: "external", parameters: schema }

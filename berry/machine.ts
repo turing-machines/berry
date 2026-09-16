@@ -264,8 +264,10 @@ export class Machine {
       let restored = false
       if (standing !== undefined) {
         if (bundle !== undefined || argument !== undefined) throw new Error("restored start takes neither Bundle nor argument")
-        this.#selectCompaction(contextInvocation(this.#memory, this.#processor.registers(standing)).target, standing)
         this.#head = standing
+        const recovered = this.#recover(standing)
+        if (!recovered.equals(standing)) await this.#commit(recovered, "result")
+        this.#selectCompaction(contextInvocation(this.#memory, this.#processor.registers(recovered)).target, recovered)
         restored = true
       } else {
         if (bundle === undefined || argument === undefined) throw new Error("fresh start requires a Bundle and argument Address")
@@ -277,6 +279,31 @@ export class Machine {
       this.#observe?.({ kind: "machine.start", head: this.head.toString(), restored })
       return this.registers
     })
+  }
+
+  /** A restored line reads on: a call the machine held open to a tool of a connection that ended with its stop (a
+   * page's automation, an MCP server) is answered here, on the record, with the fact that it was not made, in the
+   * line that made it and in every frame and session below it; the model then reads the loss and connects again.
+   * Nothing disappears: the call, its argument and this answer stand together (desktop 2026-09-16: a browser_evaluate
+   * cut by the app's restart left the machine unable to start at all). */
+  #recover(head: Address): Address {
+    let current = head
+    for (;;) {
+      const orphan = this.#processor.orphans(current)[0]
+      if (orphan === undefined) break
+      const value = appendValue(this.#memory, { error: `${orphan.name} was not called: it belongs to a connection that ended when this machine stopped, before the call was made. Make the connection again (open the page again, connect the server again), then call it once more.`, unmade: true })
+      current = this.#processor.settle(current, orphan.invocation, value)
+    }
+    const state = this.#processor.execution(current)
+    for (const child of state.children) {
+      const advanced = this.#recover(child.head)
+      if (!advanced.equals(child.head)) current = this.#processor.select(current, advanced)
+    }
+    for (const session of state.sessions) {
+      const advanced = this.#recover(session.head)
+      if (!advanced.equals(session.head)) current = this.#processor.selectSession(current, advanced)
+    }
+    return current
   }
 
   async stop(): Promise<void> {

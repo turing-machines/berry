@@ -472,7 +472,10 @@ Embedding service authority follows `CompositionOptions.services.embeddings` and
 its existing Cloud/self-host/BYOK rules. Standalone configuration can use
 `BERRY_EMBED_URL` for TEI or `BERRY_EMBED_MODEL` with its provider credentials.
 With no embedding service configured, recall explicitly reports `mode:"lexical"`
-and uses the local trigram index. A configured provider failure never silently
+and uses the local trigram index; a Cloud that composes no embedding service
+answers `404 service_not_offered`, and the index falls to the same lexical
+projector, saying so once (`recall.index_embedder_absent`). A configured
+provider's failure (a rate limit, an outage, a refused key) never silently
 switches modes. Queries have an eight-second deadline; indexing reports lag or
 failure and remains cancellable on shutdown. `BERRY_RECALL_SCOPE_BLOCKS` bounds
 scope traversal (100000 by default); returned source content shares half of
@@ -1120,6 +1123,14 @@ persisted but before HeadStorage publishes it, exercising an unpublished tail.
 Omit this flag as well when restarting.
 This witnesses process-crash recovery; external effects still require request
 idempotency, and power-loss guarantees depend on filesystem durability.
+A restored line reads on. A call the machine held open to a tool no standing
+binding offers when it starts again (a page's automation or an MCP server that
+ended with the process) is answered on the record at start, before anything
+else runs: a result stating the call was not made and how to make the
+connection again, in the line that made it and in every frame and session
+below it. The processor itself still refuses to read a line with such a call
+unanswered, so nothing disappears: the call, its argument and the answer stand
+together, and the model reads the loss and connects again.
 
 Processor keeps a disposable execution index for up to 4096 computations.
 `state`, `status`, `select`, `result`, and `join` fold new events after an

@@ -14,6 +14,7 @@ import { decodeJson, jsonObject } from "../utils/json.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { reference } from "../processor/references.ts"
 import { Recall } from "../world/recall.ts"
+import { RemoteEmbedder } from "../adapters/embeddings/remote.ts"
 import { EmbedderFault } from "../world/embedding.ts"
 import { Composition, FileSystem, ModelCatalog } from "../public.ts"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
@@ -55,6 +56,31 @@ test("recall ranks retained content, states lexical coverage and confines scoped
   assert.equal(scoped.root, earlier.toString())
   await assert.rejects(index.search({ query: "", limit: 8 }), /query/)
   await assert.rejects(index.search({ query: "words", limit: 1.5 }), /limit/)
+})
+
+test("an embedding service the gateway does not offer sends recall to the lexical projector, said once, and the index catches up", async t => {
+  const f = graph(), dir = directory(t)
+  const faults: string[] = []
+  const embedder = { id: "remote:absent", embed: async () => { throw new EmbedderFault("cloud_embedding_not_offered", false, true) } }
+  const index = await SemanticIndex.start({ source: f.source, directory: dir, embedder, log: { info: () => {}, fault: (message, data) => faults.push(`${message} ${JSON.stringify(data)}`) } }); t.after(() => index.close())
+  await index.caughtUp()
+  const result = await index.search({ query: "orchard gate", limit: 8 })
+  assert.equal(result.mode, "lexical", "recall answers, lexically")
+  assert.equal(faults.length, 1, "the absence is said once, never retried")
+  assert.match(faults[0]!, /index_embedder_absent.*cloud_embedding_not_offered.*"mode":"lexical"/)
+  // A provider that fails is another matter: the index waits it out and never switches modes on its own.
+  const failing = { id: "remote:failing", embed: async () => { throw new EmbedderFault("cloud_embedding_http_503", true) } }
+  const waiting = await SemanticIndex.start({ source: f.source, directory: directory(t), embedder: failing, retryMs: 60_000, log: { info: () => {}, fault: (message, data) => faults.push(`${message} ${JSON.stringify(data)}`) } }); t.after(() => waiting.close())
+  await waiting.caughtUp().catch(() => undefined)
+  await assert.rejects(waiting.search({ query: "orchard gate", limit: 8 }), /cloud_embedding_http_503|catching up/)
+  assert.ok(faults.some(line => line.startsWith("index_failed") && line.includes('"retryable":true')))
+})
+
+test("the remote embedder reads a gateway's 404 as a service not offered, and a 503 as a failure to wait out", async () => {
+  const absent = new RemoteEmbedder("https://cloud.example/api/inference/embeddings", "token", async () => new Response("{}", { status: 404 }))
+  await assert.rejects(absent.embed(["x"]), (error: unknown) => error instanceof EmbedderFault && error.absent && !error.retryable && error.message === "cloud_embedding_not_offered")
+  const down = new RemoteEmbedder("https://cloud.example/api/inference/embeddings", "token", async () => new Response("{}", { status: 503 }))
+  await assert.rejects(down.embed(["x"]), (error: unknown) => error instanceof EmbedderFault && !error.absent && error.retryable)
 })
 
 test("restart reuses indexed vectors and a replaced graph cannot return the previous history", async t => {

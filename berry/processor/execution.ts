@@ -93,6 +93,19 @@ export class ExecutionIndex {
   }
 
   observe(head: Address, read: EventReader): Execution {
+    return this.#fold(head, read, true)
+  }
+
+  /** The calls a line holds open that nothing can answer: pending invocations of tools no standing binding offers and
+   * no frame carries, as a line stands after a restart when a connection's tool was called and the connection ended
+   * with the machine. The fold is the same, read without the law that refuses such a line, so the machine can answer
+   * them itself; nothing of it is remembered. */
+  orphans(head: Address, read: EventReader): readonly ToolInvocation[] {
+    const projection = this.#fold(head, read, false)
+    return [...projection.unresolved].filter(([key]) => !projection.children.has(key) && !projection.tools.has(key)).map(([, invocation]) => invocation)
+  }
+
+  #fold(head: Address, read: EventReader, strict: boolean): Projection {
     try {
       const path: Line[number][] = []
       const targets = new Map<string, ContextDescriptor | undefined>()
@@ -107,11 +120,11 @@ export class ExecutionIndex {
         path.push({ address: cursor, event })
         cursor = predecessor(this.#memory, event, read)
       }
-      if (projection !== undefined) this.#verify(projection, read, targets)
+      if (projection !== undefined) this.#verify(projection, read, targets, strict)
       for (const entry of path.reverse()) projection = this.#advance(projection, entry, read, targets)
       if (projection === undefined) throw new Error("execution line is empty")
-      this.#verify(projection, read, targets)
-      this.#remember(projection)
+      this.#verify(projection, read, targets, strict)
+      if (strict) this.#remember(projection)
       return projection
     } catch (error) {
       // A rejected suffix must never leave a partly advanced cached prefix.
@@ -121,12 +134,12 @@ export class ExecutionIndex {
     }
   }
 
-  #verify(projection: Projection, read: EventReader, targets: Map<string, ContextDescriptor | undefined>): void {
+  #verify(projection: Projection, read: EventReader, targets: Map<string, ContextDescriptor | undefined>, strict = true): void {
     if (projection.current.context !== undefined) readContextDescriptor(this.#memory, projection.current.context)
     // Verify a reused prefix before a result can remove its request from the
     // derived pending set. Resolved ancestors remain the full trace's concern.
     for (const request of projection.requests.values()) read.verify(request.address)
-    if (projection.unresolved.size !== projection.children.size + projection.tools.size) {
+    if (strict && projection.unresolved.size !== projection.children.size + projection.tools.size) {
       const missing = [...projection.unresolved.keys()].find((key) => !projection.children.has(key) && !projection.tools.has(key))
       throw new Error(`unresolved invocation ${missing} has neither a connected handler nor a selected context frame`)
     }

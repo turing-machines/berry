@@ -157,7 +157,16 @@ const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem
   return held
 }
 
-const invocationName = (memory: Memory, tools: ToolSet, held: Pick<Invocation, "tool">): string => tools.addressed(held.tool)?.definition.name ?? readContextDescriptor(memory, held.tool).name
+/** The name a call goes by: the binding's, the descriptor's, or the definition block's when nothing offers the tool any
+ * more (a connection's tool after the connection ended), so a trace or an answer never fails on naming. */
+const invocationName = (memory: Memory, tools: ToolSet, held: Pick<Invocation, "tool">): string => {
+  const bound = tools.addressed(held.tool)?.definition.name
+  if (bound !== undefined) return bound
+  const descriptor = contextDescriptorAt(memory, held.tool)
+  if (descriptor !== undefined) return descriptor.name
+  try { const value = decodeJson(memory.get(held.tool)!.data()); if (isJsonObject(value) && typeof value["name"] === "string") return value["name"] } catch { /* not a definition block */ }
+  return `tool ${reference(held.tool)}`
+}
 
 /** The deterministic control unit over Memory. Model is its replaceable execution unit. */
 export class Processor {
@@ -455,6 +464,23 @@ export class Processor {
       const invocation = this.#execution.observe(caller, read).unresolved.get(requestId(request, slot))
       if (invocation === undefined) throw new Error("invocation is not pending on the caller line")
       return this.#result(caller, invocation, value)
+    })
+  }
+
+  /** The calls a line holds open that nothing can answer, each with the name its definition gives; see
+   * ExecutionIndex.orphans. */
+  orphans(head: Address): readonly Readonly<{ invocation: ToolInvocation; name: string }>[] {
+    // The tool's definition stands in the record though no binding offers it: its name is read off the block.
+    return this.#execution.orphans(head, eventReader(this.#memory)).map(invocation => ({ invocation, name: invocationName(this.#memory, this.#tools, invocation) }))
+  }
+
+  /** The machine's own answer to such a call: a result on the record that says the call was not made, so the line
+   * reads on and nothing disappears. */
+  settle(caller: Address, invocation: ToolInvocation, value: Address): Address {
+    return this.#transition("result", caller, () => {
+      const orphan = this.#execution.orphans(caller, eventReader(this.#memory)).find(held => held.request.equals(invocation.request) && held.slot === invocation.slot)
+      if (orphan === undefined) throw new Error("invocation is not an unanswerable call on the caller line")
+      return this.#result(caller, orphan, value)
     })
   }
 

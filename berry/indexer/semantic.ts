@@ -72,7 +72,7 @@ type WalkFrame = { address: string; block?: WireBlock; expanded: boolean }
 export class SemanticIndex implements RecallSearch {
   readonly #options: SemanticIndexOptions
   readonly #feed: GraphSource
-  readonly #embedder: Embedder
+  #embedder: Embedder
   readonly #log: Log
   readonly #retryMs: number
   readonly #lifetime = new AbortController()
@@ -323,6 +323,16 @@ export class SemanticIndex implements RecallSearch {
           this.#retry = undefined
         } catch (caught) {
           if (this.#lifetime.signal.aborted) return
+          // An embedding service the composition names but the gateway does not offer is not a failure to wait out:
+          // recall falls to the lexical projector, says so once, and catches up now (desktop on the dev Cloud
+          // 2026-09-16: twenty 503s five minutes apart and a recall that was never ready).
+          if (caught instanceof EmbedderFault && caught.absent && !(this.#embedder instanceof TrigramEmbedder)) {
+            this.#log.fault("index_embedder_absent", { hint: errorMessage(caught), embedder: this.#embedder.id, mode: "lexical" })
+            this.#embedder = new TrigramEmbedder()
+            this.#failures = 0
+            this.#error = undefined
+            continue
+          }
           failed = true
           this.#failures += 1
           this.#error = errorMessage(caught)
