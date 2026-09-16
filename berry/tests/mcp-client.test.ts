@@ -21,7 +21,7 @@ const fixture = async (t: { after(fn: () => Promise<void>): void }) => {
 test("ordinary MCP process negotiates once, traverses the catalog and retains exact foreign arguments", async t => {
   const { ready, call, root } = await fixture(t)
   assert.equal(ready["operational"], false)
-  assert.equal(ready["toolCount"], 6)
+  assert.equal(ready["toolCount"], 8)
   assert.deepEqual(ready["required"], { error: { reason: "why it fails" } }, "the ready line spells each tool's required arguments, with their meaning, from the running server's schema")
   const catalog = jsonObject((await call({ id: 0 }))["result"], "catalog")
   assert.deepEqual((catalog["tools"] as Json[]).find(item => jsonObject(item, "tool")["name"] === "error"), { name: "error", description: "error", required: { reason: "why it fails" } })
@@ -51,6 +51,17 @@ test("ordinary MCP process negotiates once, traverses the catalog and retains ex
   assert.equal(texts[join(root, "page.yml")], "- heading \"Dashboard\" [ref=e1]\n", "a linked text file within the bound rides the reply whole")
   assert.match(texts[join(root, "big.md")]!, new RegExp(`^x{12288}\\n… \\[the head: 12288 of ${OUTPUT_BYTES} bytes; read the file by path for the rest\\]$`), "an oversized text file rides by its head, marked with what is left")
   assert.deepEqual(Object.keys(texts).sort(), [join(root, "big.md"), join(root, "page.yml")].sort(), "binary and missing files stay paths")
+})
+
+test("a stale element reference is refused with the page as it stands, so the next call names a live one", async t => {
+  const { call, root } = await fixture(t)
+  const reply = await call({ id: "stale", tool: "browser_click", args: { target: "e65" } })
+  assert.equal(reply["ok"], false, "the refusal stands")
+  assert.match(String(reply["pageNow"]), /\[ref=e70\]/, "the page's snapshot now rides the refusal")
+  assert.match(String(reply["note"]), /pageNow is the page's snapshot now/)
+  assert.deepEqual((await readFile(join(root, "calls.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line).name), ["browser_click", "browser_snapshot"], "one snapshot follows the refusal, no more")
+  const plain = await call({ id: "plain", tool: "error" })
+  assert.equal(plain["pageNow"], undefined, "other refusals carry no page")
 })
 
 test("MCP images and oversized results become complete ordinary files", async t => {

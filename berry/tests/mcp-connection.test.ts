@@ -65,12 +65,12 @@ test("a connection is the machine's: its catalog stands as a Block, its tools as
   const receipt = jsonObject(await mcp.connect(memory, "connect:0", server, "fixture"), "connect receipt")
   assert.equal(receipt.connection, "connect:0")
   assert.equal(receipt.process, "connect:0", "the connection's process is the machine's, under the connection's id")
-  assert.deepEqual(receipt.tools, ["echo", "error", "image", "slow", "die"], "every declared tool is bound by its own name")
+  assert.deepEqual(receipt.tools, ["echo", "error", "image", "slow", "die", "browser_click", "browser_snapshot"], "every declared tool is bound by its own name")
   assert.deepEqual(receipt.unbound, [{ name: "large", reason: "the name is taken by a tool of this machine or of a standing connection" }])
   assert.match(String(receipt.catalog), /^sha256:[0-9a-f]{64}$/)
   const catalog = jsonObject(decodeJson(memory.get(Address.parse(String(receipt.catalog).slice(7)))!.data()), "catalog")
   assert.equal(catalog.name, "fixture")
-  assert.equal((catalog.tools as Json[]).length, 6, "the catalog records every tool as declared, bound or not")
+  assert.equal((catalog.tools as Json[]).length, 8, "the catalog records every tool as declared, bound or not")
   assert.equal(processes.running, 1, "the base owns and counts the process")
 
   const tools = new ToolSet(memory, [mcp], () => mcp.tools)
@@ -88,7 +88,7 @@ test("a connection is the machine's: its catalog stands as a Block, its tools as
 
   assert.deepEqual(jsonObject((mcp.list() as Json[])[0]!, "listing").standing, true)
   const ended = jsonObject(await mcp.disconnect("connect:0"), "disconnect receipt")
-  assert.deepEqual(ended.tools, ["echo", "error", "image", "slow", "die"])
+  assert.deepEqual(ended.tools, ["echo", "error", "image", "slow", "die", "browser_click", "browser_snapshot"])
   assert.equal(processes.running, 0, "disconnect ends the process through the base")
   assert.equal(tools.named("echo"), undefined, "nothing of a closed connection is offered")
   await assert.rejects(echo.execute(memory, invocation({ definition: echo.definition, execute: echo.execute }, {})), /no longer stands/)

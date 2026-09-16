@@ -21,6 +21,12 @@ const PREVIEW_BYTES = 4 * 1024
  * 2026-09-16: every click on the 237 KB orders grid answered with a path alone, and the model spent a generation on
  * a whole-page snapshot that came back as a 4 KB preview). */
 const ARTIFACT_HEAD_BYTES = 12 * 1024
+/** The browser server's refusal of an element reference the page no longer has. The model answers it with a snapshot
+ * and a second try (WebArena 2026-09-16: eight of the thirteen tool errors over 26 tasks); the reply carries the
+ * page as it stands instead, so the second try is the next call. */
+const STALE_REFERENCE = /Ref \S+ not found in the current page snapshot/
+const replyText = (value: Json): string => isJsonObject(value) && Array.isArray(value["content"])
+  ? value["content"].map(part => isJsonObject(part) && typeof part["text"] === "string" ? part["text"] : "").join("\n") : ""
 
 /** Framing stays bounded even when a peer never sends its terminating newline. */
 export async function* lines(input: AsyncIterable<Uint8Array>, limit: number): AsyncGenerator<string> {
@@ -285,7 +291,16 @@ export class McpClient {
       if (Date.now() >= deadline) throw new Error("Request expired before dispatch")
       dispatched = true
       const result = await this.#request("tools/call", { name, arguments: input["args"] ?? {} }, deadline)
-      return { id, ok: !(isJsonObject(result) && result["isError"] === true), ...await this.#project(result) }
+      const failed = isJsonObject(result) && result["isError"] === true
+      const projected = await this.#project(result)
+      if (failed && name !== "browser_snapshot" && STALE_REFERENCE.test(replyText(result)) && tools.some(item => item["name"] === "browser_snapshot") && Date.now() < deadline) {
+        try {
+          const text = replyText(await this.#request("tools/call", { name: "browser_snapshot", arguments: {} }, deadline))
+          if (text !== "") return { id, ok: false, ...projected, note: "The reference named no element of the page as it stands; pageNow is the page's snapshot now, with live references.",
+            pageNow: Buffer.byteLength(text) > OUTPUT_BYTES ? `${text.slice(0, OUTPUT_BYTES)}\n… [the head of the page's snapshot; browser_snapshot reads the rest]` : text }
+        } catch { /* The refusal stands alone. */ }
+      }
+      return { id, ok: !failed, ...projected }
     } catch (error) {
       return { id, ok: false, error: errorMessage(error), ...(dispatched ? { indeterminate: true } : {}) }
     }

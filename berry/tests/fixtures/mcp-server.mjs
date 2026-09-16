@@ -11,7 +11,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (call.method === "notifications/initialized") initialized = true
   else if (call.method === "tools/list") {
     if (!initialized) process.exit(2)
-    send({ id: call.id, result: { tools: (call.params.cursor ? ["image", "large", "slow", "die"] : ["echo", "error"]).map(name => ({ name, description: name, inputSchema: name === "error" ? { type: "object", properties: { reason: { type: "string", description: "why it fails" } }, required: ["reason"] } : { type: "object" } })), ...(call.params.cursor ? {} : { nextCursor: "second" }) } })
+    send({ id: call.id, result: { tools: (call.params.cursor ? ["image", "large", "slow", "die", "browser_click", "browser_snapshot"] : ["echo", "error"]).map(name => ({ name, description: name, inputSchema: name === "error" ? { type: "object", properties: { reason: { type: "string", description: "why it fails" } }, required: ["reason"] } : { type: "object" } })), ...(call.params.cursor ? {} : { nextCursor: "second" }) } })
   } else if (call.method === "tools/call") {
     const { name, arguments: args } = call.params
     appendFileSync("calls.jsonl", `${JSON.stringify({ name, args })}\n`)
@@ -20,6 +20,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     const result = name === "image" ? { content: [{ type: "image", mimeType: "image/png", data: "AQID" }] }
       : name === "large" ? { content: [{ type: "text", text: "x".repeat(300000) }] }
       : name === "error" ? { isError: true, content: [{ type: "text", text: "Foreign refusal" }] }
+      : name === "browser_click" ? { isError: true, content: [{ type: "text", text: "### Error\nError: Ref e65 not found in the current page snapshot. Try capturing new snapshot." }] }
+      : name === "browser_snapshot" ? { content: [{ type: "text", text: "### Page\n- Page URL: http://shop.example/admin\n### Snapshot\n- button \"Search\" [ref=e70]" }] }
       : { content: [{ type: "text", text: JSON.stringify(args) }] }
     send({ id: call.id, result })
   }
