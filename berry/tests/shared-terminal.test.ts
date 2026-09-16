@@ -81,6 +81,9 @@ test("shared terminal has a real PTY, one keyboard, bounded observations and cap
   assert.equal(shared.rows, 30)
   assert.deepEqual(shared.delivered, { textBytes: 5, keys: ["Escape", "Ctrl+C"] })
   await assert.rejects(read({ text: "MUST_NOT_WRITE", keys: ["bad"] }), /Unknown key/)
+  // The agent's text is one line of the shell's; a program is written with write_file, never typed into the terminal.
+  await assert.rejects(read({ text: "MUST_NOT_WRITE\nsecond line" }), /one line/)
+  await assert.rejects(read({ text: "MUST_NOT_WRITE " + "x".repeat(1024) }), /at most 1024 bytes/)
   await assert.rejects(read({ waitMs: 5001 }), /waitMs/)
   await assert.rejects(read({ history: 101 }), /history/)
   viewer.close()

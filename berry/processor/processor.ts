@@ -1,7 +1,7 @@
 import { decodeUtf8, encodeUtf8 } from "../utils/utf8.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { observeSafely } from "../utils/observation.ts"
-import { jsonObject } from "../utils/json.ts"
+import { decodeJson, isJsonObject, jsonObject } from "../utils/json.ts"
 import { validateSchema } from "../utils/schema.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import type { Json } from "../utils/json.ts"
@@ -11,13 +11,13 @@ import type { Memory } from "../memory/memory.ts"
 import type { Context, Generation, Usage, GenerationItem } from "../model.ts"
 import { REASONING_WALL_REASON, REASONING_WALL_CAUSE, EMPTY_STOP_CAUSE, CUT_WORDS_CAUSE, bareContent } from "../model.ts"
 import { compile as compileContext, MEDIA_WINDOW_BYTES, type Compiled } from "./compile.ts"
-import { appendContent, appendEvent, decodeContent, eventReader, inputOptions, isInvocation, isOutputContent, requestId, wakesInput, type Content, type Data, type EventReader, type InputOptions, type Invocation, type OutputItem } from "./record.ts"
+import { appendContent, appendEvent, decodeContent, eventReader, inputOptions, invocationAt, isInvocation, isOutputContent, requestId, wakesInput, type Content, type Data, type EventReader, type InputOptions, type Invocation, type OutputItem } from "./record.ts"
 import { contextInvocation, line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { ExecutionIndex, standingReturn, type Child, type Session, type PendingTool, type ProcessorStatus } from "./execution.ts"
 export type { Child, PendingTool, ProcessorStatus } from "./execution.ts"
-import { readContextDescriptor } from "./context-descriptor.ts"
+import { contextDescriptorAt, readContextDescriptor } from "./context-descriptor.ts"
 import { decodeInvocation, CALL_NAME, materialize, visibleAddress, ToolSet, type Tool, type ToolInvocation, singleIntent } from "./invocation.ts"
-import { canonicalized, spokenReferences } from "./references.ts"
+import { canonicalized, reference, spokenReferences } from "./references.ts"
 import { processorTools, PROCESSOR_TOOL_NAMES } from "./tools.ts"
 import type { InspectionLimits } from "./inspection.ts"
 
@@ -89,13 +89,37 @@ export type ExecutionTrace = Readonly<{ registers: Registers; events: Line }>
 
 
 
+/** The road back to a tool a skill offered earlier in this frame: the descriptor whose reading brought it, named
+ * with its address, since a reading below the base is out of the window and its tools with it (desktop 2026-09-16:
+ * after the fold the model called stdin, read "unknown tool" with the shell's own list and answered with the fold's
+ * summary instead of loading computer-work again). */
+const reloadRoad = (memory: Memory, tools: ToolSet, head: Address, name: string): string => {
+  for (const { event } of line(memory, head, undefined, "computation").slice().reverse()) {
+    if (event.kind !== "result") continue
+    let from: Address | undefined
+    try {
+      const held = invocationAt(memory, event.request, event.slot)
+      if (tools.addressed(held.tool)?.definition.name !== "load") continue
+      const args = decodeJson(memory.get(held.argument)!.data())
+      const spelled = isJsonObject(args) && typeof args["from"] === "string" ? args["from"] : undefined
+      from = spelled === undefined ? undefined : Address.parse(spelled.replace(/^sha256:/, ""))
+    } catch { continue }
+    if (from === undefined) continue
+    const descriptor = contextDescriptorAt(memory, from)
+    if (descriptor?.tools.some(tool => (tools.addressed(tool)?.definition ?? contextDescriptorAt(memory, tool))?.name === name) === true) {
+      return `; ${name} is offered by ${descriptor.name}, whose reading stands below the base, out of this window: load {"from":"${reference(from)}"} offers it again`
+    }
+  }
+  return ""
+}
+
 /** The tool list is the surface: a call names a tool the window offers, by the list the model was given. */
-const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem, { kind: "call" }>, compiled: Compiled): Invocation => {
+const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem, { kind: "call" }>, compiled: Compiled, head?: Address): Invocation => {
   const context = compiled.context
   if (!context.tools.some((tool) => tool.name === item.tool)) {
     throw new Error(context.tools.length === 0
       ? `unknown tool: ${item.tool}; no tool is offered to this generation, the frame's last: end with the words that are its return`
-      : `unknown tool: ${item.tool}; the tools offered to this invocation are ${context.tools.map((tool) => tool.name).join(", ")}`)
+      : `unknown tool: ${item.tool}; the tools offered to this invocation are ${context.tools.map((tool) => tool.name).join(", ")}${head === undefined ? "" : reloadRoad(memory, tools, head, item.tool)}`)
   }
   const args = singleIntent(jsonObject(item.arguments, `${item.tool} arguments`), context.tools.find((tool) => tool.name === item.tool)!)
   const held: Invocation = item.tool === CALL_NAME ? decodeInvocation(memory, context, tools, args)
@@ -300,7 +324,7 @@ export class Processor {
         if (item.kind === "data") {
           return [{ kind: "data", address: this.#memory.append(item.data, []), mediaType: mediaType(item.mediaType) }]
         }
-        return [invocation(this.#memory, this.#tools, item, compiled)]
+        return [invocation(this.#memory, this.#tools, item, compiled, head)]
       })
       const invocations = items.filter(isInvocation)
       const waitingForChildren = items.length === 0 && state.children.length > 0 && !compiled.lastGeneration

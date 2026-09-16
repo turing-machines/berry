@@ -13,6 +13,10 @@ import { TerminalProjection } from "./projection.ts"
 
 const INPUT_BYTES = 64 * 1024
 const WIRE_BYTES = 2 * 1024 * 1024
+/** The agent's text is one line of the shell's, what a person types before Enter: a program or a file is written
+ * with write_file and run by name (desktop 2026-09-16: a script pasted as lines broke PowerShell's parser twice, then
+ * rode as forty Add-Content commands in one 3.4 KB line, the person watching a terminal fill with echo). */
+const LINE_BYTES = 1024
 
 /** Installed Computer software: a PTY and its own page. Berry sees an ordinary process and browser. */
 export async function openTerminal(options: Readonly<{ title?: string; cwd?: string; shell?: string; args?: string[] }> = {}) {
@@ -137,6 +141,8 @@ export async function openTerminal(options: Readonly<{ title?: string; cwd?: str
     const value = parseJson(line, { repair: false })
     if (!isJsonObject(value) || Object.keys(value).some(key => !["text", "keys", "waitMs", "history"].includes(key))) throw new Error("Expected {text?, keys?, waitMs?, history?}")
     if (value.text !== undefined && typeof value.text !== "string") throw new Error("text must be literal text")
+    if (typeof value.text === "string" && /[\r\n]/.test(value.text)) throw new Error("text is one line, what a person types before Enter; keys carry Enter. A program or a file is written with write_file and run by name, never typed into the terminal")
+    if (typeof value.text === "string" && Buffer.byteLength(value.text) > LINE_BYTES) throw new Error(`text is at most ${LINE_BYTES} bytes, one command a person would type. A program or a file is written with write_file and run by name`)
     if (value.keys !== undefined && (!Array.isArray(value.keys) || value.keys.length > 256 || value.keys.some(key => typeof key !== "string"))) throw new Error("keys must contain at most 256 named keys")
     const waitMs = value.waitMs ?? 1000, history = value.history ?? 0
     if (!Number.isSafeInteger(waitMs) || Number(waitMs) < 0 || Number(waitMs) > 5000) throw new Error("waitMs must be in 0..5000")

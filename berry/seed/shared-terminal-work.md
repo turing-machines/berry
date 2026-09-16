@@ -26,6 +26,11 @@ use the ordinary process receipt's process identity and stdin. Each write is one
 JSON object followed by a newline. stdin.text appends a missing protocol newline;
 it does NOT press Enter in the shell. Example:
 stdin {process:"<process>",text:"{\"text\":\"pwd\",\"keys\":[\"Enter\"]}",waitMs:1500}.
+Text is one line, at most 1 KiB: what a person types before Enter. A program,
+a script or a file is written with write_file and run by name; it is never
+typed or pasted into the terminal, and package installs and other batch work
+run through exec, whose receipt is data. The terminal is for what the person
+watches: interactive programs, editors, a shell they share.
 Text is literal, including angle brackets. keys follow text and name Enter,
 Escape, Tab, Backspace, Delete, Insert, Up, Down, Left, Right, Home, End, PageUp,
 PageDown, F1..F12 or Ctrl+A..Z. Ctrl+C interrupts the foreground job. To send only
