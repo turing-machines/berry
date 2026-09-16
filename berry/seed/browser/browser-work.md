@@ -24,6 +24,9 @@ automation.error if the page stands without its tools. One session accepts one
 driver at a time.
 
 Each call's receipt carries ok and the foreign result: inspect result.isError.
+A reply "Invalid arguments … expected string, received undefined" to a call you
+wrote whole means its arguments were lost on the way to the record: repeat the
+same call once, unchanged, before changing approach.
 indeterminate means the action may have happened and the connection ended; open
 the page again and inspect it before repeating a mutation. A change is done when
 the page shows it saved: a request composed by hand and sent is not a save until
