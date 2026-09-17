@@ -11,6 +11,7 @@ import { LiveCalls, type LiveModels } from "../composition/live-calls.ts"
 import { callHistory } from "../composition/call-history.ts"
 import { Machine } from "../machine.ts"
 import { edgeSet } from "../memory/block.ts"
+import type { Address } from "../memory/address.ts"
 import { exportBundle } from "../memory/bundle.ts"
 import type { Context, Generation, LiveEvent, LiveOptions, LiveSession, Model } from "../model.ts"
 import { LiveFault } from "../model.ts"
@@ -64,8 +65,9 @@ const fixture = async (models?: LiveModels, rootModel: Model = { generate: async
   })
   await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const world = new World(machine, { maxSteps: 100 })
-  calls = new LiveCalls(memory, world, voice, models)
-  return { memory, world, calls, machine, heads, voice }
+  const summaries: Address[] = []
+  calls = new LiveCalls(memory, world, voice, models, async source => { summaries.push(source) })
+  return { memory, world, calls, machine, heads, voice, summaries }
 }
 
 test("call setup retains an explicit bounded Unicode excerpt of an oversized recent message", { timeout: 5000 }, async () => {
@@ -97,6 +99,7 @@ test("redial receives recent chat and spoken history from the graph as setup, wi
     await sessions[0]!.options.onInput("Remember our northern site decision")
     await tick()
     await first.close()
+    assert.equal(f.summaries.length, 1, "a call with the person's words asks for its summary when it ends")
     await f.world.resume()
     const second = (await f.calls.start({ model: "test", onEvent: () => {} }))
     await second.ready
@@ -107,6 +110,7 @@ test("redial receives recent chat and spoken history from the graph as setup, wi
     assert.notEqual(first.sessid, second.sessid)
     assert.equal(sessions[1]!.options.maxDurationMs, undefined, "ordinary calls have no artificial timer")
     await second.close()
+    assert.equal(f.summaries.length, 1, "a call in which the person said nothing asks for none")
   } finally { await f.world.shutdown() }
 })
 

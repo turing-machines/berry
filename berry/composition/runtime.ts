@@ -39,6 +39,7 @@ import { Memory } from "../memory/memory.ts"
 import { importBundle } from "../memory/bundle.ts"
 import { LiveCalls, type LiveModels } from "./live-calls.ts"
 import { Recorders } from "./recorders.ts"
+import { Summaries } from "./summaries.ts"
 import type { Call, CallOptions } from "../world/call.ts"
 import type { Recording, RecordingOptions } from "../world/recording.ts"
 import type { MediaPeers } from "../world/media.ts"
@@ -49,6 +50,7 @@ import { PROCESSOR_TOOL_NAMES } from "../processor/tools.ts"
 import { ContextBindings } from "./context-bindings.ts"
 import { RuntimeCompatibility } from "./runtime-compatibility.ts"
 import { contextDescriptorAt, readContextDescriptor, routinesOf } from "../processor/context-descriptor.ts"
+import { contextInvocation } from "../processor/registers.ts"
 import { reference } from "../processor/references.ts"
 import { LOAD_NAME } from "../processor/tools.ts"
 import type { Json } from "../utils/json.ts"
@@ -426,10 +428,17 @@ class Runtime {
       redact: this.redactor,
     })
     this.liveModelNames = this.#factory.openLive === undefined ? [] : catalog.names("live")
+    // A media session that ends asks for its kind's summary through the timer law: the seed's routine, invoked on
+    // the fixed source once the machine is idle, its result the root's to read. The routines are read where the
+    // root stands now, so a context update changes them and not this composition.
+    const summaries = new Summaries(memory, this.timers, () => {
+      const registers = this.world.execution()?.registers
+      return registers === undefined ? undefined : contextInvocation(memory, registers).target
+    }, () => new Date().toISOString(), this.logger)
     this.#calls = new LiveCalls(memory, this.world, voice, this.#factory.openLive === undefined ? undefined : {
       openLive: (name, options) => this.#factory.openLive!(name, options),
-    })
-    this.#recorders = new Recorders(this.recordings, services.speech, address => this.world.read(address), () => new Date().toISOString(), this.logger)
+    }, summaries.of("call-summary"))
+    this.#recorders = new Recorders(this.recordings, services.speech, address => this.world.read(address), () => new Date().toISOString(), this.logger, summaries.of("recording-summary"))
     this.ready = started.then(async () => {
       // The record is the meter's source: what every session's line already cost is folded once, at birth.
       this.meter.seed(memory, this.world.sessions().map(session => session.head))

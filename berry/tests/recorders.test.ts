@@ -50,9 +50,10 @@ async function fixture() {
   } }
   let clock = 0
   const utcNow = () => new Date(Date.UTC(2026, 8, 17, 12, 0, clock++)).toISOString()
-  const recorders = new Recorders(recordings, speech, address => world.read(address), utcNow)
+  const summaries: string[] = []
+  const recorders = new Recorders(recordings, speech, address => world.read(address), utcNow, undefined, async source => { summaries.push(source.toString()) })
   const events: LiveEvent[] = []
-  return { memory, world, recordings, recorders, speech, streams, events, onEvent: (event: LiveEvent) => { events.push(event) },
+  return { memory, world, recordings, recorders, speech, streams, events, summaries, onEvent: (event: LiveEvent) => { events.push(event) },
     manifest: (id: string) => recordingsAt(world).find(recording => recording.id === id)!,
     close: () => world.shutdown() }
 }
@@ -92,6 +93,7 @@ test("a recording session opens one captured recording, appends every settled ut
   assert.equal(done.status, "closed")
   assert.equal(done.count, 4, "words settled by the flush are chunks, not a loss; a wordless utterance is none")
   assert.equal(done.ended, "2026-09-17T12:00:01.000Z")
+  assert.deepEqual(f.summaries, [done.head], "a closed recording with words asks for its summary on its closed snapshot")
   assert.throws(() => recording.input(new Uint8Array(2)), /closed/)
   const page = transcriptPage(f.world, done)
   assert.deepEqual(page.messages.map(message => [message.content[0]?.kind === "text" ? message.content[0].text : null, message.speaker, message.gap?.reason, message.time]), [
@@ -149,6 +151,7 @@ test("a lost road closes the recording with its cause, recovery closes captures 
   await assert.rejects(f.recorders.start({ onEvent: () => {} }), /speech_unreachable/)
   assert.equal(recordingsAt(f.world).filter(recording => recording.status === "open" && recording.source === CAPTURE_SOURCE).length, 0)
   assert.equal(recordingsAt(f.world).length, before + 1, "the refused capture's recording stands closed, with its clocks")
+  assert.equal(f.summaries.length, 1, "the lost road's recording had a word and asked; a recording that never heard one, and a refused capture, ask nothing")
   assert.equal(new Recorders(f.recordings, undefined, address => f.world.read(address), () => "now").offered, false)
   await assert.rejects(new Recorders(f.recordings, undefined, address => f.world.read(address), () => "now").start({ onEvent: () => {} }), /unavailable/)
 })

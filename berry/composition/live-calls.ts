@@ -11,6 +11,7 @@ import { contextInvocation, type Registers } from "../processor/registers.ts"
 import type { World } from "../world/world.ts"
 import { callHistory } from "./call-history.ts"
 import { MediaSessions } from "./media-sessions.ts"
+import type { SummaryRequest } from "./summaries.ts"
 
 export type LiveModels = Readonly<{
   openLive(name: string, options: LiveOptions): Promise<LiveSession>
@@ -23,6 +24,7 @@ export class LiveCalls extends MediaSessions<BoundCall, CallOptions> {
   readonly #target: Address
   readonly #models: LiveModels | undefined
   readonly #name: string
+  readonly #summarize: SummaryRequest | undefined
   #startingModel: string | undefined
   protected readonly refusal = "live inference is unavailable in this composition"
   protected readonly noun = "call"
@@ -33,19 +35,20 @@ export class LiveCalls extends MediaSessions<BoundCall, CallOptions> {
   /** The call context's name: the name its sessions carry. */
   get name(): string { return this.#name }
 
-  constructor(memory: Memory, world: World, target: Address, models?: LiveModels) {
+  constructor(memory: Memory, world: World, target: Address, models?: LiveModels, summarize?: SummaryRequest) {
     super()
     this.#memory = memory
     this.#world = world
     this.#target = target
     this.#models = models
+    this.#summarize = summarize
     this.#name = readContextDescriptor(memory, target).name
   }
 
   protected async open(options: CallOptions, released: () => void): Promise<BoundCall> {
     this.#startingModel = options.model
     const sessid = await this.#world.launch(this.#target, appendValue(this.#memory, { conversation: callHistory(this.#memory, this.#world.head, target => this.#reserved(target)) }))
-    return new BoundCall(this.#memory, this.#world, sessid, this.#models!, options, released)
+    return new BoundCall(this.#memory, this.#world, sessid, this.#models!, options, released, this.#summarize)
   }
 
   select(target: Address, registers: Registers): Model | undefined {
@@ -93,6 +96,8 @@ class BoundCall implements Call, Model {
   readonly #models: LiveModels
   readonly #options: CallOptions
   readonly #released: () => void
+  readonly #summarize: SummaryRequest | undefined
+  #words = 0
   readonly #controller = new AbortController()
   readonly #unsubscribe: () => void
   readonly #timer: ReturnType<typeof setTimeout> | undefined
@@ -103,7 +108,7 @@ class BoundCall implements Call, Model {
   #ending: Promise<boolean> | undefined
   #retired = false
 
-  constructor(memory: Memory, world: World, identity: Address, models: LiveModels, options: CallOptions, released: () => void) {
+  constructor(memory: Memory, world: World, identity: Address, models: LiveModels, options: CallOptions, released: () => void, summarize?: SummaryRequest) {
     this.#memory = memory
     this.#world = world
     this.identity = identity
@@ -111,6 +116,7 @@ class BoundCall implements Call, Model {
     this.#models = models
     this.#options = options
     this.#released = released
+    this.#summarize = summarize
     this.ready = new Promise((resolve, reject) => { this.#resolve = resolve; this.#reject = reject })
     void this.ready.catch(() => undefined)
     this.#unsubscribe = world.subscribe(() => {
@@ -152,6 +158,7 @@ class BoundCall implements Call, Model {
         onInput: async text => {
           if (this.#retired || this.#ending !== undefined) throw new Error("call is closed")
           const delivered = await this.#world.acceptTo(this.identity, [{ kind: "text", text }], { origin: { via: "call" } })
+          this.#words++
           return reference(delivered)
         },
         onEvent: event => {
@@ -186,7 +193,16 @@ class BoundCall implements Call, Model {
     const value = appendValue(this.#memory, { status: "ended", reason, conversation: callHistory(this.#memory, head, () => false), ...(error instanceof LiveFault ? { code: error.code } : {}) })
     const content = appendContent(this.#memory, [{ kind: "data", address: value, mediaType: "application/json" }])
     // Defer finish until the promise is installed: abort/SDK callbacks may reenter.
-    this.#ending = Promise.resolve().then(() => this.#world.finish(this.identity, content))
+    this.#ending = Promise.resolve().then(async () => {
+      const finished = await this.#world.finish(this.identity, content)
+      // A call with the person's words asks for its summary once it has ended: its fixed execution head.
+      if (this.#words > 0 && this.#summarize !== undefined) {
+        let source = head
+        try { source = this.#world.execution(this.identity)?.registers.head ?? head } catch { /* A stopped world keeps the head it had. */ }
+        await this.#summarize(source).catch(() => undefined)
+      }
+      return finished
+    })
     this.#retire(error)
     return this.#ending
   }

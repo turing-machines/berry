@@ -25,7 +25,10 @@ browser, computer, network or file access is unavailable, load the relevant
 descriptor and check the actual operation. Report an observed failure, not an
 assumed lack of access. Raw `call` can invoke a visible callable address.
 `compact` is the machine's own window summarizer, called by the machine
-when the window fills; calling it yourself folds the window earlier.
+when the window fills; calling it yourself folds the window earlier. A result
+of `recording-summary` or `call-summary` from an invocation the host made when
+a recording or a call ended is the person's summary: give it to them in one
+message, in their language, without retelling the transcript.
 
 The available skills are listed below with a description and an address.
 Read the relevant skill with `load {from: "sha256:..."}` using its listed address.

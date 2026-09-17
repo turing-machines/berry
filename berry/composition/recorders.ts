@@ -8,6 +8,7 @@ import type { AudioRates } from "../world/media.ts"
 import type { Recording, RecordingOptions } from "../world/recording.ts"
 import type { Recordings } from "../world/recordings.ts"
 import { MediaSessions } from "./media-sessions.ts"
+import type { SummaryRequest } from "./summaries.ts"
 
 /** The source a captured recording names in its metadata; the model's own recordings name what they like. */
 export const CAPTURE_SOURCE = "microphone"
@@ -29,18 +30,20 @@ export class Recorders extends MediaSessions<BoundRecording, RecordingOptions> {
   readonly #read: (address: Address) => Block | undefined
   readonly #utcNow: () => string
   readonly #logger: Logger | undefined
+  readonly #summarize: SummaryRequest | undefined
   protected readonly refusal = "recording is unavailable in this composition"
   protected readonly noun = "recording"
   protected readonly maxDurationMs = 8 * 60 * 60_000
   protected readonly durationWords = "recording duration must be between 1 ms and 8 hours"
 
-  constructor(recordings: Recordings, speech: SpeechStreams | undefined, read: (address: Address) => Block | undefined, utcNow: () => string, logger?: Logger) {
+  constructor(recordings: Recordings, speech: SpeechStreams | undefined, read: (address: Address) => Block | undefined, utcNow: () => string, logger?: Logger, summarize?: SummaryRequest) {
     super()
     this.#recordings = recordings
     this.#speech = speech
     this.#read = read
     this.#utcNow = utcNow
     this.#logger = logger
+    this.#summarize = summarize
   }
 
   /** Whether this composition can transcribe a microphone at all: Cloud offers a speech stream. */
@@ -52,7 +55,7 @@ export class Recorders extends MediaSessions<BoundRecording, RecordingOptions> {
     const manifest = this.#value(await this.#recordings.open({ source: CAPTURE_SOURCE, began, rate: SPEECH_RATE }))
     const id = manifest?.["id"]
     if (typeof id !== "string") throw new Error("recording manifest has no identity")
-    const recording = new BoundRecording(this.#recordings, id, options, this.#utcNow, released, this.#logger)
+    const recording = new BoundRecording(this.#recordings, id, options, this.#utcNow, released, this.#logger, this.#summarize)
     try { await recording.open(this.#speech!) }
     catch (error) {
       await this.#recordings.close(id, undefined, undefined, this.#utcNow()).catch(() => undefined)
@@ -90,6 +93,7 @@ class BoundRecording implements Recording {
   readonly #utcNow: () => string
   readonly #released: () => void
   readonly #logger: Logger | undefined
+  readonly #summarize: SummaryRequest | undefined
   readonly #timer: ReturnType<typeof setTimeout> | undefined
   #resolveReady!: (rates: AudioRates) => void
   #rejectReady!: (error: Error) => void
@@ -101,13 +105,14 @@ class BoundRecording implements Recording {
   #ending: Promise<boolean> | undefined
   #streamEnded = false
 
-  constructor(recordings: Recordings, id: string, options: RecordingOptions, utcNow: () => string, released: () => void, logger: Logger | undefined) {
+  constructor(recordings: Recordings, id: string, options: RecordingOptions, utcNow: () => string, released: () => void, logger: Logger | undefined, summarize: SummaryRequest | undefined) {
     this.#recordings = recordings
     this.id = id
     this.#options = options
     this.#utcNow = utcNow
     this.#released = released
     this.#logger = logger
+    this.#summarize = summarize
     this.ready = new Promise((resolve, reject) => { this.#resolveReady = resolve; this.#rejectReady = reject })
     void this.ready.catch(() => undefined)
     this.#flushed = new Promise(resolve => { this.#resolveFlushed = resolve })
@@ -174,8 +179,11 @@ class BoundRecording implements Recording {
         clearTimeout(timeout)
       }
       await this.#chain
-      try { await this.#recordings.close(this.id, undefined, undefined, this.#utcNow()) }
-      catch (cause) { this.#logger?.warn("recording.close", { recording: this.id, error: cause instanceof Error ? cause.message : String(cause) }) }
+      try {
+        const closed = await this.#recordings.close(this.id, undefined, undefined, this.#utcNow())
+        // A recording with words asks for its summary once it is closed: this fixed snapshot, never a live one.
+        if (this.#sequence > 0 && this.#summarize !== undefined) await this.#summarize(closed)
+      } catch (cause) { this.#logger?.warn("recording.close", { recording: this.id, error: cause instanceof Error ? cause.message : String(cause) }) }
       this.#released()
       try { this.#options.onEvent({ kind: "end", ...(error === undefined ? {} : { error }) }) } catch { /* An ended observer cannot retain the capture. */ }
       return true

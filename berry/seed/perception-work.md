@@ -5,6 +5,8 @@ tools:
   - timer
   - recording
   - summarize
+  - recording-summary
+  - call-summary
   - launch
 ---
 Time admits ordinary work; it is not a sleeping model turn. Use timer set with
@@ -40,4 +42,12 @@ snapshot, then invokes summarize; a scheduled snapshot reference always means
 that fixed historical snapshot, never the latest state.
 
 For calls, use a fixed execution head as source and existing history/load reads.
+
+When a captured recording closes or a voice call ends with words in it, the host
+itself sets an obligation that invokes `recording-summary` on the closed
+snapshot or `call-summary` on the call's head once the machine is idle; the
+summary then arrives as that invocation's result. Call the same routines
+yourself when the person asks about a recording or a call: `recording-summary`
+reads a recording's chunks with their speakers and gaps, `call-summary` a call's
+line; `summarize` remains for any other snapshot or head.
 Summary results are new values with evidence references, not rewritten history.
