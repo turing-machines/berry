@@ -5,16 +5,15 @@ import type { MediaSessionMirror } from "./media-session-store.ts"
 import { shellOf } from "./shell.ts"
 import { color, THEME_CSS, themedStyles } from "./theme"
 
-/** The bar's body drags its window, as the app's title bar does; its buttons do not. Nothing outside the pill is
- * painted: the page and the window behind it are transparent, so the pill is the window's whole shape. */
+/** The bar's body drags its window, as the app's title bar does; its buttons do not. The window is the pill and
+ * nothing more: a drag region hands the page no pointer events, so a click-through room around the pill could never
+ * learn the pointer was back over it (desktop 2026-09-18: after one leave, the body let every click fall through and
+ * the bar could not be dragged). The page and the window are transparent only so the pill's corners are. */
 const MINI_BAR_CSS = [
   `html,body,#root{background:transparent!important;overflow:hidden}`,
   `#berry-minibar{-webkit-app-region:drag;app-region:drag;user-select:none;-webkit-user-select:none}`,
   `#berry-minibar [role="button"]{-webkit-app-region:no-drag;app-region:no-drag}`,
 ].join("\n")
-/** Room around the pill for its shadow: part of the window the pointer passes through. */
-const MARGIN = 14
-
 /** The desktop's floating bar: the session's row as a window of its own while Berry's window is out of sight. The
  * session lives in the main page; this page shows what the shell relays and sends its buttons back the same road. */
 export function MiniBar() {
@@ -30,7 +29,7 @@ export function MiniBar() {
   return <View style={styles.page}>
     {Platform.OS === "web" && createElement("style", null, `${THEME_CSS}\n${MINI_BAR_CSS}`)}
     <View style={styles.frame} onLayout={event => shell?.miniBarSize?.({ width: Math.ceil(event.nativeEvent.layout.width), height: Math.ceil(event.nativeEvent.layout.height) })}>
-      <View id="berry-minibar" style={styles.pill} onPointerEnter={() => shell?.miniBarHover?.(true)} onPointerLeave={() => shell?.miniBarHover?.(false)}>
+      <View id="berry-minibar" style={styles.pill}>
         <MediaSessionRow face={mirror} phase={mirror.phase} muted={mirror.muted} seconds={seconds}
           onMute={muted => shell?.mediaControl?.(muted ? "mute" : "unmute")} onStop={() => shell?.mediaControl?.("stop")} onOpen={() => shell?.mediaControl?.("open")} />
       </View>
@@ -40,6 +39,6 @@ export function MiniBar() {
 
 const styles = themedStyles(() => ({
   page: { alignItems: "flex-start" },
-  frame: { padding: MARGIN, alignSelf: "flex-start" },
-  pill: { flexDirection: "row", alignItems: "center", paddingHorizontal: 8, paddingVertical: 6, borderRadius: 26, backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, boxShadow: "0 6px 20px rgba(0, 0, 0, 0.28)" },
+  frame: { alignSelf: "flex-start" },
+  pill: { flexDirection: "row", alignItems: "center", paddingHorizontal: 8, paddingVertical: 6, borderRadius: 26, backgroundColor: color.surface, borderWidth: 1, borderColor: color.border },
 }))

@@ -14,7 +14,6 @@ class FakeWindow {
   destroyed = false
   level: string | undefined
   workspaces: unknown
-  ignored: [boolean, unknown][] = []
   listeners = new Map<string, () => void>()
   loaded: string | undefined
   webContents = new FakeContents()
@@ -34,7 +33,6 @@ class FakeWindow {
   isVisible() { return this.visible }
   isDestroyed() { return this.destroyed }
   destroy() { this.destroyed = true }
-  setIgnoreMouseEvents(ignore: boolean, options: unknown) { this.ignored.push([ignore, options]) }
 }
 const screen = { getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1040 } }) }
 const mirror = { kind: "recording" as const, title: "Recording", connectingWords: "Starting…", stopLabel: "Stop", phase: "active" as const, muted: false, began: 5000 }
@@ -68,8 +66,6 @@ test("the floating bar shows while a session stands and the person cannot see th
     assert.deepEqual(window.bounds, { x: 1920 - 412 - 16, y: 16, width: 412, height: 80 }, "the window is the pill's own size")
     f.bar.size({ width: 10, height: 10 })
     assert.equal(window.bounds.width, 412, "an impossible size changes nothing")
-    f.bar.hover(true); f.bar.hover(false)
-    assert.deepEqual(window.ignored, [[false, { forward: true }], [true, { forward: true }]], "clicks land on the pill and pass through the room around it")
     window.bounds = { ...window.bounds, x: 300, y: 400 }; window.listeners.get("moved")!()
     assert.deepEqual(f.saved, [{ x: 300, y: 400 }], "where it was dragged is remembered")
     f.bar.ready(window.webContents)

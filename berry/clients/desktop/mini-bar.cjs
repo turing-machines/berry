@@ -1,6 +1,6 @@
 /** The call or the recording as a window of its own while Berry's window is out of sight: the same row the chat
- * header shows, floating above everything, shaped by its component (a transparent frameless window sized to the
- * pill, nothing painted outside it), dragged by its body, remembering where it was. The session lives in the main
+ * header shows, floating above everything, shaped by its component (a transparent frameless window that is the
+ * pill and nothing more), dragged by its body, remembering where it was. The session lives in the main
  * page; this window is its mirror through main, which alone decides when it shows: a session stands and the person
  * cannot see the main window. */
 const CONTROLS = ["mute", "unmute", "stop", "open"]
@@ -55,16 +55,13 @@ class MiniBar {
     else this.#hide()
   }
 
-  /** The pill's own size, with its shadow's room: the window takes exactly that. */
+  /** The pill's own size: the window takes exactly that. */
   size(raw) {
     const width = int(raw?.width), height = int(raw?.height)
     if (width === undefined || height === undefined || width < MIN_SIDE || height < MIN_SIDE || width > MAX_SIDE || height > MAX_SIDE) return
     this.#size = { width, height }
     if (this.#alive()) this.#window.setBounds({ ...this.#place(), width, height })
   }
-
-  /** The pointer over the pill takes the clicks; over the transparent room around it they pass through. */
-  hover(inside) { if (this.#alive()) this.#window.setIgnoreMouseEvents(!inside, { forward: true }) }
 
   control(action) { if (CONTROLS.includes(action)) this.#options.control(action) }
 

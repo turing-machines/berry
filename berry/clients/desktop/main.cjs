@@ -224,7 +224,6 @@ app.whenReady().then(() => {
   ipcMain.on("media:control", (event, action) => { if (miniBar.owns(event.sender)) miniBar.control(action) })
   ipcMain.on("minibar:ready", event => miniBar.ready(event.sender))
   ipcMain.on("minibar:size", (event, raw) => { if (miniBar.owns(event.sender)) miniBar.size(raw) })
-  ipcMain.on("minibar:hover", (event, inside) => { if (miniBar.owns(event.sender)) miniBar.hover(inside === true) })
   app.once("before-quit", () => miniBar.close())
   const tellAttention = () => {
     if (!win.webContents.isDestroyed()) win.webContents.send("desktop:attention", attention())

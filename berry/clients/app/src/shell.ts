@@ -32,14 +32,13 @@ export type BerryShellApi = Readonly<{
   attention?: () => Promise<boolean>
   onAttention?: (listener: (present: boolean) => void) => () => void
   /** The media session mirrored to the shell, which shows it as a floating bar while the window is out of sight; the
-   * bar's controls come back the same road. The bar's own page reports its pill's size and whether the pointer is over it. */
+   * bar's controls come back the same road. The bar's own page reports its pill's size, the window's whole shape. */
   mediaSession?: (mirror: MediaSessionMirror | null) => void
   onMediaSession?: (listener: (mirror: MediaSessionMirror | null) => void) => () => void
   mediaControl?: (action: MediaControlAction) => void
   onMediaControl?: (listener: (action: MediaControlAction) => void) => () => void
   miniBarReady?: () => void
   miniBarSize?: (size: Readonly<{ width: number; height: number }>) => void
-  miniBarHover?: (inside: boolean) => void
   exportData?: () => Promise<Readonly<{ saved: boolean }>>
   resetPresentation?: () => Promise<void>
   themePreference?: () => Promise<"system" | "light" | "dark">

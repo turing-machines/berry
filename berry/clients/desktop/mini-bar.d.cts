@@ -18,7 +18,6 @@ export class MiniBar {
   ready(contents: { send(channel: string, value: unknown): void }): void
   refresh(): void
   size(raw: unknown): void
-  hover(inside: boolean): void
   control(action: string): void
   close(): void
 }
