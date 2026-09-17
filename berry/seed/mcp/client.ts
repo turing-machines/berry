@@ -518,21 +518,28 @@ export class McpClient {
       const result = await this.#request("tools/call", { name, arguments: args }, deadline)
       const failed = isJsonObject(result) && result["isError"] === true
       // The reply the model reads: its page compacted; the server's own file beside it stays whole.
-      const shown = compactReply(result)
-      const projected = await this.#project(shown)
+      let shown = compactReply(result)
+      let projected = await this.#project(shown)
       let view = pageView(replyText(shown), projected.artifactText ?? {}, this.#root)
       // An act the server answers without the page: the client reads the page itself and names what the act changed.
       if (!failed && view?.snapshot === undefined && PAGELESS_ACTS.has(name) && tools.some(item => item["name"] === "browser_snapshot") && Date.now() < deadline) {
         try { view = pageView(compactReplyText(replyText(await this.#request("tools/call", { name: "browser_snapshot", arguments: {} }, deadline))), {}, this.#root) }
         catch { /* The act's reply stands alone. */ }
       }
-      // An act the server performed whose wait after it ran out: the act stands, so the reply carries the page as it
-      // is now and says so, and the model reads the change instead of asking for the page or acting twice.
+      // An act the server performed whose wait after it ran out: the act stands, so the reply is the page after it,
+      // as any act's reply is, and the server's timed-out wait is the note; a reply that led with the server's error
+      // text and carried the page beside it still cost the generation that read the page again (paired round,
+      // 2026-09-17: five of eight traces).
       const performed = failed && !READING_TOOLS.has(name) && ACT_DONE_TIMEOUT.test(replyText(result)) && tools.some(item => item["name"] === "browser_snapshot") && Date.now() < deadline
       if (performed) {
         try {
-          view = pageView(compactReplyText(replyText(await this.#request("tools/call", { name: "browser_snapshot", arguments: {} }, deadline))), {}, this.#root)
-          notes.push("the act was performed; the server's wait for what follows it ran out, and page is the page as it stands now")
+          const after = compactReply(await this.#request("tools/call", { name: "browser_snapshot", arguments: {} }, deadline))
+          const projectedAfter = await this.#project(after)
+          const wait = /Timeout (\d+)ms exceeded/.exec(replyText(result))?.[1]
+          shown = after
+          projected = projectedAfter
+          view = pageView(replyText(after), projectedAfter.artifactText ?? {}, this.#root)
+          notes.push(`the act was performed and this reply is the page after it; the server's wait for what follows the act ran out${wait === undefined ? "" : ` after ${wait} ms`}`)
         } catch { /* The refusal stands alone. */ }
       }
       const page = failed && !performed ? undefined : this.#observePage(name, view)

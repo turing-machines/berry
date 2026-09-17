@@ -118,8 +118,9 @@ test("a browser reply carries what changed on the page, how many calls read it u
   // An act the server performed whose wait after it ran out stands: the reply says so and carries the page now.
   const performed = await call({ id: "done", tool: "browser_click", args: { target: "e77", element: "Create submission" } })
   assert.equal(performed["ok"], true, "the act was performed; the server's wait is not the act")
-  assert.match(String(performed["note"]), /the act was performed; the server's wait for what follows it ran out, and page is the page as it stands now/)
+  assert.match(String(performed["note"]), /the act was performed and this reply is the page after it; the server's wait for what follows the act ran out after 5000 ms/)
   assert.equal(jsonObject(performed["page"], "page")["change"], "a new page", "the page after the act is read by the client and compared with the last one shown")
+  assert.match(replyText(performed), /^### Page\n/, "the reply the model reads is the page after the act, not the server's timed-out wait")
   const after = (await readFile(join(root, "calls.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line).name)
   assert.deepEqual(after.slice(-2), ["browser_click", "browser_snapshot"], "the client's own reading follows the act")
 })
