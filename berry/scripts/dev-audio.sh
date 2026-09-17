@@ -71,7 +71,7 @@ CLOUD_ASR_URL=http://127.0.0.1:8620/v1/transcribe
 CLOUD_ASR_KEY=$KEY
 CLOUD_ASR_MODEL=$ASR_MODEL
 CLOUD_ASR_UNITS_PER_SECOND=2000
-CLOUD_AUDIO_OWNER_POLICY={"model":"$ACOUSTIC_MODEL","threshold":0.6,"enrollmentSimilarity":0.45}
+CLOUD_AUDIO_OWNER_POLICY={"model":"$ACOUSTIC_MODEL","threshold":0.35,"enrollmentSimilarity":0.45}
 ENV
   echo "dev-audio: acoustic worker on 8610, ASR worker ($DEVICE) on 8620; $RUNTIME/audio.env written for scripts/dev.sh"
   ;;

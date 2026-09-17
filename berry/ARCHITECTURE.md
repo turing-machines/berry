@@ -316,8 +316,10 @@ Account artwork and icon fonts belong to that same compiled Expo artifact.
 Glass exposes voice calling and recording in the composer, one row for both.
 One media session controller owns signaling, microphone capture and playback
 until hangup or stop, denied permission, disconnection or unmount; a call and a
-recording are its two kinds, each with its own start line, ready line and words
-for every ending, on the same road. A recording stands in the feed as a chip
+recording are its two kinds, each with its own start line, ready line, words
+for every ending and capture profile, on the same road: a call cancels the echo
+of what Berry says through the speakers, a recording keeps the room as it
+sounds, what the computer plays included. A recording stands in the feed as a chip
 like a call's and opens its transcript the way a call opens its conversation. Web and Desktop use browser WebRTC; native Glass supplies vendor WebRTC
 devices to the same media lifecycle. No client runs another Processor. The trusted
 Desktop renderer may capture audio only; foreign screen/browser content cannot.

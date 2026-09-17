@@ -1,3 +1,4 @@
+import { RECORDING_CAPTURE } from "./call-media-port.ts"
 import { MediaSessionClient, type MediaDependencies, type MediaSessionState } from "./media-session-client.ts"
 
 export type RecordingState = MediaSessionState & Readonly<{ recording?: string }>
@@ -8,6 +9,7 @@ export class RecordingClient extends MediaSessionClient<RecordingState> {
   readonly title = "Recording"
   readonly connectingWords = "Starting…"
   readonly stopLabel = "Stop recording"
+  readonly captureProfile = RECORDING_CAPTURE
   protected readonly setupFailure = "Could not start the recording. Please try again."
   protected readonly microphoneWords = "Allow microphone access in system settings to record."
   #recording: string | undefined

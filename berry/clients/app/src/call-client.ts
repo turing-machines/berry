@@ -1,3 +1,4 @@
+import { CALL_CAPTURE } from "./call-media-port.ts"
 import { MediaSessionClient, type MediaDependencies, type MediaSessionState } from "./media-session-client.ts"
 
 export type CallState = MediaSessionState & Readonly<{ model?: string }>
@@ -8,6 +9,7 @@ export class CallClient extends MediaSessionClient<CallState> {
   readonly title = "Voice call"
   readonly connectingWords = "Calling…"
   readonly stopLabel = "End call"
+  readonly captureProfile = CALL_CAPTURE
   protected readonly setupFailure = "Could not connect the call. Please try again."
   protected readonly microphoneWords = "Allow microphone access in system settings to call Berry."
   #model: string | undefined

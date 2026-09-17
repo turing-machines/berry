@@ -1,9 +1,9 @@
 import { RtcCallMedia } from "./rtc-media.ts"
-import type { CallMedia, CallSignal } from "./call-media-port.ts"
+import { CALL_CAPTURE, type CallMedia, type CallSignal, type CaptureProfile } from "./call-media-port.ts"
 
-export async function callMedia(iceServers: RTCIceServer[], send: (signal: CallSignal) => void, fail: (error: Error) => void): Promise<CallMedia> {
+export async function callMedia(iceServers: RTCIceServer[], send: (signal: CallSignal) => void, fail: (error: Error) => void, capture: CaptureProfile = CALL_CAPTURE): Promise<CallMedia> {
   if (!globalThis.navigator?.mediaDevices?.getUserMedia) throw new Error("Calls require microphone access in a secure window.")
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false })
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { ...capture }, video: false })
   try {
     return new RtcCallMedia(new RTCPeerConnection({ iceServers }), stream, send, remote => {
       const audio = new Audio()

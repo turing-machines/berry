@@ -138,6 +138,8 @@ class BoundRecording implements Recording {
   #event(event: SpeechEvent): void {
     if (event.kind === "utterance") {
       const { start, end, text, model, owner } = event.utterance
+      // Sound the recognizer heard nothing in, a residue of echo or noise, is no chunk: nothing was said.
+      if (text.trim() === "") return
       const evidence = owner === undefined ? undefined : { ...owner, ...("model" in owner && owner.model !== undefined ? { model: digest(owner.model) } : {}) }
       this.#append({ kind: "utterance", start, end, text, model: digest(model), ...(evidence === undefined ? {} : { owner: evidence as unknown as Json }) })
     } else if (event.kind === "dropped") this.#append({ kind: "gap", start: event.start, end: event.end, reason: event.reason })

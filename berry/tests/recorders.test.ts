@@ -75,6 +75,7 @@ test("a recording session opens one captured recording, appends every settled ut
   f.streams.listener!(utterance(0, "Первое слово.", { label: "owner", revision: "r1", model: "sha256:" + "a".repeat(64), policy: "p".repeat(64), similarity: 0.9 }))
   f.streams.listener!({ kind: "dropped", sequence: 1, start: 16_000, end: 30_000, reason: "inference_unavailable" })
   f.streams.listener!(utterance(2, "Второе.", { label: "unknown", revision: "none", reason: "not_offered" }))
+  f.streams.listener!(utterance(3, "   "))
   await until(() => f.manifest(recording.id).count === 3)
   const feed = new Conversation(f.world).page(f.world.head, [], {}, recordingsAt(f.world))
   const chips = feed.messages.filter(message => message.recording !== undefined)
@@ -82,14 +83,14 @@ test("a recording session opens one captured recording, appends every settled ut
   assert.equal(chips[0]!.recording!.count, 3)
   const closing = recording.close()
   assert.equal(f.streams.closed, 1)
-  f.streams.listener!(utterance(3, "Последнее.", undefined))
+  f.streams.listener!(utterance(4, "Последнее.", undefined))
   f.streams.listener!({ kind: "end" })
   assert.equal(await closing, true)
   assert.equal(f.recorders.active, false)
   assert.deepEqual(f.events, [{ kind: "end" }])
   const done = f.manifest(recording.id)
   assert.equal(done.status, "closed")
-  assert.equal(done.count, 4, "words settled by the flush are chunks, not a loss")
+  assert.equal(done.count, 4, "words settled by the flush are chunks, not a loss; a wordless utterance is none")
   assert.equal(done.ended, "2026-09-17T12:00:01.000Z")
   assert.throws(() => recording.input(new Uint8Array(2)), /closed/)
   const page = transcriptPage(f.world, done)
@@ -97,7 +98,7 @@ test("a recording session opens one captured recording, appends every settled ut
     ["Первое слово.", "owner", undefined, "2026-09-17T12:00:00.000Z"],
     [null, undefined, "inference_unavailable", "2026-09-17T12:00:01.000Z"],
     ["Второе.", "unknown", undefined, "2026-09-17T12:00:02.000Z"],
-    ["Последнее.", undefined, undefined, "2026-09-17T12:00:03.000Z"],
+    ["Последнее.", undefined, undefined, "2026-09-17T12:00:04.000Z"],
   ])
   assert.equal(page.older, undefined)
   const newest = transcriptPage(f.world, done, { limit: 2 })

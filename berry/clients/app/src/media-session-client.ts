@@ -1,11 +1,11 @@
-import type { CallMedia, CallSignal, CallIceServer } from "./call-media-port.ts"
+import type { CallMedia, CallSignal, CallIceServer, CaptureProfile } from "./call-media-port.ts"
 import { parseJson } from "../../../utils/parse-json.cjs"
 
 export type MediaSessionPhase = "connecting" | "active" | "ended"
 export type MediaSessionState = Readonly<{ phase: MediaSessionPhase; error?: string }>
 export type MediaDependencies = Readonly<{
   socket(url: string): Promise<WebSocket>
-  media(iceServers: CallIceServer[], send: (signal: CallSignal) => void, fail: (error: Error) => void): Promise<CallMedia>
+  media(iceServers: CallIceServer[], send: (signal: CallSignal) => void, fail: (error: Error) => void, capture: CaptureProfile): Promise<CallMedia>
 }>
 
 /** One user gesture owns microphone, media and signaling until terminal cleanup. What stands at the other end of
@@ -17,6 +17,8 @@ export abstract class MediaSessionClient<State extends MediaSessionState = Media
   abstract readonly title: string
   abstract readonly connectingWords: string
   abstract readonly stopLabel: string
+  /** How this kind takes the microphone. */
+  abstract readonly captureProfile: CaptureProfile
   readonly #dependencies: MediaDependencies
   readonly #changed: (state: State) => void
   #timer: ReturnType<typeof setTimeout> | undefined
@@ -89,7 +91,7 @@ export abstract class MediaSessionClient<State extends MediaSessionState = Media
 
   /** The microphone, taken once the offer is read; its signals go up the wire, its failure ends the session. */
   protected async capture(iceServers: CallIceServer[]): Promise<CallMedia> {
-    const media = await this.#dependencies.media(iceServers, signal => this.send({ type: "signal", signal }), error => this.close(this.error(error)))
+    const media = await this.#dependencies.media(iceServers, signal => this.send({ type: "signal", signal }), error => this.close(this.error(error)), this.captureProfile)
     if (this.#ended) { media.close(); throw new Error("ended") }
     this.#media = media
     media.mute(this.#muted)

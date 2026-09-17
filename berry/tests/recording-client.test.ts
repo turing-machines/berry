@@ -21,13 +21,15 @@ test("a recording starts on the offer without a model, names its recording when 
   const wire = new Wire()
   const states: RecordingState[] = []
   let closed = 0
-  const client = new RecordingClient("ws://test/record", { socket: async () => wire as unknown as WebSocket, media: async () => media(() => { closed++ }) }, state => states.push(state))
+  let profile: unknown
+  const client = new RecordingClient("ws://test/record", { socket: async () => wire as unknown as WebSocket, media: async (_ice, _send, _fail, capture) => { profile = capture; return media(() => { closed++ }) } }, state => states.push(state))
   assert.equal(client.kind, "recording")
   assert.deepEqual(states, [{ phase: "connecting" }])
   await setImmediate()
   wire.receive({ type: "available", iceServers: [] })
   await setImmediate()
   assert.deepEqual(wire.sent.filter(value => value.type === "start"), [{ type: "start" }], "a recording start names no model")
+  assert.deepEqual(profile, { echoCancellation: false, noiseSuppression: false, autoGainControl: true }, "a recording keeps the room as it sounds, what the computer plays included")
   wire.receive({ type: "ready", recording: "sha256:recording" })
   assert.deepEqual(states.at(-1), { phase: "active", recording: "sha256:recording" })
   assert.equal(client.recording, "sha256:recording")
