@@ -9,6 +9,7 @@ import { color, themedStyles } from "./theme"
 import type { MachineHandle } from "./use-machine.ts"
 
 const VISUAL = /^(?:image|video)\//
+const clock = (ms: number): string => `${Math.floor(Math.max(0, ms) / 60_000)}:${String(Math.floor(Math.max(0, ms) / 1000) % 60).padStart(2, "0")}`
 const TILE = 88
 
 /** What the conversation holds, the way a messenger's contact page lists it: media, documents, pages,
@@ -46,6 +47,15 @@ export const InfoPane = ({ machine, server, onContent, onMedia }: Readonly<{
         <Row icon="globe-outline" label="Browser" detail={machine.browsers.length ? `${machine.browsers.length} open` : "Nothing open"} onPress={() => onContent({ kind: "browser", server })} />
         {calls > 0 && <Row icon="call-outline" label="Calls" detail={`${calls} in this conversation`} />}
       </View>
+      {machine.recordings.length > 0 && <>
+        <Text style={styles.section}>RECORDINGS</Text>
+        <View style={styles.group}>
+          {machine.recordings.slice(0, 30).map(recording => <Row key={recording.id} icon={recording.status === "open" ? "recording" : "recording-outline"} live={recording.status === "open"}
+            label={recording.began === undefined ? "Recording" : new Date(recording.began).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+            detail={recording.status === "open" ? "Recording…" : `${recording.began !== undefined && recording.ended !== undefined ? `${clock(Date.parse(recording.ended) - Date.parse(recording.began))} · ` : ""}${recording.count} ${recording.count === 1 ? "line" : "lines"}`}
+            onPress={() => onContent({ kind: "recording", id: recording.id, server })} />)}
+        </View>
+      </>}
       {threads.length > 0 && <>
         <Text style={styles.section}>CONVERSATIONS</Text>
         <View style={styles.group}>

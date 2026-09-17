@@ -1,5 +1,5 @@
 import { parseJson } from "../../../utils/parse-json.cjs"
-import type { StatePage, WireContext, WireConversation, WireFault, WireInputPart, WireScreen, WireJson, NoticesPage, UsagePage } from "../../../server/wire.ts"
+import type { StatePage, WireContext, WireConversation, WireFault, WireInputPart, WireScreen, WireJson, NoticesPage, UsagePage, WireRecording } from "../../../server/wire.ts"
 import type { WireBrowser } from "../../../server/wire.ts"
 import { clientEnvironment } from "./client-environment"
 import { PreviewCache, type PreviewLoader } from "./preview-cache.ts"
@@ -34,6 +34,9 @@ export class Api {
   }
 
   browsers(signal?: AbortSignal): Promise<readonly WireBrowser[]> { return this.#request("/browsers", undefined, signal) as Promise<readonly WireBrowser[]> }
+
+  /** Every recording on the machine's line as its manifest stands at the head, the captured and the model's own. */
+  recordings(signal?: AbortSignal): Promise<readonly WireRecording[]> { return this.#request("/recordings", undefined, signal) as Promise<readonly WireRecording[]> }
 
   async browserAction(action: "open" | "close" | "focus", args: unknown): Promise<void> { await this.#request(`/browser/${action}`, args) }
 
