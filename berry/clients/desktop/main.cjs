@@ -296,10 +296,12 @@ app.whenReady().then(() => {
     const origin = localRuntime.accountOrigin
     if (typeof raw !== "object" || raw === null || typeof raw.url !== "string" || !raw.url.startsWith(`${origin}/api/`) || raw.url.includes("\\")) throw new Error("refused")
     const method = ["GET", "POST", "PUT", "DELETE"].includes(raw.method) ? raw.method : "GET"
-    const body = typeof raw.body === "string" && raw.body.length <= 65536 ? raw.body : undefined
-    const contentType = typeof raw.headers?.["content-type"] === "string" && raw.headers["content-type"].length <= 128 ? raw.headers["content-type"] : undefined
+    // A voice sample rides the account road too: fifteen seconds of PCM as base64, under one megabyte.
+    const bodyBound = raw.url === `${origin}/api/account/voice/enroll` ? 1048576 : 65536
+    const body = typeof raw.body === "string" && raw.body.length <= bodyBound ? raw.body : undefined
+    const header = name => typeof raw.headers?.[name] === "string" && raw.headers[name].length <= 128 ? { [name]: raw.headers[name] } : {}
     const response = await appSession.fetch(raw.url, { method, credentials: "include", redirect: "error", signal: AbortSignal.timeout(300_000),
-      headers: { origin, ...(contentType ? { "content-type": contentType } : {}) }, ...(body === undefined ? {} : { body }) })
+      headers: { origin, ...header("content-type"), ...header("idempotency-key") }, ...(body === undefined ? {} : { body }) })
     const type = response.headers.get("content-type") ?? "application/octet-stream"
     const bytes = Buffer.from(await response.arrayBuffer())
     if (bytes.length > 64 * 1024 * 1024) throw new Error("account response too large")

@@ -6,16 +6,17 @@ import { Action, Field, Message, Note, Panel, WorkspaceLoading, accountStyles as
 import { color, themedStyles } from "./theme"
 import { shellOf } from "./shell.ts"
 import { AccountDataPanel } from "./account-data.tsx"
+import { VoiceProfilePanel } from "./voice-profile-panel.tsx"
 
 const dollars = (nano: string) => (Number(nano) / 1e9).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 })
 const date = (value: string) => new Date(value).toLocaleDateString()
-type Section = "account" | "plan" | "security" | "data"
+type Section = "account" | "plan" | "security" | "voice" | "data"
 
 /** The account as a screen of the workspace on every client: the person's identity, plan, security and data as
  * section pills over grouped cards. The rail beside it is the way back; the screen's bar belongs to the workspace.
  * What this computer does and how the app looks stand in the settings, not here. */
 export function AccountProfile({ client, route, navigate }: { client: AccountClient; route: URL; navigate: Navigate }) {
-  const sections: readonly (readonly [Section, string])[] = [["account", "Account"], ["plan", "Plan & usage"], ["security", "Security"], ["data", "Your data"]]
+  const sections: readonly (readonly [Section, string])[] = [["account", "Account"], ["plan", "Plan & usage"], ["security", "Security"], ["voice", "Voice"], ["data", "Your data"]]
   const section: Section = sections.some(([key]) => key === route.hash.slice(1)) ? route.hash.slice(1) as Section : "account"
   const [user, setUser] = useState<AccountUser>()
   const [name, setName] = useState("")
@@ -99,6 +100,7 @@ export function AccountProfile({ client, route, navigate }: { client: AccountCli
         {section === "plan" && !message && <Message text={planNotice(route.searchParams.get("notice")) ?? ""} />}
         {!loading && !user && <Action label="Retry profile" onPress={() => navigate("/account?next=profile", true)} />}
         {user && section === "data" && <AccountDataPanel client={client} email={user.email} enabled={methods?.data === true} />}
+        {user && section === "voice" && <VoiceProfilePanel client={client} />}
         {user && section === "account" && <>
           <Panel><Field label="Display name" value={name} onChange={setName} disabled={busy} />
             <Field label="Email" email value={user.email} readOnly />

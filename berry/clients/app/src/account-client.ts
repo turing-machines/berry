@@ -1,10 +1,16 @@
 import { parseJson } from "../../../utils/parse-json.cjs"
+import { base64Of } from "./pcm.ts"
+
+/** One paid operation's own key: a retry with the same key replays the receipt instead of paying twice. */
+const operationKey = (): string => globalThis.crypto?.randomUUID?.() ?? Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join("")
 
 export type AccountUser = Readonly<{ id: string; name: string; email: string; emailVerified: boolean }>
 export type AccountMethods = Readonly<{ providers: readonly string[]; emailDelivery: boolean; workspace?: string; data?: boolean }>
 export type Installation = Readonly<{ id: string; label: string; createdAt: string; expiresAt: string; revokedAt: string | null }>
 export type Balance = Readonly<{ available: string; charged: string; held: string; deficit: string }>
 export type Plan = Readonly<{ id: string; name: string; price: number; allowance: string }>
+/** The account's voice profile as Cloud states it: a revision every change must name, never a vector. */
+export type VoiceProfileStatus = Readonly<{ revision: string; enrolled: boolean; model: string | null }>
 export type AccountPlan = Readonly<{
   plans: readonly Plan[]; current: string | null; nextPlan?: string; expires?: string; renewsAt?: string; cancelsAt?: string
   checkout: boolean; portal?: boolean; sandbox?: boolean; development?: boolean; canChange?: boolean
@@ -57,12 +63,12 @@ export class AccountClient {
     this.origin = origin; this.#fetch = transport
     this.socialSignIn = socialSignIn
   }
-  async request<T = unknown>(path: string, body?: unknown, method = body === undefined ? "GET" : "POST"): Promise<T> {
+  async request<T = unknown>(path: string, body?: unknown, method = body === undefined ? "GET" : "POST", headers: Readonly<Record<string, string>> = {}): Promise<T> {
     if (!path.startsWith("/api/") || path.includes("\\")) throw new Error("Invalid account route")
     let response: Response
     try {
       response = await this.#fetch(this.origin + path, { method, credentials: "same-origin", signal: AbortSignal.timeout(60_000),
-        ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) })
+        ...(body === undefined ? (Object.keys(headers).length ? { headers } : {}) : { headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) }) })
     } catch (cause) {
       throw new AccountError(cause instanceof Error && ["TimeoutError", "AbortError"].includes(cause.name)
         ? "The request timed out. Please try again." : "Could not reach Berry. Check your connection and try again.", 0)
@@ -80,6 +86,15 @@ export class AccountClient {
         fresh_sign_in_required: "Sign out and sign in again before deleting your account.",
         export_unavailable: "This download has expired or is not ready. Prepare another export.",
         account_data_unavailable: "Your data could not be prepared right now. Please try again shortly.",
+        voice_route_absent: "Voice recognition is not available on this Berry yet.",
+        service_not_offered: "Voice recognition is not available on this Berry yet.",
+        voice_enrollment_needs_five_seconds: "Berry heard too little speech. Talk for about ten seconds and try again.",
+        voice_enrollment_inconsistent_speakers: "Berry heard more than one voice. Record alone, in a quiet place, and try again.",
+        voice_profile_changed: "Your voice profile changed elsewhere. Look again and try once more.",
+        voice_model_changed: "Berry's voice recognition was updated. Record your voice again.",
+        voice_enrollment_cancelled: "The recording was cancelled before it was saved.",
+        invalid_voice_request: "The recording could not be used. Please record again.",
+        budget_exhausted: "Your account has insufficient AI allowance. Check Plan & usage.",
       }
       throw new AccountError(path.startsWith("/api/auth/") ? authError(response.status, value)
         : planNotice(code) || messages[code || ""] || authError(response.status), response.status, code)
@@ -97,6 +112,12 @@ export class AccountClient {
     return response
   }
   methods(): Promise<AccountMethods> { return this.request("/api/account/providers") }
+  /** The voice profile: read, replaced by a sample under the revision read, or removed under it. */
+  voiceProfile(): Promise<VoiceProfileStatus> { return this.request("/api/account/voice") }
+  enrollVoice(pcm16: Uint8Array, revision: string): Promise<VoiceProfileStatus> {
+    return this.request("/api/account/voice/enroll", { pcm16: base64Of(pcm16), revision }, "POST", { "idempotency-key": operationKey() })
+  }
+  removeVoice(revision: string): Promise<VoiceProfileStatus> { return this.request("/api/account/voice", { revision }, "DELETE") }
   async activate(): Promise<void> {
     try { await this.request("/api/account/trial", {}) }
     catch (error) { if (!(error instanceof AccountError) || error.code !== "trial_unavailable") throw error }

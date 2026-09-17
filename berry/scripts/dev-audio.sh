@@ -54,12 +54,15 @@ start)
   KEY=$(cat "$RUNTIME/audio.key")
   stop_one audio-worker; stop_one asr-worker
   ( cd cloud/audio && AUDIO_WORKER_KEY="$KEY" AUDIO_VAD_SHA256="$VAD_SHA" AUDIO_SPEAKER_SHA256="$SPEAKER_SHA" AUDIO_MODEL_DIRECTORY="$MODELS/audio" \
-      nohup "$ROOT/$RUNTIME/venv-audio/bin/uvicorn" app:create_app --factory --host 127.0.0.1 --port 8610 --workers 1 --no-access-log > "$ROOT/$RUNTIME/audio-worker.log" 2>&1 & echo $! > "$ROOT/$RUNTIME/audio-worker.pid" )
+      nohup "$ROOT/$RUNTIME/venv-audio/bin/uvicorn" app:create_app --factory --host 127.0.0.1 --port 8610 --no-access-log > "$ROOT/$RUNTIME/audio-worker.log" 2>&1 & echo $! > "$ROOT/$RUNTIME/audio-worker.pid" )
   ( cd cloud/asr && PYTHONPATH=../audio ASR_WORKER_KEY="$KEY" ASR_WEIGHTS_SHA256="$NEMO_SHA" ASR_TOKENIZER_SHA256="$TOKENIZER_SHA" ASR_DEVICE="$DEVICE" ASR_MODEL_DIRECTORY="$MODELS/asr" HF_HUB_OFFLINE=1 \
-      nohup "$ROOT/$RUNTIME/venv-asr/bin/uvicorn" app:create_app --factory --host 127.0.0.1 --port 8620 --workers 1 --limit-concurrency 16 --no-access-log > "$ROOT/$RUNTIME/asr-worker.log" 2>&1 & echo $! > "$ROOT/$RUNTIME/asr-worker.pid" )
+      nohup "$ROOT/$RUNTIME/venv-asr/bin/uvicorn" app:create_app --factory --host 127.0.0.1 --port 8620 --limit-concurrency 16 --no-access-log > "$ROOT/$RUNTIME/asr-worker.log" 2>&1 & echo $! > "$ROOT/$RUNTIME/asr-worker.pid" )
   wait_ready 8610 audio-worker 60
   wait_ready 8620 asr-worker 300
   ASR_MODEL=$(ready 8620 | python3 -c 'import json,sys; print(json.load(sys.stdin)["model"])')
+  ACOUSTIC_MODEL=$(ready 8610 | python3 -c 'import json,sys; print(json.load(sys.stdin)["model"])')
+  # Development thresholds for the acoustic worker's identity: enough to see owner and other labels on this
+  # laptop, not a calibration; production values come from a measured corpus (cloud/docs/audio.md).
   cat > "$RUNTIME/audio.env" <<ENV
 CLOUD_AUDIO_URL=http://127.0.0.1:8610/v1/features
 CLOUD_AUDIO_KEY=$KEY
@@ -68,6 +71,7 @@ CLOUD_ASR_URL=http://127.0.0.1:8620/v1/transcribe
 CLOUD_ASR_KEY=$KEY
 CLOUD_ASR_MODEL=$ASR_MODEL
 CLOUD_ASR_UNITS_PER_SECOND=2000
+CLOUD_AUDIO_OWNER_POLICY={"model":"$ACOUSTIC_MODEL","threshold":0.6,"enrollmentSimilarity":0.45}
 ENV
   echo "dev-audio: acoustic worker on 8610, ASR worker ($DEVICE) on 8620; $RUNTIME/audio.env written for scripts/dev.sh"
   ;;

@@ -137,8 +137,11 @@ can no longer pay, revoked authority or the caller's duration end the stream
 with its code. Calls stay on the native live models: one realtime model hears
 and speaks, and the stream is never composed into a call. The stream serves
 passive recording admission, independent transcription and owner evidence;
-recording admission from it, client streaming grants and client enrollment are
-subsequent stages described in `cloud/docs/audio.md`.
+Glass enrolls the person's voice under their own account session in the
+account's Voice section: a bounded microphone sample kept only in memory, posted
+under the profile revision read with its own operation key, judged by Cloud
+alone. Client streaming grants for the recorder device are the subsequent stage
+described in `cloud/docs/audio.md`.
 
 The host samples UTC time as ordinary observation evidence independently of
 the scheduler's monotonic clock. Time-sensitive work uses that observation,
