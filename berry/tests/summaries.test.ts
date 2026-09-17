@@ -3,7 +3,6 @@ import test from "node:test"
 import { setImmediate as tick } from "node:timers/promises"
 import { Machine } from "../machine.ts"
 import { World } from "../world/world.ts"
-import { Timers } from "../world/timers.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
@@ -19,7 +18,6 @@ import { Summaries, clipTranscript, spokenLine, unheardLine } from "../compositi
 import { Conversation } from "../server/conversation.ts"
 import { noticeBody } from "../server/notices.ts"
 
-const NOW = Date.parse("2026-09-17T12:00:00Z")
 const descriptor = (memory: Memory, name: string, tools: readonly Address[] = [], skills: readonly Address[] = []) => {
   const system = memory.append(Buffer.from(name), skills)
   const edges = edgeSet([system, ...tools, ...skills])
@@ -32,18 +30,16 @@ const until = async (condition: () => boolean) => {
 
 const words = (context: Context) => context.messages.flatMap(message => message.content.flatMap(part => part.kind === "text" ? [part.text] : [])).join("\n")
 
-test("a summary is the host's own routine: launched on its own line with the transcript in its argument, its words delivered to the feed as Berry's, the root never woken", async t => {
+test("a media session's ending launches its summary as a session of its own; its words come back to the parent line as Berry's, and a fresh root stays dormant until the person speaks", async t => {
   const memory = volatileMemory(), heads = new VolatileHead()
-  let world!: World, now = NOW
-  const callbacks = new Set<() => void>()
-  const timers = new Timers(memory, () => world, { now: () => now, later: callback => { callbacks.add(callback); return () => { callbacks.delete(callback) } }, fault: () => {} }, { entries: 128, valueBytes: 65536 })
+  let world!: World
   const recordingSummary = descriptor(memory, "recording-summary")
   const callSummary = descriptor(memory, "call-summary")
   // recording-summary stands among the root's tools; call-summary behind a skill the root's text names.
   const skill = descriptor(memory, "perception-work", [callSummary])
-  const root = descriptor(memory, "root", [appendValue(memory, timers.definition), recordingSummary], [skill])
+  const root = descriptor(memory, "root", [recordingSummary], [skill])
   const turns: Readonly<{ name: string; context: Context }>[] = []
-  const machine = new Machine({ memory, heads, resultBytes: 16000, tools: [timers], model: target => ({ generate: async context => {
+  const machine = new Machine({ memory, heads, resultBytes: 16000, model: target => ({ generate: async context => {
     const name = readContextDescriptor(memory, target).name
     turns.push({ name, context })
     if (name === "recording-summary") {
@@ -55,9 +51,7 @@ test("a summary is the host's own routine: launched on its own line with the tra
   await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   world = new World(machine, { maxSteps: 20 })
   t.after(() => world.shutdown())
-  // The root has answered its argument and returned, the way it stands between a person's messages.
-  await world.resume()
-  const summaries = new Summaries(memory, () => world, timers, () => root, () => new Date(now).toISOString())
+  const summaries = new Summaries(memory, () => world, () => root)
   t.after(() => summaries.stop())
   assert.equal(summaries.routine("recording-summary")?.toString(), recordingSummary.toString())
   assert.equal(summaries.routine("call-summary")?.toString(), callSummary.toString(), "a routine behind a named skill is found too")
@@ -67,17 +61,10 @@ test("a summary is the host's own routine: launched on its own line with the tra
   assert.equal(summaries.owns(callSummary), true)
   assert.equal(summaries.owns(root), false, "the root is nobody's routine")
   summaries.start()
-  await until(() => !world.busy)
-  const rootTurns = turns.filter(turn => turn.name === "root").length
   const source = appendValue(memory, { status: "closed", count: 2 })
   const session = reference(appendValue(memory, { call: "fixture" }))
   const transcript = ["0:00 you: Let us fix the roof first", "0:07 someone: The quote comes on Monday"]
   await summaries.of("recording-summary")({ source, link: `recording:${reference(source)}`, transcript, began: "2026-09-17T11:50:00.000Z", named: { session } })
-  const pending = timers.pending()
-  assert.equal(pending.length, 1)
-  assert.equal(pending[0]!.at, new Date(now).toISOString())
-  timers.start()
-  for (const callback of [...callbacks]) callback()
   await until(() => turns.some(turn => turn.name === "recording-summary"))
   const frame = turns.find(turn => turn.name === "recording-summary")!
   const named = JSON.parse(frame.context.argument!.text) as { source: string; link: string; session: string; began: string; transcript: string[]; unread?: string }
@@ -94,20 +81,23 @@ test("a summary is the host's own routine: launched on its own line with the tra
   assert.deepEqual(message!.content, [{ kind: "text", text: `Summary of ${transcript.join(" | ")}` }])
   assert.match(noticeBody(message!) ?? "", /^Summary of/)
   await until(() => !world.busy)
-  assert.equal(turns.filter(turn => turn.name === "root").length, rootTurns, "the root line was never occupied: no invocation on it, no generation of it")
+  assert.equal(turns.filter(turn => turn.name === "root").length, 0, "the root line was never occupied: a session's launch is not the root's to answer, even a fresh root's")
   assert.ok(!turns.some(turn => /Machine initiated these invocations/.test(words(turn.context))))
-  assert.equal(timers.pending().length, 0)
   await summaries.deliver()
   assert.equal(delivered().length, 1, "a delivery is made once")
   const sessions = world.sessions().slice(1)
   assert.equal(sessions.length, 1, "the routine ran as a session of its own")
   assert.equal(sessions[0]!.status, "terminal")
-  const window = world.compile()
-  assert.ok(window.messages.some(entry => entry.role === "user" && "source" in entry && entry.source === "machine"
-    && entry.content.some(part => part.kind === "data" && Buffer.from(part.data).toString("utf8").includes("Summary of"))), "the root reads the delivered summary as the machine's evidence, and nothing woke it")
-  const none = new Summaries(memory, () => world, timers, () => undefined, () => new Date(now).toISOString())
+  // The person speaks: the root wakes with the delivered summary in its window as the machine's evidence.
+  await world.input([{ kind: "text", text: "What was said?" }])
+  await until(() => !world.busy)
+  const reply = turns.find(turn => turn.name === "root")
+  assert.ok(reply !== undefined, "the person's message wakes the root")
+  assert.ok(reply.context.messages.some(entry => entry.role === "user" && "source" in entry && entry.source === "machine"
+    && entry.content.some(part => part.kind === "data" && Buffer.from(part.data).toString("utf8").includes("Summary of"))), "the root reads the delivered summary as the machine's evidence")
+  const none = new Summaries(memory, () => world, () => undefined)
   await none.of("call-summary")({ source, link: `session:${session}`, transcript: [] })
-  assert.equal(timers.pending().length, 0, "without a root there is no routine and no obligation")
+  assert.equal(world.sessions().length, 2, "without a root there is no routine and nothing is launched")
 })
 
 test("transcript lines are spelled one way for every media session, and a transcript that does not fit is cut where the argument says", () => {

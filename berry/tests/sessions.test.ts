@@ -124,6 +124,8 @@ test("chat cancellation and frame budgets do not cancel an independent computati
   }, 1))
   try {
     const sessid = (await f.world.launch(f.worker, appendValue(f.memory, {})))
+    // A launch runs the session alone; the chat is asked for on its own.
+    void f.world.resume().catch(() => undefined)
     await until(() => waiting && turns === 1)
     await f.world.interrupt()
     assert.equal(f.world.execution(sessid)?.status, "waiting")
@@ -173,6 +175,7 @@ test("a root model failure is not projected into an independent session feed", {
   const base = `http://127.0.0.1:${server.address()!.port}`
   try {
     const sessid = await f.world.launch(f.worker, appendValue(f.memory, {}))
+    void f.world.resume().catch(() => undefined)
     await until(() => turns === 1 && rootTurns === 1 && !f.world.working())
     await f.finish(sessid)
     await f.world.interrupt()
@@ -218,6 +221,7 @@ test("a session exhausts its own budget without failing the chat or another sess
   try {
     const broken = (await f.world.launch(f.worker, appendValue(f.memory, { exhaust: true })))
     const healthy = (await f.world.launch(f.worker, appendValue(f.memory, {})))
+    void f.world.resume().catch(() => undefined)
     await until(() => f.world.execution(broken)?.status === "terminal" && healthyTurns === 1)
     assert.equal(f.world.execution(healthy)?.status, "waiting")
     assert.equal(rootTurns, 1)

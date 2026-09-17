@@ -29,7 +29,7 @@ export type HostEffect =
   | Readonly<{ kind: "launch" | "invoke"; target: Address; argument: Address }>
   | Readonly<{ kind: "input"; to: Address; content: InputContent; options?: InputOptions }>
 export type HostPublication = Readonly<{ value: Address; effect?: HostEffect }>
-export type PublishedValue = Readonly<{ value: Address; active: boolean }>
+export type PublishedValue = Readonly<{ value: Address; active: boolean; effect?: HostEffect["kind"] }>
 
 /** Model selection is Machine scheduling state, judged fresh from the record at the registers' head; it is never embedded in a Block. */
 export type ModelSelection = (target: Address, registers: Registers) => Model
@@ -202,6 +202,9 @@ export class Machine {
   #driving = false
   #wakeScheduler: (() => void) | undefined
   readonly #paused = new Set<string>()
+  /** Whether this run leaves the root as it stands: a session's own launch or ending asked for the run, and the root
+   * had no open work of its own. A waking input, an invocation of its own or an explicit resume lifts it. */
+  #rootIdle = false
   readonly #inputWakes = new Map<string, () => void>()
   readonly #executors = new Map<string, Readonly<{ controller: AbortController; ended: Promise<void> }>>()
   readonly #deadlineAt: number | undefined
@@ -461,6 +464,7 @@ export class Machine {
       await this.#commit(head, "input")
       if (metadata.wake !== false) {
         this.#paused.delete(this.registers.sessid.toString())
+        this.#rootIdle = false
         this.#wakeScheduler?.()
         this.#inputWakes.get(this.registers.sessid.toString())?.()
       }
@@ -508,9 +512,12 @@ export class Machine {
         head = this.#tree.replace(sender, this.#processor.result(sender.state.registers.head, invocation.request, invocation.slot, proposed.value))
       }
       await this.#commit(head, invocation === undefined ? "input" : "result")
-      if (session !== undefined) this.#paused.delete(session)
+      if (session !== undefined) {
+        this.#paused.delete(session)
+        if (session === this.registers.sessid.toString()) this.#rootIdle = false
+      }
       if (recipient !== undefined) this.#inputWakes.get(recipient)?.()
-      return { value: proposed.value, active: effect !== undefined && (effect.kind !== "input" || effect.options?.wake !== false) }
+      return { value: proposed.value, active: effect !== undefined && (effect.kind !== "input" || effect.options?.wake !== false), ...(effect === undefined ? {} : { effect: effect.kind }) }
     }, invocation === undefined)
   }
 
@@ -525,6 +532,7 @@ export class Machine {
       await this.#commit(this.#tree.replace(route, delivered), "input")
       if (metadata.wake !== false) {
         this.#paused.delete(route.state.registers.sessid.toString())
+        if (route.state.registers.sessid.equals(this.registers.sessid)) this.#rootIdle = false
         this.#wakeScheduler?.()
         this.#inputWakes.get(identity.toString())?.()
       }
@@ -638,7 +646,17 @@ export class Machine {
     return () => this.#listeners.delete(listener)
   }
 
-  async run(maxSteps: number, signal?: AbortSignal): Promise<RunResult> {
+  /** The root is asked for: a run that left it as it stood drives it from here on. */
+  wake(): void {
+    this.#rootIdle = false
+    this.#wakeScheduler?.()
+  }
+
+  /** A run drives every session with work. A sessions-only run is one a session's own launch or ending asked for:
+   * the root stays paused unless it has open work of its own, until a waking input or an invocation of its own
+   * unpauses it (desktop 2026-09-17: a summary session's launch stepped a fresh root, which answered the
+   * background evidence with "No task to perform" and returned). */
+  async run(maxSteps: number, signal?: AbortSignal, sessionsOnly = false): Promise<RunResult> {
     if (this.#stopping) throw new Error("machine is stopping")
     if (this.#persistenceFailure) throw this.#persistenceFailure
     if (this.#driving) throw new Error("machine is already running")
@@ -647,6 +665,8 @@ export class Machine {
     const budgets: RunBudget[] = []
     this.#driving = true
     this.#paused.clear()
+    const root = this.#processor.execution(this.head)
+    this.#rootIdle = sessionsOnly && root.tools.length === 0 && root.children.length === 0
     this.#observe?.({ kind: "machine.run.begin", head: initial.toString(), maxSteps })
     try {
       await this.#schedule(maxSteps, budgets, signal)
@@ -684,6 +704,7 @@ export class Machine {
         for (const session of [{ sessid: root.registers.sessid, head: this.head }, ...root.sessions]) {
           const key = session.sessid.toString()
           if (active.has(key) || this.#paused.has(key) || this.#processor.status(session.head) === "terminal") continue
+          if (this.#rootIdle && session.sessid.equals(root.registers.sessid)) continue
           const started = this.#time()
           const budget = { start: session.head, steps: 0, maxSteps, ...(started === undefined ? {} : { started }) }
           budgets.push(budget)

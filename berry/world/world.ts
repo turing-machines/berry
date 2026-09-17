@@ -106,9 +106,10 @@ export class World {
   sessions() { return this.#machine.sessions() }
   working(identity?: Address) { return this.#machine.working(identity) }
 
+  /** A session of its own: the run it asks for is the sessions', not the root's. */
   async launch(target: Address, argument: Address): Promise<Address> {
     this.#admit()
-    const sessid = await this.#accepted(() => this.#machine.launch(target, argument))
+    const sessid = await this.#accepted(() => this.#machine.launch(target, argument), "sessions")
     return sessid
   }
 
@@ -202,7 +203,7 @@ export class World {
    * admission boundary, without introducing a second state owner. */
   async publish(via: string, derive: (head: Address) => HostPublication | undefined, invocation?: ToolInvocation, signal?: AbortSignal): Promise<PublishedValue | undefined> {
     this.#admit()
-    return this.#accepted(() => this.#machine.publish(via, derive, invocation, signal), result => result?.active === true)
+    return this.#accepted(() => this.#machine.publish(via, derive, invocation, signal), result => result?.active !== true ? false : result.effect === "launch" ? "sessions" : true)
   }
 
   async finish(identity: Address, value: Address, options: Readonly<{ resume?: boolean }> = {}): Promise<boolean> {
@@ -211,7 +212,7 @@ export class World {
     this.#notifyActivity(true)
     try {
       const finished = await this.#machine.finish(identity, value)
-      if (finished && options.resume !== false) void this.resume().catch(() => undefined)
+      if (finished && options.resume !== false) void this.#sessions().catch(() => undefined)
       return finished
     } finally { this.#settling--; this.#notifyActivity(this.busy) }
   }
@@ -219,7 +220,15 @@ export class World {
   /** Resume standing open work without fabricating an input event. */
   resume(): Promise<RunResult> {
     try { this.#admit() } catch (error) { return Promise.reject(error) }
-    return this.#active?.result ?? this.#run()
+    // An active run may be the sessions' alone; asked for the root, it drives the root too.
+    if (this.#active !== undefined) { this.#machine.wake(); return this.#active.result }
+    return this.#run()
+  }
+
+  /** The run a session's own launch or ending asks for: the sessions', with the root left as it stands. */
+  #sessions(): Promise<RunResult> {
+    this.#admit()
+    return this.#active?.result ?? this.#run(true)
   }
 
   async interrupt(): Promise<boolean> {
@@ -239,7 +248,7 @@ export class World {
   #closed = false
   readonly #accepting = new Set<Promise<unknown>>()
 
-  async #accepted<T>(action: () => Promise<T>, wake: boolean | ((result: T) => boolean) = true): Promise<T> {
+  async #accepted<T>(action: () => Promise<T>, wake: boolean | "sessions" | ((result: T) => boolean | "sessions") = true): Promise<T> {
     this.#settling++
     this.#notifyActivity(true)
     let operation: Promise<T> | undefined
@@ -249,7 +258,9 @@ export class World {
       const result = await operation
       // Execution admission precedes the idle notification. A quiescence observer
       // cannot park accepted input in the gap between persistence and scheduling.
-      if (typeof wake === "function" ? wake(result) : wake) void this.resume().catch(() => undefined)
+      const mode = typeof wake === "function" ? wake(result) : wake
+      if (mode === "sessions") void this.#sessions().catch(() => undefined)
+      else if (mode) void this.resume().catch(() => undefined)
       return result
     }
     finally {
@@ -268,12 +279,12 @@ export class World {
     await this.#machine.stop()
   }
 
-  #run(): Promise<RunResult> {
+  #run(sessionsOnly = false): Promise<RunResult> {
     this.#failure = undefined
     const controller = new AbortController()
     const result = Promise.resolve().then(async () => {
       try {
-        const result = await this.#machine.run(this.#maxSteps, controller.signal)
+        const result = await this.#machine.run(this.#maxSteps, controller.signal, sessionsOnly)
         this.#observe?.({ kind: "world.run.end", head: result.head.toString(), steps: result.steps })
         return result
       } catch (error) {

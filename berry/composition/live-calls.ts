@@ -10,8 +10,8 @@ import { reference } from "../processor/references.ts"
 import { contextInvocation, type Registers } from "../processor/registers.ts"
 import type { World } from "../world/world.ts"
 import { callHistory } from "./call-history.ts"
-import { MediaSessions } from "./media-sessions.ts"
-import { lineTranscript, type SummaryRequest } from "./summaries.ts"
+import { MediaSessions, type MediaSessionLifecycle, type SummaryRequest } from "./media-sessions.ts"
+import { lineTranscript } from "./summaries.ts"
 
 export type LiveModels = Readonly<{
   openLive(name: string, options: LiveOptions): Promise<LiveSession>
@@ -24,7 +24,6 @@ export class LiveCalls extends MediaSessions<BoundCall, CallOptions> {
   readonly #target: Address
   readonly #models: LiveModels | undefined
   readonly #name: string
-  readonly #summarize: SummaryRequest | undefined
   #startingModel: string | undefined
   protected readonly refusal = "live inference is unavailable in this composition"
   protected readonly noun = "call"
@@ -36,19 +35,18 @@ export class LiveCalls extends MediaSessions<BoundCall, CallOptions> {
   get name(): string { return this.#name }
 
   constructor(memory: Memory, world: World, target: Address, models?: LiveModels, summarize?: SummaryRequest) {
-    super()
+    super(summarize)
     this.#memory = memory
     this.#world = world
     this.#target = target
     this.#models = models
-    this.#summarize = summarize
     this.#name = readContextDescriptor(memory, target).name
   }
 
-  protected async open(options: CallOptions, released: () => void): Promise<BoundCall> {
+  protected async open(options: CallOptions, lifecycle: MediaSessionLifecycle): Promise<BoundCall> {
     this.#startingModel = options.model
     const sessid = await this.#world.launch(this.#target, appendValue(this.#memory, { conversation: callHistory(this.#memory, this.#world.head, target => this.#reserved(target)) }))
-    return new BoundCall(this.#memory, this.#world, sessid, this.#models!, options, released, this.#summarize)
+    return new BoundCall(this.#memory, this.#world, sessid, this.#models!, options, lifecycle)
   }
 
   select(target: Address, registers: Registers): Model | undefined {
@@ -95,8 +93,7 @@ class BoundCall implements Call, Model {
   readonly #world: World
   readonly #models: LiveModels
   readonly #options: CallOptions
-  readonly #released: () => void
-  readonly #summarize: SummaryRequest | undefined
+  readonly #lifecycle: MediaSessionLifecycle
   #words = 0
   readonly #controller = new AbortController()
   readonly #unsubscribe: () => void
@@ -108,15 +105,14 @@ class BoundCall implements Call, Model {
   #ending: Promise<boolean> | undefined
   #retired = false
 
-  constructor(memory: Memory, world: World, identity: Address, models: LiveModels, options: CallOptions, released: () => void, summarize?: SummaryRequest) {
+  constructor(memory: Memory, world: World, identity: Address, models: LiveModels, options: CallOptions, lifecycle: MediaSessionLifecycle) {
     this.#memory = memory
     this.#world = world
     this.identity = identity
     this.sessid = reference(identity)
     this.#models = models
     this.#options = options
-    this.#released = released
-    this.#summarize = summarize
+    this.#lifecycle = lifecycle
     this.ready = new Promise((resolve, reject) => { this.#resolve = resolve; this.#reject = reject })
     void this.ready.catch(() => undefined)
     this.#unsubscribe = world.subscribe(() => {
@@ -195,13 +191,13 @@ class BoundCall implements Call, Model {
     // Defer finish until the promise is installed: abort/SDK callbacks may reenter.
     this.#ending = Promise.resolve().then(async () => {
       const finished = await this.#world.finish(this.identity, content)
-      // A call with the person's words asks for its summary once it has ended: its fixed execution head.
-      if (this.#words > 0 && this.#summarize !== undefined) {
+      // What a call with the person's words in it leaves: its fixed execution head and the words as lines.
+      if (this.#words > 0) {
         let source = head
         try { source = this.#world.execution(this.identity)?.registers.head ?? head } catch { /* A stopped world keeps the head it had. */ }
         let transcript: string[] = []
         try { transcript = lineTranscript(this.#memory, source) } catch { /* A stopped world hands over no transcript. */ }
-        await this.#summarize({ source, link: `session:${this.sessid}`, transcript, named: { session: this.sessid } }).catch(() => undefined)
+        this.#lifecycle.ended({ source, link: `session:${this.sessid}`, transcript, named: { session: this.sessid } })
       }
       return finished
     })
@@ -217,7 +213,7 @@ class BoundCall implements Call, Model {
     this.#reject(error ?? new Error("call is closed"))
     this.#controller.abort(error ?? new Error("call is closed"))
     this.#session?.close()
-    this.#released()
+    this.#lifecycle.released()
     try { this.#options.onEvent({ kind: "end", ...(error === undefined ? {} : { error }) }) }
     catch { /* An ended media observer cannot retain the call resource. */ }
   }

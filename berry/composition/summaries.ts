@@ -8,18 +8,15 @@ import { errorMessage } from "../utils/errors.cjs"
 import { decodeJson, isJsonObject } from "../utils/json.ts"
 import type { Logger } from "../utils/log.ts"
 import { RecordedValues } from "../world/recorded-values.ts"
-import type { Timers } from "../world/timers.ts"
 import type { World } from "../world/world.ts"
+import type { SessionEnding, SummaryRequest } from "./media-sessions.ts"
+
+export type { SessionEnding, SummaryRequest } from "./media-sessions.ts"
 
 /** The via of the host's summary publications on the root line: what the feed shows as Berry's own words. */
 export const SUMMARIES_VIA = "host:summaries"
 export type SummaryRoutine = "recording-summary" | "call-summary"
 const SUMMARY_ROUTINES: readonly string[] = ["recording-summary", "call-summary"]
-
-/** What a media session hands over when it ends: the fixed source, the exact link target the summary opens with
- * (`recording:` or `session:` and the reference, so the routine copies and never composes an address), the
- * transcript as lines the routine reads in its argument, when the capture began, and whatever else it names. */
-export type SummaryRequest = (request: Readonly<{ source: Address; link: string; transcript: readonly string[]; began?: string; named?: Readonly<Record<string, string>> }>) => Promise<void>
 
 /** How much transcript the routine's argument carries. A longer one is cut, and the argument names where the unread
  * part begins; the timer's retained value bounds the whole action above this. */
@@ -85,46 +82,44 @@ const returnedText = (memory: Memory, head: Address): string | undefined => {
   return undefined
 }
 
-type SummaryWorld = Pick<World, "head" | "read" | "sessions" | "publish" | "subscribe">
+type SummaryWorld = Pick<World, "head" | "read" | "sessions" | "publish" | "subscribe" | "launch">
 
-/** The host asks for a summary the way the seed says to: an obligation set for now that launches the kind's routine
- * as an independent computation, with the transcript in its argument, durable across a restart and retried while
- * the machine is full, by the timer law. The root line is never occupied: no invocation stands on it and no
- * generation of the root waits for the routine. When the routine returns, its words go to the root line as the
- * host's publication, which the feed shows as Berry's message, notices carry, and the root reads as evidence that
- * wakes nothing. The routines are the seed's, found by name where the root stands now; the host holds no word of
- * what they say, and the routine's session is the host's own, no chip and no listing for it. */
+/** The chain every media session ends in: the session closes with words in it, a session of the kind's summary
+ * routine is launched on what it left, with the transcript in its argument, and when that session returns, its words
+ * come back to the parent line as the host's publication, which the feed shows as Berry's message, notices carry,
+ * and the root reads as evidence that wakes nothing. The root line is never occupied: no invocation stands on it and
+ * no generation of the root waits. The routines are the seed's, found by name where the root stands now; the host
+ * holds no word of what they say, and the routine's session is the host's own, no chip and no listing for it. */
 export class Summaries {
   readonly #memory: Memory
   readonly #world: () => SummaryWorld
-  readonly #timers: Timers
   readonly #root: () => Address | undefined
-  readonly #utcNow: () => string
   readonly #logger: Logger | undefined
   readonly #records: RecordedValues
   #delivering: Promise<void> = Promise.resolve()
   #unsubscribe: (() => void) | undefined
 
-  constructor(memory: Memory, world: () => SummaryWorld, timers: Timers, root: () => Address | undefined, utcNow: () => string, logger?: Logger) {
+  constructor(memory: Memory, world: () => SummaryWorld, root: () => Address | undefined, logger?: Logger) {
     this.#memory = memory
     this.#world = world
-    this.#timers = timers
     this.#root = root
-    this.#utcNow = utcNow
     this.#logger = logger
     this.#records = new RecordedValues(memory, SUMMARIES_VIA)
   }
 
-  /** The request a kind of media session makes at its end. */
+  /** What a kind of media session asks for at its end: the routine's own session, launched on what the session left. */
   of(routine: SummaryRoutine): SummaryRequest {
-    return async ({ source, link, transcript, began, named = {} }) => {
+    return async ({ source, link, transcript, began, named = {} }: SessionEnding) => {
       const target = this.routine(routine)
       if (target === undefined) { this.#logger?.warn("summary.unavailable", { routine, source: source.toString() }); return }
       const clipped = clipTranscript(transcript)
-      await this.#timers.set(this.#utcNow(), { kind: "launch", tool: reference(target), args: {
+      const argument = appendValue(this.#memory, {
         ...named, source: reference(source), link, ...(began === undefined ? {} : { began }),
         transcript: [...clipped.transcript], ...(clipped.unread === undefined ? {} : { unread: clipped.unread }),
-      } })
+      })
+      try { await this.#world().launch(target, argument) }
+      catch (error) { this.#logger?.warn("summary.launch", { routine, source: source.toString(), error: errorMessage(error) }); return }
+      this.#logger?.info("summary.launched", { routine, source: source.toString(), lines: clipped.transcript.length })
     }
   }
 

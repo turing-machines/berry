@@ -7,8 +7,8 @@ import { SPEECH_RATE, type SpeechEvent, type SpeechStream, type SpeechStreams } 
 import type { AudioRates } from "../world/media.ts"
 import type { Recording, RecordingOptions } from "../world/recording.ts"
 import type { Recordings } from "../world/recordings.ts"
-import { MediaSessions } from "./media-sessions.ts"
-import { spokenLine, unheardLine, type SummaryRequest } from "./summaries.ts"
+import { MediaSessions, type MediaSessionLifecycle, type SummaryRequest } from "./media-sessions.ts"
+import { spokenLine, unheardLine } from "./summaries.ts"
 
 /** The source a captured recording names in its metadata; the model's own recordings name what they like. */
 export const CAPTURE_SOURCE = "microphone"
@@ -30,32 +30,30 @@ export class Recorders extends MediaSessions<BoundRecording, RecordingOptions> {
   readonly #read: (address: Address) => Block | undefined
   readonly #utcNow: () => string
   readonly #logger: Logger | undefined
-  readonly #summarize: SummaryRequest | undefined
   protected readonly refusal = "recording is unavailable in this composition"
   protected readonly noun = "recording"
   protected readonly maxDurationMs = 8 * 60 * 60_000
   protected readonly durationWords = "recording duration must be between 1 ms and 8 hours"
 
   constructor(recordings: Recordings, speech: SpeechStreams | undefined, read: (address: Address) => Block | undefined, utcNow: () => string, logger?: Logger, summarize?: SummaryRequest) {
-    super()
+    super(summarize)
     this.#recordings = recordings
     this.#speech = speech
     this.#read = read
     this.#utcNow = utcNow
     this.#logger = logger
-    this.#summarize = summarize
   }
 
   /** Whether this composition can transcribe a microphone at all: Cloud offers a speech stream. */
   get offered(): boolean { return this.#speech !== undefined }
 
-  protected async open(options: RecordingOptions, released: () => void): Promise<BoundRecording> {
+  protected async open(options: RecordingOptions, lifecycle: MediaSessionLifecycle): Promise<BoundRecording> {
     const began = this.#utcNow()
     // open() answers the manifest's address; the recording's identity is the id the manifest carries.
     const manifest = this.#value(await this.#recordings.open({ source: CAPTURE_SOURCE, began, rate: SPEECH_RATE }))
     const id = manifest?.["id"]
     if (typeof id !== "string") throw new Error("recording manifest has no identity")
-    const recording = new BoundRecording(this.#recordings, id, began, options, this.#utcNow, released, this.#logger, this.#summarize)
+    const recording = new BoundRecording(this.#recordings, id, began, options, this.#utcNow, lifecycle, this.#logger)
     try { await recording.open(this.#speech!) }
     catch (error) {
       await this.#recordings.close(id, undefined, undefined, this.#utcNow()).catch(() => undefined)
@@ -91,9 +89,8 @@ class BoundRecording implements Recording {
   readonly #recordings: Recordings
   readonly #options: RecordingOptions
   readonly #utcNow: () => string
-  readonly #released: () => void
+  readonly #lifecycle: MediaSessionLifecycle
   readonly #logger: Logger | undefined
-  readonly #summarize: SummaryRequest | undefined
   readonly #began: string
   /** The transcript as the summary reads it: one line per chunk, in the capture's sequence. */
   readonly #lines: string[] = []
@@ -108,15 +105,14 @@ class BoundRecording implements Recording {
   #ending: Promise<boolean> | undefined
   #streamEnded = false
 
-  constructor(recordings: Recordings, id: string, began: string, options: RecordingOptions, utcNow: () => string, released: () => void, logger: Logger | undefined, summarize: SummaryRequest | undefined) {
+  constructor(recordings: Recordings, id: string, began: string, options: RecordingOptions, utcNow: () => string, lifecycle: MediaSessionLifecycle, logger: Logger | undefined) {
     this.#recordings = recordings
     this.id = id
     this.#began = began
     this.#options = options
     this.#utcNow = utcNow
-    this.#released = released
+    this.#lifecycle = lifecycle
     this.#logger = logger
-    this.#summarize = summarize
     this.ready = new Promise((resolve, reject) => { this.#resolveReady = resolve; this.#rejectReady = reject })
     void this.ready.catch(() => undefined)
     this.#flushed = new Promise(resolve => { this.#resolveFlushed = resolve })
@@ -189,11 +185,10 @@ class BoundRecording implements Recording {
       await this.#chain
       try {
         const closed = await this.#recordings.close(this.id, undefined, undefined, this.#utcNow())
-        // A recording with words asks for its summary once it is closed: this fixed snapshot, never a live one, with
-        // its transcript in the request so the routine reads no chunk.
-        if (this.#sequence > 0 && this.#summarize !== undefined) await this.#summarize({ source: closed, link: `recording:${reference(closed)}`, transcript: this.#lines, began: this.#began })
+        // What the recording leaves: this fixed snapshot, never a live one, and its transcript, so the routine reads no chunk.
+        this.#lifecycle.ended({ source: closed, link: `recording:${reference(closed)}`, transcript: this.#lines, began: this.#began })
       } catch (cause) { this.#logger?.warn("recording.close", { recording: this.id, error: cause instanceof Error ? cause.message : String(cause) }) }
-      this.#released()
+      this.#lifecycle.released()
       try { this.#options.onEvent({ kind: "end", ...(error === undefined ? {} : { error }) }) } catch { /* An ended observer cannot retain the capture. */ }
       return true
     })()

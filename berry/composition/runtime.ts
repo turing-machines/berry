@@ -429,14 +429,14 @@ class Runtime {
       redact: this.redactor,
     })
     this.liveModelNames = this.#factory.openLive === undefined ? [] : catalog.names("live")
-    // A media session that ends asks for its kind's summary through the timer law: the seed's routine launched as an
-    // independent computation with the transcript in its argument, its words delivered to the root line as the
-    // host's publication once it returns. The routines are read where the root stands now, so a context update
-    // changes them and not this composition.
-    const summaries = new Summaries(memory, () => this.world, this.timers, () => {
+    // A media session that ends with words in it is followed by its summary: the seed's routine launched as a session
+    // of its own with the transcript in its argument, its words delivered to the root line as the host's publication
+    // once it returns. The routines are read where the root stands now, so a context update changes them and not
+    // this composition.
+    const summaries = new Summaries(memory, () => this.world, () => {
       const registers = this.world.execution()?.registers
       return registers === undefined ? undefined : contextInvocation(memory, registers).target
-    }, () => new Date().toISOString(), this.logger)
+    }, this.logger)
     this.#summaries = summaries
     this.#calls = new LiveCalls(memory, this.world, voice, this.#factory.openLive === undefined ? undefined : {
       openLive: (name, options) => this.#factory.openLive!(name, options),
