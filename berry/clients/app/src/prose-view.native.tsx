@@ -10,7 +10,7 @@ import { color } from "./theme"
 import type { ProseProps } from "./prose-view"
 
 /** The same sanitized Markdown HTML, without script or account authority from model text. */
-export function ProseView({ html, onScreen, onAttachment }: ProseProps) {
+export function ProseView({ html, onOpen, onAttachment }: ProseProps) {
   const [height, setHeight] = useState(80)
   const [images, setImages] = useState<ReadonlyMap<string, string>>(new Map())
   useEffect(() => {
@@ -49,7 +49,7 @@ export function ProseView({ html, onScreen, onAttachment }: ProseProps) {
     return { html: `<!doctype html><html data-theme="${color.ink === tokensOf("dark").ink ? "dark" : "light"}"><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${themeCss()}${PROSE_CSS}html,body{margin:0;background:transparent}body{color:${color.ink}}.doc{color:${color.ink}}</style></head><body><div class="doc">${content}</div><script>
 const send=value=>window.ReactNativeWebView.postMessage(JSON.stringify(value));
 new ResizeObserver(()=>send({height:Math.ceil(document.body.getBoundingClientRect().height)})).observe(document.body);
-document.addEventListener('click',event=>{const link=event.target.closest('a,[data-screen],[data-media]');if(!link)return;event.preventDefault();send({screen:link.getAttribute('data-screen'),media:link.getAttribute('data-media'),href:link.getAttribute('href')})});
+document.addEventListener('click',event=>{const link=event.target.closest('a,[data-screen],[data-recording],[data-session],[data-media]');if(!link)return;event.preventDefault();send({screen:link.getAttribute('data-screen'),recording:link.getAttribute('data-recording'),session:link.getAttribute('data-session'),media:link.getAttribute('data-media'),href:link.getAttribute('href')})});
 </script></body></html>` }
   }, [html, images, color.ink])
   return <WebView source={source} style={{ height, backgroundColor: "transparent" }} scrollEnabled={false}
@@ -57,9 +57,11 @@ document.addEventListener('click',event=>{const link=event.target.closest('a,[da
     originWhitelist={["about:blank"]} onShouldStartLoadWithRequest={request => request.url === "about:blank"}
     onMessage={event => {
       try {
-        const value = parseJson(event.nativeEvent.data) as { height?: number; screen?: string; media?: string; href?: string }
+        const value = parseJson(event.nativeEvent.data) as { height?: number; screen?: string; recording?: string; session?: string; media?: string; href?: string }
         if (Number.isFinite(value.height) && value.height! > 0 && value.height! <= 100_000) setHeight(value.height!)
-        else if (value.screen && /^[a-f0-9]{12,64}$/.test(value.screen)) onScreen?.(value.screen)
+        else if (value.screen && /^[a-f0-9]{12,64}$/.test(value.screen)) onOpen?.({ kind: "screen", address: value.screen })
+        else if (value.recording && /^[a-f0-9]{12,64}$/.test(value.recording)) onOpen?.({ kind: "recording", address: value.recording })
+        else if (value.session && /^[a-f0-9]{12,64}$/.test(value.session)) onOpen?.({ kind: "session", address: value.session })
         else if (value.media && /^[a-f0-9]{64}$/.test(value.media)) onAttachment?.(value.media)
         else if (value.href && /^https?:\/\//.test(value.href)) void Linking.openURL(value.href)
       } catch { /* Only the bounded presentation bridge is accepted. */ }

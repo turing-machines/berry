@@ -914,7 +914,11 @@ source in its own frame and returns its summary; the root reads that result as
 an invocation the machine initiated and gives it to the person. The parent's
 window never holds the transcript, the host holds no word of what the routines
 say, and the obligation's durability and its waiting on a busy root are the
-timer law's, not a second mechanism.
+timer law's, not a second mechanism. Words to the person carry no bare address:
+what opens is a Markdown link with a human name, `recording:`, `session:` or
+`screen:` before the reference, one law in Glass for what a link opens, and a
+recording named by a snapshot or by the window's short spelling is resolved by
+the machine.
 
 Processing a snapshot is an ordinary invocation: call opens a child frame and
 launch opens an independent session only when work is requested. The seed's

@@ -101,6 +101,11 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
     const addresses = machine.conversation?.addresses.filter(address => address.startsWith(prefix)) ?? []
     if (addresses.length === 1) onScreen(addresses[0]!)
   }
+  // A thread link is spelled as the window spells it; the sessions this feed holds complete it.
+  const openSession = (spelling: string): void => {
+    const held = messages.flatMap(message => message.session !== undefined && message.session.sessid.startsWith(spelling) ? [message.session.sessid] : [])
+    onSession?.(held[0] ?? spelling)
+  }
   return (
     <View style={styles.pane}>
       <ScrollView
@@ -117,7 +122,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
         {entries.map(entry => <View key={`${entry.kind}:${entry.id}`} onLayout={pin}>
           {entry.kind === "day"
             ? <DaySeparator label={entry.label} />
-            : <FeedRow message={entry.message} {...(entry.time === undefined ? {} : { time: entry.time })} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession })} {...(onRecording === undefined ? {} : { onRecording })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />}
+            : <FeedRow message={entry.message} {...(entry.time === undefined ? {} : { time: entry.time })} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession: openSession })} {...(onRecording === undefined ? {} : { onRecording })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />}
         </View>)}
         {working !== undefined && (onActivity === undefined ? <Typing />
           : <Pressable accessibilityRole="button" accessibilityLabel="What Berry is doing" onPress={onActivity} style={styles.typing}><Typing /></Pressable>)}

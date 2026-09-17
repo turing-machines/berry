@@ -199,7 +199,7 @@ class BoundCall implements Call, Model {
       if (this.#words > 0 && this.#summarize !== undefined) {
         let source = head
         try { source = this.#world.execution(this.identity)?.registers.head ?? head } catch { /* A stopped world keeps the head it had. */ }
-        await this.#summarize(source).catch(() => undefined)
+        await this.#summarize(source, { session: this.sessid }).catch(() => undefined)
       }
       return finished
     })

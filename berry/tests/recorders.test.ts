@@ -17,7 +17,7 @@ import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { decodeJson, jsonObject } from "../utils/json.ts"
 import { Recorders, CAPTURE_SOURCE } from "../composition/recorders.ts"
-import { Conversation, recordingsAt, transcriptPage } from "../server/conversation.ts"
+import { Conversation, recordingsAt, resolveRecording, transcriptPage } from "../server/conversation.ts"
 
 const descriptor = (memory: Memory, name: string, tools: readonly Address[] = []) => {
   const system = memory.append(Buffer.from(name), [])
@@ -94,6 +94,11 @@ test("a recording session opens one captured recording, appends every settled ut
   assert.equal(done.count, 4, "words settled by the flush are chunks, not a loss; a wordless utterance is none")
   assert.equal(done.ended, "2026-09-17T12:00:01.000Z")
   assert.deepEqual(f.summaries, [done.head], "a closed recording with words asks for its summary on its closed snapshot")
+  const listed = recordingsAt(f.world)
+  assert.equal(resolveRecording(f.world, listed, done.id)?.id, done.id, "by id")
+  assert.equal(resolveRecording(f.world, listed, `sha256:${done.head}`)?.id, done.id, "by the snapshot the summary names")
+  assert.equal(resolveRecording(f.world, listed, done.head.slice(0, 12))?.id, done.id, "by the window's short spelling")
+  assert.equal(resolveRecording(f.world, listed, "sha256:" + "0".repeat(64)), undefined)
   assert.throws(() => recording.input(new Uint8Array(2)), /closed/)
   const page = transcriptPage(f.world, done)
   assert.deepEqual(page.messages.map(message => [message.content[0]?.kind === "text" ? message.content[0].text : null, message.speaker, message.gap?.reason, message.time]), [

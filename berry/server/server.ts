@@ -23,7 +23,7 @@ import { answer, fault, headers } from "./answer.ts"
 import { inputContent } from "./input.ts"
 import { mediaParts, MessageMedia } from "./media.ts"
 import { Screens } from "./screen.ts"
-import { Conversation, recordingsAt, transcriptPage } from "./conversation.ts"
+import { Conversation, recordingsAt, resolveRecording, transcriptPage } from "./conversation.ts"
 import { Notices } from "./notices.ts"
 
 /** The most messages one page of a feed carries: a reader pages, never pulls a line whole through one answer. */
@@ -603,8 +603,7 @@ export class BerryServer {
     }
     if (route === "GET /recording") {
       // A recording's transcript reads by the same window law as a conversation: `limit` newest chunks, `before` a chunk the reader holds.
-      const id = url.searchParams.get("id") ?? ""
-      const recording = this.#recordings().find(recording => recording.id === id)
+      const recording = resolveRecording(this.#world, this.#recordings(), url.searchParams.get("id") ?? "")
       if (recording === undefined) { fault(response, 404, "recording_absent"); return }
       const limit = url.searchParams.get("limit")
       if (limit !== null && !(/^[1-9]\d{0,3}$/.test(limit) && Number(limit) <= CONVERSATION_PAGE_LIMIT)) { fault(response, 400, "window_invalid", `limit is 1..${CONVERSATION_PAGE_LIMIT}`); return }

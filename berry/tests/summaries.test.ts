@@ -54,7 +54,8 @@ test("a summary is an obligation the host sets for now: the kind's routine runs 
   assert.equal(summaries.routine("root"), undefined, "the root is no routine of itself")
   assert.equal(summaries.routine("absent"), undefined)
   const source = appendValue(memory, { status: "closed", count: 2 })
-  await summaries.of("recording-summary")(source)
+  const session = reference(appendValue(memory, { call: "fixture" }))
+  await summaries.of("recording-summary")(source, { session })
   const pending = timers.pending()
   assert.equal(pending.length, 1)
   assert.equal(pending[0]!.at, new Date(now).toISOString())
@@ -64,6 +65,7 @@ test("a summary is an obligation the host sets for now: the kind's routine runs 
   const frame = turns.find(turn => turn.name === "recording-summary")!
   const named = JSON.parse(frame.context.argument!.text) as { source: string }
   assert.ok(reference(source).startsWith(named.source) && named.source.length >= 19, "the routine reads the fixed source the host named, in the window's own spelling")
+  assert.equal(JSON.parse(frame.context.argument!.text).session.length >= 19, true, "what else the owner named rides along")
   // The root reads the invocation the machine initiated and its result in its own window; the transcript never.
   const words = (context: Context) => context.messages.flatMap(message => message.content.flatMap(part => part.kind === "text" ? [part.text] : [])).join("\n")
   await until(() => turns.some(turn => turn.name === "root" && /Summary of/.test(words(turn.context))))

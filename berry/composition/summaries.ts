@@ -6,7 +6,7 @@ import type { Logger } from "../utils/log.ts"
 import type { Timers } from "../world/timers.ts"
 
 /** What a media session asks for when it ends: its kind's summary routine on one fixed source. */
-export type SummaryRequest = (source: Address) => Promise<void>
+export type SummaryRequest = (source: Address, named?: Readonly<Record<string, string>>) => Promise<void>
 
 /** The host asks for a summary the way the seed says to: an obligation set for now that invokes the kind's
  * routine on the fixed source once the machine is idle, durable across a restart and retried while the root is
@@ -30,10 +30,10 @@ export class Summaries {
 
   /** The request a kind of media session makes at its end. */
   of(routine: "recording-summary" | "call-summary"): SummaryRequest {
-    return async source => {
+    return async (source, named = {}) => {
       const target = this.routine(routine)
       if (target === undefined) { this.#logger?.warn("summary.unavailable", { routine, source: source.toString() }); return }
-      await this.#timers.set(this.#utcNow(), { kind: "invoke", tool: reference(target), args: { source: reference(source) } })
+      await this.#timers.set(this.#utcNow(), { kind: "invoke", tool: reference(target), args: { ...named, source: reference(source) } })
     }
   }
 

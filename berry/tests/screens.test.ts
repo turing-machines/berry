@@ -370,6 +370,10 @@ test("cards stay ordered and invalid specs stay code; screen links do not naviga
   const rendered = markdown.render(`[Demo](screen:sha256:${"a".repeat(64)})`)
   assert.match(rendered, /data-screen="a{64}"/)
   assert.doesNotMatch(rendered, /href="screen:/)
+  // One law for what a link opens: a recording's transcript and a thread's conversation open the same way, short spellings included.
+  assert.match(markdown.render(`[Recording 21:37](recording:sha256:${"b".repeat(12)})`), /href="#recording" data-recording="b{12}"/)
+  assert.match(markdown.render(`[Call 21:40](session:sha256:${"c".repeat(64)})`), /href="#session" data-session="c{64}"/)
+  assert.doesNotMatch(markdown.render(`[x](recording:sha256:${"b".repeat(11)})`), /data-recording/, "too short a spelling opens nothing")
   assert.doesNotMatch(markdown.render('<script>alert(1)</script>'), /<script>/)
 })
 

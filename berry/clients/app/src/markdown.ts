@@ -1,6 +1,6 @@
 import { externalHttpUrl } from "../../../utils/url.cjs"
 import MarkdownIt from "markdown-it"
-import { screenAddress } from "./screen-link.ts"
+import { referenceLink } from "./screen-link.ts"
 
 export type FenceColorer = (source: string, language: string) => string
 export type MarkdownMedia = Readonly<{
@@ -68,16 +68,17 @@ export const buildMarkdown = (color: FenceColorer) => {
         } else if (child.type === "link_open") {
           const rawHref = child.attrGet("href")
           const outside = externalHttpUrl(rawHref === null ? "" : String(rawHref)) !== undefined
-          const screen = media?.screens === false ? undefined : screenAddress(String(rawHref ?? ""))
+          const opened = media?.screens === false ? undefined : referenceLink(String(rawHref ?? ""))
           const file = media?.resolve?.(String(rawHref ?? ""))
-          closeTags.push(outside || screen !== undefined || file !== undefined ? "a" : "span")
+          closeTags.push(outside || opened !== undefined || file !== undefined ? "a" : "span")
           if (file !== undefined) {
             child.attrSet("href", "#media")
             child.attrSet("data-media", file.address)
             media!.linked.add(file.address)
-          } else if (screen !== undefined) {
-            child.attrSet("href", "#screen")
-            child.attrSet("data-screen", screen)
+          } else if (opened !== undefined) {
+            // One law for what a link opens: the kind names the pane, the address the value.
+            child.attrSet("href", `#${opened.kind}`)
+            child.attrSet(`data-${opened.kind}`, opened.address)
           } else
           if (outside) {
             child.attrSet("target", "_blank")

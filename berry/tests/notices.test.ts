@@ -18,6 +18,7 @@ import type { NoticesPage, StatePage, WireConversation } from "../server/wire.ts
 test("a notice excerpt is the words a lock screen shows: markdown gone, one line, bounded at a word", () => {
   assert.equal(excerpt("# Plan\n\nYour **trip** is [ready](https://x.y/z) — see `notes` and ![map](sha256:abc).\n\n```js\ncode()\n```\n- one\n1. two\n> quoted"), "Plan Your trip is ready — see notes and map. one two quoted")
   assert.equal(excerpt("Done: screen:sha256:" + "a".repeat(64) + " shows it"), "Done: shows it")
+  assert.equal(excerpt("[Recording 21:37](recording:sha256:" + "b".repeat(12) + ") is summarized"), "Recording 21:37 is summarized")
   const long = excerpt(Array.from({ length: 60 }, (_, index) => `word${index}`).join(" "))
   assert.ok(long.length <= 161 && long.endsWith("…") && !long.includes("word60"), "a long reply is cut at a word with an ellipsis")
   assert.equal(excerpt("   \n\t "), "")

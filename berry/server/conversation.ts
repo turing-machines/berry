@@ -254,3 +254,20 @@ export function recordingsAt(world: Pick<World, "read" | "head">): readonly Wire
   }
   return listed
 }
+
+/** A recording named as the words name it: by its id, by a snapshot of its manifest, or by a short spelling of
+ * either as the window spells references; nothing when the spelling names none or more than one. */
+export function resolveRecording(world: Pick<World, "read">, recordings: readonly WireRecording[], spelling: string): WireRecording | undefined {
+  const hex = spelling.replace(/^sha256:/, "")
+  if (!/^[0-9a-f]{12,64}$/.test(hex)) return undefined
+  const named = recordings.filter(recording => recording.id.replace(/^sha256:/, "").startsWith(hex) || recording.head.startsWith(hex))
+  if (named.length === 1) return named[0]
+  if (named.length > 1 || hex.length !== 64) return undefined
+  const block = world.read(Address.parse(hex))
+  if (block === undefined) return undefined
+  try {
+    const value = decodeJson(block.data())
+    if (!isJsonObject(value) || typeof value["id"] !== "string" || typeof value["count"] !== "number") return undefined
+    return recordings.find(recording => recording.id === value["id"])
+  } catch { return undefined }
+}

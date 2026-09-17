@@ -21,7 +21,7 @@ export const excerpt = (text: string): string => {
     .replace(/`([^`]*)`/g, "$1")
     .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)/gm, "")
     .replace(/(\*\*|__|~~|[*_])(?=\S)(.+?)(?<=\S)\1/g, "$2")
-    .replace(/\bscreen:sha256:[0-9a-f]{64}\b/g, " ")
+    .replace(/\b(?:screen|recording|session):sha256:[0-9a-f]{12,64}\b/g, " ")
     .replace(/\bsha256:[0-9a-f]{64}\b/g, " ")
     .replace(/\s+/g, " ")
     .trim()
