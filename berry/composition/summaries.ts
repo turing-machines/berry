@@ -16,9 +16,10 @@ export const SUMMARIES_VIA = "host:summaries"
 export type SummaryRoutine = "recording-summary" | "call-summary"
 const SUMMARY_ROUTINES: readonly string[] = ["recording-summary", "call-summary"]
 
-/** What a media session hands over when it ends: the fixed source the summary's link names, the transcript as lines
- * the routine reads in its argument, when the capture began, and whatever else the link needs. */
-export type SummaryRequest = (request: Readonly<{ source: Address; transcript: readonly string[]; began?: string; named?: Readonly<Record<string, string>> }>) => Promise<void>
+/** What a media session hands over when it ends: the fixed source, the exact link target the summary opens with
+ * (`recording:` or `session:` and the reference, so the routine copies and never composes an address), the
+ * transcript as lines the routine reads in its argument, when the capture began, and whatever else it names. */
+export type SummaryRequest = (request: Readonly<{ source: Address; link: string; transcript: readonly string[]; began?: string; named?: Readonly<Record<string, string>> }>) => Promise<void>
 
 /** How much transcript the routine's argument carries. A longer one is cut, and the argument names where the unread
  * part begins; the timer's retained value bounds the whole action above this. */
@@ -116,12 +117,12 @@ export class Summaries {
 
   /** The request a kind of media session makes at its end. */
   of(routine: SummaryRoutine): SummaryRequest {
-    return async ({ source, transcript, began, named = {} }) => {
+    return async ({ source, link, transcript, began, named = {} }) => {
       const target = this.routine(routine)
       if (target === undefined) { this.#logger?.warn("summary.unavailable", { routine, source: source.toString() }); return }
       const clipped = clipTranscript(transcript)
       await this.#timers.set(this.#utcNow(), { kind: "launch", tool: reference(target), args: {
-        ...named, source: reference(source), ...(began === undefined ? {} : { began }),
+        ...named, source: reference(source), link, ...(began === undefined ? {} : { began }),
         transcript: [...clipped.transcript], ...(clipped.unread === undefined ? {} : { unread: clipped.unread }),
       } })
     }

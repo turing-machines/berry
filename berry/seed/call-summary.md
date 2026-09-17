@@ -21,6 +21,9 @@ parameters:
     unread:
       type: string
       description: where the transcript was cut when it did not fit; absent when it is whole
+    link:
+      type: string
+      description: the link target the summary opens with, to copy exactly
 effects: memory
 ---
 The argument carries the call as `transcript` lines in the order they were
@@ -40,8 +43,10 @@ what Berry did or promised during the call, decisions, and open questions.
 Their words are "you said". Do not repeat the conversation or invent what was
 not said. Open with one Markdown link whose words are your own short title of
 what the call was about, a few words in the person's language, and whose
-target is the session reference when given, as in
-`[Flight options for the Lisbon trip](session:sha256:...)`; no bare address
-and no time stamp in the words, the feed shows when it was. Return the summary
+target is the argument's `link`, copied exactly, as in
+`[Flight options for the Lisbon trip](session:sha256:...)`; without `link`,
+the target is `session:` followed by `session` when given. Never another
+address: your own argument's is not the call's. No bare address and no time
+stamp in the words, the feed shows when it was. Return the summary
 as ordinary final text: it is delivered to the person as it stands. The call's
 record is not changed.

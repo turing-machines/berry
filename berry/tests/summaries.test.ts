@@ -72,7 +72,7 @@ test("a summary is the host's own routine: launched on its own line with the tra
   const source = appendValue(memory, { status: "closed", count: 2 })
   const session = reference(appendValue(memory, { call: "fixture" }))
   const transcript = ["0:00 you: Let us fix the roof first", "0:07 someone: The quote comes on Monday"]
-  await summaries.of("recording-summary")({ source, transcript, began: "2026-09-17T11:50:00.000Z", named: { session } })
+  await summaries.of("recording-summary")({ source, link: `recording:${reference(source)}`, transcript, began: "2026-09-17T11:50:00.000Z", named: { session } })
   const pending = timers.pending()
   assert.equal(pending.length, 1)
   assert.equal(pending[0]!.at, new Date(now).toISOString())
@@ -80,9 +80,10 @@ test("a summary is the host's own routine: launched on its own line with the tra
   for (const callback of [...callbacks]) callback()
   await until(() => turns.some(turn => turn.name === "recording-summary"))
   const frame = turns.find(turn => turn.name === "recording-summary")!
-  const named = JSON.parse(frame.context.argument!.text) as { source: string; session: string; began: string; transcript: string[]; unread?: string }
+  const named = JSON.parse(frame.context.argument!.text) as { source: string; link: string; session: string; began: string; transcript: string[]; unread?: string }
   assert.ok(reference(source).startsWith(named.source) && named.source.length >= 19, "the routine names the fixed source the host gave, in the window's own spelling")
   assert.deepEqual(named.transcript, transcript, "the transcript stands in the argument: nothing to load")
+  assert.ok(named.link.startsWith("recording:sha256:") && `recording:${reference(source)}`.startsWith(named.link), "the link target stands ready to copy, never an address for the routine to compose")
   assert.equal(named.began, "2026-09-17T11:50:00.000Z")
   assert.equal(named.unread, undefined)
   assert.ok(named.session.length >= 19, "what else the owner named rides along")
@@ -105,7 +106,7 @@ test("a summary is the host's own routine: launched on its own line with the tra
   assert.ok(window.messages.some(entry => entry.role === "user" && "source" in entry && entry.source === "machine"
     && entry.content.some(part => part.kind === "data" && Buffer.from(part.data).toString("utf8").includes("Summary of"))), "the root reads the delivered summary as the machine's evidence, and nothing woke it")
   const none = new Summaries(memory, () => world, timers, () => undefined, () => new Date(now).toISOString())
-  await none.of("call-summary")({ source, transcript: [] })
+  await none.of("call-summary")({ source, link: `session:${session}`, transcript: [] })
   assert.equal(timers.pending().length, 0, "without a root there is no routine and no obligation")
 })
 

@@ -97,6 +97,7 @@ test("a recording session opens one captured recording, appends every settled ut
   assert.equal(f.summaries.length, 1)
   assert.equal(f.summaries[0]!.source.toString(), done.head, "a closed recording with words asks for its summary on its closed snapshot")
   assert.equal(f.summaries[0]!.began, "2026-09-17T12:00:00.000Z")
+  assert.equal(f.summaries[0]!.link, `recording:sha256:${done.head}`, "the link the summary opens with names the closed snapshot")
   assert.deepEqual(f.summaries[0]!.transcript, ["0:00 you: Первое слово.", "0:01–0:02 [not heard: inference_unavailable]", "0:02 unknown voice: Второе.", "0:04 unknown voice: Последнее."], "with the transcript as lines, so the routine loads no chunk")
   const listed = recordingsAt(f.world)
   assert.equal(resolveRecording(f.world, listed, done.id)?.id, done.id, "by id")

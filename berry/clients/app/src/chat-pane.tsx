@@ -148,7 +148,9 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
 
 /** What a person reads when a reply could not be finished: a sentence, never a code. The reason stays in the machine details. */
 export const troubleWords = (reason: string): string =>
-  /^The AI service/.test(reason) ? reason : "Berry couldn't finish that reply. Give it another try in a moment."
+  /^The AI service/.test(reason) ? reason
+    : /^recording_absent\b/.test(reason) ? "This recording is not on this Berry. Open one from the Berry card."
+    : "Berry couldn't finish that reply. Give it another try in a moment."
 
 const styles = themedStyles(() => ({
   pane: { flex: 1, minWidth: 0, backgroundColor: color.ground },

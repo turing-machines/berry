@@ -1,6 +1,6 @@
 import type { Block } from "../memory/block.ts"
 import type { Address } from "../memory/address.ts"
-import { parseReference } from "../processor/references.ts"
+import { parseReference, reference } from "../processor/references.ts"
 import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import type { Logger } from "../utils/log.ts"
 import { SPEECH_RATE, type SpeechEvent, type SpeechStream, type SpeechStreams } from "../world/audio.ts"
@@ -191,7 +191,7 @@ class BoundRecording implements Recording {
         const closed = await this.#recordings.close(this.id, undefined, undefined, this.#utcNow())
         // A recording with words asks for its summary once it is closed: this fixed snapshot, never a live one, with
         // its transcript in the request so the routine reads no chunk.
-        if (this.#sequence > 0 && this.#summarize !== undefined) await this.#summarize({ source: closed, transcript: this.#lines, began: this.#began })
+        if (this.#sequence > 0 && this.#summarize !== undefined) await this.#summarize({ source: closed, link: `recording:${reference(closed)}`, transcript: this.#lines, began: this.#began })
       } catch (cause) { this.#logger?.warn("recording.close", { recording: this.id, error: cause instanceof Error ? cause.message : String(cause) }) }
       this.#released()
       try { this.#options.onEvent({ kind: "end", ...(error === undefined ? {} : { error }) }) } catch { /* An ended observer cannot retain the capture. */ }

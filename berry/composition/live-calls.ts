@@ -201,7 +201,7 @@ class BoundCall implements Call, Model {
         try { source = this.#world.execution(this.identity)?.registers.head ?? head } catch { /* A stopped world keeps the head it had. */ }
         let transcript: string[] = []
         try { transcript = lineTranscript(this.#memory, source) } catch { /* A stopped world hands over no transcript. */ }
-        await this.#summarize({ source, transcript, named: { session: this.sessid } }).catch(() => undefined)
+        await this.#summarize({ source, link: `session:${this.sessid}`, transcript, named: { session: this.sessid } }).catch(() => undefined)
       }
       return finished
     })

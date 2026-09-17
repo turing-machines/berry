@@ -101,6 +101,7 @@ test("redial receives recent chat and spoken history from the graph as setup, wi
     await first.close()
     assert.equal(f.summaries.length, 1, "a call with the person's words asks for its summary when it ends")
     assert.equal(f.summaries[0]!.named?.session, first.sessid, "and names its session for the link")
+    assert.equal(f.summaries[0]!.link, `session:${first.sessid}`)
     assert.deepEqual(f.summaries[0]!.transcript, ["you: Remember our northern site decision", "Berry: We chose the northern site"], "with the call's own words as lines")
     await f.world.resume()
     const second = (await f.calls.start({ model: "test", onEvent: () => {} }))
