@@ -18,6 +18,7 @@ files:
   - desktop-presentation.cjs
   - updates/**
   - resident-desktop.cjs
+  - mini-bar.cjs
   - from: ../app/assets
     to: assets
     filter:
