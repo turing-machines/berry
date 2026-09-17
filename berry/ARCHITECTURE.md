@@ -114,9 +114,20 @@ sample clock. Its model identity includes weights and preprocessing. Independent
 utterance requests do not promise streaming state or cross-request continuity.
 Cloud service routing reuses the existing admission and monetary journal;
 owner labels remain observations, never authentication or permission to execute.
-Streaming ASR/TTS and durable owner-profile enrollment are subsequent integration
-stages described in `cloud/docs/audio.md`; this unary capability does not replace
-the existing native live-model call path.
+Cloud stores one versioned owner profile per account. Human account authority
+alone may enroll, replace or delete it; machine installation authority may ask
+for a decision. Enrollment derives vectors from bounded PCM through the trusted
+worker, checks sufficient consistent speech, and requires the observed profile
+revision. Profile publication and its paid receipt share one SQL transaction.
+Deletion advances a tombstone revision under the same account lock, fencing late
+enrollment and stale recognition replay across Cloud replicas. Recognition uses
+an explicitly calibrated policy bound to the exact acoustic model identity and
+returns unknown when the profile or compatible evidence is absent. Enrollment
+and identification receipts contain metadata or decisions, not voice vectors or
+PCM. Derived profile vectors participate in account export and erasure.
+Streaming ASR/TTS and client enrollment are subsequent integration stages
+described in `cloud/docs/audio.md`; this unary capability does not replace the
+existing native live-model call path.
 
 The host samples UTC time as ordinary observation evidence independently of
 the scheduler's monotonic clock. Time-sensitive work uses that observation,

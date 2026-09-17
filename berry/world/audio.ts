@@ -10,3 +10,16 @@ export type AcousticObservation = Readonly<{
 export interface AcousticFeatures {
   extract(pcm16: Uint8Array, signal?: AbortSignal): Promise<AcousticObservation>
 }
+
+/** One complete bounded utterance. No partial text or invented word timing. */
+export type Transcript = Readonly<{ model: string; samples: number; text: string }>
+export interface SpeechTranscription {
+  transcribe(pcm16: Uint8Array, signal?: AbortSignal): Promise<Transcript>
+}
+
+export type OwnerVoiceObservation =
+  | Readonly<{ label: "owner" | "other"; revision: string; model: string; policy: string; similarity: number }>
+  | Readonly<{ label: "unknown"; revision: string; reason?: string; model?: string; policy?: string }>
+export interface OwnerVoiceRecognition {
+  identify(pcm16: Uint8Array, signal?: AbortSignal): Promise<OwnerVoiceObservation>
+}
