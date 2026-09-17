@@ -83,3 +83,100 @@ test("owner evidence requires a profile revision and calibrated model/policy met
   }
   assert.deepEqual(await new RemoteOwnerVoice("http://localhost/identify", undefined, async () => Response.json(good)).identify(new Uint8Array(32000)), good)
 })
+
+import { createServer } from "node:http"
+import { WebSocketServer, type WebSocket as ServerWire } from "ws"
+import { RemoteSpeechStreams, SpeechFault } from "../adapters/audio/remote-speech.ts"
+import type { SpeechEvent } from "../world/audio.ts"
+
+/** A Cloud-shaped speech endpoint: bearer admission, one ready line, then whatever the script says. */
+async function speechEndpoint(script: (wire: ServerWire, open: Record<string, unknown>) => void) {
+  const server = createServer()
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: 1_048_576 })
+  const received: Buffer[] = []
+  server.on("upgrade", (request, socket, head) => {
+    if (request.headers.authorization !== "Bearer account") { socket.write("HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n"); socket.destroy(); return }
+    assert.equal(request.url, "/api/inference/audio/stream")
+    sockets.handleUpgrade(request, socket, head, wire => {
+      wire.once("message", (data, binary) => {
+        assert.equal(binary, false)
+        const open = JSON.parse(data.toString())
+        assert.equal(open.type, "open")
+        assert.match(open.operation, /^[a-f0-9-]{36}$/)
+        wire.on("message", (data, binary) => { if (binary) received.push(Buffer.from(data as Buffer)) })
+        script(wire, open)
+      })
+    })
+  })
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
+  const gateway = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/inference`
+  return { gateway, received, close: () => new Promise<void>(resolve => { sockets.close(); server.close(() => resolve()) }) }
+}
+const ready = (wire: ServerWire, model = observation.model) => wire.send(JSON.stringify({ type: "ready", rate: 16_000, model }))
+const collect = () => { const events: SpeechEvent[] = []; return { events, onEvent: (event: SpeechEvent) => { events.push(event) }, ended: () => new Promise<void>(resolve => { const tick = () => events.at(-1)?.kind === "end" ? resolve() : setTimeout(tick, 5); tick() }) } }
+
+test("a speech stream carries sound in order and settles every utterance before its end", async t => {
+  const endpoint = await speechEndpoint((wire, open) => {
+    assert.equal(open.owner, true)
+    assert.equal(open.maxDurationMs, 60_000)
+    ready(wire)
+    wire.on("message", (data, binary) => {
+      if (binary || JSON.parse(data.toString()).type !== "close") return
+      wire.send(JSON.stringify({ type: "utterance", sequence: 0, start: 1_600, end: 48_000, text: "Привет.", model: observation.model, owner: { label: "unknown", revision: "none", reason: "not_enrolled" } }))
+      wire.send(JSON.stringify({ type: "dropped", sequence: 1, start: 50_000, end: 90_000, reason: "transcription_failed" }))
+      wire.send(JSON.stringify({ type: "utterance", sequence: 2, start: 90_000, end: 96_000, text: "Да", model: observation.model }))
+      wire.send(JSON.stringify({ type: "ended" }))
+      wire.close()
+    })
+  })
+  t.after(endpoint.close)
+  const catalog = ModelCatalog.fromText(JSON.stringify({ providers: { p: { protocol: "openrouter", auth_env: "BERRY_CLOUD_TOKEN", base_url: endpoint.gateway } }, models: { m: { provider: "p", wire: "fixture", max_output: 128 } } }))
+  const services = new Services({ default: { mode: "cloud", gateway: endpoint.gateway, token: "account" } }, catalog)
+  assert.equal(new Services({ default: { mode: "cloud", gateway: endpoint.gateway, token: "account" }, transcription: { mode: "self-host", endpoint: "http://localhost:8620/v1/transcribe" } }, catalog).speech, undefined, "a self-hosted ASR endpoint answers bounded utterances only")
+  const heard = collect()
+  const stream = await services.speech!.open({ onEvent: heard.onEvent, owner: true, maxDurationMs: 60_000 })
+  stream.input(new Uint8Array(32_000).fill(1))
+  stream.input(new Uint8Array(6_400).fill(2))
+  assert.throws(() => stream.input(new Uint8Array(3)), /whole PCM16 samples/)
+  stream.close()
+  stream.input(new Uint8Array(2)) // Sound after close is not carried.
+  await heard.ended()
+  assert.deepEqual(heard.events.map(event => event.kind), ["utterance", "dropped", "utterance", "end"])
+  assert.deepEqual(heard.events[0], { kind: "utterance", utterance: { sequence: 0, start: 1_600, end: 48_000, text: "Привет.", model: observation.model, owner: { label: "unknown", revision: "none", reason: "not_enrolled" } } })
+  assert.deepEqual(heard.events[1], { kind: "dropped", sequence: 1, start: 50_000, end: 90_000, reason: "transcription_failed" })
+  assert.deepEqual(heard.events[3], { kind: "end" })
+  assert.equal(Buffer.concat(endpoint.received).length, 38_400)
+})
+
+test("a speech stream ends on refusal, on a broken sequence and on its owner's abort; admission failures name their cause", async t => {
+  let step = 0
+  const endpoint = await speechEndpoint(wire => {
+    step++
+    if (step === 1) { wire.send(JSON.stringify({ type: "error", code: "speech_not_offered" })); wire.close(); return }
+    ready(wire)
+    if (step === 2) wire.send(JSON.stringify({ type: "utterance", sequence: 1, start: 0, end: 16_000, text: "x", model: observation.model }))
+    if (step === 3) wire.send(JSON.stringify({ type: "utterance", sequence: 0, start: 0, end: 16_000, text: "x", model: `sha256:${"c".repeat(64)}` }))
+    if (step === 4) wire.send(JSON.stringify({ type: "error", code: "budget_exhausted" }))
+  })
+  t.after(endpoint.close)
+  const streams = new RemoteSpeechStreams(`${endpoint.gateway}/audio/stream`, "account")
+  await assert.rejects(streams.open({ onEvent: () => {} }), (error: SpeechFault) => error.code === "speech_not_offered")
+  for (const expected of [/invalid speech span/, /invalid speech utterance/]) {
+    const heard = collect()
+    await streams.open({ onEvent: heard.onEvent })
+    await heard.ended()
+    assert.match((heard.events[0] as { error: Error }).error.message, expected)
+  }
+  const refused = collect()
+  await streams.open({ onEvent: refused.onEvent })
+  await refused.ended()
+  assert.equal(((refused.events[0] as { error: Error }).error as SpeechFault).code, "budget_exhausted")
+  const controller = new AbortController(), aborted = collect()
+  const stream = await streams.open({ onEvent: aborted.onEvent, signal: controller.signal })
+  controller.abort()
+  await aborted.ended()
+  assert.match((aborted.events[0] as { error: Error }).error.message, /aborted/)
+  stream.close() // idempotent after the end
+  await assert.rejects(new RemoteSpeechStreams(`${endpoint.gateway}/audio/stream`, "stranger").open({ onEvent: () => {} }), (error: SpeechFault) => error.code === "speech_access_refused")
+  assert.throws(() => new RemoteSpeechStreams("http://cloud.example/api/inference/audio/stream", "account"), /requires_https/)
+})

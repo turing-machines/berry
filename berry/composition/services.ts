@@ -7,7 +7,8 @@ import type { Search } from "../world/search.ts"
 import type { Embedder } from "../world/embedding.ts"
 import { embeddingService } from "./embeddings.ts"
 import { RemoteAcousticFeatures, RemoteOwnerVoice, RemoteTranscription } from "../adapters/audio/remote.ts"
-import type { AcousticFeatures, OwnerVoiceRecognition, SpeechTranscription } from "../world/audio.ts"
+import { RemoteSpeechStreams } from "../adapters/audio/remote-speech.ts"
+import type { AcousticFeatures, OwnerVoiceRecognition, SpeechStreams, SpeechTranscription } from "../world/audio.ts"
 
 import { cloudGateway, type ServiceAccess } from "./service-access.ts"
 
@@ -18,6 +19,7 @@ export class Services {
   readonly audio: AcousticFeatures | undefined
   readonly ownerVoice: OwnerVoiceRecognition | undefined
   readonly transcription: SpeechTranscription | undefined
+  readonly speech: SpeechStreams | undefined
   readonly #access: ServiceAccess
   readonly #catalog: ModelCatalog
   readonly #fetch: typeof globalThis.fetch
@@ -33,6 +35,8 @@ export class Services {
     this.ownerVoice = audio?.mode === "cloud" ? new RemoteOwnerVoice(`${cloudGateway(audio)}/audio/identify`, audio.token, fetch) : undefined
     const transcription = access.transcription ?? (access.default?.mode === "cloud" ? access.default : undefined)
     if (transcription?.mode === "byok") throw new Error("transcription_byok_not_supported")
+    // A stream is segmented and paid for in Cloud; a self-hosted ASR endpoint answers bounded utterances only.
+    this.speech = transcription?.mode === "cloud" ? new RemoteSpeechStreams(`${cloudGateway(transcription)}/audio/stream`, transcription.token) : undefined
     this.transcription = transcription ? new RemoteTranscription(transcription.mode === "cloud" ? `${cloudGateway(transcription)}/audio/transcribe` : transcription.endpoint, transcription.mode === "cloud" ? transcription.token : transcription.key, fetch) : undefined
     for (const name of Object.keys(access.models ?? {})) catalog.entry(name)
     for (const name of catalog.names()) this.#model(name)

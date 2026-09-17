@@ -53,18 +53,23 @@ export class RemoteTranscription extends RemoteAudio implements SpeechTranscript
 
 export class RemoteOwnerVoice extends RemoteAudio implements OwnerVoiceRecognition {
   async identify(pcm16: Uint8Array, signal?: AbortSignal): Promise<OwnerVoiceObservation> {
-    const value = await this.request(pcm16, signal) as Record<string, unknown> | null
-    const fail = (): never => { throw new Error("invalid_owner_voice_response") }
-    if (!value || typeof value !== "object" || typeof value.revision !== "string" || !/^(none|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/.test(value.revision)) return fail()
-    if (value.model !== undefined && (typeof value.model !== "string" || !/^sha256:[a-f0-9]{64}$/.test(value.model))) return fail()
-    if (value.policy !== undefined && (typeof value.policy !== "string" || !/^[a-f0-9]{64}$/.test(value.policy))) return fail()
-    if (value.label === "unknown") {
-      if (Object.keys(value).some(key => !["label", "revision", "reason", "model", "policy"].includes(key)) ||
-        value.reason !== undefined && (typeof value.reason !== "string" || !["not_enrolled", "model_changed", "profile_changed", "policy_changed"].includes(value.reason))) return fail()
-    } else if (!["owner", "other"].includes(String(value.label)) || Object.keys(value).sort().join() !== "label,model,policy,revision,similarity" ||
-      value.revision === "none" || typeof value.similarity !== "number" || !Number.isFinite(value.similarity) || Math.abs(value.similarity) > 1.000001) return fail()
-    return value as OwnerVoiceObservation
+    return ownerVoiceObservation(await this.request(pcm16, signal))
   }
+}
+
+/** An owner decision is metadata about a profile revision and a calibrated policy; a vector or PCM in it is refused. */
+export function ownerVoiceObservation(value: unknown): OwnerVoiceObservation {
+  const fail = (): never => { throw new Error("invalid_owner_voice_response") }
+  const v = value as Record<string, unknown> | null
+  if (!v || typeof v !== "object" || typeof v.revision !== "string" || !/^(none|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/.test(v.revision)) return fail()
+  if (v.model !== undefined && (typeof v.model !== "string" || !/^sha256:[a-f0-9]{64}$/.test(v.model))) return fail()
+  if (v.policy !== undefined && (typeof v.policy !== "string" || !/^[a-f0-9]{64}$/.test(v.policy))) return fail()
+  if (v.label === "unknown") {
+    if (Object.keys(v).some(key => !["label", "revision", "reason", "model", "policy"].includes(key)) ||
+      v.reason !== undefined && (typeof v.reason !== "string" || !["not_enrolled", "model_changed", "profile_changed", "policy_changed"].includes(v.reason))) return fail()
+  } else if (!["owner", "other"].includes(String(v.label)) || Object.keys(v).sort().join() !== "label,model,policy,revision,similarity" ||
+    v.revision === "none" || typeof v.similarity !== "number" || !Number.isFinite(v.similarity) || Math.abs(v.similarity) > 1.000001) return fail()
+  return v as unknown as OwnerVoiceObservation
 }
 
 /** Validate evidence before it can become a durable profile or graph value. */

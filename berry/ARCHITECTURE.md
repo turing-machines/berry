@@ -125,9 +125,18 @@ an explicitly calibrated policy bound to the exact acoustic model identity and
 returns unknown when the profile or compatible evidence is absent. Enrollment
 and identification receipts contain metadata or decisions, not voice vectors or
 PCM. Derived profile vectors participate in account export and erasure.
-Streaming ASR/TTS and client enrollment are subsequent integration stages
-described in `cloud/docs/audio.md`; this unary capability does not replace the
-existing native live-model call path.
+A speech stream is a machine-authority WebSocket into Cloud. The acoustic
+worker segments it with per-stream recurrent state that ends with the socket;
+Cloud retains no audio and turns each settled utterance into the same paid
+transcription and identification operations as the unary routes, under a key
+derived from the stream's operation and the utterance's sequence, so receipts,
+admission and replay are one law for both. Text is final when it arrives, in
+sequence order on the stream's sample clock; speech the stream could not serve
+is a gap with its reason, never silence or an unknown owner; an account that
+can no longer pay, revoked authority or the caller's duration end the stream
+with its code. The call mode composed from that stream, TTS, client streaming
+grants and client enrollment are subsequent stages described in
+`cloud/docs/audio.md`; none replaces the existing native live-model call path.
 
 The host samples UTC time as ordinary observation evidence independently of
 the scheduler's monotonic clock. Time-sensitive work uses that observation,
