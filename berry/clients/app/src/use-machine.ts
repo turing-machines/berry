@@ -199,7 +199,9 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
     callUrl: api.events().replace(/\/events$/, "/call"),
     recordUrl: api.events().replace(/\/events$/, "/record"),
     head: state.head,
-    busy: state.busy,
+    // A recording's transcript is no computation: nothing is ever thinking in it. The machine's own busy belongs
+    // to the root feed, and a session's to its own line; only they show the typing bubble.
+    busy: recording === undefined ? state.busy : false,
     status: state.status,
     currentModel: state.model,
     models: state.models,
