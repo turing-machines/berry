@@ -1017,7 +1017,9 @@ records and classifies every generation by what decided it (a ritual, a reading
 after the act, a page read one per generation, a filter panel, a refused prior,
 a blind probe, a loop, or a decision), with the model seconds per class, the
 replies that rode by a page's head and the stale references that followed; the
-classes name the mechanisms, see `.claude/skills/seam-audit/SKILL.md`.
+classes name the mechanisms, see `.claude/skills/seam-audit/SKILL.md`; `--story`
+prints each record first as a storyboard, one line per step with what the
+reply carried, which is how a class is settled by reading.
 `BERRY_WIRE_DIR=DIR` captures what the record cannot derive: every provider
 exchange as one JSON file per attempt with the request body, HTTP status and
 response body, in every eval script and the standing machine. Diagnostics logs

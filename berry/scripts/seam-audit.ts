@@ -2,7 +2,9 @@
  * after the act, A2 a reading after an act whose reply carried no page, C2 a page read one per generation beyond the
  * first pair, C3 a filter panel opened or applied, P a refused prior, B a blind probe, L a loop, D a decision), with
  * the model seconds per class, the replies that rode by a page's head and the stale references that followed. See
- * .claude/skills/seam-audit/SKILL.md. Usage: node scripts/seam-audit.ts <results/<run>/1 | task dir>... */
+ * .claude/skills/seam-audit/SKILL.md. Usage: node scripts/seam-audit.ts [--story] <results/<run>/1 | task dir>...;
+ * --story prints each record as a storyboard first, one line per generation step (the words, the call, what the
+ * reply carried), which is how the classes are settled by reading. */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { FilePersistence } from "../adapters/storage/file-persistence.ts"
@@ -105,7 +107,26 @@ const generationsMs = (directory: string): number[] => {
 
 const taskDirs = (given: readonly string[]): string[] => given.flatMap(path => existsSync(join(path, ".berry")) ? [path] : readdirSync(path).map(name => join(path, name)).filter(child => statSync(child).isDirectory() && existsSync(join(child, ".berry"))))
 
-const dirs = taskDirs(process.argv.slice(2))
+const story = process.argv.includes("--story")
+const dirs = taskDirs(process.argv.slice(2).filter(arg => arg !== "--story"))
+/** What a reply carried, in a line: its verdict, its note, the page's change, the refusal. */
+const carried = (receipt: string): string => {
+  try {
+    const value = parseJson(receipt, { repair: false }) as Record<string, unknown>
+    const page = value["page"] as Record<string, unknown> | undefined
+    return [value["ok"] === false ? "REFUSED" : "", typeof value["error"] === "string" ? `error=${value["error"].slice(0, 120)}` : "", page?.["change"] === undefined ? "" : `change="${String(page["change"])}"`, page?.["readings"] === undefined ? "" : `readings="${String(page["readings"])}"`, typeof value["note"] === "string" ? `note="${value["note"].slice(0, 160)}"` : "", value["pageNow"] === undefined ? "" : "pageNow", value["indeterminate"] === true ? "indeterminate" : ""].filter(Boolean).join(" ")
+  } catch { return receipt.slice(0, 120).replace(/\s+/g, " ") }
+}
+if (story) for (const dir of dirs) {
+  console.log(`\n=== ${dir}`)
+  let generation = 0
+  for (const step of steps(join(dir, ".berry"))) {
+    if (step.kind === "call") { generation += 1; console.log(`[${generation}] ${step.words.replace(/\s+/g, " ").slice(0, 200)}\n    CALL ${step.tool} ${step.arg.replace(/\s+/g, " ").slice(0, 220)}\n    GOT ${step.receipt.length}b ${carried(step.receipt)}`) }
+    else if (step.kind === "words") { generation += 1; console.log(`[${generation}] words: ${step.words.replace(/\s+/g, " ").slice(0, 300)}`) }
+    else if (step.kind === "rejection") console.log(`    REJECTED: ${step.words}`)
+    else console.log(`    RETURN ${step.words.replace(/\s+/g, " ").slice(0, 300)}`)
+  }
+}
 if (dirs.length === 0) { console.error("usage: node scripts/seam-audit.ts <results/<run>/1 | task dir>..."); process.exit(1) }
 const totals = new Map<Class, number>(); const seconds = new Map<Class, number>()
 let heads = 0, stale = 0, receipts = 0, pairs = 0, pairsBeyondFirst = 0
