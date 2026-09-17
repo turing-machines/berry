@@ -12,6 +12,7 @@ import { callHistory } from "../composition/call-history.ts"
 import { Machine } from "../machine.ts"
 import { edgeSet } from "../memory/block.ts"
 import type { SummaryRequest } from "../composition/summaries.ts"
+import { Conversation } from "../server/conversation.ts"
 import { exportBundle } from "../memory/bundle.ts"
 import type { Context, Generation, LiveEvent, LiveOptions, LiveSession, Model } from "../model.ts"
 import { LiveFault } from "../model.ts"
@@ -84,6 +85,31 @@ test("call setup retains an explicit bounded Unicode excerpt of an oversized rec
     assert.ok(text.startsWith(message.text))
     assert.equal(Buffer.from(message.text).toString("utf8"), message.text)
     assert.ok(Buffer.byteLength(JSON.stringify(message)) <= 6500)
+  } finally { await f.world.shutdown() }
+})
+
+test("another voice's words in a call are the call's evidence: on the line with their speaker, waking nothing, and someone's in the summary", { timeout: 5000 }, async () => {
+  const sessions: TestLiveSession[] = []
+  const f = await fixture({ openLive: async (_name, options) => { const session = new TestLiveSession(options); sessions.push(session); return session } })
+  try {
+    const call = await f.calls.start({ model: "test", onEvent: () => {} })
+    await call.ready
+    await tick()
+    sessions[0]!.respond = async () => ({ items: [{ kind: "text", text: "Yes, I hear you" }], finishReason: "yield" })
+    await sessions[0]!.options.onInput("Are you there?", "owner")
+    for (let n = 0; n < 20; n++) await tick()
+    const turns = sessions[0]!.turns
+    assert.ok(turns >= 1, "the person's words are the call's turn")
+    await sessions[0]!.options.onInput("the legend of StarCraft", "other")
+    for (let n = 0; n < 20; n++) await tick()
+    assert.equal(sessions[0]!.turns, turns, "another voice's words wake no generation")
+    const line = f.world.sessions().find(session => !session.sessid.equals(f.machine.registers.sessid))!.head
+    const feed = new Conversation(f.world).page(line)
+    const heard = feed.messages.find(message => message.role === "user" && message.speaker === "other")
+    assert.ok(heard !== undefined && heard.wake === false, "on the line as evidence, labelled with its speaker")
+    await call.close()
+    for (let n = 0; n < 20; n++) await tick()
+    assert.deepEqual(f.summaries[0]!.transcript, ["you: Are you there?", "Berry: Yes, I hear you", "someone: the legend of StarCraft"], "the summary calls another voice someone")
   } finally { await f.world.shutdown() }
 })
 

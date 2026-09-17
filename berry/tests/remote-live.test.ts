@@ -39,6 +39,24 @@ test("live wire preserves bytes and arbitrary marker-shaped tool arguments", () 
   assert.throws(() => decodeLive('["bytes","invalid!"]'), /container/)
 })
 
+test("the speaker of settled words rides the live wire: another voice's words reach the machine labelled", { timeout: 10_000 }, async () => {
+  let options!: LiveOptions
+  const host = await endpoint(async (_operation, _model, given) => {
+    options = given
+    return { rate: { input: 16000, output: 24000 }, input() {}, close() {}, generate: async () => ({ finishReason: "yield", items: [] }) } satisfies LiveSession
+  })
+  const heard: [string, string | undefined][] = []
+  let client: LiveSession | undefined
+  try {
+    client = await RemoteLiveSession.open(host.url, "fixture", "voice", { context, onInput: (text, speaker) => { heard.push([text, speaker]); return `sha256:event${heard.length}` }, onEvent: () => {} })
+    await options.onInput("the legend of StarCraft", "other")
+    await options.onInput("Are you there?", "owner")
+    await options.onInput("Hello")
+    for (let i = 0; heard.length < 3 && i < 100; i++) await delay(10)
+    assert.deepEqual(heard, [["the legend of StarCraft", "other"], ["Are you there?", "owner"], ["Hello", undefined]])
+  } finally { client?.close(); await host.close() }
+})
+
 test("remote Model owns one session, correlates repeated speech occurrences and returns ordinary tool generations", { timeout: 10_000 }, async () => {
   let options!: LiveOptions
   let input!: Uint8Array

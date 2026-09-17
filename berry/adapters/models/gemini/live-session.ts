@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type { LiveServerMessage, ModalityTokenCount, UsageMetadata } from "@google/genai"
-import type { AddressFormat, Context, Generation, GenerationItem, GenerationOptions, LiveEvent, LiveOptions, LiveSession, Modality, Usage, ModalityDefinition } from "../../../model.ts"
+import type { AddressFormat, Context, Generation, GenerationItem, GenerationOptions, LiveEvent, LiveOptions, LiveSession, LiveSpeaker, Modality, Usage, ModalityDefinition } from "../../../model.ts"
 import { LiveFault } from "../../../model.ts"
 import { jsonText, type Json } from "../../../utils/json.ts"
 import { GeminiLiveTransport } from "./live-transport.ts"
@@ -55,6 +55,8 @@ export class GeminiLiveSession implements LiveSession {
   #queued: Generation | undefined
   #generating = false
   #automatic = false
+  /** Turns by owner: the owner has spoken since the last turn, and the next generation takes it. */
+  #due = false
   #dirty = false
   #interrupted = false
   #inputText = ""
@@ -112,6 +114,21 @@ export class GeminiLiveSession implements LiveSession {
   /** Bytes of microphone sound dropped for arriving faster than realtime or while reconnecting. */
   get dropped(): number { return this.#dropped }
 
+  /** Words the session's owner heard beside it, with whose voice they were: the person's input on the record, so
+   * they never come back as a text turn, and when the voice is the owner's, or one the owner could not tell, the
+   * turn is due and the next generation takes it. Another voice's words are context the model has heard already. */
+  async spoken(text: string, speaker: LiveSpeaker): Promise<void> {
+    this.#assertOpen()
+    if (this.#options.turns !== "owner") throw new Error("Gemini live session takes its turns automatically")
+    let address: string
+    try { address = await this.#options.onInput(text, speaker) } catch { this.#dropped += 1; return }
+    if (this.#ended) throw this.#ended
+    if (!address || this.#heard.has(address)) throw new Error("Gemini speech ingress must return a unique input-event address")
+    if (this.#heard.size >= 2048) throw new Error("Gemini speech context bound exceeded")
+    this.#heard.add(address)
+    if (speaker !== "other") this.#due = true
+  }
+
   async generate(context: Context, signal?: AbortSignal, options?: GenerationOptions): Promise<Generation> {
     this.#assertOpen()
     signal?.throwIfAborted()
@@ -140,7 +157,7 @@ export class GeminiLiveSession implements LiveSession {
     try {
       if (this.#wire === undefined) await this.#reconnect(context)
       this.#assertOpen()
-      const config = this.#context.configuration(context, this.#options.voice ?? "Aoede", this.#options.maxOutput)
+      const config = this.#context.configuration(context, this.#options.voice ?? "Aoede", this.#options.maxOutput, this.#options.turns)
       if (this.#context.changed(context, config) || (!this.#queued && !this.#context.contains(context, this.#epoch, this.#awaitingCalls))) {
         this.#emit({ kind: "cut" })
         this.#queued = undefined
@@ -181,12 +198,21 @@ export class GeminiLiveSession implements LiveSession {
 
   #dispatch(tail: ReturnType<GeminiLiveContext["tail"]>): Promise<Generation> {
     const responses = tail.responses.filter(response => response.id === undefined || !this.#cancelled.has(response.id))
-    if (!tail.turns.length && !responses.length && !this.#input?.pending && !this.#automatic && !this.#dirty) return Promise.resolve({ items: [], finishReason: "yield" })
+    const due = this.#due
+    if (!tail.turns.length && !responses.length && !this.#input?.pending && !this.#automatic && !this.#dirty && !due) return Promise.resolve({ items: [], finishReason: "yield" })
     return new Promise<Generation>((resolve, reject) => {
       this.#pending = { resolve, reject }
       try {
-        this.#input!.write(tail.turns, responses)
-        if (responses.length) this.#awaitingCalls = []
+        const writes = tail.turns.length > 0 || responses.length > 0 || this.#input?.pending === true
+        if (writes || !due) {
+          this.#input!.write(tail.turns, responses)
+          if (responses.length) this.#awaitingCalls = []
+        } else {
+          // The owner's turn: the activity the session names covers every sound heard since the last turn.
+          this.#wire!.input({ activityStart: {} })
+          this.#wire!.input({ activityEnd: {} })
+        }
+        this.#due = false
       } catch (error) { this.#end(error) }
     })
   }
@@ -251,7 +277,7 @@ export class GeminiLiveSession implements LiveSession {
     this.#awaitingCalls = []
     this.#playoutUntil = 0
     this.#clearTurn()
-    const config = this.#context.configuration(context, this.#options.voice ?? "Aoede", this.#options.maxOutput)
+    const config = this.#context.configuration(context, this.#options.voice ?? "Aoede", this.#options.maxOutput, this.#options.turns)
     this.#context.reset(config)
     const ingress = new LiveIngress(error => { if (this.#epoch === epoch) this.#recover(error) })
     this.#wire = await GeminiLiveTransport.open({ key: this.#options.key, model: this.#options.model, config,

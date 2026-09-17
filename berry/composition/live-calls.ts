@@ -151,10 +151,13 @@ class BoundCall implements Call, Model {
         context, signal: lifetime,
         ...(this.#options.maxDurationMs === undefined ? {} : { maxDurationMs: this.#options.maxDurationMs }),
         ...(this.#options.voice === undefined ? {} : { voice: this.#options.voice }),
-        onInput: async text => {
+        onInput: async (text, speaker) => {
           if (this.#retired || this.#ending !== undefined) throw new Error("call is closed")
-          const delivered = await this.#world.acceptTo(this.identity, [{ kind: "text", text }], { origin: { via: "call" } })
-          this.#words++
+          // Another voice's words are the call's evidence, never its turn: they stand on the line for the model to
+          // hear and the summary to keep, and wake nothing. The person's words, and a voice not judged, are the turn.
+          const delivered = await this.#world.acceptTo(this.identity, [{ kind: "text", text }],
+            { origin: { via: "call", ...(speaker === undefined ? {} : { speaker }) }, ...(speaker === "other" ? { wake: false as const } : {}) })
+          if (speaker !== "other") this.#words++
           return reference(delivered)
         },
         onEvent: event => {

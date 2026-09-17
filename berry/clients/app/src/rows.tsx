@@ -174,6 +174,16 @@ export const FeedRow = ({ message, time, source, onMedia, onScreen, onSession, o
   if ("source" in message && message.source === "machine") return null
   const report = screenReport(message)
   if (report !== undefined) return <Disclosure label={report.fault === undefined ? "Screen interaction" : "Screen error"} detail={JSON.stringify(report.event ?? report.fault, null, 2)} />
+  // In a call, another voice's words stand on the other side with their label, as a recording's heard line does.
+  if (message.role === "user" && message.speaker === "other") return (
+    <View style={styles.assistantStack}>
+      <Text style={styles.speaker}>Someone else</Text>
+      <View style={styles.bubbleIn}>
+        <Text style={styles.assistantText}>{message.content.flatMap(part => part.kind === "text" ? [part.text] : []).join("\n")}</Text>
+      </View>
+      {stamp !== "" && <Text style={styles.time} accessibilityLabel={`Heard at ${stamp}`}>{stamp}</Text>}
+    </View>
+  )
   if (message.role === "user") return (
     <View style={styles.userStack}>
       <Content parts={displayParts(message)} assistant={false} source={source} onMedia={onMedia} onOpen={open} answers={answers} onReport={onReport} linkPreview={linkPreview} />

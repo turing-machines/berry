@@ -3,7 +3,7 @@ import test, { type TestContext } from "node:test"
 import { once } from "node:events"
 import { WebSocketServer, type WebSocket } from "ws"
 import { ModelCatalog, ModelFactory } from "./fixtures/live-models.ts"
-import type { Context, LiveEvent, LiveSession } from "../model.ts"
+import type { Context, LiveEvent, LiveSession, LiveSpeaker, LiveTurns } from "../model.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
@@ -28,7 +28,7 @@ const until = async (condition: () => boolean) => {
   }
 }
 
-async function fixture(t: TestContext, initial = context(), options: { setup?: boolean; timeoutMs?: number; onInput?: (text: string) => string | Promise<string> } = {}) {
+async function fixture(t: TestContext, initial = context(), options: { setup?: boolean; timeoutMs?: number; turns?: LiveTurns; onInput?: (text: string) => string | Promise<string> } = {}) {
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 })
   await once(server, "listening")
   const address = server.address()
@@ -36,6 +36,7 @@ async function fixture(t: TestContext, initial = context(), options: { setup?: b
   const messages: { event: Event; socket: WebSocket }[] = []
   const events: LiveEvent[] = []
   const inputs: string[] = []
+  const speakers: (LiveSpeaker | undefined)[] = []
   const peers: WebSocket[] = []
   let session: LiveSession | undefined
   server.on("connection", socket => {
@@ -54,8 +55,8 @@ async function fixture(t: TestContext, initial = context(), options: { setup?: b
   const catalog = ModelCatalog.fromText(`providers: {p: {protocol: gemini, auth_env: KEY, base_url: 'http://127.0.0.1:${address.port}'}}
 models: {voice: {provider: p, wire: gemini-3.1-flash-live-preview, interaction: live, max_output: 128, modalities: {input: [text, audio, image, video], output: [text, audio]}}}`)
   const factory = new ModelFactory({ catalog, authority: () => ({ environment: { KEY: "fixture-key" } }), maxAttempts: 1, maxRequestBytes: 65536, timeoutMs: options.timeoutMs ?? 3000, fetch: globalThis.fetch })
-  const opening = factory.openLive("voice", { context: initial, maxDurationMs: 15000,
-    onEvent: event => events.push(event), onInput: text => { inputs.push(text); return options.onInput?.(text) ?? `speech-${inputs.length}` } }).then(value => { session = value; return value })
+  const opening = factory.openLive("voice", { context: initial, maxDurationMs: 15000, ...(options.turns === undefined ? {} : { turns: options.turns }),
+    onEvent: event => events.push(event), onInput: (text, speaker) => { inputs.push(text); speakers.push(speaker); return options.onInput?.(text) ?? `speech-${inputs.length}` } }).then(value => { session = value; return value })
   const next = async (key: string) => {
     await until(() => messages.some(message => key in message.event))
     return messages.splice(messages.findIndex(message => key in message.event), 1)[0]!
@@ -65,8 +66,31 @@ models: {voice: {provider: p, wire: gemini-3.1-flash-live-preview, interaction: 
     modelTurn: { role: "model", parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: "AQACAA==" } }] },
     outputTranscription: { text }, generationComplete: true, turnComplete: true,
   }, usageMetadata: { promptTokenCount: 10, responseTokenCount: 6, promptTokensDetails: [{ modality: "AUDIO", tokenCount: 8 }], responseTokensDetails: [{ modality: "AUDIO", tokenCount: 4 }] } }, peer)
-  return { opening, next, send, finish, events, inputs, peers, messages }
+  return { opening, next, send, finish, events, inputs, speakers, peers, messages }
 }
+
+test("turns by owner: the provider's own activity detection is off, another voice's words are context that takes no turn, and the owner's words take it", async t => {
+  const f = await fixture(t, context(), { turns: "owner" })
+  const session = await f.opening
+  const setup = (await f.next("setup")).event.setup
+  assert.deepEqual(setup.realtimeInputConfig, { automaticActivityDetection: { disabled: true }, activityHandling: "START_OF_ACTIVITY_INTERRUPTS", turnCoverage: "TURN_INCLUDES_ALL_INPUT" })
+  assert.equal(setup.inputAudioTranscription, undefined, "the words come from the owner's own transcript, not the provider's")
+  await session.spoken!("the legend of StarCraft", "other")
+  assert.deepEqual(f.inputs, ["the legend of StarCraft"]); assert.deepEqual(f.speakers, ["other"])
+  const idle = await session.generate(context([input("speech-1", "the legend of StarCraft")]))
+  assert.equal(idle.finishReason, "yield", "another voice's words are no turn")
+  assert.ok(!f.messages.some(message => message.event.realtimeInput?.activityStart || message.event.realtimeInput?.activityEnd))
+  await session.spoken!("Are you there?", "owner")
+  const reply = session.generate(context([input("speech-1", "the legend of StarCraft"), input("speech-2", "Are you there?")]))
+  const start = await f.next("realtimeInput")
+  assert.ok(start.event.realtimeInput.activityStart, "the owner's turn opens")
+  const end = await f.next("realtimeInput")
+  assert.ok(end.event.realtimeInput.activityEnd, "and closes: the turn covers every sound heard since the last one")
+  assert.ok(!f.messages.some(message => "clientContent" in message.event && JSON.stringify(message.event).includes("Are you there")), "heard words never come back as a text turn")
+  f.finish("Yes, I hear you")
+  const generation = await reply
+  assert.deepEqual(generation.items, [{ kind: "text", text: "Yes, I hear you" }])
+})
 
 for (const reason of ["hangup", "provider-failure"]) test(`Gemini preserves the last received usage on ${reason} without a turnComplete`, { timeout: 7000 }, async t => {
   const f = await fixture(t)

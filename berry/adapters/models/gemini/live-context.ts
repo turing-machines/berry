@@ -1,6 +1,6 @@
 import type { Content, FunctionResponse, LiveConnectConfig, Part } from "@google/genai"
-import { Modality } from "@google/genai"
-import { contextContent, contextInstructions, toolDescription, type AddressFormat, type Context, type ContextMessage, type Continuation, type ModalityDefinition } from "../../../model.ts"
+import { ActivityHandling, Modality, TurnCoverage } from "@google/genai"
+import { contextContent, contextInstructions, toolDescription, type AddressFormat, type Context, type ContextMessage, type Continuation, type LiveTurns, type ModalityDefinition } from "../../../model.ts"
 import { jsonText, type Json } from "../../../utils/json.ts"
 import { parseJson } from "../../../utils/parse-json.cjs"
 import { GeminiToolSchema } from "./tool-schema.ts"
@@ -40,7 +40,7 @@ export class GeminiLiveContext {
 
   constructor(format: AddressFormat, modalities: ModalityDefinition) { this.#format = format; this.#modalities = modalities }
 
-  configuration(context: Context, voice: string, maxOutput: number): LiveConnectConfig {
+  configuration(context: Context, voice: string, maxOutput: number, turns: LiveTurns = "automatic"): LiveConnectConfig {
     this.#tools = new Map(context.tools.map(tool => [tool.name, new GeminiToolSchema(tool.parameters, true)]))
     const config = {
       responseModalities: [Modality.AUDIO], maxOutputTokens: maxOutput,
@@ -50,7 +50,12 @@ export class GeminiLiveContext {
       contextWindowCompression: { slidingWindow: {} },
       systemInstruction: contextInstructions(context, this.#format),
       speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
-      inputAudioTranscription: {}, outputAudioTranscription: {},
+      // Turns by owner: the provider's own activity detection is off, so no voice makes it answer; the session's
+      // owner names the turn, and the turn covers every sound heard since the last one, other voices included, as
+      // context. The words come from the owner's own transcript then, not the provider's.
+      ...(turns === "owner" ? { realtimeInputConfig: { automaticActivityDetection: { disabled: true },
+        activityHandling: ActivityHandling.START_OF_ACTIVITY_INTERRUPTS, turnCoverage: TurnCoverage.TURN_INCLUDES_ALL_INPUT } } : { inputAudioTranscription: {} }),
+      outputAudioTranscription: {},
       tools: context.toolChoice === "none" || !context.tools.length ? [] : [{ functionDeclarations: context.tools.map(tool => ({
         name: tool.name, description: toolDescription(tool, context.addresses, this.#format), parameters: this.#tools.get(tool.name)!.schema,
       })) }],

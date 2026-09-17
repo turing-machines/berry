@@ -230,16 +230,25 @@ export type LiveEvent =
   | Readonly<{ kind: "transcriptionUsage"; id: string; seconds: number }>
   | Readonly<{ kind: "end"; error?: Error }>
 
+/** Whose voice settled words were, when the session's owner could judge it: the person the machine belongs to,
+ * someone else in the room or on the computer, or a voice it could not tell. */
+export type LiveSpeaker = "owner" | "other" | "unknown"
+/** How a session takes its turns: the provider's own voice activity detection answers every voice, or the owner
+ * alone takes the turn, every other voice being context the model hears and never answers. */
+export type LiveTurns = "automatic" | "owner"
+
 export type LiveOptions = Readonly<{
   /** Initial window is available before opening the media connection. */
   context: Context
   /** Persist settled speech through ordinary addressed input, returning its
-   * event address. Equal words still have different input occurrences. */
-  onInput: (text: string) => string | Promise<string>
+   * event address. Equal words still have different input occurrences. The
+   * speaker rides along where the session's owner judged the voice. */
+  onInput: (text: string, speaker?: LiveSpeaker) => string | Promise<string>
   onEvent: (event: LiveEvent) => void
   signal?: AbortSignal
   maxDurationMs?: number
   voice?: string
+  turns?: LiveTurns
 }>
 
 /** One live session per computation. Audio moves continuously; responses enter
@@ -249,6 +258,10 @@ export interface LiveSession extends Model {
   readonly rate: Readonly<{ input: number; output: number }>
   input(pcm16: Uint8Array): void
   close(): void
+  /** Words heard beside the session by its owner, with whose voice they were: recorded as the person's input
+   * through `onInput`, and when the voice is the owner's, the next generation takes the turn. Present where the
+   * session takes its turns by owner. */
+  spoken?(text: string, speaker: LiveSpeaker): Promise<void>
 }
 
 /** The limit a generation carries when the wall fell with nothing visible, hidden reasoning or silence: the adapter
