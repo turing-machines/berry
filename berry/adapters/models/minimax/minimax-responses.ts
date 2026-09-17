@@ -17,6 +17,11 @@ const misfiled = (reasoning: string): string | undefined => /[.!?:\n](\p{Lu}\p{L
   // first key, the reply begins with the key's rest (WebArena 2026-09-16: `{"task` in the reasoning, `_type":"MUTATE",…}`
   // in the reply, refused three times as no JSON value).
   ?? /(\{"[A-Za-z_]{0,32})$/.exec(reasoning)?.[1]
+  // The opening of a Markdown link misfiled the same way: the reasoning ends with the bracket and the head of the
+  // link's words, the reply begins with their rest (desktop 2026-09-17: "…Let me submit.[Star" + "Craft commentary on
+  // Shawuga](recording:sha256:…)", the summary's link never rendered). A bare bracket stays where it is: it opens
+  // the router's own label, not words.
+  ?? /[.!?:\n](\[[\p{Lu}\p{N}][^\n\]]{0,31})$/u.exec(reasoning)?.[1]
 
 /** The router's own tool-call markup, seen inside a call's arguments when its parse of the model's native call went
  * wrong (WebArena 62, 2026-09-16: `{"index":197,"request-headers]<]minimax[":"[</request-headers>"}`; a whole call
