@@ -39,6 +39,8 @@ export type SpeechStreamOptions = Readonly<{
   owner?: boolean
   maxDurationMs?: number
 }>
+/** Every stream speaks and hears mono PCM16 at this rate; spans and offsets count its samples. */
+export const SPEECH_RATE = 16_000
 /** Continuous mono 16 kHz PCM16 in; utterances out in sequence order. close() flushes
  * what was heard and the end event follows the last utterance. */
 export interface SpeechStream {

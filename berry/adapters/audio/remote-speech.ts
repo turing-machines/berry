@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import WebSocket from "ws"
 import { parseJson } from "../../utils/parse-json.cjs"
-import type { SpeechStream, SpeechStreamOptions, SpeechStreams, SpeechUtterance } from "../../world/audio.ts"
+import { SPEECH_RATE, type SpeechStream, type SpeechStreamOptions, type SpeechStreams, type SpeechUtterance } from "../../world/audio.ts"
 import { ownerVoiceObservation } from "./remote.ts"
 
 /** A reviewed refusal from the remote side; its code is the whole message. */
@@ -10,7 +10,6 @@ export class SpeechFault extends Error {
   constructor(code: string) { super(code); this.code = code }
 }
 
-export const SPEECH_RATE = 16_000
 /** Sound waiting on the wire beyond this is a stalled stream, not a slow one: about thirty seconds. */
 const WIRE_CAPACITY = 1_048_576
 
