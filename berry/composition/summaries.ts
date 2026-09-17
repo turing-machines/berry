@@ -95,15 +95,17 @@ export class Summaries {
   readonly #world: () => SummaryWorld
   readonly #root: () => Address | undefined
   readonly #logger: Logger | undefined
+  readonly #now: () => string
   readonly #records: RecordedValues
   #delivering: Promise<void> = Promise.resolve()
   #unsubscribe: (() => void) | undefined
 
-  constructor(memory: Memory, world: () => SummaryWorld, root: () => Address | undefined, logger?: Logger) {
+  constructor(memory: Memory, world: () => SummaryWorld, root: () => Address | undefined, logger?: Logger, now: () => string = () => new Date().toISOString()) {
     this.#memory = memory
     this.#world = world
     this.#root = root
     this.#logger = logger
+    this.#now = now
     this.#records = new RecordedValues(memory, SUMMARIES_VIA)
   }
 
@@ -181,7 +183,8 @@ export class Summaries {
         if (isJsonObject(args) && typeof args["source"] === "string") source = args["source"]
       } catch { /* An argument that is no object names no source. */ }
       await world.publish(SUMMARIES_VIA, head => this.#records.at(head).has(id) ? undefined : {
-        value: appendValue(this.#memory, { id, routine, ...(source === undefined ? {} : { source }), ...(text === undefined ? { failed: true } : { text }) }),
+        // The delivery's own clock: the feed shows when the words came, not when the next admission happened to be.
+        value: appendValue(this.#memory, { id, routine, at: this.#now(), ...(source === undefined ? {} : { source }), ...(text === undefined ? { failed: true } : { text }) }),
       })
       if (text === undefined) this.#logger?.warn("summary.empty", { routine, session: id })
       else this.#logger?.info("summary.delivered", { routine, session: id, characters: text.length })

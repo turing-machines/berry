@@ -101,13 +101,15 @@ export class Conversation {
     }
     if (cursor !== undefined) beyond = true
     // A summary the host delivered: its publication on the root line carries the routine's words, Berry's own.
-    const delivered = (event: Event): Readonly<{ address: string; text: string }> | undefined => {
+    const delivered = (event: Event): Readonly<{ text: string; at?: string }> | undefined => {
       if (event.kind !== "input" || event.source !== "machine" || event.origin?.via !== "host:summaries" || event.content.length !== 1 || event.content[0]!.kind !== "data") return undefined
       const block = this.#world.read(event.content[0]!.address)
       if (block === undefined) return undefined
       try {
         const value = decodeJson(block.data())
-        return isJsonObject(value) && typeof value["text"] === "string" && value["text"].trim() !== "" ? { address: event.content[0]!.address.toString(), text: value["text"] } : undefined
+        if (!isJsonObject(value) || typeof value["text"] !== "string" || value["text"].trim() === "") return undefined
+        const at = typeof value["at"] === "string" && Number.isFinite(Date.parse(value["at"])) ? value["at"] : undefined
+        return { text: value["text"], ...(at === undefined ? {} : { at }) }
       } catch { return undefined }
     }
     const messages: (WireMessage & Readonly<{ id: string; time?: string }>)[] = []
@@ -146,8 +148,8 @@ export class Conversation {
     for (let at = 0, held: string | undefined; at < observed.length; at++) { held = observed[at] ?? held; before.push(held) }
     for (let at = observed.length - 1, held: string | undefined; at >= 0; at--) { held = observed[at] ?? held; after[at] = held }
     let at = 0, pageStart = 0
-    const add = (id: Address, message: WireMessage): void => {
-      const time = message.role === "user" && !("source" in message) ? after[at] ?? before[at] : before[at] ?? after[at]
+    const add = (id: Address, message: WireMessage, clock?: string): void => {
+      const time = clock ?? (message.role === "user" && !("source" in message) ? after[at] ?? before[at] : before[at] ?? after[at])
       messages.push({ ...message, id: id.toString(), ...(time === undefined ? {} : { time }) })
       if (message.address !== undefined) {
         visible.add(message.address)
@@ -169,7 +171,8 @@ export class Conversation {
         const recording = opening(event)
         const summary = recording === undefined ? delivered(event) : undefined
         if (recording !== undefined) add(address, { role: "user", source: "machine", content: [], recording })
-        else if (summary !== undefined) add(address, { role: "assistant", address: summary.address, content: [{ kind: "text", text: summary.text }], ...(event.origin === undefined ? {} : { origin: event.origin }) })
+        // The words alone, with the clock of their delivery: the value's edges name the source the link opens, no attachment.
+        else if (summary !== undefined) add(address, { role: "assistant", content: [{ kind: "text", text: summary.text }], ...(event.origin === undefined ? {} : { origin: event.origin }) }, summary.at)
       } else if (event.kind === "input" && event.source !== "machine") add(address, { role: "user", address: (event.contentAddress ?? address).toString(),
         ...(event.origin === undefined ? {} : { origin: event.origin }), ...(event.wake === undefined ? {} : { wake: event.wake }),
         content: content(event.content) })

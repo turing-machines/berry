@@ -50,6 +50,13 @@ contextBridge.exposeInMainWorld("berryShell", {
     ipcRenderer.on("notice:open", receive)
     return () => ipcRenderer.removeListener("notice:open", receive)
   },
+  // Whether the person can see the page is the shell's word, not the page's: the window may be hidden behind the tray.
+  attention: () => ipcRenderer.invoke("attention:get"),
+  onAttention: listener => {
+    const receive = (_event, present) => listener(present === true)
+    ipcRenderer.on("desktop:attention", receive)
+    return () => ipcRenderer.removeListener("desktop:attention", receive)
+  },
   paneHost: (guestId, wireUrl) => ipcRenderer.invoke("pane:host", guestId, wireUrl),
   paneRelease: (wireUrl) => ipcRenderer.invoke("pane:release", wireUrl),
 })

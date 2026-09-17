@@ -200,6 +200,12 @@ app.whenReady().then(() => {
     environment: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP, LANG: process.env.LANG },
     storage: safeStorage, accountOrigin: preferences.cloud(DISTRIBUTION.accountOrigin), distributionOrigin: DISTRIBUTION.accountOrigin,
     fetch: appSession.fetch.bind(appSession), open: (url, signal) => openAccountBrowser(url, signal, url => shell.openExternal(url)) })
+  // The shell is the one source of whether the person can see the page: background throttling is off so a recording
+  // and its socket live behind the tray, and that pins the page's own visibility to "visible" for good.
+  const attention = () => win.isVisible() && !win.isMinimized()
+  const tellAttention = () => { if (!win.webContents.isDestroyed()) win.webContents.send("desktop:attention", attention()) }
+  for (const event of ["show", "hide", "minimize", "restore", "focus"]) win.on(event, tellAttention)
+  ipcMain.handle("attention:get", event => event.sender === win.webContents ? attention() : true)
   // Flipping the Cloud re-pairs the same local machine with the other account server; the tray and the settings page share this.
   const applyCloud = () => { resident.refresh(); return localRuntime.retarget(preferences.cloud(DISTRIBUTION.accountOrigin)) }
   {

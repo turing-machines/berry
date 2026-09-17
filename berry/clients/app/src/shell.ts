@@ -24,6 +24,9 @@ export type BerryShellApi = Readonly<{
   /** Posts a notice as the system's own notification; tapping it brings the window back and reports the notice. */
   notify?: (notice: WireNotice) => Promise<void>
   onNoticeOpen?: (listener: (notice: WireNotice) => void) => () => void
+  /** Whether the person can see the page, the shell's word: a window hidden behind the tray keeps its page running. */
+  attention?: () => Promise<boolean>
+  onAttention?: (listener: (present: boolean) => void) => () => void
   exportData?: () => Promise<Readonly<{ saved: boolean }>>
   resetPresentation?: () => Promise<void>
   themePreference?: () => Promise<"system" | "light" | "dark">
@@ -64,8 +67,8 @@ const decodeBase64 = (text: string): Uint8Array => {
 export const shellFetch = (shell: BerryShellApi): typeof fetch => async (input, init) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
   const headers: Record<string, string> = {}
-  if (init?.headers) for (const [key, value] of new Headers(init.headers as HeadersInit)) headers[key] = value
+  if (init?.headers) for (const [key, value] of new Headers(init.headers as ConstructorParameters<typeof Headers>[0])) headers[key] = value
   const result = await shell.accountRequest!({ url, method: init?.method ?? "GET", headers, ...(typeof init?.body === "string" ? { body: init.body } : {}) })
   const body = result.encoding === "base64" ? decodeBase64(result.body) : result.body
-  return new Response(result.status === 204 ? null : body as BodyInit, { status: result.status, headers: { "content-type": result.contentType } })
+  return new Response(result.status === 204 ? null : body as ConstructorParameters<typeof Response>[0], { status: result.status, headers: { "content-type": result.contentType } })
 }
