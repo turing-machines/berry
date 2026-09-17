@@ -2,9 +2,11 @@ import type { World } from "../world/world.ts"
 import { Address } from "../memory/address.ts"
 import { decodeContent, readEvent, requestId, type Content, type Event } from "../processor/record.ts"
 import { decodeJson, isJsonObject } from "../utils/json.ts"
+import { RecordedValues } from "../world/recorded-values.ts"
+import { parseReference } from "../processor/references.ts"
 import { decodeUtf8 } from "../utils/utf8.ts"
 import { MessageMedia, mediaParts } from "./media.ts"
-import type { WireConversation, WireMessage, WirePart, WireSession } from "./wire.ts"
+import type { WireConversation, WireMessage, WirePart, WireRecording, WireSession } from "./wire.ts"
 
 /** A window onto a session's line, the one law every long feed reads by: the messages older than an event, or
  * from an event on, at most so many. The line is the record's own chain, so a cursor is an event address and
@@ -33,8 +35,19 @@ export class Conversation {
   readonly #world: Pick<World, "head" | "read">
   constructor(world: Pick<World, "head" | "read">) { this.#world = world }
 
-  page(head: Address = this.#world.head, sessions: readonly WireSession[] = [], window: ConversationWindow = {}): WireConversation {
+  page(head: Address = this.#world.head, sessions: readonly WireSession[] = [], window: ConversationWindow = {}, recordings: readonly WireRecording[] = []): WireConversation {
     const reader = { get: (address: Address) => this.#world.read(address) }
+    // The publication that opened a listed recording: a machine input on the root line whose manifest has no chunk yet.
+    const opening = (event: Event): WireRecording | undefined => {
+      if (event.kind !== "input" || event.source !== "machine" || event.origin?.via !== "host:recordings" || event.content.length !== 1 || event.content[0]!.kind !== "data") return undefined
+      const block = this.#world.read(event.content[0]!.address)
+      if (block === undefined) return undefined
+      try {
+        const value = decodeJson(block.data())
+        if (!isJsonObject(value) || value["status"] !== "open" || value["count"] !== 0 || typeof value["id"] !== "string") return undefined
+        return recordings.find(recording => recording.id === value["id"])
+      } catch { return undefined }
+    }
     if (window.before !== undefined && window.since !== undefined) throw new Error("a window reads before an event or since one, not both")
     const requests = new Map<string, Event>()
     const request = (address: Address): Event => {
@@ -47,7 +60,7 @@ export class Conversation {
     // model made, or the launch of a session the machine lists. A result finds its call by its own request, so a
     // page cut between the two changes nothing.
     const speaks = (event: Event): boolean =>
-      (event.kind === "input" || event.kind === "output" || event.kind === "return") ? event.source !== "machine"
+      (event.kind === "input" || event.kind === "output" || event.kind === "return") ? event.source !== "machine" || (event.kind === "input" && opening(event) !== undefined)
       : event.kind === "result" ? ((held) => held.kind === "output" && held.source !== "machine")(request(event.request))
       : event.kind === "session" ? sessions.some(session => session.sessid === event.head.toString()) : false
     // The walk, newest first: the page's events until the limit, the since event or the origin; then the lookback,
@@ -75,7 +88,7 @@ export class Conversation {
       if (!met && walked >= (window.reach ?? SINCE_REACH)) break
     }
     // A since the line does not show within reach: the reader's memory is of another line, and it starts over.
-    if (!met) return { ...this.page(head, sessions, { ...(window.limit === undefined ? {} : { limit: window.limit }) }), stale: true }
+    if (!met) return { ...this.page(head, sessions, { ...(window.limit === undefined ? {} : { limit: window.limit }) }, recordings), stale: true }
     // Beyond the page: whether anything older still speaks, so the older cursor is named only where a page waits.
     const prior: Entry[] = []
     let beyond = false
@@ -142,6 +155,9 @@ export class Conversation {
           launches.add(session.sessid)
           add(address, { role: "user", source: "machine", content: [], session })
         }
+      } else if (event.kind === "input" && event.source === "machine") {
+        const recording = opening(event)
+        if (recording !== undefined) add(address, { role: "user", source: "machine", content: [], recording })
       } else if (event.kind === "input" && event.source !== "machine") add(address, { role: "user", address: (event.contentAddress ?? address).toString(),
         ...(event.origin === undefined ? {} : { origin: event.origin }), ...(event.wake === undefined ? {} : { wake: event.wake }),
         content: content(event.content) })
@@ -169,4 +185,72 @@ export class Conversation {
     const older = window.since === undefined && window.limit !== undefined && !origin && beyond && shown.length > 0 ? shown[0]!.id : undefined
     return { head: head.toString(), addresses: [...addresses], messages: shown, ...(older === undefined ? {} : { older }) }
   }
+}
+
+/** A recording's transcript as the feed reads it: each chunk of its manifest is one line, in sequence, with the
+ * wall time its span takes on the capture's clock. The window law is the conversation's: `limit` newest chunks,
+ * `before` a chunk the reader holds; the `older` cursor names the next page. The head is the manifest itself. */
+export function transcriptPage(world: Pick<World, "read" | "head">, recording: WireRecording, window: Readonly<{ limit?: number; before?: Address; since?: Address }> = {}): WireConversation {
+  if (window.before !== undefined && window.since !== undefined) throw new Error("a window reads before a chunk or since one, not both")
+  const value = (address: Address): Readonly<Record<string, unknown>> | undefined => {
+    const block = world.read(address)
+    if (block === undefined) return undefined
+    try { const value = decodeJson(block.data()); return isJsonObject(value) ? value : undefined } catch { return undefined }
+  }
+  const manifest = value(Address.parse(recording.head))
+  const began = recording.began === undefined ? undefined : Date.parse(recording.began)
+  const rate = typeof manifest?.["metadata"] === "string" ? Number(value(Address.parse(String(manifest["metadata"]).replace(/^sha256:/, "")))?.["rate"] ?? 16_000) : 16_000
+  const entries: (WireMessage & Readonly<{ id: string; time?: string }>)[] = []
+  const addresses = new Set<string>()
+  let cursor = window.before !== undefined ? (value(window.before)?.["previous"] as string | undefined) : (manifest?.["tail"] as string | undefined)
+  if (window.before !== undefined && value(window.before)?.["recording"] !== recording.id) throw new Error("transcript cursor belongs to another recording")
+  let met = window.since === undefined
+  while (cursor !== undefined && (window.limit === undefined || entries.length < window.limit)) {
+    const address = Address.parse(cursor.replace(/^sha256:/, ""))
+    if (window.since !== undefined && address.equals(window.since)) met = true
+    const chunk = value(address)
+    if (chunk === undefined || typeof chunk["value"] !== "string") throw new Error(`recording chunk is absent: ${cursor}`)
+    const contentAddress = Address.parse(chunk["value"].replace(/^sha256:/, ""))
+    const content = value(contentAddress)
+    addresses.add(contentAddress.toString())
+    const time = began !== undefined && Number.isFinite(began) && typeof content?.["start"] === "number" ? new Date(began + content["start"] / rate * 1000).toISOString() : undefined
+    const owner = content?.["owner"] as Readonly<Record<string, unknown>> | undefined
+    const speaker = owner?.["label"] === "owner" || owner?.["label"] === "other" || owner?.["label"] === "unknown" ? owner["label"] as "owner" | "other" | "unknown" : undefined
+    const base = { role: "user" as const, source: "machine" as const, address: contentAddress.toString(), origin: { via: "host:recordings" }, wake: false as const, id: address.toString(), ...(time === undefined ? {} : { time }) }
+    if (content?.["kind"] === "gap" && typeof content["start"] === "number" && typeof content["end"] === "number") {
+      entries.push({ ...base, content: [], gap: { start: content["start"], end: content["end"], reason: typeof content["reason"] === "string" ? content["reason"] : "unknown" } })
+    } else {
+      const text = typeof content?.["text"] === "string" ? content["text"] : JSON.stringify(content ?? null)
+      entries.push({ ...base, content: [{ kind: "text", text }], ...(speaker === undefined ? {} : { speaker }) })
+    }
+    cursor = chunk["previous"] as string | undefined
+    if (met && window.since !== undefined) break
+  }
+  // A since the chain does not show: the reader's memory is of another recording, and it starts over from the tail.
+  if (!met) return { ...transcriptPage(world, recording, { ...(window.limit === undefined ? {} : { limit: window.limit }) }), stale: true }
+  const messages = entries.reverse()
+  // The page's head is the machine's, the same one `/state` names, so a reader joins pages read under one head.
+  return { head: world.head.toString(), messages, addresses: [...addresses], ...(window.since === undefined && cursor !== undefined && messages.length > 0 ? { older: messages[0]!.id } : {}) }
+}
+
+/** Every recording on the root line as its manifest stands at the head: the model's own and the captured ones. */
+export function recordingsAt(world: Pick<World, "read" | "head">): readonly WireRecording[] {
+  const reader = { get: (address: Address) => world.read(address) }
+  const value = (address: Address): Readonly<Record<string, unknown>> | undefined => {
+    const block = reader.get(address)
+    if (block === undefined) return undefined
+    try { const value = decodeJson(block.data()); return isJsonObject(value) ? value : undefined } catch { return undefined }
+  }
+  const listed: WireRecording[] = []
+  for (const item of new RecordedValues(reader as never, "host:recordings").at(world.head).values()) {
+    const manifest = item.value
+    if (typeof manifest["id"] !== "string" || (manifest["status"] !== "open" && manifest["status"] !== "closed") || typeof manifest["count"] !== "number") continue
+    let metadata: Readonly<Record<string, unknown>> | undefined
+    try { metadata = typeof manifest["metadata"] === "string" ? value(parseReference(manifest["metadata"], "recording metadata")) : undefined } catch { metadata = undefined }
+    listed.push({ id: manifest["id"], head: item.address.toString(), status: manifest["status"], count: manifest["count"],
+      ...(typeof metadata?.["source"] === "string" ? { source: metadata["source"] } : {}),
+      ...(typeof metadata?.["began"] === "string" ? { began: metadata["began"] } : {}),
+      ...(typeof manifest["ended"] === "string" ? { ended: manifest["ended"] } : {}) })
+  }
+  return listed
 }

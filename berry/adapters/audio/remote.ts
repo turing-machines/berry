@@ -66,7 +66,7 @@ export function ownerVoiceObservation(value: unknown): OwnerVoiceObservation {
   if (v.policy !== undefined && (typeof v.policy !== "string" || !/^[a-f0-9]{64}$/.test(v.policy))) return fail()
   if (v.label === "unknown") {
     if (Object.keys(v).some(key => !["label", "revision", "reason", "model", "policy"].includes(key)) ||
-      v.reason !== undefined && (typeof v.reason !== "string" || !["not_enrolled", "model_changed", "profile_changed", "policy_changed"].includes(v.reason))) return fail()
+      v.reason !== undefined && (typeof v.reason !== "string" || !["not_enrolled", "not_offered", "model_changed", "profile_changed", "policy_changed"].includes(v.reason))) return fail()
   } else if (!["owner", "other"].includes(String(v.label)) || Object.keys(v).sort().join() !== "label,model,policy,revision,similarity" ||
     v.revision === "none" || typeof v.similarity !== "number" || !Number.isFinite(v.similarity) || Math.abs(v.similarity) > 1.000001) return fail()
   return v as unknown as OwnerVoiceObservation

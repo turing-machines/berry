@@ -16,9 +16,13 @@ export class Api {
     read: url => previews.read(url, address => this.#request(`/link-preview?url=${encodeURIComponent(address)}`, undefined, AbortSignal.timeout(10_000))),
   }
 
-  constructor(base: string, sessid?: string) {
+  readonly #recording: string | undefined
+
+  /** A scope narrows the feed: a session's line, or a recording's transcript read under the machine's head. */
+  constructor(base: string, sessid?: string, recording?: string) {
     this.#base = base.replace(/\/$/, "")
     this.#scope = sessid === undefined ? "" : `?sessid=${encodeURIComponent(sessid)}`
+    this.#recording = recording
   }
 
   events(): string {
@@ -79,11 +83,12 @@ export class Api {
   /** One page of the session's line: the newest `limit`, the `limit` before a message, or everything since one. */
   conversation(window: Readonly<{ limit?: number; before?: string; since?: string }> = {}): Promise<WireConversation> {
     const query = new URLSearchParams(this.#scope.replace(/^\?/, ""))
+    if (this.#recording !== undefined) query.set("id", this.#recording)
     if (window.limit !== undefined) query.set("limit", String(window.limit))
     if (window.before !== undefined) query.set("before", window.before)
     if (window.since !== undefined) query.set("since", window.since)
     const text = query.toString()
-    return this.#request(`/conversation${text === "" ? "" : `?${text}`}`) as Promise<WireConversation>
+    return this.#request(`${this.#recording === undefined ? "/conversation" : "/recording"}${text === "" ? "" : `?${text}`}`) as Promise<WireConversation>
   }
 
   /** What the machine's generations have cost, and the budget they stand under. */

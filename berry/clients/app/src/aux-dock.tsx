@@ -12,6 +12,7 @@ import { ScreenPane } from "./screen-pane"
 import { BrowserPane } from "./browser-pane.tsx"
 import { ScreensPane } from "./screens-pane.tsx"
 import { SessionPane } from "./session-pane.tsx"
+import { RecordingPane } from "./recording-pane.tsx"
 import { color, themedStyles } from "./theme"
 import type { MachineHandle } from "./use-machine.ts"
 
@@ -30,7 +31,7 @@ const BrowserSlot = ({ container, onSlot }: Readonly<{ container: number; onSlot
 }
 
 /** The dock's pages that the Berry card leads to; each keeps the way back to the card, the way a details page does. */
-const FROM_INFO = new Set<DockContent["kind"]>(["activity", "state", "screens", "browser", "session", "screen"])
+const FROM_INFO = new Set<DockContent["kind"]>(["activity", "state", "screens", "browser", "session", "recording", "screen"])
 
 export const AuxDock = ({ content, machine, server, container, narrow = false, onClose, onContent, onMedia, onBrowserSlot }: Readonly<{
   content: DockContent
@@ -51,8 +52,8 @@ export const AuxDock = ({ content, machine, server, container, narrow = false, o
         <Ionicons name="chevron-back" size={16} color={color.inkSecondary} />
       </Pressable>}
       <View style={styles.tab}>
-        <Ionicons name={content.kind === "state" ? "options-outline" : content.kind === "info" ? "information-circle-outline" : content.kind === "activity" ? "pulse-outline" : "document-outline"} size={13} color={color.inkSecondary} />
-        <Text numberOfLines={1} style={styles.tabText}>{content.kind === "state" ? "Machine details" : content.kind === "activity" ? "Activity" : content.kind === "info" ? "Berry" : content.kind === "session" ? "Conversation" : content.kind === "screen" || content.kind === "screens" ? "Screens" : content.kind === "browser" ? "Browser" : content.entries[content.index]?.name ?? content.entries[content.index]?.mediaType ?? "Data"}</Text>
+        <Ionicons name={content.kind === "state" ? "options-outline" : content.kind === "info" ? "information-circle-outline" : content.kind === "activity" ? "pulse-outline" : content.kind === "recording" ? "recording-outline" : "document-outline"} size={13} color={color.inkSecondary} />
+        <Text numberOfLines={1} style={styles.tabText}>{content.kind === "state" ? "Machine details" : content.kind === "activity" ? "Activity" : content.kind === "info" ? "Berry" : content.kind === "session" ? "Conversation" : content.kind === "recording" ? "Recording" : content.kind === "screen" || content.kind === "screens" ? "Screens" : content.kind === "browser" ? "Browser" : content.entries[content.index]?.name ?? content.entries[content.index]?.mediaType ?? "Data"}</Text>
       </View>
       {content.kind === "media" && content.entries[content.index] !== undefined && <Pressable role="button" accessibilityLabel="Download file" onPress={() => { const entry = content.entries[content.index]; if (entry !== undefined) void clientEnvironment.download(downloadUri(entry)).catch(error => Alert.alert("Download failed", error instanceof Error ? error.message : "Please try again.")) }} hitSlop={7} style={styles.close}>
         <Ionicons name="download-outline" size={16} color={color.inkSecondary} />
@@ -61,7 +62,7 @@ export const AuxDock = ({ content, machine, server, container, narrow = false, o
         <Ionicons name={narrow ? "chevron-back" : "chevron-forward"} size={16} color={color.inkSecondary} />
       </Pressable>
     </View>
-    {content.kind === "state" ? <StatePanel machine={machine} /> : content.kind === "activity" ? <ActivityPane machine={machine} /> : content.kind === "info" ? <InfoPane machine={machine} server={content.server} onContent={onContent} onMedia={onMedia} /> : content.kind === "session" ? <SessionPane key={`${content.server}/${content.sessid}`} server={content.server} sessid={content.sessid} onContent={onContent} /> : content.kind === "screens" ? <ScreensPane server={content.server} head={machine.head} /> : content.kind === "browser" ? (Platform.OS === "web" ? <BrowserSlot container={container} onSlot={onBrowserSlot} /> : <BrowserPane server={content.server} />) : content.kind === "screen" ? <ScreenPane key={`${content.server}/${content.address}`} server={content.server} address={content.address} /> : (
+    {content.kind === "state" ? <StatePanel machine={machine} /> : content.kind === "activity" ? <ActivityPane machine={machine} /> : content.kind === "info" ? <InfoPane machine={machine} server={content.server} onContent={onContent} onMedia={onMedia} /> : content.kind === "session" ? <SessionPane key={`${content.server}/${content.sessid}`} server={content.server} sessid={content.sessid} onContent={onContent} /> : content.kind === "recording" ? <RecordingPane key={`${content.server}/${content.id}`} server={content.server} id={content.id} onContent={onContent} /> : content.kind === "screens" ? <ScreensPane server={content.server} head={machine.head} /> : content.kind === "browser" ? (Platform.OS === "web" ? <BrowserSlot container={container} onSlot={onBrowserSlot} /> : <BrowserPane server={content.server} />) : content.kind === "screen" ? <ScreenPane key={`${content.server}/${content.address}`} server={content.server} address={content.address} /> : (
       <MediaSurface entries={content.entries} index={content.index} onIndex={index => onContent({ ...content, index })} onClose={onClose} tone="panel" label="Dismiss media" />
     )}
   </View>

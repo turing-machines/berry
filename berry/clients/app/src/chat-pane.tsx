@@ -16,7 +16,7 @@ const TAIL_GAP = 64
 /** Within this many points of the top, the page of older messages is asked for: the feed reads the line by pages. */
 const TOP_REACH = 320
 
-export const ChatPane = ({ machine, onMedia, onScreen, onSession, onActivity, readOnly = false, session = "root", topInset = 0 }: Readonly<{
+export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, onActivity, readOnly = false, session = "root", topInset = 0 }: Readonly<{
   machine: MachineHandle
   /** Room at the top for controls that float over the feed. */
   topInset?: number
@@ -25,6 +25,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onActivity, re
   onMedia(entries: readonly MediaEntry[], index: number): void
   onScreen(address: string): void
   onSession?(sessid: string): void
+  onRecording?(id: string): void
   readOnly?: boolean
   session?: string
 }>) => {
@@ -116,7 +117,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onActivity, re
         {entries.map(entry => <View key={`${entry.kind}:${entry.id}`} onLayout={pin}>
           {entry.kind === "day"
             ? <DaySeparator label={entry.label} />
-            : <FeedRow message={entry.message} {...(entry.time === undefined ? {} : { time: entry.time })} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />}
+            : <FeedRow message={entry.message} {...(entry.time === undefined ? {} : { time: entry.time })} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession })} {...(onRecording === undefined ? {} : { onRecording })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />}
         </View>)}
         {working !== undefined && (onActivity === undefined ? <Typing />
           : <Pressable accessibilityRole="button" accessibilityLabel="What Berry is doing" onPress={onActivity} style={styles.typing}><Typing /></Pressable>)}

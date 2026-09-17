@@ -35,6 +35,12 @@ export type WireMessage = (
   origin?: Readonly<{ via: string; from?: string }>
   wake?: false
   session?: WireSession
+  /** A recording opened on this line, shown the way a messenger shows a call. */
+  recording?: WireRecording
+  /** In a recording's transcript: the speaker the owner-voice evidence names, when there is any. */
+  speaker?: "owner" | "other" | "unknown"
+  /** In a recording's transcript: a span of the capture that could not be carried, with its reason. */
+  gap?: Readonly<{ start: number; end: number; reason: string }>
   /** Display references from the standing message value, outside model media limits. */
   media?: readonly Extract<WirePart, { kind: "data" }>[]
   /** Observed file versions available to explicit links in this message. */
@@ -76,6 +82,18 @@ export type WireConversation = Readonly<{
    * reader starts over from it. */
   stale?: true
 }>
+
+/** A passive recording as the feed shows it: its manifest's state at the head the page was read at. */
+export type WireRecording = Readonly<{
+  id: string
+  /** The manifest address at that head: the snapshot a reader of the transcript holds. */
+  head: string
+  status: "open" | "closed"
+  /** What opened it: `microphone` for a captured one, the model's own words for its own. */
+  source?: string
+  count: number
+  /** The capture's own clocks: when it began and, once closed by its capture, when it ended. */
+  began?: string; ended?: string }>
 
 export type WireSession = Readonly<{ sessid: string; head: string; name: string; status: "terminal" | "waiting" | "ready"; busy: boolean
   /** A voice call session, shown the way a messenger shows a call. */

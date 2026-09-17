@@ -86,13 +86,34 @@ const Content = ({ parts, files = [], assistant, source, onMedia, onScreen, addr
 }
 
 const clock = (ms: number): string => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`
+/** How an ended media session reads: its length when both clocks are known. */
+const ended = (span: Readonly<{ began?: string; ended?: string }>): string =>
+  span.began !== undefined && span.ended !== undefined ? `Ended · ${clock(Math.max(0, Date.parse(span.ended) - Date.parse(span.began)))}` : "Ended"
 
-export const FeedRow = ({ message, time, source, onMedia, onScreen, onSession, answers, onReport, linkPreview }: Readonly<{
+/** A media session's entry in the feed, a call's or a recording's: the person began it, so it stands on their
+ * side, and it opens the transcript. */
+const SessionChip = ({ glyph, title, detail, label, stamp, stampLabel, onPress }: Readonly<{
+  live: boolean; glyph: "call" | "call-outline" | "recording" | "recording-outline"; title: string; detail: string; label: string; stamp: string; stampLabel: string; onPress(): void
+}>) => (
+  <View style={styles.userStack}>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={[styles.bubbleOut, styles.callRow]}>
+      <View style={styles.callGlyph}><Ionicons name={glyph} size={17} color={color.bubbleOutInk} /></View>
+      <View style={styles.callWords}>
+        <Text style={styles.callTitle}>{title}</Text>
+        <Text style={styles.callDetail}>{detail}</Text>
+      </View>
+    </Pressable>
+    {stamp !== "" && <Text style={styles.time} accessibilityLabel={`${stampLabel} ${stamp}`}>{stamp}</Text>}
+  </View>
+)
+
+export const FeedRow = ({ message, time, source, onMedia, onScreen, onSession, onRecording, answers, onReport, linkPreview }: Readonly<{
   linkPreview: PreviewLoader
   message: WireMessage
   /** The admission wall time, shown under the bubble the way a messenger stamps a message. */
   time?: string
   onSession?(sessid: string): void
+  onRecording?(id: string): void
   source(address: string): string
   onMedia(entries: readonly MediaEntry[], index: number): void
   onScreen(address: string): void
@@ -104,18 +125,31 @@ export const FeedRow = ({ message, time, source, onMedia, onScreen, onSession, a
     // A call is a messenger's call entry: the person placed it, so it stands on their side and opens the transcript.
     const session = message.session
     const live = session.status !== "terminal"
-    const duration = session.began !== undefined && session.ended !== undefined ? Math.max(0, Date.parse(session.ended) - Date.parse(session.began)) : undefined
-    const detail = live ? "In progress" : duration === undefined ? "Ended" : `Ended · ${clock(duration)}`
+    return <SessionChip live={live} glyph={live ? "call" : "call-outline"} title="Voice call" detail={live ? "In progress" : ended(session)}
+      label="Open call transcript" stamp={stamp} stampLabel="Called at" onPress={() => onSession?.(session.sessid)} />
+  }
+  if (message.recording) {
+    // A recording is a messenger's call entry too: the person started it, it stands on their side and opens the transcript.
+    const recording = message.recording
+    const live = recording.status === "open"
+    return <SessionChip live={live} glyph={live ? "recording" : "recording-outline"} title="Recording" detail={live ? "Recording…" : ended(recording)}
+      label="Open recording transcript" stamp={stamp} stampLabel="Recorded at" onPress={() => onRecording?.(recording.id)} />
+  }
+  if (message.gap !== undefined) {
+    // Sound the recording heard but could not carry: a gap is said, never silence.
+    const seconds = Math.max(1, Math.round((message.gap.end - message.gap.start) / 16_000))
+    return <Text style={styles.gap} accessibilityLabel="Speech not transcribed">{`Not transcribed · ${seconds} s`}</Text>
+  }
+  if (message.origin?.via === "host:recordings" && "source" in message && message.source === "machine") {
+    // A heard line: the owner's words stand on their side, anyone else's on the other, an unknown voice unlabelled.
+    const mine = message.speaker === "owner"
     return (
-      <View style={styles.userStack}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Open call transcript" onPress={() => onSession?.(session.sessid)} style={[styles.bubbleOut, styles.callRow]}>
-          <View style={styles.callGlyph}><Ionicons name={live ? "call" : "call-outline"} size={17} color={color.bubbleOutInk} /></View>
-          <View style={styles.callWords}>
-            <Text style={styles.callTitle}>Voice call</Text>
-            <Text style={styles.callDetail}>{detail}</Text>
-          </View>
-        </Pressable>
-        {stamp !== "" && <Text style={styles.time} accessibilityLabel={`Called at ${stamp}`}>{stamp}</Text>}
+      <View style={mine ? styles.userStack : styles.assistantStack}>
+        {message.speaker === "other" && <Text style={styles.speaker}>Someone else</Text>}
+        <View style={mine ? styles.bubbleOut : styles.bubbleIn}>
+          <Text style={mine ? styles.userText : styles.assistantText}>{message.content.flatMap(part => part.kind === "text" ? [part.text] : []).join("\n")}</Text>
+        </View>
+        {stamp !== "" && <Text style={styles.time} accessibilityLabel={`Heard at ${stamp}`}>{stamp}</Text>}
       </View>
     )
   }
@@ -166,4 +200,6 @@ const styles = themedStyles(() => ({
   workLabel: { flex: 1, color: color.inkMuted, fontFamily: font.mono, fontSize: 11 },
   pending: { color: color.inkMuted, fontSize: 10 },
   workDetail: { color: color.inkSecondary, fontFamily: font.mono, fontSize: 11, lineHeight: 16, paddingLeft: 18 },
+  gap: { alignSelf: "center", color: color.inkMuted, fontSize: 11, marginBottom: 10 },
+  speaker: { color: color.inkMuted, fontSize: 11, paddingHorizontal: 4 },
 }))

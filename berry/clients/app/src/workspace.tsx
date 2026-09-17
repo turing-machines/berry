@@ -16,7 +16,7 @@ import { PresentationLifecycleContext, WorkspacePresentationContext, usePresenta
 import { CoalescedStore } from "./coalesced-store.ts"
 import { documentOf, useKeydown } from "./dom.ts"
 import { defaultEndpoint } from "./endpoint.ts"
-import { CallControls } from "./call-controls.tsx"
+import { MediaControls } from "./media-controls.tsx"
 import { workStatus } from "./feed-rows.ts"
 import { PROSE_CSS } from "./prose.ts"
 import { Rail, RAIL_WIDTH, type Place } from "./rail.tsx"
@@ -137,7 +137,8 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
   const hasAccount = PROFILE === "/profile" || endpoint !== undefined || shellOf()?.accountRequest !== undefined
   // The presence line is the whole machine state a person needs: here, thinking, or reconnecting.
   const working = workStatus(machine.conversation?.messages ?? [], machine.busy)
-  const presence = !machine.live ? "reconnecting…" : working === undefined ? "online" : working.charAt(0).toLowerCase() + working.slice(1)
+  const recording = machine.conversation?.messages.some(message => message.recording?.status === "open") === true
+  const presence = !machine.live ? "reconnecting…" : working !== undefined ? working.charAt(0).toLowerCase() + working.slice(1) : recording ? "recording" : "online"
   const [viewer, setViewer] = useState<Readonly<{ entries: readonly MediaEntry[]; index: number }>>()
   // A reply that lands while the person is away reaches them as the platform's own notification.
   const markSeen = useCallback((head: string) => setUi((held) => withSeen(held, server, head)), [server, setUi])
@@ -181,7 +182,7 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
         {!narrow && <Rail place={place} onPlace={onPlace} {...(hasAccount ? { account: account ?? "" } : {})} />}
         <View style={styles.center}>
           {chat ? <>
-            <ChatPane machine={machine} topInset={CONTROLS_HEIGHT} onMedia={openMedia} onSession={sessid => show({ kind: "session", sessid, server })} onScreen={(address) => show({ kind: "screen", address, server })} onActivity={() => show({ kind: "activity" })} />
+            <ChatPane machine={machine} topInset={CONTROLS_HEIGHT} onMedia={openMedia} onSession={sessid => show({ kind: "session", sessid, server })} onRecording={id => show({ kind: "recording", id, server })} onScreen={(address) => show({ kind: "screen", address, server })} onActivity={() => show({ kind: "activity" })} />
             {/* The controls float over the glass: the presence pill at the left, the call and the rest at the right. */}
             <View id="berry-titlebar" style={styles.controls} {...chrome}>
               <Pressable role="button" accessibilityLabel="Conversation info" accessibilityState={{ expanded: infoOpen }} onPress={toggleInfo} style={[styles.pill, infoOpen && styles.pillOn]}>
@@ -193,7 +194,7 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
               </Pressable>
               <View style={styles.actions}>
                 <DesktopUpdates compact onOpen={() => onPlace("settings")} />
-                <CallControls url={machine.callUrl} disabled={!snapshot.ready || snapshot.locked || machine.busy} />
+                <MediaControls callUrl={machine.callUrl} recordUrl={machine.recordUrl} disabled={!snapshot.ready || snapshot.locked || machine.busy} />
                 {narrow && <Pressable role="button" accessibilityLabel="Menu" onPress={() => setMenu(held => !held)} style={styles.round} hitSlop={4}>
                   <Ionicons name="ellipsis-horizontal" size={18} color={color.ink} />
                 </Pressable>}

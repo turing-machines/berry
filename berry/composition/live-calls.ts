@@ -10,26 +10,31 @@ import { reference } from "../processor/references.ts"
 import { contextInvocation, type Registers } from "../processor/registers.ts"
 import type { World } from "../world/world.ts"
 import { callHistory } from "./call-history.ts"
+import { MediaSessions } from "./media-sessions.ts"
 
 export type LiveModels = Readonly<{
   openLive(name: string, options: LiveOptions): Promise<LiveSession>
 }>
 
 /** Owns ephemeral media resources, never a second writable computation head. */
-export class LiveCalls {
+export class LiveCalls extends MediaSessions<BoundCall, CallOptions> {
   readonly #memory: Memory
   readonly #world: World
   readonly #target: Address
   readonly #models: LiveModels | undefined
   readonly #name: string
-  #active: BoundCall | undefined
-  #starting: Readonly<{ model: string; result: Promise<BoundCall> }> | undefined
+  #startingModel: string | undefined
+  protected readonly refusal = "live inference is unavailable in this composition"
+  protected readonly noun = "call"
+  protected readonly maxDurationMs = 30 * 60_000
+  protected readonly durationWords = "call duration must be between 1 ms and 30 minutes"
 
-  get active(): boolean { return this.#active !== undefined || this.#starting !== undefined }
+  get offered(): boolean { return this.#models !== undefined }
   /** The call context's name: the name its sessions carry. */
   get name(): string { return this.#name }
 
   constructor(memory: Memory, world: World, target: Address, models?: LiveModels) {
+    super()
     this.#memory = memory
     this.#world = world
     this.#target = target
@@ -37,41 +42,29 @@ export class LiveCalls {
     this.#name = readContextDescriptor(memory, target).name
   }
 
-  async start(options: CallOptions): Promise<Call> {
-    if (this.#models === undefined) throw new Error("live inference is unavailable in this composition")
-    if (this.active) throw new Error("a call is already active")
-    const duration = options.maxDurationMs
-    if (duration !== undefined && (!Number.isSafeInteger(duration) || duration < 1 || duration > 30 * 60_000)) throw new Error("call duration must be between 1 ms and 30 minutes")
-    const models = this.#models
-    const result = (async () => {
+  protected async open(options: CallOptions, released: () => void): Promise<BoundCall> {
+    this.#startingModel = options.model
     const sessid = await this.#world.launch(this.#target, appendValue(this.#memory, { conversation: callHistory(this.#memory, this.#world.head, target => this.#reserved(target)) }))
-    const call = new BoundCall(this.#memory, this.#world, sessid, models, options, () => {
-      if (this.#active === call) this.#active = undefined
-    })
-    this.#active = call
-    return call
-    })()
-    this.#starting = { model: options.model, result }
-    try { return await result } finally { this.#starting = undefined }
+    return new BoundCall(this.#memory, this.#world, sessid, this.#models!, options, released)
   }
 
   select(target: Address, registers: Registers): Model | undefined {
     if (!this.#reserved(target)) return undefined
-    const starting = this.#starting
+    const starting = this.starting
     if (starting) return { generate: async (context, signal) => {
-      const call = await starting.result
+      const call = await starting
       if (registers.frame !== undefined || !registers.sessid.equals(call.identity)) throw new Error("live computation has no active media owner")
       return call.generate(context, signal)
     } }
-    const call = this.#active
+    const call = this.current
     if (call !== undefined && registers.frame === undefined && registers.sessid.equals(call.identity)) return call
     // Restoring graph state cannot resurrect a microphone or spend a new grant.
     return { generate: async () => { throw new Error("live computation has no active media owner; only the user's Call control can open media. Do not invoke this descriptor again. Continue any delegated work in its owning computation") } }
   }
 
   modelName(registers: Registers): string | undefined {
-    if (this.#starting && registers.frame === undefined && this.#reserved(contextInvocation(this.#memory, registers).target)) return this.#starting.model
-    const call = this.#active
+    if (this.starting && registers.frame === undefined && this.#reserved(contextInvocation(this.#memory, registers).target)) return this.#startingModel
+    const call = this.current
     return call !== undefined && registers.frame === undefined && registers.sessid.equals(call.identity) ? call.modelName : undefined
   }
 
@@ -79,7 +72,7 @@ export class LiveCalls {
 
   /** A durable session can survive its socket; recovery never recreates that socket. */
   async recover(): Promise<void> {
-    if (this.#world.busy || this.#active !== undefined) throw new Error("live recovery requires an idle composition")
+    if (this.#world.busy || this.current !== undefined) throw new Error("live recovery requires an idle composition")
     const orphaned = this.#world.sessions().filter(session => {
       const origin = readEvent(this.#memory, session.sessid)
       return session.status !== "terminal" && origin.kind === "origin" && this.#reserved(origin.target)
@@ -88,11 +81,6 @@ export class LiveCalls {
     const value = appendValue(this.#memory, { status: "ended", reason: "media_owner_lost" })
     const content = appendContent(this.#memory, [{ kind: "data", address: value, mediaType: "application/json" }])
     for (const sessid of orphaned) await this.#world.finish(sessid, content, { resume: false })
-  }
-
-  async shutdown(): Promise<void> {
-    await this.#starting?.result.catch(() => undefined)
-    await this.#active?.close()
   }
 }
 

@@ -88,11 +88,12 @@ export class Recordings implements Tool {
     return result!.value
   }
 
-  async close(id: string, invocation?: ToolInvocation, signal?: AbortSignal): Promise<Address> {
+  /** `ended` is the host's own clock when a capture closes its recording; the model's close carries none. */
+  async close(id: string, invocation?: ToolInvocation, signal?: AbortSignal, ended?: string): Promise<Address> {
     const result = await this.#world().publish(VIA, head => {
       const item = this.#records.at(head).get(id)
       if (!item) throw new Error("recording does not belong to this machine")
-      return { value: item.value.status === "closed" ? item.address : appendValue(this.#memory, { ...item.value, status: "closed" }) }
+      return { value: item.value.status === "closed" ? item.address : appendValue(this.#memory, { ...item.value, status: "closed", ...(ended === undefined ? {} : { ended }) }) }
     }, invocation, signal)
     return result!.value
   }

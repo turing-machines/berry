@@ -10,6 +10,7 @@ import { useActive } from "./use-active.ts"
 
 export type MachineHandle = Readonly<{
   callUrl: string
+  recordUrl: string
   identity: string | undefined
   generation: string | undefined
   reset(): Promise<void>
@@ -44,9 +45,9 @@ export type MachineHandle = Readonly<{
 
 const empty: StatePage = { head: "", busy: false, status: "ready", model: null, models: [] }
 
-export const useMachine = (url: string, sessid?: string): MachineHandle => {
+export const useMachine = (url: string, sessid?: string, recording?: string): MachineHandle => {
   const active = useActive()
-  const api = useMemo(() => new Api(url, sessid), [url, sessid])
+  const api = useMemo(() => new Api(url, sessid, recording), [url, sessid, recording])
   const [state, setState] = useState<StatePage>(empty)
   const [context, setContext] = useState<WireContext>()
   const [feed, setFeed] = useState<Feed>()
@@ -196,6 +197,7 @@ export const useMachine = (url: string, sessid?: string): MachineHandle => {
     },
     live,
     callUrl: api.events().replace(/\/events$/, "/call"),
+    recordUrl: api.events().replace(/\/events$/, "/record"),
     head: state.head,
     busy: state.busy,
     status: state.status,

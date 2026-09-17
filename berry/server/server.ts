@@ -23,7 +23,7 @@ import { answer, fault, headers } from "./answer.ts"
 import { inputContent } from "./input.ts"
 import { mediaParts, MessageMedia } from "./media.ts"
 import { Screens } from "./screen.ts"
-import { Conversation } from "./conversation.ts"
+import { Conversation, recordingsAt, transcriptPage } from "./conversation.ts"
 import { Notices } from "./notices.ts"
 
 /** The most messages one page of a feed carries: a reader pages, never pulls a line whole through one answer. */
@@ -32,9 +32,13 @@ import { SCREEN_SANDBOX, SCREEN_REPORT_BYTES } from "./wire.ts"
 import type { Browsers, BrowserPeer } from "../world/browser.ts"
 import type { Casts } from "../world/cast.ts"
 import type { CallHost } from "../world/call.ts"
+import type { RecordingHost } from "../world/recording.ts"
 import type { MediaPeers } from "../world/media.ts"
 import { CallSocket } from "./call-socket.ts"
-import { HEARTBEAT_MS, type Notification, type StatePage, type TracePage, type WireContext, type WireTraceContentItem, type WireTraceEvent, type WireTraceItem, type UsagePage } from "./wire.ts"
+import { RecordingSocket } from "./recording-socket.ts"
+/** What the server holds of a media socket, a call's or a recording's: its end and its finish. */
+type MediaWire = Readonly<{ finished: Promise<void>; close(code?: string): Promise<void> }>
+import { HEARTBEAT_MS, type Notification, type StatePage, type TracePage, type WireContext, type WireRecording, type WireTraceContentItem, type WireTraceEvent, type WireTraceItem, type UsagePage } from "./wire.ts"
 
 export type ModelSelectionPort = Readonly<{
   current(): string
@@ -52,6 +56,7 @@ export type ServerOptions = Readonly<{
   browsers?: Browsers
   casts?: Casts
   calls?: CallHost
+  recordings?: RecordingHost
   media?: MediaPeers
   /** What the machine's generations have cost, where the host meters spend without a composed runtime. */
   usage?: () => UsagePage
@@ -70,9 +75,11 @@ type RuntimePort = Readonly<{
   updating?: boolean
   reset(): Promise<void>
   media?: MediaPeers
+  /** Whether the composition can transcribe a microphone into a recording; absent means as `startRecording` says. */
+  recordingOffered?: boolean
   /** What the machine's generations have cost, and the budget they stand under. */
   usage?(): UsagePage
-}> & Partial<CallHost>
+}> & Partial<CallHost> & Partial<RecordingHost>
 
 /** The wall-time span a session's own record shows: its first and last admission clocks. The record has no
  * clock of its own; each admission's observation carries the time the machine saw. */
@@ -161,7 +168,7 @@ export class BerryServer {
   get #casts(): Casts | undefined { return this.#options.runtime?.casts ?? this.#options.casts }
   readonly #browserSockets = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 * 1024 })
   readonly #callSockets = new WebSocketServer({ noServer: true, maxPayload: 65_536 })
-  readonly #calls = new Set<CallSocket>()
+  readonly #calls = new Set<MediaWire>()
   #resetting = false
   #closed = false
   readonly #models: ModelSelectionPort | undefined
@@ -283,9 +290,24 @@ export class BerryServer {
       }
       this.#callSockets.handleUpgrade(request, socket, head, wire => {
         if (!this.#guard(wire, access)) return
-        const call = new CallSocket(wire, host, media, this.#logger)
-        this.#calls.add(call)
-        void call.finished.then(() => this.#calls.delete(call))
+        this.#track(new CallSocket(wire, host, media, this.#logger))
+      })
+      return
+    }
+    if (url.pathname === "/record" && this.#originAllowed(request.headers.origin)) {
+      // The same road as a call, owned by a recording: offered where the composition can transcribe.
+      const runtime = this.#options.runtime
+      const selected = this.#options.recordings ?? (runtime?.startRecording && runtime.recordingOffered !== false ? { startRecording: runtime.startRecording.bind(runtime) } : undefined)
+      const lifetimes = [runtime?.lifetime, this.#options.recordings?.lifetime].filter((value): value is AbortSignal => value !== undefined)
+      const host = selected === undefined ? undefined : { startRecording: selected.startRecording.bind(selected), ...(lifetimes.length === 0 ? {} : { lifetime: AbortSignal.any(lifetimes) }) }
+      const media = runtime?.media ?? this.#options.media
+      if (!host || !media || this.#calls.size >= 8) {
+        socket.end("HTTP/1.1 503 Recording unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+        return
+      }
+      this.#callSockets.handleUpgrade(request, socket, head, wire => {
+        if (!this.#guard(wire, access)) return
+        this.#track(new RecordingSocket(wire, host, media, this.#logger))
       })
       return
     }
@@ -568,11 +590,27 @@ export class BerryServer {
         ...(url.searchParams.has("before") ? { before: queryAddress(url.searchParams.get("before")) } : {}),
         ...(url.searchParams.has("since") ? { since: queryAddress(url.searchParams.get("since")) } : {}),
       }
-      answer(response, 200, new Conversation(this.#world).page(selected.registers.head, this.#sessions(), window), { "cache-control": "no-store" })
+      answer(response, 200, new Conversation(this.#world).page(selected.registers.head, this.#sessions(), window, this.#recordings()), { "cache-control": "no-store" })
       return
     }
     if (route === "GET /sessions") {
       answer(response, 200, this.#sessions(), { "cache-control": "no-store" })
+      return
+    }
+    if (route === "GET /recordings") {
+      answer(response, 200, this.#recordings(), { "cache-control": "no-store" })
+      return
+    }
+    if (route === "GET /recording") {
+      // A recording's transcript reads by the same window law as a conversation: `limit` newest chunks, `before` a chunk the reader holds.
+      const id = url.searchParams.get("id") ?? ""
+      const recording = this.#recordings().find(recording => recording.id === id)
+      if (recording === undefined) { fault(response, 404, "recording_absent"); return }
+      const limit = url.searchParams.get("limit")
+      if (limit !== null && !(/^[1-9]\d{0,3}$/.test(limit) && Number(limit) <= CONVERSATION_PAGE_LIMIT)) { fault(response, 400, "window_invalid", `limit is 1..${CONVERSATION_PAGE_LIMIT}`); return }
+      if (url.searchParams.has("before") && url.searchParams.has("since")) { fault(response, 400, "window_invalid", "a window reads before a chunk or since one, not both"); return }
+      const window = { ...(limit === null ? {} : { limit: Number(limit) }), ...(url.searchParams.has("before") ? { before: queryAddress(url.searchParams.get("before")) } : {}), ...(url.searchParams.has("since") ? { since: queryAddress(url.searchParams.get("since")) } : {}) }
+      answer(response, 200, transcriptPage(this.#world, recording, window), { "cache-control": "no-store" })
       return
     }
     if (route === "GET /usage") {
@@ -696,6 +734,12 @@ export class BerryServer {
     fault(response, 404, "route_absent")
   }
 
+  /** Every media socket, a call's or a recording's, stands under one count and one shutdown. */
+  #track(socket: MediaWire): void {
+    this.#calls.add(socket)
+    void socket.finished.then(() => this.#calls.delete(socket))
+  }
+
   #sessions() {
     const memory = { get: (address: Address) => this.#world.read(address) }
     const callName = (this.#options.runtime ?? this.#options.calls)?.callName
@@ -707,6 +751,8 @@ export class BerryServer {
         ...(callName !== undefined && name === callName ? { call: true as const } : {}), ...sessionSpan(memory, session.head) }
     })
   }
+
+  #recordings(): readonly WireRecording[] { return recordingsAt(this.#world) }
 
   #state(sessid?: Address): StatePage {
     const { execution: selected, working } = this.#world.observe(sessid)

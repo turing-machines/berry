@@ -310,9 +310,12 @@ screens in that same Expo application, sharing its theme tokens and appearance
 preference. Light and dark remain supported. Cloud owns authentication and billing
 authority; Glass consumes their HTTP projections, never prices or grant rules.
 Account artwork and icon fonts belong to that same compiled Expo artifact.
-Glass exposes voice calling in the composer. One call controller owns signaling,
-microphone capture and playback until hangup, denied permission, disconnection or
-unmount. Web and Desktop use browser WebRTC; native Glass supplies vendor WebRTC
+Glass exposes voice calling and recording in the composer, one row for both.
+One media session controller owns signaling, microphone capture and playback
+until hangup or stop, denied permission, disconnection or unmount; a call and a
+recording are its two kinds, each with its own start line, ready line and words
+for every ending, on the same road. A recording stands in the feed as a chip
+like a call's and opens its transcript the way a call opens its conversation. Web and Desktop use browser WebRTC; native Glass supplies vendor WebRTC
 devices to the same media lifecycle. No client runs another Processor. The trusted
 Desktop renderer may capture audio only; foreign screen/browser content cannot.
 Constructing the media capability does not load its codec or WebRTC engine.
@@ -883,6 +886,21 @@ manifest Address; later collection cannot change its contents. A transcript alon
 does not imply retained audio or faithful acoustic replay. Capture, ASR and source
 authentication belong to adapters, not to the recording value.
 
+A recording session is a media session, as a call is: one signaling socket owns
+the road, the sound goes to the Cloud speech stream, and every settled utterance
+is appended as one chunk of one open captured recording with its span on the
+capture's sample clock and the owner evidence beside it; a span the stream could
+not carry is appended as a gap under the next sequence, so the source timeline is
+never compressed in silence. The manifest is the only durable state: open means a
+capture owns it; the person's stop flushes the stream and closes it with the
+host's clock, a lost road closes it the same way, and recovery closes what a
+dead process left open, while the model's own recordings are untouched. One
+hierarchy carries calls and recordings: the `MediaSession` port with `Call` and
+`Recording`, one composition owner with one active session and one duration law,
+one socket law, and one client. The feed shows a recording's opening publication
+as a chip, read from the root line's recordings at the page's head, and its
+transcript pages by the conversation's window law under the machine's head.
+
 Processing a snapshot is an ordinary invocation: call opens a child frame and
 launch opens an independent session only when work is requested. The seed's
 summarize routine reads the supplied recording snapshot or conversation head and
@@ -1341,10 +1359,13 @@ chat model. A supplied hosted Model factory without `openLive` offers no calls;
 composition cannot bypass it through local provider keys.
 
 Call signaling is an authenticated `/call` WebSocket over the same transport
-access policy as other machine routes. A socket owns one call and one media peer;
-it owns no head or execution loop. It advertises the composed live models and
-ICE servers, accepts one `start` and opaque `signal` messages, and publishes the
-sessid after media and model setup. Inference starts only after the media peer is
+access policy as other machine routes, and recording signaling an authenticated
+`/record` one, offered where the composition can transcribe. A socket owns one
+media session and one media peer; it owns no head or execution loop. The socket
+law is one, with the kind of session its subclass's: it advertises what it
+offers and the ICE servers, accepts one `start` and opaque `signal` messages, and
+publishes the owner's identity, a call's sessid or a recording's id, after media
+and owner setup. Inference starts only after the media peer is
 connected. Closing the socket, revoking its grant, resetting the machine or
 stopping the server releases both resources. Reset fences new admission before
 waiting for media cleanup; late readiness cannot start work in a new generation.

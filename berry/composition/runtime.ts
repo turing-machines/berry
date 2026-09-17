@@ -38,7 +38,9 @@ import { encodeHex } from "../utils/hex.ts"
 import { Memory } from "../memory/memory.ts"
 import { importBundle } from "../memory/bundle.ts"
 import { LiveCalls, type LiveModels } from "./live-calls.ts"
+import { Recorders } from "./recorders.ts"
 import type { Call, CallOptions } from "../world/call.ts"
+import type { Recording, RecordingOptions } from "../world/recording.ts"
 import type { MediaPeers } from "../world/media.ts"
 import { WebRtcPeers } from "../adapters/media/webrtc-peer.ts"
 import { ModelCatalog } from "../adapters/models/model-catalog.ts"
@@ -127,6 +129,7 @@ class Runtime {
   readonly modelNames: readonly string[]
   readonly liveModelNames: readonly string[]
   readonly #calls: LiveCalls
+  readonly #recorders: Recorders
   readonly #factory: Pick<ModelFactory, "create"> & Partial<LiveModels>
   readonly #computerTools: ComputerTools
   readonly computer: Computer
@@ -426,10 +429,11 @@ class Runtime {
     this.#calls = new LiveCalls(memory, this.world, voice, this.#factory.openLive === undefined ? undefined : {
       openLive: (name, options) => this.#factory.openLive!(name, options),
     })
+    this.#recorders = new Recorders(this.recordings, services.speech, address => this.world.read(address), () => new Date().toISOString(), this.logger)
     this.ready = started.then(async () => {
       // The record is the meter's source: what every session's line already cost is folded once, at birth.
       this.meter.seed(memory, this.world.sessions().map(session => session.head))
-      await Promise.all([retained, this.#computerTools.revived, this.#calls.recover()])
+      await Promise.all([retained, this.#computerTools.revived, this.#calls.recover(), this.#recorders.recover()])
       this.#recall = await SemanticIndex.start({
         source: {
           identity: this.world.sessions()[0]!.sessid.toString(),
@@ -457,6 +461,9 @@ class Runtime {
     if (!this.liveModelNames.includes(options.model)) throw new Error("live model is unavailable in this composition")
     return this.#calls.start(options)
   }
+  /** Whether a microphone can be transcribed into a recording here: Cloud offers a speech stream. */
+  get recordingOffered(): boolean { return this.#recorders.offered }
+  startRecording(options: RecordingOptions): Promise<Recording> { return this.#recorders.start(options) }
 
   get modelName(): string {
     return this.#modelName
@@ -473,6 +480,7 @@ class Runtime {
     await this.timers.close()
     await this.#recall?.close()
     await this.#calls.shutdown()
+    await this.#recorders.shutdown()
     await this.world.shutdown()
     this.browsers.shutdown()
     await this.#browserHost?.close()
@@ -482,7 +490,7 @@ class Runtime {
   }
 
   get activity(): Readonly<{ busy: boolean; processes: number; browsers: number; casts: number }> {
-    return { busy: this.world.busy || this.#calls.active || this.timers.pending().length > 0, processes: this.#computerTools.running, browsers: this.browsers.list().length, casts: this.casts.list().length }
+    return { busy: this.world.busy || this.#calls.active || this.#recorders.active || this.timers.pending().length > 0, processes: this.#computerTools.running, browsers: this.browsers.list().length, casts: this.casts.list().length }
   }
 
   /** The machine's own invocations before the model's first generation: a skill read, a page opened, its snapshot
@@ -626,6 +634,11 @@ export class Composition {
   startCall(options: CallOptions): Promise<Call> {
     if (this.#closed || this.resetting || this.updating) throw new Error("machine is unavailable")
     return this.#current.startCall(options)
+  }
+  get recordingOffered(): boolean { return this.#current.recordingOffered }
+  startRecording(options: RecordingOptions): Promise<Recording> {
+    if (this.#closed || this.resetting || this.updating) throw new Error("machine is unavailable")
+    return this.#current.startRecording(options)
   }
 
   reset(): Promise<void> {

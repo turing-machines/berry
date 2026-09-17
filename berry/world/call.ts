@@ -1,17 +1,13 @@
-import type { LiveEvent, LiveSession } from "../model.ts"
+import type { MediaSession, MediaSessionOptions } from "./media-session.ts"
 
-export type CallOptions = Readonly<{
+export type CallOptions = MediaSessionOptions & Readonly<{
   model: string
   voice?: string
-  maxDurationMs?: number
-  onEvent: (event: LiveEvent) => void
 }>
 
-export interface Call {
+/** A call: one media session whose owner is a live model in a session of the machine. */
+export interface Call extends MediaSession {
   readonly sessid: string
-  readonly ready: Promise<LiveSession["rate"]>
-  input(pcm16: Uint8Array): void
-  close(): Promise<boolean>
 }
 
 export interface CallHost {

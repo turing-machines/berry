@@ -30,7 +30,9 @@ export function feedRows(messages: WireConversation["messages"], now = new Date(
   const rows: FeedEntry[] = []
   let day: string | undefined
   for (const message of messages) {
-    if (!message.session) {
+    // A recording's chip stands in the feed like a call's; in a transcript, every heard line and every gap stands.
+    const heard = message.gap !== undefined || (message.origin?.via === "host:recordings" && message.recording === undefined && message.content.some(part => part.kind === "text" && part.text.trim() !== ""))
+    if (!message.session && !message.recording && !heard) {
       if (message.role === "tool" || ("source" in message && message.source === "machine")) continue
       if (message.role !== "user" && !displayParts(message).some(part => part.kind === "data" || part.text.trim() !== "")) continue
       if (!isReply(message) && message.role === "assistant") continue

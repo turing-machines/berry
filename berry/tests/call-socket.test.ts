@@ -8,6 +8,7 @@ import { WebSocket } from "ws"
 import type { AccessPolicy } from "../public.ts"
 import { BerryServer, Composition, FileSystem, ModelCatalog } from "./fixtures/live-models.ts"
 import type { CallHost, CallOptions } from "../world/call.ts"
+import type { RecordingHost, RecordingOptions } from "../world/recording.ts"
 import type { AudioRates, MediaPeerOptions, MediaPeers } from "../world/media.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 
@@ -29,7 +30,7 @@ models:
 async function fixture(t: TestContext, access?: AccessPolicy, offered = true, starting?: Promise<void>) {
   const root = mkdtempSync(join(tmpdir(), "berry-call-wire-")), workspace = join(root, "workspace")
   const ready = deferred<void>(), modelReady = deferred<AudioRates>()
-  let events: MediaPeerOptions | undefined, options: CallOptions | undefined
+  let events: MediaPeerOptions | undefined, options: CallOptions | RecordingOptions | undefined
   let creates = 0, starts = 0, stops = 0, releases = 0, cuts = 0
   const output: Uint8Array[] = [], input: Uint8Array[] = [], signals: unknown[] = [], rates: AudioRates[] = [], drains: boolean[] = []
   const media: MediaPeers = { iceServers: [], create: value => {
@@ -40,10 +41,17 @@ async function fixture(t: TestContext, access?: AccessPolicy, offered = true, st
       stats: () => ({ frames: output.length, late: 0 }),
     }
   } }
+  let recordings = 0
   const calls: CallHost = { liveModelNames: offered ? ["voice"] : [], startCall: async value => {
     starts++; options = value
     await starting
     return { sessid: "fixture-sessid", ready: modelReady.promise,
+      input: pcm => { input.push(pcm) }, close: async () => { stops++; options?.onEvent({ kind: "end" }); return true },
+    }
+  } }
+  const recorder: RecordingHost = { startRecording: async value => {
+    recordings++; options = value
+    return { id: "sha256:recording", ready: modelReady.promise,
       input: pcm => { input.push(pcm) }, close: async () => { stops++; options?.onEvent({ kind: "end" }); return true },
     }
   } }
@@ -54,13 +62,13 @@ async function fixture(t: TestContext, access?: AccessPolicy, offered = true, st
     media,
   })
   await runtime.ready
-  const server = new BerryServer({ runtime, calls, ...(access === undefined ? {} : { access }) })
+  const server = new BerryServer({ runtime, calls, ...(offered ? { recordings: recorder } : {}), ...(access === undefined ? {} : { access }) })
   const wires: WebSocket[] = []
   t.after(async () => { for (const wire of wires) wire.terminate(); await server.close(); await runtime.shutdown(); rmSync(root, { recursive: true, force: true }) })
   await server.listen(0)
   const base = `http://127.0.0.1:${server.address()!.port}`
-  const connect = async () => {
-    const wire = new WebSocket(base.replace("http", "ws") + "/call")
+  const connect = async (path = "/call") => {
+    const wire = new WebSocket(base.replace("http", "ws") + path)
     wires.push(wire)
     const messages: Record<string, unknown>[] = []
     wire.on("message", bytes => { messages.push(parseJson(bytes.toString()) as Record<string, unknown>) })
@@ -69,8 +77,8 @@ async function fixture(t: TestContext, access?: AccessPolicy, offered = true, st
     return { wire, messages, send: (value: unknown) => wire.send(JSON.stringify(value)) }
   }
   return { base, connect, ready, modelReady, runtime, server, output, input, signals, rates, drains,
-    get events() { return events! }, get options() { return options! },
-    get counts() { return { creates, starts, stops, releases, cuts } },
+    get events() { return events! }, get options() { return options as CallOptions },
+    get counts() { return { creates, starts, stops, releases, cuts } }, get recordings() { return recordings },
   }
 }
 
@@ -211,4 +219,31 @@ test("host reset outside HTTP also retires negotiations which have no frame", { 
   f.ready.resolve()
   await new Promise(resolve => setTimeout(resolve, 20))
   assert.equal(f.counts.starts, 0)
+})
+
+test("a recording's socket is the same road on its own path: it offers nothing to choose, names its recording when ready, and the stop ends it", { timeout: 10_000 }, async t => {
+  const f = await fixture(t), c = await f.connect("/record")
+  assert.deepEqual(c.messages[0], { type: "available", iceServers: [] })
+  c.send({ type: "start" })
+  f.ready.resolve()
+  await until(() => f.recordings === 1)
+  assert.equal(f.counts.starts, 0)
+  f.modelReady.resolve({ input: 16000, output: 16000 })
+  await until(() => c.messages.some(message => message["type"] === "ready"))
+  assert.deepEqual(c.messages.find(message => message["type"] === "ready"), { type: "ready", recording: "sha256:recording" })
+  assert.deepEqual(f.rates, [{ input: 16000, output: 16000 }])
+  f.events.onAudio(new Uint8Array([7, 8]))
+  assert.deepEqual(f.input, [new Uint8Array([7, 8])])
+  const closed = once(c.wire, "close")
+  c.send({ type: "hangup" })
+  await closed
+  assert.equal(f.counts.stops, 1)
+  const again = await f.connect("/record")
+  again.send({ type: "start", model: "voice" })
+  await once(again.wire, "close")
+  assert.equal(f.recordings, 1, "a recording start that names a model is no start")
+  const none = await fixture(t, undefined, false)
+  const refused = new WebSocket(none.base.replace("http", "ws") + "/record")
+  const [error] = await once(refused, "unexpected-response").catch(() => [undefined]) as [unknown]
+  assert.ok(error !== undefined || refused.readyState !== refused.OPEN, "a machine that cannot transcribe offers no recording socket")
 })
