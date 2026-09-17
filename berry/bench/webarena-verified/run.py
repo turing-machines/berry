@@ -270,6 +270,9 @@ def main():
                                    "BENCH_HIDDEN": json.dumps(list(map(str, hidden)))}
                     row["exit_code"] = run_worker([node, str(runtime / "bench/webarena-verified/task.ts"), str(directory)],
                                                   environment, directory, args.timeout + 60)
+                    if row["exit_code"] < 0:
+                        # A worker the kernel killed never closed its recording; the signal is the cause, not the HAR.
+                        raise ValueError(f"Worker killed by signal {-row['exit_code']} ({signal.Signals(-row['exit_code']).name})")
                     write_json(directory / "network.har", merge_hars(directory / "browser"))
                     summary = json.loads((directory / "summary.json").read_text())
                     row["berry"] = summary
