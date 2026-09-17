@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { once } from "node:events"
 import { WebSocket } from "ws"
 import type { AccessPolicy } from "../public.ts"
+import { LiveFault } from "../model.ts"
 import { BerryServer, Composition, FileSystem, ModelCatalog } from "./fixtures/live-models.ts"
 import type { CallHost, CallOptions } from "../world/call.ts"
 import type { RecordingHost, RecordingOptions } from "../world/recording.ts"
@@ -49,7 +50,9 @@ async function fixture(t: TestContext, access?: AccessPolicy, offered = true, st
       input: pcm => { input.push(pcm) }, close: async () => { stops++; options?.onEvent({ kind: "end" }); return true },
     }
   } }
+  let refusal: Error | undefined
   const recorder: RecordingHost = { startRecording: async value => {
+    if (refusal) throw refusal
     recordings++; options = value
     return { id: "sha256:recording", ready: modelReady.promise,
       input: pcm => { input.push(pcm) }, close: async () => { stops++; options?.onEvent({ kind: "end" }); return true },
@@ -78,7 +81,7 @@ async function fixture(t: TestContext, access?: AccessPolicy, offered = true, st
   }
   return { base, connect, ready, modelReady, runtime, server, output, input, signals, rates, drains,
     get events() { return events! }, get options() { return options as CallOptions },
-    get counts() { return { creates, starts, stops, releases, cuts } }, get recordings() { return recordings },
+    get counts() { return { creates, starts, stops, releases, cuts } }, get recordings() { return recordings }, refuse: (error: Error) => { refusal = error },
   }
 }
 
@@ -242,6 +245,12 @@ test("a recording's socket is the same road on its own path: it offers nothing t
   again.send({ type: "start", model: "voice" })
   await once(again.wire, "close")
   assert.equal(f.recordings, 1, "a recording start that names a model is no start")
+  f.refuse(new LiveFault("speech_not_offered"))
+  const told = await f.connect("/record")
+  told.send({ type: "start" })
+  f.ready.resolve()
+  await until(() => told.messages.some(message => message["type"] === "ended"))
+  assert.deepEqual(told.messages.find(message => message["type"] === "ended"), { type: "ended", code: "speech_not_offered" }, "a reviewed fault of the owner travels as its own code")
   const none = await fixture(t, undefined, false)
   const refused = new WebSocket(none.base.replace("http", "ws") + "/record")
   const [error] = await once(refused, "unexpected-response").catch(() => [undefined]) as [unknown]

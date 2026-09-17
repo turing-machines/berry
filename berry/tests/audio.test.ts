@@ -87,6 +87,7 @@ test("owner evidence requires a profile revision and calibrated model/policy met
 import { createServer } from "node:http"
 import { WebSocketServer, type WebSocket as ServerWire } from "ws"
 import { RemoteSpeechStreams, SpeechFault } from "../adapters/audio/remote-speech.ts"
+import { LiveFault } from "../model.ts"
 import type { SpeechEvent } from "../world/audio.ts"
 
 /** A Cloud-shaped speech endpoint: bearer admission, one ready line, then whatever the script says. */
@@ -95,6 +96,7 @@ async function speechEndpoint(script: (wire: ServerWire, open: Record<string, un
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1_048_576 })
   const received: Buffer[] = []
   server.on("upgrade", (request, socket, head) => {
+    if (request.headers.authorization === "Bearer elsewhere") { socket.end("HTTP/1.1 404 Not Offered\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"); socket.destroy(); return }
     if (request.headers.authorization !== "Bearer account") { socket.write("HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n"); socket.destroy(); return }
     assert.equal(request.url, "/api/inference/audio/stream")
     sockets.handleUpgrade(request, socket, head, wire => {
@@ -178,5 +180,6 @@ test("a speech stream ends on refusal, on a broken sequence and on its owner's a
   assert.match((aborted.events[0] as { error: Error }).error.message, /aborted/)
   stream.close() // idempotent after the end
   await assert.rejects(new RemoteSpeechStreams(`${endpoint.gateway}/audio/stream`, "stranger").open({ onEvent: () => {} }), (error: SpeechFault) => error.code === "speech_access_refused")
+  await assert.rejects(new RemoteSpeechStreams(`${endpoint.gateway}/audio/stream`, "elsewhere").open({ onEvent: () => {} }), (error: SpeechFault) => error.code === "speech_not_offered" && error instanceof LiveFault, "a Cloud that composes no stream is not unreachable: it does not offer one")
   assert.throws(() => new RemoteSpeechStreams("http://cloud.example/api/inference/audio/stream", "account"), /requires_https/)
 })

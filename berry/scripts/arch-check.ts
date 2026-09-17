@@ -57,7 +57,7 @@ const storage = "adapters/storage/"
 const computer = "adapters/computer/"
 const docker = `${computer}docker/`
 const browser = "adapters/browser/"
-for (const file of files("adapters/audio")) adapter(file, target => node(target) || utility(target) || target === "world/audio.ts" || target.startsWith("adapters/audio/") || (file === "adapters/audio/remote-speech.ts" && target === "ws"))
+for (const file of files("adapters/audio")) adapter(file, target => node(target) || utility(target) || target === "world/audio.ts" || target.startsWith("adapters/audio/") || (file === "adapters/audio/remote-speech.ts" && (target === "ws" || target === "model.ts")))
 adapter("adapters/media/pcm-pacer.ts", () => false)
 adapter("adapters/media/webrtc-road.ts", target => ["node:module", "node:perf_hooks", "werift", "opusscript", "world/media.ts", "adapters/media/pcm-pacer.ts"].includes(target) || utility(target))
 adapter("adapters/media/webrtc-worker.ts", target => ["node:worker_threads", "adapters/media/webrtc-road.ts"].includes(target) || utility(target))

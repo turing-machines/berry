@@ -22,4 +22,5 @@ if [[ ! -d cloud/node_modules ]]; then npm --prefix cloud ci --ignore-scripts; f
 npm --prefix clients/desktop run renderer
 # Saving a Cloud source (or rebuilding the public dist) stops the composition, keeps its data and starts it again in
 # place; the worker image is rebuilt only when its sources changed. Public runtime edits need `npm run build` first.
-exec node --env-file-if-exists=../.env cloud/scripts/dev-watch.ts "$@"
+# `scripts/dev-audio.sh start` writes cloud/.runtime/audio.env: the local acoustic and ASR workers Cloud composes.
+exec node --env-file-if-exists=../.env --env-file-if-exists=cloud/.runtime/audio.env cloud/scripts/dev-watch.ts "$@"

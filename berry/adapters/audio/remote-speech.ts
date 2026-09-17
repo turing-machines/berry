@@ -1,14 +1,12 @@
 import { randomUUID } from "node:crypto"
 import WebSocket from "ws"
 import { parseJson } from "../../utils/parse-json.cjs"
+import { LiveFault } from "../../model.ts"
 import { SPEECH_RATE, type SpeechStream, type SpeechStreamOptions, type SpeechStreams, type SpeechUtterance } from "../../world/audio.ts"
 import { ownerVoiceObservation } from "./remote.ts"
 
-/** A reviewed refusal from the remote side; its code is the whole message. */
-export class SpeechFault extends Error {
-  readonly code: string
-  constructor(code: string) { super(code); this.code = code }
-}
+/** A reviewed refusal from the remote side; its code is the whole message, and it travels a media wire as one. */
+export class SpeechFault extends LiveFault {}
 
 /** Sound waiting on the wire beyond this is a stalled stream, not a slow one: about thirty seconds. */
 const WIRE_CAPACITY = 1_048_576
@@ -59,7 +57,9 @@ class RemoteSpeechStream implements SpeechStream {
     this.#abort = () => this.#end(this.#model === undefined ? new SpeechFault("speech_unreachable") : new Error("speech stream aborted", { cause: options.signal?.reason }))
     // A Cloud that does not answer is a reviewed code the person can act on, not a private failure of the model.
     this.#timer = setTimeout(() => this.#end(new SpeechFault("speech_unreachable")), 30_000)
-    wire.on("unexpected-response", (_request, response) => this.#end(new SpeechFault(response.statusCode === 401 || response.statusCode === 403 ? "speech_access_refused" : `speech_http_${response.statusCode ?? 0}`)))
+    // A Cloud that composes no stream says 404: not offered, so the machine stops asking; a refused credential says so too.
+    wire.on("unexpected-response", (_request, response) => this.#end(new SpeechFault(response.statusCode === 404 ? "speech_not_offered"
+      : response.statusCode === 401 || response.statusCode === 403 ? "speech_access_refused" : `speech_http_${response.statusCode ?? 0}`)))
     wire.on("error", () => this.#end(this.#model === undefined ? new SpeechFault("speech_unreachable") : new Error("speech connection failed")))
     wire.on("close", () => this.#end(this.#model === undefined ? new SpeechFault("speech_unreachable") : new Error("speech connection closed")))
     wire.on("open", () => {

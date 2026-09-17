@@ -106,7 +106,11 @@ export abstract class MediaSocket<S extends MediaSession, R> {
         onAudio: pcm => { if (this.#configured && !this.#closing) this.#session?.input(pcm) },
         onClose: () => { void this.close(`${this.kind}_media_failed`) },
       })
-      void this.#open(request).catch(() => this.close(`${this.kind}_start_failed`))
+      void this.#open(request).catch(error => {
+        // A reviewed fault travels as its own code; any other cause stays in the log under the kind's start failure.
+        this.#logger?.warn(`${this.kind}.start_failed`, { error: error instanceof Error ? error.message : String(error) })
+        return this.close(error instanceof LiveFault ? error.code : `${this.kind}_start_failed`)
+      })
       return
     }
     if (message["type"] !== "signal" || !this.#peer || message["signal"] === undefined || ++this.#pending > 64) throw new Error("invalid media signal")
@@ -177,7 +181,8 @@ export abstract class MediaSocket<S extends MediaSession, R> {
       this.#earlyAudio = []
       this.#earlyBytes = 0
       const cleanup = await Promise.allSettled([
-        Promise.resolve().then(async () => (await this.#starting)?.close()),
+        // An owner that never began has nothing to close; its refusal was the start's own failure.
+        Promise.resolve().then(async () => (await this.#starting?.catch(() => undefined))?.close()),
         Promise.resolve().then(() => this.#peer?.close(drain)),
       ])
       const failed = cleanup.some(result => result.status === "rejected")
