@@ -44,10 +44,12 @@ that fixed historical snapshot, never the latest state.
 For calls, use a fixed execution head as source and existing history/load reads.
 
 When a captured recording closes or a voice call ends with words in it, the host
-itself sets an obligation that invokes `recording-summary` on the closed
-snapshot or `call-summary` on the call's head once the machine is idle; the
-summary then arrives as that invocation's result. Call the same routines
-yourself when the person asks about a recording or a call: `recording-summary`
-reads a recording's chunks with their speakers and gaps, `call-summary` a call's
-line; `summarize` remains for any other snapshot or head.
+itself launches `recording-summary` on the closed snapshot or `call-summary` on
+the call's head as an independent routine, with the transcript in its
+argument; the machine delivers the routine's words to the conversation as they
+stand, and they reach you as a `host:summaries` publication the person has
+already seen. Call the same routines yourself when the person asks about a
+recording or a call: without a transcript in the argument, `recording-summary`
+reads a recording's chunks with their speakers and gaps and `call-summary` a
+call's line; `summarize` remains for any other snapshot or head.
 Summary results are new values with evidence references, not rewritten history.

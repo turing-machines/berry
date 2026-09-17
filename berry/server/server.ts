@@ -75,6 +75,9 @@ type RuntimePort = Readonly<{
   updating?: boolean
   reset(): Promise<void>
   media?: MediaPeers
+  /** Whether a session launched on this target is the host's own routine, whose words it delivers to the feed: no chip
+   * and no listing for it. */
+  hostRoutine?(target: Address): boolean
   /** Whether the composition can transcribe a microphone into a recording; absent means as `startRecording` says. */
   recordingOffered?: boolean
   /** What the machine's generations have cost, and the budget they stand under. */
@@ -742,12 +745,14 @@ export class BerryServer {
   #sessions() {
     const memory = { get: (address: Address) => this.#world.read(address) }
     const callName = (this.#options.runtime ?? this.#options.calls)?.callName
-    return this.#world.sessions().map(session => {
+    return this.#world.sessions().flatMap(session => {
       const origin = readEvent(memory, session.sessid)
       if (origin.kind !== "origin") throw new Error("session sessid must name its origin")
+      // The host's own routines are no session of the person's: their words reach the feed as the host's publication.
+      if (this.#options.runtime?.hostRoutine?.(origin.target)) return []
       const name = readContextDescriptor(memory, origin.target).name
-      return { sessid: session.sessid.toString(), head: session.head.toString(), name, status: session.status, busy: session.busy,
-        ...(callName !== undefined && name === callName ? { call: true as const } : {}), ...sessionSpan(memory, session.head) }
+      return [{ sessid: session.sessid.toString(), head: session.head.toString(), name, status: session.status, busy: session.busy,
+        ...(callName !== undefined && name === callName ? { call: true as const } : {}), ...sessionSpan(memory, session.head) }]
     })
   }
 

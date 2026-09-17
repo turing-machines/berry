@@ -1,39 +1,129 @@
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorAt } from "../processor/context-descriptor.ts"
+import { appendValue } from "../processor/invocation.ts"
+import { decodeContent, readEvent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
+import { errorMessage } from "../utils/errors.cjs"
+import { decodeJson, isJsonObject } from "../utils/json.ts"
 import type { Logger } from "../utils/log.ts"
+import { RecordedValues } from "../world/recorded-values.ts"
 import type { Timers } from "../world/timers.ts"
+import type { World } from "../world/world.ts"
 
-/** What a media session asks for when it ends: its kind's summary routine on one fixed source. */
-export type SummaryRequest = (source: Address, named?: Readonly<Record<string, string>>) => Promise<void>
+/** The via of the host's summary publications on the root line: what the feed shows as Berry's own words. */
+export const SUMMARIES_VIA = "host:summaries"
+export type SummaryRoutine = "recording-summary" | "call-summary"
+const SUMMARY_ROUTINES: readonly string[] = ["recording-summary", "call-summary"]
 
-/** The host asks for a summary the way the seed says to: an obligation set for now that invokes the kind's
- * routine on the fixed source once the machine is idle, durable across a restart and retried while the root is
- * busy, by the timer law. The parent never reads the transcript: the routine reads it in its own frame, and only
- * its result comes back to the parent as the invocation's. The routines are the seed's, found by name where the
- * root stands now; the host holds no word of what they say. */
+/** What a media session hands over when it ends: the fixed source the summary's link names, the transcript as lines
+ * the routine reads in its argument, when the capture began, and whatever else the link needs. */
+export type SummaryRequest = (request: Readonly<{ source: Address; transcript: readonly string[]; began?: string; named?: Readonly<Record<string, string>> }>) => Promise<void>
+
+/** How much transcript the routine's argument carries. A longer one is cut, and the argument names where the unread
+ * part begins; the timer's retained value bounds the whole action above this. */
+export const TRANSCRIPT_BYTES = 48 * 1024
+
+const clock = (seconds: number): string => {
+  const whole = Math.max(0, Math.round(seconds))
+  const hours = Math.floor(whole / 3600), minutes = Math.floor(whole % 3600 / 60), rest = whole % 60
+  return `${hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}` : minutes}:${String(rest).padStart(2, "0")}`
+}
+
+/** One transcript line the way every media session spells it and the routines read it: an offset from the start
+ * when the capture has a clock, who spoke, their words on one line. */
+export const spokenLine = (who: string, text: string, offsetSeconds?: number): string =>
+  `${offsetSeconds === undefined ? "" : `${clock(offsetSeconds)} `}${who}: ${text.replace(/\s+/g, " ").trim()}`
+
+/** A span the machine heard but could not transcribe, with its reason. */
+export const unheardLine = (reason: string, fromSeconds: number, toSeconds: number): string =>
+  `${clock(Math.floor(fromSeconds))}–${clock(Math.ceil(toSeconds))} [not heard: ${reason}]`
+
+/** The transcript the argument carries: the first lines up to the budget, and where the unread part begins. */
+export const clipTranscript = (lines: readonly string[], bytes = TRANSCRIPT_BYTES): Readonly<{ transcript: readonly string[]; unread?: string }> => {
+  let used = 0
+  for (const [at, line] of lines.entries()) {
+    used += Buffer.byteLength(line) + 4
+    if (used > bytes) return { transcript: lines.slice(0, at), unread: `line ${at + 1} of ${lines.length}, ${line.slice(0, 48)}` }
+  }
+  return { transcript: lines }
+}
+
+/** A finished call's line as transcript lines, oldest first: the person's own inputs and Berry's spoken replies. The
+ * setup argument at the origin is quoted earlier conversation, and the machine's own events are not speech. */
+export const lineTranscript = (memory: Memory, head: Address, who: Readonly<{ user: string; assistant: string }> = { user: "you", assistant: "Berry" }): string[] => {
+  const lines: string[] = []
+  let cursor: Address | undefined = head
+  for (let steps = 0; cursor !== undefined && steps < 16_384; steps++) {
+    const event = readEvent(memory, cursor)
+    if (event.kind === "origin" || event.kind === "frame") break
+    const parts = event.kind === "input" && event.source !== "machine" ? event.content : event.kind === "output" && event.source !== "machine" ? event.items : []
+    const text = parts.flatMap(part => part.kind === "text" ? [part.text] : []).join(" ")
+    if (text.trim() !== "") lines.push(spokenLine(event.kind === "input" ? who.user : who.assistant, text))
+    cursor = "predecessor" in event ? event.predecessor : undefined
+  }
+  return lines.reverse()
+}
+
+/** The words a returned computation ended with, or nothing when it ended without any. */
+const returnedText = (memory: Memory, head: Address): string | undefined => {
+  let cursor: Address | undefined = head
+  for (let steps = 0; cursor !== undefined && steps < 256; steps++) {
+    const event = readEvent(memory, cursor)
+    if (event.kind === "return") {
+      const block = memory.get(event.value)
+      if (block === undefined) return undefined
+      try {
+        const text = decodeContent(block).flatMap(part => part.kind === "text" ? [part.text] : []).join("\n").trim()
+        return text === "" ? undefined : text
+      } catch { return undefined }
+    }
+    if (event.kind === "origin" || event.kind === "frame") return undefined
+    cursor = "predecessor" in event ? event.predecessor : undefined
+  }
+  return undefined
+}
+
+type SummaryWorld = Pick<World, "head" | "read" | "sessions" | "publish" | "subscribe">
+
+/** The host asks for a summary the way the seed says to: an obligation set for now that launches the kind's routine
+ * as an independent computation, with the transcript in its argument, durable across a restart and retried while
+ * the machine is full, by the timer law. The root line is never occupied: no invocation stands on it and no
+ * generation of the root waits for the routine. When the routine returns, its words go to the root line as the
+ * host's publication, which the feed shows as Berry's message, notices carry, and the root reads as evidence that
+ * wakes nothing. The routines are the seed's, found by name where the root stands now; the host holds no word of
+ * what they say, and the routine's session is the host's own, no chip and no listing for it. */
 export class Summaries {
   readonly #memory: Memory
+  readonly #world: () => SummaryWorld
   readonly #timers: Timers
   readonly #root: () => Address | undefined
   readonly #utcNow: () => string
   readonly #logger: Logger | undefined
+  readonly #records: RecordedValues
+  #delivering: Promise<void> = Promise.resolve()
+  #unsubscribe: (() => void) | undefined
 
-  constructor(memory: Memory, timers: Timers, root: () => Address | undefined, utcNow: () => string, logger?: Logger) {
+  constructor(memory: Memory, world: () => SummaryWorld, timers: Timers, root: () => Address | undefined, utcNow: () => string, logger?: Logger) {
     this.#memory = memory
+    this.#world = world
     this.#timers = timers
     this.#root = root
     this.#utcNow = utcNow
     this.#logger = logger
+    this.#records = new RecordedValues(memory, SUMMARIES_VIA)
   }
 
   /** The request a kind of media session makes at its end. */
-  of(routine: "recording-summary" | "call-summary"): SummaryRequest {
-    return async (source, named = {}) => {
+  of(routine: SummaryRoutine): SummaryRequest {
+    return async ({ source, transcript, began, named = {} }) => {
       const target = this.routine(routine)
       if (target === undefined) { this.#logger?.warn("summary.unavailable", { routine, source: source.toString() }); return }
-      await this.#timers.set(this.#utcNow(), { kind: "invoke", tool: reference(target), args: { ...named, source: reference(source) } })
+      const clipped = clipTranscript(transcript)
+      await this.#timers.set(this.#utcNow(), { kind: "launch", tool: reference(target), args: {
+        ...named, source: reference(source), ...(began === undefined ? {} : { began }),
+        transcript: [...clipped.transcript], ...(clipped.unread === undefined ? {} : { unread: clipped.unread }),
+      } })
     }
   }
 
@@ -53,5 +143,52 @@ export class Summaries {
       pending.push(...descriptor.tools, ...(this.#memory.get(descriptor.system)?.edges ?? []))
     }
     return undefined
+  }
+
+  /** Whether a computation launched on this target is a summary routine: the host's own, its words delivered here. */
+  owns(target: Address): boolean {
+    const descriptor = contextDescriptorAt(this.#memory, target)
+    return descriptor !== undefined && SUMMARY_ROUTINES.includes(descriptor.name)
+  }
+
+  /** Deliver what has returned, now and at every head the world commits, until stopped. */
+  start(): void {
+    this.stop()
+    this.#unsubscribe = this.#world().subscribe(() => { this.#schedule() })
+    this.#schedule()
+  }
+
+  stop(): void {
+    this.#unsubscribe?.()
+    this.#unsubscribe = undefined
+  }
+
+  #schedule(): void {
+    this.#delivering = this.#delivering.then(() => this.deliver()).catch(error => { this.#logger?.warn("summary.deliver", { error: errorMessage(error) }) })
+  }
+
+  /** Every summary routine that has returned and was not delivered yet: its words go to the root line once. */
+  async deliver(): Promise<void> {
+    const world = this.#world()
+    for (const session of world.sessions().slice(1)) {
+      if (session.status !== "terminal") continue
+      let origin
+      try { origin = readEvent(this.#memory, session.sessid) } catch { continue }
+      if (origin.kind !== "origin" || !this.owns(origin.target)) continue
+      const id = session.sessid.toString()
+      if (this.#records.at(world.head).has(id)) continue
+      const routine = contextDescriptorAt(this.#memory, origin.target)!.name
+      const text = returnedText(this.#memory, session.head)
+      let source: string | undefined
+      try {
+        const args = decodeJson(this.#memory.get(origin.argument)!.data())
+        if (isJsonObject(args) && typeof args["source"] === "string") source = args["source"]
+      } catch { /* An argument that is no object names no source. */ }
+      await world.publish(SUMMARIES_VIA, head => this.#records.at(head).has(id) ? undefined : {
+        value: appendValue(this.#memory, { id, routine, ...(source === undefined ? {} : { source }), ...(text === undefined ? { failed: true } : { text }) }),
+      })
+      if (text === undefined) this.#logger?.warn("summary.empty", { routine, session: id })
+      else this.#logger?.info("summary.delivered", { routine, session: id, characters: text.length })
+    }
   }
 }

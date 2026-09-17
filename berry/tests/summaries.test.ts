@@ -15,7 +15,9 @@ import type { Context } from "../model.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { reference } from "../processor/references.ts"
-import { Summaries } from "../composition/summaries.ts"
+import { Summaries, clipTranscript, spokenLine, unheardLine } from "../composition/summaries.ts"
+import { Conversation } from "../server/conversation.ts"
+import { noticeBody } from "../server/notices.ts"
 
 const NOW = Date.parse("2026-09-17T12:00:00Z")
 const descriptor = (memory: Memory, name: string, tools: readonly Address[] = [], skills: readonly Address[] = []) => {
@@ -28,7 +30,9 @@ const until = async (condition: () => boolean) => {
   throw new Error("condition timed out")
 }
 
-test("a summary is an obligation the host sets for now: the kind's routine runs in its own frame on the fixed source, and its result comes back to the root", async t => {
+const words = (context: Context) => context.messages.flatMap(message => message.content.flatMap(part => part.kind === "text" ? [part.text] : [])).join("\n")
+
+test("a summary is the host's own routine: launched on its own line with the transcript in its argument, its words delivered to the feed as Berry's, the root never woken", async t => {
   const memory = volatileMemory(), heads = new VolatileHead()
   let world!: World, now = NOW
   const callbacks = new Set<() => void>()
@@ -42,20 +46,33 @@ test("a summary is an obligation the host sets for now: the kind's routine runs 
   const machine = new Machine({ memory, heads, resultBytes: 16000, tools: [timers], model: target => ({ generate: async context => {
     const name = readContextDescriptor(memory, target).name
     turns.push({ name, context })
-    if (name === "recording-summary") return ScriptedModel.say(`Summary of ${context.argument?.text ?? "?"}`)
-    return ScriptedModel.say(/Summary of/.test(JSON.stringify(context.messages)) ? "Here is your summary." : "Done")
+    if (name === "recording-summary") {
+      const argument = JSON.parse(context.argument!.text) as { transcript: string[] }
+      return ScriptedModel.say(`Summary of ${argument.transcript.join(" | ")}`)
+    }
+    return ScriptedModel.say("Done")
   } }) })
   await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   world = new World(machine, { maxSteps: 20 })
   t.after(() => world.shutdown())
-  const summaries = new Summaries(memory, timers, () => root, () => new Date(now).toISOString())
+  // The root has answered its argument and returned, the way it stands between a person's messages.
+  await world.resume()
+  const summaries = new Summaries(memory, () => world, timers, () => root, () => new Date(now).toISOString())
+  t.after(() => summaries.stop())
   assert.equal(summaries.routine("recording-summary")?.toString(), recordingSummary.toString())
   assert.equal(summaries.routine("call-summary")?.toString(), callSummary.toString(), "a routine behind a named skill is found too")
   assert.equal(summaries.routine("root"), undefined, "the root is no routine of itself")
   assert.equal(summaries.routine("absent"), undefined)
+  assert.equal(summaries.owns(recordingSummary), true)
+  assert.equal(summaries.owns(callSummary), true)
+  assert.equal(summaries.owns(root), false, "the root is nobody's routine")
+  summaries.start()
+  await until(() => !world.busy)
+  const rootTurns = turns.filter(turn => turn.name === "root").length
   const source = appendValue(memory, { status: "closed", count: 2 })
   const session = reference(appendValue(memory, { call: "fixture" }))
-  await summaries.of("recording-summary")(source, { session })
+  const transcript = ["0:00 you: Let us fix the roof first", "0:07 someone: The quote comes on Monday"]
+  await summaries.of("recording-summary")({ source, transcript, began: "2026-09-17T11:50:00.000Z", named: { session } })
   const pending = timers.pending()
   assert.equal(pending.length, 1)
   assert.equal(pending[0]!.at, new Date(now).toISOString())
@@ -63,17 +80,43 @@ test("a summary is an obligation the host sets for now: the kind's routine runs 
   for (const callback of [...callbacks]) callback()
   await until(() => turns.some(turn => turn.name === "recording-summary"))
   const frame = turns.find(turn => turn.name === "recording-summary")!
-  const named = JSON.parse(frame.context.argument!.text) as { source: string }
-  assert.ok(reference(source).startsWith(named.source) && named.source.length >= 19, "the routine reads the fixed source the host named, in the window's own spelling")
-  assert.equal(JSON.parse(frame.context.argument!.text).session.length >= 19, true, "what else the owner named rides along")
-  // The root reads the invocation the machine initiated and its result in its own window; the transcript never.
-  const words = (context: Context) => context.messages.flatMap(message => message.content.flatMap(part => part.kind === "text" ? [part.text] : [])).join("\n")
-  await until(() => turns.some(turn => turn.name === "root" && /Summary of/.test(words(turn.context))))
-  const reply = turns.find(turn => turn.name === "root" && /Summary of/.test(words(turn.context)))!
-  assert.match(words(reply.context), /Machine initiated these invocations/, "the root reads it as an invocation the machine initiated, with its result")
-  assert.equal(timers.pending().length, 0)
+  const named = JSON.parse(frame.context.argument!.text) as { source: string; session: string; began: string; transcript: string[]; unread?: string }
+  assert.ok(reference(source).startsWith(named.source) && named.source.length >= 19, "the routine names the fixed source the host gave, in the window's own spelling")
+  assert.deepEqual(named.transcript, transcript, "the transcript stands in the argument: nothing to load")
+  assert.equal(named.began, "2026-09-17T11:50:00.000Z")
+  assert.equal(named.unread, undefined)
+  assert.ok(named.session.length >= 19, "what else the owner named rides along")
+  // The routine's words reach the feed as Berry's own message, a notice carries them, and the root never generated.
+  const delivered = () => new Conversation(world).page(world.head).messages.filter(message => message.role === "assistant" && message.origin?.via === "host:summaries")
+  await until(() => delivered().length === 1)
+  const [message] = delivered()
+  assert.deepEqual(message!.content, [{ kind: "text", text: `Summary of ${transcript.join(" | ")}` }])
+  assert.match(noticeBody(message!) ?? "", /^Summary of/)
   await until(() => !world.busy)
-  const none = new Summaries(memory, timers, () => undefined, () => new Date(now).toISOString())
-  await none.of("call-summary")(source)
+  assert.equal(turns.filter(turn => turn.name === "root").length, rootTurns, "the root line was never occupied: no invocation on it, no generation of it")
+  assert.ok(!turns.some(turn => /Machine initiated these invocations/.test(words(turn.context))))
+  assert.equal(timers.pending().length, 0)
+  await summaries.deliver()
+  assert.equal(delivered().length, 1, "a delivery is made once")
+  const sessions = world.sessions().slice(1)
+  assert.equal(sessions.length, 1, "the routine ran as a session of its own")
+  assert.equal(sessions[0]!.status, "terminal")
+  const window = world.compile()
+  assert.ok(window.messages.some(entry => entry.role === "user" && "source" in entry && entry.source === "machine"
+    && entry.content.some(part => part.kind === "data" && Buffer.from(part.data).toString("utf8").includes("Summary of"))), "the root reads the delivered summary as the machine's evidence, and nothing woke it")
+  const none = new Summaries(memory, () => world, timers, () => undefined, () => new Date(now).toISOString())
+  await none.of("call-summary")({ source, transcript: [] })
   assert.equal(timers.pending().length, 0, "without a root there is no routine and no obligation")
+})
+
+test("transcript lines are spelled one way for every media session, and a transcript that does not fit is cut where the argument says", () => {
+  assert.equal(spokenLine("you", "  Let us   fix the roof\nfirst ", 65), "1:05 you: Let us fix the roof first")
+  assert.equal(spokenLine("Berry", "Sure"), "Berry: Sure")
+  assert.equal(spokenLine("someone", "later", 3725), "1:02:05 someone: later")
+  assert.equal(unheardLine("inference_unavailable", 1, 1.875), "0:01–0:02 [not heard: inference_unavailable]")
+  const lines = ["0:00 you: one", "0:05 you: two", "0:09 you: three"]
+  assert.deepEqual(clipTranscript(lines), { transcript: lines })
+  const cut = clipTranscript(lines, 40)
+  assert.deepEqual(cut.transcript, ["0:00 you: one", "0:05 you: two"])
+  assert.equal(cut.unread, "line 3 of 3, 0:09 you: three")
 })

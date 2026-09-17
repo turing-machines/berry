@@ -8,7 +8,7 @@ import type { AudioRates } from "../world/media.ts"
 import type { Recording, RecordingOptions } from "../world/recording.ts"
 import type { Recordings } from "../world/recordings.ts"
 import { MediaSessions } from "./media-sessions.ts"
-import type { SummaryRequest } from "./summaries.ts"
+import { spokenLine, unheardLine, type SummaryRequest } from "./summaries.ts"
 
 /** The source a captured recording names in its metadata; the model's own recordings name what they like. */
 export const CAPTURE_SOURCE = "microphone"
@@ -55,7 +55,7 @@ export class Recorders extends MediaSessions<BoundRecording, RecordingOptions> {
     const manifest = this.#value(await this.#recordings.open({ source: CAPTURE_SOURCE, began, rate: SPEECH_RATE }))
     const id = manifest?.["id"]
     if (typeof id !== "string") throw new Error("recording manifest has no identity")
-    const recording = new BoundRecording(this.#recordings, id, options, this.#utcNow, released, this.#logger, this.#summarize)
+    const recording = new BoundRecording(this.#recordings, id, began, options, this.#utcNow, released, this.#logger, this.#summarize)
     try { await recording.open(this.#speech!) }
     catch (error) {
       await this.#recordings.close(id, undefined, undefined, this.#utcNow()).catch(() => undefined)
@@ -94,6 +94,9 @@ class BoundRecording implements Recording {
   readonly #released: () => void
   readonly #logger: Logger | undefined
   readonly #summarize: SummaryRequest | undefined
+  readonly #began: string
+  /** The transcript as the summary reads it: one line per chunk, in the capture's sequence. */
+  readonly #lines: string[] = []
   readonly #timer: ReturnType<typeof setTimeout> | undefined
   #resolveReady!: (rates: AudioRates) => void
   #rejectReady!: (error: Error) => void
@@ -105,9 +108,10 @@ class BoundRecording implements Recording {
   #ending: Promise<boolean> | undefined
   #streamEnded = false
 
-  constructor(recordings: Recordings, id: string, options: RecordingOptions, utcNow: () => string, released: () => void, logger: Logger | undefined, summarize: SummaryRequest | undefined) {
+  constructor(recordings: Recordings, id: string, began: string, options: RecordingOptions, utcNow: () => string, released: () => void, logger: Logger | undefined, summarize: SummaryRequest | undefined) {
     this.#recordings = recordings
     this.id = id
+    this.#began = began
     this.#options = options
     this.#utcNow = utcNow
     this.#released = released
@@ -146,8 +150,12 @@ class BoundRecording implements Recording {
       // Sound the recognizer heard nothing in, a residue of echo or noise, is no chunk: nothing was said.
       if (text.trim() === "") return
       const evidence = owner === undefined ? undefined : { ...owner, ...("model" in owner && owner.model !== undefined ? { model: digest(owner.model) } : {}) }
+      this.#lines.push(spokenLine(owner?.label === "owner" ? "you" : owner?.label === "other" ? "someone" : "unknown voice", text, start / SPEECH_RATE))
       this.#append({ kind: "utterance", start, end, text, model: digest(model), ...(evidence === undefined ? {} : { owner: evidence as unknown as Json }) })
-    } else if (event.kind === "dropped") this.#append({ kind: "gap", start: event.start, end: event.end, reason: event.reason })
+    } else if (event.kind === "dropped") {
+      this.#lines.push(unheardLine(event.reason, event.start / SPEECH_RATE, event.end / SPEECH_RATE))
+      this.#append({ kind: "gap", start: event.start, end: event.end, reason: event.reason })
+    }
     else {
       this.#streamEnded = true
       this.#resolveFlushed()
@@ -181,8 +189,9 @@ class BoundRecording implements Recording {
       await this.#chain
       try {
         const closed = await this.#recordings.close(this.id, undefined, undefined, this.#utcNow())
-        // A recording with words asks for its summary once it is closed: this fixed snapshot, never a live one.
-        if (this.#sequence > 0 && this.#summarize !== undefined) await this.#summarize(closed)
+        // A recording with words asks for its summary once it is closed: this fixed snapshot, never a live one, with
+        // its transcript in the request so the routine reads no chunk.
+        if (this.#sequence > 0 && this.#summarize !== undefined) await this.#summarize({ source: closed, transcript: this.#lines, began: this.#began })
       } catch (cause) { this.#logger?.warn("recording.close", { recording: this.id, error: cause instanceof Error ? cause.message : String(cause) }) }
       this.#released()
       try { this.#options.onEvent({ kind: "end", ...(error === undefined ? {} : { error }) }) } catch { /* An ended observer cannot retain the capture. */ }

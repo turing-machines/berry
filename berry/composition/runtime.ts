@@ -132,6 +132,7 @@ class Runtime {
   readonly liveModelNames: readonly string[]
   readonly #calls: LiveCalls
   readonly #recorders: Recorders
+  readonly #summaries: Summaries
   readonly #factory: Pick<ModelFactory, "create"> & Partial<LiveModels>
   readonly #computerTools: ComputerTools
   readonly computer: Computer
@@ -428,13 +429,15 @@ class Runtime {
       redact: this.redactor,
     })
     this.liveModelNames = this.#factory.openLive === undefined ? [] : catalog.names("live")
-    // A media session that ends asks for its kind's summary through the timer law: the seed's routine, invoked on
-    // the fixed source once the machine is idle, its result the root's to read. The routines are read where the
-    // root stands now, so a context update changes them and not this composition.
-    const summaries = new Summaries(memory, this.timers, () => {
+    // A media session that ends asks for its kind's summary through the timer law: the seed's routine launched as an
+    // independent computation with the transcript in its argument, its words delivered to the root line as the
+    // host's publication once it returns. The routines are read where the root stands now, so a context update
+    // changes them and not this composition.
+    const summaries = new Summaries(memory, () => this.world, this.timers, () => {
       const registers = this.world.execution()?.registers
       return registers === undefined ? undefined : contextInvocation(memory, registers).target
     }, () => new Date().toISOString(), this.logger)
+    this.#summaries = summaries
     this.#calls = new LiveCalls(memory, this.world, voice, this.#factory.openLive === undefined ? undefined : {
       openLive: (name, options) => this.#factory.openLive!(name, options),
     }, summaries.of("call-summary"))
@@ -443,6 +446,7 @@ class Runtime {
       // The record is the meter's source: what every session's line already cost is folded once, at birth.
       this.meter.seed(memory, this.world.sessions().map(session => session.head))
       await Promise.all([retained, this.#computerTools.revived, this.#calls.recover(), this.#recorders.recover()])
+      this.#summaries.start()
       this.#recall = await SemanticIndex.start({
         source: {
           identity: this.world.sessions()[0]!.sessid.toString(),
@@ -465,6 +469,8 @@ class Runtime {
   }
 
   get callName(): string { return this.#calls.name }
+  /** Whether a session on this target is the host's own summary routine, whose words the host delivers to the feed. */
+  hostRoutine(target: Address): boolean { return this.#summaries.owns(target) }
 
   startCall(options: CallOptions): Promise<Call> {
     if (!this.liveModelNames.includes(options.model)) throw new Error("live model is unavailable in this composition")
@@ -488,6 +494,7 @@ class Runtime {
   async shutdown(force = false): Promise<void> {
     await this.timers.close()
     await this.#recall?.close()
+    this.#summaries.stop()
     await this.#calls.shutdown()
     await this.#recorders.shutdown()
     await this.world.shutdown()
@@ -639,6 +646,7 @@ export class Composition {
   }
   select(name: string): void { if (this.resetting || this.updating) throw new Error("machine is unavailable"); this.#current.select(name) }
   get callName(): string { return this.#current.callName }
+  hostRoutine(target: Address): boolean { return this.#current.hostRoutine(target) }
 
   startCall(options: CallOptions): Promise<Call> {
     if (this.#closed || this.resetting || this.updating) throw new Error("machine is unavailable")

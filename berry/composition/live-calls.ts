@@ -11,7 +11,7 @@ import { contextInvocation, type Registers } from "../processor/registers.ts"
 import type { World } from "../world/world.ts"
 import { callHistory } from "./call-history.ts"
 import { MediaSessions } from "./media-sessions.ts"
-import type { SummaryRequest } from "./summaries.ts"
+import { lineTranscript, type SummaryRequest } from "./summaries.ts"
 
 export type LiveModels = Readonly<{
   openLive(name: string, options: LiveOptions): Promise<LiveSession>
@@ -199,7 +199,9 @@ class BoundCall implements Call, Model {
       if (this.#words > 0 && this.#summarize !== undefined) {
         let source = head
         try { source = this.#world.execution(this.identity)?.registers.head ?? head } catch { /* A stopped world keeps the head it had. */ }
-        await this.#summarize(source, { session: this.sessid }).catch(() => undefined)
+        let transcript: string[] = []
+        try { transcript = lineTranscript(this.#memory, source) } catch { /* A stopped world hands over no transcript. */ }
+        await this.#summarize({ source, transcript, named: { session: this.sessid } }).catch(() => undefined)
       }
       return finished
     })

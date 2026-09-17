@@ -17,6 +17,7 @@ import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { decodeJson, jsonObject } from "../utils/json.ts"
 import { Recorders, CAPTURE_SOURCE } from "../composition/recorders.ts"
+import type { SummaryRequest } from "../composition/summaries.ts"
 import { Conversation, recordingsAt, resolveRecording, transcriptPage } from "../server/conversation.ts"
 
 const descriptor = (memory: Memory, name: string, tools: readonly Address[] = []) => {
@@ -50,8 +51,8 @@ async function fixture() {
   } }
   let clock = 0
   const utcNow = () => new Date(Date.UTC(2026, 8, 17, 12, 0, clock++)).toISOString()
-  const summaries: string[] = []
-  const recorders = new Recorders(recordings, speech, address => world.read(address), utcNow, undefined, async source => { summaries.push(source.toString()) })
+  const summaries: Parameters<SummaryRequest>[0][] = []
+  const recorders = new Recorders(recordings, speech, address => world.read(address), utcNow, undefined, async request => { summaries.push(request) })
   const events: LiveEvent[] = []
   return { memory, world, recordings, recorders, speech, streams, events, summaries, onEvent: (event: LiveEvent) => { events.push(event) },
     manifest: (id: string) => recordingsAt(world).find(recording => recording.id === id)!,
@@ -93,7 +94,10 @@ test("a recording session opens one captured recording, appends every settled ut
   assert.equal(done.status, "closed")
   assert.equal(done.count, 4, "words settled by the flush are chunks, not a loss; a wordless utterance is none")
   assert.equal(done.ended, "2026-09-17T12:00:01.000Z")
-  assert.deepEqual(f.summaries, [done.head], "a closed recording with words asks for its summary on its closed snapshot")
+  assert.equal(f.summaries.length, 1)
+  assert.equal(f.summaries[0]!.source.toString(), done.head, "a closed recording with words asks for its summary on its closed snapshot")
+  assert.equal(f.summaries[0]!.began, "2026-09-17T12:00:00.000Z")
+  assert.deepEqual(f.summaries[0]!.transcript, ["0:00 you: Первое слово.", "0:01–0:02 [not heard: inference_unavailable]", "0:02 unknown voice: Второе.", "0:04 unknown voice: Последнее."], "with the transcript as lines, so the routine loads no chunk")
   const listed = recordingsAt(f.world)
   assert.equal(resolveRecording(f.world, listed, done.id)?.id, done.id, "by id")
   assert.equal(resolveRecording(f.world, listed, `sha256:${done.head}`)?.id, done.id, "by the snapshot the summary names")

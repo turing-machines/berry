@@ -11,7 +11,7 @@ import { LiveCalls, type LiveModels } from "../composition/live-calls.ts"
 import { callHistory } from "../composition/call-history.ts"
 import { Machine } from "../machine.ts"
 import { edgeSet } from "../memory/block.ts"
-import type { Address } from "../memory/address.ts"
+import type { SummaryRequest } from "../composition/summaries.ts"
 import { exportBundle } from "../memory/bundle.ts"
 import type { Context, Generation, LiveEvent, LiveOptions, LiveSession, Model } from "../model.ts"
 import { LiveFault } from "../model.ts"
@@ -65,8 +65,8 @@ const fixture = async (models?: LiveModels, rootModel: Model = { generate: async
   })
   await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const world = new World(machine, { maxSteps: 100 })
-  const summaries: Readonly<{ source: Address; named?: Readonly<Record<string, string>> }>[] = []
-  calls = new LiveCalls(memory, world, voice, models, async (source, named) => { summaries.push({ source, ...(named === undefined ? {} : { named }) }) })
+  const summaries: Parameters<SummaryRequest>[0][] = []
+  calls = new LiveCalls(memory, world, voice, models, async request => { summaries.push(request) })
   return { memory, world, calls, machine, heads, voice, summaries }
 }
 
@@ -101,6 +101,7 @@ test("redial receives recent chat and spoken history from the graph as setup, wi
     await first.close()
     assert.equal(f.summaries.length, 1, "a call with the person's words asks for its summary when it ends")
     assert.equal(f.summaries[0]!.named?.session, first.sessid, "and names its session for the link")
+    assert.deepEqual(f.summaries[0]!.transcript, ["you: Remember our northern site decision", "Berry: We chose the northern site"], "with the call's own words as lines")
     await f.world.resume()
     const second = (await f.calls.start({ model: "test", onEvent: () => {} }))
     await second.ready

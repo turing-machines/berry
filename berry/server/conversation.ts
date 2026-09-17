@@ -100,6 +100,16 @@ export class Conversation {
       cursor = event.kind === "origin" ? undefined : event.predecessor
     }
     if (cursor !== undefined) beyond = true
+    // A summary the host delivered: its publication on the root line carries the routine's words, Berry's own.
+    const delivered = (event: Event): Readonly<{ address: string; text: string }> | undefined => {
+      if (event.kind !== "input" || event.source !== "machine" || event.origin?.via !== "host:summaries" || event.content.length !== 1 || event.content[0]!.kind !== "data") return undefined
+      const block = this.#world.read(event.content[0]!.address)
+      if (block === undefined) return undefined
+      try {
+        const value = decodeJson(block.data())
+        return isJsonObject(value) && typeof value["text"] === "string" && value["text"].trim() !== "" ? { address: event.content[0]!.address.toString(), text: value["text"] } : undefined
+      } catch { return undefined }
+    }
     const messages: (WireMessage & Readonly<{ id: string; time?: string }>)[] = []
     const owned = new Map<string, Set<string>>()
     const launches = new Set<string>()
@@ -157,7 +167,9 @@ export class Conversation {
         }
       } else if (event.kind === "input" && event.source === "machine") {
         const recording = opening(event)
+        const summary = recording === undefined ? delivered(event) : undefined
         if (recording !== undefined) add(address, { role: "user", source: "machine", content: [], recording })
+        else if (summary !== undefined) add(address, { role: "assistant", address: summary.address, content: [{ kind: "text", text: summary.text }], ...(event.origin === undefined ? {} : { origin: event.origin }) })
       } else if (event.kind === "input" && event.source !== "machine") add(address, { role: "user", address: (event.contentAddress ?? address).toString(),
         ...(event.origin === undefined ? {} : { origin: event.origin }), ...(event.wake === undefined ? {} : { wake: event.wake }),
         content: content(event.content) })
