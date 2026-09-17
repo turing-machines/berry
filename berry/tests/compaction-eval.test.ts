@@ -31,7 +31,7 @@ test("compaction oracle reads approval objects and worker receipts without accep
 
 test("compaction artifact evaluation grants its reference without disclosing the expected record", () => {
   const memory = volatileMemory()
-  const seed = ((source) => compileSeed(source, "shell", seedOffer(source)))(readSource(new URL("../seed", import.meta.url).pathname))
+  const seed = ((source) => compileSeed(source, "main", seedOffer(source)))(readSource(new URL("../seed", import.meta.url).pathname))
   const fixture = prepareCompaction(memory, seed, "artifact")
   const processor = new Processor(memory, { resultBytes: 4096 })
   const head = processor.origin(importBundle(memory, fixture.bundle), fixture.argument)

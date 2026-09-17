@@ -282,7 +282,7 @@ test("the seed language context receives the live development tools on demand", 
     model: () => model,
     tools: [build, ...files.tools],
   })
-  await machine.start(((source) => compileSeed(source, "shell", seedOffer(source, [build, ...files.tools])))(readSource(new URL("../seed", import.meta.url).pathname)), memory.append(encodeJson({}), []))
+  await machine.start(((source) => compileSeed(source, "main", seedOffer(source, [build, ...files.tools])))(readSource(new URL("../seed", import.meta.url).pathname)), memory.append(encodeJson({}), []))
   const result = await machine.run(8)
 
   assert.equal(result.steps, 5)

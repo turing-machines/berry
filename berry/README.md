@@ -52,7 +52,7 @@ final message + provider stop -> addressed caller result
 `build` links directly into the standing append-only Memory. It creates no
 runtime Bundle or descriptor registry. Equal sources derive the same root Address;
 an edit derives a new closure, and both versions remain callable while reachable.
-The seed's `shell` keeps `language` as a callable ContextDescriptor, the
+The seed's `main` (`seed/berry.md`) keeps `language` as a callable ContextDescriptor, the
 on-demand guide for developing context definitions. Shell, workflow and language list
 `computer-work`, `screen-work`, `routine-work` and `terminal-work` by description
 and load address. These are ordinary compiled descriptors, not a runtime kind.
@@ -95,7 +95,7 @@ caller history or Computer tools. They return ordinary JSON; the caller performs
 the proposed check or action and owns completion. Seed policy teaches when to
 call the relevant routine, without automatic scheduler hooks or repeated calls
 on unchanged evidence. The existing shared step/time bounds still apply.
-Seed definitions are compiled on every runtime start. If the installed shell
+Seed definitions are compiled on every runtime start. If the installed program
 has changed, Composition appends a context selection to the existing machine.
 Its next decision uses the new instructions and direct tools; history, files,
 session identity and already admitted invocations remain intact. An unchanged
@@ -808,7 +808,7 @@ each workspace starts with a passing but insufficient check and a false completi
 claim. The Model receives real Computer receipts and must inspect and repair the
 deliverable. Independent oracles run outside its conversation and workspace.
 It starts the same production `Composition` as Terminal-Bench, with the complete
-seed rooted at `shell`, real connected tools, normal scheduling and live Models
+seed rooted at `main`, real connected tools, normal scheduling and live Models
 for every frame. There is no reduced prompt, scripted first generation, forced
 fork, disabled routine or policy replacement. `EVAL_BASELINE_POLICY` is refused.
 `EVAL_DIR` and `EVAL_RUNS` select artifacts and repetitions; `EVAL_DEADLINE_S`
@@ -839,7 +839,7 @@ LOG=trace EVAL_WORKERS=100 npm run eval:stress -- minimax-m3 gpt-5.6-luna glm-5.
 ```
 
 `eval:catalog` is the standing proof of the model catalog: every request row
-runs the production `Composition` with the complete shell seed through the
+runs the production `Composition` with the complete seed through the
 basic capabilities an operator uses in the first minute — a word back, a value
 stored and loaded through the machine's own tools, a file written and read on
 the attached computer, a command run in its terminal, two independent calls
@@ -1043,7 +1043,7 @@ context contract, not a Processor rule that guesses dependencies or arithmetic.
 `eval:core` is deterministic and includes runtime source compilation followed
 by an addressed call and an addressed Computer tool that is never mistaken for
 a Model. `eval:processor` additionally exercises configured live models. The seed
-frontend compiles the explicit `shell` root and its direct OS ContextDescriptor
+frontend compiles the explicit `main` root (`seed/berry.md`, the language program's entry point) and its direct OS ContextDescriptor
 dependencies into the initial closed Bundle; source symbols and file locations
 do not enter runtime Memory. `eval:workflow` separately compiles the isolated
 `tests/fixtures/workflow` context and starts its `workflow` root in a fresh

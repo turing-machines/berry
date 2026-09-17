@@ -1,6 +1,6 @@
 ---
-name: shell
-description: Operate the Berry language machine.
+name: main
+description: The entry point of Berry, the language program, which operates the machine for the person.
 parameters:
   type: object
   additionalProperties: true

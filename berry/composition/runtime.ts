@@ -353,7 +353,7 @@ class Runtime {
     const offered: ReadonlyMap<string, ToolDefinition> = new Map([...offeredBy(connected), [WEB_SEARCH_DEFINITION.name, WEB_SEARCH_DEFINITION] as const])
     const source = readSource(join(ROOT, "seed"))
     const restored = heads.read() !== undefined
-    const bundle = compileSeed(options.returns === undefined ? source : withReturns(source, "shell", options.returns), "shell", offered)
+    const bundle = compileSeed(options.returns === undefined ? source : withReturns(source, "main", options.returns), "main", offered)
     const shell = importBundle(memory, bundle)
     this.#shell = shell
     try { new ContextBindings(memory, offered.values()).validate(shell) }

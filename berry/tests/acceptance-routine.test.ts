@@ -20,7 +20,7 @@ import { decodeJson } from "../utils/json.ts"
 test("acceptance is shared seed source; its clean frame reads addressed inputs and joins an ordinary result across cold replay", async () => {
   const source = readSource(new URL("../seed", import.meta.url).pathname)
   const memory = volatileMemory()
-  const root = importBundle(memory, compileSeed(source, "shell", seedOffer(source)))
+  const root = importBundle(memory, compileSeed(source, "main", seedOffer(source)))
   const shell = readContextDescriptor(memory, root)
   const routines = routinesOf(memory, shell)
   const reading = memory.get(shell.system)!.edges.find(address => readContextDescriptor(memory, address).name === "routine-work")!
@@ -79,7 +79,7 @@ test("production Composition boots the complete shell seed and shared routine te
     const head = importBundle(restored, composition.world.export())
     const origin = readEvent(restored, head)
     assert.ok(origin.kind === "origin")
-    assert.equal(readContextDescriptor(restored, origin.target).name, "shell")
+    assert.equal(readContextDescriptor(restored, origin.target).name, "main")
     const system = restored.get(readContextDescriptor(restored, origin.target).system)!
     assert.equal(system.edges.length, 9)
     for (const address of system.edges) {
