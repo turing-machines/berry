@@ -10,6 +10,14 @@ export type HeldMediaSession = Readonly<{
   began?: number
 }>
 export type MediaSessionSnapshot = Readonly<{ session?: HeldMediaSession; error?: string }>
+/** What a session says of itself where the client is not: the desktop's floating bar mirrors this through the shell. */
+export type MediaSessionMirror = Readonly<{ kind: "call" | "recording"; title: string; connectingWords: string; stopLabel: string; phase: "connecting" | "active"; muted: boolean; began?: number }>
+export const mirrorOf = (snapshot: MediaSessionSnapshot): MediaSessionMirror | null => {
+  const session = snapshot.session
+  if (session === undefined) return null
+  const { kind, title, connectingWords, stopLabel } = session.client
+  return { kind, title, connectingWords, stopLabel, phase: session.phase, muted: session.muted, ...(session.began === undefined ? {} : { began: session.began }) }
+}
 
 /** The one media session the app holds, a call's or a recording's. It belongs to the app, not to the screen that
  * began it: screens mount and unmount, the window hides behind the tray, and the session lasts until its own stop or

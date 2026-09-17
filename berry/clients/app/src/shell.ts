@@ -1,4 +1,8 @@
 import type { WireNotice } from "../../../server/wire.ts"
+import type { MediaSessionMirror } from "./media-session-store.ts"
+
+/** What the shell's floating bar asks of the session: the store's own operations, and the app brought back. */
+export type MediaControlAction = "mute" | "unmute" | "stop" | "open"
 
 export type DesktopUpdateState = Readonly<{
   revision: number
@@ -27,6 +31,15 @@ export type BerryShellApi = Readonly<{
   /** Whether the person can see the page, the shell's word: a window hidden behind the tray keeps its page running. */
   attention?: () => Promise<boolean>
   onAttention?: (listener: (present: boolean) => void) => () => void
+  /** The media session mirrored to the shell, which shows it as a floating bar while the window is out of sight; the
+   * bar's controls come back the same road. The bar's own page reports its pill's size and whether the pointer is over it. */
+  mediaSession?: (mirror: MediaSessionMirror | null) => void
+  onMediaSession?: (listener: (mirror: MediaSessionMirror | null) => void) => () => void
+  mediaControl?: (action: MediaControlAction) => void
+  onMediaControl?: (listener: (action: MediaControlAction) => void) => () => void
+  miniBarReady?: () => void
+  miniBarSize?: (size: Readonly<{ width: number; height: number }>) => void
+  miniBarHover?: (inside: boolean) => void
   exportData?: () => Promise<Readonly<{ saved: boolean }>>
   resetPresentation?: () => Promise<void>
   themePreference?: () => Promise<"system" | "light" | "dark">

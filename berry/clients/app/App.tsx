@@ -11,6 +11,8 @@ import { color, THEME_CSS } from "./src/theme"
 import { uiStore } from "./src/ui-state.ts"
 import { Workspace, type Place } from "./src/workspace.tsx"
 import { EmbeddedScreen } from "./src/embedded-screen.tsx"
+import { MiniBar } from "./src/mini-bar.tsx"
+import { startMediaSessionMirror } from "./src/media-session-mirror.ts"
 import { PresentationLifecycle, PresentationLifecycleContext, usePresentationUpdate } from "./src/presentation-context.tsx"
 
 const locationURL = () => new URL(documentOf()?.location.href ?? "http://localhost/")
@@ -92,6 +94,9 @@ export default function App() {
     return () => media?.removeEventListener("change", report)
   }, [ui.theme, appearanceReady])
   const page = pageOf(route)
+  // The desktop's floating bar is this same app at its own address; the main page mirrors its session to the shell.
+  const miniBar = route.protocol === "berry:" && route.searchParams.has("minibar")
+  useEffect(() => miniBar ? undefined : startMediaSessionMirror(shellOf()), [miniBar])
   const account = page === "account" || page === "reset-password"
   const profile = page === "profile" && client !== undefined
   useEffect(() => { if (documentOf() && account) documentOf()!.title = "Welcome · Berry" }, [account])
@@ -103,6 +108,7 @@ export default function App() {
     if (profile) navigate("/", true)
     setPlace(next)
   }, [navigate, profile])
+  if (miniBar) return <MiniBar />
   return <PresentationLifecycleContext.Provider value={presentation}><View style={{ flex: 1, backgroundColor: color.ground }}>
     {Platform.OS === "web" && createElement("style", null, THEME_CSS)}
     <StatusBar style={ui.theme === "dark" ? "light" : ui.theme === "light" ? "dark" : "auto"} />

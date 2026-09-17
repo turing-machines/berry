@@ -50,6 +50,23 @@ contextBridge.exposeInMainWorld("berryShell", {
     ipcRenderer.on("notice:open", receive)
     return () => ipcRenderer.removeListener("notice:open", receive)
   },
+  // The call or the recording the page holds, mirrored to the shell for its floating bar; the bar's controls come back
+  // the same road, and the bar's own page reports its pill's size and whether the pointer is over it.
+  mediaSession: mirror => ipcRenderer.send("media:session", mirror),
+  onMediaSession: listener => {
+    const receive = (_event, mirror) => listener(mirror)
+    ipcRenderer.on("media:session", receive)
+    return () => ipcRenderer.removeListener("media:session", receive)
+  },
+  mediaControl: action => ipcRenderer.send("media:control", action),
+  onMediaControl: listener => {
+    const receive = (_event, action) => listener(action)
+    ipcRenderer.on("media:control", receive)
+    return () => ipcRenderer.removeListener("media:control", receive)
+  },
+  miniBarReady: () => ipcRenderer.send("minibar:ready"),
+  miniBarSize: size => ipcRenderer.send("minibar:size", size),
+  miniBarHover: inside => ipcRenderer.send("minibar:hover", inside),
   // Whether the person can see the page is the shell's word, not the page's: the window may be hidden behind the tray.
   attention: () => ipcRenderer.invoke("attention:get"),
   onAttention: listener => {

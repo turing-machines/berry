@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { MediaSessionStore } from "../clients/app/src/media-session-store.ts"
+import { MediaSessionStore, mirrorOf } from "../clients/app/src/media-session-store.ts"
 import type { MediaSessionClient, MediaSessionState } from "../clients/app/src/media-session-client.ts"
 
 /** A client the way the store sees one: it speaks its first state inside its constructor, as the real ones do. */
@@ -37,6 +37,7 @@ test("the app holds one media session across the screens that show it: it begins
   store.mute(true)
   assert.deepEqual(client.muted, [true])
   assert.equal(store.snapshot().session?.muted, true)
+  assert.deepEqual(mirrorOf(store.snapshot()), { kind: "recording", title: "Recording", connectingWords: "Starting…", stopLabel: "Stop", phase: "active", muted: true, began: 5000 }, "what the shell's bar mirrors: the face, the phase, the clock")
   // The screen that began it unmounts and another subscribes: the same session stands.
   unsubscribe()
   const first = store.snapshot()
@@ -45,6 +46,7 @@ test("the app holds one media session across the screens that show it: it begins
   store.close()
   assert.equal(client.closed, 1)
   assert.deepEqual(store.snapshot(), {}, "a stop ends it with no words")
+  assert.equal(mirrorOf(store.snapshot()), null)
   assert.ok(changes >= 3)
   // A session that ends on its own leaves the person its words; the next opening clears them.
   let second!: FakeClient

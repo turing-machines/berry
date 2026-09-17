@@ -20,6 +20,7 @@ const { openAccountBrowser } = require("./account-browser.cjs")
 const { LocalDesktop } = require("./local-desktop.cjs")
 const { DesktopPreferences } = require("./desktop-preferences.cjs")
 const { ResidentDesktop } = require("./resident-desktop.cjs")
+const { MiniBar, mirrorOf } = require("./mini-bar.cjs")
 const { DesktopUpdates } = require("./desktop-updates.cjs")
 const { DesktopPresentation } = require("./desktop-presentation.cjs")
 const { UpdateCommand } = require("./updates/command.cjs")
@@ -203,7 +204,32 @@ app.whenReady().then(() => {
   // The shell is the one source of whether the person can see the page: background throttling is off so a recording
   // and its socket live behind the tray, and that pins the page's own visibility to "visible" for good.
   const attention = () => win.isVisible() && !win.isMinimized()
-  const tellAttention = () => { if (!win.webContents.isDestroyed()) win.webContents.send("desktop:attention", attention()) }
+  // The call or the recording the page holds follows the person out of the window: while it lasts and the window is
+  // hidden or minimized, its row floats above everything as a window of its own, the page's mirror through this process.
+  const miniBarStateFile = path.join(app.getPath("userData"), "mini-bar-state.json")
+  const miniBar = new MiniBar({
+    BrowserWindow, screen, platform: process.platform, preload: path.join(__dirname, "preload.cjs"), url: "berry://app/index.html?minibar",
+    state: {
+      read: () => { try { const parsed = parseJson(fs.readFileSync(miniBarStateFile, "utf8")); return typeof parsed === "object" && parsed !== null && parsed.v === 1 ? parsed : undefined } catch { return undefined } },
+      write: position => { try { fs.writeFileSync(miniBarStateFile, JSON.stringify({ v: 1, ...position })) } catch { /* an arrangement, never a fact */ } },
+    },
+    attention, anchor: () => win.getBounds(),
+    control: action => { if (action === "open") resident?.open(); else if (!win.webContents.isDestroyed()) win.webContents.send("media:control", action) },
+  })
+  ipcMain.on("media:session", (event, raw) => {
+    if (event.sender !== win.webContents) return
+    const mirror = mirrorOf(raw)
+    if (mirror !== undefined) miniBar.session(mirror)
+  })
+  ipcMain.on("media:control", (event, action) => { if (miniBar.owns(event.sender)) miniBar.control(action) })
+  ipcMain.on("minibar:ready", event => miniBar.ready(event.sender))
+  ipcMain.on("minibar:size", (event, raw) => { if (miniBar.owns(event.sender)) miniBar.size(raw) })
+  ipcMain.on("minibar:hover", (event, inside) => { if (miniBar.owns(event.sender)) miniBar.hover(inside === true) })
+  app.once("before-quit", () => miniBar.close())
+  const tellAttention = () => {
+    if (!win.webContents.isDestroyed()) win.webContents.send("desktop:attention", attention())
+    miniBar.refresh()
+  }
   for (const event of ["show", "hide", "minimize", "restore", "focus"]) win.on(event, tellAttention)
   ipcMain.handle("attention:get", event => event.sender === win.webContents ? attention() : true)
   // Flipping the Cloud re-pairs the same local machine with the other account server; the tray and the settings page share this.
