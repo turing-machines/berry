@@ -151,6 +151,14 @@ description that hides a limit as a repeated act at the limit.
 - **C** open then snapshot, connect then catalog: folded by the prelude's
   receipts; N review pages read one per generation remain (a list argument
   is the next mechanism).
+- **A** on another site (Postmill, 2026-09-17, 6 of 9 traces): the server's
+  click ran, its 5 s wait for the navigation after it did not, and it answered
+  an error; the model read the page again. First fix: the client read the
+  page and appended it with a note beside the server's error text; 5 of 8
+  traces still read the page again, because the reply *led* with the error.
+  Second fix: the reply *is* the page after the act, the timed-out wait its
+  note. The signal's order is part of the signal: what the reply leads with
+  is what the model acts on.
 - A prelude's first run found a lifetime law: a connection's process lived
   as long as the run that made it, not the connection. A mechanism that
   moves an act before the first generation exposes every lifetime tied to
