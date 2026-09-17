@@ -87,6 +87,26 @@ test("call setup retains an explicit bounded Unicode excerpt of an oversized rec
   } finally { await f.world.shutdown() }
 })
 
+test("the person's words in a call wake the call alone: a fresh root that never spoke stays as it stands", { timeout: 5000 }, async () => {
+  let rootTurns = 0
+  const sessions: TestLiveSession[] = []
+  const f = await fixture({ openLive: async (_name, options) => { const session = new TestLiveSession(options); sessions.push(session); return session } },
+    { generate: async () => { rootTurns++; return ScriptedModel.say("Chat") } })
+  try {
+    const call = await f.calls.start({ model: "test", onEvent: () => {} })
+    await call.ready
+    await tick()
+    sessions[0]!.respond = async () => ({ items: [{ kind: "text", text: "Hearing you" }], finishReason: "yield" })
+    await sessions[0]!.options.onInput("Are you there?")
+    for (let n = 0; n < 20; n++) await tick()
+    assert.equal(rootTurns, 0, "words into the call session are the call's: the root is not woken by them")
+    assert.ok(sessions[0]!.turns >= 1, "the call answered them")
+    await call.close()
+    for (let n = 0; n < 20; n++) await tick()
+    assert.equal(rootTurns, 0, "nor by the call's end")
+  } finally { await f.world.shutdown() }
+})
+
 test("redial receives recent chat and spoken history from the graph as setup, without reviving the old frame", { timeout: 5000 }, async () => {
   const sessions: TestLiveSession[] = []
   const f = (await fixture({ openLive: async (_name, options) => { const session = new TestLiveSession(options); sessions.push(session); return session } }))

@@ -29,7 +29,7 @@ export type HostEffect =
   | Readonly<{ kind: "launch" | "invoke"; target: Address; argument: Address }>
   | Readonly<{ kind: "input"; to: Address; content: InputContent; options?: InputOptions }>
 export type HostPublication = Readonly<{ value: Address; effect?: HostEffect }>
-export type PublishedValue = Readonly<{ value: Address; active: boolean; effect?: HostEffect["kind"] }>
+export type PublishedValue = Readonly<{ value: Address; active: boolean; effect?: HostEffect["kind"]; toRoot?: boolean }>
 
 /** Model selection is Machine scheduling state, judged fresh from the record at the registers' head; it is never embedded in a Block. */
 export type ModelSelection = (target: Address, registers: Registers) => Model
@@ -463,8 +463,7 @@ export class Machine {
       const head = this.#processor.input(this.head, content, metadata)
       await this.#commit(head, "input")
       if (metadata.wake !== false) {
-        this.#paused.delete(this.registers.sessid.toString())
-        this.#rootIdle = false
+        this.#awaken(this.registers.sessid.toString())
         this.#wakeScheduler?.()
         this.#inputWakes.get(this.registers.sessid.toString())?.()
       }
@@ -512,12 +511,10 @@ export class Machine {
         head = this.#tree.replace(sender, this.#processor.result(sender.state.registers.head, invocation.request, invocation.slot, proposed.value))
       }
       await this.#commit(head, invocation === undefined ? "input" : "result")
-      if (session !== undefined) {
-        this.#paused.delete(session)
-        if (session === this.registers.sessid.toString()) this.#rootIdle = false
-      }
+      if (session !== undefined) this.#awaken(session)
       if (recipient !== undefined) this.#inputWakes.get(recipient)?.()
-      return { value: proposed.value, active: effect !== undefined && (effect.kind !== "input" || effect.options?.wake !== false), ...(effect === undefined ? {} : { effect: effect.kind }) }
+      return { value: proposed.value, active: effect !== undefined && (effect.kind !== "input" || effect.options?.wake !== false),
+        ...(effect === undefined ? {} : { effect: effect.kind }), ...(effect?.kind === "input" ? { toRoot: effect.to.equals(this.registers.sessid) } : {}) }
     }, invocation === undefined)
   }
 
@@ -531,8 +528,7 @@ export class Machine {
       const delivered = this.#processor.input(route.state.registers.head, content, metadata)
       await this.#commit(this.#tree.replace(route, delivered), "input")
       if (metadata.wake !== false) {
-        this.#paused.delete(route.state.registers.sessid.toString())
-        if (route.state.registers.sessid.equals(this.registers.sessid)) this.#rootIdle = false
+        this.#awaken(route.state.registers.sessid.toString())
         this.#wakeScheduler?.()
         this.#inputWakes.get(identity.toString())?.()
       }
@@ -583,7 +579,7 @@ export class Machine {
       if (sender === undefined) throw new Error("delivery lost its sender")
       head = this.#tree.replace(sender, this.#processor.result(sender.state.registers.head, invocation.request, invocation.slot, receipt))
       await this.#commit(head, "result")
-      if (!closed) this.#paused.delete(target!.state.registers.sessid.toString())
+      if (!closed) this.#awaken(target!.state.registers.sessid.toString())
       this.#wakeScheduler?.()
       this.#inputWakes.get(destination.toString())?.()
       return receipt
@@ -650,6 +646,14 @@ export class Machine {
   wake(): void {
     this.#rootIdle = false
     this.#wakeScheduler?.()
+  }
+
+  /** A session addressed is a session to drive: unpaused, and the root no longer left as it stood. Every road that
+   * wakes a session passes here, so none forgets the root (desktop 2026-09-17: a call's send to its parent unpaused
+   * the root but left it idle, and the parent never answered). */
+  #awaken(sessid: string): void {
+    this.#paused.delete(sessid)
+    if (sessid === this.registers.sessid.toString()) this.#rootIdle = false
   }
 
   /** A run drives every session with work. A sessions-only run is one a session's own launch or ending asked for:

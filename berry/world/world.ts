@@ -194,7 +194,9 @@ export class World {
     this.#admit()
     const metadata = inputOptions(options)
     const content = this.#guarded(given)
-    const delivered = await this.#accepted(() => this.#machine.inputTo(identity, content, metadata), metadata.wake !== false)
+    // Words into a session wake that session: the run they ask for is the sessions' unless the root is the one addressed
+    // (desktop 2026-09-17: the person's first words in a call woke a fresh root, which answered the background evidence).
+    const delivered = await this.#accepted(() => this.#machine.inputTo(identity, content, metadata), metadata.wake === false ? false : identity.equals(this.#machine.registers.sessid) ? true : "sessions")
     this.#observe?.({ kind: "world.input", head: this.#machine.head.toString() })
     return delivered
   }
@@ -203,7 +205,7 @@ export class World {
    * admission boundary, without introducing a second state owner. */
   async publish(via: string, derive: (head: Address) => HostPublication | undefined, invocation?: ToolInvocation, signal?: AbortSignal): Promise<PublishedValue | undefined> {
     this.#admit()
-    return this.#accepted(() => this.#machine.publish(via, derive, invocation, signal), result => result?.active !== true ? false : result.effect === "launch" ? "sessions" : true)
+    return this.#accepted(() => this.#machine.publish(via, derive, invocation, signal), result => result?.active !== true ? false : result.effect === "launch" || (result.effect === "input" && result.toRoot === false) ? "sessions" : true)
   }
 
   async finish(identity: Address, value: Address, options: Readonly<{ resume?: boolean }> = {}): Promise<boolean> {
