@@ -552,7 +552,7 @@ export class McpClient {
           // thirty traces; e9e108 for f9e108, 2026-09-17): the call is made again with the page's own spelling
           // wherever the reference stands in its arguments, and the reply says so.
           const target = STALE_REF.exec(replyText(result))?.[1]
-          const spelling = target === undefined || /^f\d+e\d+$/.test(target) ? undefined : /^(?:[a-z](\d+))?e(\d+)$/.exec(target)
+          const spelling = target === undefined || /^f\d+e\d+$/.test(target) ? undefined : /^(?:[a-z](\d+))?e(\d+)$/.exec(target) ?? undefined
           const renumbered = spelling === undefined ? [] : [...new Set([...text.matchAll(/\[ref=(f(\d+)e(\d+))\]/g)].filter(match => match[3] === spelling[2] && (spelling[1] === undefined || match[2] === spelling[1])).map(match => match[1]!))]
           const spelled = renumbered[0]
           if (renumbered.length === 1 && spelled !== undefined && Date.now() < deadline) {
