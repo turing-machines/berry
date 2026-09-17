@@ -401,8 +401,8 @@ separate integration work; this API does not install them automatically.
 
 ## Timers and passive recordings
 
-Load the shell's `perception-work` skill to offer `timer`, `recording`, `summarize`
-and `launch`. These are connected tools and seed routines over the ordinary graph;
+`timer` and `recording` are tools of the program's entry point (`seed/berry.md`).
+These are connected tools over the ordinary graph;
 no additional Processor event or storage database is involved. Trusted integrations
 use `composition.timers` and `composition.recordings` after `composition.ready`.
 They must authenticate their sources before using these host capabilities.
@@ -434,10 +434,12 @@ adapter; opening this resource alone does not access a microphone.
 continues. `close` with the same id stops new chunks; `list` returns open manifests.
 The manifest links `tail`; each chunk contains `sequence`, `value`, and optionally
 `previous`. Read them with ordinary `load`. Collection creates no session, frame or
-Model generation. Invoke `summarize {source:<snapshot reference>, task:...}` to
-process a snapshot in a child frame, or launch that descriptor independently. The
-same routine accepts a fixed conversation head for call summaries. Its result is
-derived material; the original recording and call history remain unchanged.
+Model generation. A captured recording that closes with words in it, and a call
+that ends with them, are followed by their summary: the host launches the seed's
+`recording-summary` or `call-summary` as a session of its own with the transcript
+in the argument and publishes its words on the root line (`host:summaries`), which
+the feed shows as Berry's message. The result is derived material; the recording
+and the call's history remain unchanged.
 
 Host limits are `BERRY_PENDING_TIMERS` (128), `BERRY_OPEN_RECORDINGS` (128), and
 `BERRY_RETAINED_VALUE_BYTES` (65536). Large material belongs in referenced Blocks.
