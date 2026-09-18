@@ -722,10 +722,11 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       addresses.add(event.request.toString())
       addresses.add(event.value.toString())
       const id = requestId(event.request, event.slot)
-      const terminal = target.edges.length === 0 ? undefined : selected.get(id)
-      if (target.edges.length !== 0 && terminal === undefined) throw new Error("context result has no selected return")
-      const args = inlineValue(argumentBlock(requested.argument))
       const binding = tools.addressed(requested.tool)
+      // A program that runs as a session is bound as a tool: its receipt is a tool's, no frame returns into the caller.
+      const terminal = target.edges.length === 0 || binding !== undefined ? undefined : selected.get(id)
+      if (target.edges.length !== 0 && binding === undefined && terminal === undefined) throw new Error("context result has no selected return")
+      const args = inlineValue(argumentBlock(requested.argument))
       const window = binding?.window?.(args, resultBytes)
       // Presentation coverage rides this pass: a receipt's streams past the bound and a file's window are offered.
       if (binding !== undefined && terminal === undefined) { const offered = memory.get(event.value); if (offered !== undefined) coverage.offered(binding.definition.name, offered, binding.definition.name === "read_file" ? undefined : jsonValue(offered), args, window, resultBytes) }

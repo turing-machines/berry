@@ -233,6 +233,9 @@ test("[[name]] links a described callable descriptor; unknown, self and fenced r
   assert.equal(text, `Guides: skill — skill (load: ${linked}) and again skill — skill (load: ${linked}).\n\`\`\`\n[[skill]] inside a fence stays text\n\`\`\``)
   assert.equal(new TextDecoder().decode(memory.get(readContextDescriptor(memory, system.edges[0]!).system)!.data()), "the skill")
   assert.equal(closure(memory, root).length, 4, "the deferred value is callable and readable")
+  // A program to launch as a session of its own is linked by its verb: the catalogue entry says launch, not load.
+  const launching = linkGraph(memory, compileSource(new Map([definition("root", "Start [[launch:skill]] when work comes."), definition("skill", "the skill")]), "root"))
+  assert.equal(new TextDecoder().decode(memory.get(readContextDescriptor(memory, launching).system)!.data()), `Start skill — skill (launch: ${linked}) when work comes.`)
   assert.throws(() => compileSource(new Map([definition("root", "[[missing]]")]), "root"), /root: \[\[missing\]\] names no definition/)
   assert.throws(() => compileSource(new Map([definition("root", "[[root]]")]), "root"), /cannot reference itself/)
   assert.throws(() => compileSource(new Map([definition("root", "plain"), definition("orphan", "x")]), "root"), /unreachable context descriptors: orphan/)

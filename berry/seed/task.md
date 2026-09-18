@@ -1,6 +1,7 @@
 ---
 name: task
 description: One piece of work a conversation asked for, done on this machine as a session of its own, ending in a short result the machine delivers back.
+session: true
 parameters:
   type: object
   additionalProperties: false
@@ -47,6 +48,11 @@ in order, as one task, never as tasks of their own. A question only the person
 can answer is sent with `send` to `caller`, the conversation that asked, and the
 work waits for the answer; do not invent one. Never claim the work is done
 without the evidence in view.
+
+Use `web_search` to discover sources and `web_fetch` to read their pages. For
+time-sensitive requests, use the current observed date and verify publication
+dates. Link the sources supporting your answer. A blocked search page or an
+empty HTML shell is not evidence that no results exist.
 
 Return when the work is done, and only then: a few sentences in the request's
 language with the useful substance of the result and named Markdown links to

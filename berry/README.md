@@ -471,6 +471,20 @@ whose parameters take `continues` is continued. A root's `caller` is the
 computation whose message it is answering, so a task's question reaches the
 conversation and the conversation's answer reaches the task.
 
+A program declares how it runs: `session: true` in its frontmatter says it is
+a session of its own, and the tool set binds it as a tool whose execution is
+its launch, so a raw `call` on it launches it too and the receipt names the
+session; the program's nature is the program's to declare, never the caller's
+verb to get right (a model told to launch the task called it). The seed links
+such a program with its verb, `[[launch:task]]`, and the catalogue entry says
+launch where a teaching's says load.
+
+`npm run eval:sessions:models` plays the doctrine on living models with the
+real seed (`scripts/sessions-model-eval.ts`): a request in the chat becomes a
+task whose result comes back as one line with a link, two requests become two
+tasks, a later request about the finished work continues it, and a request in
+a call becomes a task the call speaks; only the web is stubbed.
+
 `npm run eval:sessions` plays many sessions of every kind at once with
 scripted models under seeds that replay exactly (`scripts/sessions-eval.ts`,
 `scripts/sessions-scenario.ts`): tasks from the chat, calls with tasks of

@@ -11,6 +11,10 @@ import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { HostComputer } from "../adapters/computer/host-computer.ts"
 import { decodeJson, jsonObject } from "../utils/json.ts"
+import { compileSeed, seedOffer } from "../composition/seed.ts"
+import { readSource } from "../composition/source.ts"
+import { importBundle } from "../memory/bundle.ts"
+import { readContextDescriptor, toolDefinitionAt } from "../processor/context-descriptor.ts"
 
 const catalog = ModelCatalog.fromText(`providers:
   fixture:
@@ -66,11 +70,18 @@ test("host timers retain residency and survive update shutdown with passive reco
   assert.equal(runtime.world.sessions().length, 1)
 })
 
-test("a fresh shell offers configured search and page reads without loading a descriptor", async t => {
+test("a fresh shell launches tasks and does no web work of its own: configured search and page reads are the task program's, offered without loading a descriptor", async t => {
   const { runtime } = (await fixture(t, undefined, { SERPER_API_KEY: "isolated-search-fixture" }))
   const tools = runtime.world.compile().tools.map(tool => tool.name)
-  assert.ok(tools.includes("web_search"))
-  assert.ok(tools.includes("web_fetch"))
+  assert.ok(tools.includes("launch"), "the chat launches tasks")
+  assert.ok(tools.includes("send"))
+  assert.ok(!tools.includes("web_search") && !tools.includes("web_fetch"), "the web is a task's, never the conversation's turn")
+  const memory = volatileMemory()
+  const source = readSource(new URL("../seed", import.meta.url).pathname)
+  const task = readContextDescriptor(memory, importBundle(memory, compileSeed(source, "task", seedOffer(source))))
+  assert.equal(task.session, true, "the task declares itself a session")
+  const offered = task.tools.flatMap(address => { const definition = toolDefinitionAt(memory, address); return definition === undefined ? [] : [definition.name] })
+  assert.ok(offered.includes("web_search") && offered.includes("web_fetch"), "the task program holds the web tools")
 })
 
 test("a deployment's returns contract makes the machine refuse a narration as the answer and take the JSON it asks for", async t => {

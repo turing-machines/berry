@@ -4,6 +4,7 @@ import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import { reference } from "../processor/references.ts"
 import { SESSIONS_VIA } from "../composition/sessions.ts"
 import { heardResults, launched, messaged, parked, scenario, spoken, stress, until, words } from "../scripts/sessions-scenario.ts"
+import { reference as ref } from "../processor/references.ts"
 
 const text = (message: Readonly<{ content: readonly Readonly<{ kind: string; text?: string }>[] }>): string => message.content.map(part => part.kind === "text" ? part.text ?? "" : "").join("")
 
@@ -107,4 +108,22 @@ test("many sessions of every kind at once end where they belong, once each, with
     assert.deepEqual(report.failures, [], `seed ${seed}: ${report.failures.join("; ")}`)
     assert.equal(report.delivered, tasks + calls + report.continued)
   }
+})
+
+test("a program that declares itself a session runs as one however it is invoked: a raw call on the task launches it and the receipt names the session", { timeout: 10_000 }, async t => {
+  let f!: Awaited<ReturnType<typeof scenario>>
+  f = await scenario(turn => {
+    if (turn.name === "main") return launched(turn.context).length ? ScriptedModel.say("Underway") : ScriptedModel.call("call", { tool: ref(f.task), argument: { request: "Count the chairs" } })
+    return ScriptedModel.say("Twelve chairs")
+  })
+  t.after(() => f.close())
+  await f.say("Count the chairs")
+  await until(() => f.delivered().length === 1)
+  await f.settled()
+  assert.equal(f.world.sessions().slice(1).length, 1, "the call made a session, not a child")
+  assert.equal(f.world.sessions()[1]!.status, "terminal")
+  assert.match(text(f.delivered()[0]!), /^Twelve chairs\n\n\[Count the chairs\]\(session:sha256:/)
+  const receipt = f.turns.filter(turn => turn.name === "main").at(-1)!
+  assert.match(words(receipt.context), /sessid\W+sha256:[0-9a-f]+/, "the receipt of the call is the launch's: the session's identity")
+  assert.equal(f.turns.filter(turn => turn.name === "main").length, 2, "the chat went on without waiting for the task")
 })

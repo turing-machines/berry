@@ -19,13 +19,17 @@ export type ContextDescriptor = ToolDefinition & Readonly<{
   tools: readonly Address[]
 }> & ContextPolicy
 
-export type ContextPolicy = Readonly<{ effects?: "memory"; wait?: true; returns?: Json }>
+/** How a program runs when invoked: `session` says it is a session of its own, launched however it is invoked, a
+ * call on it being a launch whose receipt names the session, since the program's nature is the program's to declare
+ * and not the caller's verb to get right (MiniMax 2026-09-18: told to launch the task, it called it). */
+export type ContextPolicy = Readonly<{ effects?: "memory"; wait?: true; returns?: Json; session?: true }>
 
 export const contextPolicy = (value: Readonly<Record<string, unknown>>): ContextPolicy => {
   if (value.effects !== undefined && value.effects !== "memory") throw new Error("effects must be memory")
   if (value.wait !== undefined && value.wait !== true) throw new Error("wait must be true when specified")
   if (value.returns !== undefined) schemaDefinition(value.returns as Json, "returns")
-  return { ...(value.effects === undefined ? {} : { effects: "memory" as const }), ...(value.wait === true ? { wait: true as const } : {}), ...(value.returns === undefined ? {} : { returns: value.returns as Json }) }
+  if (value.session !== undefined && value.session !== true) throw new Error("session must be true when specified")
+  return { ...(value.session === true ? { session: true as const } : {}), ...(value.effects === undefined ? {} : { effects: "memory" as const }), ...(value.wait === true ? { wait: true as const } : {}), ...(value.returns === undefined ? {} : { returns: value.returns as Json }) }
 }
 
 export const contextDefinitionData = (definition: ToolDefinition & ContextPolicy): Uint8Array =>
@@ -77,9 +81,9 @@ export const contextDescriptorAt = (memory: Pick<Memory, "get">, address: Addres
   let policy: ContextPolicy
   try {
     const value = jsonObject(decodeJson(data.slice(INDEX_BYTES)), "context descriptor")
-    const { effects, wait, returns, ...tool } = value
+    const { effects, wait, returns, session, ...tool } = value
     definition = toolDefinition(tool, `context descriptor ${address}`)
-    policy = contextPolicy({ effects, wait, returns })
+    policy = contextPolicy({ effects, wait, returns, session })
     schemaDefinition(definition.parameters, "parameters")
   } catch { return undefined }
   const text = memory.get(system)

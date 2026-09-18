@@ -96,6 +96,8 @@ export type ProcessorOptions = Readonly<{
   tools?: readonly Tool[]
   /** The tools the machine's standing connections bring, read as they stand. */
   connected?: () => readonly Tool[]
+  /** The launch a program declared a session takes when invoked: the machine's own, lent to the tool set. */
+  launch?: (invocation: ToolInvocation, target: Address, argument: Address) => Promise<Address>
   observe?: ProcessorObserver
 }>
 
@@ -186,7 +188,7 @@ export class Processor {
     this.#resultBytes = options.resultBytes
     this.#mediaBytes = options.mediaBytes ?? MEDIA_WINDOW_BYTES
     if (!Number.isSafeInteger(this.#mediaBytes) || this.#mediaBytes < 0) throw new Error("mediaBytes must be a non-negative integer")
-    this.#tools = new ToolSet(memory, [...processorTools(options.resultBytes, options.inspection), ...(options.tools ?? [])], options.connected)
+    this.#tools = new ToolSet(memory, [...processorTools(options.resultBytes, options.inspection), ...(options.tools ?? [])], options.connected, options.launch)
     this.#execution = new ExecutionIndex(memory, this.#tools)
     this.#observe = observeSafely(options.observe)
   }

@@ -59,12 +59,13 @@ export type Scenario = Awaited<ReturnType<typeof scenario>>
 export async function scenario(script: Script, options: Readonly<{ maxSteps?: number; maxSessions?: number; inputTimeoutMs?: number; now?: () => string }> = {}) {
   const memory = volatileMemory(), heads = new VolatileHead()
   const tools = [toolDefinitionAddress(memory, SEND_DEFINITION), toolDefinitionAddress(memory, LAUNCH_DEFINITION)]
-  const descriptor = (name: string, others: readonly Address[] = [], parameters: Readonly<Record<string, Json>> = { type: "object" }) => {
+  const descriptor = (name: string, others: readonly Address[] = [], parameters: Readonly<Record<string, Json>> = { type: "object" }, session = false) => {
     const system = memory.append(new TextEncoder().encode(name), [])
     const edges = edgeSet([system, ...tools, ...others])
-    return memory.append(contextDescriptorData({ name, description: name, parameters }, edges.findIndex(edge => edge.equals(system))), edges)
+    return memory.append(contextDescriptorData({ name, description: name, parameters, ...(session ? { session: true as const } : {}) }, edges.findIndex(edge => edge.equals(system))), edges)
   }
-  const task = descriptor("task", [], TASK_PARAMETERS)
+  // The task declares itself a session: however a conversation invokes it, it runs as one.
+  const task = descriptor("task", [], TASK_PARAMETERS, true)
   const voice = descriptor("voice", [task])
   const main = descriptor("main", [task, voice])
   const turns: Turn[] = []

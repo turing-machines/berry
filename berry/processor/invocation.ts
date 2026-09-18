@@ -190,10 +190,15 @@ export class ToolSet {
   readonly #standing: readonly ToolBinding[]
   readonly #connected: () => readonly Tool[]
   readonly #bound = new WeakMap<Tool, ToolBinding>()
+  readonly #launch: ((invocation: ToolInvocation, target: Address, argument: Address) => Promise<Address>) | undefined
+  readonly #sessions = new Map<string, ToolBinding>()
+  /** Descriptors read once and found to be no session: the index asks at every replayed call, the record is not reread. */
+  readonly #plain = new Set<string>()
 
-  constructor(memory: Memory, tools: readonly Tool[], connected: () => readonly Tool[] = () => []) {
+  constructor(memory: Memory, tools: readonly Tool[], connected: () => readonly Tool[] = () => [], launch?: (invocation: ToolInvocation, target: Address, argument: Address) => Promise<Address>) {
     this.#memory = memory
     this.#connected = connected
+    this.#launch = launch
     const names = new Set<string>()
     this.#standing = Object.freeze(tools.map((tool): ToolBinding => {
       if (tool.connection !== undefined) throw new Error(`${tool.definition.name} is a connected tool; connected tools stand through the connections, not the machine's own list`)
@@ -222,7 +227,24 @@ export class ToolSet {
   }
 
   addressed(address: Address): ToolBinding | undefined {
-    return this.bindings.find((binding) => binding.address.equals(address))
+    return this.bindings.find((binding) => binding.address.equals(address)) ?? this.#session(address)
+  }
+
+  /** A program that declares itself a session is bound as a tool whose execution is its launch: invoked by any verb,
+   * it runs as a session of its own and the receipt names it; the machine lends the launch. */
+  #session(address: Address): ToolBinding | undefined {
+    const launch = this.#launch
+    if (launch === undefined) return undefined
+    const key = address.toString()
+    const held = this.#sessions.get(key)
+    if (held !== undefined) return held
+    if (this.#plain.has(key)) return undefined
+    const descriptor = contextDescriptorAt(this.#memory, address)
+    if (descriptor === undefined || descriptor.session !== true) { this.#plain.add(key); return undefined }
+    const binding: ToolBinding = Object.freeze({ address, definition: { name: descriptor.name, description: descriptor.description, parameters: descriptor.parameters },
+      execute: (_memory: Memory, invocation: ToolInvocation) => launch(invocation, address, invocation.argument) })
+    this.#sessions.set(key, binding)
+    return binding
   }
 }
 
