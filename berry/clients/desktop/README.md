@@ -57,6 +57,24 @@ taskkill stops the current tree of a live root; containment of detached processe
 across a runtime crash requires stronger OS support and is not claimed here.
 Linux keeps its /proc observations. Missing Windows/macOS metrics remain absent.
 
+## Browser identity
+
+The pane guests (`persist:attach`) browse under the shell's own user agent and
+Electron's own client hints. Sign-in gates admit that honest identity and refuse
+a user agent claiming Chrome while the client hints say Chromium and no
+`Sec-CH-UA` header is sent (probe 2026-09-18 with Electron 44: Google's
+identifier step answered the honest identity with "Couldn't find this account"
+and the Chrome-shaped one with "This browser or app may not be secure"; the
+person had signed in here until the identity was changed on 2026-09-16 for
+YouTube's anonymous "confirm you're not a bot", which a signed-in viewer is not
+asked). Sign-ins live in that partition and outlive a machine reset, which
+clears its cache only. Before touching the identity, ask the gate:
+`npm run probe:identity` in this directory runs both identities against
+Google's identifier step with an address nobody owns and fails when the honest
+one is refused. The identity is Electron's, at the gates' mercy: should it ever
+be refused, the road is a real browser (see `cloud/docs/browser-hosting.md`,
+"Next: the person's own browser"), never a better disguise.
+
 ## Build and validation
 
 Install the locked dependencies in the repository, clients/app and

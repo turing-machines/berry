@@ -12,3 +12,11 @@ test("every desktop main-process module required next to main.cjs is listed for 
   assert.ok(required.length >= 5, "main.cjs requires its own modules")
   for (const name of required) assert.ok(listed.has(name), `${name} is required by main.cjs and must be listed in electron-builder.yml`)
 })
+
+test("the browser guests browse under the shell's own name: no user agent is set on their partition, and the probe that asks the gate stays", () => {
+  const root = new URL("../clients/desktop/", import.meta.url).pathname
+  const main = readFileSync(`${root}main.cjs`, "utf8")
+  assert.ok(!/setUserAgent\(/.test(main), "a guest claiming Chrome without Chrome's client hints is refused by sign-in gates (Google, 2026-09-18); ask the gate with `npm run probe:identity` before changing the identity")
+  assert.match(readFileSync(`${root}identity-probe.cjs`, "utf8"), /accounts\.google\.com/, "the probe takes Google's identifier step")
+  assert.match(readFileSync(`${root}package.json`, "utf8"), /"probe:identity": "electron identity-probe\.cjs"/)
+})
