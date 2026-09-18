@@ -8,13 +8,18 @@ import { GeminiLiveContext, liveContinuation, type NativeCall } from "./live-con
 import { GeminiLiveInput } from "./live-input.ts"
 import { LiveIngress } from "../live-ingress.ts"
 
-type Options = LiveOptions & Readonly<{ key: string; model: string; endpoint?: string; maxOutput: number; maxRequestBytes: number; timeoutMs: number; addressFormat: AddressFormat; modalities: ModalityDefinition }>
+type Options = LiveOptions & Readonly<{ key: string; model: string; endpoint?: string; maxOutput: number; maxRequestBytes: number; timeoutMs: number; addressFormat: AddressFormat; modalities: ModalityDefinition; keepaliveMs?: number }>
 type Pending = { resolve: (generation: Generation) => void; reject: (error: Error) => void }
 type Recovery = { since: number; attempt: number; timer: ReturnType<typeof setTimeout> | undefined; error: Error }
 const MAX_OUTPUT = 8_388_608
 /** Thirty seconds of the room's sound at 16 kHz mono PCM16, and at most this many lines: what a manual turn is given. */
 const ROOM_BYTES = 960_000
 const ROOM_LINES = 24
+/** Manual turns stream nothing between turns; a provider that hears nothing for long closes the connection (desktop
+ * 2026-09-18: a call closed with 1008 after two and a half minutes of other voices only). After this long without a
+ * word to the provider, a tenth of a second of silence keeps the connection, outside any activity, never in a turn. */
+const KEEPALIVE_MS = 20_000
+const SILENCE = Buffer.alloc(3_200).toString("base64")
 /** A close the provider chose for this session's own request (protocol, policy, size, private 4xxx codes) cannot
  * be answered by reconnecting; every other loss (network, going away, internal error) is retried. */
 const FINAL_FAULT = /^gemini_ws_(1002|1003|1007|1008|1009|1010|4\d{3})$/
@@ -75,6 +80,7 @@ export class GeminiLiveSession implements LiveSession {
   #roomBytes = 0
   /** Manual turns: an activity opened early by an interruption, which the next turn closes instead of opening its own. */
   #activityOpen = false
+  #keepalive: ReturnType<typeof setInterval> | undefined
   #dirty = false
   #interrupted = false
   #inputText = ""
@@ -104,6 +110,20 @@ export class GeminiLiveSession implements LiveSession {
     if (options.maxDurationMs !== undefined) this.#lifetime = setTimeout(() => this.#end(new Error("Gemini live session duration exhausted")), bound(options.maxDurationMs, "duration"))
     this.#abort = () => this.#end(new Error("Gemini live session cancelled", { cause: options.signal?.reason }))
     options.signal?.addEventListener("abort", this.#abort, { once: true })
+    if (options.turns === "manual") {
+      const keepaliveMs = bound(options.keepaliveMs ?? KEEPALIVE_MS, "keepalive")
+      this.#keepalive = setInterval(() => this.#keepAlive(keepaliveMs), Math.max(10, Math.floor(keepaliveMs / 4)))
+      this.#keepalive.unref?.()
+    }
+  }
+
+  /** Silence to a provider that has heard nothing for long: between turns only, never into an open activity, a
+   * pending answer or a tool the model waits for. */
+  #keepAlive(afterMs: number): void {
+    if (this.#ended || this.#wire === undefined || this.#activityOpen || this.#pending !== undefined || this.#awaitingCalls.length > 0) return
+    if (this.#wire.idleMs < afterMs) return
+    try { this.#wire.input({ audio: { mimeType: "audio/pcm;rate=16000", data: SILENCE } }) }
+    catch { /* A closed transport is the recovery's to notice, never the keepalive's to end. */ }
   }
 
   static async open(options: Options): Promise<GeminiLiveSession> {
@@ -275,7 +295,9 @@ export class GeminiLiveSession implements LiveSession {
           this.#replay()
           this.#wire!.input({ activityEnd: {} })
         }
-        if (manual) this.#turnMark = newest
+        // A tool's answer written alone opens no turn: the words that woke the session stay unanswered and take
+        // their turn once the answer's continuation is over.
+        if (manual && !(writes && !spoken && fresh)) this.#turnMark = newest
       } catch (error) { this.#end(error) }
     })
   }
@@ -385,7 +407,11 @@ export class GeminiLiveSession implements LiveSession {
     if (content?.interrupted) {
       this.#playoutUntil = 0
       this.#responseActivity?.()
-      this.#interrupted = true
+      // The cut belongs to the turn that was speaking: the one in progress when it has produced output, or produces
+      // it in this very message; otherwise the previous answer's playout, which the turn now pending must not
+      // inherit (desktop 2026-09-18: an owner's interruption of the last answer left the next turn empty).
+      const speaking = this.#dirty || Boolean(content.modelTurn?.parts?.length || content.outputTranscription?.text || event.toolCall?.functionCalls?.length)
+      if (speaking) this.#interrupted = true
       this.#emit({ kind: "cut" })
     }
     // Manual turns: the words are the owner's own transcript; whatever the provider transcribes of the room is not a
@@ -509,6 +535,7 @@ export class GeminiLiveSession implements LiveSession {
     this.#ended = error
     try { this.#flushUsage() } catch { /* Observer failure cannot retain the SDK resource. */ }
     clearTimeout(this.#lifetime)
+    clearInterval(this.#keepalive)
     if (this.#recovery) { clearTimeout(this.#recovery.timer); this.#recovery = undefined }
     this.#options.signal?.removeEventListener("abort", this.#abort)
     this.#lifecycle.abort()

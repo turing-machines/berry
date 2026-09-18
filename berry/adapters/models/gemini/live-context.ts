@@ -51,10 +51,11 @@ export class GeminiLiveContext {
       systemInstruction: contextInstructions(context, this.#format),
       speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
       // Manual turns: the provider's own activity detection is off, so no voice makes it answer; the session's
-      // owner names each turn, and the turn covers every sound heard since the last one, other voices included, as
-      // context. The words come from the owner's own transcript then, not the provider's.
+      // owner names each turn, and the turn is its activity alone: the room's sound replayed inside it, other voices
+      // included as context, and nothing heard outside it (a keepalive's silence). The words come from the owner's
+      // own transcript then, not the provider's.
       ...(turns === "manual" ? { realtimeInputConfig: { automaticActivityDetection: { disabled: true },
-        activityHandling: ActivityHandling.START_OF_ACTIVITY_INTERRUPTS, turnCoverage: TurnCoverage.TURN_INCLUDES_ALL_INPUT } } : { inputAudioTranscription: {} }),
+        activityHandling: ActivityHandling.START_OF_ACTIVITY_INTERRUPTS, turnCoverage: TurnCoverage.TURN_INCLUDES_ONLY_ACTIVITY } } : { inputAudioTranscription: {} }),
       outputAudioTranscription: {},
       tools: context.toolChoice === "none" || !context.tools.length ? [] : [{ functionDeclarations: context.tools.map(tool => ({
         name: tool.name, description: toolDescription(tool, context.addresses, this.#format), parameters: this.#tools.get(tool.name)!.schema,
