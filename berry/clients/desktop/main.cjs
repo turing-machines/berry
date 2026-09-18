@@ -134,9 +134,11 @@ app.whenReady().then(() => {
   // full permission deny stands, checks included.
   session.fromPartition("persist:attach").setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
   session.fromPartition("persist:attach").setPermissionCheckHandler(() => false)
-  // Foreign sites read the shell's name in the user agent as automation (YouTube 2026-09-16: "Sign in to confirm
-  // you're not a bot" over every watch page): the guests browse as the Chrome they are.
-  session.fromPartition("persist:attach").setUserAgent(app.userAgentFallback.replace(/\s(?:Electron|[Bb]erry[\w-]*)\/\S+/g, ""))
+  // The guests browse under the shell's own name. A user agent claiming Chrome while the client hints say Chromium
+  // and no Sec-CH-UA header is sent is the contradiction sign-in gates refuse (probe 2026-09-18 with Electron 44:
+  // Google's identifier step answered the honest identity with "Couldn't find this account" and the Chrome-shaped
+  // one with "This browser or app may not be secure"; the person had signed in here before the identity was changed
+  // on 2026-09-16). YouTube's "confirm you're not a bot" met anonymous viewing; a signed-in viewer is not asked.
 
   const appSession = session.defaultSession
   appSession.setPermissionRequestHandler((contents, permission, callback, details) => {
