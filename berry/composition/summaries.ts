@@ -62,9 +62,9 @@ export const lineTranscript = (memory: Memory, head: Address, who: Readonly<{ us
 type SummaryWorld = Pick<World, "launch">
 
 /** The chain every media session ends in: the session closes with words in it, and a session of the kind's summary
- * routine is launched on what it left, with the transcript in its argument. Its words come back to the main line by
+ * routine is launched on what it left, with the transcript in its argument. Its words come back to the chat line by
  * the one law of every session's ending (`Sessions`): the host's publication, which the feed shows as Berry's message
- * and the main line reads as evidence that wakes nothing. The routines are the seed's, found by name where the root
+ * and the chat line reads as evidence that wakes nothing. The routines are the seed's, found by name where the root
  * stands now; the host holds no word of what they say, and the routine's session is the host's own, no chip and no
  * listing for it. */
 export class Summaries {

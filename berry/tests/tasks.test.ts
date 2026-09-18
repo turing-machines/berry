@@ -5,13 +5,16 @@ import { reference } from "../processor/references.ts"
 import { SESSIONS_VIA } from "../composition/sessions.ts"
 import { heardResults, launched, messaged, parked, scenario, spoken, stress, until, words } from "../scripts/sessions-scenario.ts"
 import { reference as ref } from "../processor/references.ts"
+import { readEvent } from "../processor/record.ts"
+import { readContextDescriptor } from "../processor/context-descriptor.ts"
+import { parseJson } from "../utils/parse-json.cjs"
 
 const text = (message: Readonly<{ content: readonly Readonly<{ kind: string; text?: string }>[] }>): string => message.content.map(part => part.kind === "text" ? part.text ?? "" : "").join("")
 
 test("a task launched from the chat ends in one line of the chat: its words with a link to its session, and the chat never generates for it", { timeout: 10_000 }, async t => {
   let f!: Awaited<ReturnType<typeof scenario>>
   f = await scenario(turn => {
-    if (turn.name === "main") return launched(turn.context).length ? ScriptedModel.say("Underway") : f.launch("Find the three latest quotes")
+    if (turn.name === "chat") return launched(turn.context).length ? ScriptedModel.say("Underway") : f.launch("Find the three latest quotes")
     return ScriptedModel.say("Found three quotes: A, B and C")
   })
   t.after(() => f.close())
@@ -20,11 +23,20 @@ test("a task launched from the chat ends in one line of the chat: its words with
   await until(() => f.delivered().length === 1)
   const [message] = f.delivered()
   assert.match(text(message!), /^Found three quotes: A, B and C\n\n\[Find the three latest quotes\]\(session:sha256:[0-9a-f]{64}\)$/, "the result and a link titled by the request")
+  // The one view of the sessions: the task by its request, the chat that launched it, what it ended with; and once
+  // ended it leaves the view a model reads, its ending having named it.
+  const ended = f.world.sessionsView({ ended: true }).find(session => session.name === "task")!
+  assert.equal(ended.request, "Find the three latest quotes")
+  assert.equal(ended.launchedBy, "chat")
+  assert.ok(ended.launcher!.equals(f.world.sessions()[0]!.sessid), "launched by the chat's line")
+  assert.equal(ended.status, "terminal")
+  assert.ok(!f.world.sessionsView().some(session => session.name === "task"), "an ended task is not listed: its ending names it")
+  assert.equal(f.world.sessionsView({ ended: true })[0]!.name, "chat", "the chat itself stands first (the scenario's chat returns after its word; the seed's never does)")
   assert.equal(message!.time, "2026-09-18T15:00:00.000Z")
   await f.settled()
   await f.sessions.deliver()
   assert.equal(f.delivered().length, 1, "delivered once")
-  assert.equal(f.turns.filter(turn => turn.name === "main").length, 2, "launch, then the word that it is underway; nothing for the delivery")
+  assert.equal(f.turns.filter(turn => turn.name === "chat").length, 2, "launch, then the word that it is underway; nothing for the delivery")
   assert.equal(f.world.sessions().slice(1).length, 1)
   assert.equal(f.world.sessions()[1]!.status, "terminal")
 })
@@ -32,7 +44,7 @@ test("a task launched from the chat ends in one line of the chat: its words with
 test("a task launched from a call ends on the call's line, waking it, and in the chat with its link; the call speaks the result", { timeout: 10_000 }, async t => {
   let f!: Awaited<ReturnType<typeof scenario>>
   f = await scenario(turn => {
-    if (turn.name === "main") return ScriptedModel.say("Chat answer")
+    if (turn.name === "chat") return ScriptedModel.say("Chat answer")
     if (turn.name === "voice") {
       const results = heardResults(turn.context)
       if (results.length) return spoken(`I heard: ${results.join(" ")}`)
@@ -56,7 +68,7 @@ test("a task launched from a call ends on the call's line, waking it, and in the
   assert.match(text(f.delivered()[0]!), /Lisbon: 24 degrees, clear\n\n\[What is the weather in Lisbon\]\(session:sha256:/, "and the chat has the line with the link")
   await f.hangUp(call)
   await f.settled()
-  assert.equal(f.turns.filter(turn => turn.name === "main").length, 0, "the chat never generated: the call asked, not the person in the chat")
+  assert.equal(f.turns.filter(turn => turn.name === "chat").length, 0, "the chat never generated: the call asked, not the person in the chat")
   assert.equal(f.turns.filter(turn => turn.name === "voice" && heardResults(turn.context).length > 0).length, 1, "the call spoke it once")
 })
 
@@ -65,7 +77,7 @@ test("a message to a running task refines it, and a message to a task that ended
   let phase: "launch" | "refine" | "continue" | "done" = "launch"
   const taskArguments: string[] = []
   f = await scenario(turn => {
-    if (turn.name === "main") {
+    if (turn.name === "chat") {
       const sessid = launched(turn.context)[0]
       if (phase === "launch") return sessid === undefined ? f.launch("Draft the letter") : ScriptedModel.say("Underway")
       if (phase === "refine") { phase = "done"; return ScriptedModel.call("send", { to: sessid!, value: "Make it shorter" }) }
@@ -99,7 +111,7 @@ test("a message to a running task refines it, and a message to a task that ended
   assert.match(taskArguments.at(-1) ?? "", /"request":"Draft the letter"/, "and carries the request on")
   assert.match(text(f.delivered()[1]!), /^Closing line added\n\n\[Draft the letter\]\(session:sha256:/)
   assert.notEqual(text(f.delivered()[1]!), text(f.delivered()[0]!), "each session's line has its own link")
-  const receipt = f.turns.filter(turn => turn.name === "main").at(-1)!
+  const receipt = f.turns.filter(turn => turn.name === "chat").at(-1)!
   assert.match(words(receipt.context), /continues\W+sha256:[0-9a-f]+/, "the receipt of the send names the session that continues the ended one")
   assert.ok(words(receipt.context).includes(reference(first).slice(0, 12)), "and the one it continues")
 })
@@ -115,7 +127,7 @@ test("many sessions of every kind at once end where they belong, once each, with
 test("a program that declares itself a session runs as one however it is invoked: a raw call on the task launches it and the receipt names the session", { timeout: 10_000 }, async t => {
   let f!: Awaited<ReturnType<typeof scenario>>
   f = await scenario(turn => {
-    if (turn.name === "main") return launched(turn.context).length ? ScriptedModel.say("Underway") : ScriptedModel.call("call", { tool: ref(f.task), argument: { request: "Count the chairs" } })
+    if (turn.name === "chat") return launched(turn.context).length ? ScriptedModel.say("Underway") : ScriptedModel.call("call", { tool: ref(f.task), argument: { request: "Count the chairs" } })
     return ScriptedModel.say("Twelve chairs")
   })
   t.after(() => f.close())
@@ -125,7 +137,72 @@ test("a program that declares itself a session runs as one however it is invoked
   assert.equal(f.world.sessions().slice(1).length, 1, "the call made a session, not a child")
   assert.equal(f.world.sessions()[1]!.status, "terminal")
   assert.match(text(f.delivered()[0]!), /^Twelve chairs\n\n\[Count the chairs\]\(session:sha256:/)
-  const receipt = f.turns.filter(turn => turn.name === "main").at(-1)!
+  const receipt = f.turns.filter(turn => turn.name === "chat").at(-1)!
   assert.match(words(receipt.context), /sessid\W+sha256:[0-9a-f]+/, "the receipt of the call is the launch's: the session's identity")
-  assert.equal(f.turns.filter(turn => turn.name === "main").length, 2, "the chat went on without waiting for the task")
+  assert.equal(f.turns.filter(turn => turn.name === "chat").length, 2, "the chat went on without waiting for the task")
 })
+
+test("a task launched from a call ends while the people talk: the chat has the words at once, the call hears them when the floor decides the people paused", { timeout: 15_000 }, async t => {
+  let f!: Awaited<ReturnType<typeof scenario>>
+  const asks: number[] = []
+  f = await scenario(turn => {
+    if (turn.name === "chat") return ScriptedModel.say("Chat answer")
+    if (turn.name === "floor") {
+      // The decision as the script plays it: the people paused once nobody has spoken for most of a second.
+      // The ask is the frame's argument, as a decision frame reads it: the context's argument, JSON text.
+      const ask = parseJson(turn.context.argument?.text ?? "{}") as { silence_ms?: number } | null
+      const silence = ask?.silence_ms ?? 0
+      asks.push(silence)
+      return ScriptedModel.say(JSON.stringify({ speak: { type: "noul", noul: silence >= 700 ? 0.9 : 0.1 }, urgency: { type: "score", score: 1.2, probabilities: {}, confidence: 0.8 } }))
+    }
+    if (turn.name === "voice") {
+      const results = heardResults(turn.context)
+      if (results.length) return spoken(`I heard: ${results.join(" ")}`)
+      if (launched(turn.context).length) return spoken("Underway")
+      return /weather/.test(words(turn.context)) ? f.launch("What is the weather in Lisbon") : parked
+    }
+    return ScriptedModel.say("Lisbon: 24 degrees, clear")
+  }, { floor: { tickMs: 150, timeoutMs: 3000, holdMs: 10_000 } })
+  t.after(() => f.close())
+  assert.ok(f.floor!.offered)
+  const call = await f.startCall({ conversation: {} })
+  await f.world.acceptTo(call, [{ kind: "text", text: "What is the weather in Lisbon?" }])
+  // The floor waits in wall time, its ticks are timers: the scenario's immediates cannot wait for it.
+  const probe = () => `delivered=${f.delivered().length} asks=${asks.slice(0, 8).join("/")} holding=${f.floor!.holding.length}`
+  const within = async (ms: number, condition: () => boolean): Promise<void> => {
+    const began = Date.now()
+    while (!condition()) { if (Date.now() - began > ms) throw new Error(`not within ${ms} ms: ${probe()}`); await new Promise(resolve => setTimeout(resolve, 20)) }
+  }
+  // The one view of the task, running or just ended (the script's task answers at once): its request and the call
+  // that launched it.
+  await within(3000, () => f.world.sessionsView({ ended: true }).some(session => session.name === "task"))
+  const running = f.world.sessionsView({ ended: true }).find(session => session.name === "task")!
+  assert.equal(running.request, "What is the weather in Lisbon")
+  assert.equal(running.launchedBy, "voice")
+  assert.ok(running.launcher!.equals(call), "launched by the call")
+  await within(3000, () => f.delivered().length === 1)
+  assert.match(text(f.delivered()[0]!), /Lisbon: 24 degrees, clear/, "the chat has the line the moment the task ends")
+  await within(3000, () => asks.length >= 1)
+  assert.equal(f.turns.filter(turn => turn.name === "voice" && heardResults(turn.context).length > 0).length, 0, "the call has not heard it: the first ask found no pause")
+  assert.deepEqual(f.floor!.holding.length, 1, "held")
+  await within(8000, () => f.turns.some(turn => turn.name === "voice" && heardResults(turn.context).length > 0))
+  assert.ok(asks.length >= 2, `asked again as the silence grew: ${asks.join(", ")}`)
+  assert.ok(asks.at(-1)! >= 700, "the last ask saw the pause")
+  assert.deepEqual(f.floor!.holding, [], "released")
+  const heard = f.turns.find(turn => turn.name === "voice" && heardResults(turn.context).length > 0)!
+  assert.deepEqual(heardResults(heard.context), ["Lisbon: 24 degrees, clear"], "the call hears the task's own words, as the machine value")
+  const delivery = heard.context.messages.find(message => message.role === "user" && "source" in message && message.origin?.via === SESSIONS_VIA)!
+  assert.equal(delivery.content[0]!.kind, "data")
+  assert.equal(f.delivered().length, 1, "the chat got it once")
+  const floors = f.world.sessions().slice(1).filter(session => { const origin = readEventKind(f, session.sessid); return origin === "floor" })
+  assert.ok(floors.length >= 2, "every ask is a session of the record, ended with its answers as data")
+  assert.ok(!f.world.sessionsView({ ended: true }).some(session => session.name === "floor"), "the machine's own decisions are never in the view")
+  await f.hangUp(call)
+  await f.settled()
+})
+
+/** The program a session runs, by name, for the assertions above. */
+const readEventKind = (f: Awaited<ReturnType<typeof scenario>>, sessid: import("../memory/address.ts").Address): string | undefined => {
+  const origin = readEvent(f.memory, sessid)
+  return origin.kind === "origin" ? readContextDescriptor(f.memory, origin.target).name : undefined
+}

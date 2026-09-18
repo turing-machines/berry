@@ -93,20 +93,27 @@ const ended = (span: Readonly<{ began?: string; ended?: string }>): string =>
 
 /** A media session's entry in the feed, a call's or a recording's: the person began it, so it stands on their
  * side, and it opens the transcript. */
-const SessionChip = ({ glyph, title, detail, label, stamp, stampLabel, onPress }: Readonly<{
-  live: boolean; glyph: "call" | "call-outline" | "recording" | "recording-outline"; title: string; detail: string; label: string; stamp: string; stampLabel: string; onPress(): void
-}>) => (
-  <View style={styles.userStack}>
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={[styles.bubbleOut, styles.callRow]}>
-      <View style={styles.callGlyph}><Ionicons name={glyph} size={17} color={color.bubbleOutInk} /></View>
-      <View style={styles.callWords}>
-        <Text style={styles.callTitle}>{title}</Text>
-        <Text style={styles.callDetail}>{detail}</Text>
-      </View>
-    </Pressable>
-    {stamp !== "" && <Text style={styles.time} accessibilityLabel={`${stampLabel} ${stamp}`}>{stamp}</Text>}
-  </View>
-)
+/** A session as a messenger's entry: a call or a recording the person placed stands on their side, a task Berry
+ * runs for them on Berry's side, the same chip either way. */
+const SessionChip = ({ glyph, title, detail, label, stamp, stampLabel, onPress, side = "user" }: Readonly<{
+  live: boolean; glyph: "call" | "call-outline" | "recording" | "recording-outline" | "briefcase" | "briefcase-outline"; title: string; detail: string; label: string; stamp: string; stampLabel: string; onPress(): void
+  side?: "user" | "assistant"
+}>) => {
+  const mine = side === "user"
+  const ink = mine ? color.bubbleOutInk : color.bubbleInInk
+  return (
+    <View style={mine ? styles.userStack : styles.assistantStack}>
+      <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={[mine ? styles.bubbleOut : styles.bubbleIn, styles.callRow]}>
+        <View style={[styles.callGlyph, mine ? undefined : styles.callGlyphIn]}><Ionicons name={glyph} size={17} color={ink} /></View>
+        <View style={styles.callWords}>
+          <Text style={[styles.callTitle, { color: ink }]} numberOfLines={2}>{title}</Text>
+          <Text style={[styles.callDetail, { color: ink }]}>{detail}</Text>
+        </View>
+      </Pressable>
+      {stamp !== "" && <Text style={styles.time} accessibilityLabel={`${stampLabel} ${stamp}`}>{stamp}</Text>}
+    </View>
+  )
+}
 
 export const FeedRow = ({ message, time, source, onMedia, onScreen, onSession, onRecording, answers, onReport, linkPreview }: Readonly<{
   linkPreview: PreviewLoader
@@ -161,15 +168,12 @@ export const FeedRow = ({ message, time, source, onMedia, onScreen, onSession, o
     )
   }
   if (message.session) {
+    // A task is Berry's work for the person: its chip stands on Berry's side, titled by the request, and opens its line.
     const session = message.session
-    return <Pressable style={styles.work} accessibilityLabel={`Open ${session.title ?? session.name} session`} onPress={() => onSession?.(session.sessid)}>
-      <View style={styles.workHead}>
-        <Ionicons name="chatbubbles-outline" size={15} color={color.accent} />
-        <Text style={styles.workLabel} numberOfLines={1}>{session.title ?? session.name}</Text>
-        <Text style={styles.pending}>{session.status === "terminal" ? "Ended" : session.busy ? "Working" : "Waiting"}</Text>
-        <Ionicons name="open-outline" size={13} color={color.inkMuted} />
-      </View>
-    </Pressable>
+    const live = session.status !== "terminal"
+    return <SessionChip side="assistant" live={live} glyph={live ? "briefcase" : "briefcase-outline"} title={session.title ?? session.name}
+      detail={live ? (session.busy ? "Working…" : "Waiting") : ended(session)} label={`Open ${session.title ?? session.name} session`}
+      stamp={stamp} stampLabel="Started at" onPress={() => onSession?.(session.sessid)} />
   }
   if ("source" in message && message.source === "machine") return null
   const report = screenReport(message)
@@ -199,6 +203,7 @@ const styles = themedStyles(() => ({
   assistantText: { maxWidth: "100%", minWidth: 0, flexShrink: 1, color: color.bubbleInInk, fontSize: 15, lineHeight: 21 },
   callRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8, paddingLeft: 10, paddingRight: 18 },
   callGlyph: { width: 34, height: 34, borderRadius: 17, backgroundColor: "rgba(255,255,255,0.18)", alignItems: "center", justifyContent: "center" },
+  callGlyphIn: { backgroundColor: "rgba(127,127,127,0.16)" },
   callWords: { gap: 1 },
   callTitle: { color: color.bubbleOutInk, fontSize: 14, fontWeight: "600" },
   callDetail: { color: color.bubbleOutInk, opacity: 0.8, fontSize: 12 },

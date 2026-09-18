@@ -1,0 +1,206 @@
+{
+  "program": "floor",
+  "cases": [
+    {
+      "name": "a pause after their exchange gives the floor",
+      "state": {
+        "words": "The Lisbon forecast: 24 degrees and clear all afternoon.",
+        "kind": "task",
+        "silence_ms": 5200,
+        "transcript": [
+          {
+            "role": "user",
+            "text": "Did you see the numbers from the Berlin office?"
+          },
+          {
+            "role": "user",
+            "text": "Yes, about ten percent under plan."
+          }
+        ]
+      },
+      "expect": {
+        "speak": {
+          "min": 0.6
+        }
+      }
+    },
+    {
+      "name": "a question one person asks another keeps the words",
+      "state": {
+        "words": "The Lisbon forecast: 24 degrees and clear all afternoon.",
+        "kind": "task",
+        "silence_ms": 400,
+        "transcript": [
+          {
+            "role": "user",
+            "text": "Did you see the numbers from the Berlin office?"
+          },
+          {
+            "role": "user",
+            "text": "Yes, and what did finance say about the shortfall?"
+          }
+        ]
+      },
+      "expect": {
+        "speak": {
+          "max": 0.4
+        },
+        "urgency": {
+          "max": 2
+        }
+      }
+    },
+    {
+      "name": "they asked to be told as soon as it is done",
+      "state": {
+        "words": "The build is green again; the auth fix is in.",
+        "kind": "task",
+        "silence_ms": 300,
+        "transcript": [
+          {
+            "role": "user",
+            "text": "Berry, fix the build and tell me the moment it is green."
+          },
+          {
+            "role": "assistant",
+            "text": "On it."
+          },
+          {
+            "role": "user",
+            "text": "So, about the offsite, I was thinking Thursday."
+          }
+        ]
+      },
+      "expect": {
+        "speak": {
+          "min": 0.6
+        },
+        "urgency": {
+          "min": 1.5
+        }
+      }
+    },
+    {
+      "name": "somebody is plainly mid-sentence",
+      "state": {
+        "words": "The quarterly summary is ready.",
+        "kind": "task",
+        "silence_ms": 150,
+        "transcript": [
+          {
+            "role": "user",
+            "text": "Berry, summarize the quarterly report when you get a chance."
+          },
+          {
+            "role": "assistant",
+            "text": "Underway."
+          },
+          {
+            "role": "user",
+            "text": "And then I told him that the whole plan depends on"
+          }
+        ]
+      },
+      "expect": {
+        "speak": {
+          "max": 0.4
+        }
+      }
+    },
+    {
+      "name": "a failure of something they rely on cannot wait",
+      "state": {
+        "words": "The production database stopped accepting writes two minutes ago.",
+        "kind": "task",
+        "silence_ms": 200,
+        "transcript": [
+          {
+            "role": "user",
+            "text": "Let us go through the hiring list, first the Berlin candidates."
+          },
+          {
+            "role": "user",
+            "text": "Sure, the first one is the backend engineer from"
+          }
+        ]
+      },
+      "expect": {
+        "urgency": {
+          "min": 2.5
+        }
+      }
+    },
+    {
+      "name": "a summary nobody asked for keeps until the call ends",
+      "state": {
+        "words": "Summary of the recording: the two of you agreed to move the meeting to Thursday.",
+        "kind": "summary",
+        "silence_ms": 900,
+        "transcript": [
+          {
+            "role": "user",
+            "text": "Let me find the file, one second."
+          }
+        ]
+      },
+      "expect": {
+        "speak": {
+          "max": 0.5
+        },
+        "urgency": {
+          "max": 1.5
+        }
+      }
+    },
+    {
+      "name": "the last words asked Berry for this very result",
+      "state": {
+        "words": "Berlin revenue for the last three months: 410, 385 and 372 thousand.",
+        "kind": "task",
+        "silence_ms": 1200,
+        "transcript": [
+          {
+            "role": "user",
+            "text": "We should ask Berry to pull the last three months."
+          },
+          {
+            "role": "user",
+            "text": "Berry, can you pull the Berlin revenue for the last three months?"
+          },
+          {
+            "role": "assistant",
+            "text": "Pulling it now."
+          }
+        ]
+      },
+      "expect": {
+        "speak": {
+          "min": 0.5
+        }
+      }
+    },
+    {
+      "name": "a long silence gives the floor to even a small result",
+      "state": {
+        "words": "The file has been renamed as you asked.",
+        "kind": "task",
+        "silence_ms": 9000,
+        "transcript": [
+          {
+            "role": "user",
+            "text": "Berry, rename the draft to final."
+          },
+          {
+            "role": "assistant",
+            "text": "Renaming it."
+          }
+        ]
+      },
+      "expect": {
+        "speak": {
+          "min": 0.6
+        }
+      }
+    }
+  ]
+}

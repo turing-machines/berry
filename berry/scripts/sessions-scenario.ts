@@ -16,6 +16,8 @@ import { appendContent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
 import { MessageTool, SEND_DEFINITION } from "../world/message-tool.ts"
 import { Sessions, SESSIONS_VIA } from "../composition/sessions.ts"
+import { Floor } from "../composition/floor.ts"
+import { decisionQuestions } from "../model.ts"
 import { Conversation } from "../server/conversation.ts"
 
 /** One generation of one session: which program, which session, what it sees. */
@@ -37,7 +39,7 @@ export const launched = (context: Context): string[] => [...words(context).match
 /** Whether a session's result reached this line as the host's delivery. */
 export const heardResult = (context: Context): boolean =>
   context.messages.some(message => message.role === "user" && "source" in message && message.source === "machine" && message.origin?.via === SESSIONS_VIA)
-/** The results delivered to this line, their words: the machine value's text, the same value the main line gets. */
+/** The results delivered to this line, their words: the machine value's text, the same value the chat line gets. */
 export const heardResults = (context: Context): string[] =>
   context.messages.flatMap(message => message.role === "user" && "source" in message && message.source === "machine" && message.origin?.via === SESSIONS_VIA
     ? message.content.flatMap(part => {
@@ -58,20 +60,29 @@ export const TASK_PARAMETERS: Readonly<Record<string, Json>> = { type: "object",
 
 export type Scenario = Awaited<ReturnType<typeof scenario>>
 
-/** A machine with the three programs of the doctrine, main, voice and task, each a session when it runs, the message
+/** The floor's questions as the seed asks them, for a scenario's floor program. */
+const FLOOR_QUESTIONS: Readonly<Record<string, Json>> = {
+  speak: { type: "noul", instructions: "Berry should speak these words right now.", criteria: { true: "The people paused or asked for them.", false: "The people are mid-exchange." } },
+  urgency: { type: "score", instructions: "How long the words can wait.", criteria: ["Until the call ends.", "Until the next pause.", "Soon.", "Now."] },
+}
+
+/** A machine with the three programs of the doctrine, chat, voice and task, each a session when it runs, the message
  * and launch tools, and the sessions owner delivering every ending; the script plays every model. */
-export async function scenario(script: Script, options: Readonly<{ maxSteps?: number; maxSessions?: number; inputTimeoutMs?: number; now?: () => string }> = {}) {
+export async function scenario(script: Script, options: Readonly<{ maxSteps?: number; maxSessions?: number; inputTimeoutMs?: number; now?: () => string; floor?: Readonly<{ tickMs?: number; holdMs?: number; timeoutMs?: number }> }> = {}) {
   const memory = volatileMemory(), heads = new VolatileHead()
   const tools = [toolDefinitionAddress(memory, SEND_DEFINITION)]
-  const descriptor = (name: string, others: readonly Address[] = [], parameters: Readonly<Record<string, Json>> = { type: "object" }, session = false) => {
+  const descriptor = (name: string, others: readonly Address[] = [], parameters: Readonly<Record<string, Json>> = { type: "object" }, session = false, questions?: Readonly<Record<string, Json>>) => {
     const system = memory.append(new TextEncoder().encode(name), [])
-    const edges = edgeSet([system, ...tools, ...others])
-    return memory.append(contextDescriptorData({ name, description: name, parameters, ...(session ? { session: true as const } : {}) }, edges.findIndex(edge => edge.equals(system))), edges)
+    const edges = edgeSet([system, ...(questions === undefined ? tools : []), ...others])
+    return memory.append(contextDescriptorData({ name, description: name, parameters, ...(session ? { session: true as const } : {}), ...(questions === undefined ? {} : { model: { class: "decision" as const, role: "decision" }, questions: decisionQuestions(questions) }) }, edges.findIndex(edge => edge.equals(system))), edges)
   }
   // The task declares itself a session: however a conversation invokes it, it runs as one.
   const task = descriptor("task", [], TASK_PARAMETERS, true)
   const voice = descriptor("voice", [task])
-  const main = descriptor("main", [task, voice])
+  // The floor, when the scenario asks for it: a program of the decision class the machine runs by its name, its
+  // decision played by the script as words spelling the answers.
+  const floorProgram = options.floor === undefined ? undefined : descriptor("floor", [], { type: "object" }, false, FLOOR_QUESTIONS)
+  const main = descriptor("chat", [task, voice])
   const turns: Turn[] = []
   const trace: (MachineTrace | ProcessorTrace)[] = []
   const machine: Machine = new Machine({ memory, heads, resultBytes: 16_000, maxSessions: options.maxSessions ?? 64, inputTimeoutMs: options.inputTimeoutMs ?? 30_000,
@@ -85,17 +96,18 @@ export async function scenario(script: Script, options: Readonly<{ maxSteps?: nu
   })
   await machine.start(exportBundle(memory, main), appendValue(memory, {}))
   const world = new World(machine, { maxSteps: options.maxSteps ?? 400 })
-  const sessions = new Sessions(memory, () => world, { summary: () => false, call: target => target.equals(voice) }, undefined, options.now ?? (() => "2026-09-18T15:00:00.000Z"))
+  const floor = floorProgram === undefined ? undefined : new Floor(memory, () => world, floorProgram, undefined, options.floor)
+  const sessions = new Sessions(memory, () => world, { summary: () => false, call: target => target.equals(voice) }, undefined, options.now ?? (() => "2026-09-18T15:00:00.000Z"), floor)
   sessions.start()
   const delivered = () => new Conversation(world).page(world.head).messages.filter(message => message.role === "assistant" && message.origin?.via === SESSIONS_VIA)
-  const close = async () => { sessions.stop(); await world.shutdown() }
+  const close = async () => { sessions.stop(); floor?.close(); await world.shutdown() }
   const startCall = (argument: Readonly<Record<string, Json>> = {}) => world.launch(voice, appendValue(memory, argument))
   const hangUp = (call: Address) => world.finish(call, appendContent(memory, [{ kind: "text", text: "The call ended" }]))
   const settled = () => until(() => !world.busy)
   /** The person's words in the chat, accepted and the run resumed without waiting for it: a run ends only when no
    * session waits for input, and a conversation waits as long as it stands. */
   const say = async (text: string): Promise<void> => { await world.accept([{ kind: "text", text }]); void world.resume().catch(() => undefined) }
-  return { memory, machine, world, sessions, task, voice, main, turns, trace, delivered, close, startCall, hangUp, settled, say, launch: (request: string) => ScriptedModel.call("task", { request }) }
+  return { memory, machine, world, sessions, floor, task, voice, main, turns, trace, delivered, close, startCall, hangUp, settled, say, launch: (request: string) => ScriptedModel.call("task", { request }) }
 }
 
 /** A small deterministic generator, so a run with a seed replays exactly. */
@@ -106,9 +118,9 @@ export const random = (seed: number): (() => number) => {
 
 export type StressReport = Readonly<{ seed: number; tasks: number; calls: number; ok: boolean; failures: readonly string[]; generations: number; mainGenerations: number; delivered: number; continued: number }>
 
-/** Many sessions, all different, at once: main launches its tasks in one breath, every call launches one of its own
+/** Many sessions, all different, at once: the chat launches its tasks in one breath, every call launches one of its own
  * while the person keeps talking to it, some tasks are refined while they wait and some are continued after they
- * ended, and every ending must reach exactly the lines it belongs to, once, while main never generates unasked. */
+ * ended, and every ending must reach exactly the lines it belongs to, once, while the chat never generates unasked. */
 export async function stress(seed: number, taskCount: number, callCount: number): Promise<StressReport> {
   const rng = random(seed)
   const failures: string[] = []
@@ -116,7 +128,7 @@ export async function stress(seed: number, taskCount: number, callCount: number)
   const waits = new Map<string, number>()
   let mainInputs = 0, mainGenerations = 0, refinementsSent = false
   const f = await scenario(turn => {
-    if (turn.name === "main") {
+    if (turn.name === "chat") {
       mainGenerations++
       if (mainInputs === 1 && !launched(turn.context).length) return ScriptedModel.bundle(...Array.from({ length: taskCount }, (_, at) => ({ tool: "task", args: { request: `Main task ${at + 1}` } })))
       if (mainInputs === 1) return ScriptedModel.say("Underway")
@@ -181,7 +193,7 @@ export async function stress(seed: number, taskCount: number, callCount: number)
     if (mainGenerations > 4) failures.push(`main generated ${mainGenerations} times for two inputs`)
     const open = f.world.sessions().slice(1).filter(session => session.status !== "terminal")
     if (open.length !== 0) failures.push(`${open.length} sessions still open at the end`)
-    const observed = f.turns.some(turn => turn.name === "main" && /\*\*Sessions open on this machine\.\*\* [^\n"]*task sha256:[0-9a-f]{12}/.test(words(turn.context)))
+    const observed = f.turns.some(turn => turn.name === "chat" && /\*\*Sessions open on this machine\.\*\* [^\n"]*task sha256:[0-9a-f]{12}/.test(words(turn.context)))
     if (taskCount > 0 && !observed) failures.push("main never observed its open tasks")
     return { seed, tasks: taskCount, calls: callCount, ok: failures.length === 0, failures, generations: f.turns.length, mainGenerations, delivered: delivered.length, continued: continuedTasks.size }
   } finally { await f.close() }

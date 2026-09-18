@@ -38,6 +38,8 @@ export type MachineHandle = Readonly<{
   /** The machine's sessions as they stand now, status and title: the open ones the Berry card lists, and what a
    * launch row in the feed says of its session, since the feed's own copy is as old as its reading. */
   sessions: readonly WireSession[]
+  /** The pages Berry made, as the machine lists them now: what a screen link may open. */
+  screens(): Promise<readonly Readonly<{ address: string; title: string }>[]>
   error: string | undefined
   data(address: string): string
   linkPreview: Api["linkPreview"]
@@ -228,6 +230,7 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
     browsers,
     recordings: [...recordings].sort((a, b) => (b.began ?? "").localeCompare(a.began ?? "")),
     sessions,
+    screens: () => api.screens(AbortSignal.timeout(10_000)),
     error: error ?? state.failure,
     data: (address) => api.data(address),
     linkPreview: api.linkPreview,

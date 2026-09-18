@@ -100,7 +100,7 @@ export class Conversation {
       cursor = event.kind === "origin" ? undefined : event.predecessor
     }
     if (cursor !== undefined) beyond = true
-    // A session's ending the host delivered: its publication on the main line carries the session's words, Berry's
+    // A session's ending the host delivered: its publication on the chat line carries the session's words, Berry's
     // own; a task's carry the link to the task's line, titled by the request in the person's words.
     const delivered = (event: Event): Readonly<{ text: string; at?: string }> | undefined => {
       if (event.kind !== "input" || event.source !== "machine" || event.origin?.via !== "host:sessions" || event.content.length !== 1 || event.content[0]!.kind !== "data") return undefined

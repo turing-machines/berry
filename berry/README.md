@@ -52,7 +52,7 @@ final message + provider stop -> addressed caller result
 `build` links directly into the standing append-only Memory. It creates no
 runtime Bundle or descriptor registry. Equal sources derive the same root Address;
 an edit derives a new closure, and both versions remain callable while reachable.
-The seed's `main` (`seed/berry.md`) keeps `language` as a callable ContextDescriptor, the
+The seed's `chat` (`seed/chat.md`) keeps `language` as a callable ContextDescriptor, the
 on-demand guide for developing context definitions. Shell, workflow and language list
 `computer-work`, `screen-work`, `routine-work` and `terminal-work` by description
 and load address. These are ordinary compiled descriptors, not a runtime kind.
@@ -179,7 +179,7 @@ by trusted host integration, scoped to the authenticated source; it never grants
 tool authority. `POST /send` remains an operator content door and does not accept
 caller-chosen origin or wake metadata. Timers, subscriptions and messenger/media
 bridges belong to host adapters; this contract does not install those services.
-Closed child/independent computations refuse both delivery modes. The main chat
+Closed child/independent computations refuse both delivery modes. The chat
 can retain background input after answering and consume it on a subsequent turn.
 
 The optional `cloud/` directory is a Git submodule backed by the private
@@ -401,7 +401,7 @@ separate integration work; this API does not install them automatically.
 
 ## Timers and passive recordings
 
-`timer` and `recording` are tools of the program's entry point (`seed/berry.md`).
+`timer` and `recording` are tools of the program's entry point (`seed/chat.md`).
 These are connected tools over the ordinary graph;
 no additional Processor event or storage database is involved. Trusted integrations
 use `composition.timers` and `composition.recordings` after `composition.ready`.
@@ -448,19 +448,19 @@ Host limits are `BERRY_PENDING_TIMERS` (128), `BERRY_OPEN_RECORDINGS` (128), and
 
 Everything that runs is a session: a computation with a line of its own in the
 one record, launched with a program and an argument, ended by its return. The
-chat is `main`, the session that starts with the machine and never returns;
+chat is `chat` (`seed/chat.md`), the session that starts with the machine and never returns;
 a call, a recording's summary and a task are sessions with other programs.
 Nothing but the program tells them apart, and one law governs their endings
 (`composition/sessions.ts`): when a session returns, its words reach the
 conversation that asked for it, as the machine's input on that line that wakes
-it, and the main line, as the host's publication `host:sessions` with a link to
+it, and the chat line, as the host's publication `host:sessions` with a link to
 the session's line, made once and recorded by its own event, so a restart
-derives what was delivered from the line and the main line is never occupied.
+derives what was delivered from the line and the chat line is never occupied.
 A task launched from the chat ends in the chat's line alone; a summary routine
 ends in its words there, as before; a call's ending is its summary's to report.
 
 Work that takes tools or time is a task, never the conversation's own turn:
-`main` and the voice program call `task` (`seed/task.md`) with the request
+`chat` and the voice program call `task` (`seed/task.md`) with the request
 in the person's words and the references it rests on, say it is underway and
 go on. A refinement goes to the running task with `send` to its sessid, which
 the receipt and the observation's `Sessions open on this machine` line
@@ -976,13 +976,35 @@ The seed's own decisions are programs of the decision class: `compact-fold` fold
 window's older results, `attention` says how loudly words the person has not
 seen should reach them, and `triage` says what a message to the conversation
 asks for (work, a continuation of an open task, several requests). The
-compactors and `attention` are the machine's own: linked from main, withheld
-from the model's surface, launched by the machine alone. Attention runs when a
+compactors, `attention` and `floor` are the machine's own: programs the seed
+fills by their names (`seed/compact-fold.md`, `seed/compact-summary.md`,
+`seed/attention.md`, `seed/floor.md`), each compiled as its own root, never
+linked from the chat and so never on the model's surface, launched by the
+machine alone. Attention runs when a
 client asks for its notices while nobody is looking: once per reply, as a
-session of its own off the main line, its ending data and never words, the
+session of its own off the chat line, its ending data and never words, the
 record its only memory, so a second client or a restart reads the same
 decision; the notice carries `urgency` and `interrupt`, and a client under 0.5
-shows it silently. `triage` stands in the seed with its fixture, on no line
+shows it silently. `floor` runs when a task launched from a call ends while the
+call stands: the chat gets the words at once, and the call hears them when the
+floor decides the people paused (`composition/floor.ts` holds the delivery,
+asks the program at once, again at every word on the call's line and every
+`BERRY_FLOOR_TICK_MS`, 4 s, and delivers when `speak` reaches
+`BERRY_FLOOR_THRESHOLD`, 0.5, when `urgency` says the words cannot wait, or
+when the hold has run `BERRY_FLOOR_HOLD_MS`, 90 s; a decision that runs past
+`BERRY_FLOOR_DECIDE_MS`, 25 s, or fails gives the floor, never the silence). The voice program itself stays silent on talk not
+addressed to it, which the live row's proactive audio honours at no cost
+(`gemini-3.8-live`; `scripts/live-floor-probe.ts` is the probe of that road).
+The sessions a model sees are one view, `Machine.sessionsView`
+(`processor/session-view.ts` reads the record): each open session by its
+`sessid`, program, `request` in the person's words, `state` (working, waiting
+for input, idle), `mine` when the observing line launched it or `launchedBy`
+otherwise, and `doing`, its newest words or the tools its newest step called.
+The observation carries it every step, the server's `/sessions` lists it
+(ended sessions included, for the feed), and a decision program is handed it
+as state; ended sessions and the machine's own decisions are never in a
+model's view, since an ending names its session where it is delivered.
+`triage` stands in the seed with its fixture, on no line
 yet: a decision the language model must call as a tool costs it a generation
 to fill the arguments, and the doctrine asks the machine to decide before the
 generation. `eval:decisions` proves each against its fixture of invented examples
@@ -1163,7 +1185,7 @@ context contract, not a Processor rule that guesses dependencies or arithmetic.
 `eval:core` is deterministic and includes runtime source compilation followed
 by an addressed call and an addressed Computer tool that is never mistaken for
 a Model. `eval:processor` additionally exercises configured live models. The seed
-frontend compiles the explicit `main` root (`seed/berry.md`, the language program's entry point) and its direct OS ContextDescriptor
+frontend compiles the explicit `chat` root (`seed/chat.md`, the language program's entry point) and its direct OS ContextDescriptor
 dependencies into the initial closed Bundle; source symbols and file locations
 do not enter runtime Memory. `eval:workflow` separately compiles the isolated
 `tests/fixtures/workflow` context and starts its `workflow` root in a fresh

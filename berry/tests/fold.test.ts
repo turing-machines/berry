@@ -13,7 +13,7 @@ import type { Address } from "../memory/address.ts"
 import { decisionFrame, type Context, type Decision } from "../model.ts"
 import { AlgorithmicCompaction, DecisionCompaction, SummaryCompaction } from "../processor/compaction.ts"
 import { isObservation } from "../processor/compile.ts"
-import { contextDescriptorData, readContextDescriptor, routinesOf } from "../processor/context-descriptor.ts"
+import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { Processor } from "../processor/processor.ts"
 import { readEvent, requestId } from "../processor/record.ts"
@@ -88,10 +88,10 @@ test("the rule alone folds older big results to their heads under pressure, writ
 
 test("a decision model asked the seed's fold questions keeps what still matters verbatim, folds the rest, and folds its own answers; the ladder tries it before the rule and the summary", { timeout: 20_000 }, async () => {
   const memory = volatileMemory()
-  const seed = importBundle(memory, ((source) => compileSeed(source, "main", seedOffer(source)))(readSource(new URL("../seed", import.meta.url).pathname)))
-  const routines = routinesOf(memory, readContextDescriptor(memory, seed))
-  const fold = routines.find(address => readContextDescriptor(memory, address).name === "compact-fold")!
-  const compact = routines.find(address => readContextDescriptor(memory, address).name === "compact-summary")!
+  // The compaction programs are the machine's own, compiled by their names as roots of their own, never from the chat.
+  const source = readSource(new URL("../seed", import.meta.url).pathname)
+  const fold = importBundle(memory, compileSeed(source, "compact-fold", seedOffer(source)))
+  const compact = importBundle(memory, compileSeed(source, "compact-summary", seedOffer(source)))
   const program = readContextDescriptor(memory, fold)
   assert.deepEqual(Object.keys(program.questions!).sort(), ["call_matters", "result_verbatim"])
   assert.deepEqual(program.tools, [])

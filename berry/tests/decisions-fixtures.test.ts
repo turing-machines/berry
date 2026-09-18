@@ -6,7 +6,7 @@ import { FIXTURES, checkFixture, decisionPrograms, judge, readFixture } from "..
 
 test("every decision program of the seed has a fixture of invented examples that fits its parameters and asks only its questions", () => {
   const programs = decisionPrograms()
-  assert.deepEqual([...programs.keys()].sort(), ["attention", "compact-fold", "triage"])
+  assert.deepEqual([...programs.keys()].sort(), ["attention", "compact-fold", "floor", "triage"])
   for (const [name, program] of programs) {
     if (name === "compact-fold") { assert.ok(!existsSync(join(FIXTURES, "compact-fold.json")), "compact-fold is proved by the compaction tests and the ladder; its candidates are the record's"); continue }
     const fixture = readFixture(name)

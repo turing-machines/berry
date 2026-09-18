@@ -66,8 +66,8 @@ const cases: readonly Case[] = [
     name: "source-context-descriptor-bundle",
     run: () => {
       const memory = volatileMemory()
-      const root = importBundle(memory, ((source) => compileSeed(source, "main", seedOffer(source)))(readSource(new URL("../seed", import.meta.url).pathname)))
-      assert.equal(readContextDescriptor(memory, root).name, "main")
+      const root = importBundle(memory, ((source) => compileSeed(source, "chat", seedOffer(source)))(readSource(new URL("../seed", import.meta.url).pathname)))
+      assert.equal(readContextDescriptor(memory, root).name, "chat")
       assert.equal(closure(memory, root).length, 56, "nineteen descriptors and their systems plus the eighteen tool definitions the seed names")
       const processor = new Processor(memory, { resultBytes })
       assert.deepEqual(processor.compile(processor.origin(root, unit(memory))).tools.map((tool) => tool.name), ["attention", "compact-fold", "compact-summary", "language", "task", "load", "store", "history", "diff", "referrers", "call"])

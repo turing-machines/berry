@@ -31,7 +31,7 @@ export const InfoPane = ({ machine, server, onContent, onMedia }: Readonly<{
   const documents = entries.filter(entry => !VISUAL.test(entry.mediaType))
   // The sessions open on the machine now, as the machine lists them: a task's line leaves the list when it ends, and
   // its ending stands in the feed with a link to its transcript.
-  const sessions = machine.sessions.filter(session => !session.call && session.status !== "terminal")
+  const sessions = machine.sessions.filter(session => !session.chat && !session.call && session.status !== "terminal")
   const calls = messages.filter((message: WireMessage) => message.session?.call).length
   // What Berry is doing right now stands on the activity row, the way a live activity expands from its pill.
   const working = workStatus(messages, machine.busy)

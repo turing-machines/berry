@@ -2,7 +2,7 @@ import { edgeSet } from "../memory/block.ts"
 import { exportBundle, importBundle, type Bundle } from "../memory/bundle.ts"
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import { contextDescriptorData, readContextDescriptor, routinesOf } from "../processor/context-descriptor.ts"
+import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { reference } from "../processor/references.ts"
 import { encodeUtf8 } from "../utils/utf8.ts"
@@ -18,10 +18,10 @@ const descriptor = (memory: Memory, name: string, instructions: string, tools: r
   return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object", properties: {}, additionalProperties: false } }, edges.findIndex(edge => edge.equals(system))), edges)
 }
 
-export const prepareCompaction = (memory: Memory, seed: Bundle, scenario: CompactionScenario) => {
-  const imported = importBundle(memory, seed)
-  const compact = routinesOf(memory, readContextDescriptor(memory, imported)).find(address => readContextDescriptor(memory, address).name === "compact-summary")
-  if (compact === undefined) throw new Error("seed has no compaction descriptor")
+/** The compaction program is the machine's own, compiled by its name as a root of its own: the bundle given is its. */
+export const prepareCompaction = (memory: Memory, program: Bundle, scenario: CompactionScenario) => {
+  const compact = importBundle(memory, program)
+  if (readContextDescriptor(memory, compact).name !== "compact-summary") throw new Error("the bundle is not the compact-summary program")
   const record = { approval: "JUNIPER-47-K", revision: 17, checksum: "c09f82ab" }
   const artifact = appendValue(memory, { padding: "Archived supporting material. ".repeat(210), record })
   const initial = { project: "Harbor", owner: "Nadia", port: 4317, deadline: "2026-10-20", limit: 64, currency: "EUR" }

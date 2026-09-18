@@ -20,7 +20,7 @@ import { decodeJson } from "../utils/json.ts"
 test("acceptance is shared seed source; its clean frame reads addressed inputs and joins an ordinary result across cold replay", async () => {
   const source = readSource(new URL("../seed", import.meta.url).pathname)
   const memory = volatileMemory()
-  const root = importBundle(memory, compileSeed(source, "main", seedOffer(source)))
+  const root = importBundle(memory, compileSeed(source, "chat", seedOffer(source)))
   const shell = readContextDescriptor(memory, root)
   // language is the chat's own; workflow is the task's, the program the chat launches for work.
   const taskProgram = readContextDescriptor(memory, routinesOf(memory, shell).find(address => readContextDescriptor(memory, address).name === "task")!)
@@ -76,14 +76,14 @@ test("production Composition boots the complete shell seed and shared routine te
     assert.match(context.system, /available skills/)
     assert.doesNotMatch(context.system, /# focused routines/)
     for (const name of ["language", "build", "task", "send"]) assert.ok(context.tools.some(tool => tool.name === name), name)
-    for (const name of ["compact-summary", "compact-fold", "attention"]) assert.ok(!context.tools.some(tool => tool.name === name), `${name} is the machine's own: the window's pressure calls it, never the model`)
+    for (const name of ["compact-summary", "compact-fold", "attention", "floor"]) assert.ok(!context.tools.some(tool => tool.name === name), `${name} is the machine's own: the window's pressure calls it, never the model`)
     assert.ok(!context.tools.some(tool => tool.name === "workflow"), "work is a task's: the chat launches tasks and runs no workflow of its own")
     for (const name of ["acceptance", "diagnose", "counterexample", "replan", "exec", "read_file", "write_file", "edit_file"]) assert.ok(!context.tools.some(tool => tool.name === name), `${name} is deferred`)
     const restored = volatileMemory()
     const head = importBundle(restored, composition.world.export())
     const origin = readEvent(restored, head)
     assert.ok(origin.kind === "origin")
-    assert.equal(readContextDescriptor(restored, origin.target).name, "main")
+    assert.equal(readContextDescriptor(restored, origin.target).name, "chat")
     const system = restored.get(readContextDescriptor(restored, origin.target).system)!
     assert.equal(system.edges.length, 10, "eight skills and the two summary routines the machine launches; the task and the fold stand among the tools")
     for (const address of system.edges) {

@@ -61,6 +61,10 @@ const htmlText = (bytes: Uint8Array): Uint8Array => encodeUtf8(convert(decodeUtf
   ],
 }))
 
+/** The marks of a bot check standing before a page: the challenge pages of the common gates, by their own words. */
+const CHALLENGE_MARKS = ["challenges.cloudflare.com", "cf-chl", "_cf_chl", "cf-browser-verification", "Just a moment...", "Attention Required! | Cloudflare", "captcha-delivery.com", "px-captcha", "_px_", "Please verify you are a human", "Verify you are human"]
+const botChallenge = (head: string): boolean => CHALLENGE_MARKS.some(mark => head.includes(mark))
+
 const textual = (mediaType: string): boolean => mediaType.startsWith("text/")
   || mediaType === "application/json"
   || mediaType.endsWith("+json")
@@ -112,7 +116,7 @@ export class WebFetch implements Tool {
     this.#maxBytes = options.maxBytes
     this.definition = {
       name: "web_fetch",
-      description: `Fetch one HTTP(S) resource within ${options.timeoutMs} ms and ${options.maxBytes} bytes. HTML returns readable text with one edge to its exact bytes; other text returns exact bytes; binary returns {status, mediaType, size, exactBytes: the reference of its exact bytes}, and write_file {path, from: exactBytes} saves them. to writes exact bytes to a workspace path and returns {status, mediaType, size, path, file: the written Block's reference, the compare value for a later edit_file or replace, outcome: created, replaced, or stood when the same content already stood}; a path that already stands is replaced only when replace names the visible sha256: reference of its standing content, as write_file refuses it. HEAD and non-success responses return {status, mediaType, url when redirected, declaredSize when the response declares one, bodyHead: the first ${BODY_HEAD} bytes of a non-success body as text}. A door that does not answer returns {outcome: "timeout", timeoutMs} or {outcome: "unreachable", cause}.`,
+      description: `Fetch one HTTP(S) resource within ${options.timeoutMs} ms and ${options.maxBytes} bytes. HTML returns readable text with one edge to its exact bytes; other text returns exact bytes; binary returns {status, mediaType, size, exactBytes: the reference of its exact bytes}, and write_file {path, from: exactBytes} saves them. to writes exact bytes to a workspace path and returns {status, mediaType, size, path, file: the written Block's reference, the compare value for a later edit_file or replace, outcome: created, replaced, or stood when the same content already stood}; a path that already stands is replaced only when replace names the visible sha256: reference of its standing content, as write_file refuses it. HEAD and non-success responses return {status, mediaType, url when redirected, declaredSize when the response declares one, bodyHead: the first ${BODY_HEAD} bytes of a non-success body, HTML as readable text}. A page behind a bot check returns {outcome: "challenged", challenge, status}: it is read in the browser, and fetching it again, by this or another address of the same site, answers the same. A door that does not answer returns {outcome: "timeout", timeoutMs} or {outcome: "unreachable", cause}.`,
       parameters: { type: "object", required: ["url"], additionalProperties: false, properties: { url: { type: "string" }, method: { enum: ["GET", "HEAD"] }, to: { type: "string" }, replace: { type: "string", pattern: REFERENCE_PATTERN, description: "The standing content of to this fetch replaces whole: the sha256: reference read_file, write_file or a prior fetch returned for that path. Omit when nothing stands there." } } },
     }
   }
@@ -142,7 +146,13 @@ export class WebFetch implements Tool {
     if (args.method === "HEAD" || !response.ok) {
       const head = args.method === "HEAD" ? undefined : (await readUpTo(response, BODY_HEAD).catch(() => undefined))?.bytes
       await response.body?.cancel().catch(() => undefined)
-      return memory.append(encodeJson({ status: response.status, mediaType, ...redirected, ...(declared === undefined ? {} : { declaredSize: declared }), ...(head === undefined || head.length === 0 ? {} : { bodyHead: decodeUtf8(head, false) }) }), [])
+      const html = mediaType === "text/html" || mediaType === "application/xhtml+xml"
+      // A bot check before the page is an outcome, not a body: its markup tells the reader nothing, and the road
+      // around it is the browser, never another fetch (desktop 2026-09-18: a search task fetched a challenged wiki
+      // eight times by different addresses before it opened the browser).
+      if (head !== undefined && html && botChallenge(decodeUtf8(head, false))) return memory.append(encodeJson({ status: response.status, mediaType, ...redirected, outcome: "challenged", challenge: "bot check" }), [])
+      const bodyHead = head === undefined || head.length === 0 ? undefined : html ? decodeUtf8(htmlText(head), false).trim().slice(0, BODY_HEAD) : decodeUtf8(head, false)
+      return memory.append(encodeJson({ status: response.status, mediaType, ...redirected, ...(declared === undefined ? {} : { declaredSize: declared }), ...(bodyHead === undefined || bodyHead === "" ? {} : { bodyHead }) }), [])
     }
     const over = (): Error => new Error(`web_fetch: ${args.url.href} answers with more than ${this.#maxBytes} bytes${declared === undefined ? "" : ` (${declared} declared)`}; fetch it with exec (curl -o file) and read the part you need`)
     if (declared !== undefined && declared > this.#maxBytes) {

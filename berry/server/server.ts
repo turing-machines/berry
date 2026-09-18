@@ -7,6 +7,7 @@ import { playbackType } from "../utils/media.ts"
 import { byteRange } from "./byte-range.ts"
 import type { LinkPreviews } from "./link-preview.ts"
 import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
+import { sessionRequest } from "../processor/session-view.ts"
 import { createServer } from "node:http"
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from "node:http"
 import { WebSocketServer, type WebSocket } from "ws"
@@ -16,7 +17,6 @@ import type { Logger } from "../utils/log.ts"
 import { Address } from "../memory/address.ts"
 import type { ContentItem, Event, OutputItem } from "../processor/record.ts"
 import { readEvent } from "../processor/record.ts"
-import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import type { InputContent } from "../processor/processor.ts"
 import type { World } from "../world/world.ts"
 import { answer, fault, headers } from "./answer.ts"
@@ -89,13 +89,9 @@ type RuntimePort = Readonly<{
 
 /** The wall-time span a session's own record shows: its first and last admission clocks. The record has no
  * clock of its own; each admission's observation carries the time the machine saw. */
-/** A session's title in the person's words: the request its argument carries, as the delivery of its ending titles it. */
+/** A session's title in the person's words: the request its argument carries, as the one view reads it, cut to a row. */
 export function sessionTitle(memory: Readonly<{ get(address: Address): Block | undefined }>, argument: Address): string | undefined {
-  try {
-    const value = decodeJson(memory.get(argument)!.data())
-    const request = isJsonObject(value) && typeof value["request"] === "string" ? value["request"].trim() : ""
-    return request === "" ? undefined : request.slice(0, 80)
-  } catch { return undefined }
+  return sessionRequest(memory, argument)?.slice(0, 80)
 }
 
 export function sessionSpan(memory: Readonly<{ get(address: Address): Block | undefined }>, head: Address): Readonly<{ began?: string; ended?: string }> {
@@ -760,16 +756,15 @@ export class BerryServer {
   #sessions() {
     const memory = { get: (address: Address) => this.#world.read(address) }
     const callName = (this.#options.runtime ?? this.#options.calls)?.callName
-    return this.#world.sessions().flatMap(session => {
+    // The one view the machine keeps, ended sessions included: the feed shows what ended as ended, with its span.
+    return this.#world.sessionsView({ ended: true }).flatMap((session, index) => {
       const origin = readEvent(memory, session.sessid)
       if (origin.kind !== "origin") throw new Error("session sessid must name its origin")
       // The host's own routines are no session of the person's: their words reach the feed as the host's publication.
       if (this.#options.runtime?.hostRoutine?.(origin.target)) return []
-      const name = readContextDescriptor(memory, origin.target).name
-      const title = sessionTitle(memory, origin.argument)
-      return [{ sessid: session.sessid.toString(), head: session.head.toString(), name, status: session.status, busy: session.busy,
-        ...(title === undefined ? {} : { title }),
-        ...(callName !== undefined && name === callName ? { call: true as const } : {}), ...sessionSpan(memory, session.head) }]
+      return [{ sessid: session.sessid.toString(), head: session.head.toString(), name: session.name, status: session.status, busy: session.busy,
+        ...(index === 0 ? { chat: true as const } : {}), ...(session.request === undefined ? {} : { title: session.request.slice(0, 80) }),
+        ...(callName !== undefined && session.name === callName ? { call: true as const } : {}), ...sessionSpan(memory, session.head) }]
     })
   }
 

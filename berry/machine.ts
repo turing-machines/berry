@@ -5,7 +5,6 @@ import { Address } from "./memory/address.ts"
 import { edgeSet, type Block } from "./memory/block.ts"
 import { exportBundle, importBundle, type Bundle } from "./memory/bundle.ts"
 import type { Memory } from "./memory/memory.ts"
-import { closure } from "./memory/graph.ts"
 import type { Context, Model } from "./model.ts"
 import { REASONING_WALL_REASON, contextInstructions } from "./model.ts"
 import { Processor, type ExecutionTrace, type InputContent, type ProcessorOptions, type ProcessorStatus, type ProcessorTrace, type StandingState } from "./processor/processor.ts"
@@ -16,7 +15,8 @@ import { appendValue, encodeValue, type Tool, type ToolInvocation } from "./proc
 import { reference } from "./processor/references.ts"
 import { appendContent, decodeContent, eventReader, inputOptions, invocationAt, readEvent, requestId, type EventReader, type InputOptions } from "./processor/record.ts"
 import { REFERENCE_PREFIX } from "./utils/reference-text.ts"
-import { contextDescriptorAt, readContextDescriptor } from "./processor/context-descriptor.ts"
+import { contextDescriptorAt, programClass, readContextDescriptor } from "./processor/context-descriptor.ts"
+import { sessionDoing, sessionRequest } from "./processor/session-view.ts"
 import { contextBytes, mediaBytes } from "./processor/context-size.ts"
 import { binaryMediaType } from "./utils/media.ts"
 
@@ -69,6 +69,10 @@ export type MachineTrace =
 
 export type MachineObserver = (event: MachineTrace | ProcessorTrace) => void
 
+/** One session of the machine as the one view shows it: its identity and head, its program, what it was asked, its
+ * standing, whether it works, the line that launched it and what it is at now. */
+export type SessionView = Readonly<{ sessid: Address; head: Address; name: string; status: "terminal" | "waiting" | "ready"; busy: boolean; request?: string; launcher?: Address; launchedBy?: string; doing?: string }>
+
 export type MachineOptions = Readonly<{
   memory: Memory
   heads: HeadStorage
@@ -83,7 +87,7 @@ export type MachineOptions = Readonly<{
   observe?: MachineObserver
   yield?: (signal?: AbortSignal) => Promise<void>
   frameSteps?: number
-  /** Resident independent spaces, including the main chat. */
+  /** Resident independent spaces, including the chat. */
   maxSessions?: number
   /** A yielded computation retains its owner and has a bounded input wait. */
   inputTimeoutMs?: number
@@ -110,6 +114,9 @@ export type MachineOptions = Readonly<{
   /** Select an ordinary routine from the already imported root closure. */
   /** A program whose organ this machine lacks: withheld from the surface with the words returned. */
   withheld?: (program: Address) => string | undefined
+  /** The machine's own programs, the compaction, attention, the floor, the summaries: their sessions are the host's
+   * decisions and reports, never sessions a model or a person addresses, so no view lists them. */
+  own?: (program: Address) => boolean
   compaction?: (root: Address) => Address | undefined
   /** The compaction ladder for a root, in order: the mechanisms tried under pressure, each with its frames. Absent,
    * the summary alone, from `compaction`. */
@@ -239,6 +246,7 @@ export class Machine {
   readonly #contextBytes: number
   readonly #compaction: MachineOptions["compaction"]
   readonly #withheld: MachineOptions["withheld"]
+  readonly #own: MachineOptions["own"]
   readonly #compactorsOf: MachineOptions["compactors"]
   #compactors: readonly Compactor[] = []
   readonly #contextTokens: MachineOptions["contextTokens"]
@@ -252,6 +260,7 @@ export class Machine {
     if (!Number.isSafeInteger(this.#contextBytes) || this.#contextBytes < 1 || this.#contextBytes > Math.floor(Number.MAX_SAFE_INTEGER / 2)) throw new Error("contextBytes must be a positive integer with room for one inherited reserve")
     this.#compaction = options.compaction
     this.#withheld = options.withheld
+    this.#own = options.own
     this.#compactorsOf = options.compactors
     this.#contextTokens = options.contextTokens
     this.#contextPressure = options.contextPressure ?? 0.75
@@ -384,6 +393,38 @@ export class Machine {
       const state = this.#processor.execution(session.head, read)
       return { ...session, status: state.status, busy: this.working(session.sessid, read) }
     })
+  }
+
+  /** The one view of the machine's sessions, read from the record: each by its identity and program, what it was
+   * asked, whether it works or waits, which line launched it and what it is at now. A model reads it in its
+   * observation, a decision program is handed it as state, a client lists it; one reader, so they never differ. Ended
+   * sessions are left out unless asked for: what has ended is named by its ending, delivered where it belongs. The
+   * machine's own programs, compaction, attention, the floor, the summaries, are never listed. */
+  sessionsView(options: Readonly<{ ended?: boolean }> = {}): readonly SessionView[] {
+    const read = eventReader(this.#memory)
+    const root = this.#processor.execution(this.head, read)
+    const views: SessionView[] = []
+    for (const session of [{ sessid: root.registers.sessid, head: this.head }, ...root.sessions]) {
+      const status = this.#processor.status(session.head)
+      if (status === "terminal" && options.ended !== true) continue
+      let origin
+      try { origin = read(session.sessid) } catch { continue }
+      if (origin.kind !== "origin") continue
+      if (this.#own?.(origin.target) === true || this.#withheld?.(origin.target) !== undefined) continue
+      let name = "session"
+      // A decision's session is the machine's own by its class: its ending is data for whoever asked, never a line.
+      try { const program = readContextDescriptor(this.#memory, origin.target); if (programClass(program) === "decision") continue; name = program.name } catch { /* A session without a readable program keeps the plain name. */ }
+      let launcher: Address | undefined, launchedBy: string | undefined
+      if (origin.parent !== undefined) {
+        try { launcher = computationStart(this.#processor.registers(origin.parent)); const parent = read(launcher); if (parent.kind === "origin") launchedBy = readContextDescriptor(this.#memory, parent.target).name } catch { launcher = undefined }
+      }
+      const request = sessionRequest(this.#memory, origin.argument)
+      const doing = status === "terminal" ? undefined : sessionDoing(this.#memory, session.head, read)
+      views.push({ sessid: session.sessid, head: session.head, name, status, busy: this.working(session.sessid, read), ...(request === undefined ? {} : { request }),
+        ...(launcher === undefined ? {} : { launcher }), ...(launchedBy === undefined ? {} : { launchedBy }), ...(doing === undefined ? {} : { doing }) })
+      if (views.length >= 33) break
+    }
+    return views
   }
 
   working(identity?: Address, read: EventReader = eventReader(this.#memory)): boolean {
@@ -647,20 +688,6 @@ export class Machine {
   }
 
   /** The sessions open beside a computation, for its observation: what is running now, by name and identity. */
-  #openSessions(read: EventReader): readonly Readonly<{ sessid: Address; name: string; busy: boolean }>[] {
-    const root = this.#processor.execution(this.head, read)
-    const open: Readonly<{ sessid: Address; name: string; busy: boolean }>[] = []
-    for (const session of root.sessions) {
-      if (open.length >= 32) break
-      if (this.#processor.status(session.head) === "terminal") continue
-      let name = "session"
-      // A session of a program withheld from the surface, the machine's own decision, is not one the model addresses.
-      try { const origin = read(session.sessid); if (origin.kind === "origin") { if (this.#withheld?.(origin.target) !== undefined) continue; name = readContextDescriptor(this.#memory, origin.target).name } } catch { /* A session without a readable program keeps the plain name. */ }
-      open.push({ sessid: session.sessid, name, busy: this.working(session.sessid, read) })
-    }
-    return open
-  }
-
   /** The computation whose message stands newest on a line: what a root, which has no caller of its own, answers when
    * it sends to its caller. */
   #messenger(head: Address): Address | undefined {
@@ -799,15 +826,15 @@ export class Machine {
           const started = this.#time()
           const budget = { start: session.head, steps: 0, maxSteps, ...(started === undefined ? {} : { started }) }
           budgets.push(budget)
-          const main = session.sessid.equals(root.registers.sessid)
+          const chat = session.sessid.equals(root.registers.sessid)
           const scope: ExecutionLine = {
-            head: () => main ? this.head : this.execution(session.sessid)!.registers.head,
+            head: () => chat ? this.head : this.execution(session.sessid)!.registers.head,
             publish: (advance, transition) => this.#serialize(async () => {
-              const previous = main ? this.head : this.execution(session.sessid)!.registers.head
+              const previous = chat ? this.head : this.execution(session.sessid)!.registers.head
               const head = advance()
               if (head.equals(previous)) return
               const kind = typeof transition === "function" ? transition() : transition
-              if (main) { await this.#commit(head, kind); return }
+              if (chat) { await this.#commit(head, kind); return }
               const route = this.#tree.locate(this.head, session.sessid)!
               await this.#commit(this.#tree.replace(route, head), kind)
             }, false),
@@ -1034,7 +1061,7 @@ export class Machine {
           const processes = this.#live === undefined ? [] : await this.#live()
           // What else runs on this machine: the open sessions by name and identity, so a conversation can speak to
           // the task it asked for without guessing its address.
-          const open = this.#openSessions(eventReader(this.#memory))
+          const open = this.sessionsView()
           cancellation.throwIfAborted()
           let step = 0, reserveMs = 0, size = 0, lastGeneration = false
           let now: number | undefined, elapsedMilliseconds: number | undefined, remainingMilliseconds: number | undefined
@@ -1098,7 +1125,13 @@ export class Machine {
                 ...(lastGeneration ? { lastGeneration: true } : {}),
               },
               ...(processes.length === 0 ? {} : { processes }),
-              ...(beside.length === 0 ? {} : { sessions: beside.map(session => ({ sessid: reference(session.sessid), name: session.name, busy: session.busy })) }),
+              // The sessions beside this one, as the one view reads them: what each was asked, whether it works or
+              // waits, whether this line launched it and what it is at now, so a word that goes on with a task finds
+              // its session by its request, never by a guess.
+              ...(beside.length === 0 ? {} : { sessions: beside.map(session => ({ sessid: reference(session.sessid), name: session.name,
+                ...(session.request === undefined ? {} : { request: session.request }), state: session.busy ? "working" : session.status === "waiting" ? "waiting for input" : "idle",
+                ...(session.launcher !== undefined && session.launcher.equals(state.registers.sessid) ? { mine: true } : session.launchedBy === undefined ? {} : { launchedBy: session.launchedBy }),
+                ...(session.doing === undefined ? {} : { doing: session.doing }) })) }),
               currentGenerationIncluded: true,
               context: { projectionBytes: contextBytes(state.compiled.context), mediaBytes: mediaBytes(state.compiled.context), limitBytes, pressure: this.#contextPressure, observationIncluded: false, ...windowFill(this.#memory, state.registers.head, this.#contextTokens?.(state.compiled.target, state.registers), read) },
             }), edgeSet(beside.map(session => session.sessid)))
@@ -1213,13 +1246,15 @@ export class Machine {
   #selectCompaction(root: Address, head?: Address): void {
     const compactors = this.#ladder(root)
     // A version change affects future maintenance, not already admitted work.
-    // This disposable projection is reconstructed from the root's recorded selections.
+    // This disposable projection is reconstructed from the root's recorded selections. A compaction program is the
+    // machine's own, a root of its own beside the conversation's and never inside its closure (2026-09-18: the
+    // compaction programs left the chat's tools): a target must stand in memory as a descriptor, nothing more.
     const roots = head === undefined ? [] : line(this.#memory, head, undefined, "computation").flatMap(({ event }) => event.kind === "origin" || event.kind === "context" ? [event.target] : [])
     const targets = new Map<string, Address>()
     for (const descriptor of [...roots, root]) {
       for (const candidate of (descriptor.equals(root) ? compactors : this.#ladder(descriptor)).flatMap(compactor => compactor.targets)) {
         if (targets.has(candidate.toString())) continue
-        if (!closure(this.#memory, descriptor).some(block => block.address.equals(candidate))) throw new Error("compaction descriptor is outside the imported root closure")
+        if (this.#memory.get(candidate) === undefined) throw new Error("compaction descriptor is not imported")
         readContextDescriptor(this.#memory, candidate)
         targets.set(candidate.toString(), candidate)
       }

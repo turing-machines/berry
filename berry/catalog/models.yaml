@@ -41,14 +41,15 @@ providers:
     auth_env: OPENROUTER_API_KEY
 
 models:
-  # https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-live-preview
+  # https://ai.google.dev/gemini-api/docs/models/gemini-3.8-live (GA 2026-09-15; 3.1 Flash Live is legacy). Proactive
+  # audio is the model's own and always on: it may decline to answer speech not meant for it, and the seed says when.
   gemini-live:
     provider: gemini
-    wire: gemini-3.1-flash-live-preview
+    wire: gemini-3.8-live
     class: live
     modalities: {input: [text, image, audio, video], output: [text, audio]}
     context: 131072
-    max_output: 8192
+    max_output: 65536
   # The live class is explicit and never offered as an ordinary chat model.
   # https://developers.openai.com/api/docs/models/gpt-realtime
   gpt-realtime:

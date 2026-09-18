@@ -49,7 +49,7 @@ import { appendValue, CALL_NAME } from "../processor/invocation.ts"
 import { PROCESSOR_TOOL_NAMES } from "../processor/tools.ts"
 import { ContextBindings } from "./context-bindings.ts"
 import { RuntimeCompatibility } from "./runtime-compatibility.ts"
-import { contextDescriptorAt, programClass, readContextDescriptor, routinesOf, type ContextDescriptor } from "../processor/context-descriptor.ts"
+import { contextDescriptorAt, programClass, readContextDescriptor, type ContextDescriptor } from "../processor/context-descriptor.ts"
 import { closure } from "../memory/graph.ts"
 import { contextInvocation } from "../processor/registers.ts"
 import { reference } from "../processor/references.ts"
@@ -58,6 +58,7 @@ import type { Json } from "../utils/json.ts"
 import { REASONING_EFFORTS, decisionFrame, type ReasoningEffort, type Model, type Generation, type Decision, type ModelClass } from "../model.ts"
 import { AlgorithmicCompaction, DecisionCompaction, SummaryCompaction } from "../processor/compaction.ts"
 import { Attention } from "./attention.ts"
+import { Floor } from "./floor.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 import { Mcp } from "../world/mcp.ts"
 import { Workspace } from "../world/workspace.ts"
@@ -127,8 +128,8 @@ class Runtime {
   readonly casts: Casts
   readonly #browserHost: ProcessBrowserHost | undefined
   readonly #memory: Memory
-  /** The shell as this generation imported it: the root every prelude's skill is named from. */
-  readonly #shell: Address
+  /** The chat as this generation imported it: the root every prelude's skill is named from. */
+  readonly #chat: Address
   /** The machine's MCP connections: made by the model or by a page opening, listed and ended here. */
   readonly mcp: Mcp
   readonly modelNames: readonly string[]
@@ -139,15 +140,18 @@ class Runtime {
   readonly #sessions: Sessions
   /** How loudly words the person has not seen reach them: the seed's attention program, decided once per reply. */
   readonly attention: Attention
+  /** The floor owner: a call hears the machine's words at a pause in the people's talk, decided by the seed's floor program. */
+  readonly floor: Floor
   readonly #factory: Pick<ModelFactory, "create"> & Partial<LiveModels> & Partial<Pick<ModelFactory, "decide">>
   readonly #catalog: ModelCatalog
   /** The roles bound at boot: the row each role of the seed's programs resolved to, or why it did not. A program
    * whose role stands unbound is withheld from the surface, by its address, with the reason. */
   readonly #bindings = new Map<string, Readonly<{ row: string } | { absent: string }>>()
   readonly #withheld = new Map<string, string>()
+  /** The machine's own programs by address: compaction, attention, the floor; their sessions are the host's, never the person's. */
+  readonly #ownPrograms = new Set<string>()
   /** The machine's own programs, the compactors: the window's pressure calls them, never a model, so they are not
    * on the surface a model sees (sessions on models 2026-09-18: fourteen compactor generations in one scenario). */
-  readonly #machineOwn = new Set<string>()
   /** The models opened for roles beside the default generation one, and the deciders, each once per row. */
   readonly #generators = new Map<string, Model>()
   readonly #deciders = new Map<string, Decision>()
@@ -370,18 +374,28 @@ class Runtime {
     const offered: ReadonlyMap<string, ToolDefinition> = new Map([...offeredBy(connected), [WEB_SEARCH_DEFINITION.name, WEB_SEARCH_DEFINITION] as const])
     const source = readSource(join(ROOT, "seed"))
     const restored = heads.read() !== undefined
-    const bundle = compileSeed(options.returns === undefined ? source : withReturns(source, "main", options.returns), "main", offered)
-    const shell = importBundle(memory, bundle)
-    this.#shell = shell
-    try { new ContextBindings(memory, offered.values()).validate(shell) }
+    // The machine's mechanisms are its vocabulary, and the seed fills each by a program of that name, compiled as its
+    // own root: the chat, the call, and the machine's own, the compaction, attention and the floor. A program the seed
+    // lacks leaves the machine without that organ; none of them is linked from the chat, so none stands on the
+    // model's surface, and the chat's tools are what the model calls, nothing else.
+    const compiled = (name: string): ReturnType<typeof compileSeed> | undefined => source.has(name) ? compileSeed(name === "chat" && options.returns !== undefined ? withReturns(source, "chat", options.returns) : source, name, offered) : undefined
+    const program = (name: string): Address | undefined => { const held = compiled(name); return held === undefined ? undefined : importBundle(memory, held) }
+    const bundle = compiled("chat")
+    if (bundle === undefined) throw new Error("the seed has no chat program: seed/chat.md is the machine's conversation")
+    const chat = importBundle(memory, bundle)
+    this.#chat = chat
+    try { new ContextBindings(memory, offered.values()).validate(chat) }
     catch (error) {
       void this.#computerTools.revived.then(() => this.#computerTools.shutdown()).catch(() => undefined)
       throw error
     }
-    const voice = importBundle(memory, compileSeed(source, "voice", offered))
+    const voice = program("voice")
+    if (voice === undefined) throw new Error("the seed has no voice program: seed/voice/voice.md is the machine's call")
+    const own = { fold: program("compact-fold"), summary: program("compact-summary"), attention: program("attention"), floor: program("floor") }
+    for (const address of Object.values(own)) if (address !== undefined) this.#ownPrograms.add(address.toString())
     // The roles the seed's programs declare are bound once, here: env for a run, the catalog's roles, the class's
     // own row. A program whose role stands unbound is withheld, not refused: the machine boots without the organ.
-    for (const root of [shell, voice]) for (const block of closure(memory, root)) {
+    for (const root of [chat, voice, ...Object.values(own).filter((address): address is Address => address !== undefined)]) for (const block of closure(memory, root)) {
       const program = contextDescriptorAt(memory, block.address)
       if (program === undefined) continue
       const cls = programClass(program)
@@ -469,10 +483,8 @@ class Runtime {
       // seed's compact-fold program on the decision row and summarizes only at the wall; `ladder` tries the fold, the
       // rule alone, then the summary, dearest last; `summary` is the summary alone. Each mechanism is present only
       // where the seed and the catalog offer it.
-      compactors: root => {
-        const routine = (name: string): Address | undefined => routinesOf(memory, readContextDescriptor(memory, root)).find(address => readContextDescriptor(memory, address).name === name)
-        const fold = routine("compact-fold"), compact = routine("compact-summary"), attention = routine("attention")
-        for (const own of [fold, compact, attention]) if (own !== undefined) this.#machineOwn.add(own.toString())
+      compactors: () => {
+        const fold = own.fold, compact = own.summary
         const decides = fold !== undefined && !this.#withheld.has(fold.toString())
         const rule = { keepRecent: this.environment.integer("BERRY_FOLD_KEEP", 6), head: this.environment.integer("BERRY_FOLD_HEAD", 300) }
         const mode = this.environment.get("BERRY_COMPACTION") ?? "decision"
@@ -484,7 +496,8 @@ class Runtime {
         return [...decision, new AlgorithmicCompaction({ ...rule, minBytes: this.environment.integer("BERRY_FOLD_BYTES", 2048) }, compact === undefined ? [] : [compact], decides ? [fold] : []), ...summary]
       },
       tools: guardTools(this.redactor, connected),
-      withheld: program => this.#withheld.get(program.toString()) ?? (this.#machineOwn.has(program.toString()) ? "the machine's own: the window's pressure calls it, never a model" : undefined),
+      withheld: program => this.#withheld.get(program.toString()),
+      own: program => this.hostRoutine(program),
       observe: diagnostics.observe,
       yield: options.yield ?? createHostYield(),
       frameSteps: this.environment.integer("BERRY_FRAME_STEPS", 256),
@@ -517,12 +530,17 @@ class Runtime {
       openLive: (name, options) => this.#factory.openLive!(name, options),
     }, summaries.of("call-summary"))
     this.#recorders = new Recorders(this.recordings, services.speech, address => this.world.read(address), () => new Date().toISOString(), this.logger, summaries.of("recording-summary"))
-    // Every session's ending reaches the conversation that asked and the main line by one law: a task's result, a
+    // The floor stands where the seed has the program and the catalog binds a decision row to it: a call hears a
+    // task's ending when the people pause, the machine asking, never the model.
+    this.floor = new Floor(memory, () => this.world, own.floor !== undefined && !this.#withheld.has(own.floor.toString()) ? own.floor : undefined, this.logger.channel("floor"),
+      // The decision's own bound is wide: the road rate-limits and retries (desktop 2026-09-18: a 429 held the first
+      // ask 20 s), and a decision that runs out gives the floor, so a tight bound only speaks over the people.
+      { tickMs: this.environment.integer("BERRY_FLOOR_TICK_MS", 4000), holdMs: this.environment.integer("BERRY_FLOOR_HOLD_MS", 90_000), threshold: Number(this.environment.get("BERRY_FLOOR_THRESHOLD") ?? "0.5"), timeoutMs: this.environment.integer("BERRY_FLOOR_DECIDE_MS", 25_000) })
+    // Every session's ending reaches the conversation that asked and the chat line by one law: a task's result, a
     // summary's words; a call's ending is its summary's to report.
-    this.#sessions = new Sessions(memory, () => this.world, { summary: target => summaries.owns(target), call: target => target.equals(voice) }, this.logger)
-    // The attention program stands where the seed links it from main and the catalog binds a decision row to it.
-    const attentionProgram = routinesOf(memory, readContextDescriptor(memory, shell)).find(address => readContextDescriptor(memory, address).name === "attention")
-    this.attention = new Attention(memory, () => this.world, attentionProgram !== undefined && !this.#withheld.has(attentionProgram.toString()) ? attentionProgram : undefined, this.logger.channel("attention"))
+    this.#sessions = new Sessions(memory, () => this.world, { summary: target => summaries.owns(target), call: target => target.equals(voice) }, this.logger, undefined, this.floor)
+    // Attention stands where the seed has the program and the catalog binds a decision row to it.
+    this.attention = new Attention(memory, () => this.world, own.attention !== undefined && !this.#withheld.has(own.attention.toString()) ? own.attention : undefined, this.logger.channel("attention"))
     this.ready = started.then(async () => {
       // The record is the meter's source: what every session's line already cost is folded once, at birth.
       this.meter.seed(memory, this.world.sessions().map(session => session.head))
@@ -551,7 +569,14 @@ class Runtime {
 
   get callName(): string { return this.#calls.name }
   /** Whether a session on this target is the host's own summary routine, whose words the host delivers to the feed. */
-  hostRoutine(target: Address): boolean { return this.#summaries.owns(target) }
+  /** The host's own routines, never a session of the person's: the summaries, and the machine's own programs, the
+   * compaction, attention and the floor, whose sessions are the machine's decisions (desktop 2026-09-18: floor and
+   * attention stood in the feed as ended sessions). */
+  hostRoutine(target: Address): boolean {
+    if (this.#summaries.owns(target) || this.#ownPrograms.has(target.toString())) return true
+    const program = contextDescriptorAt(this.#memory, target)
+    return program !== undefined && programClass(program) === "decision"
+  }
 
   startCall(options: CallOptions): Promise<Call> {
     if (!this.liveModelNames.includes(options.model)) throw new Error("live model is unavailable in this composition")
@@ -623,6 +648,7 @@ class Runtime {
     await this.timers.close()
     await this.#recall?.close()
     this.#sessions.stop()
+    this.floor.close()
     await this.#calls.shutdown()
     await this.#recorders.shutdown()
     await this.world.shutdown()
@@ -668,10 +694,10 @@ class Runtime {
     }
   }
 
-  /** A descriptor of the seed by its name, reached from the shell through the readings it lists and the routines it holds. */
+  /** A descriptor of the seed by its name, reached from the chat through the readings it lists and the routines it holds. */
   #descriptorNamed(name: string): Address | undefined {
     const seen = new Set<string>()
-    const queue: Address[] = [this.#shell]
+    const queue: Address[] = [this.#chat]
     while (queue.length > 0) {
       const address = queue.shift()!
       if (seen.has(address.toString())) continue

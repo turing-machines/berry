@@ -46,7 +46,7 @@ if (scenarios.length === 0) throw new Error(`unknown scenario: ${selected}`)
 const models = argv.length === 0 ? ["minimax-m3"] : argv
 const directory = process.env.EVAL_DIR === undefined ? mkdtempSync(join(tmpdir(), "berry-compaction-eval-")) : resolve(process.env.EVAL_DIR)
 mkdirSync(directory, { recursive: true })
-const seed = ((source) => compileSeed(source, "main", seedOffer(source)))(readSource(new URL("../seed", import.meta.url).pathname))
+const seed = ((source) => compileSeed(source, "compact-summary", seedOffer(source)))(readSource(new URL("../seed", import.meta.url).pathname))
 const catalog = loadCatalog()
 const limits = { contextBytes: contextLimit, windowBytes: windowLimit, launch, resultBytes: 4096, steps: 48, frameSteps: 16, timeoutMs: 300_000, requestTimeoutMs: 90_000, maxOutput: 8192 }
 const json = (value: unknown) => JSON.stringify(value, (_key, held: unknown) => held instanceof Uint8Array ? { bytes: held.length } : held)

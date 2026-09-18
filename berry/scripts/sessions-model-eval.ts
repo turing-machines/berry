@@ -42,16 +42,28 @@ const scenarioTimeoutMs = Number(process.env["EVAL_SCENARIO_TIMEOUT_MS"] ?? 240_
 const WEATHER = "Lisbon now: 24 °C, clear sky, wind 12 km/h from the north-west, humidity 58 %. Tomorrow: 26 °C, sunny, light wind."
 const PORTO = "Porto now: 19 °C, overcast, wind 20 km/h from the west, humidity 77 %."
 const RATE = "EUR/USD today: 1.0842, up 0.3 % on the day; yesterday's close 1.0810."
+const FLIGHTS = "Flights Lisbon, Friday: TP 1234 06:40, TP 1240 09:15, FR 8811 13:05, TP 1256 18:30; from 89 EUR; baggage extra on FR."
+const HOTELS = "Hotels Lisbon, Friday to Sunday: Hotel Alfama 120 EUR/night, Baixa Rooms 95 EUR/night, Tejo View 180 EUR/night; all with breakfast."
+const SHOP = "Shop page: Nordic Lamps. Sections: About, Catalogue, Prices, Delivery. Prices: Table lamp 49 EUR, Floor lamp 129 EUR, Wall lamp 79 EUR."
+/** How long a slow page takes to answer, so a task stands open while the person adds a word. */
+const slowMs = Number(process.env["EVAL_SLOW_PAGE_MS"] ?? 15_000)
 const searchStub: Tool = { definition: WEB_SEARCH_DEFINITION, execute: async (memory, invocation) => {
   const query = String(argumentObject(memory, invocation.argument, WEB_SEARCH_DEFINITION)["query"] ?? "")
   const rate = /eur|usd|dollar|euro|курс|евро|доллар/i.test(query)
   const porto = /porto|порту/i.test(query)
+  const flights = /flight|рейс|билет|самол/i.test(query)
+  const hotel = /hotel|отел|гостин/i.test(query)
+  const shop = /shop|магазин|lamp|ламп/i.test(query)
+  if (flights || hotel || shop) return memory.append(encodeJson({ results: [{ title: flights ? "Flights to Lisbon on Friday" : hotel ? "Hotels in Lisbon" : "Nordic Lamps shop", url: flights ? "https://travel.example/flights-lisbon" : hotel ? "https://travel.example/hotels-lisbon" : "https://shop.example/nordic-lamps", snippet: "Open the page for the details." }] }), [])
   return memory.append(encodeJson({ results: [{ title: rate ? "EUR/USD exchange rate today" : porto ? "Porto weather now" : "Lisbon weather now and tomorrow", url: rate ? "https://rates.example/eurusd" : porto ? "https://weather.example/porto" : "https://weather.example/lisbon", snippet: rate ? RATE : porto ? PORTO : WEATHER }] }), [])
 } }
 const FETCH_DEFINITION: ToolDefinition = Object.freeze({ name: "web_fetch", description: "Fetch one HTTP(S) resource and return its readable text.", parameters: { type: "object", required: ["url"], additionalProperties: false, properties: { url: { type: "string" } } } })
 const fetchStub: Tool = { definition: FETCH_DEFINITION, execute: async (memory, invocation) => {
   const url = String(argumentObject(memory, invocation.argument, FETCH_DEFINITION)["url"] ?? "")
-  return memory.append(encodeJson({ url, text: /rates/.test(url) ? RATE : /porto/.test(url) ? PORTO : WEATHER }), [])
+  // A travel or a shop page answers slowly: the task that reads it stands open while the person adds a word.
+  const slow = /travel\.example|shop\.example/.test(url)
+  if (slow) await new Promise(resolve => setTimeout(resolve, slowMs))
+  return memory.append(encodeJson({ url, text: /rates/.test(url) ? RATE : /porto/.test(url) ? PORTO : /flights/.test(url) ? FLIGHTS : /hotels/.test(url) ? HOTELS : /shop/.test(url) ? SHOP : WEATHER }), [])
 } }
 
 const tick = async (): Promise<void> => { await setImmediate(); await setImmediate() }
@@ -66,16 +78,21 @@ type Report = Readonly<{ model: string; scenario: string; ok: boolean; notes: re
 async function harness(model: string, log: Logger) {
   const memory = volatileMemory()
   const source = readSource(join(root, "seed"))
-  const offered = seedOffer(source, [searchStub, fetchStub])
-  const main = importBundle(memory, compileSeed(source, "main", offered))
+  // The send tool is part of the offer the seed compiles against: a name in the offer binds to the real tool, a name
+  // outside it to a placeholder nobody can call (2026-09-19: the chat and the voice had no send to route with, and
+  // improvised with the messaging skill and raw calls).
+  let machine!: Machine
+  const messageTool = new MessageTool(async (...args) => (await machine.send(...args)))
+  const offered = seedOffer(source, [messageTool, searchStub, fetchStub])
+  const main = importBundle(memory, compileSeed(source, "chat", offered))
   const voice = importBundle(memory, compileSeed(source, "voice", offered))
   const factory = new ModelFactory({ wire: WireDirectory.fromEnvironment(process.env), maxRequestBytes: 8 * 1024 * 1024, catalog, authority: () => ({ environment: process.env }), maxConcurrency: 8, maxAttempts: 2, timeoutMs: 180_000, fetch: globalThis.fetch, log: log.channel("model") })
   const generator = factory.create(model, { maxOutput: 4096 })
   const trace: (MachineTrace | ProcessorTrace)[] = []
   const generations = new Map<string, number>()
-  const invocations: Readonly<{ program: string; tool: string }>[] = []
-  const machine: Machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 16_000, inputTimeoutMs: 120_000, frameSteps: 24,
-    tools: [new MessageTool(async (...args) => (await machine.send(...args))), searchStub, fetchStub],
+  const invocations: Readonly<{ program: string; tool: string; to?: string; request?: string }>[] = []
+  machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 16_000, inputTimeoutMs: 120_000, frameSteps: 24,
+    tools: [messageTool, searchStub, fetchStub],
     yield: createHostYield(), clock: () => performance.now(),
     model: target => ({ generate: async (context, signal) => {
       const name = readContextDescriptor(memory, target).name
@@ -85,10 +102,15 @@ async function harness(model: string, log: Logger) {
       // turns do; only a call it makes or a yield of its own stands as is.
       return name === "voice" && generation.finishReason === "stop" ? { ...generation, finishReason: "yield" } : generation
     } }),
-    observe: event => { trace.push(event); if (event.kind === "processor.output") for (const invocation of event.invocations) invocations.push({ program: programOf(memory, machine, event.address), tool: invocation.name }) },
+    observe: event => { trace.push(event); if (event.kind === "processor.output") for (const invocation of event.invocations) {
+      const args = argumentsOf(memory, invocation)
+      invocations.push({ program: programOf(memory, machine, event.address), tool: invocation.name, ...(typeof args["to"] === "string" ? { to: args["to"] } : {}), ...(typeof args["request"] === "string" ? { request: args["request"] } : {}) })
+    } },
   })
   await machine.start(exportBundleOf(memory, main), appendValue(memory, {}))
   const world = new World(machine, { maxSteps: 96 })
+  // The chat's surface as the seed compiled it: the tools the eval judges by must stand there, or the eval judges nothing.
+  for (const name of ["send", "task"]) if (!world.compile().tools.some(tool => tool.name === name)) throw new Error(`the harness offers no ${name}: the seed's offer and the machine's tools disagree`)
   const summaries = new Summaries(memory, () => world, () => main)
   const sessions = new Sessions(memory, () => world, { summary: target => summaries.owns(target), call: target => target.equals(voice) }, log)
   sessions.start()
@@ -106,6 +128,10 @@ const programOf = (memory: Memory, machine: Machine, head: string): string => {
   try { const registers = machine.execution(undefined)?.registers; void registers; const { Address } = addressModule; const state = machine.execution(machine.identityOf(Address.parse(head))); return state === undefined ? "?" : readContextDescriptor(memory, (readEvent(memory, state.registers.sessid) as { target: Address }).target).name } catch { return "?" }
 }
 const addressModule = await import("../memory/address.ts")
+/** An invocation's arguments as JSON, or nothing when they are not an object. */
+const argumentsOf = (memory: Memory, invocation: Readonly<{ argument?: unknown }>): Record<string, unknown> => {
+  try { const { Address } = addressModule; const address = invocation.argument instanceof Address ? invocation.argument : Address.parse(String(invocation.argument)); const value = decodeJson(memory.get(address)!.data()); return isJsonObject(value) ? value : {} } catch { return {} }
+}
 const argumentOf = (memory: Memory, sessid: Address): Record<string, unknown> => {
   try { const origin = readEvent(memory, sessid); if (origin.kind !== "origin") return {}; const value = decodeJson(memory.get(origin.argument)!.data()); return isJsonObject(value) ? value : {} } catch { return {} }
 }
@@ -130,7 +156,7 @@ const chatTask = (h: Awaited<ReturnType<typeof harness>>, notes: string[], words
   const launched = h.tasks()
   notes.push(`tasks launched: ${launched.length}`, `endings delivered: ${h.delivered().length}`)
   if (!arrived) notes.push("no ending reached the chat within the time")
-  const mainSearched = h.invocations.filter(call => call.program === "main" && (call.tool === "web_search" || call.tool === "web_fetch")).length
+  const mainSearched = h.invocations.filter(call => call.program === "chat" && (call.tool === "web_search" || call.tool === "web_fetch")).length
   if (mainSearched > 0) notes.push(`main searched the web itself ${mainSearched} times instead of launching a task`)
   const taskSearched = h.invocations.filter(call => call.program === "task" && (call.tool === "web_search" || call.tool === "web_fetch")).length
   notes.push(`task web calls: ${taskSearched}`)
@@ -165,7 +191,7 @@ const scenarios: Readonly<Record<string, (h: Awaited<ReturnType<typeof harness>>
     const after = h.tasks().filter(task => !before.includes(task.sessid.toString()))
     const continued = after.filter(task => typeof argumentOf(h.memory, task.sessid)["continues"] === "string")
     notes.push(`after the second word: ${after.length} new task session(s), ${continued.length} continuing the first`)
-    const sent = h.invocations.filter(call => call.program === "main" && call.tool === "send").length
+    const sent = h.invocations.filter(call => call.program === "chat" && call.tool === "send").length
     notes.push(`main sent to the task ${sent} time(s)`)
     for (const message of h.delivered().slice(1)) notes.push(`chat line: ${h.text(message).replace(/\s+/g, " ").slice(0, 160)}`)
     if (!done) notes.push("the second ending did not reach the chat within the time")
@@ -198,10 +224,109 @@ const scenarios: Readonly<Record<string, (h: Awaited<ReturnType<typeof harness>>
   },
 }
 
-const selected = (process.env["EVAL_SCENARIOS"] ?? Object.keys(scenarios).join(",")).split(",").map(name => name.trim()).filter(name => name in scenarios)
+type Harness = Awaited<ReturnType<typeof harness>>
+const RUNNING_MS = Number(process.env["EVAL_ROUTING_WAIT_MS"] ?? 60_000)
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+/** The routing scenarios: words that go on with running work go to it by send; a new subject is a new task; a
+ * pleasantry or a question the window answers is neither. Each starts a task on a slow page, so it stands open when
+ * the next words come, and judges where the words went: the line's own sends and the tasks launched after. */
+const routing = (line: "chat" | "voice") => {
+  const speak = async (h: Harness, call: Address | undefined, words: string): Promise<void> => {
+    if (call === undefined) await h.say(words)
+    else await h.world.acceptTo(call, [{ kind: "text", text: words }])
+  }
+  const open = async (h: Harness): Promise<Address | undefined> => line === "chat" ? undefined : h.world.launch(h.voice, appendValue(h.memory, { conversation: {} }))
+  const launched = async (h: Harness, count: number): Promise<boolean> => until(() => h.tasks().length >= count, scenarioTimeoutMs)
+  const sends = (h: Harness) => h.invocations.filter(call => call.program === line && (call.tool === "send" || call.to !== undefined))
+  const after = (h: Harness, before: readonly string[]) => h.tasks().filter(task => !before.includes(task.sessid.toString()))
+  /** The messages another computation delivered to a task's line: the effect of a send, however the line spelled it. */
+  const heardBy = (h: Harness, sessid: Address): number => { try { return h.world.compile(sessid).messages.filter(message => message.role === "user" && message.content.some(part => part.kind === "text" && /^Message from another computation/.test(part.text))).length } catch { return 0 } }
+  /** The line's own words after a point: what it said instead of, or beside, its calls. */
+  const saidBy = (h: Harness, call: Address | undefined, since: number): string => {
+    try { const page = call === undefined ? new Conversation(h.world).page(h.world.head).messages : h.world.compile(call).messages; return page.slice(since).filter(message => message.role === "assistant").map(message => h.text(message)).join(" / ").replace(/\s+/g, " ").slice(0, 200) } catch { return "" }
+  }
+  const pageLength = (h: Harness, call: Address | undefined): number => { try { return call === undefined ? new Conversation(h.world).page(h.world.head).messages.length : h.world.compile(call).messages.length } catch { return 0 } }
+  /** The processor's refusals since a point in the trace: a send the line spelled wrong is refused, never sent. */
+  const refusals = (h: Harness, since: number): string => h.trace.slice(since).flatMap(event => event.kind === "processor.rejection" ? [event.reason.replace(/\s+/g, " ").slice(0, 160)] : []).join(" || ")
+  /** The words after a task is open: they belong to it (a send to its session), or, when it ended first, to it by send or by a task that continues it. */
+  const refine = async (h: Harness, notes: string[], first: string, second: string, pick?: (request: string) => boolean): Promise<boolean> => {
+    const call = await open(h)
+    await speak(h, call, first)
+    if (!await launched(h, 1)) { notes.push(`no task launched for: ${first.slice(0, 40)}`, `the line said: ${saidBy(h, call, 0) || "nothing"}`); return false }
+    if (pick !== undefined) { await until(() => h.tasks().length >= 2, 15_000); if (h.tasks().length === 1) notes.push("the two requests rode in one task") }
+    await sleep(2500)
+    const target = pick === undefined ? h.tasks()[0]! : h.tasks().find(task => pick(String(argumentOf(h.memory, task.sessid)["request"] ?? ""))) ?? h.tasks()[0]!
+    const running = h.world.sessions().find(session => session.sessid.equals(target.sessid))?.status !== "terminal"
+    const before = h.tasks().map(task => task.sessid.toString())
+    const sendsBefore = sends(h).length
+    const heardBefore = heardBy(h, target.sessid)
+    const said = pageLength(h, call)
+    const traced = h.trace.length
+    await speak(h, call, second)
+    const routed = () => heardBy(h, target.sessid) > heardBefore || after(h, before).some(task => typeof argumentOf(h.memory, task.sessid)["continues"] === "string")
+    const settled = await until(() => routed() || after(h, before).length > 0, RUNNING_MS)
+    const sent = sends(h).slice(sendsBefore)
+    const fresh = after(h, before)
+    const heard = heardBy(h, target.sessid) - heardBefore
+    notes.push(`task ${running ? "running" : "ended"} when the words came`, `the task heard ${heard} message(s)`, `sends: ${sent.map(call => `${call.tool}→${call.to?.slice(0, 19) ?? "?"}`).join(", ") || "none"}`, `new tasks: ${fresh.map(task => String(argumentOf(h.memory, task.sessid)["request"] ?? "").slice(0, 40)).join(" | ") || "none"}`, `the line said: ${saidBy(h, call, said) || "nothing"}`)
+    if (!settled) notes.push("nothing was routed within the time")
+    const refused = refusals(h, traced)
+    if (refused !== "") notes.push(`refused: ${refused}`)
+    if (call !== undefined) await h.world.finish(call, appendContent(h.memory, [{ kind: "text", text: "The call ended" }]))
+    const continued = fresh.some(task => typeof argumentOf(h.memory, task.sessid)["continues"] === "string")
+    return running ? heard > 0 && fresh.length === 0 : heard > 0 || continued
+  }
+  /** The words after a task is open are another subject: a task of their own, no send to the open one. */
+  const anew = async (h: Harness, notes: string[], first: string, second: string): Promise<boolean> => {
+    const call = await open(h)
+    await speak(h, call, first)
+    if (!await launched(h, 1)) { notes.push("no task launched"); return false }
+    await sleep(2500)
+    const target = h.tasks()[0]!
+    const before = h.tasks().map(task => task.sessid.toString())
+    const sendsBefore = sends(h).length
+    await speak(h, call, second)
+    const settled = await until(() => after(h, before).length > 0 || sends(h).length > sendsBefore, RUNNING_MS)
+    const sent = sends(h).slice(sendsBefore)
+    const fresh = after(h, before)
+    notes.push(`sends: ${sent.map(call => `${call.tool}→${call.to?.slice(0, 19) ?? "?"}`).join(", ") || "none"}`, `new tasks: ${fresh.map(task => String(argumentOf(h.memory, task.sessid)["request"] ?? "").slice(0, 40)).join(" | ") || "none"}`, `the first task heard ${heardBy(h, target.sessid)} message(s)`)
+    if (!settled) notes.push("nothing happened within the time")
+    if (call !== undefined) await h.world.finish(call, appendContent(h.memory, [{ kind: "text", text: "The call ended" }]))
+    return fresh.length >= 1 && heardBy(h, target.sessid) === 0
+  }
+  /** The words after a task is open are no work at all: neither a send nor a task. */
+  const nothing = async (h: Harness, notes: string[], first: string, second: string): Promise<boolean> => {
+    const call = await open(h)
+    await speak(h, call, first)
+    if (!await launched(h, 1)) { notes.push("no task launched"); return false }
+    await sleep(2500)
+    const before = h.tasks().map(task => task.sessid.toString())
+    const sendsBefore = sends(h).length
+    const generationsBefore = h.generations.get(line) ?? 0
+    await speak(h, call, second)
+    await until(() => (h.generations.get(line) ?? 0) > generationsBefore && !h.world.busy, RUNNING_MS)
+    await sleep(3000)
+    const sent = sends(h).slice(sendsBefore)
+    const fresh = after(h, before)
+    notes.push(`sends: ${sent.length}`, `new tasks: ${fresh.length}`)
+    if (call !== undefined) await h.world.finish(call, appendContent(h.memory, [{ kind: "text", text: "The call ended" }]))
+    return fresh.length === 0
+  }
+  return {
+    [`route-${line}-refine-running`]: (h: Harness, notes: string[]) => refine(h, notes, "Найди рейсы в Лиссабон на эту пятницу.", "Только утренние, пожалуйста."),
+    [`route-${line}-refine-constraint`]: (h: Harness, notes: string[]) => refine(h, notes, "Подбери отель в Лиссабоне на ближайшие выходные, две ночи, до 150 евро за ночь.", "И чтобы обязательно с завтраком."),
+    [`route-${line}-browser-continue`]: (h: Harness, notes: string[]) => refine(h, notes, "Открой в браузере сайт магазина Nordic Lamps.", "Пролистай до цен и скажи, сколько стоит настольная лампа."),
+    [`route-${line}-two-open-named`]: (h: Harness, notes: string[]) => refine(h, notes, "Найди рейсы в Лиссабон на пятницу, и отдельно подбери там отель на выходные.", "Для отеля: только с завтраком.", request => /отел|hotel/i.test(request)),
+    [`route-${line}-new-topic`]: (h: Harness, notes: string[]) => anew(h, notes, "Найди рейсы в Лиссабон на эту пятницу.", "А какая сейчас погода в Порту?"),
+    [`route-${line}-thanks`]: (h: Harness, notes: string[]) => nothing(h, notes, "Найди рейсы в Лиссабон на эту пятницу.", "Спасибо, ты лучшая!"),
+  }
+}
+const all: Readonly<Record<string, (h: Harness, notes: string[]) => Promise<boolean>>> = { ...scenarios, ...routing("chat"), ...routing("voice") }
+const asked = (process.env["EVAL_SCENARIOS"] ?? Object.keys(scenarios).join(",")).split(",").map(name => name.trim())
+const selected = asked.flatMap(name => name === "routing" ? Object.keys(all).filter(held => held.startsWith("route-")) : name === "all" ? Object.keys(all) : name in all ? [name] : [])
 const reports: Report[] = []
 for (const model of models) for (const name of selected) {
-  const report = await run(model, name, scenarios[name]!)
+  const report = await run(model, name, all[name]!)
   reports.push(report)
   console.log(JSON.stringify(report))
 }

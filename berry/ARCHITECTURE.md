@@ -1308,7 +1308,7 @@ person rather than for the window. The server knows who is looking: each
 client's word on its events socket. When a client asks for its notices while
 nobody is, the notices page asks the composition's attention owner once per
 reply it names, by the reply's event address; the owner launches the program
-as a session of its own off the main line, waits for its ending, and reads its
+as a session of its own off the chat line, waits for its ending, and reads its
 answers, urgency and interrupt, into the notice. A decision's ending is data,
 never words: the sessions owner leaves programs of the decision class to
 whoever launched them, and the machine lists no session of a withheld program
@@ -1910,11 +1910,16 @@ base, so no retry loop starts; at the hard bound, where the alternative is
 refusing admission, one more attempt follows each stretch of the frame's own
 work since the last attempt, an input or a generation that invoked something
 other than the compactor, and words alone are not work. The compactors are the
-machine's own: the product's composition withholds them from the model's
-surface, so the window's pressure alone calls them and a model never folds or
-summarizes the window by hand (sessions on models 2026-09-18: fourteen
-compactor generations in one scenario). The policy is decided in
-`processor/compaction.ts` over the record and executed by Machine.
+machine's own: programs the seed fills by their names, `compact-fold` and
+`compact-summary`, which the composition compiles as roots of their own, never
+linked from the chat, so they never stand on the model's surface, the window's
+pressure alone calls them and a model never folds or summarizes the window by
+hand (sessions on models 2026-09-18: fourteen compactor generations in one
+scenario, when they stood among the chat's tools). The same law binds every
+program the machine runs itself, the chat, the call, attention and the floor:
+the mechanism's name is the binding, a missing file leaves the machine without
+that organ. The policy is decided in `processor/compaction.ts` over the record
+and executed by Machine.
 
 The window is the model's. Its capacity is the model's context length in its
 own tokens, as the catalog names it (`context`); its fill is the provider's own
@@ -2438,19 +2443,19 @@ One scheduler runs every selected nonterminal space through the same frame/tool
 executor. Each independently admitted space has its own step budget; frames share
 their session budget. Machine/account policy may impose aggregate bounds.
 Concurrent independent spaces have an explicitly composed positive bound
-(`maxSessions`, default 32 including the main chat; `BERRY_MAX_SESSIONS` in the
+(`maxSessions`, default 32 including the chat; `BERRY_MAX_SESSIONS` in the
 host composition). Completed histories do not consume residency. Admission
 failure leaves the selected graph unchanged. Exhausting an independent session's
 step budget records its terminal failure without consuming another space's budget.
 Activating input wakes its selected recipient; background delivery preserves its
-readiness. The main chat can rest between turns while
+readiness. The chat can rest between turns while
 other sessions remain active, and send can wake that resting chat. A returned
 independent session cannot be revived by a late message. Session failure closes
 its own invocations without cancelling another space. Chat interruption stops its
 own execution tree; machine shutdown cancels all active spaces and awaits cleanup.
 
 Conversation endpoints select a session by `sessid` and derive its feed from the same
-event projection used for the main chat. A launch chip has the first selection's
+event projection used for the chat. A launch chip has the first selection's
 stable identity and the session's current graph-derived status. It opens the
 same Glass ChatPane in the dock, including after termination or restart. Viewing
 never resumes execution. Machine activity notifications only request a refresh;

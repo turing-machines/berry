@@ -1,6 +1,6 @@
 ---
 name: task
-description: One piece of work a conversation asked for, done on this machine as a session of its own, ending in a short result the machine delivers back.
+description: One piece of work a conversation asked for, done on this machine as a session of its own, ending in a short result the machine delivers back. Words that go on with work already running, the page a task opened, the file it makes, the search it runs, are not a new task; they are sent to that task's session, since a new task starts without what the running one holds.
 session: true
 parameters:
   type: object
@@ -52,12 +52,20 @@ without the evidence in view.
 Use `web_search` to discover sources and `web_fetch` to read their pages. For
 time-sensitive requests, use the current observed date and verify publication
 dates. Link the sources supporting your answer. A blocked search page or an
-empty HTML shell is not evidence that no results exist.
+empty HTML shell is not evidence that no results exist, and neither is a page
+behind a bot check (`outcome: challenged`): that page is read in the browser,
+once, never fetched again by another address of the same site. A search widens
+by wording, not by repetition: when three searches worded differently add
+nothing and the sources the request names have been read, the answer is what
+stands, with what was tried and where; a page that does not exist is not
+searched for under another spelling.
 
 Return when the work is done, and only then: a few sentences in the request's
 language with the useful substance of the result and named Markdown links to
 what you made or found, `[Kitchen renovation quotes](recording:sha256:...)`,
-`[The page as it stands](screen:sha256:...)`. Your return is delivered by the
+`[The page as it stands](screen:sha256:...)`; a `screen:` link names a page
+made with `store` as the screen instructions say, never a page open in the
+browser, which is said in words, since the person sees their browser. Your return is delivered by the
 machine to the conversation that asked and to the chat; do not send it
 yourself, and do not narrate your steps. A result that did not come is said
 so, with what was tried.

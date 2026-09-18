@@ -119,6 +119,16 @@ test("web_fetch bounds bodies and records unreachable doors as data", async () =
   assert.deepEqual(refusal, { bodyHead: '{"error":"missing"}', declaredSize: 19, mediaType: "application/json", status: 404 }, "a non-success response carries the head of its body, the evidence")
   const head = decodeJson(memory.get(await denied.execute(memory, invocation(memory, denied, argumentsFor(memory, { url: "https://example.test/missing", method: "HEAD" }))))!.data())
   assert.deepEqual(head, { declaredSize: 19, mediaType: "application/json", status: 404 }, "HEAD reads no body")
+  // A bot check before the page is an outcome, never a body to read; a missing page's HTML is its words, not its markup.
+  const gate = '<!DOCTYPE html><html lang="en-US"><head><title>Just a moment...</title><script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script></head><body><h1>Checking your browser</h1></body></html>'
+  const challenged = new WebFetch({ files, fetch: async () => new Response(bytes(gate), { status: 403, headers: { "content-type": "text/html; charset=utf-8" } }), timeoutMs: 1_000, maxBytes: 10_000 })
+  const gated = decodeJson(memory.get(await challenged.execute(memory, invocation(memory, challenged, argumentsFor(memory, { url: "https://wiki.example.test/Player" }))))!.data())
+  assert.deepEqual(gated, { challenge: "bot check", mediaType: "text/html", outcome: "challenged", status: 403 }, "a challenge is named, its markup withheld")
+  const missing = new WebFetch({ files, fetch: async () => new Response(bytes("<html><head><title>Not found</title><style>p{}</style></head><body><nav>menu</nav><h1>Page not found</h1><p>No article by that name.</p></body></html>"), { status: 404, headers: { "content-type": "text/html" } }), timeoutMs: 1_000, maxBytes: 10_000 })
+  const absent = decodeJson(memory.get(await missing.execute(memory, invocation(memory, missing, argumentsFor(memory, { url: "https://wiki.example.test/Nobody" }))))!.data()) as Record<string, unknown>
+  assert.equal(absent["status"], 404)
+  assert.match(String(absent["bodyHead"]), /page not found/i)
+  assert.doesNotMatch(String(absent["bodyHead"]), /<h1>|menu|p\{\}/, "readable text, not markup")
 })
 
 test("web_search without a key reads the keyless engine's page: titles, unwrapped addresses and snippets, in order", async () => {

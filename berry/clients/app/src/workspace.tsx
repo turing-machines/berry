@@ -138,7 +138,11 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
     const address = opened.length === 64 ? opened : machine.conversation.addresses.filter(held => held.startsWith(opened!))
     const whole = typeof address === "string" ? address : address.length === 1 ? address[0]! : undefined
     if (whole === undefined) return
-    show({ kind: "screen", address: whole, server })
+    // Only a page the machine lists opens by itself: words may misname a browser page or a file as a screen (desktop
+    // 2026-09-18: a task linked the browser's page as a screen and the pane opened on a refusal).
+    let cancelled = false
+    void machine.screens().then(screens => { if (!cancelled && screens.some(screen => screen.address === whole && !screen.title.startsWith("Invalid screen"))) show({ kind: "screen", address: whole, server }) }).catch(() => undefined)
+    return () => { cancelled = true }
   }, [server, machine.conversation, snapshot.ready])
   const narrow = container > 0 && container < NARROW_BREAKPOINT
   const dockWidth = container > 0 ? settleWidth(ui.dock.width, container) : ui.dock.width
