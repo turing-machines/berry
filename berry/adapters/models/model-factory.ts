@@ -37,8 +37,8 @@ export class ModelFactory {
 
   create(name: string, overrides?: Readonly<{ maxOutput?: number; reasoningEffort?: ReasoningEffort; reasoningWall?: number }>): Model {
     const entry = this.#options.catalog.entry(name)
-    if (entry.contract === "decision") throw new Error(`model ${name} decides and does not generate: open it with ModelFactory.decide`)
-    if (entry.interaction !== "request") throw new Error(`model ${name} requires a live session`)
+    if (entry.class === "decision") throw new Error(`model ${name} decides and does not generate: open it with ModelFactory.decide`)
+    if (entry.class === "live") throw new Error(`model ${name} requires a live session`)
     if (entry.provider.protocol === "gemini") throw new Error("Gemini requires the live adapter")
     if (entry.provider.protocol === "berry") throw new Error("Berry remote protocol requires a live session")
     const authority = this.#options.authority(name)
@@ -78,7 +78,7 @@ export class ModelFactory {
    * base URL. Decisions are one exchange each and light, so the generation scheduler does not queue them. */
   decide(name: string): Decision {
     const entry = this.#options.catalog.entry(name)
-    if (entry.contract !== "decision") throw new Error(`model ${name} generates and does not decide: open it with ModelFactory.create`)
+    if (entry.class !== "decision") throw new Error(`model ${name} generates and does not decide: open it with ModelFactory.create`)
     if (entry.provider.protocol !== "openrouter") throw new Error(`model ${name}: the decisions road rides the router`)
     const authority = this.#options.authority(name)
     const key = authority.environment[entry.provider.authEnv]
@@ -96,8 +96,8 @@ export class ModelFactory {
 
   openLive(name: string, options: LiveOptions, overrides?: Readonly<{ maxOutput?: number }>): Promise<LiveSession> {
     const entry = this.#options.catalog.entry(name)
-    if (entry.contract === "decision") throw new Error(`model ${name} decides and does not generate: open it with ModelFactory.decide`)
-    if (entry.interaction !== "live") throw new Error(`model ${name} does not support live interaction`)
+    if (entry.class === "decision") throw new Error(`model ${name} decides and does not generate: open it with ModelFactory.decide`)
+    if (entry.class !== "live") throw new Error(`model ${name} does not support live interaction`)
     const key = this.#options.authority(name).environment[entry.provider.authEnv]
     if (!key) throw new Error(`model ${name}: set ${entry.provider.authEnv}`)
     if (entry.provider.protocol === "berry") {

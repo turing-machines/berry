@@ -32,7 +32,7 @@ import { evalValue } from "./eval-value.ts"
  *   npm run eval:catalog -- minimax-m3 glm-5.3 --probe exec --runs 3
  *   npm run eval:catalog -- deepseek-v4-flash --upstream BaseTen   # measure a host before pinning it
  *
- * A decision row (contract: decision) runs no frame: its one probe, decide, asks the row typed questions over a
+ * A decision row (class: decision) runs no frame: its one probe, decide, asks the row typed questions over a
  * state built around the nonce and judges the answers by the facts the state holds, a noul that holds and one
  * that does not, a choice the state names, a score the state counts.
  */
@@ -375,7 +375,7 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(p
   const deadlineS = Number(takeOption(argv, "--deadline", "240"))
   const steps = Number(takeOption(argv, "--steps", "48"))
   let catalogText = readFileSync(catalogFile(), "utf8")
-  const models = argv.length === 0 ? [...ModelCatalog.fromText(catalogText).names("request"), ...ModelCatalog.fromText(catalogText).decisions()] : argv
+  const models = argv.length === 0 ? [...ModelCatalog.fromText(catalogText).names(), ...ModelCatalog.fromText(catalogText).names("decision")] : argv
   // A host under measurement replaces the pin of every named row: the catalog is read once, edited in memory.
   if (upstream !== "") {
     for (const model of models) catalogText = catalogText.replace(new RegExp(`(\\n  ${model.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:\\n(?:    .*\\n)*?)    upstream: \\[[^\\]]*\\]`), `$1    upstream: [${upstream}]`)
@@ -389,7 +389,7 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(p
   const worker = async (): Promise<void> => {
     for (let model = queue.shift(); model !== undefined; model = queue.shift()) {
       const entry = catalog.entry(model)
-      if (entry.contract === "decision") {
+      if (entry.class === "decision") {
         if (probeName !== "all" && probeName !== "decide") continue
         for (let run = 1; run <= runs; run += 1) {
           const trial = await decideTrial({ catalog, model, run, directory, environment: environment.snapshot() })
@@ -409,7 +409,7 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(p
     }
   }
   await Promise.all(Array.from({ length: Math.min(parallel, models.length) }, worker))
-  const table = report(trials, [...chosen.map(probe => probe.name), ...(models.some(model => catalog.entry(model).contract === "decision") ? ["decide"] : [])])
+  const table = report(trials, [...chosen.map(probe => probe.name), ...(models.some(model => catalog.entry(model).class === "decision") ? ["decide"] : [])])
   writeFileSync(join(directory, "summary.json"), `${JSON.stringify(trials, null, 2)}\n`)
   writeFileSync(join(directory, "report.md"), `# catalog eval ${new Date().toISOString()}\n\n${table}\n`)
   console.log(`\n${table}\n\n${join(directory, "report.md")}`)

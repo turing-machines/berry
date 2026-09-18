@@ -7,7 +7,7 @@ import { RuntimeChannel, RuntimeExecutorServer, RuntimePool, LinuxWriterLocks, M
 // container or user directory is used by this fixture.
 type Value = Parameters<RuntimeChannel["request"]>[1]
 type Boot = { root: string; id: string; delayMs?: number; failClose?: boolean; chromium?: string }
-const catalog = ModelCatalog.fromText("providers: { fixture: { protocol: openai, auth_env: UNUSED } }\nmodels: { fixture: { provider: fixture, wire: fixture, max_output: 128, modalities: { input: [text, file], output: [text] } }, voice: { provider: fixture, wire: fixture, max_output: 128, interaction: live, modalities: { input: [text, audio], output: [text, audio] } } }")
+const catalog = ModelCatalog.fromText("providers: { fixture: { protocol: openai, auth_env: UNUSED } }\nmodels: { fixture: { provider: fixture, wire: fixture, max_output: 128, modalities: { input: [text, file], output: [text] } }, voice: { provider: fixture, wire: fixture, max_output: 128, class: live, modalities: { input: [text, audio], output: [text, audio] } } }")
 
 // Deterministic provider boundary; the real call lifecycle and WebRTC stay intact.
 const live = (options: LiveOptions) => {

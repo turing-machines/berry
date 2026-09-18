@@ -20,7 +20,7 @@ const user = (address: string, text: string) => ({ role: "user" as const, addres
 const catalog = (endpoint: string) => ModelCatalog.fromText(`
 providers: { p: { protocol: openai, auth_env: KEY, base_url: ${endpoint} } }
 models:
-  voice: { provider: p, wire: gpt-realtime, interaction: live, max_output: 100, modalities: { input: [text, audio, image], output: [text, audio] } }
+  voice: { provider: p, wire: gpt-realtime, class: live, max_output: 100, modalities: { input: [text, audio, image], output: [text, audio] } }
   chat: { provider: p, wire: chat, max_output: 100 }
 `)
 const factory = (endpoint: string, timeoutMs = 2000, maxRequestBytes = 65536) => new ModelFactory({ catalog: catalog(endpoint), authority: () => ({ environment: { KEY: "fixture-key" } }),
@@ -117,7 +117,7 @@ test("a transcript the record refuses is dropped, never a hangup: the Realtime s
 
 test("catalog separates live interaction from audio modality and ordinary model selection", () => {
   const held = catalog("http://127.0.0.1")
-  assert.deepEqual(held.names("request"), ["chat"])
+  assert.deepEqual(held.names(), ["chat"])
   assert.deepEqual(held.names("live"), ["voice"])
   assert.throws(() => factory("http://127.0.0.1").create("voice"), /live session/)
   assert.throws(() => factory("http://127.0.0.1").openLive("chat", { context: context(), onInput: () => "x", onEvent: () => {} }), /does not support live/)

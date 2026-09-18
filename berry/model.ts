@@ -200,9 +200,6 @@ export interface Model {
   generate(context: Context, signal?: AbortSignal, options?: GenerationOptions): Promise<Generation>
 }
 
-/** Interaction and media formats are independent: audio input alone does not
- * imply a persistent, duplex connection. */
-export type ModelInteraction = "request" | "live"
 
 /** A retry budget ended without a model response. Raw transport evidence stays
  * in the cause; machine and client projections receive a stable explanation. */
@@ -261,11 +258,42 @@ export const EMPTY_STOP_CAUSE = "empty"
 export const CUT_WORDS_CAUSE = "cut"
 export const REASONING_WALL_REASON = "nothing visible arrived within the wall, hidden reasoning or silence ran past it; reply with the next tool call or the answer directly: put the working into words, a store note or one cheap observation and decide from what it shows, so a wall loses nothing"
 
-/** What a catalog row is for. A generation row writes the window's next turn through `Model`; a decision row answers
- * typed questions over a state with calibrated probabilities and writes no text, the System One contract, through
- * `Decision`. The two are ports of the same organ, chosen by the row, never by the transport. */
-export const MODEL_CONTRACTS = ["generation", "decision"] as const
-export type ModelContract = (typeof MODEL_CONTRACTS)[number]
+/** The classes of the compute organ, one axis in the catalog and in the seed, named by what a frame does on them:
+ * generation writes the window's next turn through `Model`, the whole family of language models; live hears and
+ * speaks in duplex through `LiveSession`, the calls; decision answers typed questions over a state with calibrated
+ * probabilities and writes no text through `Decision`, the System One models. A row declares its class, a program
+ * declares the class it runs on, and the composition binds the one to the other by role. */
+export const MODEL_CLASSES = ["generation", "live", "decision"] as const
+export type ModelClass = (typeof MODEL_CLASSES)[number]
+
+/** A role is a name a program binds a model by and a catalog binds a row to: the class names are roles too, the
+ * defaults of their class. Spelled as a tool name is. */
+export const ROLE_NAME = /^[A-Za-z0-9_-]{1,64}$/
+
+/** What a program says of the model it runs on: its class, generation unless said otherwise; its role, the class
+ * unless said otherwise; and what it asks of the class within the row's own ceilings: a reasoning effort or a
+ * working window for generation, a voice for live. A program names no provider and no wire: the catalog binds. */
+export type ProgramModel = Readonly<{ class: ModelClass; role: string; effort?: ReasoningEffort; window?: number; voice?: string }>
+
+export const programModel = (value: unknown): ProgramModel => {
+  if (!isJsonObject(value)) throw new Error("model: a mapping of class, role and the class's parameters")
+  const known = ["class", "role", "effort", "window", "voice"]
+  const unknown = Object.keys(value).find(key => !known.includes(key))
+  if (unknown !== undefined) throw new Error(`model.${unknown}: unknown field; known: ${known.join(", ")}`)
+  const cls = value["class"] ?? "generation"
+  if (!(MODEL_CLASSES as readonly unknown[]).includes(cls)) throw new Error(`model.class: expected ${MODEL_CLASSES.join(", ")}`)
+  const role = value["role"] ?? cls
+  if (typeof role !== "string" || !ROLE_NAME.test(role)) throw new Error("model.role: a name of letters, digits, _ and -, at most 64")
+  const effort = value["effort"]
+  if (effort !== undefined && !(REASONING_EFFORTS as readonly unknown[]).includes(effort)) throw new Error(`model.effort: expected ${REASONING_EFFORTS.join(", ")}`)
+  const window = value["window"]
+  if (window !== undefined && (!Number.isSafeInteger(window) || (window as number) <= 0)) throw new Error("model.window: a positive count of the model's tokens")
+  const voice = value["voice"]
+  if (voice !== undefined && (typeof voice !== "string" || voice.trim() === "")) throw new Error("model.voice: a voice name")
+  if (cls !== "generation" && (effort !== undefined || window !== undefined)) throw new Error(`model.${effort !== undefined ? "effort" : "window"}: a parameter of generation, not of ${String(cls)}`)
+  if (cls !== "live" && voice !== undefined) throw new Error(`model.voice: a parameter of live, not of ${String(cls)}`)
+  return Object.freeze({ class: cls as ModelClass, role: role as string, ...(effort === undefined ? {} : { effort: effort as ReasoningEffort }), ...(window === undefined ? {} : { window: window as number }), ...(voice === undefined ? {} : { voice: voice as string }) })
+}
 
 /** The System One wire, the decision contract's standard as the road speaks it (TypeSafe's own endpoint, the router's
  * decisions endpoint, the open servers that answer the same body): a state, typed questions, typed answers. A noul asks

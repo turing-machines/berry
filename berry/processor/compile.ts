@@ -436,7 +436,7 @@ const valueProjection = (block: Block, resultBytes: number): Readonly<{ content:
   return { content: [{ kind: "text", text: blockText(block, resultBytes) }], addresses: block.edges }
 }
 
-export const compile = (memory: Memory, history: Line, state: Registers, tools: ToolSet, resultBytes: number, read: EventReader = eventReader(memory), mediaBytes = MEDIA_WINDOW_BYTES): Compiled => {
+export const compile = (memory: Memory, history: Line, state: Registers, tools: ToolSet, resultBytes: number, read: EventReader = eventReader(memory), mediaBytes = MEDIA_WINDOW_BYTES, withheld?: (program: Address) => string | undefined): Compiled => {
   const invoked = contextInvocation(memory, state, read)
   const descriptor = readContextDescriptor(memory, invoked.target)
   const memoryOnly = descriptor.effects === "memory" || history.some(({ event }) => {
@@ -448,7 +448,9 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   if (text === undefined) throw new Error(`system does not stand: ${systemAddress}`)
   const system = decodeText(text)
   const names = new Set<string>()
-  const contexts = routinesOf(memory, descriptor).map((address) => {
+  // A program whose organ this machine lacks is not on the surface: it is not offered, as a computer's tools are not
+  // offered without the computer; the record still holds it, and a machine with the organ offers it again.
+  const contexts = routinesOf(memory, descriptor).filter((address) => withheld?.(address) === undefined).map((address) => {
     const descriptor = readContextDescriptor(memory, address)
     const definition = routineDefinition(descriptor)
     const name = definition.name
@@ -512,7 +514,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     const snapshot = predecessor(memory, frame, read)!
     const parentHistory = line(memory, snapshot, read)
     const parent = registers(memory, parentHistory, read)
-    const sourceCompiled = compile(memory, parentHistory, parent, tools, resultBytes, read, mediaBytes)
+    const sourceCompiled = compile(memory, parentHistory, parent, tools, resultBytes, read, mediaBytes, withheld)
     const source = sourceCompiled.context
     inheritedBase = parent.base
     // The caller's history rides as data: one message that quotes every message of the frozen window under its role,

@@ -69,13 +69,13 @@ test("Desktop signs in inside its own app and pairs a local runtime after human 
   await desktop.stop()
   const expanded = JSON.parse(runtime.catalog)
   expanded.providers.live = { protocol: "berry", auth_env: "BERRY_CLOUD_TOKEN", base_url: origin + "/api/inference" }
-  expanded.models.voice = { provider: "live", wire: "voice", interaction: "live", max_output: 1024 }
+  expanded.models.voice = { provider: "live", wire: "voice", class: "live", max_output: 1024 }
   runtime.catalog = JSON.stringify(expanded)
   desktop = new LocalDesktop(options)
   await desktop.restore()
   assert.equal(frame.url, "berry://app/index.html", "retained installation starts without depending on a visible account page")
   assert.equal(issues, 1, "a retained installation is renewed instead of reissued")
-  assert.equal(JSON.parse(starts.at(-1)!.catalog).models.voice.interaction, "live", "a restored installation receives new call capabilities")
+  assert.equal(JSON.parse(starts.at(-1)!.catalog).models.voice.class, "live", "a restored installation receives new call capabilities")
   await desktop.stop()
   expanded.providers.live.base_url = "https://untrusted.example/api/inference"
   runtime.catalog = JSON.stringify(expanded)

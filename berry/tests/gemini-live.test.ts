@@ -52,7 +52,7 @@ async function fixture(t: TestContext, initial = context(), options: { setup?: b
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
   })
   const catalog = ModelCatalog.fromText(`providers: {p: {protocol: gemini, auth_env: KEY, base_url: 'http://127.0.0.1:${address.port}'}}
-models: {voice: {provider: p, wire: gemini-3.1-flash-live-preview, interaction: live, max_output: 128, modalities: {input: [text, audio, image, video], output: [text, audio]}}}`)
+models: {voice: {provider: p, wire: gemini-3.1-flash-live-preview, class: live, max_output: 128, modalities: {input: [text, audio, image, video], output: [text, audio]}}}`)
   const factory = new ModelFactory({ catalog, authority: () => ({ environment: { KEY: "fixture-key" } }), maxAttempts: 1, maxRequestBytes: 65536, timeoutMs: options.timeoutMs ?? 3000, fetch: globalThis.fetch })
   const opening = factory.openLive("voice", { context: initial, maxDurationMs: 15000,
     onEvent: event => events.push(event), onInput: text => { inputs.push(text); return options.onInput?.(text) ?? `speech-${inputs.length}` } }).then(value => { session = value; return value })

@@ -8,10 +8,10 @@ const row = (body: string): string => `providers:\n  openrouter:\n    protocol: 
 
 test("the package's example catalog boots the baseline and names a price and a pinned host on every router row", () => {
   const catalog = ModelCatalog.fromText(shipped)
-  assert.deepEqual(catalog.names("request"), ["minimax-m3", "claude-opus-5"], "the example holds the baseline and the direct Anthropic road: the business catalog is the Cloud's")
+  assert.deepEqual(catalog.names(), ["minimax-m3", "claude-opus-5"], "the example holds the baseline and the direct Anthropic road: the business catalog is the Cloud's")
   assert.equal(catalog.entry("claude-opus-5").provider.protocol, "anthropic")
   assert.equal(catalog.entry("claude-opus-5").reasoningFloor, "low", "thinking stays on where the model runs it whatever is asked")
-  for (const name of catalog.names("request")) {
+  for (const name of catalog.names()) {
     const entry = catalog.entry(name)
     assert.ok(entry.price !== undefined, `${name} names its price`)
     assert.ok(entry.price.input >= 0 && entry.price.output > 0, `${name} charges for output`)
@@ -31,27 +31,49 @@ test("a price is a mapping of USD per million tokens", () => {
   assert.throws(() => ModelCatalog.fromText(row("    price: 1.2")), /price: a mapping/)
 })
 
-test("a decision row declares its contract: text in, decisions out, no output cap, effort, presentation or pin, and is opened to decide, never to generate", () => {
+test("a decision row declares its class: text in, decisions out, no output cap, effort, presentation or pin, and is opened to decide, never to generate", () => {
   const shippedCatalog = ModelCatalog.fromText(shipped)
-  assert.deepEqual(shippedCatalog.decisions(), ["jev"], "the example ships the System One road")
+  assert.deepEqual(shippedCatalog.names("decision"), ["jev"], "the example ships the System One road")
   assert.ok(!shippedCatalog.names().includes("jev"), "a decision row is not a model a frame runs on")
   const jev = shippedCatalog.entry("jev")
-  assert.equal(jev.contract, "decision")
+  assert.equal(jev.class, "decision")
   assert.equal(jev.maxOutput, 0, "no output tokens")
   assert.deepEqual([...jev.modalities.input, ...jev.modalities.output], ["text"])
   assert.deepEqual(jev.price, { input: 0.042, output: 0 })
   assert.equal(jev.context, 32000)
-  const decision = (body: string): string => row(`    contract: decision\n    context: 32000\n${body}`).replace("    modalities: {input: [text], output: [text]}\n    max_output: 1024\n", "")
+  const decision = (body: string): string => row(`    class: decision\n    context: 32000\n${body}`).replace("    modalities: {input: [text], output: [text]}\n    max_output: 1024\n", "")
   const held = ModelCatalog.fromText(decision("    modalities: {input: [text], output: []}\n"))
-  assert.deepEqual(held.decisions(), ["probe"])
-  assert.deepEqual(held.names("request"), [])
-  assert.equal(ModelCatalog.fromText(row("")).entry("probe").contract, "generation", "generation is the default contract")
-  assert.throws(() => ModelCatalog.fromText(row("    contract: oracle\n")), /contract: expected generation, decision/)
+  assert.deepEqual(held.names("decision"), ["probe"])
+  assert.deepEqual(held.names(), [])
+  assert.equal(ModelCatalog.fromText(row("")).entry("probe").class, "generation", "generation is the default class")
+  assert.throws(() => ModelCatalog.fromText(row("    class: oracle\n")), /class: expected generation, live, decision/)
+  assert.throws(() => ModelCatalog.fromText(row("    contract: decision\n")), /contract: retired/)
+  assert.throws(() => ModelCatalog.fromText(row("    interaction: live\n")), /interaction: retired/)
   assert.throws(() => ModelCatalog.fromText(decision("    modalities: {input: [text], output: [text]}\n")), /output: \[\]/)
   assert.throws(() => ModelCatalog.fromText(decision("    modalities: {input: [image], output: []}\n")), /reads text/)
-  for (const field of ["max_output: 100", "reasoning_effort: low", "reasoning_floor: none", "address_format: xml", "upstream: [TypeSafe]", "interaction: request"]) {
+  for (const field of ["max_output: 100", "reasoning_effort: low", "reasoning_floor: none", "address_format: xml", "upstream: [TypeSafe]"]) {
     assert.throws(() => ModelCatalog.fromText(decision(`    modalities: {input: [text], output: []}\n    ${field}\n`)), new RegExp(`${field.split(":")[0]}: a decision row`), field)
   }
-  assert.throws(() => ModelCatalog.fromText(row("    contract: decision\n").replace("    modalities: {input: [text], output: [text]}\n    max_output: 1024\n", "    modalities: {input: [text], output: []}\n")), /context: a decision row names the window/)
-  assert.throws(() => ModelCatalog.fromText(`providers:\n  direct:\n    protocol: anthropic\n    auth_env: K\nmodels:\n  probe:\n    provider: direct\n    wire: jev\n    contract: decision\n    context: 32000\n    modalities: {input: [text], output: []}\n`), /rides the router/)
+  assert.throws(() => ModelCatalog.fromText(row("    class: decision\n").replace("    modalities: {input: [text], output: [text]}\n    max_output: 1024\n", "    modalities: {input: [text], output: []}\n")), /context: a decision row names the window/)
+  assert.throws(() => ModelCatalog.fromText(`providers:\n  direct:\n    protocol: anthropic\n    auth_env: K\nmodels:\n  probe:\n    provider: direct\n    wire: jev\n    class: decision\n    context: 32000\n    modalities: {input: [text], output: []}\n`), /rides the router/)
+})
+
+test("the roles bind names to rows: a class name is the default row of its class, checked; a single row of a class is its own default; several unnamed are none", () => {
+  const shippedCatalog = ModelCatalog.fromText(shipped)
+  assert.deepEqual([...shippedCatalog.roles()], [["generation", "minimax-m3"], ["live", "gemini-live"], ["decision", "jev"]], "the example names every class it offers")
+  assert.equal(shippedCatalog.classRow("decision"), "jev")
+  assert.equal(shippedCatalog.role("fold"), undefined)
+  const rows = (roles: string) => `providers:\n  router: {protocol: openrouter, auth_env: K}\nmodels:\n  a: {provider: router, wire: v/a, max_output: 10, modalities: {input: [text], output: [text]}}\n  b: {provider: router, wire: v/b, max_output: 10, modalities: {input: [text], output: [text]}}\n  d: {provider: router, wire: typesafe/jev-1.13, class: decision, context: 32000, modalities: {input: [text], output: []}}\n${roles}`
+  const unnamed = ModelCatalog.fromText(rows(""))
+  assert.equal(unnamed.classRow("generation"), undefined, "two generation rows and no name: no default, since the order is none")
+  assert.equal(unnamed.classRow("decision"), "d", "one decision row is its class's own default")
+  assert.equal(unnamed.classRow("live"), undefined)
+  const named = ModelCatalog.fromText(rows("roles:\n  generation: b\n  fold: d\n  fast: a\n"))
+  assert.equal(named.classRow("generation"), "b")
+  assert.equal(named.role("fold"), "d")
+  assert.equal(named.role("fast"), "a")
+  assert.throws(() => ModelCatalog.fromText(rows("roles:\n  generation: d\n")), /generation role names a generation row; d is a decision row/)
+  assert.throws(() => ModelCatalog.fromText(rows("roles:\n  fold: nowhere\n")), /roles\.fold: the name of a row/)
+  assert.throws(() => ModelCatalog.fromText(rows("roles:\n  'bad role': a\n")), /named as a tool is/)
+  assert.throws(() => ModelCatalog.fromText(rows("presets: {}\n")), /unknown section/)
 })

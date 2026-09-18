@@ -1249,8 +1249,8 @@ are processed by model-selected Computer programs, described by the ordinary
 document-work descriptor; neither Processor nor load extracts document text.
 
 Persistent interaction is independent of media modality. Catalog rows declare
-`interaction: live`; ordinary model pickers and `ModelFactory.create` admit only
-request models. `ModelFactory.openLive` creates a separate session resource for
+`class: live`; ordinary model pickers and `ModelFactory.create` admit only
+generation models. `ModelFactory.openLive` creates a separate session resource for
 an already compiled frame window. `LiveSession` implements the same `Model`
 port: complete calls become ordinary Generation operands, spoken responses yield,
 and PCM, playback cuts and modality-specific usage travel through a separate
@@ -1259,31 +1259,49 @@ the adapter receives its saved input-event address and never owns Memory or a he
 An audio transcript whose native input already exists is not replayed as another
 human utterance. Output audio is generated audio, not proof of actual playback.
 
-A row's contract is independent of interaction and modality alike. `contract:
-generation`, the default, is the `Model` port; `contract: decision` is the
-`Decision` port: typed questions over a state, answered with calibrated
-probabilities and no text, the System One wire. `ModelFactory.decide` opens a
-decision row and `create` refuses it; `ModelCatalog.names` lists generation rows
-only and `decisions` the others, so no picker, projection or rate card mistakes
-a decider for a model a frame runs on. The port's data is the contract's:
-`decisionQuestions` admits named, typed, worded questions with bounded options
-(255) and levels (10); `decisionAnswers` admits one answer per question of its
-type, a choice among the options asked, a score within the levels asked, every
-probability a probability, so a road's answer enters the machine checked and
-never by the vendor's promise alone. The decision adapter is one HTTP exchange
-under the same transport observation, backoff and attempts as the Responses
-road, on the router's decisions endpoint or a gateway's base URL; its usage
-rides under the catalog's wire id. The words of a question are a prompt and
-live in the seed, never in code: a program with `questions:` in its frontmatter
-is a program that decides, compiled and linked as any definition (no `tools`,
-no `session`), and its frame runs the same frame path as every other, with one
-difference the composition makes at model selection: a frame of such a program
-gets `decisionFrame`, a `Model` whose one generation asks the questions of the
-Decision port over the frame's argument as the state, the program's words as
-its context, and answers with a stop whose text is the answers as JSON and
-whose usage is the road's. So a decision is an output event and a return like
-any generation's, metered, guarded, replayed and priced by the same laws, and
-the machine and the processor know nothing of decisions.
+The compute organ has three classes, one axis in the catalog and in the seed,
+named by what a frame does on them: `generation` is the `Model` port, `live` the
+`LiveSession` port, `decision` the `Decision` port, typed questions over a state
+answered with calibrated probabilities and no text, the System One wire. A row
+declares its class; `ModelCatalog.names` lists a class's rows, generation by
+default; `ModelFactory.create`, `openLive` and `decide` each open one class and
+refuse the others, so no picker, projection or rate card mistakes a decider for
+a model a frame runs on. The port's data is the contract's: `decisionQuestions`
+admits named, typed, worded questions with bounded options (255) and levels
+(10); `decisionAnswers` admits one answer per question of its type, a choice
+among the options asked, a score within the levels asked, every probability a
+probability, so a road's answer enters the machine checked and never by the
+vendor's promise alone. The decision adapter is one HTTP exchange under the same
+transport observation, backoff and attempts as the Responses road, on the
+router's decisions endpoint or a gateway's base URL; its usage rides under the
+catalog's wire id.
+
+A program declares the model it runs on, and the catalog binds it. The
+definition's `model` block names the class, generation when absent, the language's
+own law; the role, the class when absent; and the class's parameters within the
+row's ceilings, effort and window for generation, voice for live. It names no
+provider and no wire: the seed is the product's and travels between
+deployments, the rows, hosts and prices are the catalog's. The catalog's `roles`
+bind a name to a row: a class name is its class's default, checked; a class with
+exactly one row needs no name; several rows and no name are no default, since an
+order is not a choice. The composition binds every role the seed's programs
+declare once at boot, `BERRY_MODEL_<ROLE>` for the run, then `roles`, then the
+class's row, and logs the binding; a role bound to a row of another class is a
+fault at boot; a role with no row leaves the program withheld: not on the
+surface (`Processor` compiles it out of the offered routines) and refused by
+address with the reason, as a computer's tools are absent without the computer,
+so a catalog without an organ still boots, and the compaction ladder skips the
+rung. The words of a question are a prompt and live in the seed, never in code:
+a program of the decision class carries `questions:` in its frontmatter, is
+compiled and linked as any definition (no `tools`, no `session`), and its frame
+runs the same frame path as every other, with one difference the composition
+makes at model selection: a frame of such a program gets `decisionFrame`, a
+`Model` whose one generation asks the questions of the Decision port over the
+frame's argument as the state, the program's words as its context, and answers
+with a stop whose text is the answers as JSON and whose usage is the road's. So a
+decision is an output event and a return like any generation's, metered,
+guarded, replayed and priced by the same laws, and the machine and the
+processor know nothing of decisions.
 
 Call composition supplies a bounded recent conversation as an explicit initial
 argument, derived solely from the standing root and its host-owned voice sessions.

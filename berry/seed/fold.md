@@ -40,6 +40,8 @@ parameters:
           description: How many generations came after the result.
       required: [request, slot, call, tool, argument, result, age]
   required: [goal, recent, candidate]
+model:
+  class: decision
 questions:
   call_matters:
     type: noul

@@ -7,6 +7,8 @@ parameters:
   properties:
     conversation:
       type: object
+model:
+  class: live
 tools:
   - send
   - task

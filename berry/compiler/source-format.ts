@@ -54,7 +54,7 @@ const definition = (text: string, origin: string): ContextDescriptorSource => {
   if (end < 0) throw new Error(`${origin}: unterminated frontmatter`)
   const fields = mapping(parse(text.slice(4, end)), origin)
   const required = ["name", "description"]
-  const allowed = [...required, "parameters", "tools", "effects", "wait", "returns", "session", "questions"]
+  const allowed = [...required, "parameters", "tools", "effects", "wait", "returns", "session", "model", "questions"]
   const unknown = Object.keys(fields).find((field) => !allowed.includes(field))
   if (unknown !== undefined) throw new Error(`${origin}: unknown frontmatter field ${unknown}`)
   const missing = required.find((field) => fields[field] === undefined)
@@ -72,7 +72,7 @@ const definition = (text: string, origin: string): ContextDescriptorSource => {
   if (!Array.isArray(tools) || tools.some((tool) => typeof tool !== "string" || !TOOL_NAME.test(tool))) throw new Error(`${origin}: tools must be names of definitions or of the world's tools`)
   const names = tools as string[]
   if (new Set(names).size !== names.length) throw new Error(`${origin}: tools contain a duplicate`)
-  if (fields["questions"] !== undefined && names.length > 0) throw new Error(`${origin}: a program that decides calls no tools: questions and tools exclude each other`)
+  if (fields["questions"] !== undefined && names.length > 0) throw new Error(`${origin}: a program that decides calls no tools: the decision class and tools exclude each other`)
   const body = text.slice(end + 5)
   return Object.freeze({
     name,

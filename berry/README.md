@@ -479,11 +479,20 @@ tool whose execution is its launch, so the receipt names the session and the
 caller goes on. The program's nature is the program's to declare, never the
 caller's verb to get right (a model told to launch the task called it), and
 there is no launch tool for the model: `task` stands in `tools:` like any
-program. A program with `questions:` decides instead of generating: its frame
-asks the questions of the catalog's decision row (`BERRY_DECISION_MODEL`, else
-the first `contract: decision` row) over its argument as the state, with its
-words as the context, and returns the answers, one generation, no tools, no
-session; the questions' words live in the seed like every other prompt.
+program. A program declares the model it runs on under `model:`: its `class`,
+`generation` unless said, its `role`, the class unless said, and what it asks
+of the class within the row's own ceilings, an `effort` or a working `window`
+for generation, a `voice` for live; it names no provider and no wire, the
+catalog binds the role to a row. A program of the decision class carries
+`questions:`, the ones its frame asks of the bound row over its argument as the
+state, with its words as the context, and returns the answers, one generation,
+no tools, no session; the questions' words live in the seed like every other
+prompt, and the class is declared, never inferred. The composition binds every
+role at boot, `BERRY_MODEL_<ROLE>` for the run, the catalog's `roles`, the
+class's own row, and a program whose role finds no row is withheld from the
+surface, not offered by name and refused by address with the reason, as a
+computer's tools are absent without the computer; a row of another class is a
+fault at boot.
 
 `npm run eval:sessions:models` plays the doctrine on living models with the
 real seed (`scripts/sessions-model-eval.ts`): a request in the chat becomes a
@@ -927,24 +936,27 @@ block) stands by its words on one retry. A refusal is a stop whose words name
 the reason; an overloaded or rate-limited API is retried within the attempts
 and the patience. The example catalog's `claude-opus-5` row is the shape.
 
-A row's `contract` names what it is for. `generation`, the default, writes the
-window's next turn through the `Model` port. `decision` answers typed questions
-over a state with calibrated probabilities and writes no text: the System One
-wire (TypeSafe's Jev, the router's decisions road, the open servers that answer
-the same body), opened through `ModelFactory.decide` as the `Decision` port. A
-noul asks whether a statement holds and answers its probability; a choice picks
-one option of a named set and answers the pick, a distribution and a
-confidence; a score rates the state on ordered levels and answers the expected
-level with a distribution by index. A decision row reads text, declares
-`output: []`, names its `context` and its price (output tokens cost nothing)
-and carries no output cap, effort, presentation or pin: one host on the
-router's decisions endpoint, or a gateway's own base URL. The questions'
-words are prompts and live in the seed like every other prompt, never in code;
-`model.ts` admits the questions and checks every answer against the question
-asked, so the record keeps only what the machine checked. The example catalog's
-`jev` row is the shape; `eval:catalog` proves a decision row with the `decide`
-probe, four questions over a state built around the nonce, judged by the
-state's own facts.
+A row's `class` names what it is for, one axis: `generation`, the default,
+writes the window's next turn through the `Model` port, the whole family of
+language models; `live` hears and speaks in duplex through `LiveSession`, on a
+direct endpoint with audio in and out, never offered as an ordinary chat model;
+`decision` answers typed questions over a state with calibrated probabilities
+and writes no text, the System One wire (TypeSafe's Jev, the router's decisions
+road, the open servers that answer the same body), opened through
+`ModelFactory.decide` as the `Decision` port. A noul asks whether a statement
+holds and answers its probability; a choice picks one option of a named set and
+answers the pick, a distribution and a confidence; a score rates the state on
+ordered levels and answers the expected level with a distribution by index. A
+decision row reads text, declares `output: []`, names its `context` and its
+price (output tokens cost nothing) and carries no output cap, effort,
+presentation or pin. The catalog's `roles:` bind names to rows: a class name is
+the default row of its class, checked to be of that class, and any other name
+is a program's own binding; a class with exactly one row needs no name, a class
+with several and no name has no default, since an order is not a choice.
+`BERRY_MODEL` and `BERRY_MODEL_<ROLE>` override a binding for one run. The
+example catalog's `jev` row and its `roles` are the shape; `eval:catalog`
+proves a decision row with the `decide` probe, four questions over a state
+built around the nonce, judged by the state's own facts.
 
 Compaction is a ladder of three mechanisms over one law, dearest last: the
 seed's `fold` program asks the catalog's decision row, once per older result,

@@ -426,7 +426,7 @@ models:
     wire: voice
     max_output: 128
     context: 4096
-    interaction: live
+    class: live
     modalities: { input: [text, audio], output: [text, audio] }
 `)
 

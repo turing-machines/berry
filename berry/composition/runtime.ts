@@ -49,12 +49,13 @@ import { appendValue, CALL_NAME } from "../processor/invocation.ts"
 import { PROCESSOR_TOOL_NAMES } from "../processor/tools.ts"
 import { ContextBindings } from "./context-bindings.ts"
 import { RuntimeCompatibility } from "./runtime-compatibility.ts"
-import { contextDescriptorAt, readContextDescriptor, routinesOf } from "../processor/context-descriptor.ts"
+import { contextDescriptorAt, programClass, readContextDescriptor, routinesOf, type ContextDescriptor } from "../processor/context-descriptor.ts"
+import { closure } from "../memory/graph.ts"
 import { contextInvocation } from "../processor/registers.ts"
 import { reference } from "../processor/references.ts"
 import { LOAD_NAME } from "../processor/tools.ts"
 import type { Json } from "../utils/json.ts"
-import { REASONING_EFFORTS, decisionFrame, type ReasoningEffort, type Model, type Generation, type Decision } from "../model.ts"
+import { REASONING_EFFORTS, decisionFrame, type ReasoningEffort, type Model, type Generation, type Decision, type ModelClass } from "../model.ts"
 import { AlgorithmicCompaction, DecisionCompaction, SummaryCompaction } from "../processor/compaction.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 import { Mcp } from "../world/mcp.ts"
@@ -137,9 +138,13 @@ class Runtime {
   readonly #sessions: Sessions
   readonly #factory: Pick<ModelFactory, "create"> & Partial<LiveModels> & Partial<Pick<ModelFactory, "decide">>
   readonly #catalog: ModelCatalog
-  /** The decision row a program that decides runs on: BERRY_DECISION_MODEL, else the catalog's first decision row;
-   * opened once, on the first frame that asks, since a catalog without one still boots and only such a frame fails. */
-  #decision: Decision | undefined
+  /** The roles bound at boot: the row each role of the seed's programs resolved to, or why it did not. A program
+   * whose role stands unbound is withheld from the surface, by its address, with the reason. */
+  readonly #bindings = new Map<string, Readonly<{ row: string } | { absent: string }>>()
+  readonly #withheld = new Map<string, string>()
+  /** The models opened for roles beside the default generation one, and the deciders, each once per row. */
+  readonly #generators = new Map<string, Model>()
+  readonly #deciders = new Map<string, Decision>()
   readonly #computerTools: ComputerTools
   readonly computer: Computer
   #modelName: string
@@ -219,7 +224,7 @@ class Runtime {
     // The catalog is the deployment's: BERRY_CATALOG names the file, the package's own catalog is the BYOK example.
     const catalog = options.catalog ?? ModelCatalog.fromFile(this.environment.get("BERRY_CATALOG") ?? join(ROOT, "catalog", "models.yaml"))
     this.meter = new SpendMeter(catalog, this.environment.get("BERRY_BUDGET_USD") === undefined || this.environment.get("BERRY_BUDGET_USD") === "" ? undefined : Number(this.environment.get("BERRY_BUDGET_USD")))
-    this.modelNames = catalog.names("request")
+    this.modelNames = catalog.names()
     // Under a deadline the road is retried while the run has clock: a provider's outage is waited out rather than
     // faulted on with time to spare (caffe-cifar-10 2026-09-09: five server errors in 300 s, the run faulted with
     // 1100 s left); without a deadline the patience is five minutes.
@@ -368,6 +373,20 @@ class Runtime {
       throw error
     }
     const voice = importBundle(memory, compileSeed(source, "voice", offered))
+    // The roles the seed's programs declare are bound once, here: env for a run, the catalog's roles, the class's
+    // own row. A program whose role stands unbound is withheld, not refused: the machine boots without the organ.
+    for (const root of [shell, voice]) for (const block of closure(memory, root)) {
+      const program = contextDescriptorAt(memory, block.address)
+      if (program === undefined) continue
+      const cls = programClass(program)
+      const role = program.model?.role ?? cls
+      if (cls === "generation" && role === "generation") continue
+      const binding = this.#bindings.get(role) ?? this.#bind(role, cls)
+      this.#bindings.set(role, binding)
+      if ("absent" in binding) this.#withheld.set(block.address.toString(), `${program.name} runs on a ${cls} model by the role ${role}, and ${binding.absent}`)
+    }
+    this.logger.channel("model").info("model.roles", { generation: this.#modelName, bound: Object.fromEntries([...this.#bindings].flatMap(([role, binding]) => "row" in binding ? [[role, binding.row]] : [])),
+      withheld: [...this.#withheld.values()] })
     if (services.search) connected.push(new WebSearch(services.search))
     const contextBytes = this.environment.integer("BERRY_CONTEXT_BYTES", 0) > 0 ? this.environment.integer("BERRY_CONTEXT_BYTES", 0) : ((tokens) => tokens === undefined ? 256 * 1024 : 4 * tokens)(catalog.entry(this.#modelName).context)
     const returnReserveMs = this.environment.integer("BERRY_RETURN_RESERVE_MS", 15_000)
@@ -380,8 +399,8 @@ class Runtime {
         // A program that decides runs on the Decision port: its frame's argument is the state, its questions are
         // asked, its answers are its one generation, metered and guarded as any generation is.
         const program = readContextDescriptor(memory, target)
-        if (program.questions !== undefined) {
-          const decides = decisionFrame(this.#decisionModel(program.name), program.questions)
+        if (programClass(program) === "decision") {
+          const decides = decisionFrame(this.#decider(program), program.questions!)
           return { generate: async (context, signal) => {
             meter.admit()
             let generation: Generation
@@ -392,7 +411,7 @@ class Runtime {
           } }
         }
         const live = this.#calls.select(target, registers)
-        const model = live ?? this.#model
+        const model = live ?? this.#generator(program)
         // The walls in the budget's unit, the governor's policy over the record's measured pace (db-wal-recovery
         // 2026-09-08: walls of 64, 43, 27, 20 and 12 s against a natural deliberation of 54 s, before the wall stood
         // above the pace).
@@ -422,7 +441,12 @@ class Runtime {
       // the bytes it can see before sending, four bytes per context token when the length is known, else 256 KB.
       // The window has a price: BERRY_CONTEXT_TOKENS names a working window below the model's own, where each
       // generation's cost is the operator's to pay; the smaller of the two is the window pressure is measured against.
-      contextTokens: (_target, registers) => ((declared, own) => own === undefined ? (declared > 0 ? declared : undefined) : declared > 0 ? Math.min(declared, own) : own)(this.environment.integer("BERRY_CONTEXT_TOKENS", 0), catalog.entry(this.#calls.modelName(registers) ?? this.#modelName).context),
+      contextTokens: (target, registers) => {
+        const program = readContextDescriptor(memory, target)
+        const own = catalog.entry(this.#calls.modelName(registers) ?? this.#rowOf(program)).context
+        const asked = [this.environment.integer("BERRY_CONTEXT_TOKENS", 0), program.model?.window ?? 0].filter(value => value > 0)
+        return own === undefined ? (asked.length === 0 ? undefined : Math.min(...asked)) : Math.min(own, ...asked)
+      },
       contextPressure: Number(this.environment.get("BERRY_CONTEXT_PRESSURE") ?? "0.75"),
       contextBytes,
       // The pictures scroll: pictures stand in the window within half the byte bound, so a frame-by-frame look at a
@@ -433,7 +457,7 @@ class Runtime {
       compactors: root => {
         const routine = (name: string): Address | undefined => routinesOf(memory, readContextDescriptor(memory, root)).find(address => readContextDescriptor(memory, address).name === name)
         const fold = routine("fold"), compact = routine("compact")
-        const decides = fold !== undefined && (this.environment.get("BERRY_DECISION_MODEL") !== undefined || catalog.decisions().length > 0) && this.#factory.decide !== undefined
+        const decides = fold !== undefined && !this.#withheld.has(fold.toString())
         const rule = { keepRecent: this.environment.integer("BERRY_FOLD_KEEP", 6), head: this.environment.integer("BERRY_FOLD_HEAD", 300) }
         return [
           ...(decides ? [new DecisionCompaction(fold, { ...rule, minBytes: this.environment.integer("BERRY_FOLD_DECIDE_BYTES", 512), batch: this.environment.integer("BERRY_FOLD_BATCH", 12), threshold: Number(this.environment.get("BERRY_FOLD_THRESHOLD") ?? "0.5") })] : []),
@@ -442,6 +466,7 @@ class Runtime {
         ]
       },
       tools: guardTools(this.redactor, connected),
+      withheld: program => this.#withheld.get(program.toString()),
       observe: diagnostics.observe,
       yield: options.yield ?? createHostYield(),
       frameSteps: this.environment.integer("BERRY_FRAME_STEPS", 256),
@@ -519,14 +544,50 @@ class Runtime {
     return this.#modelName
   }
 
-  #decisionModel(program: string): Decision {
-    if (this.#decision !== undefined) return this.#decision
-    const catalog = this.#catalog
-    const name = this.environment.get("BERRY_DECISION_MODEL") ?? catalog.decisions()[0]
-    if (name === undefined) throw new Error(`${program} decides and the catalog offers no decision row: add one (contract: decision) or name it in BERRY_DECISION_MODEL`)
-    if (this.#factory.decide === undefined) throw new Error(`${program} decides and the composed models cannot decide`)
-    this.#decision = this.#factory.decide(name)
-    return this.#decision
+  /** A role resolved: BERRY_MODEL_<ROLE> for the run, the catalog's roles, the class's own row; a row of another
+   * class is a configuration fault, refused at boot; no row at all is an absent organ, and the reason is kept. */
+  #bind(role: string, cls: ModelClass): Readonly<{ row: string } | { absent: string }> {
+    const variable = `BERRY_MODEL_${role.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`
+    const fromEnvironment = this.environment.get(variable)
+    const row = (fromEnvironment !== undefined && fromEnvironment !== "" ? fromEnvironment : undefined) ?? this.#catalog.role(role) ?? this.#catalog.classRow(cls)
+    if (row === undefined) return { absent: `no ${cls} row is bound to it: name roles.${role} or roles.${cls} in the catalog, or ${variable} for a run` }
+    const entry = this.#catalog.entry(row)
+    if (entry.class !== cls) throw new Error(`the role ${role} binds ${row}, a ${entry.class} row, to a program of the ${cls} class`)
+    if (cls === "decision" && this.#factory.decide === undefined) return { absent: "the composed models cannot decide" }
+    if (cls === "live" && this.#factory.openLive === undefined) return { absent: "no live session opens in this composition" }
+    return { row }
+  }
+
+  /** The row a program's frames run on: the default generation model, a role's row, or the call's live model. */
+  #rowOf(program: ContextDescriptor): string {
+    const role = program.model?.role ?? programClass(program)
+    if (programClass(program) === "generation" && role === "generation") return this.#modelName
+    const binding = this.#bindings.get(role)
+    if (binding === undefined || "absent" in binding) throw new Error(`${program.name} is withheld on this machine: ${binding === undefined ? "its role was never bound" : binding.absent}`)
+    return binding.row
+  }
+
+  /** The generation model of a program: the default one, or the role's row opened once with the program's effort. */
+  #generator(program: ContextDescriptor): Model {
+    if (program.model === undefined || (program.model.role === "generation" && program.model.effort === undefined)) return this.#model
+    const row = this.#rowOf(program)
+    const key = `${row}\u0000${program.model.effort ?? ""}`
+    let model = this.#generators.get(key)
+    if (model === undefined) {
+      model = this.#factory.create(row, { ...this.#overrides, ...(program.model.effort === undefined ? {} : { reasoningEffort: program.model.effort }) })
+      this.#generators.set(key, model)
+    }
+    return model
+  }
+
+  #decider(program: ContextDescriptor): Decision {
+    const row = this.#rowOf(program)
+    let decision = this.#deciders.get(row)
+    if (decision === undefined) {
+      decision = this.#factory.decide!(row)
+      this.#deciders.set(row, decision)
+    }
+    return decision
   }
 
   select(name: string): void {
@@ -534,6 +595,7 @@ class Runtime {
     const model = this.#factory.create(name, this.#overrides)
     this.#modelName = name
     this.#model = model
+    this.#generators.clear()
   }
 
   async shutdown(force = false): Promise<void> {

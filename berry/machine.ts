@@ -108,6 +108,8 @@ export type MachineOptions = Readonly<{
   contextTokens?: (target: Address, registers: Registers) => number | undefined
   contextPressure?: number
   /** Select an ordinary routine from the already imported root closure. */
+  /** A program whose organ this machine lacks: withheld from the surface with the words returned. */
+  withheld?: (program: Address) => string | undefined
   compaction?: (root: Address) => Address | undefined
   /** The compaction ladder for a root, in order: the mechanisms tried under pressure, each with its frames. Absent,
    * the summary alone, from `compaction`. */
@@ -268,7 +270,7 @@ export class Machine {
     this.#frameSteps = options.frameSteps
     this.#clock = options.clock
     this.#utcNow = options.utcNow
-    this.#processor = new Processor(options.memory, { resultBytes: options.resultBytes, launch: (invocation, target, argument) => this.launchFrom(invocation, target, argument), ...(options.connected === undefined ? {} : { connected: options.connected }), ...(options.inspection === undefined ? {} : { inspection: options.inspection }), ...(options.mediaBytes === undefined ? {} : { mediaBytes: options.mediaBytes }), ...(options.tools === undefined ? {} : { tools: options.tools }), ...(options.observe === undefined ? {} : { observe: options.observe }) })
+    this.#processor = new Processor(options.memory, { resultBytes: options.resultBytes, launch: (invocation, target, argument) => this.launchFrom(invocation, target, argument), ...(options.connected === undefined ? {} : { connected: options.connected }), ...(options.inspection === undefined ? {} : { inspection: options.inspection }), ...(options.mediaBytes === undefined ? {} : { mediaBytes: options.mediaBytes }), ...(options.tools === undefined ? {} : { tools: options.tools }), ...(options.withheld === undefined ? {} : { withheld: options.withheld }), ...(options.observe === undefined ? {} : { observe: options.observe }) })
     this.#tree = new ExecutionTree(this.#processor)
   }
 

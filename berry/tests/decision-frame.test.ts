@@ -22,6 +22,8 @@ parameters:
   properties:
     message: {type: string}
   required: [message]
+model:
+  class: decision
 questions:
   urgent:
     type: noul
@@ -49,9 +51,16 @@ test("a program that decides is a seed definition: its questions are its frontma
   assert.deepEqual(Object.keys(source!.questions!), ["urgent", "team", "mood"])
   assert.equal(source!.questions!["team"]!.type, "choice")
   assert.deepEqual(source!.tools, [])
-  assert.throws(() => parseSourceBlock(triage.replace("questions:", "tools: [load]\nquestions:"), "triage.md"), /questions and tools exclude each other/)
-  assert.throws(() => parseSourceBlock(triage.replace("questions:", "session: true\nquestions:"), "triage.md"), /questions and session exclude each other/)
+  assert.throws(() => parseSourceBlock(triage.replace("questions:", "tools: [load]\nquestions:"), "triage.md"), /the decision class and tools exclude each other/)
+  assert.throws(() => parseSourceBlock(triage.replace("questions:", "session: true\nquestions:"), "triage.md"), /the decision class and session exclude each other/)
   assert.throws(() => parseSourceBlock(triage.replace("type: noul", "type: guess"), "triage.md"), /noul, choice or score/)
+  assert.throws(() => parseSourceBlock(triage.replace("model:\n  class: decision\n", ""), "triage.md"), /say model: \{class: decision\}/, "the class is declared, never inferred from the questions")
+  assert.throws(() => parseSourceBlock(triage.replace("  class: decision\n", "  class: generation\n"), "triage.md"), /is of the decision class/)
+  assert.throws(() => parseSourceBlock(triage.replace("  class: decision\n", "  class: decision\n  effort: low\n"), "triage.md"), /effort: a parameter of generation/)
+  assert.throws(() => parseSourceBlock(triage.replace("  class: decision\n", "  class: decision\n  role: bad role\n"), "triage.md"), /model\.role/)
+  const bound = parseSourceBlock(triage.replace("  class: decision\n", "  class: decision\n  role: triage\n"), "triage.md")[0]!
+  assert.deepEqual(bound.model, { class: "decision", role: "triage" })
+  assert.deepEqual(source!.model, { class: "decision", role: "decision" }, "the role is the class unless said otherwise")
   const memory = volatileMemory()
   const system = memory.append(new TextEncoder().encode(source!.body), [])
   const address = memory.append(contextDescriptorData(source!, 0), [system])

@@ -179,5 +179,5 @@ test("the catalog's anthropic protocol builds the direct model, and refuses a li
   const factory = new ModelFactory({ catalog, authority: () => ({ environment: { ANTHROPIC_API_KEY: "sk-ant-x" } }), maxAttempts: 1, maxRequestBytes: 1024, timeoutMs: 1000, fetch: async () => new Response(null) })
   assert.ok(factory.create("opus") instanceof AnthropicModel)
   assert.throws(() => new ModelFactory({ catalog, authority: () => ({ environment: {} }), maxAttempts: 1, maxRequestBytes: 1024, timeoutMs: 1000, fetch: async () => new Response(null) }).create("opus"), /set ANTHROPIC_API_KEY/)
-  assert.throws(() => ModelCatalog.fromText(`providers:\n  anthropic:\n    protocol: anthropic\n    auth_env: K\nmodels:\n  x:\n    provider: anthropic\n    wire: w\n    interaction: live\n    modalities: {input: [text, audio], output: [text, audio]}\n    max_output: 10\n`), /live requires a direct endpoint/)
+  assert.throws(() => ModelCatalog.fromText(`providers:\n  anthropic:\n    protocol: anthropic\n    auth_env: K\nmodels:\n  x:\n    provider: anthropic\n    wire: w\n    class: live\n    modalities: {input: [text, audio], output: [text, audio]}\n    max_output: 10\n`), /live requires a direct endpoint/)
 })

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { parse } from "yaml"
-import { Modalities, REASONING_EFFORTS, ADDRESS_FORMATS, MODEL_CONTRACTS, type AddressFormat, type ReasoningEffort, type ModelInteraction, type ModelContract } from "../../model.ts"
+import { Modalities, REASONING_EFFORTS, ADDRESS_FORMATS, MODEL_CLASSES, ROLE_NAME, type AddressFormat, type ReasoningEffort, type ModelClass } from "../../model.ts"
 
 /**
  * The model catalog: the machine's parts list for its compute organ. A
@@ -9,11 +9,13 @@ import { Modalities, REASONING_EFFORTS, ADDRESS_FORMATS, MODEL_CONTRACTS, type A
  * key — it names the environment variable that does. Protocols: openai (the
  * Responses API, a vendor's or a self-hosted server's), openrouter (the router,
  * with its upstream pins), anthropic (the Messages API, direct), gemini and
- * berry (live sessions). A row's contract is what it is for: generation, the
- * default, writes the window's next turn; decision answers typed questions over
- * a state with probabilities and writes no text (the System One wire, on the
- * router's decisions road), so it has no output cap, no reasoning, no
- * presentation and one host.
+ * berry (live sessions). A row's class is what it is for, one axis: generation,
+ * the default, writes the window's next turn; live hears and speaks in duplex on
+ * a direct endpoint; decision answers typed questions over a state with
+ * probabilities and writes no text (the System One wire, on the router's
+ * decisions road), so it has no output cap, no reasoning, no presentation and
+ * one host. The roles section binds names to rows: a class name is the
+ * default row of that class, any other name is a program's own binding.
  */
 
 type Protocol = "openai" | "openrouter" | "gemini" | "berry" | "anthropic"
@@ -32,7 +34,7 @@ type Price = Readonly<{ input: number; cached?: number; output: number }>
 type ModelEntry = Readonly<{
   provider: Provider
   wire: string
-  contract: ModelContract
+  class: ModelClass
   /** The output ceiling in the model's tokens; 0 for a decision row, which writes no output tokens. */
   maxOutput: number
   price?: Price
@@ -48,7 +50,6 @@ type ModelEntry = Readonly<{
    * vendor's own host dropped none in 16 — so an entry may pin the hosts it runs on, in order, no fallback beyond. */
   upstream?: readonly string[]
   modalities: Modalities
-  interaction: ModelInteraction
   /** Presentation is chosen for the model; it does not change graph identity. */
   addressFormat: AddressFormat
 }>
@@ -82,10 +83,13 @@ const wordsOr = (path: string, value: unknown, expected: string): readonly strin
   if (!Array.isArray(value) || value.length === 0 || value.some((held) => typeof held !== "string" || held === "")) refuse(path, expected)
   return value as string[]
 }
-const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
+type Parsed = Readonly<{ models: ReadonlyMap<string, ModelEntry>; roles: ReadonlyMap<string, string> }>
+
+const parseCatalog = (text: string): Parsed => {
   const root: unknown = parse(text)
   if (!isRecord(root)) refuse("", "the catalog is a mapping with providers: and models:")
   const doc = root as { [key: string]: unknown }
+  for (const key of Object.keys(doc)) if (!["providers", "models", "roles"].includes(key)) refuse(key, "unknown section; the catalog has providers:, models: and roles:")
 
   const providers = new Map<string, Provider>()
   const rawProviders = doc["providers"]
@@ -126,12 +130,14 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
     }
     const wire = held["wire"]
     if (typeof wire !== "string" || wire === "") refuse(`models.${name}.wire`, "the model id the wire understands")
-    const contract = held["contract"] ?? "generation"
-    if (!(MODEL_CONTRACTS as readonly unknown[]).includes(contract)) refuse(`models.${name}.contract`, `expected ${MODEL_CONTRACTS.join(", ")}`)
-    const decides = contract === "decision"
+    if (held["interaction"] !== undefined) refuse(`models.${name}.interaction`, "retired: say class: live")
+    if (held["contract"] !== undefined) refuse(`models.${name}.contract`, "retired: say class: decision")
+    const cls = held["class"] ?? "generation"
+    if (!(MODEL_CLASSES as readonly unknown[]).includes(cls)) refuse(`models.${name}.class`, `expected ${MODEL_CLASSES.join(", ")}`)
+    const decides = cls === "decision"
     if (decides) {
-      if ((provider as Provider).protocol !== "openrouter") refuse(`models.${name}.contract`, "a decision row rides the router's decisions road (the openrouter protocol)")
-      for (const field of ["max_output", "reasoning_effort", "reasoning_floor", "address_format", "upstream", "interaction"]) {
+      if ((provider as Provider).protocol !== "openrouter") refuse(`models.${name}.class`, "a decision row rides the router's decisions road (the openrouter protocol)")
+      for (const field of ["max_output", "reasoning_effort", "reasoning_floor", "address_format", "upstream"]) {
         if (held[field] !== undefined) refuse(`models.${name}.${field}`, "a decision row writes no output tokens, reasons in no effort, presents no window and has one host: omit it")
       }
       if (held["context"] === undefined) refuse(`models.${name}.context`, "a decision row names the window its state fits")
@@ -158,23 +164,20 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
     if (decides) {
       if (!modalities!.input.includes("text") || modalities!.output.length !== 0) refuse(`models.${name}.modalities`, "a decision row reads text (its state) and writes decisions, not media: output: []")
     } else if (!modalities!.input.length || !modalities!.output.length) refuse(`models.${name}.modalities`, "input and output must be non-empty")
-    const interaction = held["interaction"] ?? "request"
-    if (interaction !== "request" && interaction !== "live") refuse(`models.${name}.interaction`, "expected request or live")
-    if (interaction === "live" && ((provider as Provider).protocol === "openrouter" || (provider as Provider).protocol === "anthropic" || !modalities!.input.includes("audio") || !modalities!.output.includes("audio"))) {
-      refuse(`models.${name}.interaction`, "live requires a direct endpoint and audio input/output")
+    if (cls === "live" && ((provider as Provider).protocol === "openrouter" || (provider as Provider).protocol === "anthropic" || !modalities!.input.includes("audio") || !modalities!.output.includes("audio"))) {
+      refuse(`models.${name}.class`, "live requires a direct endpoint and audio input/output")
     }
-    if ((provider as Provider).protocol === "gemini" && interaction !== "live") refuse(`models.${name}.interaction`, "the Gemini adapter currently supports live interaction")
+    if ((provider as Provider).protocol === "gemini" && cls !== "live") refuse(`models.${name}.class`, "the Gemini adapter currently supports the live class")
     const addressFormat = held["address_format"] ?? "line"
     if (!(ADDRESS_FORMATS as readonly unknown[]).includes(addressFormat)) refuse(`models.${name}.address_format`, `expected ${ADDRESS_FORMATS.join(", ")}`)
     models.set(name, {
       provider: provider as Provider,
       wire: wire as string,
-      contract: contract as ModelContract,
+      class: cls as ModelClass,
       maxOutput,
       ...(context === undefined ? {} : { context }),
       ...(price === undefined ? {} : { price }),
       modalities: modalities!,
-      interaction: interaction as ModelInteraction,
       addressFormat: addressFormat as AddressFormat,
       ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort as ReasoningEffort }),
       ...(reasoningFloor === undefined ? {} : { reasoningFloor: reasoningFloor as ReasoningEffort }),
@@ -182,14 +185,28 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
     })
   }
 
-  return models
+  const roles = new Map<string, string>()
+  const rawRoles = doc["roles"]
+  if (rawRoles !== undefined) {
+    if (!isRecord(rawRoles)) refuse("roles", "a mapping of role name to the name of a row")
+    for (const [role, row] of Object.entries(rawRoles as { [key: string]: unknown })) {
+      if (!ROLE_NAME.test(role)) refuse(`roles.${role}`, "a role is named as a tool is: letters, digits, _ and -")
+      if (typeof row !== "string" || !models.has(row)) refuse(`roles.${role}`, `the name of a row of this catalog — listed: ${[...models.keys()].join(", ")}`)
+      const named = row as string
+      if ((MODEL_CLASSES as readonly string[]).includes(role) && models.get(named)!.class !== role) refuse(`roles.${role}`, `the ${role} role names a ${role} row; ${named} is a ${models.get(named)!.class} row`)
+      roles.set(role, named)
+    }
+  }
+  return { models, roles }
 }
 
 export class ModelCatalog {
   readonly #models: ReadonlyMap<string, ModelEntry>
+  readonly #roles: ReadonlyMap<string, string>
 
-  private constructor(models: ReadonlyMap<string, ModelEntry>) {
+  private constructor({ models, roles }: Parsed) {
     this.#models = models
+    this.#roles = roles
   }
 
   static fromText(text: string): ModelCatalog {
@@ -206,13 +223,27 @@ export class ModelCatalog {
     return entry
   }
 
-  /** The generation rows, the ones a frame runs on, by interaction when asked; a decision row is never among them. */
-  names(interaction?: ModelInteraction): readonly string[] {
-    return Object.freeze([...this.#models].filter(([, entry]) => entry.contract === "generation" && (interaction === undefined || entry.interaction === interaction)).map(([name]) => name))
+  /** The rows of a class, the generation rows unless asked otherwise: the ones a frame of that class runs on. */
+  names(cls: ModelClass = "generation"): readonly string[] {
+    return Object.freeze([...this.#models].filter(([, entry]) => entry.class === cls).map(([name]) => name))
   }
 
-  /** The decision rows: the ones ModelFactory.decide opens. */
-  decisions(): readonly string[] {
-    return Object.freeze([...this.#models].filter(([, entry]) => entry.contract === "decision").map(([name]) => name))
+  /** The row a role names, when the catalog names one. */
+  role(name: string): string | undefined {
+    return this.#roles.get(name)
+  }
+
+  /** The names the catalog binds. */
+  roles(): ReadonlyMap<string, string> {
+    return this.#roles
+  }
+
+  /** The default row of a class: the one the roles name, else the one row of the class when there is exactly one,
+   * since a single row is no choice; among several, an unnamed default would be the order's and is none. */
+  classRow(cls: ModelClass): string | undefined {
+    const named = this.#roles.get(cls)
+    if (named !== undefined) return named
+    const rows = this.names(cls)
+    return rows.length === 1 ? rows[0] : undefined
   }
 }

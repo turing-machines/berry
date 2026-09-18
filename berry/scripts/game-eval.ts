@@ -79,7 +79,7 @@ const run = async (name: string) => {
   const files = new FileTools(new FileSystem({ root: workspace, create: true, spellings: { "/workspace": workspace }, limits: fileLimits }), fileLimits)
   const factory = new ModelFactory({ wire: WireDirectory.fromEnvironment(process.env), maxRequestBytes: 8 * 1024 * 1024, catalog, authority: () => ({ environment: process.env }), maxAttempts: 2, timeoutMs: limits.requestTimeoutMs, maxConcurrency: limits.maxConcurrency, fetch: globalThis.fetch, log: log.channel("model") })
   // The reviewers read pictures and sound: the baseline sees, and the catalog's first row that hears listens, unless named.
-  const audioModel = process.env["EVAL_AUDIO_MODEL"] ?? catalog.names("request").find(row => catalog.entry(row).modalities.input.includes("audio"))
+  const audioModel = process.env["EVAL_AUDIO_MODEL"] ?? catalog.names().find(row => catalog.entry(row).modalities.input.includes("audio"))
   if (audioModel === undefined) throw new Error("set EVAL_AUDIO_MODEL to a catalog row that reads audio")
   const reviewers = { visual: factory.create(process.env["EVAL_VISUAL_MODEL"] ?? "minimax-m3", { maxOutput: 6000 }), audio: factory.create(audioModel, { maxOutput: 3000 }) }
   const browserTools = new GameBrowserTools({ workspace, evidence: join(output, "browser"), chromium, reviewers, brief })

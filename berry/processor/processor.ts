@@ -98,6 +98,9 @@ export type ProcessorOptions = Readonly<{
   connected?: () => readonly Tool[]
   /** The launch a program declared a session takes when invoked: the machine's own, lent to the tool set. */
   launch?: (invocation: ToolInvocation, target: Address, argument: Address) => Promise<Address>
+  /** A program whose organ this machine lacks is withheld from the surface: not offered by name, refused by address
+   * with the words returned here, as a computer's tools are absent without the computer. */
+  withheld?: (program: Address) => string | undefined
   observe?: ProcessorObserver
 }>
 
@@ -143,7 +146,7 @@ const reloadRoad = (memory: Memory, tools: ToolSet, head: Address, name: string)
 }
 
 /** The tool list is the surface: a call names a tool the window offers, by the list the model was given. */
-const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem, { kind: "call" }>, compiled: Compiled, head?: Address): Invocation => {
+const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem, { kind: "call" }>, compiled: Compiled, head?: Address, withheld?: ProcessorOptions["withheld"]): Invocation => {
   const context = compiled.context
   if (!context.tools.some((tool) => tool.name === item.tool)) {
     throw new Error(context.tools.length === 0
@@ -157,6 +160,8 @@ const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem
   if (compiled.memoryOnly && (connected === undefined || !PROCESSOR_TOOL_NAMES.has(connected.definition.name))) throw new Error("This computation permits Memory operations only")
   if (connected === undefined) {
     const descriptor = readContextDescriptor(memory, held.tool)
+    const absent = withheld?.(held.tool)
+    if (absent !== undefined) throw new Error(`${descriptor.name} is withheld on this machine: ${absent}`)
     validateSchema(parseJson(decodeUtf8(memory.get(held.argument)!.data()), { repair: false }) as Json, descriptor.parameters, `${descriptor.name} arguments`)
   }
   return held
@@ -177,6 +182,7 @@ const invocationName = (memory: Memory, tools: ToolSet, held: Pick<Invocation, "
 export class Processor {
   readonly #memory: Memory
   readonly #tools: ToolSet
+  readonly #withheld: ProcessorOptions["withheld"]
   readonly #resultBytes: number
   readonly #mediaBytes: number
   readonly #observe: ProcessorObserver | undefined
@@ -189,6 +195,7 @@ export class Processor {
     this.#mediaBytes = options.mediaBytes ?? MEDIA_WINDOW_BYTES
     if (!Number.isSafeInteger(this.#mediaBytes) || this.#mediaBytes < 0) throw new Error("mediaBytes must be a non-negative integer")
     this.#tools = new ToolSet(memory, [...processorTools(options.resultBytes, options.inspection), ...(options.tools ?? [])], options.connected, options.launch)
+    this.#withheld = options.withheld
     this.#execution = new ExecutionIndex(memory, this.#tools)
     this.#observe = observeSafely(options.observe)
   }
@@ -324,7 +331,7 @@ export class Processor {
     const { status, registers: current } = standing
     if (status !== "ready") return Object.freeze({ ...standing, status })
     const history = line(this.#memory, head, read, "computation")
-    const compiled = compileContext(this.#memory, history, current, this.#tools, this.#resultBytes, read, this.#mediaBytes)
+    const compiled = compileContext(this.#memory, history, current, this.#tools, this.#resultBytes, read, this.#mediaBytes, this.#withheld)
     this.#observe?.({ kind: "processor.context", head: current.head.toString(), messages: compiled.context.messages.length, visibleAddresses: compiled.context.addresses.length })
     return Object.freeze({ ...standing, status: "ready", compiled })
   }
@@ -332,7 +339,7 @@ export class Processor {
   compile(head: Address, read: EventReader = eventReader(this.#memory)): Context {
     const history = line(this.#memory, head, read)
     const state = registers(this.#memory, history, read)
-    const context = compileContext(this.#memory, history, state, this.#tools, this.#resultBytes, read, this.#mediaBytes).context
+    const context = compileContext(this.#memory, history, state, this.#tools, this.#resultBytes, read, this.#mediaBytes, this.#withheld).context
     this.#observe?.({ kind: "processor.context", head: state.head.toString(), messages: context.messages.length, visibleAddresses: context.addresses.length })
     return context
   }
@@ -384,7 +391,7 @@ export class Processor {
         if (item.kind === "data") {
           return [{ kind: "data", address: this.#memory.append(item.data, []), mediaType: mediaType(item.mediaType) }]
         }
-        return [invocation(this.#memory, this.#tools, item, compiled, head)]
+        return [invocation(this.#memory, this.#tools, item, compiled, head, this.#withheld)]
       })
       const invocations = items.filter(isInvocation)
       const waitingForChildren = items.length === 0 && state.children.length > 0 && !compiled.lastGeneration

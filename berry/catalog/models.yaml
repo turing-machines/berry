@@ -45,16 +45,16 @@ models:
   gemini-live:
     provider: gemini
     wire: gemini-3.1-flash-live-preview
-    interaction: live
+    class: live
     modalities: {input: [text, image, audio, video], output: [text, audio]}
     context: 131072
     max_output: 8192
-  # Duplex transport is explicit and never offered as an ordinary chat model.
+  # The live class is explicit and never offered as an ordinary chat model.
   # https://developers.openai.com/api/docs/models/gpt-realtime
   gpt-realtime:
     provider: openai
     wire: gpt-realtime
-    interaction: live
+    class: live
     modalities: {input: [text, image, audio], output: [text, audio]}
     context: 32000
     max_output: 4096
@@ -94,7 +94,14 @@ models:
   jev:
     provider: openrouter
     wire: typesafe/jev-1.13
-    contract: decision
+    class: decision
     modalities: {input: [text], output: []}
     context: 32000
     price: {input: 0.042, output: 0}
+
+# The roles: the row a name binds. A class name is the default row of its class, the one a program of that class
+# runs on unless it names a role of its own; BERRY_MODEL and BERRY_MODEL_<ROLE> override for a run.
+roles:
+  generation: minimax-m3
+  live: gemini-live
+  decision: jev

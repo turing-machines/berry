@@ -12,8 +12,8 @@ providers:
   cloud: {protocol: openrouter, auth_env: FIXTURE_KEY, base_url: https://account.invalid/api/inference}
 models:
   chat: {provider: router, wire: vendor/chat, max_output: 1024, modalities: {input: [text], output: [text]}}
-  decide: {provider: router, wire: typesafe/jev-1.13, contract: decision, context: 32000, modalities: {input: [text], output: []}, price: {input: 0.042, output: 0}}
-  hosted: {provider: cloud, wire: typesafe/jev-1.13, contract: decision, context: 32000, modalities: {input: [text], output: []}}
+  decide: {provider: router, wire: typesafe/jev-1.13, class: decision, context: 32000, modalities: {input: [text], output: []}, price: {input: 0.042, output: 0}}
+  hosted: {provider: cloud, wire: typesafe/jev-1.13, class: decision, context: 32000, modalities: {input: [text], output: []}}
 `)
 
 const questions: DecisionQuestions = decisionQuestions({
