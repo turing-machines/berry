@@ -24,7 +24,7 @@ test("a notice excerpt is the words a lock screen shows: markdown gone, one line
   assert.equal(excerpt("   \n\t "), "")
 })
 
-test("notices are the root replies after the head a client last saw; an unknown or absent head names none", () => {
+test("notices are the root replies after the head a client last saw; an unknown or absent head names none", async () => {
   const memory = volatileMemory()
   const empty = appendValue(memory, {})
   const origin = appendEvent(memory, { kind: "origin", target: empty, argument: empty })
@@ -42,7 +42,7 @@ test("notices are the root replies after the head a client last saw; an unknown 
   const machine = appendEvent(memory, { kind: "return", predecessor: silent, source: "machine", value: appendContent(memory, [{ kind: "text", text: "internal observation" }]) })
   const head = clock(machine, "2026-09-16T08:02:00.000Z")
   const notices = new Notices({ head, read })
-  const page = notices.page(head, seen, true)
+  const page = await notices.page(head, seen, true)
   assert.equal(page.head, head.toString())
   assert.equal(page.attended, true)
   assert.deepEqual(page.notices.map(notice => [notice.kind, notice.title, notice.body, notice.time]), [
@@ -50,13 +50,13 @@ test("notices are the root replies after the head a client last saw; an unknown 
     ["reply", "Berry", "Sent a photo", "2026-09-16T08:01:00.000Z"],
   ], "words and a picture reach the person with the admission clock that made them; blank words and the machine's own traffic never do")
   assert.equal(page.notices[0]!.id, replied.toString(), "a notice is addressed by the reply that carries it")
-  assert.deepEqual(notices.page(head, head, false).notices, [], "nothing after the head itself")
-  assert.deepEqual(notices.page(head, undefined, false).notices, [], "a first visit starts from now")
-  assert.deepEqual(notices.page(head, appendValue(memory, { stranger: true }), false).notices, [], "a head off this line names nothing")
-  assert.deepEqual(notices.page(head, replied, false).notices.map(notice => notice.body), ["Sent a photo"], "only what came after")
+  assert.deepEqual((await notices.page(head, head, false)).notices, [], "nothing after the head itself")
+  assert.deepEqual((await notices.page(head, undefined, false)).notices, [], "a first visit starts from now")
+  assert.deepEqual((await notices.page(head, appendValue(memory, { stranger: true }), false)).notices, [], "a head off this line names nothing")
+  assert.deepEqual((await notices.page(head, replied, false)).notices.map(notice => notice.body), ["Sent a photo"], "only what came after")
   let many = head
   for (let index = 0; index < NOTICE_LIMIT + 3; index++) many = appendEvent(memory, { kind: "return", predecessor: many, value: appendContent(memory, [{ kind: "text", text: `reply ${index}` }]) })
-  const bounded = new Notices({ head: many, read }).page(many, head, false).notices
+  const bounded = (await new Notices({ head: many, read }).page(many, head, false)).notices
   assert.equal(bounded.length, NOTICE_LIMIT)
   assert.equal(bounded.at(-1)!.body, `reply ${NOTICE_LIMIT + 2}`, "the newest replies stay when the page is full")
 })

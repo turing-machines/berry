@@ -1,7 +1,11 @@
 import type { World } from "../world/world.ts"
 import type { Address } from "../memory/address.ts"
+import type { AttentionPort } from "../world/attention.ts"
 import { Conversation } from "./conversation.ts"
 import { isReply, type NoticesPage, type WireMessage, type WireNotice } from "./wire.ts"
+
+const GLIMPSE = 4
+const messageWords = (message: WireMessage): string => excerpt(message.content.flatMap(part => part.kind === "text" ? [part.text] : []).join("\n"))
 
 /** The machine's name on a notice: what a person sees on their lock screen. */
 export const NOTICE_TITLE = "Berry"
@@ -55,19 +59,33 @@ export class Notices {
   readonly #world: Pick<World, "head" | "read">
   constructor(world: Pick<World, "head" | "read">) { this.#world = world }
 
-  page(head: Address, since: Address | undefined, attended: boolean): NoticesPage {
+  /** With an attention port and nobody looking, every notice of the page is decided once, by the reply it names:
+   * how urgent, whether to interrupt; a decision that fails or takes too long leaves the notice as it always was. */
+  async page(head: Address, since: Address | undefined, attended: boolean, attention?: AttentionPort, signal?: AbortSignal): Promise<NoticesPage> {
     // Only a `since` on the current line names replies after it; a fresh or reset client starts from the head. The
     // page is the feed's own window from that event on, the event itself read again and left out here.
     const notices: WireNotice[] = []
+    const asks: Array<Readonly<{ at: number; kind: string; recent: readonly Readonly<{ role: string; text: string }>[] }>> = []
     if (since !== undefined) {
       const page = new Conversation(this.#world).page(head, [], { since, reach: NOTICE_REACH })
-      if (page.stale !== true) for (const message of page.messages) {
-        if (message.id === since.toString() || !isReply(message)) continue
+      if (page.stale !== true) page.messages.forEach((message, index) => {
+        if (message.id === since.toString() || !isReply(message)) return
         const body = noticeBody(message)
-        if (body === undefined) continue
+        if (body === undefined) return
         notices.push({ id: message.id, kind: "reply", ...(message.time === undefined ? {} : { time: message.time }), title: NOTICE_TITLE, body })
-      }
+        asks.push({ at: notices.length - 1, kind: message.origin?.via === "host:sessions" ? "task" : "reply",
+          recent: page.messages.slice(Math.max(0, index - GLIMPSE), index).map(held => ({ role: held.role, text: messageWords(held) })) })
+      })
     }
-    return { head: head.toString(), attended, notices: notices.slice(-NOTICE_LIMIT) }
+    const shown = notices.slice(-NOTICE_LIMIT)
+    const offset = notices.length - shown.length
+    if (attention !== undefined && !attended && shown.length > 0) {
+      await Promise.all(asks.filter(ask => ask.at >= offset).map(async ask => {
+        const notice = shown[ask.at - offset]!
+        const loudness = await attention.decide({ id: notice.id, reply: notice.body, kind: ask.kind, recent: ask.recent }, signal)
+        if (loudness !== undefined) shown[ask.at - offset] = { ...notice, urgency: loudness.urgency, interrupt: loudness.interrupt }
+      }))
+    }
+    return { head: head.toString(), attended, notices: shown }
   }
 }

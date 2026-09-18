@@ -25,6 +25,7 @@ import { mediaParts, MessageMedia } from "./media.ts"
 import { Screens } from "./screen.ts"
 import { Conversation, recordingsAt, resolveRecording, transcriptPage } from "./conversation.ts"
 import { Notices } from "./notices.ts"
+import type { AttentionPort } from "../world/attention.ts"
 
 /** The most messages one page of a feed carries: a reader pages, never pulls a line whole through one answer. */
 const CONVERSATION_PAGE_LIMIT = 500
@@ -82,6 +83,8 @@ type RuntimePort = Readonly<{
   recordingOffered?: boolean
   /** What the machine's generations have cost, and the budget they stand under. */
   usage?(): UsagePage
+  /** How loudly a reply the person has not seen should reach them, decided once per reply by the seed's attention program. */
+  attention?: AttentionPort
 }> & Partial<CallHost> & Partial<RecordingHost>
 
 /** The wall-time span a session's own record shows: its first and last admission clocks. The record has no
@@ -182,12 +185,14 @@ export class BerryServer {
   readonly #http: HttpServer
   readonly #webSockets = new WebSocketServer({ noServer: true })
   readonly #attention = new Map<WebSocket, boolean>()
+  readonly #attentionPort: AttentionPort | undefined
   #unsubscribeHead: () => void = () => {}
   #unsubscribeActivity: () => void = () => {}
   #unsubscribeBrowsers: () => void = () => {}
   readonly #heartbeat: ReturnType<typeof setInterval>
 
   constructor(options: ServerOptions) {
+    this.#attentionPort = options.runtime?.attention
     this.#accessPolicy = options.access
     this.#options = options
     this.#models = options.models
@@ -626,7 +631,7 @@ export class BerryServer {
       const root = this.#world.execution(undefined)
       if (root === undefined) { fault(response, 404, "session_absent"); return }
       const since = url.searchParams.has("since") ? queryAddress(url.searchParams.get("since")) : undefined
-      answer(response, 200, new Notices(this.#world).page(root.registers.head, since, this.#attended()), { "cache-control": "no-store" })
+      answer(response, 200, await new Notices(this.#world).page(root.registers.head, since, this.#attended(), this.#attentionPort), { "cache-control": "no-store" })
       return
     }
     if (route === "GET /screen" || route === "GET /screen/data" || route === "GET /screen/frame") {

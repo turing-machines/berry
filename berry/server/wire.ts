@@ -158,8 +158,10 @@ export type Notification =
 /** A client's word over its events socket: whether the person is looking at it right now. */
 export type Attention = Readonly<{ attention: boolean }>
 
-/** A reply the person has not seen, the way a lock screen shows it. Its id is the reply's event address. */
-export type WireNotice = Readonly<{ id: string; kind: "reply"; time?: string; title: string; body: string; session?: string }>
+/** A reply the person has not seen, the way a lock screen shows it. Its id is the reply's event address. When the
+ * machine decides how loud it is, urgency is a level (0 never as a notice, 3 now) and interrupt the probability that the
+ * person should be interrupted; a client under 0.5 shows it silently. Absent, the client shows it as it always did. */
+export type WireNotice = Readonly<{ id: string; kind: "reply"; time?: string; title: string; body: string; session?: string; urgency?: number; interrupt?: number }>
 /** Replies after the head a client last saw while attentive, oldest first, and whether anyone is looking now. */
 export type NoticesPage = Readonly<{ head: string; attended: boolean; notices: readonly WireNotice[] }>
 

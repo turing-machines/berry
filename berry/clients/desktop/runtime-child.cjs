@@ -25,7 +25,9 @@ const stop = () => {
 async function boot(configuration) {
   phase = "load-package"
   const { Composition, BerryServer, ModelCatalog } = await import(pathToFileURL(join(__dirname, "dist", "public.js")).href)
-  const catalog = ModelCatalog.fromText(configuration.catalog)
+  // The Cloud may be newer than this runtime: a row it projects that this parser cannot read is dropped and said,
+  // never a failed boot, as long as the rows that stand carry the account's model.
+  const catalog = ModelCatalog.fromProjection(configuration.catalog, (row, reason) => process.stderr.write(`runtime: catalog row ${row} dropped: ${reason}\n`))
   phase = "reserve-listener"
   // No connection to another process is inferred from a remembered port. A bind
   // race fails startup; the shell receives an origin only after this server owns it.

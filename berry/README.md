@@ -958,16 +958,38 @@ example catalog's `jev` row and its `roles` are the shape; `eval:catalog`
 proves a decision row with the `decide` probe, four questions over a state
 built around the nonce, judged by the state's own facts.
 
-Compaction is a ladder of three mechanisms over one law, dearest last: the
-seed's `fold` program asks the catalog's decision row, once per older result,
+Compaction is one law with three mechanisms; `BERRY_COMPACTION` composes them:
+`decision`, the default while the decision road is proved, folds by the
+seed's `compact-fold` program and summarizes only at the wall; `ladder` is the
+three dearest last; `summary` is the summary alone. In the ladder the
+seed's `compact-fold` program asks the catalog's decision row, once per older result,
 whether the call still matters and whether its text must still stand verbatim,
 and the answers fold what may go to its first lines and its address (`load`
 reads the whole back); then the rule alone folds every older result above
 `BERRY_FOLD_BYTES` (2048) to `BERRY_FOLD_HEAD` characters (300), keeping the
-newest `BERRY_FOLD_KEEP` generations (6); then the `compact` routine writes the
+newest `BERRY_FOLD_KEEP` generations (6); then the `compact-summary` routine writes the
 summary and the base moves. A fold is an event of the record, never a rewrite;
 `BERRY_FOLD_BATCH` (12) candidates are decided per round at `BERRY_FOLD_THRESHOLD`
 (0.5), and a machine without a decision row skips the first rung.
+
+The seed's own decisions are programs of the decision class: `compact-fold` folds the
+window's older results, `attention` says how loudly words the person has not
+seen should reach them, and `triage` says what a message to the conversation
+asks for (work, a continuation of an open task, several requests). The
+compactors and `attention` are the machine's own: linked from main, withheld
+from the model's surface, launched by the machine alone. Attention runs when a
+client asks for its notices while nobody is looking: once per reply, as a
+session of its own off the main line, its ending data and never words, the
+record its only memory, so a second client or a restart reads the same
+decision; the notice carries `urgency` and `interrupt`, and a client under 0.5
+shows it silently. `triage` stands in the seed with its fixture, on no line
+yet: a decision the language model must call as a tool costs it a generation
+to fill the arguments, and the doctrine asks the machine to decide before the
+generation. `eval:decisions` proves each against its fixture of invented examples
+(`tests/fixtures/decisions/<name>.json`, states within the program's parameters
+and bounds on its answers) on the row the catalog binds to its role; name
+programs to narrow it, `--runs` for repetitions. A fixture is checked against
+its program before any model is asked.
 
 `eval:compaction` checks a no-compaction control, fact retention, artifact
 retrieval, a correction arriving during summarization, three consecutive
@@ -982,7 +1004,7 @@ fact. Mechanical checks cover base advancement, invocation correspondence,
 frozen source history, visibility and replay. `--scenario NAME` selects a case;
 `scripted` validates the harness without measuring model accuracy.
 `--context-bytes N` changes admission capacity, `--window-bytes N` fixes the
-initial window target independently, and `--launch manual` invokes `compact`
+initial window target independently, and `--launch manual` invokes `compact-summary`
 through a controlled native call. These allow headroom controls with the same
 historical workload; the default exercises automatic pressure-based launch
 except for the explicit fanout batch.

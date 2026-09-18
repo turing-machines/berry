@@ -5,7 +5,10 @@ export type NoticePermission = "granted" | "denied" | "default" | "unavailable"
 export type NoticeOpen = (notice: WireNotice) => void
 
 type WebNotification = { close(): void; onclick: ((event: unknown) => void) | null }
-type WebNotifications = { permission: NoticePermission; requestPermission(): Promise<NoticePermission>; new (title: string, options?: Readonly<{ body?: string; tag?: string; renotify?: boolean }>): WebNotification }
+type WebNotifications = { permission: NoticePermission; requestPermission(): Promise<NoticePermission>; new (title: string, options?: Readonly<{ body?: string; tag?: string; renotify?: boolean; silent?: boolean }>): WebNotification }
+
+/** A notice the machine judged quiet: shown without a sound. Undecided, it sounds as it always did. */
+export const silent = (notice: WireNotice): boolean => notice.interrupt !== undefined && notice.interrupt < 0.5
 const webNotifications = (): WebNotifications | undefined => (globalThis as { Notification?: WebNotifications }).Notification
 
 /** The one place a client draws a notice. The desktop shell posts it as the system's own; a browser uses the
@@ -28,7 +31,7 @@ export const notifier = {
     const notifications = webNotifications()
     if (notifications === undefined || notifications.permission !== "granted") return () => undefined
     try {
-      const shown = new notifications(notice.title, { body: notice.body, tag: notice.id })
+      const shown = new notifications(notice.title, { body: notice.body, tag: notice.id, silent: silent(notice) })
       shown.onclick = () => { (globalThis as { focus?: () => void }).focus?.(); onOpen(notice); shown.close() }
       return () => shown.close()
     } catch { return () => undefined }

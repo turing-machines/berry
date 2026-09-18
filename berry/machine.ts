@@ -238,6 +238,7 @@ export class Machine {
   readonly #live: MachineOptions["live"]
   readonly #contextBytes: number
   readonly #compaction: MachineOptions["compaction"]
+  readonly #withheld: MachineOptions["withheld"]
   readonly #compactorsOf: MachineOptions["compactors"]
   #compactors: readonly Compactor[] = []
   readonly #contextTokens: MachineOptions["contextTokens"]
@@ -250,6 +251,7 @@ export class Machine {
     this.#contextBytes = options.contextBytes ?? 256 * 1024
     if (!Number.isSafeInteger(this.#contextBytes) || this.#contextBytes < 1 || this.#contextBytes > Math.floor(Number.MAX_SAFE_INTEGER / 2)) throw new Error("contextBytes must be a positive integer with room for one inherited reserve")
     this.#compaction = options.compaction
+    this.#withheld = options.withheld
     this.#compactorsOf = options.compactors
     this.#contextTokens = options.contextTokens
     this.#contextPressure = options.contextPressure ?? 0.75
@@ -652,7 +654,8 @@ export class Machine {
       if (open.length >= 32) break
       if (this.#processor.status(session.head) === "terminal") continue
       let name = "session"
-      try { const origin = read(session.sessid); if (origin.kind === "origin") name = readContextDescriptor(this.#memory, origin.target).name } catch { /* A session without a readable program keeps the plain name. */ }
+      // A session of a program withheld from the surface, the machine's own decision, is not one the model addresses.
+      try { const origin = read(session.sessid); if (origin.kind === "origin") { if (this.#withheld?.(origin.target) !== undefined) continue; name = readContextDescriptor(this.#memory, origin.target).name } } catch { /* A session without a readable program keeps the plain name. */ }
       open.push({ sessid: session.sessid, name, busy: this.working(session.sessid, read) })
     }
     return open

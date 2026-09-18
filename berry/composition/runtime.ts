@@ -57,6 +57,7 @@ import { LOAD_NAME } from "../processor/tools.ts"
 import type { Json } from "../utils/json.ts"
 import { REASONING_EFFORTS, decisionFrame, type ReasoningEffort, type Model, type Generation, type Decision, type ModelClass } from "../model.ts"
 import { AlgorithmicCompaction, DecisionCompaction, SummaryCompaction } from "../processor/compaction.ts"
+import { Attention } from "./attention.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 import { Mcp } from "../world/mcp.ts"
 import { Workspace } from "../world/workspace.ts"
@@ -136,12 +137,17 @@ class Runtime {
   readonly #recorders: Recorders
   readonly #summaries: Summaries
   readonly #sessions: Sessions
+  /** How loudly words the person has not seen reach them: the seed's attention program, decided once per reply. */
+  readonly attention: Attention
   readonly #factory: Pick<ModelFactory, "create"> & Partial<LiveModels> & Partial<Pick<ModelFactory, "decide">>
   readonly #catalog: ModelCatalog
   /** The roles bound at boot: the row each role of the seed's programs resolved to, or why it did not. A program
    * whose role stands unbound is withheld from the surface, by its address, with the reason. */
   readonly #bindings = new Map<string, Readonly<{ row: string } | { absent: string }>>()
   readonly #withheld = new Map<string, string>()
+  /** The machine's own programs, the compactors: the window's pressure calls them, never a model, so they are not
+   * on the surface a model sees (sessions on models 2026-09-18: fourteen compactor generations in one scenario). */
+  readonly #machineOwn = new Set<string>()
   /** The models opened for roles beside the default generation one, and the deciders, each once per row. */
   readonly #generators = new Map<string, Model>()
   readonly #deciders = new Map<string, Decision>()
@@ -452,21 +458,26 @@ class Runtime {
       // The pictures scroll: pictures stand in the window within half the byte bound, so a frame-by-frame look at a
       // video presses the byte wall before it breaks the request, and older frames stay one read_file away.
       mediaBytes: Math.floor(contextBytes / 2),
-      // The compaction ladder, dearest last: the seed's fold program on the decision row, then the rule alone, then the
-      // seed's compact routine, the summary. Each is present only where the seed and the catalog offer it.
+      // The compaction, BERRY_COMPACTION: `decision` (the default while the decision road is proved) folds by the
+      // seed's compact-fold program on the decision row and summarizes only at the wall; `ladder` tries the fold, the
+      // rule alone, then the summary, dearest last; `summary` is the summary alone. Each mechanism is present only
+      // where the seed and the catalog offer it.
       compactors: root => {
         const routine = (name: string): Address | undefined => routinesOf(memory, readContextDescriptor(memory, root)).find(address => readContextDescriptor(memory, address).name === name)
-        const fold = routine("fold"), compact = routine("compact")
+        const fold = routine("compact-fold"), compact = routine("compact-summary"), attention = routine("attention")
+        for (const own of [fold, compact, attention]) if (own !== undefined) this.#machineOwn.add(own.toString())
         const decides = fold !== undefined && !this.#withheld.has(fold.toString())
         const rule = { keepRecent: this.environment.integer("BERRY_FOLD_KEEP", 6), head: this.environment.integer("BERRY_FOLD_HEAD", 300) }
-        return [
-          ...(decides ? [new DecisionCompaction(fold, { ...rule, minBytes: this.environment.integer("BERRY_FOLD_DECIDE_BYTES", 512), batch: this.environment.integer("BERRY_FOLD_BATCH", 12), threshold: Number(this.environment.get("BERRY_FOLD_THRESHOLD") ?? "0.5") })] : []),
-          new AlgorithmicCompaction({ ...rule, minBytes: this.environment.integer("BERRY_FOLD_BYTES", 2048) }, compact === undefined ? [] : [compact], decides ? [fold] : []),
-          ...(compact === undefined ? [] : [new SummaryCompaction(compact)]),
-        ]
+        const mode = this.environment.get("BERRY_COMPACTION") ?? "decision"
+        if (!["decision", "ladder", "summary"].includes(mode)) throw new Error("BERRY_COMPACTION must be decision, ladder or summary")
+        const decision = decides ? [new DecisionCompaction(fold, { ...rule, minBytes: this.environment.integer("BERRY_FOLD_DECIDE_BYTES", 512), batch: this.environment.integer("BERRY_FOLD_BATCH", 12), threshold: Number(this.environment.get("BERRY_FOLD_THRESHOLD") ?? "0.5") })] : []
+        const summary = compact === undefined ? [] : [new SummaryCompaction(compact, { onlyAtWall: mode === "decision" && decides })]
+        if (mode === "summary") return summary
+        if (mode === "decision") return [...decision, ...summary]
+        return [...decision, new AlgorithmicCompaction({ ...rule, minBytes: this.environment.integer("BERRY_FOLD_BYTES", 2048) }, compact === undefined ? [] : [compact], decides ? [fold] : []), ...summary]
       },
       tools: guardTools(this.redactor, connected),
-      withheld: program => this.#withheld.get(program.toString()),
+      withheld: program => this.#withheld.get(program.toString()) ?? (this.#machineOwn.has(program.toString()) ? "the machine's own: the window's pressure calls it, never a model" : undefined),
       observe: diagnostics.observe,
       yield: options.yield ?? createHostYield(),
       frameSteps: this.environment.integer("BERRY_FRAME_STEPS", 256),
@@ -502,6 +513,9 @@ class Runtime {
     // Every session's ending reaches the conversation that asked and the main line by one law: a task's result, a
     // summary's words; a call's ending is its summary's to report.
     this.#sessions = new Sessions(memory, () => this.world, { summary: target => summaries.owns(target), call: target => target.equals(voice) }, this.logger)
+    // The attention program stands where the seed links it from main and the catalog binds a decision row to it.
+    const attentionProgram = routinesOf(memory, readContextDescriptor(memory, shell)).find(address => readContextDescriptor(memory, address).name === "attention")
+    this.attention = new Attention(memory, () => this.world, attentionProgram !== undefined && !this.#withheld.has(attentionProgram.toString()) ? attentionProgram : undefined, this.logger.channel("attention"))
     this.ready = started.then(async () => {
       // The record is the meter's source: what every session's line already cost is folded once, at birth.
       this.meter.seed(memory, this.world.sessions().map(session => session.head))
@@ -734,6 +748,7 @@ export class Composition {
   get modelName(): string { return this.#current.modelName }
   get modelNames(): readonly string[] { return this.#current.modelNames }
   get liveModelNames(): readonly string[] { return this.#current.liveModelNames }
+  get attention(): Attention { return this.#current.attention }
   /** What this machine's generations have cost, and the budget they stand under. */
   usage(): UsagePage { return this.#current.meter.page() }
   /** The machine's own invocations before the model's first generation; see Runtime.prelude. */

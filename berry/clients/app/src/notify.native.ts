@@ -6,7 +6,8 @@ let configured = false
 const configure = (): void => {
   if (configured) return
   configured = true
-  Notifications.setNotificationHandler({ handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }) })
+  // A notice the machine judged quiet lands without a sound; undecided, it sounds as it always did.
+  Notifications.setNotificationHandler({ handleNotification: async notification => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: (notification.request.content.data as Readonly<{ interrupt?: unknown }> | undefined)?.interrupt === undefined || Number((notification.request.content.data as Readonly<{ interrupt?: unknown }>).interrupt) >= 0.5, shouldSetBadge: false }) })
 }
 const permissionOf = (status: string): NoticePermission => status === "granted" ? "granted" : status === "denied" ? "denied" : "default"
 let held: NoticePermission = "default"
@@ -21,7 +22,7 @@ export const notifier = {
   },
   show(notice: WireNotice, _onOpen: NoticeOpen): () => void {
     configure()
-    const scheduled = Notifications.scheduleNotificationAsync({ content: { title: notice.title, body: notice.body, data: { id: notice.id, ...(notice.session === undefined ? {} : { session: notice.session }) } }, trigger: null })
+    const scheduled = Notifications.scheduleNotificationAsync({ content: { title: notice.title, body: notice.body, data: { id: notice.id, ...(notice.session === undefined ? {} : { session: notice.session }), ...(notice.interrupt === undefined ? {} : { interrupt: notice.interrupt }) } }, trigger: null })
     return () => { void scheduled.then(id => Notifications.dismissNotificationAsync(id)).catch(() => undefined) }
   },
   onOpen(listener: NoticeOpen): () => void {

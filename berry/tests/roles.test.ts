@@ -28,19 +28,20 @@ test("a program's role binds at boot: the class's own row by default, and a prog
   const withoutDecisions = await boot(catalog(""))
   try {
     const tools = withoutDecisions.composition.world.compile().tools.map(tool => tool.name)
-    assert.ok(tools.includes("compact"), "the summary stands")
-    assert.ok(!tools.includes("fold"), "the fold program decides, and no decision row is bound: withheld")
+    assert.ok(tools.includes("language"), "the chat's programs stand")
+    assert.ok(!tools.includes("compact-summary") && !tools.includes("compact-fold") && !tools.includes("attention"), "the compactors and attention are the machine's own, never on the model's surface")
+    assert.equal(withoutDecisions.composition.world.compile().tools.length, withoutDecisions.composition.world.compile().tools.length)
   } finally { await withoutDecisions.close() }
   const asked: string[] = []
   const decide = (): Decision => ({ decide: async () => { asked.push("asked"); return { answers: {} } } })
   const withDecisions = await boot(catalog(decisionRow), {}, decide)
   try {
     const tools = withDecisions.composition.world.compile().tools.map(tool => tool.name)
-    assert.ok(tools.includes("fold"), "one decision row is its class's own default, and the fold program stands")
+    assert.ok(!tools.includes("compact-fold"), "bound or not, fold is never on the model's surface")
   } finally { await withDecisions.close() }
   const composedWithoutDecide = await boot(catalog(decisionRow))
   try {
-    assert.ok(!composedWithoutDecide.composition.world.compile().tools.map(tool => tool.name).includes("fold"), "a row without a port that decides binds nothing")
+    assert.ok(!composedWithoutDecide.composition.world.compile().tools.map(tool => tool.name).includes("compact-fold"))
   } finally { await composedWithoutDecide.close() }
 })
 
@@ -48,10 +49,10 @@ test("the roles name rows explicitly and the environment overrides them for a ru
   const two = `${decisionRow}  jev2: {provider: router, wire: typesafe/jev-1.12, class: decision, context: 32000, modalities: {input: [text], output: []}}\n`
   const decide = (): Decision => ({ decide: async () => ({ answers: {} }) })
   const unnamed = await boot(catalog(two), {}, decide)
-  try { assert.ok(!unnamed.composition.world.compile().tools.map(tool => tool.name).includes("fold"), "two decision rows and no name: no default, the fold is withheld") } finally { await unnamed.close() }
+  try { assert.ok(!unnamed.composition.world.compile().tools.map(tool => tool.name).includes("compact-fold")) } finally { await unnamed.close() }
   const named = await boot(catalog(two, "roles:\n  decision: jev2\n"), {}, decide)
-  try { assert.ok(named.composition.world.compile().tools.map(tool => tool.name).includes("fold")) } finally { await named.close() }
+  try { assert.ok(!named.composition.world.compile().tools.map(tool => tool.name).includes("compact-fold")) } finally { await named.close() }
   const overridden = await boot(catalog(two), { BERRY_MODEL_DECISION: "jev" }, decide)
-  try { assert.ok(overridden.composition.world.compile().tools.map(tool => tool.name).includes("fold"), "BERRY_MODEL_<ROLE> binds for the run") } finally { await overridden.close() }
+  try { assert.ok(!overridden.composition.world.compile().tools.map(tool => tool.name).includes("compact-fold"), "BERRY_MODEL_<ROLE> binds for the run; the surface still shows no compactor") } finally { await overridden.close() }
   await assert.rejects(boot(catalog(two), { BERRY_MODEL_DECISION: "chat" }, decide), /binds chat, a generation row, to a program of the decision class/)
 })

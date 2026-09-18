@@ -90,8 +90,8 @@ test("a decision model asked the seed's fold questions keeps what still matters 
   const memory = volatileMemory()
   const seed = importBundle(memory, ((source) => compileSeed(source, "main", seedOffer(source)))(readSource(new URL("../seed", import.meta.url).pathname)))
   const routines = routinesOf(memory, readContextDescriptor(memory, seed))
-  const fold = routines.find(address => readContextDescriptor(memory, address).name === "fold")!
-  const compact = routines.find(address => readContextDescriptor(memory, address).name === "compact")!
+  const fold = routines.find(address => readContextDescriptor(memory, address).name === "compact-fold")!
+  const compact = routines.find(address => readContextDescriptor(memory, address).name === "compact-summary")!
   const program = readContextDescriptor(memory, fold)
   assert.deepEqual(Object.keys(program.questions!).sort(), ["call_matters", "result_verbatim"])
   assert.deepEqual(program.tools, [])

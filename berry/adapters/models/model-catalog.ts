@@ -217,6 +217,36 @@ export class ModelCatalog {
     return ModelCatalog.fromText(readFileSync(path, "utf8"))
   }
 
+  /** A catalog projected by another version of the software, a Cloud newer than the Desktop's runtime: a row this
+   * parser cannot read is dropped with its reason, and so is a role that named it, instead of refusing the whole
+   * catalog and the boot with it (desktop 2026-09-18: a decision row without max_output stopped an older runtime at
+   * load-package). The rows that stand are the law as ever; what was dropped is said, never silent. */
+  static fromProjection(text: string, dropped?: (row: string, reason: string) => void): ModelCatalog {
+    const root: unknown = parse(text)
+    if (!isRecord(root)) return ModelCatalog.fromText(text)
+    const doc = { ...(root as Record<string, unknown>) }
+    for (let attempt = 0; attempt < 64; attempt += 1) {
+      try { return ModelCatalog.fromText(JSON.stringify(doc)) } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        const row = /^catalog models\.([^.:]+)(?:\.[^:]*)?: (.*)$/s.exec(message)
+        const role = /^catalog roles\.([^.:]+): (.*)$/s.exec(message)
+        if (row !== null && isRecord(doc["models"]) && row[1]! in (doc["models"] as Record<string, unknown>)) {
+          const models = { ...(doc["models"] as Record<string, unknown>) }
+          delete models[row[1]!]
+          doc["models"] = models
+          if (isRecord(doc["roles"])) doc["roles"] = Object.fromEntries(Object.entries(doc["roles"] as Record<string, unknown>).filter(([, held]) => held !== row[1]))
+          dropped?.(row[1]!, row[2]!)
+        } else if (role !== null && isRecord(doc["roles"]) && role[1]! in (doc["roles"] as Record<string, unknown>)) {
+          const roles = { ...(doc["roles"] as Record<string, unknown>) }
+          delete roles[role[1]!]
+          doc["roles"] = roles
+          dropped?.(`roles.${role[1]!}`, role[2]!)
+        } else throw error
+      }
+    }
+    throw new Error("the projected catalog could not be read")
+  }
+
   entry(name: string): ModelEntry {
     const entry = this.#models.get(name)
     if (entry === undefined) throw new Error(`model ${name} is not in the catalog — listed: ${[...this.#models.keys()].join(", ")}`)

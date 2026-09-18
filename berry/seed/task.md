@@ -26,8 +26,8 @@ tools:
   - recall
   - language
   - workflow
-  - compact
-  - fold
+  - compact-summary
+  - compact-fold
   - build
   - timer
 ---

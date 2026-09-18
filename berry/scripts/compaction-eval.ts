@@ -124,10 +124,10 @@ const suites = await Promise.allSettled(models.map(async name => {
         } else if (role === "reader" && compacted) {
           if (scenario === "fanout" && !launched) {
             launched = true
-            controlled = ScriptedModel.bundle({ tool: "compact", args: {} }, { tool: "worker", args: {} })
+            controlled = ScriptedModel.bundle({ tool: "compact-summary", args: {} }, { tool: "worker", args: {} })
           } else if (launch === "manual" && manualPhase !== phase && accepted <= phaseAcceptedAtStart) {
             manualPhase = phase
-            controlled = ScriptedModel.call("compact", {})
+            controlled = ScriptedModel.call("compact-summary", {})
           } else if (accepted <= phaseAcceptedAtStart || phase < prepared.phases.length - 1 || (scenario === "fanout" && !workerDone)) controlled = ScriptedModel.say("Waiting for the requested background work.")
         }
         let generation: Generation

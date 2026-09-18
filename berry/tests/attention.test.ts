@@ -1,44 +1,86 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { setImmediate as tick } from "node:timers/promises"
-import { attentive, subscribeAttention } from "../clients/app/src/attention.ts"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { ModelCatalog } from "../adapters/models/model-catalog.ts"
+import { ScriptedModel } from "../adapters/models/scripted-model.ts"
+import { Composition } from "../composition/runtime.ts"
+import { Notices } from "../server/notices.ts"
+import { Address } from "../memory/address.ts"
+import type { Decision } from "../model.ts"
 
-type Listener = (present: boolean) => void
+const catalog = ModelCatalog.fromText(`
+providers:
+  router: {protocol: openrouter, auth_env: OPENROUTER_API_KEY}
+models:
+  chat: {provider: router, wire: vendor/chat, max_output: 1024, modalities: {input: [text], output: [text]}, upstream: [Vendor], context: 100000, price: {input: 1, output: 2}}
+  jev: {provider: router, wire: typesafe/jev-1.13, class: decision, context: 32000, modalities: {input: [text], output: []}, price: {input: 0.042, output: 0}}
+`)
 
-test("attention is the document's visibility in a browser, and the shell's word where a shell exists", async () => {
-  // A browser: the document speaks.
-  const listeners = new Set<() => void>()
-  const document = { visibilityState: "visible", addEventListener: (_name: string, fn: () => void) => { listeners.add(fn) }, removeEventListener: (_name: string, fn: () => void) => { listeners.delete(fn) } }
-  ;(globalThis as { document?: unknown }).document = document
+test("attention is the machine's own decision, once per reply the person has not seen: launched off the main line, its ending data and never words, its answers the notice's loudness", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-attention-"))
+  const asked: Array<Record<string, unknown>> = []
+  const decision: Decision = { decide: async state => {
+    asked.push(state as Record<string, unknown>)
+    // The fake judges the reply's own words, as the glimpse of the recent exchange mentions the backup too.
+    const words = String((state as { input?: { reply?: unknown } }).input?.reply ?? "")
+    return { answers: { urgency: { type: "score", score: words.includes("backup") ? 2.8 : 0.3, probabilities: {}, confidence: 0.9 }, interrupt: { type: "noul", noul: words.includes("backup") ? 0.9 : 0.1 } }, usage: { input: 300, output: 40, model: "typesafe/jev-1.13" } }
+  } }
+  const scripted = new ScriptedModel([ScriptedModel.say("The nightly backup has been failing since Monday."), ScriptedModel.say("Noted, metric units from now on.")])
+  const composition = new Composition({ environment: { BERRY_DIR: join(directory, "state"), BERRY_WORKSPACE: join(directory, "workspace"), BERRY_COMPUTER_UNSAFE: "1", BERRY_MODEL: "chat", OPENROUTER_API_KEY: "fixture", SERPER_API_KEY: "", LOG: "off" },
+    catalog, models: { create: () => scripted, decide: () => decision } })
+  await composition.ready
   try {
-    assert.equal(attentive(), true)
-    const seen: boolean[] = []
-    const stop = subscribeAttention(present => seen.push(present))
-    document.visibilityState = "hidden"
-    for (const fn of listeners) fn()
-    assert.deepEqual(seen, [true, false])
-    stop()
-    assert.equal(listeners.size, 0)
-    // A shell: the window may be hidden behind the tray while the document still says visible.
-    let shellListener: Listener | undefined
-    ;(globalThis as { berryShell?: unknown }).berryShell = { shell: "berry-desktop", attention: async () => false, onAttention: (fn: Listener) => { shellListener = fn; return () => { shellListener = undefined } } }
-    document.visibilityState = "visible"
-    const words: boolean[] = []
-    const unsubscribe = subscribeAttention(present => words.push(present))
-    assert.equal(attentive(), true, "until the shell has spoken the person counts as present")
-    await tick()
-    assert.equal(attentive(), false, "the shell's first word: the window is hidden")
-    assert.deepEqual(words, [true, false])
-    shellListener!(true)
-    assert.deepEqual(words, [true, false, true])
-    shellListener!(true)
-    assert.deepEqual(words, [true, false, true], "the same word again changes nothing")
-    unsubscribe()
-    shellListener!(false)
-    assert.deepEqual(words, [true, false, true])
-    assert.equal(attentive(), false, "the held word stands for the next asker")
-  } finally {
-    delete (globalThis as { document?: unknown }).document
-    delete (globalThis as { berryShell?: unknown }).berryShell
-  }
+    assert.ok(composition.attention.offered, "the seed links attention from main and the catalog binds a decision row")
+    assert.ok(!composition.world.compile().tools.some(tool => tool.name === "attention"), "never on the model's surface")
+    const seen = composition.world.head
+    await composition.world.input([{ kind: "text", text: "Check that the backups are healthy." }])
+    const notices = new Notices(composition.world)
+    const attended = await notices.page(composition.world.head, seen, true, composition.attention)
+    assert.equal(attended.notices.length, 1)
+    assert.equal(attended.notices[0]!.interrupt, undefined, "a person who is looking is not decided for")
+    assert.equal(asked.length, 0)
+    const away = await notices.page(composition.world.head, seen, false, composition.attention)
+    assert.equal(away.notices.length, 1)
+    assert.equal(away.notices[0]!.urgency, 2.8)
+    assert.equal(away.notices[0]!.interrupt, 0.9, "the reply about the failing backup interrupts")
+    assert.equal(asked.length, 1, "asked once")
+    const state = asked[0]! as { context: string; input: { id: string; reply: string; kind: string; recent: unknown[] } }
+    assert.equal(state.input.id, away.notices[0]!.id)
+    assert.match(state.input.reply, /backup/)
+    assert.equal(state.input.kind, "reply")
+    assert.match(state.context, /offered for attention/)
+    const again = await notices.page(composition.world.head, seen, false, composition.attention)
+    assert.equal(again.notices[0]!.interrupt, 0.9)
+    assert.equal(asked.length, 1, "the record holds the decision: a second page, a second client, never asks twice")
+    const sessions = composition.world.sessions()
+    const spelled = sessions.map(session => `${session.sessid.toString().slice(0, 8)}:${session.status}`).join(", ")
+    assert.equal(sessions.slice(1).filter(session => session.status === "terminal").length, 1, `beside the main line, one decision session, ended: ${spelled}`)
+    const window = JSON.stringify(composition.world.compile().messages)
+    assert.ok(!/host:sessions/.test(window), "a decision's ending is data, never words delivered to the conversation")
+    assert.ok(!/attention sha256/.test(window), "not a session the model addresses")
+    // The decision's identity is the reply's: another reply, another decision.
+    await composition.world.input([{ kind: "text", text: "Prefer metric units from now on." }])
+    const later = await notices.page(composition.world.head, Address.parse(away.notices[0]!.id), false, composition.attention)
+    assert.equal(later.notices.length, 1)
+    assert.equal(later.notices[0]!.interrupt, 0.1, "an acknowledgement stays quiet")
+    assert.equal(asked.length, 2)
+  } finally { await composition.shutdown(); rmSync(directory, { recursive: true, force: true }) }
+})
+
+test("without a decision row the attention program is withheld and a page carries no loudness", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-attention-"))
+  const bare = ModelCatalog.fromText(`providers:\n  router: {protocol: openrouter, auth_env: OPENROUTER_API_KEY}\nmodels:\n  chat: {provider: router, wire: vendor/chat, max_output: 1024, modalities: {input: [text], output: [text]}, upstream: [Vendor], context: 100000, price: {input: 1, output: 2}}\n`)
+  const composition = new Composition({ environment: { BERRY_DIR: join(directory, "state"), BERRY_WORKSPACE: join(directory, "workspace"), BERRY_COMPUTER_UNSAFE: "1", BERRY_MODEL: "chat", OPENROUTER_API_KEY: "fixture", SERPER_API_KEY: "", LOG: "off" },
+    catalog: bare, models: { create: () => new ScriptedModel([ScriptedModel.say("hello")]) } })
+  await composition.ready
+  try {
+    assert.ok(!composition.attention.offered)
+    const seen = composition.world.head
+    await composition.world.input([{ kind: "text", text: "hi" }])
+    const page = await new Notices(composition.world).page(composition.world.head, seen, false, composition.attention)
+    assert.equal(page.notices.length, 1)
+    assert.equal(page.notices[0]!.interrupt, undefined)
+  } finally { await composition.shutdown(); rmSync(directory, { recursive: true, force: true }) }
 })

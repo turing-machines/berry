@@ -81,7 +81,8 @@ const noticeOf = (raw) => {
   if (typeof raw !== "object" || raw === null) return undefined
   const text = (value, limit) => typeof value === "string" && value.length > 0 && value.length <= limit
   if (!text(raw.id, 128) || !text(raw.title, 64) || !text(raw.body, 512)) return undefined
-  return { id: raw.id, kind: "reply", title: raw.title, body: raw.body, ...(text(raw.session, 128) ? { session: raw.session } : {}) }
+  const interrupt = typeof raw.interrupt === "number" && raw.interrupt >= 0 && raw.interrupt <= 1 ? raw.interrupt : undefined
+  return { id: raw.id, kind: "reply", title: raw.title, body: raw.body, ...(text(raw.session, 128) ? { session: raw.session } : {}), ...(interrupt === undefined ? {} : { interrupt }) }
 }
 
 const chromeAppearanceOf = (raw) => {
@@ -381,7 +382,8 @@ app.whenReady().then(() => {
     if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return
     const notice = noticeOf(raw)
     if (notice === undefined || !Notification.isSupported()) return
-    const shown = new Notification({ title: notice.title, body: notice.body })
+    // A notice the machine judged quiet is posted without a sound; undecided, it sounds as it always did.
+    const shown = new Notification({ title: notice.title, body: notice.body, silent: notice.interrupt !== undefined && notice.interrupt < 0.5 })
     shown.on("click", () => {
       if (resident) resident.open(); else { if (win.isMinimized()) win.restore(); win.show(); win.focus() }
       if (!win.webContents.isDestroyed()) win.webContents.send("notice:open", notice)

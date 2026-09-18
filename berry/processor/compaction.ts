@@ -244,19 +244,23 @@ export const adoptions = (memory: Memory, processor: Processor, head: Address, c
   return undefined
 }
 
-/** The summary: the seed's compact routine writes a note over the frozen window and the base moves behind it. */
+/** The summary: the seed's compact-summary routine writes a note over the frozen window and the base moves behind it.
+ * As the last resort of a ladder (`onlyAtWall`) it proposes only at the wall, where the alternative is refusing
+ * admission, and leaves the pressure below it to the folds. */
 export class SummaryCompaction implements Compactor {
   readonly name = "summary"
   readonly targets: readonly Address[]
   readonly #target: Address
-  constructor(target: Address) { this.#target = target; this.targets = Object.freeze([target]) }
+  readonly #onlyAtWall: boolean
+  constructor(target: Address, options: Readonly<{ onlyAtWall?: boolean }> = {}) { this.#target = target; this.targets = Object.freeze([target]); this.#onlyAtWall = options.onlyAtWall === true }
   adopt(view: View): Compaction | undefined {
     return adoption(view.memory, view.processor, view.state, this.targets, view.history, view.recent, view.beforeBytes, view.read)
   }
   attempted(view: View): number {
     return view.recent.findLastIndex(({ event }) => event.kind === "output" && event.items.some(item => isInvocation(item) && item.tool.equals(this.#target)))
   }
-  propose(view: View, pressing: Pressure): Compaction {
+  propose(view: View, pressing: Pressure): Compaction | undefined {
+    if (this.#onlyAtWall && pressing !== "wall") return undefined
     return { kind: "start", request: view.processor.invoke(view.state.registers.head, this.#target, appendValue(view.memory, {})), pressure: pressing, by: this.name }
   }
 }

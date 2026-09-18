@@ -1,0 +1,127 @@
+{
+  "program": "attention",
+  "cases": [
+    {
+      "name": "an acknowledgement never interrupts",
+      "state": {
+        "reply": "Got it, I will keep that in mind.",
+        "kind": "reply",
+        "recent": [
+          {
+            "role": "user",
+            "text": "Prefer metric units from now on."
+          }
+        ]
+      },
+      "expect": {
+        "urgency": {
+          "max": 0.6
+        },
+        "interrupt": {
+          "max": 0.2
+        }
+      }
+    },
+    {
+      "name": "a result nothing waits on keeps until later",
+      "state": {
+        "reply": "The report summary is ready in the session.",
+        "kind": "task",
+        "recent": [
+          {
+            "role": "user",
+            "text": "Summarize the quarterly report when you get a chance."
+          }
+        ]
+      },
+      "expect": {
+        "urgency": {
+          "min": 0.5,
+          "max": 1.8
+        },
+        "interrupt": {
+          "max": 0.3
+        }
+      }
+    },
+    {
+      "name": "a result they were waiting for is soon",
+      "state": {
+        "reply": "The build is green again; the auth fix is in.",
+        "kind": "task",
+        "recent": [
+          {
+            "role": "user",
+            "text": "Fix the build, I am waiting on it to deploy."
+          }
+        ]
+      },
+      "expect": {
+        "urgency": {
+          "min": 1.5
+        },
+        "interrupt": {
+          "min": 0.5
+        }
+      }
+    },
+    {
+      "name": "a stopped task that needs their decision is now",
+      "state": {
+        "reply": "The payment failed twice; the order cannot be placed without a different card. Which one should I use?",
+        "kind": "task",
+        "recent": [
+          {
+            "role": "user",
+            "text": "Order the cable today, the technician comes tomorrow morning."
+          }
+        ]
+      },
+      "expect": {
+        "urgency": {
+          "min": 2.3
+        },
+        "interrupt": {
+          "min": 0.5
+        }
+      }
+    },
+    {
+      "name": "a recording summary keeps",
+      "state": {
+        "reply": "Summary of the recording: the team agreed to move the release to next week and to review the design on Thursday.",
+        "kind": "summary",
+        "recent": []
+      },
+      "expect": {
+        "urgency": {
+          "max": 1.6
+        },
+        "interrupt": {
+          "max": 0.4
+        }
+      }
+    },
+    {
+      "name": "a failure of something relied on interrupts",
+      "state": {
+        "reply": "The nightly backup has been failing since Monday; the last good copy is four days old.",
+        "kind": "task",
+        "recent": [
+          {
+            "role": "user",
+            "text": "Check that the backups are healthy."
+          }
+        ]
+      },
+      "expect": {
+        "urgency": {
+          "min": 2.0
+        },
+        "interrupt": {
+          "min": 0.5
+        }
+      }
+    }
+  ]
+}

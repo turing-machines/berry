@@ -41,6 +41,7 @@
     "eval:stress:mechanics": "node scripts/stress-mechanics.ts",
     "eval:game": "node scripts/game-eval.ts",
     "eval:catalog": "node scripts/catalog-eval.ts",
+    "eval:decisions": "node scripts/decisions-eval.ts",
     "eval:sessions": "node scripts/sessions-eval.ts",
     "eval:sessions:models": "node scripts/sessions-model-eval.ts",
     "eval:inspect": "node scripts/workflow-inspect.ts",

@@ -1303,6 +1303,21 @@ decision is an output event and a return like any generation's, metered,
 guarded, replayed and priced by the same laws, and the machine and the
 processor know nothing of decisions.
 
+The seed's attention program is the first decision the machine makes for the
+person rather than for the window. The server knows who is looking: each
+client's word on its events socket. When a client asks for its notices while
+nobody is, the notices page asks the composition's attention owner once per
+reply it names, by the reply's event address; the owner launches the program
+as a session of its own off the main line, waits for its ending, and reads its
+answers, urgency and interrupt, into the notice. A decision's ending is data,
+never words: the sessions owner leaves programs of the decision class to
+whoever launched them, and the machine lists no session of a withheld program
+among those the model addresses. The record is the only memory: the launch's
+argument names the reply, so a second client, a second page or a restart finds
+the decision and never asks twice. A client under 0.5 on `interrupt` shows the
+notice silently; an undecided notice shows as it always did, so a machine
+without a decision row loses nothing but the quiet.
+
 Call composition supplies a bounded recent conversation as an explicit initial
 argument, derived solely from the standing root and its host-owned voice sessions.
 It includes source events and the snapshot head for ordinary addressed recall;
@@ -1804,7 +1819,7 @@ back whole and a restart derives the same window; the pictures scroll was the
 first fold. The rule alone (`AlgorithmicCompaction`) folds every result older
 than the newest generations and larger than a bound, free and blind, its name in
 the event's `by`. A decision model (`DecisionCompaction`) is asked the seed's
-`fold` program's two questions once per candidate, whether the call still
+`compact-fold` program's two questions once per candidate, whether the call still
 matters and whether its result must still stand verbatim, in one machine batch
 of decision frames, and the answers are adopted as one fold that keeps what
 matters whole, folds the rest to its head or its address, and folds the answers
@@ -1817,13 +1832,15 @@ that covers it, and the dearest body stands last. A fold's attempt is spent by
 the results it saw, not by the base: every new result is new matter for the rule
 or the decision. A candidate is asked about once per base, and the rule does not
 overrule a sighted judgment: what a decision kept stands until the summary, the
-model's own, lets it go. The composition orders them: the decision fold where
-the seed and the catalog offer it, then the rule, then the summary. Machine
+model's own, lets it go. The composition orders them by `BERRY_COMPACTION`: `decision`, the default
+while the decision road is proved, the fold where the seed and the catalog offer
+it with the summary only at the wall; `ladder`, the fold, the rule, the summary;
+`summary`, the summary alone. Machine
 executes a proposal as a fold write, a base write or a frame's launch, and never
 decides.
 
 Composition may select a compaction descriptor Address from the imported root
-closure. The Node seed includes `compact` as an ordinary zero-argument routine.
+closure. The Node seed includes `compact-summary` as an ordinary zero-argument routine and `compact-fold` as its decision program.
 Its source is compiled into the initial Bundle; execution and restoration use
 the loaded descriptor, with no runtime source read, second Machine or summary
 service. A root without that descriptor has no automatic summarizer.
@@ -1892,8 +1909,11 @@ wall: below the hard bound a failed attempt is not repeated on an unchanged
 base, so no retry loop starts; at the hard bound, where the alternative is
 refusing admission, one more attempt follows each stretch of the frame's own
 work since the last attempt, an input or a generation that invoked something
-other than the compactor, and words alone are not work. A Model may explicitly
-request another attempt at any time. The policy is decided in
+other than the compactor, and words alone are not work. The compactors are the
+machine's own: the product's composition withholds them from the model's
+surface, so the window's pressure alone calls them and a model never folds or
+summarizes the window by hand (sessions on models 2026-09-18: fourteen
+compactor generations in one scenario). The policy is decided in
 `processor/compaction.ts` over the record and executed by Machine.
 
 The window is the model's. Its capacity is the model's context length in its

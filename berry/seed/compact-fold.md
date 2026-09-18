@@ -1,5 +1,5 @@
 ---
-name: fold
+name: compact-fold
 description: Decide whether an older tool result still needs to stand in the window. The machine supplies the candidate with the goal and the recent exchange; the answers fold the result to its head and address, or keep it whole.
 parameters:
   type: object

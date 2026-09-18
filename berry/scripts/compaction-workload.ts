@@ -20,7 +20,7 @@ const descriptor = (memory: Memory, name: string, instructions: string, tools: r
 
 export const prepareCompaction = (memory: Memory, seed: Bundle, scenario: CompactionScenario) => {
   const imported = importBundle(memory, seed)
-  const compact = routinesOf(memory, readContextDescriptor(memory, imported)).find(address => readContextDescriptor(memory, address).name === "compact")
+  const compact = routinesOf(memory, readContextDescriptor(memory, imported)).find(address => readContextDescriptor(memory, address).name === "compact-summary")
   if (compact === undefined) throw new Error("seed has no compaction descriptor")
   const record = { approval: "JUNIPER-47-K", revision: 17, checksum: "c09f82ab" }
   const artifact = appendValue(memory, { padding: "Archived supporting material. ".repeat(210), record })

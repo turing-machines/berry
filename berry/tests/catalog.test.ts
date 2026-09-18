@@ -77,3 +77,21 @@ test("the roles bind names to rows: a class name is the default row of its class
   assert.throws(() => ModelCatalog.fromText(rows("roles:\n  'bad role': a\n")), /named as a tool is/)
   assert.throws(() => ModelCatalog.fromText(rows("presets: {}\n")), /unknown section/)
 })
+
+test("a projected catalog from a newer software drops the rows this parser cannot read, and the roles that named them, and says so", () => {
+  const dropped: string[] = []
+  const text = JSON.stringify({ providers: { cloud: { protocol: "openrouter", auth_env: "BERRY_CLOUD_TOKEN", base_url: "https://account.invalid/api/inference" } },
+    models: { chat: { provider: "cloud", wire: "vendor/chat", max_output: 1024, context: 100000, modalities: { input: ["text"], output: ["text"] } },
+      oracle: { provider: "cloud", wire: "vendor/oracle", class: "prophecy", context: 1000, modalities: { input: ["text"], output: [] } },
+      future: { provider: "cloud", wire: "vendor/future", max_output: 10, modalities: { input: ["text", "thought"], output: ["text"] } } },
+    roles: { generation: "chat", prophecy: "oracle" } })
+  const catalog = ModelCatalog.fromProjection(text, (row, reason) => dropped.push(`${row}: ${reason}`))
+  assert.deepEqual(catalog.names(), ["chat"])
+  assert.equal(catalog.role("generation"), "chat")
+  assert.equal(catalog.role("prophecy"), undefined, "a role that named a dropped row is dropped with it")
+  assert.equal(dropped.length, 2)
+  assert.match(dropped.join("\n"), /oracle: expected generation, live, decision/)
+  assert.match(dropped.join("\n"), /future: /)
+  assert.throws(() => ModelCatalog.fromProjection("providers: 1"), /providers/, "a catalog broken at its root is refused as ever")
+  assert.deepEqual(ModelCatalog.fromProjection(shipped).names(), ModelCatalog.fromText(shipped).names(), "a catalog this parser reads is read as it stands")
+})

@@ -1,0 +1,13 @@
+{
+  "program": "triage",
+  "cases": [
+    { "name": "a page to read is work", "state": { "message": "Open the docs of the payment provider and tell me what the refund window is.", "open_tasks": [], "recent": [] }, "expect": { "work": { "min": 0.7 }, "continuation": { "max": 0.3 }, "several": { "max": 0.3 } } },
+    { "name": "a question the window answers is not work", "state": { "message": "What did you just say the refund window was?", "open_tasks": [], "recent": [{ "role": "assistant", "text": "The refund window is 14 days from delivery." }] }, "expect": { "work": { "max": 0.3 }, "continuation": { "max": 0.3 } } },
+    { "name": "a thank-you is not work", "state": { "message": "Great, thanks!", "open_tasks": [], "recent": [{ "role": "assistant", "text": "Done, the file is saved." }] }, "expect": { "work": { "max": 0.2 }, "several": { "max": 0.2 } } },
+    { "name": "a refinement continues the open task", "state": { "message": "Make the summary two paragraphs instead of one.", "open_tasks": [{ "sessid": "sha256:1111", "request": "Summarize the quarterly report into one paragraph", "status": "running" }], "recent": [{ "role": "assistant", "text": "The summary is underway." }] }, "expect": { "continuation": { "min": 0.7 }, "several": { "max": 0.3 } } },
+    { "name": "a new subject is not a continuation", "state": { "message": "Also, what is the weather in Lisbon tomorrow?", "open_tasks": [{ "sessid": "sha256:1111", "request": "Summarize the quarterly report into one paragraph", "status": "running" }], "recent": [] }, "expect": { "work": { "min": 0.6 }, "continuation": { "max": 0.4 } } },
+    { "name": "two independent requests are several", "state": { "message": "Check the flight prices to Oslo for Friday, and also rename the photos in my downloads folder by date.", "open_tasks": [], "recent": [] }, "expect": { "work": { "min": 0.7 }, "several": { "min": 0.7 } } },
+    { "name": "dependent steps are one request", "state": { "message": "Download the invoice, extract the total and put it in the spreadsheet.", "open_tasks": [], "recent": [] }, "expect": { "work": { "min": 0.7 }, "several": { "max": 0.4 } } },
+    { "name": "an answer to a task's question continues it", "state": { "message": "Yes, use the second address.", "open_tasks": [{ "sessid": "sha256:2222", "request": "Order the replacement cable", "status": "running" }], "recent": [{ "role": "assistant", "text": "The task asks: which address should the cable ship to, the first or the second?" }] }, "expect": { "continuation": { "min": 0.7 }, "work": { "max": 0.5 } } }
+  ]
+}
