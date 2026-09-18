@@ -209,6 +209,11 @@ test("screen publications replace titles while malformed and historical values s
   assert.deepEqual(screens.list(world.trace()), [{ address: String(descriptor), title: "Demo" }, { address: String(invalid), title: `Invalid screen ${String(invalid).slice(0, 12)}` }])
   await world.input([{ kind: "text", text: "Replace the screen" }])
   assert.deepEqual(screens.list(world.trace())[0], { address: String(next), title: "Demo" })
+  // A page a task made reaches the line as the host's delivery of the task's ending, a machine value whose text names
+  // it; the chat never repeats the link, so the list reads the delivery itself.
+  const report = appendValue(memory, { title: "Report", content: `sha256:${html}`, mediaType: "text/html" })
+  await world.publish("host:sessions", () => ({ value: appendValue(memory, { id: "task-1", kind: "task", routine: "task", text: `Done: [Report](screen:sha256:${report})` }) }))
+  assert.deepEqual(screens.list(world.trace()).map(screen => screen.title), ["Report", "Demo", `Invalid screen ${String(invalid).slice(0, 12)}`], "a delivered ending's page is listed, newest first")
   assert.equal(screens.resolve(descriptor).kind, "page")
   assert.throws(() => screens.resolve(invalid), /title/)
 })

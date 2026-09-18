@@ -7,7 +7,7 @@ import { appendValue } from "../processor/invocation.ts"
 import { toolDefinitionAddress } from "../processor/context-descriptor.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import { Conversation } from "../server/conversation.ts"
-import { sessionSpan } from "../server/server.ts"
+import { sessionSpan, sessionTitle } from "../server/server.ts"
 
 test("conversation survives base movement and child selection, replays and identifies repeated messages by event", () => {
   const memory = volatileMemory()
@@ -74,6 +74,16 @@ test("a session's span is the first and last admission clock its own record show
   const ended = appendEvent(memory, { kind: "observation", predecessor: odd, value: appendValue(memory, { utc: "2026-09-16T08:02:15.000Z" }) })
   const head = appendEvent(memory, { kind: "return", predecessor: ended, value: appendContent(memory, [{ kind: "text", text: "Bye" }]) })
   assert.deepEqual(sessionSpan(read, head), { began: "2026-09-16T08:00:00.000Z", ended: "2026-09-16T08:02:15.000Z" }, "an unreadable clock is skipped")
+})
+
+test("a session's title is the request it was asked with, in the person's words, or nothing", () => {
+  const memory = volatileMemory()
+  const read = { get: (address: Address) => memory.get(address) }
+  assert.equal(sessionTitle(read, appendValue(memory, { request: "  Find the three latest quotes  ", context: [] })), "Find the three latest quotes")
+  assert.equal(sessionTitle(read, appendValue(memory, { request: "x".repeat(200) })), "x".repeat(80), "cut to the width a row shows")
+  assert.equal(sessionTitle(read, appendValue(memory, {})), undefined, "a session launched without a request keeps its routine's name")
+  assert.equal(sessionTitle(read, appendValue(memory, { request: "   " })), undefined)
+  assert.equal(sessionTitle(read, appendValue(memory, "not an object")), undefined)
 })
 
 test("conversation messages carry the wall time of their admission from the record's observations", () => {

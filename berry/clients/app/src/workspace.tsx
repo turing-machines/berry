@@ -29,6 +29,7 @@ import { color, themedStyles } from "./theme"
 import { DEFAULT_UI_STATE, uiStore, withSeen, type UiState } from "./ui-state.ts"
 import { useNotices } from "./notices.ts"
 import { useMachine } from "./use-machine.ts"
+import { screenLinks } from "./screen-link.ts"
 
 export type { Place } from "./rail.tsx"
 
@@ -115,6 +116,30 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
     setDockContent({ kind: "browser", server })
     setUi(held => ({ ...held, dock: { ...held.dock, open: true } }))
   }, [server, machine.browsers, snapshot.ready])
+  // A page a task made opens as its ending arrives: the person asked for the page, and its readiness is the moment
+  // they want to see it (desktop 2026-09-18: a site's ending stood in the feed as a link nobody had opened). Only
+  // what arrives while the person is here opens; what the feed held at its first reading was seen before.
+  const seenMessages = useRef(new Set<string>())
+  const primed = useRef(false)
+  useEffect(() => {
+    if (!snapshot.ready || machine.conversation === undefined) return
+    const initialized = primed.current
+    primed.current = true
+    let opened: string | undefined
+    for (const message of machine.conversation.messages) {
+      const id = `${server}/${message.id}`
+      if (seenMessages.current.has(id)) continue
+      seenMessages.current.add(id)
+      if (!initialized) continue
+      if (message.role === "assistant" || ("source" in message && message.source === "machine")) opened = screenLinks(message).at(-1) ?? opened
+    }
+    if (opened === undefined) return
+    // The words may spell the page short, as the window spells it; the feed's addresses complete the spelling.
+    const address = opened.length === 64 ? opened : machine.conversation.addresses.filter(held => held.startsWith(opened!))
+    const whole = typeof address === "string" ? address : address.length === 1 ? address[0]! : undefined
+    if (whole === undefined) return
+    show({ kind: "screen", address: whole, server })
+  }, [server, machine.conversation, snapshot.ready])
   const narrow = container > 0 && container < NARROW_BREAKPOINT
   const dockWidth = container > 0 ? settleWidth(ui.dock.width, container) : ui.dock.width
 

@@ -89,6 +89,15 @@ type RuntimePort = Readonly<{
 
 /** The wall-time span a session's own record shows: its first and last admission clocks. The record has no
  * clock of its own; each admission's observation carries the time the machine saw. */
+/** A session's title in the person's words: the request its argument carries, as the delivery of its ending titles it. */
+export function sessionTitle(memory: Readonly<{ get(address: Address): Block | undefined }>, argument: Address): string | undefined {
+  try {
+    const value = decodeJson(memory.get(argument)!.data())
+    const request = isJsonObject(value) && typeof value["request"] === "string" ? value["request"].trim() : ""
+    return request === "" ? undefined : request.slice(0, 80)
+  } catch { return undefined }
+}
+
 export function sessionSpan(memory: Readonly<{ get(address: Address): Block | undefined }>, head: Address): Readonly<{ began?: string; ended?: string }> {
   let began: string | undefined, ended: string | undefined
   let cursor: Address | undefined = head
@@ -757,7 +766,9 @@ export class BerryServer {
       // The host's own routines are no session of the person's: their words reach the feed as the host's publication.
       if (this.#options.runtime?.hostRoutine?.(origin.target)) return []
       const name = readContextDescriptor(memory, origin.target).name
+      const title = sessionTitle(memory, origin.argument)
       return [{ sessid: session.sessid.toString(), head: session.head.toString(), name, status: session.status, busy: session.busy,
+        ...(title === undefined ? {} : { title }),
         ...(callName !== undefined && name === callName ? { call: true as const } : {}), ...sessionSpan(memory, session.head) }]
     })
   }

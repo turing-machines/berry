@@ -430,9 +430,16 @@ class Runtime {
         return { generate: async (context, signal) => {
           meter.admit()
           let generation: Generation
+          const began = performance.now()
           try { generation = await (live === undefined ? model.generate(context, signal, wall()) : live.generate(context, signal)) }
           catch (error) { throw redactor.error(error) }
           if (generation.usage !== undefined) meter.add(generation.usage)
+          // A call's turn leaves a line in the log as a generation does: what was spoken, what was called, and a turn
+          // that ended with nothing, since the record keeps the words but not why they stopped.
+          if (live !== undefined) this.logger.channel("call").info("call.turn", { session: reference(registers.sessid), ms: Math.round(performance.now() - began),
+            characters: generation.items.reduce((sum, item) => item.kind === "text" ? sum + item.text.length : sum, 0),
+            calls: generation.items.flatMap(item => item.kind === "call" ? [item.tool] : []), finish: generation.finishReason,
+            ...(generation.usage === undefined ? {} : { usage: generation.usage }) })
           return guardGeneration(redactor, generation)
         } }
       },

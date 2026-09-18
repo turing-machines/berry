@@ -29,8 +29,10 @@ export const InfoPane = ({ machine, server, onContent, onMedia }: Readonly<{
   const entries = [...unique.values()].reverse()
   const media = entries.filter(entry => VISUAL.test(entry.mediaType))
   const documents = entries.filter(entry => !VISUAL.test(entry.mediaType))
-  const threads = messages.flatMap((message: WireMessage) => message.session && !message.session.call ? [message.session] : [])
-  const calls = messages.filter(message => message.session?.call).length
+  // The sessions open on the machine now, as the machine lists them: a task's line leaves the list when it ends, and
+  // its ending stands in the feed with a link to its transcript.
+  const sessions = machine.sessions.filter(session => !session.call && session.status !== "terminal")
+  const calls = messages.filter((message: WireMessage) => message.session?.call).length
   // What Berry is doing right now stands on the activity row, the way a live activity expands from its pill.
   const working = workStatus(messages, machine.busy)
   const acted = messages.some(message => message.role === "assistant" && (message.calls?.length ?? 0) > 0)
@@ -56,10 +58,10 @@ export const InfoPane = ({ machine, server, onContent, onMedia }: Readonly<{
             onPress={() => onContent({ kind: "recording", id: recording.id, server })} />)}
         </View>
       </>}
-      {threads.length > 0 && <>
-        <Text style={styles.section}>CONVERSATIONS</Text>
+      {sessions.length > 0 && <>
+        <Text style={styles.section}>SESSIONS</Text>
         <View style={styles.group}>
-          {threads.map(session => <Row key={session.sessid} icon="chatbubbles-outline" label={session.name} detail={session.status === "terminal" ? "Ended" : session.busy ? "Working" : "Waiting"} onPress={() => onContent({ kind: "session", sessid: session.sessid, server })} />)}
+          {sessions.map(session => <Row key={session.sessid} icon="chatbubbles-outline" live={session.busy} label={session.title ?? session.name} detail={session.busy ? "Working" : "Waiting"} onPress={() => onContent({ kind: "session", sessid: session.sessid, server })} />)}
         </View>
       </>}
       <Text style={styles.section}>MEDIA</Text>

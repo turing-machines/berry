@@ -50,6 +50,8 @@ test("a task launched from a call ends on the call's line, waking it, and in the
   assert.deepEqual(heardResults(heard.context), ["Lisbon: 24 degrees, clear"], "the call hears the task's own words")
   const delivery = heard.context.messages.find(message => message.role === "user" && "source" in message && message.origin?.via === SESSIONS_VIA)!
   assert.match(delivery.origin?.from ?? "", /^sha256:[0-9a-f]{64}$/, "the delivery names the task's session as its sender")
+  assert.equal(delivery.content[0]!.kind, "data", "the call hears the machine value itself, as the main line does, never words as text")
+  assert.ok(heard.context.addresses.includes(delivery.origin!.from!.replace(/^sha256:/, "")), "the task's session the value links stands visible to the call: it can name it, send to it, load what it made")
   await until(() => f.delivered().length === 1)
   assert.match(text(f.delivered()[0]!), /Lisbon: 24 degrees, clear\n\n\[What is the weather in Lisbon\]\(session:sha256:/, "and the chat has the line with the link")
   await f.hangUp(call)

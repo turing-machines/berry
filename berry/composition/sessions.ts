@@ -1,6 +1,6 @@
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import { contextDescriptorAt } from "../processor/context-descriptor.ts"
+import { contextDescriptorAt, programClass } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { decodeContent, readEvent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
@@ -89,6 +89,9 @@ export class Sessions {
       let origin
       try { origin = readEvent(this.#memory, session.sessid) } catch { continue }
       if (origin.kind !== "origin" || this.#owners.call(origin.target)) continue
+      // A decision's ending is data for whoever asked, never words for the person: the owner that launched it reads it.
+      const program = contextDescriptorAt(this.#memory, origin.target)
+      if (program !== undefined && programClass(program) === "decision") continue
       const id = session.sessid.toString()
       if (this.#records.at(world.head).has(id)) continue
       const routine = contextDescriptorAt(this.#memory, origin.target)?.name ?? "session"
@@ -105,7 +108,10 @@ export class Sessions {
         continue
       }
       // A task: the conversation that asked hears the result on its own line, when it is not the main line and still
-      // open; the main line gets the result with a link to the task's line either way, and never a generation.
+      // open; the main line gets the result with a link to the task's line either way, and never a generation. Both
+      // hear the same machine value, as data: a value binds the references its words spell, the task's session and the
+      // pages it made, so the line that asked can name them; words as text bind nothing (desktop 2026-09-18: a call
+      // heard a site's ending as text and could not name the page it named, since the address stood in no edge).
       const requester = this.#requester(origin.parent)
       const heard = requester !== undefined && !requester.equals(main) && this.#open(world, requester)
       const title = typeof argument["request"] === "string" && argument["request"].trim() !== "" ? argument["request"].trim().slice(0, 80) : routine
@@ -114,7 +120,7 @@ export class Sessions {
         ...(requester === undefined ? {} : { requester: reference(requester) }), ...(text === undefined ? { failed: true } : { text }) })
       await world.publish(SESSIONS_VIA, head => this.#records.at(head).has(id) ? undefined : {
         value,
-        ...(heard ? { effect: { kind: "input" as const, to: requester!, content: [{ kind: "text" as const, text: text ?? "The task ended without a result." }],
+        ...(heard ? { effect: { kind: "input" as const, to: requester!, content: [{ kind: "data" as const, address: value, mediaType: "application/json" }],
           options: { source: "machine", origin: { via: SESSIONS_VIA, from: reference(session.sessid) } } } } : {}),
       })
       this.#logger?.info("task.delivered", { routine, session: id, ...(requester === undefined ? {} : { requester: requester.toString(), heard }), ...(text === undefined ? { failed: true } : { characters: text.length }) })

@@ -9,7 +9,7 @@ import { feedRows, workStatus } from "./feed-rows.ts"
 import { Typing } from "./typing.tsx"
 import { color, layout, themedStyles } from "./theme"
 import type { MachineHandle } from "./use-machine.ts"
-import type { WireJson } from "../../../server/wire.ts"
+import type { WireJson, WireMessage } from "../../../server/wire.ts"
 import { screenReport } from "./screen-report.ts"
 
 const TAIL_GAP = 64
@@ -97,6 +97,10 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
     if (contentOffset.y < TOP_REACH && !tail) reachOlder(contentSize.height, contentOffset.y)
   }
 
+  // A launch row says what its session is now, not what it was when the row was read: the machine's list stands over
+  // the feed's copy (desktop 2026-09-18: two ended tasks stood as Working, since the feed only grows at its end).
+  const liveSessions = useMemo(() => new Map(machine.sessions.map(session => [session.sessid, session])), [machine.sessions])
+  const current = (message: WireMessage): WireMessage => message.session === undefined ? message : { ...message, session: liveSessions.get(message.session.sessid) ?? message.session }
   const openScreen = (prefix: string): void => {
     const addresses = machine.conversation?.addresses.filter(address => address.startsWith(prefix)) ?? []
     if (addresses.length === 1) onScreen(addresses[0]!)
@@ -122,7 +126,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
         {entries.map(entry => <View key={`${entry.kind}:${entry.id}`} onLayout={pin}>
           {entry.kind === "day"
             ? <DaySeparator label={entry.label} />
-            : <FeedRow message={entry.message} {...(entry.time === undefined ? {} : { time: entry.time })} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession: openSession })} {...(onRecording === undefined ? {} : { onRecording })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />}
+            : <FeedRow message={current(entry.message)} {...(entry.time === undefined ? {} : { time: entry.time })} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession: openSession })} {...(onRecording === undefined ? {} : { onRecording })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />}
         </View>)}
         {working !== undefined && (onActivity === undefined ? <Typing />
           : <Pressable accessibilityRole="button" accessibilityLabel="What Berry is doing" onPress={onActivity} style={styles.typing}><Typing /></Pressable>)}

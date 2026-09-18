@@ -9,7 +9,7 @@ import { exportBundle } from "../memory/bundle.ts"
 import { edgeSet } from "../memory/block.ts"
 import type { Address } from "../memory/address.ts"
 import type { Context, Generation } from "../model.ts"
-import type { Json } from "../utils/json.ts"
+import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import { contextDescriptorData, readContextDescriptor, toolDefinitionAddress } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { appendContent } from "../processor/record.ts"
@@ -37,10 +37,15 @@ export const launched = (context: Context): string[] => [...words(context).match
 /** Whether a session's result reached this line as the host's delivery. */
 export const heardResult = (context: Context): boolean =>
   context.messages.some(message => message.role === "user" && "source" in message && message.source === "machine" && message.origin?.via === SESSIONS_VIA)
-/** The results delivered to this line, their words. */
+/** The results delivered to this line, their words: the machine value's text, the same value the main line gets. */
 export const heardResults = (context: Context): string[] =>
   context.messages.flatMap(message => message.role === "user" && "source" in message && message.source === "machine" && message.origin?.via === SESSIONS_VIA
-    ? message.content.flatMap(part => part.kind === "text" ? [part.text] : []) : [])
+    ? message.content.flatMap(part => {
+      if (part.kind === "text") return [part.text]
+      if (part.kind !== "data" || part.mediaType !== "application/json") return []
+      const value = decodeJson(part.data)
+      return isJsonObject(value) && typeof value["text"] === "string" ? [value["text"]] : []
+    }) : [])
 /** Whether another computation's message stands in the window. */
 export const messaged = (context: Context): boolean =>
   context.messages.some(message => message.role === "user" && message.content.some(part => part.kind === "text" && part.text.startsWith("Message from another computation")))

@@ -1,6 +1,6 @@
 import { errorMessage } from "../../../utils/errors.cjs"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import type { NoticesPage, StatePage, UsagePage, WireContext, WireConversation, WireInputPart, WireJson, WireBrowser, WireRecording } from "../../../server/wire.ts"
+import type { NoticesPage, StatePage, UsagePage, WireContext, WireConversation, WireInputPart, WireJson, WireBrowser, WireRecording, WireSession } from "../../../server/wire.ts"
 import { Api } from "./api.ts"
 import { attentive, subscribeAttention } from "./attention"
 import { HEARTBEAT_TIMEOUT_MS } from "../../../server/wire.ts"
@@ -35,6 +35,9 @@ export type MachineHandle = Readonly<{
   browsers: readonly WireBrowser[]
   /** The machine's recordings at the head, newest first: what the Berry card lists and a chip opens. */
   recordings: readonly WireRecording[]
+  /** The machine's sessions as they stand now, status and title: the open ones the Berry card lists, and what a
+   * launch row in the feed says of its session, since the feed's own copy is as old as its reading. */
+  sessions: readonly WireSession[]
   error: string | undefined
   data(address: string): string
   linkPreview: Api["linkPreview"]
@@ -58,6 +61,7 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
   const loading = useRef(false)
   const [browsers, setBrowsers] = useState<readonly WireBrowser[]>([])
   const [recordings, setRecordings] = useState<readonly WireRecording[]>([])
+  const [sessions, setSessions] = useState<readonly WireSession[]>([])
   const [live, setLive] = useState(false)
   const [error, setError] = useState<string>()
   const refreshNumber = useRef(0)
@@ -74,6 +78,7 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
           hold(undefined)
           setBrowsers([])
           setRecordings([])
+          setSessions([])
         }
         return
       }
@@ -84,11 +89,13 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
       const nextState = await api.state()
       const nextBrowsers = await api.browsers()
       const nextRecordings = await api.recordings()
+      const nextSessions = await api.sessions()
       if (number !== refreshNumber.current) return
       if (before.generation !== nextState.generation || before.head !== nextState.head || page.head !== nextState.head) return
       setState(nextState)
       setBrowsers(nextBrowsers)
       setRecordings(nextRecordings)
+      setSessions(nextSessions)
       setContext(nextContext)
       hold(joinFeed(window, page, window === undefined ? "tail" : "newer"))
       setError(undefined)
@@ -220,6 +227,7 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
     usage: () => api.usage(),
     browsers,
     recordings: [...recordings].sort((a, b) => (b.began ?? "").localeCompare(a.began ?? "")),
+    sessions,
     error: error ?? state.failure,
     data: (address) => api.data(address),
     linkPreview: api.linkPreview,

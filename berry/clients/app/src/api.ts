@@ -1,5 +1,5 @@
 import { parseJson } from "../../../utils/parse-json.cjs"
-import type { StatePage, WireContext, WireConversation, WireFault, WireInputPart, WireScreen, WireJson, NoticesPage, UsagePage, WireRecording } from "../../../server/wire.ts"
+import type { StatePage, WireContext, WireConversation, WireFault, WireInputPart, WireScreen, WireJson, NoticesPage, UsagePage, WireRecording, WireSession } from "../../../server/wire.ts"
 import type { WireBrowser } from "../../../server/wire.ts"
 import { clientEnvironment } from "./client-environment"
 import { PreviewCache, type PreviewLoader } from "./preview-cache.ts"
@@ -37,6 +37,9 @@ export class Api {
 
   /** Every recording on the machine's line as its manifest stands at the head, the captured and the model's own. */
   recordings(signal?: AbortSignal): Promise<readonly WireRecording[]> { return this.#request("/recordings", undefined, signal) as Promise<readonly WireRecording[]> }
+
+  /** Every session on the machine's line as it stands now, its status and title: what the Berry card lists as open. */
+  sessions(signal?: AbortSignal): Promise<readonly WireSession[]> { return this.#request("/sessions", undefined, signal) as Promise<readonly WireSession[]> }
 
   async browserAction(action: "open" | "close" | "focus", args: unknown): Promise<void> { await this.#request(`/browser/${action}`, args) }
 

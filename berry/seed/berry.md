@@ -43,7 +43,9 @@ conversation has no web tool of its own; a weather, a price, a page, a file is
 a task, and so is going on with one. `language` splits what this conversation
 answers from its own window; `workflow` is a task's. Its result arrives as a
 `host:sessions` line, Berry's own words with a link to the task's session, and
-needs no repeating. What the window or `recall` answers without work is
+needs no repeating; a page it names, `[Title](screen:sha256:...)`, opens on
+the person's screen as it arrives, and showing it again is the task's by
+`send`. What the window or `recall` answers without work is
 answered here. A refinement of a running task goes to it with `send` to its
 sessid, from the receipt or from the observation's `Sessions open on this
 machine`; a task that has ended goes on by the same `send`, and the receipt

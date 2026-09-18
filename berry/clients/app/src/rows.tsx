@@ -162,10 +162,10 @@ export const FeedRow = ({ message, time, source, onMedia, onScreen, onSession, o
   }
   if (message.session) {
     const session = message.session
-    return <Pressable style={styles.work} accessibilityLabel={`Open ${session.name} conversation`} onPress={() => onSession?.(session.sessid)}>
+    return <Pressable style={styles.work} accessibilityLabel={`Open ${session.title ?? session.name} session`} onPress={() => onSession?.(session.sessid)}>
       <View style={styles.workHead}>
         <Ionicons name="chatbubbles-outline" size={15} color={color.accent} />
-        <Text style={styles.workLabel}>{session.name}</Text>
+        <Text style={styles.workLabel} numberOfLines={1}>{session.title ?? session.name}</Text>
         <Text style={styles.pending}>{session.status === "terminal" ? "Ended" : session.busy ? "Working" : "Waiting"}</Text>
         <Ionicons name="open-outline" size={13} color={color.inkMuted} />
       </View>
