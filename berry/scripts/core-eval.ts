@@ -70,7 +70,7 @@ const cases: readonly Case[] = [
       assert.equal(readContextDescriptor(memory, root).name, "main")
       assert.equal(closure(memory, root).length, 57, "nineteen descriptors and their systems plus the nineteen tool definitions the seed names")
       const processor = new Processor(memory, { resultBytes })
-      assert.deepEqual(processor.compile(processor.origin(root, unit(memory))).tools.map((tool) => tool.name), ["compact", "language", "workflow", "load", "store", "history", "diff", "referrers", "call"])
+      assert.deepEqual(processor.compile(processor.origin(root, unit(memory))).tools.map((tool) => tool.name), ["compact", "language", "load", "store", "history", "diff", "referrers", "call"])
     },
   },
   {

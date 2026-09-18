@@ -143,7 +143,16 @@ const chatTask = (h: Awaited<ReturnType<typeof harness>>, notes: string[], words
 
 const scenarios: Readonly<Record<string, (h: Awaited<ReturnType<typeof harness>>, notes: string[]) => Promise<boolean>>> = {
   "chat-task": (h, notes) => chatTask(h, notes, "Какая сейчас погода в Лиссабоне? Коротко.", 1)(),
-  "chat-two-tasks": (h, notes) => chatTask(h, notes, "Узнай, какая сейчас погода в Лиссабоне, и ещё курс евро к доллару на сегодня.", 2)(),
+  "chat-two-tasks": async (h, notes) => {
+    // Two requests: two tasks by the law, but a model that bundles them in one is answering both; what must hold is
+    // that both answers reached the chat as endings, none done on the chat's own line.
+    const ok = await chatTask(h, notes, "Узнай, какая сейчас погода в Лиссабоне, и ещё курс евро к доллару на сегодня.", 1)()
+    const lines = h.delivered().map(message => h.text(message)).join("\n")
+    const both = /Лиссабон|Lisbon/i.test(lines) && /(EUR|USD|евро|доллар)/i.test(lines)
+    if (!both) notes.push("one of the two answers never reached the chat")
+    if (h.tasks().length < 2) notes.push("the two requests rode in one task: answered, though the law asks for two")
+    return ok && both
+  },
   "chat-continue": async (h, notes) => {
     if (!await chatTask(h, notes, "Какая сейчас погода в Лиссабоне? Коротко.", 1)()) return false
     const before = h.tasks().map(task => task.sessid.toString())

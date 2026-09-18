@@ -22,7 +22,9 @@ test("acceptance is shared seed source; its clean frame reads addressed inputs a
   const memory = volatileMemory()
   const root = importBundle(memory, compileSeed(source, "main", seedOffer(source)))
   const shell = readContextDescriptor(memory, root)
-  const routines = routinesOf(memory, shell)
+  // language is the chat's own; workflow is the task's, the program the chat launches for work.
+  const taskProgram = readContextDescriptor(memory, memory.get(shell.system)!.edges.find(address => readContextDescriptor(memory, address).name === "task")!)
+  const routines = [...routinesOf(memory, shell), ...routinesOf(memory, taskProgram)]
   const reading = memory.get(shell.system)!.edges.find(address => readContextDescriptor(memory, address).name === "routine-work")!
   const focused = readContextDescriptor(memory, reading).tools
   for (const name of ["acceptance", "diagnose", "counterexample", "replan"]) {
@@ -73,7 +75,8 @@ test("production Composition boots the complete shell seed and shared routine te
     const source = readSource(new URL("../seed", import.meta.url).pathname)
     assert.match(context.system, /available skills/)
     assert.doesNotMatch(context.system, /# focused routines/)
-    for (const name of ["language", "workflow", "compact", "build"]) assert.ok(context.tools.some(tool => tool.name === name), name)
+    for (const name of ["language", "compact", "build", "launch", "send"]) assert.ok(context.tools.some(tool => tool.name === name), name)
+    assert.ok(!context.tools.some(tool => tool.name === "workflow"), "work is a task's: the chat launches tasks and runs no workflow of its own")
     for (const name of ["acceptance", "diagnose", "counterexample", "replan", "exec", "read_file", "write_file", "edit_file"]) assert.ok(!context.tools.some(tool => tool.name === name), `${name} is deferred`)
     const restored = volatileMemory()
     const head = importBundle(restored, composition.world.export())

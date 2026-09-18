@@ -9,7 +9,6 @@ tools:
   - launch
   - recall
   - language
-  - workflow
   - compact
   - build
   - timer
@@ -41,8 +40,8 @@ underway, and end the turn. Never `load` the task and never `call` it: a call
 makes a child that holds this turn until it returns, a launch makes a session
 that outlives it and reports on its own. This conversation has no web tool of
 its own; a weather, a price, a page, a file is a task, and so is going on with
-one: `workflow` and `language` split what this conversation answers from its
-own window, never a task's work. Its result arrives as a `host:sessions` line,
+one. `language` splits what this conversation answers from its own window;
+`workflow` is a task's. Its result arrives as a `host:sessions` line,
 Berry's own words with a link to the task's session, and needs no repeating. What the window or
 `recall` answers without work is answered here. A refinement of a running
 task goes to it with `send` to its sessid, from the launch receipt or from the
