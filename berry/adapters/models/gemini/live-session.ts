@@ -12,8 +12,9 @@ type Options = LiveOptions & Readonly<{ key: string; model: string; endpoint?: s
 type Pending = { resolve: (generation: Generation) => void; reject: (error: Error) => void }
 type Recovery = { since: number; attempt: number; timer: ReturnType<typeof setTimeout> | undefined; error: Error }
 const MAX_OUTPUT = 8_388_608
-/** Thirty seconds of the room's sound at 16 kHz mono PCM16: what a manual turn replays at most. */
+/** Thirty seconds of the room's sound at 16 kHz mono PCM16, and at most this many lines: what a manual turn is given. */
 const ROOM_BYTES = 960_000
+const ROOM_LINES = 24
 /** A close the provider chose for this session's own request (protocol, policy, size, private 4xxx codes) cannot
  * be answered by reconnecting; every other loss (network, going away, internal error) is retried. */
 const FINAL_FAULT = /^gemini_ws_(1002|1003|1007|1008|1009|1010|4\d{3})$/
@@ -68,8 +69,9 @@ export class GeminiLiveSession implements LiveSession {
   #automatic = false
   /** Manual turns: the newest addressed input the last turn answered; a generation with a newer one takes a turn. */
   #turnMark: string | undefined
-  /** Manual turns: the room's sound since the last turn, utterance by utterance, replayed inside the next turn. */
-  #room: Uint8Array[] = []
+  /** Manual turns: what the room said since the last turn, utterance by utterance, given to the next turn: the words
+   * that take the turn as their own sound, every other voice as labelled text. */
+  #room: Readonly<{ speaker: LiveSpeaker; text: string; audio?: Uint8Array }>[] = []
   #roomBytes = 0
   /** Manual turns: an activity opened early by an interruption, which the next turn closes instead of opening its own. */
   #activityOpen = false
@@ -140,12 +142,11 @@ export class GeminiLiveSession implements LiveSession {
   async spoken(text: string, speaker: LiveSpeaker, audio?: Uint8Array): Promise<void> {
     this.#assertOpen()
     if (this.#options.turns !== "manual") throw new Error("Gemini live session takes its turns automatically")
-    if (audio !== undefined && audio.byteLength > 0 && audio.byteLength % 2 === 0) {
-      // The room's recent sound, bounded: the oldest utterances leave first.
-      this.#room.push(audio.slice())
-      this.#roomBytes += audio.byteLength
-      while (this.#roomBytes > ROOM_BYTES && this.#room.length > 1) { const oldest = this.#room.shift()!; this.#roomBytes -= oldest.byteLength }
-    }
+    const sound = audio !== undefined && audio.byteLength > 0 && audio.byteLength % 2 === 0 ? audio.slice() : undefined
+    // The room's recent words with their sound, bounded: the oldest leave first.
+    this.#room.push({ speaker, text, ...(sound === undefined ? {} : { audio: sound }) })
+    this.#roomBytes += sound?.byteLength ?? 0
+    while ((this.#roomBytes > ROOM_BYTES || this.#room.length > ROOM_LINES) && this.#room.length > 1) { const oldest = this.#room.shift()!; this.#roomBytes -= oldest.audio?.byteLength ?? 0 }
     let address: string
     try { address = await this.#options.onInput(text, speaker) } catch { this.#dropped += 1; return }
     if (this.#ended) throw this.#ended
@@ -162,12 +163,19 @@ export class GeminiLiveSession implements LiveSession {
     this.#activityOpen = true
   }
 
-  /** The turn's own sound: everything the room said since the last turn, inside the activity, the last words last. */
+  /** What the turn answers: the person's words, and the words that took the turn, as their own sound; everything
+   * else the room said since the last turn as labelled text before them, context the model reads and never mistakes
+   * for the person (desktop 2026-09-18: twenty seconds of a video's English replayed before a Russian question, and
+   * the model answered that it had not caught it). */
   #replay(): void {
-    for (const utterance of this.#room) {
-      for (let at = 0; at < utterance.byteLength; at += 32_000) {
-        this.#wire!.input({ audio: { mimeType: "audio/pcm;rate=16000", data: Buffer.from(utterance.subarray(at, Math.min(at + 32_000, utterance.byteLength))).toString("base64") } })
-      }
+    const last = this.#room.length - 1
+    for (const [at, said] of this.#room.entries()) {
+      const turn = (at === last || said.speaker === "owner") && said.audio !== undefined
+      if (turn) {
+        for (let offset = 0; offset < said.audio!.byteLength; offset += 32_000) {
+          this.#wire!.input({ audio: { mimeType: "audio/pcm;rate=16000", data: Buffer.from(said.audio!.subarray(offset, Math.min(offset + 32_000, said.audio!.byteLength))).toString("base64") } })
+        }
+      } else this.#wire!.input({ text: `${said.speaker === "owner" ? "The person" : said.speaker === "other" ? "Someone else in the room" : "A voice in the room"} said: ${said.text}` })
     }
     this.#room = []
     this.#roomBytes = 0

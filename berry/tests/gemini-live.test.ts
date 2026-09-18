@@ -87,8 +87,10 @@ test("manual turns: the provider's own activity detection and transcription are 
   const reply = session.generate(context([input("speech-1", "the legend of StarCraft"), input("speech-2", "Are you there?")]))
   const start = await f.next("realtimeInput")
   assert.ok(start.event.realtimeInput.activityStart, "the owner's turn opens")
-  const heard = [await f.next("realtimeInput"), await f.next("realtimeInput"), await f.next("realtimeInput")].map(message => Buffer.from(message.event.realtimeInput.audio.data, "base64"))
-  assert.deepEqual(heard.map(chunk => [chunk.byteLength, chunk[0]]), [[4000, 7], [32_000, 9], [4000, 9]], "the turn replays the room's sound since the last turn, other voices first, in bounded pieces")
+  const said = await f.next("realtimeInput")
+  assert.equal(said.event.realtimeInput.text, "Someone else in the room said: the legend of StarCraft", "another voice's words come first as labelled text, never as sound the model could take for the person's")
+  const heard = [await f.next("realtimeInput"), await f.next("realtimeInput")].map(message => Buffer.from(message.event.realtimeInput.audio.data, "base64"))
+  assert.deepEqual(heard.map(chunk => [chunk.byteLength, chunk[0]]), [[32_000, 9], [4000, 9]], "the person's words are the turn's own sound, in bounded pieces")
   const end = await f.next("realtimeInput")
   assert.ok(end.event.realtimeInput.activityEnd, "and closes")
   // The owner is speaking, known early: the activity opens at once, which stops the model; the turn then closes it.
