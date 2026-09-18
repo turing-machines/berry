@@ -56,6 +56,10 @@ export type Event =
   | (Readonly<{ kind: "input"; predecessor: Address; content: Content; contentAddress?: Address }> & InputOptions)
   | Readonly<{ kind: "observation"; predecessor: Address; value: Address }>
   | Readonly<{ kind: "base"; predecessor: Address; value: Address }>
+  /** A fold of the window's projection: the named results stand in the window as their first `head` characters and
+   * their address from here on, the record keeping every byte; `by` names the mechanism that decided (data, so a
+   * replay reads the cause), never the rule's spelling of the day. */
+  | Readonly<{ kind: "fold"; predecessor: Address; entries: readonly Readonly<{ request: Address; slot: number; head: number }>[]; by: string }>
   | Readonly<{ kind: "context"; predecessor: Address; target: Address }>
   /** the cut rests: a rejected generation's words that streamed before a cut stand as data at value, never as a decision. */
   | Readonly<{ kind: "rejection"; predecessor: Address; reason: string; cause?: string; value?: Address; usage?: Usage }>
@@ -77,6 +81,7 @@ const eventEdges = (event: Event): readonly Address[] => {
     case "input": values = [event.predecessor, ...(event.contentAddress === undefined ? contentEdges(event.content) : [event.contentAddress])]; break
     case "observation": values = [event.predecessor, event.value]; break
     case "base": values = [event.predecessor, event.value]; break
+    case "fold": values = [event.predecessor, ...event.entries.map((entry) => entry.request)]; break
     case "context": values = [event.predecessor, event.target]; break
     case "rejection": values = event.value === undefined ? [event.predecessor] : [event.predecessor, event.value]; break
     case "output": values = [event.predecessor, ...(event.contentAddress === undefined ? [] : [event.contentAddress]), ...event.items.flatMap((item) => isInvocation(item) ? [item.tool, item.argument] : event.contentAddress === undefined ? contentEdges([item]) : [])]; break
@@ -117,6 +122,7 @@ const eventJson = (event: Event, edges: readonly Address[]): Json => {
     case "input": return { event: "input", predecessor: edge(event.predecessor), content: event.contentAddress === undefined ? event.content.map((part) => contentJson(part, edge)) : edge(event.contentAddress), ...inputOptions(event) }
     case "observation": return { event: "observation", predecessor: edge(event.predecessor), value: edge(event.value) }
     case "base": return { event: "base", predecessor: edge(event.predecessor), value: edge(event.value) }
+    case "fold": return { event: "fold", predecessor: edge(event.predecessor), entries: event.entries.map((entry) => ({ request: edge(entry.request), slot: entry.slot, head: entry.head })), by: event.by }
     case "context": return { event: "context", predecessor: edge(event.predecessor), target: edge(event.target) }
     case "rejection": return { event: "rejection", predecessor: edge(event.predecessor), reason: event.reason, ...(event.cause === undefined ? {} : { cause: event.cause }), ...(event.value === undefined ? {} : { value: edge(event.value) }), ...usage }
     case "output": {
@@ -200,6 +206,12 @@ const parseEvent = (value: Json, edges: readonly Address[], get: (address: Addre
   }) }
   if (kind === "observation") return { kind, predecessor: edgeAt(edges, event["predecessor"], "observation predecessor"), value: edgeAt(edges, event["value"], "observation value") }
   if (kind === "base") return { kind, predecessor: edgeAt(edges, event["predecessor"], "base predecessor"), value: edgeAt(edges, event["value"], "base value") }
+  if (kind === "fold" && Array.isArray(event["entries"]) && typeof event["by"] === "string" && event["by"] !== "") {
+    return { kind, predecessor: edgeAt(edges, event["predecessor"], "fold predecessor"), by: event["by"], entries: Object.freeze(event["entries"].map((value) => {
+      const entry = jsonObject(value, "fold entry")
+      return Object.freeze({ request: edgeAt(edges, entry["request"], "fold request"), slot: natural(entry["slot"], "fold slot"), head: natural(entry["head"], "fold head") })
+    })) }
+  }
   if (kind === "context") return { kind, predecessor: edgeAt(edges, event["predecessor"], "context predecessor"), target: edgeAt(edges, event["target"], "context target") }
   if (kind === "rejection" && typeof event["reason"] === "string") {
     return { kind, predecessor: edgeAt(edges, event["predecessor"], "rejection predecessor"), reason: event["reason"], ...(typeof event["cause"] === "string" ? { cause: event["cause"] } : {}), ...(event["value"] === undefined ? {} : { value: edgeAt(edges, event["value"], "rejection value") }), ...parseUsage(event["usage"]) }

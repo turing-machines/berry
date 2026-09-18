@@ -1,6 +1,6 @@
-import { Logger, type WireSink } from "../../utils/log.ts"
+import { Logger, type WireRecord, type WireSink } from "../../utils/log.ts"
 import { errorMessage } from "../../utils/errors.cjs"
-import type { Context, Generation } from "../../model.ts"
+import type { Context, Decided, Generation } from "../../model.ts"
 import { contextInstructions } from "../../model.ts"
 
 type Options = Readonly<{
@@ -38,25 +38,10 @@ export type GenerationExchange = Readonly<{
   usage?: Readonly<{ inputTokens: number; outputTokens: number; totalTokens?: number | undefined; cachedTokens?: number | undefined; reasoningTokens?: number | undefined }> | undefined
 }>
 
-export const observeGeneration = async (
-  options: Options,
-  run: (fetch: typeof globalThis.fetch, log: Logger) => Promise<Readonly<{ exchange: GenerationExchange; generation: Generation }>>,
-): Promise<Generation> => {
-  const { context, signal } = options
-  const log = (options.log ?? Logger.silent("model")).with({ provider: options.provider, model: options.model, request: context.request, turn: context.messages.length })
-  const started = performance.now()
-  let attempts = 0
-  log.debug("model.generate.begin", () => ({
-    messages: context.messages.length,
-    tools: context.tools.length,
-    visibleAddresses: context.addresses.length,
-    continuationBytes: context.messages.reduce((sum, message) => sum + (message.role === "assistant" ? message.continuation?.data.length ?? 0 : 0), 0),
-    textBytes: Buffer.byteLength(contextInstructions(context)) + context.messages.reduce((sum, message) => sum + message.content.reduce((bytes, part) => bytes + (part.kind === "text" ? Buffer.byteLength(part.text) : 0), 0), 0),
-    dataBytes: context.messages.reduce((sum, message) => sum + message.content.reduce((bytes, part) => bytes + (part.kind === "data" ? part.data.length : 0), 0), 0),
-  }))
-  const exchange = { provider: options.provider, model: options.model, request: context.request, turn: context.messages.length }
-  const fetch: typeof globalThis.fetch = async (input, init) => {
-    const attempt = ++attempts
+/** The transport seen once for every road: each attempt's bytes out, status and timing in the log, the bodies in the
+ * wire directory when one is open, a failure by its allowlisted name. */
+const observedFetch = (options: Pick<Options, "fetch" | "wire" | "signal">, exchange: Pick<WireRecord, "provider" | "model" | "request" | "turn">, log: Logger, count: () => number): typeof globalThis.fetch => async (input, init) => {
+    const attempt = count()
     const began = performance.now()
     const requestBody = typeof init?.body === "string" ? init.body : ""
     log[attempt === 1 ? "debug" : "warn"](attempt === 1 ? "model.http.begin" : "model.http.retry", () => ({ attempt, ...(typeof init?.body === "string" ? { requestBytes: Buffer.byteLength(init.body) } : {}) }))
@@ -78,11 +63,30 @@ export const observeGeneration = async (
       }
       return response
     } catch (error) {
-      log[signal?.aborted === true ? "info" : "warn"]("model.http.failed", { attempt, ms: performance.now() - began, ...modelError(error) })
+      log[options.signal?.aborted === true ? "info" : "warn"]("model.http.failed", { attempt, ms: performance.now() - began, ...modelError(error) })
       options.wire?.capture({ ...exchange, attempt, requestBody, error: errorMessage(error) })
       throw error
     }
   }
+
+export const observeGeneration = async (
+  options: Options,
+  run: (fetch: typeof globalThis.fetch, log: Logger) => Promise<Readonly<{ exchange: GenerationExchange; generation: Generation }>>,
+): Promise<Generation> => {
+  const { context, signal } = options
+  const log = (options.log ?? Logger.silent("model")).with({ provider: options.provider, model: options.model, request: context.request, turn: context.messages.length })
+  const started = performance.now()
+  let attempts = 0
+  log.debug("model.generate.begin", () => ({
+    messages: context.messages.length,
+    tools: context.tools.length,
+    visibleAddresses: context.addresses.length,
+    continuationBytes: context.messages.reduce((sum, message) => sum + (message.role === "assistant" ? message.continuation?.data.length ?? 0 : 0), 0),
+    textBytes: Buffer.byteLength(contextInstructions(context)) + context.messages.reduce((sum, message) => sum + message.content.reduce((bytes, part) => bytes + (part.kind === "text" ? Buffer.byteLength(part.text) : 0), 0), 0),
+    dataBytes: context.messages.reduce((sum, message) => sum + message.content.reduce((bytes, part) => bytes + (part.kind === "data" ? part.data.length : 0), 0), 0),
+  }))
+  const exchange = { provider: options.provider, model: options.model, request: context.request, turn: context.messages.length }
+  const fetch = observedFetch(options, exchange, log, () => ++attempts)
   try {
     const { exchange, generation } = await run(fetch, log)
     log[generation.finishReason === "limit" ? "warn" : "info"]("model.generate.end", () => ({
@@ -101,6 +105,41 @@ export const observeGeneration = async (
     return generation
   } catch (error) {
     log[signal?.aborted === true ? "info" : "warn"](signal?.aborted === true ? "model.generate.cancelled" : "model.generate.failed", { ms: performance.now() - started, attempts, ...modelError(error) })
+    throw error
+  }
+}
+
+type DecisionOptions = Readonly<{
+  provider: string
+  model: string
+  /** The frame's request the decision serves, when one does; the wire files the exchange under it. */
+  request?: string
+  questions: number
+  stateBytes: number
+  fetch: typeof globalThis.fetch
+  log?: Logger
+  wire?: WireSink
+  signal?: AbortSignal
+}>
+
+/** One decision, observed as a generation is: the call's size in, the road's identity and count out, every attempt's
+ * transport in between, so a fold reads decisions and generations from the same lines. */
+export const observeDecision = async (
+  options: DecisionOptions,
+  run: (fetch: typeof globalThis.fetch, log: Logger) => Promise<Readonly<{ id?: string | undefined; decided: Decided }>>,
+): Promise<Decided> => {
+  const log = (options.log ?? Logger.silent("model")).with({ provider: options.provider, model: options.model })
+  const started = performance.now()
+  let attempts = 0
+  log.debug("model.decide.begin", { questions: options.questions, stateBytes: options.stateBytes })
+  const fetch = observedFetch(options, { provider: options.provider, model: options.model, request: options.request ?? "decision", turn: options.questions }, log, () => ++attempts)
+  try {
+    const { id, decided } = await run(fetch, log)
+    log.info("model.decide.end", () => ({ ms: performance.now() - started, attempts, ...(id === undefined ? {} : { decisionId: id }), answers: Object.keys(decided.answers).length,
+      ...(decided.usage === undefined ? {} : { usage: { inputTokens: decided.usage.input, outputTokens: decided.usage.output } }) }))
+    return decided
+  } catch (error) {
+    log[options.signal?.aborted === true ? "info" : "warn"](options.signal?.aborted === true ? "model.decide.cancelled" : "model.decide.failed", { ms: performance.now() - started, attempts, ...modelError(error) })
     throw error
   }
 }

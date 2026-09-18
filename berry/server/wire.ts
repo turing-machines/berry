@@ -129,6 +129,7 @@ export type WireTraceEvent =
   | Readonly<{ kind: "input"; predecessor: string; content: readonly WireTraceContentItem[]; contentAddress?: string; source?: "machine"; origin?: Readonly<{ via: string; from?: string }>; wake?: false }>
   | Readonly<{ kind: "observation"; predecessor: string; value: string }>
   | Readonly<{ kind: "base"; predecessor: string; value: string }>
+  | Readonly<{ kind: "fold"; predecessor: string; by: string; entries: readonly Readonly<{ request: string; slot: number; head: number }>[] }>
   | Readonly<{ kind: "context"; predecessor: string; target: string }>
   | Readonly<{ kind: "rejection"; predecessor: string; reason: string }>
   | Readonly<{ kind: "output"; predecessor: string; items: readonly WireTraceItem[]; contentAddress?: string; continuation?: WireTraceContentItem; source?: "machine"; awaitInput?: true }>

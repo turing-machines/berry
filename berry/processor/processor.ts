@@ -256,13 +256,29 @@ export class Processor {
     return next
   }
 
+  /** A fold of the window: the named results stand as their heads and addresses from here on. A projection change,
+   * like a base move: it changes what the window shows, never what the record holds or who owns an invocation. */
+  fold(head: Address, entries: readonly Readonly<{ request: Address; slot: number; head: number }>[], by: string): Address {
+    if (this.status(head) === "waiting") throw new Error("a fold requires a ready computation or a returned computation")
+    if (entries.length === 0) throw new Error("a fold names at least one result")
+    const next = appendEvent(this.#memory, { kind: "fold", predecessor: head, entries, by })
+    this.compile(next)
+    return next
+  }
+
   /** Host scheduling uses the same invocation lowering as a Model response,
    * with its actual authorship retained in the execution record. */
   invoke(head: Address, tool: Address, argument: Address): Address {
+    return this.invokeBatch(head, [{ tool, argument }])
+  }
+
+  /** Several host invocations in one output, launched together as a model's batch is. */
+  invokeBatch(head: Address, calls: readonly Readonly<{ tool: Address; argument: Address }>[]): Address {
     const state = this.execution(head)
     if (state.status !== "ready" && !(state.status === "terminal" && state.registers.frame === undefined)) throw new Error("invocation requires a ready computation or a returned root")
-    if (this.#tools.addressed(tool) === undefined) readContextDescriptor(this.#memory, tool)
-    return this.#output(head, [{ kind: "invoke", tool, argument }], {}, "machine")
+    if (calls.length === 0) throw new Error("an invocation batch names at least one call")
+    for (const call of calls) if (this.#tools.addressed(call.tool) === undefined) readContextDescriptor(this.#memory, call.tool)
+    return this.#output(head, calls.map(call => ({ kind: "invoke" as const, tool: call.tool, argument: call.argument })), {}, "machine")
   }
 
   registers(head: Address, read: EventReader = eventReader(this.#memory)) {

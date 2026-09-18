@@ -150,6 +150,9 @@ for (const file of modelAdapters) {
       || target === `${models}model-diagnostics.ts` || target === `${models}generation-cuts.ts` || target === "openai" || target.startsWith("openai/")
       || (file.endsWith("responses-model.ts") && ["node:timers/promises", "node:crypto"].includes(target))
     if (file === `${models}minimax/minimax-responses.ts` || file === `${models}xiaomi/mimo-responses.ts`) return target === `${models}responses/responses-dialect.ts`
+    // The decisions road: one HTTP exchange under the same transport observation and backoff as the Responses road.
+    if (file.startsWith(`${models}systemone/`)) return target.startsWith(`${models}systemone/`)
+      || [`${models}model-diagnostics.ts`, `${models}responses/retry-backoff.ts`, "node:timers/promises", "node:crypto"].includes(target)
     return file === `${models}model-diagnostics.ts` && target.startsWith("openai/")
   })
 }

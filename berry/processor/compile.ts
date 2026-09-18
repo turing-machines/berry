@@ -320,6 +320,42 @@ const contextFrame = (memory: Memory, head: Address, read: EventReader) => {
   return { ...frame, address: entry!.address }
 }
 
+/** A result's words and size as the window would show them: a content's text parts and its text or JSON data parts
+ * read from their blocks, a value's own spelling, else the bytes as text; the size counts the data the content names,
+ * since a load's result is a content whose words stand in the block it names. Bounded by `limit` characters. */
+export const resultText = (memory: Memory, value: Address, limit: number): Readonly<{ text: string; bytes: number }> => {
+  const block = memory.get(value)
+  if (block === undefined) return { text: "", bytes: 0 }
+  let bytes = block.data().length
+  const pieces: string[] = []
+  try {
+    for (const part of decodeContent(block)) {
+      if (part.kind === "text") { pieces.push(part.text); continue }
+      const held = memory.get(part.address)
+      bytes += held?.data().length ?? 0
+      if (held !== undefined && (part.mediaType === "text/plain" || part.mediaType === "application/json")) {
+        try { pieces.push(decodeUtf8(held.data())); continue } catch { /* not text after all */ }
+      }
+      pieces.push(`[${part.name === undefined ? part.mediaType : `${part.name}, ${part.mediaType}`}, ${held?.data().length ?? 0} bytes]`)
+    }
+    return { text: pieces.join("\n").slice(0, limit), bytes }
+  } catch { /* a value, not content */ }
+  const held = jsonValue(block)
+  const text = typeof held === "string" ? held : held === undefined ? (() => { try { return decodeUtf8(block.data()) } catch { return "" } })() : jsonText(held)
+  return { text: text.slice(0, limit), bytes }
+}
+
+/** A folded result: its first `head` characters and the plain truth that the rest did not reach the model's eyes in
+ * this window, with its address and size, so load puts it back. The record keeps the whole; the window is a viewport,
+ * as it is for the pictures that scrolled. */
+const foldedProjection = (memory: Memory, result: Extract<Event, { kind: "result" }>, head: number): Readonly<{ content: readonly MessagePart[]; addresses: readonly Address[] }> => {
+  const { text, bytes } = resultText(memory, result.value, Math.max(head, 1))
+  const shown = head > 0 ? text.slice(0, head) : ""
+  const notice = shown === "" ? `[Result folded: ${bytes} bytes stand at ${reference(result.value)}; load reads them.]`
+    : `[Result folded to its first ${shown.length} characters; the whole, ${bytes} bytes, stands at ${reference(result.value)}; load reads it.]`
+  return { content: [{ kind: "text", text: shown === "" ? notice : `${notice}\n${shown}` }], addresses: [result.value] }
+}
+
 const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result" }>, terminal: Address | undefined, caller: string, resultBytes: number, read: EventReader, window?: Window, args?: Json, repeated?: string, loaded?: ReturnType<typeof descriptorView>): Readonly<{ content: readonly MessagePart[]; addresses: readonly Address[] }> => {
   const block = memory.get(result.value)
   if (block === undefined) throw new Error(`tool result does not stand: ${result.value}`)
@@ -545,6 +581,9 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     pending.delete(message.call)
     flush()
   }
+  // The folds since the base: a folded result stands as its head and its address, the record keeping every byte.
+  const folds = new Map<string, number>()
+  for (const { event } of history.slice(base + 1)) if (event.kind === "fold") for (const entry of event.entries) folds.set(requestId(entry.request, entry.slot), entry.head)
   for (let at = base + 1; at < history.length; at += 1) {
     const { address, event } = history[at] as Line[number]
     if (address.equals(state.base)) answers.clear()
@@ -743,9 +782,10 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
         answers.set(call, { value: event.value, answer, times })
       } else answers.set(call, { value: event.value, times })
       const repeated = times === 1 ? undefined : `the same call with the same argument answered with this same value ${times} times in this run`
-      const loaded = terminal === undefined && binding?.definition.name === "load" && window === undefined
+      const folded = folds.get(id)
+      const loaded = terminal === undefined && folded === undefined && binding?.definition.name === "load" && window === undefined
         ? descriptorView(memory, event.value, tools, resultBytes) : undefined
-      const projection = resultProjection(memory, event, terminal, invoked.request, resultBytes, read, window, args, repeated, loaded)
+      const projection = folded === undefined ? resultProjection(memory, event, terminal, invoked.request, resultBytes, read, window, args, repeated, loaded) : foldedProjection(memory, event, folded)
       for (const address of projection.addresses) addresses.add(address.toString())
       const request = read(event.request)
       if (terminal === undefined && !(request.kind === "output" && request.source === "machine")) {

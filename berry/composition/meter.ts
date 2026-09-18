@@ -42,7 +42,7 @@ export class SpendMeter {
    * rate, every output token at the output rate; undefined where the catalog names no price for the model. */
   price(usage: Usage): number | undefined {
     if (usage.model === undefined) return undefined
-    const row = this.#catalog.names("request").map(name => this.#catalog.entry(name)).find(entry => entry.wire === usage.model && entry.price !== undefined)
+    const row = [...this.#catalog.names("request"), ...this.#catalog.decisions()].map(name => this.#catalog.entry(name)).find(entry => entry.wire === usage.model && entry.price !== undefined)
     if (row?.price === undefined) return undefined
     const cached = Math.min(usage.cached ?? 0, usage.input)
     return ((usage.input - cached) * row.price.input + cached * (row.price.cached ?? row.price.input) + usage.output * row.price.output) / 1_000_000

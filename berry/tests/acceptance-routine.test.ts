@@ -84,7 +84,7 @@ test("production Composition boots the complete shell seed and shared routine te
     assert.ok(origin.kind === "origin")
     assert.equal(readContextDescriptor(restored, origin.target).name, "main")
     const system = restored.get(readContextDescriptor(restored, origin.target).system)!
-    assert.equal(system.edges.length, 10, "eight skills and the two summary routines the machine launches; the task stands among the tools")
+    assert.equal(system.edges.length, 10, "eight skills and the two summary routines the machine launches; the task and the fold stand among the tools")
     for (const address of system.edges) {
       const descriptor = readContextDescriptor(restored, address)
       assert.ok(source.has(descriptor.name))

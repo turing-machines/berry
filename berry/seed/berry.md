@@ -10,6 +10,7 @@ tools:
   - recall
   - language
   - compact
+  - fold
   - build
   - timer
   - recording

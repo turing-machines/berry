@@ -1259,6 +1259,32 @@ the adapter receives its saved input-event address and never owns Memory or a he
 An audio transcript whose native input already exists is not replayed as another
 human utterance. Output audio is generated audio, not proof of actual playback.
 
+A row's contract is independent of interaction and modality alike. `contract:
+generation`, the default, is the `Model` port; `contract: decision` is the
+`Decision` port: typed questions over a state, answered with calibrated
+probabilities and no text, the System One wire. `ModelFactory.decide` opens a
+decision row and `create` refuses it; `ModelCatalog.names` lists generation rows
+only and `decisions` the others, so no picker, projection or rate card mistakes
+a decider for a model a frame runs on. The port's data is the contract's:
+`decisionQuestions` admits named, typed, worded questions with bounded options
+(255) and levels (10); `decisionAnswers` admits one answer per question of its
+type, a choice among the options asked, a score within the levels asked, every
+probability a probability, so a road's answer enters the machine checked and
+never by the vendor's promise alone. The decision adapter is one HTTP exchange
+under the same transport observation, backoff and attempts as the Responses
+road, on the router's decisions endpoint or a gateway's base URL; its usage
+rides under the catalog's wire id. The words of a question are a prompt and
+live in the seed, never in code: a program with `questions:` in its frontmatter
+is a program that decides, compiled and linked as any definition (no `tools`,
+no `session`), and its frame runs the same frame path as every other, with one
+difference the composition makes at model selection: a frame of such a program
+gets `decisionFrame`, a `Model` whose one generation asks the questions of the
+Decision port over the frame's argument as the state, the program's words as
+its context, and answers with a stop whose text is the answers as JSON and
+whose usage is the road's. So a decision is an output event and a return like
+any generation's, metered, guarded, replayed and priced by the same laws, and
+the machine and the processor know nothing of decisions.
+
 Call composition supplies a bounded recent conversation as an explicit initial
 argument, derived solely from the standing root and its host-owned voice sessions.
 It includes source events and the snapshot head for ordinary addressed recall;
@@ -1749,6 +1775,34 @@ Context compilation is not Memory and creates no Blocks. Recompiling the same he
 yields the same context.
 
 ### Compaction through ordinary frames and base
+
+Compaction is one abstract mechanism with three bodies, composed in an order
+and tried as a ladder: a change of the window's projection that shrinks it
+without rewriting the record. The summary moves the base behind a note the
+model wrote, the lossy body and the model's own. A fold names results that stand
+in the window as their first characters and their address from here on, a
+`fold` event of the record beside `base`, so `load` brings any folded result
+back whole and a restart derives the same window; the pictures scroll was the
+first fold. The rule alone (`AlgorithmicCompaction`) folds every result older
+than the newest generations and larger than a bound, free and blind, its name in
+the event's `by`. A decision model (`DecisionCompaction`) is asked the seed's
+`fold` program's two questions once per candidate, whether the call still
+matters and whether its result must still stand verbatim, in one machine batch
+of decision frames, and the answers are adopted as one fold that keeps what
+matters whole, folds the rest to its head or its address, and folds the answers
+themselves, so the window keeps none of the bookkeeping. The laws are one for
+every body (`processor/compaction.ts`): a compactor never compacts its own
+frame, a running compactor is waited for, a delivered outcome is adopted whether
+or not the window presses, each mechanism has one attempt per base and one more
+at the wall after the frame's own work, a frame is started only under a clock
+that covers it, and the dearest body stands last. A fold's attempt is spent by
+the results it saw, not by the base: every new result is new matter for the rule
+or the decision. A candidate is asked about once per base, and the rule does not
+overrule a sighted judgment: what a decision kept stands until the summary, the
+model's own, lets it go. The composition orders them: the decision fold where
+the seed and the catalog offer it, then the rule, then the summary. Machine
+executes a proposal as a fold write, a base write or a frame's launch, and never
+decides.
 
 Composition may select a compaction descriptor Address from the imported root
 closure. The Node seed includes `compact` as an ordinary zero-argument routine.

@@ -1,7 +1,7 @@
 import { decodeJson, encodeJson, isJsonObject, jsonObject } from "../utils/json.ts"
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import type { ToolDefinition } from "../model.ts"
+import { decisionQuestions, type DecisionQuestions, type ToolDefinition } from "../model.ts"
 import { decodeText } from "./text.ts"
 import { schemaDefinition } from "../utils/schema.ts"
 import type { Json } from "../utils/json.ts"
@@ -21,15 +21,19 @@ export type ContextDescriptor = ToolDefinition & Readonly<{
 
 /** How a program runs when invoked: `session` says it is a session of its own, launched however it is invoked, a
  * call on it being a launch whose receipt names the session, since the program's nature is the program's to declare
- * and not the caller's verb to get right (MiniMax 2026-09-18: told to launch the task, it called it). */
-export type ContextPolicy = Readonly<{ effects?: "memory"; wait?: true; returns?: Json; session?: true }>
+ * and not the caller's verb to get right (MiniMax 2026-09-18: told to launch the task, it called it). `questions`
+ * says the program decides instead of generating: its frame asks the questions of a decision model over its argument
+ * as the state, with its words as the context, and returns the answers; it has no tools and is no session. */
+export type ContextPolicy = Readonly<{ effects?: "memory"; wait?: true; returns?: Json; session?: true; questions?: DecisionQuestions }>
 
 export const contextPolicy = (value: Readonly<Record<string, unknown>>): ContextPolicy => {
   if (value.effects !== undefined && value.effects !== "memory") throw new Error("effects must be memory")
   if (value.wait !== undefined && value.wait !== true) throw new Error("wait must be true when specified")
   if (value.returns !== undefined) schemaDefinition(value.returns as Json, "returns")
   if (value.session !== undefined && value.session !== true) throw new Error("session must be true when specified")
-  return { ...(value.session === true ? { session: true as const } : {}), ...(value.effects === undefined ? {} : { effects: "memory" as const }), ...(value.wait === true ? { wait: true as const } : {}), ...(value.returns === undefined ? {} : { returns: value.returns as Json }) }
+  const questions = value.questions === undefined ? undefined : decisionQuestions(value.questions)
+  if (questions !== undefined && value.session === true) throw new Error("a program that decides is no session: questions and session exclude each other")
+  return { ...(value.session === true ? { session: true as const } : {}), ...(value.effects === undefined ? {} : { effects: "memory" as const }), ...(value.wait === true ? { wait: true as const } : {}), ...(value.returns === undefined ? {} : { returns: value.returns as Json }), ...(questions === undefined ? {} : { questions }) }
 }
 
 export const contextDefinitionData = (definition: ToolDefinition & ContextPolicy): Uint8Array =>
@@ -81,9 +85,9 @@ export const contextDescriptorAt = (memory: Pick<Memory, "get">, address: Addres
   let policy: ContextPolicy
   try {
     const value = jsonObject(decodeJson(data.slice(INDEX_BYTES)), "context descriptor")
-    const { effects, wait, returns, session, ...tool } = value
+    const { effects, wait, returns, session, questions, ...tool } = value
     definition = toolDefinition(tool, `context descriptor ${address}`)
-    policy = contextPolicy({ effects, wait, returns, session })
+    policy = contextPolicy({ effects, wait, returns, session, questions })
     schemaDefinition(definition.parameters, "parameters")
   } catch { return undefined }
   const text = memory.get(system)

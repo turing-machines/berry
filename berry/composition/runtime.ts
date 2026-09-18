@@ -54,7 +54,8 @@ import { contextInvocation } from "../processor/registers.ts"
 import { reference } from "../processor/references.ts"
 import { LOAD_NAME } from "../processor/tools.ts"
 import type { Json } from "../utils/json.ts"
-import { REASONING_EFFORTS, type ReasoningEffort, type Model, type Generation } from "../model.ts"
+import { REASONING_EFFORTS, decisionFrame, type ReasoningEffort, type Model, type Generation, type Decision } from "../model.ts"
+import { AlgorithmicCompaction, DecisionCompaction, SummaryCompaction } from "../processor/compaction.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 import { Mcp } from "../world/mcp.ts"
 import { Workspace } from "../world/workspace.ts"
@@ -81,7 +82,7 @@ export type CompositionOptions = Readonly<{
   environment: Readonly<Record<string, string | undefined>>
   argument?: Json
   catalog?: ModelCatalog
-  models?: Pick<ModelFactory, "create"> & Partial<LiveModels>
+  models?: Pick<ModelFactory, "create"> & Partial<LiveModels> & Partial<Pick<ModelFactory, "decide">>
   /** One authority for every paid capability, independent of machine placement. Omitted means OSS BYOK. */
   services?: ServiceAccess
   /** Host-selected ICE/TURN configuration or a different physical media adapter. */
@@ -134,7 +135,11 @@ class Runtime {
   readonly #recorders: Recorders
   readonly #summaries: Summaries
   readonly #sessions: Sessions
-  readonly #factory: Pick<ModelFactory, "create"> & Partial<LiveModels>
+  readonly #factory: Pick<ModelFactory, "create"> & Partial<LiveModels> & Partial<Pick<ModelFactory, "decide">>
+  readonly #catalog: ModelCatalog
+  /** The decision row a program that decides runs on: BERRY_DECISION_MODEL, else the catalog's first decision row;
+   * opened once, on the first frame that asks, since a catalog without one still boots and only such a frame fails. */
+  #decision: Decision | undefined
   readonly #computerTools: ComputerTools
   readonly computer: Computer
   #modelName: string
@@ -235,6 +240,7 @@ class Runtime {
       log: this.logger.channel("model"),
       wire: WireDirectory.fromEnvironment(this.environment.snapshot()),
     })
+    this.#catalog = catalog
     this.#modelName = this.environment.get("BERRY_MODEL") ?? "minimax-m3"
     // BERRY_MAX_OUTPUT is deployment policy over one generation's output; the catalog holds the model's own ceiling.
     const maxOutput = this.environment.integer("BERRY_MAX_OUTPUT", 0)
@@ -370,6 +376,21 @@ class Runtime {
       heads,
       connected: () => guardTools(this.redactor, this.mcp.tools),
       model: (target, registers) => {
+        const meter = this.meter, redactor = this.redactor
+        // A program that decides runs on the Decision port: its frame's argument is the state, its questions are
+        // asked, its answers are its one generation, metered and guarded as any generation is.
+        const program = readContextDescriptor(memory, target)
+        if (program.questions !== undefined) {
+          const decides = decisionFrame(this.#decisionModel(program.name), program.questions)
+          return { generate: async (context, signal) => {
+            meter.admit()
+            let generation: Generation
+            try { generation = await decides.generate(context, signal) }
+            catch (error) { throw redactor.error(error) }
+            if (generation.usage !== undefined) meter.add(generation.usage)
+            return guardGeneration(redactor, generation)
+          } }
+        }
         const live = this.#calls.select(target, registers)
         const model = live ?? this.#model
         // The walls in the budget's unit, the governor's policy over the record's measured pace (db-wal-recovery
@@ -381,7 +402,6 @@ class Runtime {
         }
         // The budget's wall stands before the generation, and what the generation cost joins the meter as it lands;
         // the guard stands at the provider door, over the words and over the fault a provider echoes a key in.
-        const meter = this.meter, redactor = this.redactor
         return { generate: async (context, signal) => {
           meter.admit()
           let generation: Generation
@@ -408,7 +428,19 @@ class Runtime {
       // The pictures scroll: pictures stand in the window within half the byte bound, so a frame-by-frame look at a
       // video presses the byte wall before it breaks the request, and older frames stay one read_file away.
       mediaBytes: Math.floor(contextBytes / 2),
-      compaction: root => routinesOf(memory, readContextDescriptor(memory, root)).find(address => readContextDescriptor(memory, address).name === "compact"),
+      // The compaction ladder, dearest last: the seed's fold program on the decision row, then the rule alone, then the
+      // seed's compact routine, the summary. Each is present only where the seed and the catalog offer it.
+      compactors: root => {
+        const routine = (name: string): Address | undefined => routinesOf(memory, readContextDescriptor(memory, root)).find(address => readContextDescriptor(memory, address).name === name)
+        const fold = routine("fold"), compact = routine("compact")
+        const decides = fold !== undefined && (this.environment.get("BERRY_DECISION_MODEL") !== undefined || catalog.decisions().length > 0) && this.#factory.decide !== undefined
+        const rule = { keepRecent: this.environment.integer("BERRY_FOLD_KEEP", 6), head: this.environment.integer("BERRY_FOLD_HEAD", 300) }
+        return [
+          ...(decides ? [new DecisionCompaction(fold, { ...rule, minBytes: this.environment.integer("BERRY_FOLD_DECIDE_BYTES", 512), batch: this.environment.integer("BERRY_FOLD_BATCH", 12), threshold: Number(this.environment.get("BERRY_FOLD_THRESHOLD") ?? "0.5") })] : []),
+          new AlgorithmicCompaction({ ...rule, minBytes: this.environment.integer("BERRY_FOLD_BYTES", 2048) }, compact === undefined ? [] : [compact], decides ? [fold] : []),
+          ...(compact === undefined ? [] : [new SummaryCompaction(compact)]),
+        ]
+      },
       tools: guardTools(this.redactor, connected),
       observe: diagnostics.observe,
       yield: options.yield ?? createHostYield(),
@@ -485,6 +517,16 @@ class Runtime {
 
   get modelName(): string {
     return this.#modelName
+  }
+
+  #decisionModel(program: string): Decision {
+    if (this.#decision !== undefined) return this.#decision
+    const catalog = this.#catalog
+    const name = this.environment.get("BERRY_DECISION_MODEL") ?? catalog.decisions()[0]
+    if (name === undefined) throw new Error(`${program} decides and the catalog offers no decision row: add one (contract: decision) or name it in BERRY_DECISION_MODEL`)
+    if (this.#factory.decide === undefined) throw new Error(`${program} decides and the composed models cannot decide`)
+    this.#decision = this.#factory.decide(name)
+    return this.#decision
   }
 
   select(name: string): void {

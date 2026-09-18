@@ -30,3 +30,28 @@ test("a price is a mapping of USD per million tokens", () => {
   assert.throws(() => ModelCatalog.fromText(row("    price: {input: 1, output: 1, tokens: 3}")), /price: a mapping/)
   assert.throws(() => ModelCatalog.fromText(row("    price: 1.2")), /price: a mapping/)
 })
+
+test("a decision row declares its contract: text in, decisions out, no output cap, effort, presentation or pin, and is opened to decide, never to generate", () => {
+  const shippedCatalog = ModelCatalog.fromText(shipped)
+  assert.deepEqual(shippedCatalog.decisions(), ["jev"], "the example ships the System One road")
+  assert.ok(!shippedCatalog.names().includes("jev"), "a decision row is not a model a frame runs on")
+  const jev = shippedCatalog.entry("jev")
+  assert.equal(jev.contract, "decision")
+  assert.equal(jev.maxOutput, 0, "no output tokens")
+  assert.deepEqual([...jev.modalities.input, ...jev.modalities.output], ["text"])
+  assert.deepEqual(jev.price, { input: 0.042, output: 0 })
+  assert.equal(jev.context, 32000)
+  const decision = (body: string): string => row(`    contract: decision\n    context: 32000\n${body}`).replace("    modalities: {input: [text], output: [text]}\n    max_output: 1024\n", "")
+  const held = ModelCatalog.fromText(decision("    modalities: {input: [text], output: []}\n"))
+  assert.deepEqual(held.decisions(), ["probe"])
+  assert.deepEqual(held.names("request"), [])
+  assert.equal(ModelCatalog.fromText(row("")).entry("probe").contract, "generation", "generation is the default contract")
+  assert.throws(() => ModelCatalog.fromText(row("    contract: oracle\n")), /contract: expected generation, decision/)
+  assert.throws(() => ModelCatalog.fromText(decision("    modalities: {input: [text], output: [text]}\n")), /output: \[\]/)
+  assert.throws(() => ModelCatalog.fromText(decision("    modalities: {input: [image], output: []}\n")), /reads text/)
+  for (const field of ["max_output: 100", "reasoning_effort: low", "reasoning_floor: none", "address_format: xml", "upstream: [TypeSafe]", "interaction: request"]) {
+    assert.throws(() => ModelCatalog.fromText(decision(`    modalities: {input: [text], output: []}\n    ${field}\n`)), new RegExp(`${field.split(":")[0]}: a decision row`), field)
+  }
+  assert.throws(() => ModelCatalog.fromText(row("    contract: decision\n").replace("    modalities: {input: [text], output: [text]}\n    max_output: 1024\n", "    modalities: {input: [text], output: []}\n")), /context: a decision row names the window/)
+  assert.throws(() => ModelCatalog.fromText(`providers:\n  direct:\n    protocol: anthropic\n    auth_env: K\nmodels:\n  probe:\n    provider: direct\n    wire: jev\n    contract: decision\n    context: 32000\n    modalities: {input: [text], output: []}\n`), /rides the router/)
+})

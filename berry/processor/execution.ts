@@ -170,7 +170,7 @@ export class ExecutionIndex {
     if (event.kind === "origin" || event.kind === "frame") return new Projection(current, event.kind === "origin" ? 1 : prior!.length + 1)
     if (prior === undefined) throw new Error("execution line has no origin")
     if (event.kind === "observation" && prior.status !== "ready") throw new Error(`observation requires a ready computation, received ${prior.status}`)
-    if (event.kind === "base" && prior.status === "waiting") throw new Error("base change requires a ready computation or a returned computation")
+    if ((event.kind === "base" || event.kind === "fold") && prior.status === "waiting") throw new Error(`${event.kind === "base" ? "base change" : "a fold"} requires a ready computation or a returned computation`)
     this.#heads.delete(prior.current.head.toString())
     if (event.kind === "output") {
       const calls = event.items.filter(isInvocation)

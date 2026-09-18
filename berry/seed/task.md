@@ -27,6 +27,7 @@ tools:
   - language
   - workflow
   - compact
+  - fold
   - build
   - timer
 ---

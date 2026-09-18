@@ -11,7 +11,7 @@ import { REASONING_WALL_REASON, contextInstructions } from "./model.ts"
 import { Processor, type ExecutionTrace, type InputContent, type ProcessorOptions, type ProcessorStatus, type ProcessorTrace, type StandingState } from "./processor/processor.ts"
 import { computationStart, contextInvocation, line, type Registers } from "./processor/registers.ts"
 import { ExecutionTree } from "./processor/execution-tree.ts"
-import { compaction, completedCompaction, maintenanceReturn, windowFill, type Pressure, type WindowPolicy } from "./processor/compaction.ts"
+import { adoptions, compact, maintenanceReturn, viewAt, windowFill, SummaryCompaction, type Compactor, type Pressure, type WindowPolicy } from "./processor/compaction.ts"
 import { appendValue, encodeValue, type Tool, type ToolInvocation } from "./processor/invocation.ts"
 import { reference } from "./processor/references.ts"
 import { appendContent, decodeContent, eventReader, inputOptions, invocationAt, readEvent, requestId, type EventReader, type InputOptions } from "./processor/record.ts"
@@ -40,9 +40,10 @@ export type Facts = Readonly<Record<string, number | boolean | null>>
 
 export type MachineTrace =
   | Readonly<{ kind: "machine.start"; head: string; restored: boolean }>
-  | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "origin" | "input" | "observation" | "step" | "selection" | "result" | "base" | "context" }>
+  | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "origin" | "input" | "observation" | "step" | "selection" | "result" | "base" | "fold" | "context" }>
   | Readonly<{ kind: "machine.compaction"; head: string; base: string; result: string; beforeBytes: number; afterBytes: number }>
-  | Readonly<{ kind: "machine.compaction.start"; head: string; request: string; pressure: Pressure }>
+  | Readonly<{ kind: "machine.fold"; head: string; by: string; entries: number; beforeBytes: number; afterBytes: number }>
+  | Readonly<{ kind: "machine.compaction.start"; head: string; request: string; pressure: Pressure; by: string }>
   | Readonly<{ kind: "machine.model"; head: string; target: string; sessid: string; frame?: string; request: string; turn: number; step: number; frameSteps: number; elapsedMs?: number; remainingMs?: number }>
   | Readonly<{ kind: "machine.model.end"; head: string; step: number; finishReason: string; items: number }>
   /** The window's anatomy before a generation: its bytes by kind, the pictures riding whole, and how many leading
@@ -108,6 +109,9 @@ export type MachineOptions = Readonly<{
   contextPressure?: number
   /** Select an ordinary routine from the already imported root closure. */
   compaction?: (root: Address) => Address | undefined
+  /** The compaction ladder for a root, in order: the mechanisms tried under pressure, each with its frames. Absent,
+   * the summary alone, from `compaction`. */
+  compactors?: (root: Address) => readonly Compactor[]
 }>
 
 export type RunResult = Readonly<{ head: Address; steps: number }>
@@ -232,9 +236,10 @@ export class Machine {
   readonly #live: MachineOptions["live"]
   readonly #contextBytes: number
   readonly #compaction: MachineOptions["compaction"]
+  readonly #compactorsOf: MachineOptions["compactors"]
+  #compactors: readonly Compactor[] = []
   readonly #contextTokens: MachineOptions["contextTokens"]
   readonly #contextPressure: number
-  #compactionTarget: Address | undefined
   #compactionTargets: readonly Address[] = []
 
   constructor(options: MachineOptions) {
@@ -243,6 +248,7 @@ export class Machine {
     this.#contextBytes = options.contextBytes ?? 256 * 1024
     if (!Number.isSafeInteger(this.#contextBytes) || this.#contextBytes < 1 || this.#contextBytes > Math.floor(Number.MAX_SAFE_INTEGER / 2)) throw new Error("contextBytes must be a positive integer with room for one inherited reserve")
     this.#compaction = options.compaction
+    this.#compactorsOf = options.compactors
     this.#contextTokens = options.contextTokens
     this.#contextPressure = options.contextPressure ?? 0.75
     if (!(this.#contextPressure > 0 && this.#contextPressure <= 1)) throw new Error("contextPressure must lie in (0, 1]")
@@ -995,11 +1001,11 @@ export class Machine {
               const read = eventReader(this.#memory)
               const value = maintenanceReturn(this.#memory, head, this.#compactionTargets, read)
               if (!value) return head
-              const decision = completedCompaction(this.#memory, this.#processor, head, this.#compactionTargets, read)
+              const decision = adoptions(this.#memory, this.#processor, head, this.#compactors, read)
               if (decision?.kind === "adopt") {
                 head = decision.next
                 report = { kind: "machine.compaction", head: head.toString(), base: decision.base.toString(), result: decision.result.toString(), beforeBytes: decision.beforeBytes, afterBytes: decision.afterBytes }
-              }
+              } else if (decision?.kind === "fold") head = decision.next
               return this.#processor.finish(head, value)
             }, "step")
             if (report) this.#observe?.(report)
@@ -1015,7 +1021,7 @@ export class Machine {
             this.#observe({ kind: "machine.cycle", request: cycle.request!, run: budget.start.toString(), step: cycle.step, modelMs: Math.max(0, Math.round(cycle.endedAt - (cycle.admittedAt ?? cycle.endedAt))), toolsMs, doorMs, overheadMs: Math.max(0, doorMs - toolsMs) })
             cycle = { step: cycle.step }
           }
-          if (finalAttempts === 0 && this.#compactionTarget !== undefined && await this.#compact(scope)) continue
+          if (finalAttempts === 0 && this.#compactors.length > 0 && await this.#compact(scope)) continue
           let limitBytes = 0
           // The step cap ends the run as the clock's zero does: nothing more is admitted and what stands is the head,
           // never a fault with clock to spare (schemelike-metacircular-eval 2026-09-09: the cap threw with 3 min 57 s
@@ -1192,30 +1198,37 @@ export class Machine {
     return this.#compactionTargets.some(candidate => candidate.equals(target))
   }
 
-  #selectCompaction(root: Address, head?: Address): void {
+  /** The ladder for a root: the composed compactors, else the summary alone from the compaction descriptor. */
+  #ladder(root: Address): readonly Compactor[] {
+    if (this.#compactorsOf !== undefined) return this.#compactorsOf(root)
     const target = this.#compaction?.(root)
+    return target === undefined ? [] : [new SummaryCompaction(target)]
+  }
+
+  #selectCompaction(root: Address, head?: Address): void {
+    const compactors = this.#ladder(root)
     // A version change affects future maintenance, not already admitted work.
     // This disposable projection is reconstructed from the root's recorded selections.
     const roots = head === undefined ? [] : line(this.#memory, head, undefined, "computation").flatMap(({ event }) => event.kind === "origin" || event.kind === "context" ? [event.target] : [])
     const targets = new Map<string, Address>()
     for (const descriptor of [...roots, root]) {
-      const candidate = descriptor.equals(root) ? target : this.#compaction?.(descriptor)
-      if (candidate === undefined || targets.has(candidate.toString())) continue
-      if (!closure(this.#memory, descriptor).some(block => block.address.equals(candidate))) throw new Error("compaction descriptor is outside the imported root closure")
-      readContextDescriptor(this.#memory, candidate)
-      targets.set(candidate.toString(), candidate)
+      for (const candidate of (descriptor.equals(root) ? compactors : this.#ladder(descriptor)).flatMap(compactor => compactor.targets)) {
+        if (targets.has(candidate.toString())) continue
+        if (!closure(this.#memory, descriptor).some(block => block.address.equals(candidate))) throw new Error("compaction descriptor is outside the imported root closure")
+        readContextDescriptor(this.#memory, candidate)
+        targets.set(candidate.toString(), candidate)
+      }
     }
-    this.#compactionTarget = target
+    this.#compactors = compactors
     this.#compactionTargets = [...targets.values()]
   }
 
   /** Compaction is decided by processor/compaction.ts over the record and executed here: the base write or the
    * compactor's launch. There is no second pending-summary registry: restart derives the same decision from the line. */
   async #compact(scope: ExecutionLine, atWall = false): Promise<boolean> {
-    const target = this.#compactionTarget
-    if (target === undefined) return false
+    if (this.#compactors.length === 0) return false
     let changed = false
-    let report: Extract<MachineTrace, { kind: "machine.compaction" | "machine.compaction.start" }> | undefined
+    let report: Extract<MachineTrace, { kind: "machine.compaction" | "machine.fold" | "machine.compaction.start" }> | undefined
     await scope.publish(() => {
       const read = eventReader(this.#memory)
       const state = this.#processor.state(scope.head(), read)
@@ -1224,19 +1237,24 @@ export class Machine {
       // and one more generation at the measured pace can its summary land before the deadline.
       const remaining = this.#remainingMs()
       const covered = remaining === undefined || remaining > this.#reserveMs() + this.#paceMedianMs()
-      const decision = compaction(this.#memory, this.#processor, state, target, this.#windowPolicy(state.compiled.target, state.registers), { atWall, covered }, this.#compactionTargets, read)
+      const decision = compact(viewAt(this.#memory, this.#processor, state, this.#windowPolicy(state.compiled.target, state.registers), { atWall, covered }, read), this.#compactors)
       if (decision.kind === "adopt") {
         changed = true
         report = { kind: "machine.compaction", head: decision.next.toString(), base: decision.base.toString(), result: decision.result.toString(), beforeBytes: decision.beforeBytes, afterBytes: decision.afterBytes }
         return decision.next
       }
+      if (decision.kind === "fold") {
+        changed = true
+        report = { kind: "machine.fold", head: decision.next.toString(), by: decision.by, entries: decision.entries.length, beforeBytes: decision.beforeBytes, afterBytes: decision.afterBytes }
+        return decision.next
+      }
       if (decision.kind === "start") {
         changed = true
-        report = { kind: "machine.compaction.start", head: decision.request.toString(), request: decision.request.toString(), pressure: decision.pressure }
+        report = { kind: "machine.compaction.start", head: decision.request.toString(), request: decision.request.toString(), pressure: decision.pressure, by: decision.by }
         return decision.request
       }
       return scope.head()
-    }, () => report?.kind === "machine.compaction.start" ? "step" : "base")
+    }, () => report?.kind === "machine.compaction.start" ? "step" : report?.kind === "machine.fold" ? "fold" : "base")
     if (report) this.#observe?.(report)
     return changed
   }

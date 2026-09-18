@@ -39,7 +39,7 @@ export class Services {
     this.speech = transcription?.mode === "cloud" ? new RemoteSpeechStreams(`${cloudGateway(transcription)}/audio/stream`, transcription.token) : undefined
     this.transcription = transcription ? new RemoteTranscription(transcription.mode === "cloud" ? `${cloudGateway(transcription)}/audio/transcribe` : transcription.endpoint, transcription.mode === "cloud" ? transcription.token : transcription.key, fetch) : undefined
     for (const name of Object.keys(access.models ?? {})) catalog.entry(name)
-    for (const name of catalog.names()) this.#model(name)
+    for (const name of [...catalog.names(), ...catalog.decisions()]) this.#model(name)
     const search = access.search ?? access.default
     if (!search) this.search = undefined
     else if (search.mode === "cloud") this.search = new RemoteSearch(`${cloudGateway(search)}/search`, search.token, fetch)

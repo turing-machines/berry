@@ -5,6 +5,8 @@ import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { deflateSync } from "node:zlib"
 import { ModelCatalog } from "../adapters/models/model-catalog.ts"
+import { ModelFactory } from "../adapters/models/model-factory.ts"
+import { decisionQuestions, type DecisionAnswers } from "../model.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { Composition } from "../composition/runtime.ts"
 import { importBundle, type Bundle } from "../memory/bundle.ts"
@@ -29,6 +31,10 @@ import { evalValue } from "./eval-value.ts"
  *   BERRY_CATALOG=../cloud/catalog/models.yaml npm run eval:catalog   # the Cloud's business catalog
  *   npm run eval:catalog -- minimax-m3 glm-5.3 --probe exec --runs 3
  *   npm run eval:catalog -- deepseek-v4-flash --upstream BaseTen   # measure a host before pinning it
+ *
+ * A decision row (contract: decision) runs no frame: its one probe, decide, asks the row typed questions over a
+ * state built around the nonce and judges the answers by the facts the state holds, a noul that holds and one
+ * that does not, a choice the state names, a score the state counts.
  */
 
 type Facts = Readonly<{
@@ -214,6 +220,67 @@ const generationsOf = async (ids: readonly string[], key: string | undefined): P
   return { ...(hosts.size === 0 ? {} : { host: [...hosts].join("+") }), ...(priced === 0 ? {} : { costUsd: cost }) }
 }
 
+/** The decide probe's questions and its judge. The state names a colour and a count the nonce selects, so the right
+ * answers are the state's facts and never the model's word. */
+const decideProbe = (nonce: string) => {
+  const colours = ["red", "green", "blue"] as const
+  const colour = colours[Number.parseInt(nonce.slice(0, 2), 16) % colours.length]!
+  const count = (Number.parseInt(nonce.slice(2, 4), 16) % 4) + 1
+  const state = { ticket: `Order ${nonce}: the customer received ${count} ${colour} mug${count === 1 ? "" : "s"} and asks for the invoice to be sent again. No refund is mentioned.` }
+  const questions = decisionQuestions({
+    resend: { type: "noul", instructions: "The customer asks for the invoice to be sent again." },
+    refund: { type: "noul", instructions: "The customer asks for a refund." },
+    colour: { type: "choice", instructions: "What colour are the mugs?", criteria: { red: null, green: null, blue: null } },
+    count: { type: "score", instructions: "How many mugs did the customer receive?", criteria: ["one", "two", "three", "four"] },
+  })
+  const judge = (answers: DecisionAnswers): string | undefined => {
+    const resend = answers["resend"], refund = answers["refund"], chosen = answers["colour"], counted = answers["count"]
+    if (resend?.type !== "noul" || resend.noul < 0.8) return `resend is asked for; the noul says ${JSON.stringify(resend)}`
+    if (refund?.type !== "noul" || refund.noul > 0.2) return `no refund is asked for; the noul says ${JSON.stringify(refund)}`
+    if (chosen?.type !== "choice" || chosen.choice !== colour) return `the mugs are ${colour}; the choice says ${JSON.stringify(chosen)}`
+    if (counted?.type !== "score" || Math.abs(counted.score - (count - 1)) > 0.5) return `${count} mugs; the score says ${JSON.stringify(counted)}`
+    return undefined
+  }
+  return { state, questions, judge }
+}
+
+/** One decision trial: the row opened through the factory as the machine opens it, one call, judged from the answers. */
+export async function decideTrial(options: Readonly<{ catalog: ModelCatalog; model: string; run: number; directory: string; environment: Readonly<Record<string, string | undefined>> }>): Promise<Trial> {
+  const { model, run } = options
+  const directory = join(options.directory, `${encodeURIComponent(model)}-decide-${run}`)
+  mkdirSync(directory, { recursive: true })
+  const nonce = nonceOf()
+  const probe = decideProbe(nonce)
+  const ids: string[] = []
+  let attempts = 0
+  // The road's identity is read off its answer, for the ledger that names what it charged.
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    attempts += 1
+    const response = await globalThis.fetch(input, init)
+    try { const seen = parseJson(await response.clone().text()) as { id?: unknown }; if (typeof seen?.id === "string") ids.push(seen.id) } catch { /* not the road's answer */ }
+    return response
+  }
+  const factory = new ModelFactory({ catalog: options.catalog, authority: () => ({ environment: options.environment }), maxAttempts: 3, timeoutMs: 60_000, maxRequestBytes: 4 * 1024 * 1024, fetch })
+  const started = performance.now()
+  let error: string | undefined
+  let final = ""
+  const usage = { input: 0, output: 0, reasoning: 0, cached: 0 }
+  let why: string | undefined
+  try {
+    const decided = await factory.decide(model).decide(probe.state, probe.questions)
+    final = JSON.stringify(decided.answers)
+    if (decided.usage !== undefined) { usage.input = decided.usage.input; usage.output = decided.usage.output }
+    why = probe.judge(decided.answers)
+  } catch (caught) { error = errorMessage(caught); why = `fault: ${error}` }
+  const ms = Math.round(performance.now() - started)
+  const entry = options.catalog.entry(model)
+  const ledger = entry.provider.protocol === "openrouter" ? await generationsOf(ids, options.environment[entry.provider.authEnv]) : {}
+  const trial: Trial = { model, probe: "decide", run, ok: why === undefined, ...(why === undefined ? {} : { why }), ms, steps: 0, generations: 1, calls: 0, batches: [],
+    retries: Math.max(0, attempts - 1), failures: error === undefined ? 0 : 1, walls: 0, usage, ...ledger, finish: [], final: final.slice(0, 2000), ...(error === undefined ? {} : { error }), directory }
+  writeFileSync(join(directory, "result.json"), `${JSON.stringify({ ...trial, nonce, state: probe.state, questions: probe.questions }, null, 2)}\n`)
+  return trial
+}
+
 export async function runTrial(options: Readonly<{ catalog: ModelCatalog; catalogText: string; model: string; probe: Probe; run: number; directory: string; deadlineS: number; steps: number; environment: Readonly<Record<string, string | undefined>> }>): Promise<Trial> {
   const { model, probe, run } = options
   const directory = join(options.directory, `${encodeURIComponent(model)}-${probe.name}-${run}`)
@@ -301,14 +368,14 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(p
   if (!Number.isSafeInteger(runs) || runs < 1 || runs > 10) throw new Error("--runs must be 1 through 10")
   const probeName = takeOption(argv, "--probe", "all")
   const chosen = probes.filter(probe => probeName === "all" || probe.name === probeName)
-  if (chosen.length === 0) throw new Error(`unknown probe: ${probeName} — known: ${probes.map(probe => probe.name).join(", ")}`)
+  if (chosen.length === 0 && probeName !== "decide") throw new Error(`unknown probe: ${probeName} — known: ${probes.map(probe => probe.name).join(", ")}, decide`)
   const parallel = Number(takeOption(argv, "--parallel", "4"))
   if (!Number.isSafeInteger(parallel) || parallel < 1) throw new Error("--parallel must be a positive integer")
   const upstream = takeOption(argv, "--upstream", "")
   const deadlineS = Number(takeOption(argv, "--deadline", "240"))
   const steps = Number(takeOption(argv, "--steps", "48"))
   let catalogText = readFileSync(catalogFile(), "utf8")
-  const models = argv.length === 0 ? ModelCatalog.fromText(catalogText).names("request") : argv
+  const models = argv.length === 0 ? [...ModelCatalog.fromText(catalogText).names("request"), ...ModelCatalog.fromText(catalogText).decisions()] : argv
   // A host under measurement replaces the pin of every named row: the catalog is read once, edited in memory.
   if (upstream !== "") {
     for (const model of models) catalogText = catalogText.replace(new RegExp(`(\\n  ${model.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:\\n(?:    .*\\n)*?)    upstream: \\[[^\\]]*\\]`), `$1    upstream: [${upstream}]`)
@@ -322,6 +389,16 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(p
   const worker = async (): Promise<void> => {
     for (let model = queue.shift(); model !== undefined; model = queue.shift()) {
       const entry = catalog.entry(model)
+      if (entry.contract === "decision") {
+        if (probeName !== "all" && probeName !== "decide") continue
+        for (let run = 1; run <= runs; run += 1) {
+          const trial = await decideTrial({ catalog, model, run, directory, environment: environment.snapshot() })
+          trials.push(trial)
+          const { final: _final, directory: _directory, ...shown } = trial
+          process.stdout.write(`${JSON.stringify(shown)}\n`)
+        }
+        continue
+      }
       for (let run = 1; run <= runs; run += 1) for (const probe of chosen) {
         if (probe.requires !== undefined && !entry.modalities.input.includes(probe.requires)) continue
         const trial = await runTrial({ catalog, catalogText, model, probe, run, directory, deadlineS, steps, environment: environment.snapshot() })
@@ -332,7 +409,7 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(p
     }
   }
   await Promise.all(Array.from({ length: Math.min(parallel, models.length) }, worker))
-  const table = report(trials, chosen.map(probe => probe.name))
+  const table = report(trials, [...chosen.map(probe => probe.name), ...(models.some(model => catalog.entry(model).contract === "decision") ? ["decide"] : [])])
   writeFileSync(join(directory, "summary.json"), `${JSON.stringify(trials, null, 2)}\n`)
   writeFileSync(join(directory, "report.md"), `# catalog eval ${new Date().toISOString()}\n\n${table}\n`)
   console.log(`\n${table}\n\n${join(directory, "report.md")}`)

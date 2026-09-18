@@ -85,3 +85,16 @@ models:
     max_output: 128000
     reasoning_floor: low
     price: {input: 5.00, cached: 0.50, output: 25.00}
+
+  # The decisions road: a System One model answers typed questions over a state with calibrated probabilities and
+  # writes no text, so output tokens cost nothing and the row has no output cap, effort or presentation. One host,
+  # the vendor's own, on the router's decisions endpoint; verified against
+  # https://openrouter.ai/api/v1/models/typesafe/jev-1.13/endpoints on 2026-09-18 (32000 window, $0.042 / 0). The
+  # version is pinned as hosts are; the router's ~typesafe/jev-latest alias floats.
+  jev:
+    provider: openrouter
+    wire: typesafe/jev-1.13
+    contract: decision
+    modalities: {input: [text], output: []}
+    context: 32000
+    price: {input: 0.042, output: 0}

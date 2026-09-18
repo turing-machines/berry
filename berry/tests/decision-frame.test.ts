@@ -1,0 +1,104 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { ScriptedModel } from "../adapters/models/scripted-model.ts"
+import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
+import { parseSourceBlock } from "../compiler/source-format.ts"
+import { compileSeed } from "../composition/seed.ts"
+import { importBundle } from "../memory/bundle.ts"
+import { decisionFrame, type Decided, type Decision, type DecisionQuestions } from "../model.ts"
+import { contextDescriptorData, readContextDescriptor, routinesOf } from "../processor/context-descriptor.ts"
+import { appendValue } from "../processor/invocation.ts"
+import { Processor } from "../processor/processor.ts"
+import { readEvent } from "../processor/record.ts"
+import { evalValue } from "../scripts/eval-value.ts"
+import { jsonText } from "../utils/json.ts"
+
+const triage = `---
+name: triage
+description: Decide how a support message is handled.
+parameters:
+  type: object
+  additionalProperties: false
+  properties:
+    message: {type: string}
+  required: [message]
+questions:
+  urgent:
+    type: noul
+    instructions: The customer needs a reply within the hour.
+  team:
+    type: choice
+    instructions: Which team handles this?
+    criteria: {billing: null, technical: product defects}
+  mood:
+    type: score
+    instructions: How upset is the customer?
+    criteria: [calm, annoyed, furious]
+---
+Support messages arrive from paying customers; a duplicate charge is a billing matter.
+`
+
+const answers: Decided["answers"] = {
+  urgent: { type: "noul", noul: 0.93 },
+  team: { type: "choice", choice: "billing", probabilities: { billing: 0.97, technical: 0.03 }, confidence: 0.95 },
+  mood: { type: "score", score: 1.4, probabilities: { "0": 0.1, "1": 0.4, "2": 0.5 }, confidence: 0.4 },
+}
+
+test("a program that decides is a seed definition: its questions are its frontmatter, it calls no tools and is no session", () => {
+  const [source] = parseSourceBlock(triage, "triage.md")
+  assert.deepEqual(Object.keys(source!.questions!), ["urgent", "team", "mood"])
+  assert.equal(source!.questions!["team"]!.type, "choice")
+  assert.deepEqual(source!.tools, [])
+  assert.throws(() => parseSourceBlock(triage.replace("questions:", "tools: [load]\nquestions:"), "triage.md"), /questions and tools exclude each other/)
+  assert.throws(() => parseSourceBlock(triage.replace("questions:", "session: true\nquestions:"), "triage.md"), /questions and session exclude each other/)
+  assert.throws(() => parseSourceBlock(triage.replace("type: noul", "type: guess"), "triage.md"), /noul, choice or score/)
+  const memory = volatileMemory()
+  const system = memory.append(new TextEncoder().encode(source!.body), [])
+  const address = memory.append(contextDescriptorData(source!, 0), [system])
+  const held = readContextDescriptor(memory, address)
+  assert.deepEqual(held.questions, source!.questions, "the questions ride the descriptor Block and read back as the contract's data")
+})
+
+test("a decision frame's model asks the program's questions over the frame's argument with the program's words as context, and the answers are its one generation", async () => {
+  const asked: Array<{ state: unknown; questions: DecisionQuestions }> = []
+  const decision: Decision = { decide: async (state, questions) => { asked.push({ state, questions }); return { answers, usage: { input: 412, output: 85, model: "typesafe/jev-1.13" } } } }
+  const [source] = parseSourceBlock(triage, "triage.md")
+  const model = decisionFrame(decision, source!.questions!)
+  const generation = await model.generate({ request: "r", system: source!.body, argument: { address: "a", text: JSON.stringify({ message: "Charged twice for order A-104." }), notice: "argument" }, messages: [], tools: [], addresses: [] })
+  assert.deepEqual(asked[0], { state: { context: source!.body.trim(), input: { message: "Charged twice for order A-104." } }, questions: source!.questions })
+  assert.deepEqual(generation, { items: [{ kind: "text", text: jsonText(answers) }], finishReason: "stop", usage: { input: 412, output: 85, model: "typesafe/jev-1.13" } }, "the answers as canonical JSON, the record's one spelling")
+  const bare = await decisionFrame(decision, source!.questions!).generate({ request: "r", system: "  ", argument: { address: "a", text: "not json", notice: "argument" }, messages: [], tools: [], addresses: [] })
+  assert.deepEqual(asked[1]!.state, "not json", "words that are not JSON are the state as they stand; no words, no context wrapper")
+  assert.equal(bare.finishReason, "stop")
+})
+
+test("a caller invokes the program as any routine, the child frame decides in one generation and returns the answers as its result", async () => {
+  const main = `---
+name: main
+description: The root.
+tools: [triage]
+---
+Route support messages by calling triage.
+`
+  const source = new Map([...parseSourceBlock(main, "main.md"), ...parseSourceBlock(triage, "triage.md")].map(definition => [definition.name, definition]))
+  const memory = volatileMemory()
+  const root = importBundle(memory, compileSeed(source, "main", new Map()))
+  const shell = readContextDescriptor(memory, root)
+  const routine = routinesOf(memory, shell).find(address => readContextDescriptor(memory, address).name === "triage")!
+  const program = readContextDescriptor(memory, routine)
+  assert.deepEqual(Object.keys(program.questions!).sort(), ["mood", "team", "urgent"], "the questions ride the record canonically")
+  const decision: Decision = { decide: async () => ({ answers, usage: { input: 412, output: 85, model: "typesafe/jev-1.13" } }) }
+  const processor = new Processor(memory, { resultBytes: 8192 })
+  let caller = processor.origin(root, appendValue(memory, {}))
+  caller = processor.step(processor.state(caller), ScriptedModel.call("triage", { message: "Charged twice for order A-104." }))
+  const child = processor.state(caller).children[0]!.head
+  const compiled = processor.compile(child)
+  assert.match(compiled.argument!.text, /Charged twice/)
+  const generation = await decisionFrame(decision, program.questions!).generate(compiled)
+  const returned = processor.step(processor.state(child), generation)
+  const event = readEvent(memory, returned)
+  assert.equal(event.kind, "return", "one generation, the answers, and the frame returns")
+  assert.ok(event.kind === "return")
+  assert.deepEqual(evalValue(memory, event.value), answers)
+  assert.deepEqual(event.usage, { input: 412, output: 85, model: "typesafe/jev-1.13" }, "the decision's usage rides the record as a generation's does")
+})

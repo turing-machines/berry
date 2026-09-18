@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { parse } from "yaml"
-import { Modalities, REASONING_EFFORTS, ADDRESS_FORMATS, type AddressFormat, type ReasoningEffort, type ModelInteraction } from "../../model.ts"
+import { Modalities, REASONING_EFFORTS, ADDRESS_FORMATS, MODEL_CONTRACTS, type AddressFormat, type ReasoningEffort, type ModelInteraction, type ModelContract } from "../../model.ts"
 
 /**
  * The model catalog: the machine's parts list for its compute organ. A
@@ -9,7 +9,11 @@ import { Modalities, REASONING_EFFORTS, ADDRESS_FORMATS, type AddressFormat, typ
  * key — it names the environment variable that does. Protocols: openai (the
  * Responses API, a vendor's or a self-hosted server's), openrouter (the router,
  * with its upstream pins), anthropic (the Messages API, direct), gemini and
- * berry (live sessions).
+ * berry (live sessions). A row's contract is what it is for: generation, the
+ * default, writes the window's next turn; decision answers typed questions over
+ * a state with probabilities and writes no text (the System One wire, on the
+ * router's decisions road), so it has no output cap, no reasoning, no
+ * presentation and one host.
  */
 
 type Protocol = "openai" | "openrouter" | "gemini" | "berry" | "anthropic"
@@ -28,6 +32,8 @@ type Price = Readonly<{ input: number; cached?: number; output: number }>
 type ModelEntry = Readonly<{
   provider: Provider
   wire: string
+  contract: ModelContract
+  /** The output ceiling in the model's tokens; 0 for a decision row, which writes no output tokens. */
   maxOutput: number
   price?: Price
   /** The model's context length in its own tokens, when the catalog names it: the capacity of its window. */
@@ -120,7 +126,17 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
     }
     const wire = held["wire"]
     if (typeof wire !== "string" || wire === "") refuse(`models.${name}.wire`, "the model id the wire understands")
-    const maxOutput = positiveInteger(`models.${name}.max_output`, held["max_output"])
+    const contract = held["contract"] ?? "generation"
+    if (!(MODEL_CONTRACTS as readonly unknown[]).includes(contract)) refuse(`models.${name}.contract`, `expected ${MODEL_CONTRACTS.join(", ")}`)
+    const decides = contract === "decision"
+    if (decides) {
+      if ((provider as Provider).protocol !== "openrouter") refuse(`models.${name}.contract`, "a decision row rides the router's decisions road (the openrouter protocol)")
+      for (const field of ["max_output", "reasoning_effort", "reasoning_floor", "address_format", "upstream", "interaction"]) {
+        if (held[field] !== undefined) refuse(`models.${name}.${field}`, "a decision row writes no output tokens, reasons in no effort, presents no window and has one host: omit it")
+      }
+      if (held["context"] === undefined) refuse(`models.${name}.context`, "a decision row names the window its state fits")
+    }
+    const maxOutput = decides ? 0 : positiveInteger(`models.${name}.max_output`, held["max_output"])
     const context = held["context"] === undefined ? undefined : positiveInteger(`models.${name}.context`, held["context"])
     const reasoningEffort = held["reasoning_effort"]
     if (reasoningEffort !== undefined && !(REASONING_EFFORTS as readonly unknown[]).includes(reasoningEffort)) {
@@ -139,7 +155,9 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
     let modalities: Modalities
     try { modalities = new Modalities(held["modalities"]) }
     catch (error) { refuse(`models.${name}.modalities`, String(error)) }
-    if (!modalities!.input.length || !modalities!.output.length) refuse(`models.${name}.modalities`, "input and output must be non-empty")
+    if (decides) {
+      if (!modalities!.input.includes("text") || modalities!.output.length !== 0) refuse(`models.${name}.modalities`, "a decision row reads text (its state) and writes decisions, not media: output: []")
+    } else if (!modalities!.input.length || !modalities!.output.length) refuse(`models.${name}.modalities`, "input and output must be non-empty")
     const interaction = held["interaction"] ?? "request"
     if (interaction !== "request" && interaction !== "live") refuse(`models.${name}.interaction`, "expected request or live")
     if (interaction === "live" && ((provider as Provider).protocol === "openrouter" || (provider as Provider).protocol === "anthropic" || !modalities!.input.includes("audio") || !modalities!.output.includes("audio"))) {
@@ -151,6 +169,7 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
     models.set(name, {
       provider: provider as Provider,
       wire: wire as string,
+      contract: contract as ModelContract,
       maxOutput,
       ...(context === undefined ? {} : { context }),
       ...(price === undefined ? {} : { price }),
@@ -187,7 +206,13 @@ export class ModelCatalog {
     return entry
   }
 
+  /** The generation rows, the ones a frame runs on, by interaction when asked; a decision row is never among them. */
   names(interaction?: ModelInteraction): readonly string[] {
-    return Object.freeze([...this.#models].filter(([, entry]) => interaction === undefined || entry.interaction === interaction).map(([name]) => name))
+    return Object.freeze([...this.#models].filter(([, entry]) => entry.contract === "generation" && (interaction === undefined || entry.interaction === interaction)).map(([name]) => name))
+  }
+
+  /** The decision rows: the ones ModelFactory.decide opens. */
+  decisions(): readonly string[] {
+    return Object.freeze([...this.#models].filter(([, entry]) => entry.contract === "decision").map(([name]) => name))
   }
 }

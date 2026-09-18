@@ -1,4 +1,5 @@
-import type { Json } from "./utils/json.ts"
+import { isJsonObject, jsonText, type Json } from "./utils/json.ts"
+import { parseJson } from "./utils/parse-json.cjs"
 import { shortened, shortSpellings, REFERENCE_PREFIX, SHORT_HEX } from "./utils/reference-text.ts"
 
 export const MODALITIES = ["text", "image", "audio", "video", "file"] as const
@@ -259,3 +260,137 @@ export const REASONING_WALL_CAUSE = "reasoning_wall"
 export const EMPTY_STOP_CAUSE = "empty"
 export const CUT_WORDS_CAUSE = "cut"
 export const REASONING_WALL_REASON = "nothing visible arrived within the wall, hidden reasoning or silence ran past it; reply with the next tool call or the answer directly: put the working into words, a store note or one cheap observation and decide from what it shows, so a wall loses nothing"
+
+/** What a catalog row is for. A generation row writes the window's next turn through `Model`; a decision row answers
+ * typed questions over a state with calibrated probabilities and writes no text, the System One contract, through
+ * `Decision`. The two are ports of the same organ, chosen by the row, never by the transport. */
+export const MODEL_CONTRACTS = ["generation", "decision"] as const
+export type ModelContract = (typeof MODEL_CONTRACTS)[number]
+
+/** The System One wire, the decision contract's standard as the road speaks it (TypeSafe's own endpoint, the router's
+ * decisions endpoint, the open servers that answer the same body): a state, typed questions, typed answers. A noul asks
+ * whether a statement holds and answers with its probability; a choice picks one option of a named set and answers with
+ * the pick, a distribution over the set and a confidence; a score rates the state on ordered levels and answers with the
+ * expected level, a distribution over the levels by index and a confidence. Instructions and criteria are the question's
+ * words: they live in the seed like every other prompt, never in code. */
+export type DecisionQuestion =
+  | Readonly<{ type: "noul"; instructions: string; criteria?: Readonly<{ true?: string; false?: string }> }>
+  | Readonly<{ type: "choice"; instructions: string; criteria: Readonly<Record<string, string | null>> }>
+  | Readonly<{ type: "score"; instructions: string; criteria: readonly string[] }>
+export type DecisionQuestions = Readonly<Record<string, DecisionQuestion>>
+export type DecisionAnswer =
+  | Readonly<{ type: "noul"; noul: number }>
+  | Readonly<{ type: "choice"; choice: string; probabilities: Readonly<Record<string, number>>; confidence: number }>
+  | Readonly<{ type: "score"; score: number; probabilities: Readonly<Record<string, number>>; confidence: number }>
+export type DecisionAnswers = Readonly<Record<string, DecisionAnswer>>
+/** The answers and the provider's count of the state's tokens, so the record prices a decision like a generation. */
+export type Decided = Readonly<{ answers: DecisionAnswers; usage?: Usage }>
+
+export interface Decision {
+  decide(state: Json, questions: DecisionQuestions, signal?: AbortSignal): Promise<Decided>
+}
+
+/** A choice names at most this many options (Jev's cardinality), a score at most this many levels, and two of either. */
+export const DECISION_OPTIONS = 255
+export const DECISION_LEVELS = 10
+const QUESTION_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/
+const words = (value: unknown, where: string): string => {
+  if (typeof value !== "string" || value.trim() === "") throw new Error(`${where}: expected words`)
+  return value
+}
+
+/** The questions as data the contract admits: named, typed, each with its words and a bounded set of options. */
+export const decisionQuestions = (value: unknown): DecisionQuestions => {
+  if (!isJsonObject(value)) throw new Error("questions: expected a mapping of question name to question")
+  const names = Object.keys(value)
+  if (names.length === 0) throw new Error("questions: at least one question")
+  const questions: Record<string, DecisionQuestion> = {}
+  for (const name of names) {
+    if (!QUESTION_NAME.test(name)) throw new Error(`questions.${name}: a question is named by letters, digits, _ . - and starts with a letter, digit or _`)
+    const raw = value[name]
+    if (!isJsonObject(raw)) throw new Error(`questions.${name}: expected a mapping`)
+    const type = raw["type"]
+    const instructions = words(raw["instructions"], `questions.${name}.instructions`)
+    const criteria = raw["criteria"]
+    const known = Object.keys(raw).filter(key => !["type", "instructions", "criteria"].includes(key))
+    if (known.length > 0) throw new Error(`questions.${name}: unknown field ${known[0]}`)
+    if (type === "noul") {
+      if (criteria !== undefined) {
+        if (!isJsonObject(criteria) || Object.keys(criteria).some(key => key !== "true" && key !== "false")) throw new Error(`questions.${name}.criteria: a noul's criteria name true and false`)
+        for (const key of ["true", "false"] as const) if (criteria[key] !== undefined) words(criteria[key], `questions.${name}.criteria.${key}`)
+      }
+      questions[name] = { type, instructions, ...(criteria === undefined ? {} : { criteria: criteria as Readonly<{ true?: string; false?: string }> }) }
+    } else if (type === "choice") {
+      if (!isJsonObject(criteria)) throw new Error(`questions.${name}.criteria: a choice's criteria map each option to its words or null`)
+      const options = Object.keys(criteria)
+      if (options.length < 2 || options.length > DECISION_OPTIONS) throw new Error(`questions.${name}.criteria: 2 to ${DECISION_OPTIONS} options`)
+      for (const option of options) if (criteria[option] !== null) words(criteria[option], `questions.${name}.criteria.${option}`)
+      questions[name] = { type, instructions, criteria: criteria as Readonly<Record<string, string | null>> }
+    } else if (type === "score") {
+      if (!Array.isArray(criteria) || criteria.length < 2 || criteria.length > DECISION_LEVELS) throw new Error(`questions.${name}.criteria: a score's criteria list 2 to ${DECISION_LEVELS} ordered levels`)
+      questions[name] = { type, instructions, criteria: Object.freeze(criteria.map((level, index) => words(level, `questions.${name}.criteria[${index}]`))) }
+    } else throw new Error(`questions.${name}.type: noul, choice or score`)
+  }
+  return Object.freeze(questions)
+}
+
+const unit = (value: unknown, where: string): number => {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) throw new Error(`${where}: a probability from 0 to 1`)
+  return value
+}
+/** A distribution over named outcomes: every key one of the outcomes, every value a probability, the whole within
+ * rounding of one (the wire rounds to two places: 0.49 + 0.51, 0.95 + 0.04 + 0.01). */
+const distribution = (value: unknown, outcomes: readonly string[], where: string): Readonly<Record<string, number>> => {
+  if (!isJsonObject(value)) throw new Error(`${where}: a mapping of outcome to probability`)
+  let total = 0
+  for (const [key, held] of Object.entries(value)) {
+    if (!outcomes.includes(key)) throw new Error(`${where}.${key}: not one of the outcomes`)
+    total += unit(held, `${where}.${key}`)
+  }
+  if (Math.abs(total - 1) > 0.05) throw new Error(`${where}: the probabilities sum to ${total.toFixed(2)}, not 1`)
+  return Object.freeze({ ...value } as Record<string, number>)
+}
+
+/** The answers as the contract admits them, checked against the questions asked: one answer per question of the
+ * question's type, a choice among the options asked, a score within the levels asked, every probability a
+ * probability. The vendor promises no type errors; the record keeps only what the machine checked. */
+export const decisionAnswers = (questions: DecisionQuestions, value: unknown): DecisionAnswers => {
+  if (!isJsonObject(value)) throw new Error("answers: expected a mapping of question name to answer")
+  const answers: Record<string, DecisionAnswer> = {}
+  for (const [name, question] of Object.entries(questions)) {
+    const raw = value[name]
+    if (!isJsonObject(raw)) throw new Error(`answers.${name}: no answer`)
+    if (raw["type"] !== undefined && raw["type"] !== question.type) throw new Error(`answers.${name}: a ${String(raw["type"])} answer to a ${question.type} question`)
+    if (question.type === "noul") answers[name] = { type: "noul", noul: unit(raw["noul"], `answers.${name}.noul`) }
+    else if (question.type === "choice") {
+      const options = Object.keys(question.criteria)
+      const choice = raw["choice"]
+      if (typeof choice !== "string" || !options.includes(choice)) throw new Error(`answers.${name}.choice: not one of the options`)
+      answers[name] = { type: "choice", choice, probabilities: distribution(raw["probabilities"], options, `answers.${name}.probabilities`), confidence: unit(raw["confidence"], `answers.${name}.confidence`) }
+    } else {
+      const levels = question.criteria.map((_, index) => String(index))
+      const score = raw["score"]
+      if (typeof score !== "number" || !Number.isFinite(score) || score < 0 || score > question.criteria.length - 1) throw new Error(`answers.${name}.score: a level from 0 to ${question.criteria.length - 1}`)
+      answers[name] = { type: "score", score, probabilities: distribution(raw["probabilities"], levels, `answers.${name}.probabilities`), confidence: unit(raw["confidence"], `answers.${name}.confidence`) }
+    }
+  }
+  for (const name of Object.keys(value)) if (!(name in questions)) throw new Error(`answers.${name}: no such question`)
+  return Object.freeze(answers)
+}
+
+/** A program that decides, run as a frame: the frame's argument is the state, the program's words are the context
+ * beside it, the program's questions are asked of the Decision port, and the answers come back as the frame's one
+ * generation, a stop whose text is the answers as JSON with the road's usage. So the record keeps a decision as it
+ * keeps a generation, the frame returns the answers as its result, and nothing in the machine's frame path changes:
+ * a decision is a frame whose model decides. The window's messages are not sent: a decision reads its argument. */
+export const decisionFrame = (decision: Decision, questions: DecisionQuestions): Model => ({
+  generate: async (context, signal) => {
+    let argument: Json = {}
+    if (context.argument !== undefined) {
+      try { argument = parseJson(context.argument.text, { repair: false }) as Json } catch { argument = context.argument.text }
+    }
+    const words = context.system.trim()
+    const decided = await decision.decide(words === "" ? argument : { context: words, input: argument }, questions, signal)
+    return { items: [{ kind: "text", text: jsonText(decided.answers) }], finishReason: "stop", ...(decided.usage === undefined ? {} : { usage: decided.usage }) }
+  },
+})
