@@ -40,6 +40,7 @@ import { importBundle } from "../memory/bundle.ts"
 import { LiveCalls, type LiveModels } from "./live-calls.ts"
 import { Recorders } from "./recorders.ts"
 import { Summaries } from "./summaries.ts"
+import { Sessions } from "./sessions.ts"
 import type { Call, CallOptions } from "../world/call.ts"
 import type { Recording, RecordingOptions } from "../world/recording.ts"
 import type { MediaPeers } from "../world/media.ts"
@@ -133,6 +134,7 @@ class Runtime {
   readonly #calls: LiveCalls
   readonly #recorders: Recorders
   readonly #summaries: Summaries
+  readonly #sessions: Sessions
   readonly #factory: Pick<ModelFactory, "create"> & Partial<LiveModels>
   readonly #computerTools: ComputerTools
   readonly computer: Computer
@@ -442,11 +444,14 @@ class Runtime {
       openLive: (name, options) => this.#factory.openLive!(name, options),
     }, summaries.of("call-summary"))
     this.#recorders = new Recorders(this.recordings, services.speech, address => this.world.read(address), () => new Date().toISOString(), this.logger, summaries.of("recording-summary"))
+    // Every session's ending reaches the conversation that asked and the main line by one law: a task's result, a
+    // summary's words; a call's ending is its summary's to report.
+    this.#sessions = new Sessions(memory, () => this.world, { summary: target => summaries.owns(target), call: target => target.equals(voice) }, this.logger)
     this.ready = started.then(async () => {
       // The record is the meter's source: what every session's line already cost is folded once, at birth.
       this.meter.seed(memory, this.world.sessions().map(session => session.head))
       await Promise.all([retained, this.#computerTools.revived, this.#calls.recover(), this.#recorders.recover()])
-      this.#summaries.start()
+      this.#sessions.start()
       this.#recall = await SemanticIndex.start({
         source: {
           identity: this.world.sessions()[0]!.sessid.toString(),
@@ -494,7 +499,7 @@ class Runtime {
   async shutdown(force = false): Promise<void> {
     await this.timers.close()
     await this.#recall?.close()
-    this.#summaries.stop()
+    this.#sessions.stop()
     await this.#calls.shutdown()
     await this.#recorders.shutdown()
     await this.world.shutdown()

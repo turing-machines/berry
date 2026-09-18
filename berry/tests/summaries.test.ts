@@ -15,6 +15,7 @@ import { contextDescriptorData, readContextDescriptor } from "../processor/conte
 import { appendValue } from "../processor/invocation.ts"
 import { reference } from "../processor/references.ts"
 import { Summaries, clipTranscript, spokenLine, unheardLine } from "../composition/summaries.ts"
+import { Sessions } from "../composition/sessions.ts"
 import { Conversation } from "../server/conversation.ts"
 import { noticeBody } from "../server/notices.ts"
 
@@ -51,8 +52,9 @@ test("a media session's ending launches its summary as a session of its own; its
   await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   world = new World(machine, { maxSteps: 20 })
   t.after(() => world.shutdown())
-  const summaries = new Summaries(memory, () => world, () => root, undefined, () => "2026-09-17T12:00:05.000Z")
-  t.after(() => summaries.stop())
+  const summaries = new Summaries(memory, () => world, () => root)
+  const endings = new Sessions(memory, () => world, { summary: target => summaries.owns(target), call: () => false }, undefined, () => "2026-09-17T12:00:05.000Z")
+  t.after(() => endings.stop())
   assert.equal(summaries.routine("recording-summary")?.toString(), recordingSummary.toString())
   assert.equal(summaries.routine("call-summary")?.toString(), callSummary.toString(), "a routine behind a named skill is found too")
   assert.equal(summaries.routine("root"), undefined, "the root is no routine of itself")
@@ -60,7 +62,7 @@ test("a media session's ending launches its summary as a session of its own; its
   assert.equal(summaries.owns(recordingSummary), true)
   assert.equal(summaries.owns(callSummary), true)
   assert.equal(summaries.owns(root), false, "the root is nobody's routine")
-  summaries.start()
+  endings.start()
   const source = appendValue(memory, { status: "closed", count: 2 })
   const session = reference(appendValue(memory, { call: "fixture" }))
   const transcript = ["0:00 you: Let us fix the roof first", "0:07 someone: The quote comes on Monday"]
@@ -75,7 +77,7 @@ test("a media session's ending launches its summary as a session of its own; its
   assert.equal(named.unread, undefined)
   assert.ok(named.session.length >= 19, "what else the owner named rides along")
   // The routine's words reach the feed as Berry's own message, a notice carries them, and the root never generated.
-  const delivered = () => new Conversation(world).page(world.head).messages.filter(message => message.role === "assistant" && message.origin?.via === "host:summaries")
+  const delivered = () => new Conversation(world).page(world.head).messages.filter(message => message.role === "assistant" && message.origin?.via === "host:sessions")
   await until(() => delivered().length === 1)
   const [message] = delivered()
   assert.deepEqual(message!.content, [{ kind: "text", text: `Summary of ${transcript.join(" | ")}` }])
@@ -86,7 +88,7 @@ test("a media session's ending launches its summary as a session of its own; its
   await until(() => !world.busy)
   assert.equal(turns.filter(turn => turn.name === "root").length, 0, "the root line was never occupied: a session's launch is not the root's to answer, even a fresh root's")
   assert.ok(!turns.some(turn => /Machine initiated these invocations/.test(words(turn.context))))
-  await summaries.deliver()
+  await endings.deliver()
   assert.equal(delivered().length, 1, "a delivery is made once")
   const sessions = world.sessions().slice(1)
   assert.equal(sessions.length, 1, "the routine ran as a session of its own")

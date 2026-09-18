@@ -444,6 +444,40 @@ and the call's history remain unchanged.
 Host limits are `BERRY_PENDING_TIMERS` (128), `BERRY_OPEN_RECORDINGS` (128), and
 `BERRY_RETAINED_VALUE_BYTES` (65536). Large material belongs in referenced Blocks.
 
+## Sessions and tasks
+
+Everything that runs is a session: a computation with a line of its own in the
+one record, launched with a program and an argument, ended by its return. The
+chat is `main`, the session that starts with the machine and never returns;
+a call, a recording's summary and a task are sessions with other programs.
+Nothing but the program tells them apart, and one law governs their endings
+(`composition/sessions.ts`): when a session returns, its words reach the
+conversation that asked for it, as the machine's input on that line that wakes
+it, and the main line, as the host's publication `host:sessions` with a link to
+the session's line, made once and recorded by its own event, so a restart
+derives what was delivered from the line and the main line is never occupied.
+A task launched from the chat ends in the chat's line alone; a summary routine
+ends in its words there, as before; a call's ending is its summary's to report.
+
+Work that takes tools or time is a task, never the conversation's own turn:
+`main` and the voice program launch `task` (`seed/task.md`) with the request
+in the person's words and the references it rests on, say it is underway and
+go on. A refinement goes to the running task with `send` to its sessid, which
+the launch receipt and the observation's `Sessions open on this machine` line
+name; a message or input for a session that has ended continues it, in a new
+session of the same program whose argument names the one it continues
+(`Machine.#continued`), and the receipt names the new session. Only a program
+whose parameters take `continues` is continued. A root's `caller` is the
+computation whose message it is answering, so a task's question reaches the
+conversation and the conversation's answer reaches the task.
+
+`npm run eval:sessions` plays many sessions of every kind at once with
+scripted models under seeds that replay exactly (`scripts/sessions-eval.ts`,
+`scripts/sessions-scenario.ts`): tasks from the chat, calls with tasks of
+their own, refinements while a task waits, continuations after a task ended;
+every ending must reach exactly the lines it belongs to, once, while the chat
+never generates unasked. `tests/tasks.test.ts` holds the same scenarios.
+
 ## Recall
 
 `recall {query, limit?, root?}` is available in chat and voice. One tool call

@@ -11,7 +11,8 @@ Ordinary child completion already delivers its result; do not send it again.
 launched you. For an independent computation, use its sessid from the launch
 receipt; for a child invocation, use its frame from the running receipt. A loaded
 message envelope also supplies the sender's identity. Never use a changing head
-or invent an address. The initial chat has no caller.
+or invent an address. The chat's caller is the computation whose message it
+is answering.
 
 A received message envelope contains from, to, request, slot, tool and value.
 The delivered value is displayed alongside it. Read these supplied contents;

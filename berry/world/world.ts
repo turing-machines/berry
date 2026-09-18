@@ -104,6 +104,8 @@ export class World {
   execution(identity?: Address) { return this.#machine.execution(identity) }
   observe(identity?: Address) { return this.#machine.observe(identity) }
   sessions() { return this.#machine.sessions() }
+  /** The computation a head of the record belongs to. */
+  identityOf(head: Address): Address { return this.#machine.identityOf(head) }
   working(identity?: Address) { return this.#machine.working(identity) }
 
   /** A session of its own: the run it asks for is the sessions', not the root's. */

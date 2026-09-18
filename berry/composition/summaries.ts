@@ -2,19 +2,15 @@ import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorAt } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
-import { decodeContent, readEvent } from "../processor/record.ts"
+import { readEvent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
 import { errorMessage } from "../utils/errors.cjs"
-import { decodeJson, isJsonObject } from "../utils/json.ts"
 import type { Logger } from "../utils/log.ts"
-import { RecordedValues } from "../world/recorded-values.ts"
 import type { World } from "../world/world.ts"
 import type { SessionEnding, SummaryRequest } from "./media-sessions.ts"
 
 export type { SessionEnding, SummaryRequest } from "./media-sessions.ts"
 
-/** The via of the host's summary publications on the root line: what the feed shows as Berry's own words. */
-export const SUMMARIES_VIA = "host:summaries"
 export type SummaryRoutine = "recording-summary" | "call-summary"
 const SUMMARY_ROUTINES: readonly string[] = ["recording-summary", "call-summary"]
 
@@ -63,50 +59,25 @@ export const lineTranscript = (memory: Memory, head: Address, who: Readonly<{ us
   return lines.reverse()
 }
 
-/** The words a returned computation ended with, or nothing when it ended without any. */
-const returnedText = (memory: Memory, head: Address): string | undefined => {
-  let cursor: Address | undefined = head
-  for (let steps = 0; cursor !== undefined && steps < 256; steps++) {
-    const event = readEvent(memory, cursor)
-    if (event.kind === "return") {
-      const block = memory.get(event.value)
-      if (block === undefined) return undefined
-      try {
-        const text = decodeContent(block).flatMap(part => part.kind === "text" ? [part.text] : []).join("\n").trim()
-        return text === "" ? undefined : text
-      } catch { return undefined }
-    }
-    if (event.kind === "origin" || event.kind === "frame") return undefined
-    cursor = "predecessor" in event ? event.predecessor : undefined
-  }
-  return undefined
-}
+type SummaryWorld = Pick<World, "launch">
 
-type SummaryWorld = Pick<World, "head" | "read" | "sessions" | "publish" | "subscribe" | "launch">
-
-/** The chain every media session ends in: the session closes with words in it, a session of the kind's summary
- * routine is launched on what it left, with the transcript in its argument, and when that session returns, its words
- * come back to the parent line as the host's publication, which the feed shows as Berry's message, notices carry,
- * and the root reads as evidence that wakes nothing. The root line is never occupied: no invocation stands on it and
- * no generation of the root waits. The routines are the seed's, found by name where the root stands now; the host
- * holds no word of what they say, and the routine's session is the host's own, no chip and no listing for it. */
+/** The chain every media session ends in: the session closes with words in it, and a session of the kind's summary
+ * routine is launched on what it left, with the transcript in its argument. Its words come back to the main line by
+ * the one law of every session's ending (`Sessions`): the host's publication, which the feed shows as Berry's message
+ * and the main line reads as evidence that wakes nothing. The routines are the seed's, found by name where the root
+ * stands now; the host holds no word of what they say, and the routine's session is the host's own, no chip and no
+ * listing for it. */
 export class Summaries {
   readonly #memory: Memory
   readonly #world: () => SummaryWorld
   readonly #root: () => Address | undefined
   readonly #logger: Logger | undefined
-  readonly #now: () => string
-  readonly #records: RecordedValues
-  #delivering: Promise<void> = Promise.resolve()
-  #unsubscribe: (() => void) | undefined
 
-  constructor(memory: Memory, world: () => SummaryWorld, root: () => Address | undefined, logger?: Logger, now: () => string = () => new Date().toISOString()) {
+  constructor(memory: Memory, world: () => SummaryWorld, root: () => Address | undefined, logger?: Logger) {
     this.#memory = memory
     this.#world = world
     this.#root = root
     this.#logger = logger
-    this.#now = now
-    this.#records = new RecordedValues(memory, SUMMARIES_VIA)
   }
 
   /** What a kind of media session asks for at its end: the routine's own session, launched on what the session left. */
@@ -147,47 +118,5 @@ export class Summaries {
   owns(target: Address): boolean {
     const descriptor = contextDescriptorAt(this.#memory, target)
     return descriptor !== undefined && SUMMARY_ROUTINES.includes(descriptor.name)
-  }
-
-  /** Deliver what has returned, now and at every head the world commits, until stopped. */
-  start(): void {
-    this.stop()
-    this.#unsubscribe = this.#world().subscribe(() => { this.#schedule() })
-    this.#schedule()
-  }
-
-  stop(): void {
-    this.#unsubscribe?.()
-    this.#unsubscribe = undefined
-  }
-
-  #schedule(): void {
-    this.#delivering = this.#delivering.then(() => this.deliver()).catch(error => { this.#logger?.warn("summary.deliver", { error: errorMessage(error) }) })
-  }
-
-  /** Every summary routine that has returned and was not delivered yet: its words go to the root line once. */
-  async deliver(): Promise<void> {
-    const world = this.#world()
-    for (const session of world.sessions().slice(1)) {
-      if (session.status !== "terminal") continue
-      let origin
-      try { origin = readEvent(this.#memory, session.sessid) } catch { continue }
-      if (origin.kind !== "origin" || !this.owns(origin.target)) continue
-      const id = session.sessid.toString()
-      if (this.#records.at(world.head).has(id)) continue
-      const routine = contextDescriptorAt(this.#memory, origin.target)!.name
-      const text = returnedText(this.#memory, session.head)
-      let source: string | undefined
-      try {
-        const args = decodeJson(this.#memory.get(origin.argument)!.data())
-        if (isJsonObject(args) && typeof args["source"] === "string") source = args["source"]
-      } catch { /* An argument that is no object names no source. */ }
-      await world.publish(SUMMARIES_VIA, head => this.#records.at(head).has(id) ? undefined : {
-        // The delivery's own clock: the feed shows when the words came, not when the next admission happened to be.
-        value: appendValue(this.#memory, { id, routine, at: this.#now(), ...(source === undefined ? {} : { source }), ...(text === undefined ? { failed: true } : { text }) }),
-      })
-      if (text === undefined) this.#logger?.warn("summary.empty", { routine, session: id })
-      else this.#logger?.info("summary.delivered", { routine, session: id, characters: text.length })
-    }
   }
 }

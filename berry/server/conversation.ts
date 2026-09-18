@@ -100,16 +100,18 @@ export class Conversation {
       cursor = event.kind === "origin" ? undefined : event.predecessor
     }
     if (cursor !== undefined) beyond = true
-    // A summary the host delivered: its publication on the root line carries the routine's words, Berry's own.
+    // A session's ending the host delivered: its publication on the main line carries the session's words, Berry's
+    // own; a task's carry the link to the task's line, titled by the request in the person's words.
     const delivered = (event: Event): Readonly<{ text: string; at?: string }> | undefined => {
-      if (event.kind !== "input" || event.source !== "machine" || event.origin?.via !== "host:summaries" || event.content.length !== 1 || event.content[0]!.kind !== "data") return undefined
+      if (event.kind !== "input" || event.source !== "machine" || event.origin?.via !== "host:sessions" || event.content.length !== 1 || event.content[0]!.kind !== "data") return undefined
       const block = this.#world.read(event.content[0]!.address)
       if (block === undefined) return undefined
       try {
         const value = decodeJson(block.data())
         if (!isJsonObject(value) || typeof value["text"] !== "string" || value["text"].trim() === "") return undefined
         const at = typeof value["at"] === "string" && Number.isFinite(Date.parse(value["at"])) ? value["at"] : undefined
-        return { text: value["text"], ...(at === undefined ? {} : { at }) }
+        const link = typeof value["link"] === "string" && typeof value["title"] === "string" && /^session:sha256:[0-9a-f]{64}$/.test(value["link"]) ? `\n\n[${value["title"].replace(/[\[\]]/g, " ")}](${value["link"]})` : ""
+        return { text: `${value["text"]}${link}`, ...(at === undefined ? {} : { at }) }
       } catch { return undefined }
     }
     const messages: (WireMessage & Readonly<{ id: string; time?: string }>)[] = []

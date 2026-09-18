@@ -58,6 +58,10 @@ export const spokenGauge = (sample: Json): string | undefined => {
   ].filter((part): part is string => part !== undefined)
   // The window's fill against both bounds, and what the bound does: the compaction is the road the seed explains.
   if (window.length > 0) lines.push(`**Window.** ${window.join("; ")}. Past a bound the window is compacted; the record stays reachable by address.`)
+  // What else runs on this machine: the open sessions, each by its program's name and its identity spelled short,
+  // so a conversation speaks to the task it asked for by `send` to that identity and never guesses an address.
+  const sessions = (Array.isArray(sample["sessions"]) ? sample["sessions"] : []).map(object).filter((session): session is Readonly<Record<string, Json>> => session !== undefined && typeof session["sessid"] === "string")
+  if (sessions.length > 0) lines.push(`**Sessions open on this machine.** ${sessions.map((session) => `${String(session["name"] ?? "session")} ${String(session["sessid"]).slice(0, 19)}${session["busy"] === true ? " (working)" : " (waiting)"}`).join("; ")}. A word for one goes to it with \`send\` to its sessid; one that ended goes on by the same word.`)
   // What lives and what ended: a process is spoken short, by the twelve characters and the slot that resolve it,
   // with the head of its line, its age and what it said; a live one with its liveness since the last look, an ended
   // one with its exit, once, so a death is a fact at the tail and never an absence to infer. Tables, since every
