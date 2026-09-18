@@ -146,7 +146,7 @@ const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem
   if (!context.tools.some((tool) => tool.name === item.tool)) {
     throw new Error(context.tools.length === 0
       ? `unknown tool: ${item.tool}; no tool is offered to this generation, the frame's last: end with the words that are its return`
-      : `unknown tool: ${item.tool}; the tools offered to this invocation are ${context.tools.map((tool) => tool.name).join(", ")}${head === undefined ? "" : reloadRoad(memory, tools, head, item.tool)}`)
+      : `unknown tool: ${item.tool}; the tools offered to this invocation are ${context.tools.map((tool) => tool.name).join(", ")}${head === undefined ? "" : reloadRoad(memory, tools, head, item.tool)}${item.tool.startsWith("browser_") ? "; browser_* tools are offered once browser {action:\"open\"} connects the page's automation in this frame" : ""}`)
   }
   const args = singleIntent(jsonObject(item.arguments, `${item.tool} arguments`), context.tools.find((tool) => tool.name === item.tool)!)
   const held: Invocation = item.tool === CALL_NAME ? decodeInvocation(memory, context, tools, args)

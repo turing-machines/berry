@@ -6,7 +6,7 @@ import { REFERENCE_PATTERN } from "../utils/reference-text.ts"
 
 export const SEND_DEFINITION: ToolDefinition = Object.freeze({
   name: "send",
-  description: "Deliver a value to another open computation in this machine. Use caller for your invoking or launching computation, or a visible sessid/frame address. Delivery is acknowledged immediately; it is not task completion and creates no automatic reply. Send work to its longer-lived owner when it must survive your return. A finished computation cannot receive messages; the main chat remains available between turns. value follows ordinary value/reference notation.",
+  description: "Deliver a value to another open computation in this machine. Use caller for your invoking or launching computation, or, when you have none, for the computation whose message you are answering; or a visible sessid/frame address. Delivery is acknowledged immediately; it is not task completion and creates no automatic reply. Send work to its longer-lived owner when it must survive your return. A finished computation cannot receive messages; the main chat remains available between turns. value follows ordinary value/reference notation.",
   parameters: {
     type: "object", additionalProperties: false, required: ["to", "value"],
     properties: { to: { anyOf: [{ const: "caller" }, { type: "string", pattern: REFERENCE_PATTERN }] }, value: {} },

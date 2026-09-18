@@ -379,3 +379,38 @@ test("send wakes a nested caller resting on its children, not only the root", { 
   await running
   assert.equal(delivered, true)
 })
+
+
+test("a root answers the computation whose message it is answering when it sends to its caller: that is the root's caller, and before any message it has none", { timeout: 5000 }, async () => {
+  const memory = volatileMemory()
+  const sendAddress = toolDefinitionAddress(memory, SEND_DEFINITION)
+  const child = descriptor(memory, "child", [sendAddress])
+  const root = descriptor(memory, "old-root", [child, sendAddress])
+  let machine!: Machine
+  let phase = 0, childTurns = 0, answered = false, refusal: string | undefined
+  const model: Model = { generate: async context => {
+    if (systemOf(context) === "child") {
+      if (++childTurns === 1) return ScriptedModel.call("send", { to: "caller", value: "Please analyze and reply" })
+      if (!context.messages.some(message => message.role === "user" && message.content.some(part => part.kind === "text" && part.text.startsWith("Message from another")))) return { items: [], finishReason: "yield" }
+      answered = true
+      return ScriptedModel.say("Answer received")
+    }
+    if (phase === 0) { phase++; return ScriptedModel.call("send", { to: "caller", value: "Anyone there?" }) }
+    if (phase === 1) {
+      phase++
+      refusal = JSON.stringify(context.messages)
+      return ScriptedModel.call("child", {})
+    }
+    if (!context.messages.some(message => message.role === "user" && message.content.some(part => part.kind === "text" && part.text.startsWith("Message from another")))) return { items: [], finishReason: "yield" }
+    if (phase === 2) { phase++; return ScriptedModel.call("send", { to: "caller", value: "Verified result" }) }
+    return ScriptedModel.say("Handled request")
+  } }
+  machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 10_000, inputTimeoutMs: 500,
+    tools: [new MessageTool(async (...args) => (await machine.send(...args)))], model: () => model })
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  await machine.run(30)
+  assert.match(refusal ?? "", /no computation has messaged it/, "before any message the root has no caller, and the refusal says what send needs")
+  assert.equal(answered, true, "the child that asked is answered as the root's caller")
+  assert.equal(machine.status, "terminal")
+  assert.equal(machine.trace().events.filter(({ event }) => event.kind === "rejection").length, 0)
+})
