@@ -7,17 +7,18 @@ import { join } from "node:path"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { VolatileHead } from "../adapters/storage/volatile-head.ts"
-import { LiveCalls, type LiveModels } from "../composition/live-calls.ts"
-import { callHistory } from "../composition/call-history.ts"
+import { VoiceCalls, type LiveModels } from "../composition/voice-calls.ts"
+import { voiceCallHistory } from "../composition/voice-call-history.ts"
+import { SessionRegistry } from "../composition/sessions/registry.ts"
 import { Machine } from "../machine.ts"
 import { edgeSet } from "../memory/block.ts"
-import type { SummaryRequest } from "../composition/summaries.ts"
+import type { Address } from "../memory/address.ts"
 import { exportBundle } from "../memory/bundle.ts"
 import type { Context, Generation, LiveEvent, LiveOptions, LiveSession, Model } from "../model.ts"
 import { LiveFault } from "../model.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
-import { decodeContent } from "../processor/record.ts"
+import { decodeContent, readEvent } from "../processor/record.ts"
 import { MessageTool, SEND_DEFINITION } from "../world/message-tool.ts"
 import { World } from "../world/world.ts"
 import { Composition, FileSystem, ModelCatalog } from "./fixtures/live-models.ts"
@@ -57,7 +58,8 @@ const fixture = async (models?: LiveModels, rootModel: Model = { generate: async
   }
   const voice = descriptor("voice")
   const root = descriptor("root")
-  let calls!: LiveCalls
+  const voiceSummary = descriptor("voice-summary")
+  let calls!: VoiceCalls
   const heads = new VolatileHead()
   const machine: Machine = new Machine({ memory, heads, resultBytes: 16_000,
     tools: [new MessageTool(async (...args) => (await machine.send(...args)))],
@@ -65,9 +67,11 @@ const fixture = async (models?: LiveModels, rootModel: Model = { generate: async
   })
   await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const world = new World(machine, { maxSteps: 100 })
-  const summaries: Parameters<SummaryRequest>[0][] = []
-  calls = new LiveCalls(memory, world, voice, models, async request => { summaries.push(request) })
-  return { memory, world, calls, machine, heads, voice, summaries }
+  calls = new VoiceCalls(memory, world, voice, models)
+  // The registry launches a call's summary from the record's own line once the call has ended with words in it.
+  const registry = new SessionRegistry(memory, () => world, { chat: "root", voice: "voice", summaries: { voice: voiceSummary } })
+  const summaries = () => world.sessionsView({ ended: true }).filter(session => session.name === "voice-summary").map(session => JSON.parse(new TextDecoder().decode(memory.get((readEvent(memory, session.sessid) as { argument: Address }).argument)!.data())) as { source: string; link: string; session?: string; transcript: string[] })
+  return { memory, world, calls, machine, heads, voice, summaries, registry }
 }
 
 test("call setup retains an explicit bounded Unicode excerpt of an oversized recent message", { timeout: 5000 }, async () => {
@@ -75,7 +79,7 @@ test("call setup retains an explicit bounded Unicode excerpt of an oversized rec
   const f = (await fixture(undefined, { generate: async () => ScriptedModel.say(text) }))
   try {
     await f.world.input([{ kind: "text", text: "Read the report" }])
-    const history = callHistory(f.memory, f.machine.head, () => false)
+    const history = voiceCallHistory(f.memory, f.machine.head, () => false)
     assert.equal(history.truncated, true)
     assert.equal(history.messages.length, 1)
     const message = history.messages[0]!
@@ -119,10 +123,13 @@ test("redial receives recent chat and spoken history from the graph as setup, wi
     await sessions[0]!.options.onInput("Remember our northern site decision")
     await tick()
     await first.close()
-    assert.equal(f.summaries.length, 1, "a call with the person's words asks for its summary when it ends")
-    assert.equal(f.summaries[0]!.named?.session, first.sessid, "and names its session for the link")
-    assert.equal(f.summaries[0]!.link, `session:${first.sessid}`)
-    assert.deepEqual(f.summaries[0]!.transcript, ["you: Remember our northern site decision", "Berry: We chose the northern site"], "with the call's own words as lines")
+    await f.registry.deliver()
+    assert.equal(f.summaries().length, 1, "a call with the person's words is followed by its summary when it ends")
+    assert.equal(f.summaries()[0]!.session, first.sessid, "and names its session for the link")
+    assert.equal(f.summaries()[0]!.link, `session:${first.sessid}`)
+    assert.deepEqual(f.summaries()[0]!.transcript, ["you: Remember our northern site decision", "Berry: We chose the northern site"], "with the call's own words as lines")
+    await f.registry.deliver()
+    assert.equal(f.summaries().length, 1, "once")
     await f.world.resume()
     const second = (await f.calls.start({ model: "test", onEvent: () => {} }))
     await second.ready
@@ -133,7 +140,8 @@ test("redial receives recent chat and spoken history from the graph as setup, wi
     assert.notEqual(first.sessid, second.sessid)
     assert.equal(sessions[1]!.options.maxDurationMs, undefined, "ordinary calls have no artificial timer")
     await second.close()
-    assert.equal(f.summaries.length, 1, "a call in which the person said nothing asks for none")
+    await f.registry.deliver()
+    assert.equal(f.summaries().length, 1, "a call in which the person said nothing is followed by none")
   } finally { await f.world.shutdown() }
 })
 
@@ -318,7 +326,7 @@ test("an interrupted call cannot redial from its saved graph", { timeout: 5000 }
     const newSystem = f.memory.append(new TextEncoder().encode("Updated voice instructions"), [])
     const updatedVoice = f.memory.append(contextDescriptorData({ name: "voice", description: "updated", parameters: { type: "object" } }, 0), [newSystem])
     assert.ok(!updatedVoice.equals(f.voice))
-    const recovery = new LiveCalls(f.memory, world, updatedVoice, { openLive: async () => { throw new Error("must not redial") } })
+    const recovery = new VoiceCalls(f.memory, world, updatedVoice, { openLive: async () => { throw new Error("must not redial") } })
     try {
       await recovery.recover()
       const sessid = world.trace().events.find(entry => entry.event.kind === "origin" && entry.event.parent !== undefined)!.address

@@ -135,7 +135,7 @@ export const FeedRow = ({ message, time, source, onMedia, onScreen, onSession, o
     else if (link.kind === "recording") onRecording?.(link.address)
     else onSession?.(link.address)
   }
-  if (message.session?.call) {
+  if (message.session?.kind === "voice") {
     // A call is a messenger's call entry: the person placed it, so it stands on their side and opens the transcript.
     const session = message.session
     const live = session.status !== "terminal"

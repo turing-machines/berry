@@ -8,6 +8,7 @@ import { byteRange } from "./byte-range.ts"
 import type { LinkPreviews } from "./link-preview.ts"
 import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import { sessionRequest } from "../processor/session-view.ts"
+import type { SessionKind } from "../world/session.ts"
 import { createServer } from "node:http"
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from "node:http"
 import { WebSocketServer, type WebSocket } from "ws"
@@ -32,10 +33,10 @@ const CONVERSATION_PAGE_LIMIT = 500
 import { SCREEN_SANDBOX, SCREEN_REPORT_BYTES } from "./wire.ts"
 import type { Browsers, BrowserPeer } from "../world/browser.ts"
 import type { Casts } from "../world/cast.ts"
-import type { CallHost } from "../world/call.ts"
+import type { VoiceCallHost } from "../world/voice-call.ts"
 import type { RecordingHost } from "../world/recording.ts"
 import type { MediaPeers } from "../world/media.ts"
-import { CallSocket } from "./call-socket.ts"
+import { VoiceCallSocket } from "./voice-call-socket.ts"
 import { RecordingSocket } from "./recording-socket.ts"
 /** What the server holds of a media socket, a call's or a recording's: its end and its finish. */
 type MediaWire = Readonly<{ finished: Promise<void>; close(code?: string): Promise<void> }>
@@ -56,7 +57,7 @@ export type ServerOptions = Readonly<{
   requestBytes?: number
   browsers?: Browsers
   casts?: Casts
-  calls?: CallHost
+  calls?: VoiceCallHost
   recordings?: RecordingHost
   media?: MediaPeers
   /** What the machine's generations have cost, where the host meters spend without a composed runtime. */
@@ -78,14 +79,15 @@ type RuntimePort = Readonly<{
   media?: MediaPeers
   /** Whether a session launched on this target is the host's own routine, whose words it delivers to the feed: no chip
    * and no listing for it. */
-  hostRoutine?(target: Address): boolean
+  /** The kind of session a program runs as; a kind no client lists (a summary, a decision) is not listed. */
+  sessionKind?(target: Address): SessionKind
   /** Whether the composition can transcribe a microphone into a recording; absent means as `startRecording` says. */
   recordingOffered?: boolean
   /** What the machine's generations have cost, and the budget they stand under. */
   usage?(): UsagePage
   /** How loudly a reply the person has not seen should reach them, decided once per reply by the seed's attention program. */
   attention?: AttentionPort
-}> & Partial<CallHost> & Partial<RecordingHost>
+}> & Partial<VoiceCallHost> & Partial<RecordingHost>
 
 /** The wall-time span a session's own record shows: its first and last admission clocks. The record has no
  * clock of its own; each admission's observation carries the time the machine saw. */
@@ -285,7 +287,7 @@ export class BerryServer {
     }
     const url = new URL(request.url ?? "/", "http://berry")
     if (this.#closed || this.#resetting || this.#options.runtime?.resetting || this.#options.runtime?.updating) { socket.destroy(); return }
-    if (url.pathname === "/call" && this.#originAllowed(request.headers.origin)) {
+    if (url.pathname === "/voice" && this.#originAllowed(request.headers.origin)) {
       const runtime = this.#options.runtime
       const selected = this.#options.calls ?? (runtime?.startCall && runtime.liveModelNames ? {
         liveModelNames: runtime.liveModelNames,
@@ -304,7 +306,7 @@ export class BerryServer {
       }
       this.#callSockets.handleUpgrade(request, socket, head, wire => {
         if (!this.#guard(wire, access)) return
-        this.#track(new CallSocket(wire, host, media, this.#logger))
+        this.#track(new VoiceCallSocket(wire, host, media, this.#logger))
       })
       return
     }
@@ -760,11 +762,12 @@ export class BerryServer {
     return this.#world.sessionsView({ ended: true }).flatMap((session, index) => {
       const origin = readEvent(memory, session.sessid)
       if (origin.kind !== "origin") throw new Error("session sessid must name its origin")
-      // The host's own routines are no session of the person's: their words reach the feed as the host's publication.
-      if (this.#options.runtime?.hostRoutine?.(origin.target)) return []
-      return [{ sessid: session.sessid.toString(), head: session.head.toString(), name: session.name, status: session.status, busy: session.busy,
-        ...(index === 0 ? { chat: true as const } : {}), ...(session.request === undefined ? {} : { title: session.request.slice(0, 80) }),
-        ...(callName !== undefined && session.name === callName ? { call: true as const } : {}), ...sessionSpan(memory, session.head) }]
+      // The kind is the registry's law where a runtime stands; a world alone knows its chat and its call by name.
+      const kind = this.#options.runtime?.sessionKind?.(origin.target) ?? (index === 0 ? "chat" : callName !== undefined && session.name === callName ? "voice" : "task")
+      // The machine's own sessions, summaries and decisions, are no session of the person's: their words reach the feed as the host's publication.
+      if (kind === "summary" || kind === "decision") return []
+      return [{ sessid: session.sessid.toString(), head: session.head.toString(), name: session.name, kind, status: session.status, busy: session.busy,
+        ...(session.request === undefined ? {} : { title: session.request.slice(0, 80) }), ...sessionSpan(memory, session.head) }]
     })
   }
 

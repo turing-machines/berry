@@ -8,7 +8,7 @@ import { WebSocket } from "ws"
 import type { AccessPolicy } from "../public.ts"
 import { LiveFault } from "../model.ts"
 import { BerryServer, Composition, FileSystem, ModelCatalog } from "./fixtures/live-models.ts"
-import type { CallHost, CallOptions } from "../world/call.ts"
+import type { VoiceCallHost, VoiceCallOptions } from "../world/voice-call.ts"
 import type { RecordingHost, RecordingOptions } from "../world/recording.ts"
 import type { AudioRates, MediaPeerOptions, MediaPeers } from "../world/media.ts"
 import { parseJson } from "../utils/parse-json.cjs"
@@ -31,7 +31,7 @@ models:
 async function fixture(t: TestContext, access?: AccessPolicy, offered = true, starting?: Promise<void>) {
   const root = mkdtempSync(join(tmpdir(), "berry-call-wire-")), workspace = join(root, "workspace")
   const ready = deferred<void>(), modelReady = deferred<AudioRates>()
-  let events: MediaPeerOptions | undefined, options: CallOptions | RecordingOptions | undefined
+  let events: MediaPeerOptions | undefined, options: VoiceCallOptions | RecordingOptions | undefined
   let creates = 0, starts = 0, stops = 0, releases = 0, cuts = 0
   const output: Uint8Array[] = [], input: Uint8Array[] = [], signals: unknown[] = [], rates: AudioRates[] = [], drains: boolean[] = []
   const media: MediaPeers = { iceServers: [], create: value => {
@@ -43,7 +43,7 @@ async function fixture(t: TestContext, access?: AccessPolicy, offered = true, st
     }
   } }
   let recordings = 0
-  const calls: CallHost = { liveModelNames: offered ? ["voice"] : [], startCall: async value => {
+  const calls: VoiceCallHost = { liveModelNames: offered ? ["voice"] : [], startCall: async value => {
     starts++; options = value
     await starting
     return { sessid: "fixture-sessid", ready: modelReady.promise,
@@ -70,7 +70,7 @@ async function fixture(t: TestContext, access?: AccessPolicy, offered = true, st
   t.after(async () => { for (const wire of wires) wire.terminate(); await server.close(); await runtime.shutdown(); rmSync(root, { recursive: true, force: true }) })
   await server.listen(0)
   const base = `http://127.0.0.1:${server.address()!.port}`
-  const connect = async (path = "/call") => {
+  const connect = async (path = "/voice") => {
     const wire = new WebSocket(base.replace("http", "ws") + path)
     wires.push(wire)
     const messages: Record<string, unknown>[] = []
@@ -80,7 +80,7 @@ async function fixture(t: TestContext, access?: AccessPolicy, offered = true, st
     return { wire, messages, send: (value: unknown) => wire.send(JSON.stringify(value)) }
   }
   return { base, connect, ready, modelReady, runtime, server, output, input, signals, rates, drains,
-    get events() { return events! }, get options() { return options as CallOptions },
+    get events() { return events! }, get options() { return options as VoiceCallOptions },
     get counts() { return { creates, starts, stops, releases, cuts } }, get recordings() { return recordings }, refuse: (error: Error) => { refusal = error },
   }
 }
@@ -176,7 +176,7 @@ test("reset releases media negotiation before replacing the machine generation",
 
 for (const scenario of ["denied", "unavailable"] as const) test(`call upgrade ${scenario} has no media or inference effects`, { timeout: 10_000 }, async t => {
   const f = await fixture(t, scenario === "denied" ? { authorize: () => ({ allowed: false, status: 401 }) } : undefined, scenario !== "unavailable")
-  const wire = new WebSocket(f.base.replace("http", "ws") + "/call")
+  const wire = new WebSocket(f.base.replace("http", "ws") + "/voice")
   wire.on("error", () => {})
   const status = await new Promise<number>(resolve => wire.on("unexpected-response", (_, response) => {
     response.resume(); resolve(response.statusCode!); wire.terminate()

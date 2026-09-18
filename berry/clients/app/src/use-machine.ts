@@ -211,7 +211,7 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
       void refresh()
     },
     live,
-    callUrl: api.events().replace(/\/events$/, "/call"),
+    callUrl: api.events().replace(/\/events$/, "/voice"),
     recordUrl: api.events().replace(/\/events$/, "/record"),
     head: state.head,
     // A recording's transcript is no computation: nothing is ever thinking in it. The machine's own busy belongs

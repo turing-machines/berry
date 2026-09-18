@@ -5,7 +5,7 @@ import { decodeContent, readEvent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
 
 /** A bounded, reproducible argument over standing events, never another history store. */
-export function callHistory(memory: Memory, head: Address, accepts: (target: Address) => boolean) {
+export function voiceCallHistory(memory: Memory, head: Address, accepts: (target: Address) => boolean) {
   const messages: { event: string; role: "user" | "assistant"; text: string; truncated?: true }[] = []
   const seen = new Set<string>()
   let bytes = 0, visited = 0, truncated = false

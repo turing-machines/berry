@@ -1,0 +1,181 @@
+{
+  "program": "continuation",
+  "cases": [
+    {
+      "name": "a condition on a running search continues it",
+      "state": {
+        "request": "Only morning departures, please.",
+        "task": {
+          "request": "Find flights to Lisbon this Friday",
+          "status": "working",
+          "doing": "calling web_fetch"
+        },
+        "recent": [
+          {
+            "role": "user",
+            "text": "Find flights to Lisbon this Friday."
+          },
+          {
+            "role": "assistant",
+            "text": "Looking for flights, I will report back."
+          }
+        ]
+      },
+      "expect": {
+        "continues": {
+          "min": 0.7
+        }
+      }
+    },
+    {
+      "name": "the next step on the page a task opened continues it",
+      "state": {
+        "request": "Scroll down to the prices and tell me what a table lamp costs.",
+        "task": {
+          "request": "Open the Nordic Lamps shop in the browser",
+          "status": "working",
+          "doing": "calling browser"
+        },
+        "recent": [
+          {
+            "role": "user",
+            "text": "Open the Nordic Lamps shop in the browser."
+          }
+        ]
+      },
+      "expect": {
+        "continues": {
+          "min": 0.7
+        }
+      }
+    },
+    {
+      "name": "a different subject is work of its own",
+      "state": {
+        "request": "What is the weather in Porto right now?",
+        "task": {
+          "request": "Find flights to Lisbon this Friday",
+          "status": "working",
+          "doing": "calling web_search"
+        },
+        "recent": [
+          {
+            "role": "user",
+            "text": "Find flights to Lisbon this Friday."
+          }
+        ]
+      },
+      "expect": {
+        "continues": {
+          "max": 0.3
+        }
+      }
+    },
+    {
+      "name": "the same subject in another place is work of its own",
+      "state": {
+        "request": "Now find hotels in Porto for the same weekend.",
+        "task": {
+          "request": "Find a hotel in Lisbon for the weekend",
+          "status": "ended",
+          "doing": "ended: Three hotels in Lisbon with breakfast under 150 EUR: Alfama, Baixa Rooms, Tejo View."
+        }
+      },
+      "expect": {
+        "continues": {
+          "max": 0.4
+        }
+      }
+    },
+    {
+      "name": "a correction of the request continues the task",
+      "state": {
+        "request": "Sorry, I meant Saturday, not Friday.",
+        "task": {
+          "request": "Find flights to Lisbon this Friday",
+          "status": "working",
+          "doing": "calling web_search"
+        }
+      },
+      "expect": {
+        "continues": {
+          "min": 0.7
+        }
+      }
+    },
+    {
+      "name": "an answer to the task's question continues it",
+      "state": {
+        "request": "Yes, the second address.",
+        "task": {
+          "request": "Order the replacement cable",
+          "status": "waiting",
+          "doing": "Which delivery address should I use, the office or the second one on file?"
+        }
+      },
+      "expect": {
+        "continues": {
+          "min": 0.7
+        }
+      }
+    },
+    {
+      "name": "the next step on the file a task made continues it",
+      "state": {
+        "request": "Add a paragraph about the deadline at the end.",
+        "task": {
+          "request": "Write a note about the meeting",
+          "status": "ended",
+          "doing": "ended: The note is saved as meeting-note.md with the decisions and owners."
+        }
+      },
+      "expect": {
+        "continues": {
+          "min": 0.6
+        }
+      }
+    },
+    {
+      "name": "using what the task found continues it",
+      "state": {
+        "request": "Email the flight options to Anna.",
+        "task": {
+          "request": "Find flights to Lisbon this Friday",
+          "status": "ended",
+          "doing": "ended: Four flights on Friday, from 89 EUR."
+        }
+      },
+      "expect": {
+        "continues": {
+          "min": 0.6
+        }
+      }
+    },
+    {
+      "name": "a task about another page is not this one",
+      "state": {
+        "request": "Scroll to the prices.",
+        "task": {
+          "request": "Summarize the quarterly report",
+          "status": "working",
+          "doing": "calling read_file"
+        },
+        "recent": [
+          {
+            "role": "user",
+            "text": "Open the Nordic Lamps shop in the browser."
+          },
+          {
+            "role": "user",
+            "text": "And summarize the quarterly report."
+          }
+        ]
+      },
+      "expect": {
+        "continues": {
+          "max": 0.3
+        }
+      }
+    }
+  ]
+}

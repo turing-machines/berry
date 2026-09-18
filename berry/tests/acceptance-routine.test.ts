@@ -76,7 +76,7 @@ test("production Composition boots the complete shell seed and shared routine te
     assert.match(context.system, /available skills/)
     assert.doesNotMatch(context.system, /# focused routines/)
     for (const name of ["language", "build", "task", "send"]) assert.ok(context.tools.some(tool => tool.name === name), name)
-    for (const name of ["compact-summary", "compact-fold", "attention", "floor"]) assert.ok(!context.tools.some(tool => tool.name === name), `${name} is the machine's own: the window's pressure calls it, never the model`)
+    for (const name of ["compact-summary", "compact-fold", "attention", "speaking"]) assert.ok(!context.tools.some(tool => tool.name === name), `${name} is the machine's own: the window's pressure calls it, never the model`)
     assert.ok(!context.tools.some(tool => tool.name === "workflow"), "work is a task's: the chat launches tasks and runs no workflow of its own")
     for (const name of ["acceptance", "diagnose", "counterexample", "replan", "exec", "read_file", "write_file", "edit_file"]) assert.ok(!context.tools.some(tool => tool.name === name), `${name} is deferred`)
     const restored = volatileMemory()

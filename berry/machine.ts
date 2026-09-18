@@ -43,6 +43,7 @@ export type MachineTrace =
   | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "origin" | "input" | "observation" | "step" | "selection" | "result" | "base" | "fold" | "context" }>
   | Readonly<{ kind: "machine.compaction"; head: string; base: string; result: string; beforeBytes: number; afterBytes: number }>
   | Readonly<{ kind: "machine.fold"; head: string; by: string; entries: number; beforeBytes: number; afterBytes: number }>
+  | Readonly<{ kind: "machine.continuation"; line: string; session: string; continues?: string; request: string }>
   | Readonly<{ kind: "machine.compaction.start"; head: string; request: string; pressure: Pressure; by: string }>
   | Readonly<{ kind: "machine.model"; head: string; target: string; sessid: string; frame?: string; request: string; turn: number; step: number; frameSteps: number; elapsedMs?: number; remainingMs?: number }>
   | Readonly<{ kind: "machine.model.end"; head: string; step: number; finishReason: string; items: number }>
@@ -68,6 +69,13 @@ export type MachineTrace =
   | Readonly<{ kind: "machine.exhausted"; head: string }>
 
 export type MachineObserver = (event: MachineTrace | ProcessorTrace) => void
+
+/** What the machine asks at a session program's door: the line that asks, the program, the request in the line's
+ * words, and the candidates, the sessions of that program the line launched, running first, then the newest ended. */
+/** The via of a request the machine continued into a session at the task's door: the words of the line that asked. */
+export const DOCK_VIA = "host:task"
+
+export type ContinuationAsk = Readonly<{ line: Address; program: string; request: string; candidates: readonly SessionView[] }>
 
 /** One session of the machine as the one view shows it: its identity and head, its program, what it was asked, its
  * standing, whether it works, the line that launched it and what it is at now. */
@@ -114,9 +122,13 @@ export type MachineOptions = Readonly<{
   /** Select an ordinary routine from the already imported root closure. */
   /** A program whose organ this machine lacks: withheld from the surface with the words returned. */
   withheld?: (program: Address) => string | undefined
-  /** The machine's own programs, the compaction, attention, the floor, the summaries: their sessions are the host's
+  /** The machine's own programs, the compaction, attention, the speaking decision, the summaries: their sessions are the host's
    * decisions and reports, never sessions a model or a person addresses, so no view lists them. */
   own?: (program: Address) => boolean
+  /** Where a request for work lives: asked at the door of a session program, with the sessions of that program the
+   * asking line launched, running or just ended, as candidates; the session the request goes on with, or nothing
+   * for a session of its own. The model decides that it is work and says what; the machine decides where. */
+  continuation?: (ask: ContinuationAsk) => Promise<Address | undefined>
   compaction?: (root: Address) => Address | undefined
   /** The compaction ladder for a root, in order: the mechanisms tried under pressure, each with its frames. Absent,
    * the summary alone, from `compaction`. */
@@ -247,6 +259,7 @@ export class Machine {
   readonly #compaction: MachineOptions["compaction"]
   readonly #withheld: MachineOptions["withheld"]
   readonly #own: MachineOptions["own"]
+  readonly #continuation: MachineOptions["continuation"]
   readonly #compactorsOf: MachineOptions["compactors"]
   #compactors: readonly Compactor[] = []
   readonly #contextTokens: MachineOptions["contextTokens"]
@@ -261,6 +274,7 @@ export class Machine {
     this.#compaction = options.compaction
     this.#withheld = options.withheld
     this.#own = options.own
+    this.#continuation = options.continuation
     this.#compactorsOf = options.compactors
     this.#contextTokens = options.contextTokens
     this.#contextPressure = options.contextPressure ?? 0.75
@@ -399,7 +413,7 @@ export class Machine {
    * asked, whether it works or waits, which line launched it and what it is at now. A model reads it in its
    * observation, a decision program is handed it as state, a client lists it; one reader, so they never differ. Ended
    * sessions are left out unless asked for: what has ended is named by its ending, delivered where it belongs. The
-   * machine's own programs, compaction, attention, the floor, the summaries, are never listed. */
+   * machine's own programs, compaction, attention, the speaking decision, the summaries, are never listed. */
   sessionsView(options: Readonly<{ ended?: boolean }> = {}): readonly SessionView[] {
     const read = eventReader(this.#memory)
     const root = this.#processor.execution(this.head, read)
@@ -457,10 +471,37 @@ export class Machine {
   }
 
   launchFrom(invocation: ToolInvocation, target: Address, argument: Address): Promise<Address> {
-    return this.#serialize(async () => {
-      this.#admitSession()
+    // The decision is asked before the machine's line is taken: a decision takes its time on the wire, and the
+    // machine's commits do not wait for it.
+    return this.#continuationPlan(invocation, target, argument).then(continued => this.#serialize(async () => {
       const identity = computationStart(this.#processor.registers(invocation.request))
       const source = this.#tree.locate(this.head, identity)
+      if (source === undefined || !source.state.tools.some(tool => tool.request.equals(invocation.request) && tool.slot === invocation.slot && tool.tool.equals(invocation.tool) && tool.argument.equals(invocation.argument))) throw new Error("launch requires the pending invocation on the caller's line")
+      if (continued !== undefined) {
+        // The request goes on with a session the line launched: its words land on that line, a session that ended
+        // going on in a new one of the same program, and the receipt names the session the words reached.
+        let head = this.head, sessid = continued.session
+        let route = this.#tree.locate(head, sessid)
+        if (route !== undefined && route.state.status === "terminal") {
+          const continued = this.#continued(head, sessid)
+          if (continued !== undefined) { head = continued.head; sessid = continued.sessid; route = this.#tree.locate(head, sessid) }
+        }
+        if (route !== undefined && route.state.status !== "terminal" && this.#executors.get(sessid.toString())?.controller.signal.aborted !== true) {
+          const delivered = this.#processor.input(route.state.registers.head, [{ kind: "text", text: continued.request }], { origin: { via: DOCK_VIA, from: reference(identity) } })
+          head = this.#tree.replace(route, delivered)
+          const receipt = appendValue(this.#memory, { sessid: reference(sessid), continued: true, ...(sessid.equals(continued.session) ? {} : { continues: reference(continued.session) }) })
+          const sender = this.#tree.locate(head, identity)!
+          head = this.#tree.replace(sender, this.#processor.result(sender.state.registers.head, invocation.request, invocation.slot, receipt))
+          await this.#commit(head, "result")
+          this.#awaken(sessid.toString())
+          this.#wakeScheduler?.()
+          this.#inputWakes.get(sessid.toString())?.()
+          this.#observe?.({ kind: "machine.continuation", line: identity.toString(), session: sessid.toString(), ...(sessid.equals(continued.session) ? {} : { continues: continued.session.toString() }), request: continued.request })
+          return receipt
+        }
+        // The session the decision named is gone: the request is work of its own.
+      }
+      this.#admitSession()
       if (source === undefined || !source.state.tools.some(tool => tool.request.equals(invocation.request) && tool.slot === invocation.slot && tool.tool.equals(invocation.tool) && tool.argument.equals(invocation.argument))) throw new Error("launch requires a pending invocation")
       const sessid = this.#processor.origin(target, argument, source.state.registers.head)
       let root = this.#processor.selectSession(this.head, sessid)
@@ -469,7 +510,38 @@ export class Machine {
       root = this.#tree.replace(sender, this.#processor.result(sender.state.registers.head, invocation.request, invocation.slot, receipt))
       await this.#commit(root, "result")
       return receipt
-    }, false)
+    }, false))
+  }
+
+  /** Whether a request at a session program's door goes on with a session the asking line launched: the candidates
+   * are that program's sessions of the line, running first, then the two newest ended; none, or a request that
+   * names what it continues, asks nothing. A decision that fails leaves the request a session of its own. */
+  async #continuationPlan(invocation: ToolInvocation, target: Address, argument: Address): Promise<Readonly<{ session: Address; request: string }> | undefined> {
+    let request: string, continues: string | undefined
+    try {
+      const value = decodeJson(this.#memory.get(argument)!.data())
+      if (!isJsonObject(value) || typeof value["request"] !== "string" || value["request"].trim() === "") return undefined
+      request = value["request"]
+      continues = typeof value["continues"] === "string" ? value["continues"] : undefined
+    } catch { return undefined }
+    let line: Address, program: string
+    try { line = computationStart(this.#processor.registers(invocation.request)); program = readContextDescriptor(this.#memory, target).name } catch { return undefined }
+    const own = this.sessionsView({ ended: true }).filter(session => session.name === program && session.launcher?.equals(line) === true)
+    if (continues !== undefined) {
+      // The request names the session it goes on with: a running one takes the words at once, no decision asked
+      // (a model told of `continues` for an ended task names a running one too); an ended one goes on as the launch
+      // with `continues` always did, its new session reading the old line.
+      const spelled = continues.replace(/^sha256:/, "")
+      const named = own.find(session => session.status !== "terminal" && session.sessid.toString().startsWith(spelled) && spelled.length >= 12)
+      return named === undefined ? undefined : { session: named.sessid, request }
+    }
+    if (this.#continuation === undefined) return undefined
+    const candidates = [...own.filter(session => session.status !== "terminal"), ...own.filter(session => session.status === "terminal").slice(-2).reverse()]
+    if (candidates.length === 0) return undefined
+    try {
+      const session = await this.#continuation({ line, program, request, candidates })
+      return session === undefined ? undefined : { session, request }
+    } catch { return undefined }
   }
 
   #admitSession(): void {

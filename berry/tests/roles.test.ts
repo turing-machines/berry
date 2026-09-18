@@ -29,7 +29,7 @@ test("a program's role binds at boot: the class's own row by default, and a prog
   try {
     const tools = withoutDecisions.composition.world.compile().tools.map(tool => tool.name)
     assert.ok(tools.includes("language"), "the chat's programs stand")
-    assert.ok(!tools.includes("compact-summary") && !tools.includes("compact-fold") && !tools.includes("attention") && !tools.includes("floor"), "the compactors, attention and the floor are the machine's own, never on the model's surface")
+    assert.ok(!tools.includes("compact-summary") && !tools.includes("compact-fold") && !tools.includes("attention") && !tools.includes("speaking"), "the compactors, attention and the speaking decision are the machine's own, never on the model's surface")
     assert.equal(withoutDecisions.composition.world.compile().tools.length, withoutDecisions.composition.world.compile().tools.length)
   } finally { await withoutDecisions.close() }
   const asked: string[] = []

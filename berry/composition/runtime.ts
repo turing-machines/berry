@@ -36,11 +36,9 @@ import { Address } from "../memory/address.ts"
 import { encodeHex } from "../utils/hex.ts"
 import { Memory } from "../memory/memory.ts"
 import { importBundle } from "../memory/bundle.ts"
-import { LiveCalls, type LiveModels } from "./live-calls.ts"
+import { VoiceCalls, type LiveModels } from "./voice-calls.ts"
 import { Recorders } from "./recorders.ts"
-import { Summaries } from "./summaries.ts"
-import { Sessions } from "./sessions.ts"
-import type { Call, CallOptions } from "../world/call.ts"
+import type { VoiceCall, VoiceCallOptions } from "../world/voice-call.ts"
 import type { Recording, RecordingOptions } from "../world/recording.ts"
 import type { MediaPeers } from "../world/media.ts"
 import { WebRtcPeers } from "../adapters/media/webrtc-peer.ts"
@@ -51,14 +49,16 @@ import { ContextBindings } from "./context-bindings.ts"
 import { RuntimeCompatibility } from "./runtime-compatibility.ts"
 import { contextDescriptorAt, programClass, readContextDescriptor, type ContextDescriptor } from "../processor/context-descriptor.ts"
 import { closure } from "../memory/graph.ts"
-import { contextInvocation } from "../processor/registers.ts"
 import { reference } from "../processor/references.ts"
 import { LOAD_NAME } from "../processor/tools.ts"
 import type { Json } from "../utils/json.ts"
 import { REASONING_EFFORTS, decisionFrame, type ReasoningEffort, type Model, type Generation, type Decision, type ModelClass } from "../model.ts"
 import { AlgorithmicCompaction, DecisionCompaction, SummaryCompaction } from "../processor/compaction.ts"
 import { Attention } from "./attention.ts"
-import { Floor } from "./floor.ts"
+import { Speaking } from "./speaking.ts"
+import { Continuation } from "./continuation.ts"
+import { SessionRegistry } from "./sessions/registry.ts"
+import type { SessionKind } from "../world/session.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 import { Mcp } from "../world/mcp.ts"
 import { Workspace } from "../world/workspace.ts"
@@ -134,22 +134,21 @@ class Runtime {
   readonly mcp: Mcp
   readonly modelNames: readonly string[]
   readonly liveModelNames: readonly string[]
-  readonly #calls: LiveCalls
+  readonly #calls: VoiceCalls
   readonly #recorders: Recorders
-  readonly #summaries: Summaries
-  readonly #sessions: Sessions
+  readonly #registry: SessionRegistry
   /** How loudly words the person has not seen reach them: the seed's attention program, decided once per reply. */
   readonly attention: Attention
-  /** The floor owner: a call hears the machine's words at a pause in the people's talk, decided by the seed's floor program. */
-  readonly floor: Floor
+  /** The speaking owner: a call hears the machine's words at a pause in the people's talk, decided by the seed's speaking program. */
+  readonly speaking: Speaking
+  /** The continuation owner: where a request for work lives, a session the line launched or one of its own, decided by the seed's continuation program. */
+  readonly continuation: Continuation
   readonly #factory: Pick<ModelFactory, "create"> & Partial<LiveModels> & Partial<Pick<ModelFactory, "decide">>
   readonly #catalog: ModelCatalog
   /** The roles bound at boot: the row each role of the seed's programs resolved to, or why it did not. A program
    * whose role stands unbound is withheld from the surface, by its address, with the reason. */
   readonly #bindings = new Map<string, Readonly<{ row: string } | { absent: string }>>()
   readonly #withheld = new Map<string, string>()
-  /** The machine's own programs by address: compaction, attention, the floor; their sessions are the host's, never the person's. */
-  readonly #ownPrograms = new Set<string>()
   /** The machine's own programs, the compactors: the window's pressure calls them, never a model, so they are not
    * on the surface a model sees (sessions on models 2026-09-18: fourteen compactor generations in one scenario). */
   /** The models opened for roles beside the default generation one, and the deciders, each once per row. */
@@ -375,7 +374,7 @@ class Runtime {
     const source = readSource(join(ROOT, "seed"))
     const restored = heads.read() !== undefined
     // The machine's mechanisms are its vocabulary, and the seed fills each by a program of that name, compiled as its
-    // own root: the chat, the call, and the machine's own, the compaction, attention and the floor. A program the seed
+    // own root: the chat, the call, and the machine's own, the compaction, attention and the speaking decision. A program the seed
     // lacks leaves the machine without that organ; none of them is linked from the chat, so none stands on the
     // model's surface, and the chat's tools are what the model calls, nothing else.
     const compiled = (name: string): ReturnType<typeof compileSeed> | undefined => source.has(name) ? compileSeed(name === "chat" && options.returns !== undefined ? withReturns(source, "chat", options.returns) : source, name, offered) : undefined
@@ -391,8 +390,7 @@ class Runtime {
     }
     const voice = program("voice")
     if (voice === undefined) throw new Error("the seed has no voice program: seed/voice/voice.md is the machine's call")
-    const own = { fold: program("compact-fold"), summary: program("compact-summary"), attention: program("attention"), floor: program("floor") }
-    for (const address of Object.values(own)) if (address !== undefined) this.#ownPrograms.add(address.toString())
+    const own = { fold: program("compact-fold"), summary: program("compact-summary"), attention: program("attention"), speaking: program("speaking"), continuation: program("continuation"), voiceSummary: program("voice-summary"), recordingSummary: program("recording-summary") }
     // The roles the seed's programs declare are bound once, here: env for a run, the catalog's roles, the class's
     // own row. A program whose role stands unbound is withheld, not refused: the machine boots without the organ.
     for (const root of [chat, voice, ...Object.values(own).filter((address): address is Address => address !== undefined)]) for (const block of closure(memory, root)) {
@@ -450,7 +448,7 @@ class Runtime {
           if (generation.usage !== undefined) meter.add(generation.usage)
           // A call's turn leaves a line in the log as a generation does: what was spoken, what was called, and a turn
           // that ended with nothing, since the record keeps the words but not why they stopped.
-          if (live !== undefined) this.logger.channel("call").info("call.turn", { session: reference(registers.sessid), ms: Math.round(performance.now() - began),
+          if (live !== undefined) this.logger.channel("voice").info("voice.turn", { session: reference(registers.sessid), ms: Math.round(performance.now() - began),
             characters: generation.items.reduce((sum, item) => item.kind === "text" ? sum + item.text.length : sum, 0),
             calls: generation.items.flatMap(item => item.kind === "call" ? [item.tool] : []), finish: generation.finishReason,
             ...(generation.usage === undefined ? {} : { usage: generation.usage }) })
@@ -497,7 +495,9 @@ class Runtime {
       },
       tools: guardTools(this.redactor, connected),
       withheld: program => this.#withheld.get(program.toString()),
-      own: program => this.hostRoutine(program),
+      own: program => this.#registry.hidden(program),
+      // Where a request for work lives is the machine's decision at the task's door, by the seed's continuation program.
+      continuation: ask => this.continuation.choose(ask),
       observe: diagnostics.observe,
       yield: options.yield ?? createHostYield(),
       frameSteps: this.environment.integer("BERRY_FRAME_STEPS", 256),
@@ -517,35 +517,29 @@ class Runtime {
       redact: this.redactor,
     })
     this.liveModelNames = this.#factory.openLive === undefined ? [] : catalog.names("live")
-    // A media session that ends with words in it is followed by its summary: the seed's routine launched as a session
-    // of its own with the transcript in its argument, its words delivered to the root line as the host's publication
-    // once it returns. The routines are read where the root stands now, so a context update changes them and not
-    // this composition.
-    const summaries = new Summaries(memory, () => this.world, () => {
-      const registers = this.world.execution()?.registers
-      return registers === undefined ? undefined : contextInvocation(memory, registers).target
-    }, this.logger)
-    this.#summaries = summaries
-    this.#calls = new LiveCalls(memory, this.world, voice, this.#factory.openLive === undefined ? undefined : {
+    this.#calls = new VoiceCalls(memory, this.world, voice, this.#factory.openLive === undefined ? undefined : {
       openLive: (name, options) => this.#factory.openLive!(name, options),
-    }, summaries.of("call-summary"))
-    this.#recorders = new Recorders(this.recordings, services.speech, address => this.world.read(address), () => new Date().toISOString(), this.logger, summaries.of("recording-summary"))
-    // The floor stands where the seed has the program and the catalog binds a decision row to it: a call hears a
+    })
+    // The speaking stands where the seed has the program and the catalog binds a decision row to it: a call hears a
     // task's ending when the people pause, the machine asking, never the model.
-    this.floor = new Floor(memory, () => this.world, own.floor !== undefined && !this.#withheld.has(own.floor.toString()) ? own.floor : undefined, this.logger.channel("floor"),
+    this.continuation = new Continuation(memory, () => this.world, own.continuation !== undefined && !this.#withheld.has(own.continuation.toString()) ? own.continuation : undefined, this.logger.channel("continuation"),
+      { threshold: Number(this.environment.get("BERRY_CONTINUATION_THRESHOLD") ?? "0.7"), timeoutMs: this.environment.integer("BERRY_CONTINUATION_DECIDE_MS", 20_000) })
+    this.speaking = new Speaking(memory, () => this.world, own.speaking !== undefined && !this.#withheld.has(own.speaking.toString()) ? own.speaking : undefined, this.logger.channel("speaking"),
       // The decision's own bound is wide: the road rate-limits and retries (desktop 2026-09-18: a 429 held the first
-      // ask 20 s), and a decision that runs out gives the floor, so a tight bound only speaks over the people.
-      { tickMs: this.environment.integer("BERRY_FLOOR_TICK_MS", 4000), holdMs: this.environment.integer("BERRY_FLOOR_HOLD_MS", 90_000), threshold: Number(this.environment.get("BERRY_FLOOR_THRESHOLD") ?? "0.5"), timeoutMs: this.environment.integer("BERRY_FLOOR_DECIDE_MS", 25_000) })
-    // Every session's ending reaches the conversation that asked and the chat line by one law: a task's result, a
-    // summary's words; a call's ending is its summary's to report.
-    this.#sessions = new Sessions(memory, () => this.world, { summary: target => summaries.owns(target), call: target => target.equals(voice) }, this.logger, undefined, this.floor)
+      // ask 20 s), and a decision that runs out gives the speaking decision, so a tight bound only speaks over the people.
+      { tickMs: this.environment.integer("BERRY_SPEAKING_TICK_MS", 4000), holdMs: this.environment.integer("BERRY_SPEAKING_HOLD_MS", 90_000), threshold: Number(this.environment.get("BERRY_SPEAKING_THRESHOLD") ?? "0.5"), timeoutMs: this.environment.integer("BERRY_SPEAKING_DECIDE_MS", 25_000) })
+    // Every session is one of the registry's kinds by its program, and every ending goes where its kind says: a task's
+    // words to the line that asked and the chat, a call's transcript to its summary, a summary's words to the chat, a
+    // decision's answers to whoever asked. A recording that ends with words in it asks the registry for its summary.
+    this.#registry = new SessionRegistry(memory, () => this.world, { chat: "chat", voice: "voice", summaries: { ...(own.voiceSummary === undefined ? {} : { voice: own.voiceSummary }), ...(own.recordingSummary === undefined ? {} : { recording: own.recordingSummary }) } }, { speaking: this.speaking, logger: this.logger })
+    this.#recorders = new Recorders(this.recordings, services.speech, address => this.world.read(address), () => new Date().toISOString(), this.logger, ending => this.#registry.summarize("recording", ending))
     // Attention stands where the seed has the program and the catalog binds a decision row to it.
     this.attention = new Attention(memory, () => this.world, own.attention !== undefined && !this.#withheld.has(own.attention.toString()) ? own.attention : undefined, this.logger.channel("attention"))
     this.ready = started.then(async () => {
       // The record is the meter's source: what every session's line already cost is folded once, at birth.
       this.meter.seed(memory, this.world.sessions().map(session => session.head))
       await Promise.all([retained, this.#computerTools.revived, this.#calls.recover(), this.#recorders.recover()])
-      this.#sessions.start()
+      this.#registry.start()
       this.#recall = await SemanticIndex.start({
         source: {
           identity: this.world.sessions()[0]!.sessid.toString(),
@@ -569,16 +563,11 @@ class Runtime {
 
   get callName(): string { return this.#calls.name }
   /** Whether a session on this target is the host's own summary routine, whose words the host delivers to the feed. */
-  /** The host's own routines, never a session of the person's: the summaries, and the machine's own programs, the
-   * compaction, attention and the floor, whose sessions are the machine's decisions (desktop 2026-09-18: floor and
-   * attention stood in the feed as ended sessions). */
-  hostRoutine(target: Address): boolean {
-    if (this.#summaries.owns(target) || this.#ownPrograms.has(target.toString())) return true
-    const program = contextDescriptorAt(this.#memory, target)
-    return program !== undefined && programClass(program) === "decision"
-  }
+  /** The kind of session a program runs as, by the registry's one law: the chat, a voice call, a task, or one of the
+   * machine's own, a summary or a decision, which no client lists. */
+  sessionKind(target: Address): SessionKind { return this.#registry.kindOfProgram(target) }
 
-  startCall(options: CallOptions): Promise<Call> {
+  startCall(options: VoiceCallOptions): Promise<VoiceCall> {
     if (!this.liveModelNames.includes(options.model)) throw new Error("live model is unavailable in this composition")
     return this.#calls.start(options)
   }
@@ -647,8 +636,8 @@ class Runtime {
   async shutdown(force = false): Promise<void> {
     await this.timers.close()
     await this.#recall?.close()
-    this.#sessions.stop()
-    this.floor.close()
+    this.#registry.stop()
+    this.speaking.close()
     await this.#calls.shutdown()
     await this.#recorders.shutdown()
     await this.world.shutdown()
@@ -801,9 +790,9 @@ export class Composition {
   }
   select(name: string): void { if (this.resetting || this.updating) throw new Error("machine is unavailable"); this.#current.select(name) }
   get callName(): string { return this.#current.callName }
-  hostRoutine(target: Address): boolean { return this.#current.hostRoutine(target) }
+  sessionKind(target: Address): SessionKind { return this.#current.sessionKind(target) }
 
-  startCall(options: CallOptions): Promise<Call> {
+  startCall(options: VoiceCallOptions): Promise<VoiceCall> {
     if (this.#closed || this.resetting || this.updating) throw new Error("machine is unavailable")
     return this.#current.startCall(options)
   }

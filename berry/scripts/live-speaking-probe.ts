@@ -1,6 +1,6 @@
 /** A probe of Gemini Live's roads to a listener that speaks only when told: manual activity (the model waits for
  * activityEnd), input transcription under it, and proactive audio (the model itself declines to answer). Speech is
- * synthesized by Gemini's TTS row, so the probe needs only GEMINI_API_KEY. Run: node scripts/live-floor-probe.ts */
+ * synthesized by Gemini's TTS row, so the probe needs only GEMINI_API_KEY. Run: node scripts/live-speaking-probe.ts */
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { GoogleGenAI, Modality, type LiveServerMessage } from "@google/genai"
 

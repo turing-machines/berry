@@ -908,7 +908,7 @@ transcript pages by the conversation's window law under the machine's head.
 
 A media session that ends with words in it asks for its summary the way the seed
 teaches the model to: the host sets an obligation for now whose action invokes
-the kind's routine, `recording-summary` on the closed snapshot or `call-summary`
+the kind's routine, `recording-summary` on the closed snapshot or `voice-summary`
 on the call's execution head, once the machine is idle. The routine reads the
 source in its own frame and returns its summary; the root reads that result as
 an invocation the machine initiated and gives it to the person. The parent's
@@ -1436,7 +1436,7 @@ starts paid parent inference. An unbound voice computation never falls back to t
 chat model. A supplied hosted Model factory without `openLive` offers no calls;
 composition cannot bypass it through local provider keys.
 
-Call signaling is an authenticated `/call` WebSocket over the same transport
+Voice call signaling is an authenticated `/voice` WebSocket over the same transport
 access policy as other machine routes, and recording signaling an authenticated
 `/record` one, offered where the composition can transcribe. A socket owns one
 media session and one media peer; it owns no head or execution loop. The socket
@@ -1916,7 +1916,7 @@ linked from the chat, so they never stand on the model's surface, the window's
 pressure alone calls them and a model never folds or summarizes the window by
 hand (sessions on models 2026-09-18: fourteen compactor generations in one
 scenario, when they stood among the chat's tools). The same law binds every
-program the machine runs itself, the chat, the call, attention and the floor:
+program the machine runs itself, the chat, the call, attention and the speaking decision:
 the mechanism's name is the binding, a missing file leaves the machine without
 that organ. The policy is decided in `processor/compaction.ts` over the record
 and executed by Machine.
@@ -2457,7 +2457,7 @@ own execution tree; machine shutdown cancels all active spaces and awaits cleanu
 Conversation endpoints select a session by `sessid` and derive its feed from the same
 event projection used for the chat. A launch chip has the first selection's
 stable identity and the session's current graph-derived status. It opens the
-same Glass ChatPane in the dock, including after termination or restart. Viewing
+same Glass ChatPane in the continuation, including after termination or restart. Viewing
 never resumes execution. Machine activity notifications only request a refresh;
 they cannot overwrite the selected session's working status.
 

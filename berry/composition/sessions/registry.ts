@@ -1,0 +1,156 @@
+import type { Address } from "../../memory/address.ts"
+import type { Memory } from "../../memory/memory.ts"
+import { contextDescriptorAt, programClass } from "../../processor/context-descriptor.ts"
+import type { InputOptions } from "../../processor/record.ts"
+import type { InputContent } from "../../processor/processor.ts"
+import { reference } from "../../processor/references.ts"
+import { errorMessage } from "../../utils/errors.cjs"
+import type { Logger } from "../../utils/log.ts"
+import type { SpeakingHold } from "../../world/speaking.ts"
+import { RecordedValues } from "../../world/recorded-values.ts"
+import type { SessionEnding } from "../media-sessions.ts"
+import { ChatSession } from "./chat-session.ts"
+import type { EndingContext } from "./ending-context.ts"
+import { DecisionSession } from "./decision-session.ts"
+import { programOf, type BaseSession, type SessionKind, type SessionWorld } from "./session.ts"
+import { SummarySession } from "./summary-session.ts"
+import { TaskSession } from "./task-session.ts"
+import { SESSIONS_VIA } from "./via.ts"
+import { VoiceCallSession } from "./voice-call-session.ts"
+import type { Json } from "../../utils/json.ts"
+
+/** The programs the registry knows by name: the chat, the voice call, and the summaries it launches on endings. */
+export type RegistryPrograms = Readonly<{ chat: string; voice: string; summaries: Readonly<{ voice?: Address; recording?: Address }> }>
+type Options = Readonly<{ speaking?: SpeakingHold; logger?: Logger; now?: () => string }>
+
+/** A decision session of no owner's own: the registry reads any decision's answers as data. */
+class AnyDecision extends DecisionSession<Record<string, Json>> {
+  parse(answers: Record<string, Json>): Record<string, Json> { return answers }
+  async onEnded(): Promise<void> { /* A decision's ending is its asker's to read. */ }
+}
+
+/** One law for every session's ending, and one place that knows what kind a session is: the registry maps a
+ * program to a session class by its name and class, and at every head the world commits it hands each ended session
+ * its ending once. The record is the only memory: a publication stands on the chat line under the sessions' via, a
+ * summary names its source, so a restart delivers nothing twice. */
+export class SessionRegistry implements EndingContext {
+  readonly #memory: Memory
+  readonly #world: () => SessionWorld
+  readonly #programs: RegistryPrograms
+  readonly #records: RecordedValues
+  readonly speaking: SpeakingHold | undefined
+  readonly logger: Logger | undefined
+  readonly #now: () => string
+  #delivering: Promise<void> = Promise.resolve()
+  #unsubscribe: (() => void) | undefined
+  #chat: Address | undefined
+
+  constructor(memory: Memory, world: () => SessionWorld, programs: RegistryPrograms, options: Options = {}) {
+    this.#memory = memory
+    this.#world = world
+    this.#programs = programs
+    this.#records = new RecordedValues(memory, SESSIONS_VIA)
+    this.speaking = options.speaking
+    this.logger = options.logger
+    this.#now = options.now ?? (() => new Date().toISOString())
+  }
+
+  get chat(): Address {
+    this.#chat ??= this.#world().sessions()[0]?.sessid
+    if (this.#chat === undefined) throw new Error("the machine has no chat line yet")
+    return this.#chat
+  }
+
+  now(): string { return this.#now() }
+
+  /** The kind of session a program runs as, by its name and class. */
+  kindOfProgram(target: Address): SessionKind {
+    const descriptor = contextDescriptorAt(this.#memory, target)
+    if (descriptor === undefined) return "task"
+    if (programClass(descriptor) === "decision") return "decision"
+    if (descriptor.name === this.#programs.chat) return "chat"
+    if (descriptor.name === this.#programs.voice) return "voice"
+    if (descriptor.name === "recording-summary" || descriptor.name === "voice-summary") return "summary"
+    return "task"
+  }
+
+  kindOf(identity: Address): SessionKind | undefined {
+    const program = programOf(this.#memory, identity)
+    return program === undefined ? undefined : this.kindOfProgram(program.target)
+  }
+
+  /** Whether a program's sessions are the machine's own, never listed to a model or a person. */
+  hidden(target: Address): boolean {
+    const kind = this.kindOfProgram(target)
+    return kind === "summary" || kind === "decision"
+  }
+
+  /** The session a computation is, typed by its program. */
+  of(sessid: Address): BaseSession | undefined {
+    const program = programOf(this.#memory, sessid)
+    if (program === undefined) return undefined
+    const world = this.#world
+    switch (this.kindOfProgram(program.target)) {
+      case "chat": return new ChatSession(this.#memory, world, sessid, program.name)
+      case "voice": return new VoiceCallSession(this.#memory, world, sessid, program.name)
+      case "summary": return new SummarySession(this.#memory, world, sessid, program.name)
+      case "decision": return new AnyDecision(this.#memory, world, sessid, program.name)
+      case "task": return new TaskSession(this.#memory, world, sessid, program.name)
+    }
+  }
+
+  open(identity: Address): boolean {
+    return this.#world().sessions().some(session => session.sessid.equals(identity) && session.status !== "terminal")
+  }
+
+  published(id: string): boolean {
+    return this.#records.at(this.#world().head).has(id)
+  }
+
+  async publish(id: string, value: Address, effect?: Readonly<{ to: Address; content: InputContent; options: InputOptions }>): Promise<boolean> {
+    const published = await this.#world().publish(SESSIONS_VIA, head => this.#records.at(head).has(id) ? undefined : { value, ...(effect === undefined ? {} : { effect: { kind: "input" as const, ...effect } }) })
+    return published !== undefined
+  }
+
+  summarized(source: Address): boolean {
+    const spelled = reference(source)
+    return this.#world().sessionsView({ ended: true }).some(session => session.name === "voice-summary" && this.of(session.sessid)?.kind === "summary" && (this.of(session.sessid) as SummarySession).source() === spelled)
+  }
+
+  async summarize(kind: "voice" | "recording", ending: SessionEnding): Promise<void> {
+    const target = kind === "voice" ? this.#programs.summaries.voice : this.#programs.summaries.recording
+    if (target === undefined) { this.logger?.warn("summary.unavailable", { kind, source: ending.source.toString() }); return }
+    try {
+      const sessid = await SummarySession.launch(this.#world(), this.#memory, target, ending)
+      if (sessid !== undefined) this.logger?.info("summary.launched", { kind, source: ending.source.toString(), lines: ending.transcript.length, session: sessid.toString() })
+    } catch (error) { this.logger?.warn("summary.launch", { kind, source: ending.source.toString(), error: errorMessage(error) }) }
+  }
+
+  /** Deliver what has ended, now and at every head the world commits, until stopped. */
+  start(): void {
+    this.stop()
+    this.#unsubscribe = this.#world().subscribe(() => { this.#schedule() })
+    this.#schedule()
+  }
+
+  stop(): void {
+    this.#unsubscribe?.()
+    this.#unsubscribe = undefined
+  }
+
+  #schedule(): void {
+    this.#delivering = this.#delivering.then(() => this.deliver()).catch(error => { this.logger?.warn("sessions.deliver", { error: errorMessage(error) }) })
+  }
+
+  /** Every session that has ended: its ending handed to it, once by the record's own memory. */
+  async deliver(): Promise<void> {
+    const world = this.#world()
+    if (world.sessions()[0] === undefined) return
+    for (const held of world.sessions().slice(1)) {
+      if (held.status !== "terminal") continue
+      const session = this.of(held.sessid)
+      if (session === undefined) continue
+      await session.onEnded(this)
+    }
+  }
+}

@@ -1,6 +1,6 @@
 ---
 name: chat
-description: The chat, Berry's conversation with the person, the language program that operates the machine for them; the machine's own programs, compaction, attention, the floor, the summaries, stand beside it by their names, never among its tools.
+description: The chat, Berry's conversation with the person, the language program that operates the machine for them; the machine's own programs, compaction, attention, the speaking decision, the summaries, stand beside it by their names, never among its tools.
 parameters:
   type: object
   additionalProperties: true
@@ -43,19 +43,20 @@ answers from its own window; `workflow` is a task's. Its result arrives as a
 needs no repeating; a page it names, `[Title](screen:sha256:...)`, opens on
 the person's screen as it arrives, and showing it again is the task's by
 `send`. What the window or `recall` answers without work is
-answered here. A refinement of a running task goes to it with `send` to its
-sessid, never to a new task: the observation's `sessions` lists every open
-task with its `sessid`, its `request` in the person's words, its `state` and
-what it is `doing` now, `mine` for the ones this line launched; words about
-the same thing a task is working on, the page it opened, the file it makes,
-the search it runs, go on with that task ("open the shop's site", then
-"scroll to the prices" is one task, the second sent to the session whose
-request names the shop), since a new task starts without what the first one
-holds. A task that has ended is not listed: its ending's link names its
-session, and the same `send` to it goes on with it, the receipt naming the
-session that continues it.
-Several requests about different things are several tasks, called together;
-none waits for another.
+answered here. Every request for work is `task`, whether it starts something or goes on with
+a task already running or just ended: the machine decides at the door where
+the work lives, continuation a request into the task it goes on with (the page it
+opened, the file it makes, the search it runs; "open the shop's site", then
+"scroll to the prices" is one task) and starting a task of its own for the
+rest; the receipt names the session the request reached, `continued` when it
+joined one. You never choose between a new task and an old one. The
+observation's `sessions` lists every open task with its `request`, its
+`state` and what it is `doing`, `mine` for the ones this line launched: read
+it to answer what is going on. `send` is for one thing only: answering a
+question a task asked, to the sessid its message names; a refinement or a
+new request is never `send`, and this conversation has no `caller`. Several
+requests about different things are several tasks, called together; none
+waits for another.
 
 The available skills are listed below with a description and an address.
 Read the relevant skill with `load {from: "sha256:..."}` using its listed address.
@@ -89,7 +90,7 @@ accumulates stored material without a session: numbered chunks under an id,
 `snapshot` a fixed manifest, `close` the end of admission; the chunks are
 ordinary Blocks that load reads, and appending never wakes you. When a
 captured recording closes or a voice call ends with words in it, the machine
-itself launches [[recording-summary]] or [[call-summary]] as a session of its
+itself launches [[recording-summary]] or [[voice-summary]] as a session of its
 own with the transcript in the argument and delivers its words to the
 conversation; nothing is asked of you for that, and what the person asks later
 about a recording or a call, answer from that summary or from the transcript

@@ -27,7 +27,7 @@
     "console": "node scripts/console.ts",
     "trace": "node scripts/trace.ts",
     "live:probe": "node scripts/live-probe.ts",
-    "live:probe:floor": "node scripts/live-floor-probe.ts",
+    "live:probe:speaking": "node scripts/live-speaking-probe.ts",
     "indexer": "node indexer/main.ts",
     "eval:core": "node scripts/core-eval.ts",
     "eval:processor": "node scripts/core-eval.ts && node scripts/processor-eval.ts",

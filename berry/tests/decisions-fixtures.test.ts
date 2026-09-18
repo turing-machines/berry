@@ -6,7 +6,7 @@ import { FIXTURES, checkFixture, decisionPrograms, judge, readFixture } from "..
 
 test("every decision program of the seed has a fixture of invented examples that fits its parameters and asks only its questions", () => {
   const programs = decisionPrograms()
-  assert.deepEqual([...programs.keys()].sort(), ["attention", "compact-fold", "floor", "triage"])
+  assert.deepEqual([...programs.keys()].sort(), ["attention", "compact-fold", "continuation", "speaking"])
   for (const [name, program] of programs) {
     if (name === "compact-fold") { assert.ok(!existsSync(join(FIXTURES, "compact-fold.json")), "compact-fold is proved by the compaction tests and the ladder; its candidates are the record's"); continue }
     const fixture = readFixture(name)
@@ -14,10 +14,10 @@ test("every decision program of the seed has a fixture of invented examples that
     checkFixture(program, fixture)
     for (const held of fixture.cases) assert.doesNotMatch(JSON.stringify(held.state), /[Ѐ-ӿ]/, `${name}: ${held.name}: examples are invented English, never a person's own words`)
   }
-  const triage = programs.get("triage")!
-  assert.throws(() => checkFixture(triage, { program: "triage", cases: [{ name: "x", state: { message: "m" }, expect: { mood: { min: 0.5 } } }] }), /does not ask/)
-  assert.throws(() => checkFixture(triage, { program: "triage", cases: [{ name: "x", state: { text: "m" }, expect: { work: { min: 0.5 } } }] }))
-  assert.throws(() => checkFixture(triage, { program: "triage", cases: [{ name: "x", state: { message: "m" }, expect: { work: {} } }] }), /a min or a max/)
+  const dock = programs.get("continuation")!
+  assert.throws(() => checkFixture(dock, { program: "continuation", cases: [{ name: "x", state: { request: "m", task: { status: "working" } }, expect: { mood: { min: 0.5 } } }] }), /does not ask/)
+  assert.throws(() => checkFixture(dock, { program: "continuation", cases: [{ name: "x", state: { text: "m" }, expect: { continues: { min: 0.5 } } }] }))
+  assert.throws(() => checkFixture(dock, { program: "continuation", cases: [{ name: "x", state: { request: "m", task: { status: "working" } }, expect: { continues: {} } }] }), /a min or a max/)
 })
 
 test("an answer is judged by the bounds the fixture states", () => {

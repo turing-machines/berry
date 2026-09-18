@@ -1,6 +1,6 @@
 ---
 name: task
-description: One piece of work a conversation asked for, done on this machine as a session of its own, ending in a short result the machine delivers back. Words that go on with work already running, the page a task opened, the file it makes, the search it runs, are not a new task; they are sent to that task's session, since a new task starts without what the running one holds.
+description: One piece of work a conversation asked for, done on this machine as a session of its own, ending in a short result the machine delivers back. A request that goes on with a task the same line already launched, the page it opened, the file it makes, the search it runs, is continued into that task by the machine and never starts a new one.
 session: true
 parameters:
   type: object

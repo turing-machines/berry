@@ -436,7 +436,7 @@ The manifest links `tail`; each chunk contains `sequence`, `value`, and optional
 `previous`. Read them with ordinary `load`. Collection creates no session, frame or
 Model generation. A captured recording that closes with words in it, and a call
 that ends with them, are followed by their summary: the host launches the seed's
-`recording-summary` or `call-summary` as a session of its own with the transcript
+`recording-summary` or `voice-summary` as a session of its own with the transcript
 in the argument and publishes its words on the root line (`host:summaries`), which
 the feed shows as Berry's message. The result is derived material; the recording
 and the call's history remain unchanged.
@@ -629,7 +629,7 @@ a rejection keeps the generation's words as data it names.
 The observation at the tail folds presentation coverage: what the
 computation was shown in part and never asked for more of, one bounded line,
 never a judgment of what it needs. The adapter uses
-the verified endpoint floor where reasoning cannot be disabled, leaving the
+the verified endpoint speaking where reasoning cannot be disabled, leaving the
 output budget unchanged. Repeated empty generations extend the recovery period.
 Counts include the admitted
 generation; resuming begins a new run budget. Processor projects the current
@@ -974,27 +974,28 @@ summary and the base moves. A fold is an event of the record, never a rewrite;
 
 The seed's own decisions are programs of the decision class: `compact-fold` folds the
 window's older results, `attention` says how loudly words the person has not
-seen should reach them, and `triage` says what a message to the conversation
-asks for (work, a continuation of an open task, several requests). The
-compactors, `attention` and `floor` are the machine's own: programs the seed
+seen should reach them, `speaking` says whether words held for a call are spoken
+now, and `continuation` says whether a request for work goes on with a task the same
+line already launched. The
+compactors, `attention`, `speaking` and `continuation` are the machine's own: programs the seed
 fills by their names (`seed/compact-fold.md`, `seed/compact-summary.md`,
-`seed/attention.md`, `seed/floor.md`), each compiled as its own root, never
+`seed/attention.md`, `seed/speaking.md`, `seed/continuation.md`), each compiled as its own root, never
 linked from the chat and so never on the model's surface, launched by the
 machine alone. Attention runs when a
 client asks for its notices while nobody is looking: once per reply, as a
 session of its own off the chat line, its ending data and never words, the
 record its only memory, so a second client or a restart reads the same
 decision; the notice carries `urgency` and `interrupt`, and a client under 0.5
-shows it silently. `floor` runs when a task launched from a call ends while the
+shows it silently. `speaking` runs when a task launched from a call ends while the
 call stands: the chat gets the words at once, and the call hears them when the
-floor decides the people paused (`composition/floor.ts` holds the delivery,
+speaking decides the people paused (`composition/speaking.ts` holds the delivery,
 asks the program at once, again at every word on the call's line and every
-`BERRY_FLOOR_TICK_MS`, 4 s, and delivers when `speak` reaches
-`BERRY_FLOOR_THRESHOLD`, 0.5, when `urgency` says the words cannot wait, or
-when the hold has run `BERRY_FLOOR_HOLD_MS`, 90 s; a decision that runs past
-`BERRY_FLOOR_DECIDE_MS`, 25 s, or fails gives the floor, never the silence). The voice program itself stays silent on talk not
+`BERRY_SPEAKING_TICK_MS`, 4 s, and delivers when `speak` reaches
+`BERRY_SPEAKING_THRESHOLD`, 0.5, when `urgency` says the words cannot wait, or
+when the hold has run `BERRY_SPEAKING_HOLD_MS`, 90 s; a decision that runs past
+`BERRY_SPEAKING_DECIDE_MS`, 25 s, or fails gives the speaking decision, never the silence). The voice program itself stays silent on talk not
 addressed to it, which the live row's proactive audio honours at no cost
-(`gemini-3.8-live`; `scripts/live-floor-probe.ts` is the probe of that road).
+(`gemini-3.8-live`; `scripts/live-speaking-probe.ts` is the probe of that road).
 The sessions a model sees are one view, `Machine.sessionsView`
 (`processor/session-view.ts` reads the record): each open session by its
 `sessid`, program, `request` in the person's words, `state` (working, waiting
@@ -1004,10 +1005,19 @@ The observation carries it every step, the server's `/sessions` lists it
 (ended sessions included, for the feed), and a decision program is handed it
 as state; ended sessions and the machine's own decisions are never in a
 model's view, since an ending names its session where it is delivered.
-`triage` stands in the seed with its fixture, on no line
-yet: a decision the language model must call as a tool costs it a generation
-to fill the arguments, and the doctrine asks the machine to decide before the
-generation. `eval:decisions` proves each against its fixture of invented examples
+`continuation` is asked by the machine at the task's door (`Machine.launchFrom`): when
+the line that calls `task` has tasks of its own running or just ended, each is
+a candidate, asked in turn whether the request goes on with it; the first
+above `BERRY_CONTINUATION_THRESHOLD`, 0.7, takes the request as words on its line
+(`origin.via: host:task`; an ended one goes on in a continuation whose
+argument names it), the receipt says `continued`, and none means a task of its
+own. The model decides that a request is work and says what; the machine
+decides where it lives, since a model told to send a refinement to a session
+started a new task instead. The decision is asked before the machine's line is
+taken, bounded by `BERRY_CONTINUATION_DECIDE_MS`, 20 s, and a decision that fails
+leaves the request a task of its own; a request that names `continues` asks
+nothing: a running session so named takes the words at once, an ended one goes
+on as the launch with `continues` always did. `eval:decisions` proves each against its fixture of invented examples
 (`tests/fixtures/decisions/<name>.json`, states within the program's parameters
 and bounds on its answers) on the row the catalog binds to its role; name
 programs to narrow it, `--runs` for repetitions. A fixture is checked against

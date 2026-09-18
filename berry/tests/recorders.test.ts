@@ -17,7 +17,7 @@ import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { decodeJson, jsonObject } from "../utils/json.ts"
 import { Recorders, CAPTURE_SOURCE } from "../composition/recorders.ts"
-import type { SummaryRequest } from "../composition/summaries.ts"
+import type { SummaryRequest } from "../composition/media-sessions.ts"
 import { Conversation, recordingsAt, resolveRecording, transcriptPage } from "../server/conversation.ts"
 
 const descriptor = (memory: Memory, name: string, tools: readonly Address[] = []) => {

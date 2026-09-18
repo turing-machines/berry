@@ -14,8 +14,8 @@ import type { Context } from "../model.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { reference } from "../processor/references.ts"
-import { Summaries, clipTranscript, spokenLine, unheardLine } from "../composition/summaries.ts"
-import { Sessions } from "../composition/sessions.ts"
+import { clipTranscript, spokenLine, unheardLine } from "../composition/transcript.ts"
+import { SessionRegistry } from "../composition/sessions/registry.ts"
 import { Conversation } from "../server/conversation.ts"
 import { noticeBody } from "../server/notices.ts"
 
@@ -34,11 +34,10 @@ const words = (context: Context) => context.messages.flatMap(message => message.
 test("a media session's ending launches its summary as a session of its own; its words come back to the parent line as Berry's, and a fresh root stays dormant until the person speaks", async t => {
   const memory = volatileMemory(), heads = new VolatileHead()
   let world!: World
+  // The summary programs are the machine's own, roots of their own beside the chat's: the registry is handed them by name.
   const recordingSummary = descriptor(memory, "recording-summary")
-  const callSummary = descriptor(memory, "call-summary")
-  // recording-summary stands among the root's tools; call-summary behind a skill the root's text names.
-  const skill = descriptor(memory, "perception-work", [callSummary])
-  const root = descriptor(memory, "root", [recordingSummary], [skill])
+  const voiceSummary = descriptor(memory, "voice-summary")
+  const root = descriptor(memory, "root")
   const turns: Readonly<{ name: string; context: Context }>[] = []
   const machine = new Machine({ memory, heads, resultBytes: 16000, model: target => ({ generate: async context => {
     const name = readContextDescriptor(memory, target).name
@@ -52,21 +51,18 @@ test("a media session's ending launches its summary as a session of its own; its
   await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   world = new World(machine, { maxSteps: 20 })
   t.after(() => world.shutdown())
-  const summaries = new Summaries(memory, () => world, () => root)
-  const endings = new Sessions(memory, () => world, { summary: target => summaries.owns(target), call: () => false }, undefined, () => "2026-09-17T12:00:05.000Z")
+  const endings = new SessionRegistry(memory, () => world, { chat: "root", voice: "voice", summaries: { recording: recordingSummary, voice: voiceSummary } }, { now: () => "2026-09-17T12:00:05.000Z" })
   t.after(() => endings.stop())
-  assert.equal(summaries.routine("recording-summary")?.toString(), recordingSummary.toString())
-  assert.equal(summaries.routine("call-summary")?.toString(), callSummary.toString(), "a routine behind a named skill is found too")
-  assert.equal(summaries.routine("root"), undefined, "the root is no routine of itself")
-  assert.equal(summaries.routine("absent"), undefined)
-  assert.equal(summaries.owns(recordingSummary), true)
-  assert.equal(summaries.owns(callSummary), true)
-  assert.equal(summaries.owns(root), false, "the root is nobody's routine")
+  assert.equal(endings.kindOfProgram(recordingSummary), "summary")
+  assert.equal(endings.kindOfProgram(voiceSummary), "summary")
+  assert.equal(endings.kindOfProgram(root), "chat", "the root is the chat, nobody's routine")
+  assert.equal(endings.hidden(recordingSummary), true, "a summary is the machine's own: no client lists it")
+  assert.equal(endings.hidden(root), false)
   endings.start()
   const source = appendValue(memory, { status: "closed", count: 2 })
   const session = reference(appendValue(memory, { call: "fixture" }))
   const transcript = ["0:00 you: Let us fix the roof first", "0:07 someone: The quote comes on Monday"]
-  await summaries.of("recording-summary")({ source, link: `recording:${reference(source)}`, transcript, began: "2026-09-17T11:50:00.000Z", named: { session } })
+  await endings.summarize("recording", { source, link: `recording:${reference(source)}`, transcript, began: "2026-09-17T11:50:00.000Z", named: { session } })
   await until(() => turns.some(turn => turn.name === "recording-summary"))
   const frame = turns.find(turn => turn.name === "recording-summary")!
   const named = JSON.parse(frame.context.argument!.text) as { source: string; link: string; session: string; began: string; transcript: string[]; unread?: string }
@@ -100,9 +96,10 @@ test("a media session's ending launches its summary as a session of its own; its
   assert.ok(reply !== undefined, "the person's message wakes the root")
   assert.ok(reply.context.messages.some(entry => entry.role === "user" && "source" in entry && entry.source === "machine"
     && entry.content.some(part => part.kind === "data" && Buffer.from(part.data).toString("utf8").includes("Summary of"))), "the root reads the delivered summary as the machine's evidence")
-  const none = new Summaries(memory, () => world, () => undefined)
-  await none.of("call-summary")({ source, link: `session:${session}`, transcript: [] })
-  assert.equal(world.sessions().length, 2, "without a root there is no routine and nothing is launched")
+  const none = new SessionRegistry(memory, () => world, { chat: "root", voice: "voice", summaries: {} })
+  await none.summarize("voice", { source, link: `session:${session}`, transcript: ["you: a word"] })
+  await endings.summarize("voice", { source, link: `session:${session}`, transcript: [] })
+  assert.equal(world.sessions().length, 2, "without the program nothing is launched, and an ending with nothing said asks for none")
 })
 
 test("transcript lines are spelled one way for every media session, and a transcript that does not fit is cut where the argument says", () => {

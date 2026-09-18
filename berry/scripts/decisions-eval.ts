@@ -18,7 +18,7 @@ import type { DecisionAnswers } from "../model.ts"
  * The fixtures are invented English examples, never a person's own words. The seed is the prompt; this proves it.
  *
  *   npm run eval:decisions                 every program with a fixture, one run each
- *   npm run eval:decisions -- triage --runs 3
+ *   npm run eval:decisions -- dock --runs 3
  */
 
 export type Expectation = Readonly<{ min?: number; max?: number; choice?: string }>

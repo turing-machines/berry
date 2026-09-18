@@ -96,12 +96,11 @@ export type WireRecording = Readonly<{
   began?: string; ended?: string }>
 
 export type WireSession = Readonly<{ sessid: string; head: string; name: string; status: "terminal" | "waiting" | "ready"; busy: boolean
-  /** The conversation itself, the machine's own line: listed first, never among the sessions it launched. */
-  chat?: true
+  /** What the session is: the conversation itself (listed first, never among the sessions it launched), a voice call
+   * (shown the way a messenger shows a call) or a task (Berry's work for the person). */
+  kind: "chat" | "voice" | "task"
   /** What the session is about, in the person's words: a task's request as it was asked. */
   title?: string
-  /** A voice call session, shown the way a messenger shows a call. */
-  call?: true
   /** The first and last admission clocks the session's own record shows. */
   began?: string; ended?: string }>
 

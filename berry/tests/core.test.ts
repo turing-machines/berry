@@ -199,7 +199,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   const text = new TextDecoder().decode(system.data())
   const named = [...text.matchAll(/sha256:[0-9a-f]{64}/g)].map((match) => match[0])
   assert.equal(named.length, 10, "the program offers ten deferred readings: eight skills and the two summary routines the machine launches; the task stands among its tools")
-  assert.deepEqual(system.edges.map(address => readContextDescriptor(memory, address).name).sort(), ["browser-work", "call-summary", "computer-work", "document-work", "messaging-work", "recording-summary", "routine-work", "screen-work", "shared-terminal-work", "terminal-work"])
+  assert.deepEqual(system.edges.map(address => readContextDescriptor(memory, address).name).sort(), ["browser-work", "computer-work", "document-work", "messaging-work", "recording-summary", "routine-work", "screen-work", "shared-terminal-work", "terminal-work", "voice-summary"])
   assert.doesNotMatch(text, /\[\[|\{\{|frontmatter|SKILL\.md|Programs:/)
   assert.doesNotMatch(text, /# computer work|# terminal work/, "the catalogue does not inline instructions")
   assert.equal(closure(memory, root).length, 58, "twenty descriptors and their systems plus eighteen shared world-tool definitions; the machine's own programs, compact-fold, compact-summary, attention and floor, are roots of their own")

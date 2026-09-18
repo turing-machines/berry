@@ -7,15 +7,17 @@ import { createHostYield } from "../adapters/scheduling/host-yield.ts"
 import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { compileSeed, seedOffer } from "../composition/seed.ts"
-import { Sessions, SESSIONS_VIA } from "../composition/sessions.ts"
+import { SessionRegistry } from "../composition/sessions/registry.ts"
+import { SESSIONS_VIA } from "../composition/sessions/via.ts"
 import { readSource } from "../composition/source.ts"
-import { Summaries } from "../composition/summaries.ts"
-import { Machine, type MachineTrace } from "../machine.ts"
+import { Machine, type ContinuationAsk, type MachineTrace } from "../machine.ts"
+import { Continuation } from "../composition/continuation.ts"
+import { decisionFrame } from "../model.ts"
 import type { Address } from "../memory/address.ts"
 import { importBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { ToolDefinition } from "../model.ts"
-import { readContextDescriptor } from "../processor/context-descriptor.ts"
+import { programClass, readContextDescriptor } from "../processor/context-descriptor.ts"
 import { appendValue, argumentObject, type Tool } from "../processor/invocation.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"
 import { appendContent, readEvent } from "../processor/record.ts"
@@ -44,7 +46,7 @@ const PORTO = "Porto now: 19 °C, overcast, wind 20 km/h from the west, humidity
 const RATE = "EUR/USD today: 1.0842, up 0.3 % on the day; yesterday's close 1.0810."
 const FLIGHTS = "Flights Lisbon, Friday: TP 1234 06:40, TP 1240 09:15, FR 8811 13:05, TP 1256 18:30; from 89 EUR; baggage extra on FR."
 const HOTELS = "Hotels Lisbon, Friday to Sunday: Hotel Alfama 120 EUR/night, Baixa Rooms 95 EUR/night, Tejo View 180 EUR/night; all with breakfast."
-const SHOP = "Shop page: Nordic Lamps. Sections: About, Catalogue, Prices, Delivery. Prices: Table lamp 49 EUR, Floor lamp 129 EUR, Wall lamp 79 EUR."
+const SHOP = "Shop page: Nordic Lamps. Sections: About, Catalogue, Prices, Delivery. Prices: Table lamp 49 EUR, Speaking lamp 129 EUR, Wall lamp 79 EUR."
 /** How long a slow page takes to answer, so a task stands open while the person adds a word. */
 const slowMs = Number(process.env["EVAL_SLOW_PAGE_MS"] ?? 15_000)
 const searchStub: Tool = { definition: WEB_SEARCH_DEFINITION, execute: async (memory, invocation) => {
@@ -84,19 +86,29 @@ async function harness(model: string, log: Logger) {
   let machine!: Machine
   const messageTool = new MessageTool(async (...args) => (await machine.send(...args)))
   const offered = seedOffer(source, [messageTool, searchStub, fetchStub])
+  // The continuation stands as the composition stands it: the seed's program by its name, the catalog's decision row deciding,
+  // asked by the machine at the task's door; without a decision row the eval runs as a machine without the organ.
+  const continuationProgram = source.has("continuation") ? importBundle(memory, compileSeed(source, "continuation", offered)) : undefined
+  let continuation: Continuation | undefined
   const main = importBundle(memory, compileSeed(source, "chat", offered))
   const voice = importBundle(memory, compileSeed(source, "voice", offered))
   const factory = new ModelFactory({ wire: WireDirectory.fromEnvironment(process.env), maxRequestBytes: 8 * 1024 * 1024, catalog, authority: () => ({ environment: process.env }), maxConcurrency: 8, maxAttempts: 2, timeoutMs: 180_000, fetch: globalThis.fetch, log: log.channel("model") })
   const generator = factory.create(model, { maxOutput: 4096 })
+  const decisionRow = catalog.role("decision") ?? catalog.classRow("decision")
+  const decider = decisionRow === undefined || factory.decide === undefined ? undefined : factory.decide(decisionRow)
   const trace: (MachineTrace | ProcessorTrace)[] = []
   const generations = new Map<string, number>()
   const invocations: Readonly<{ program: string; tool: string; to?: string; request?: string }>[] = []
   machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 16_000, inputTimeoutMs: 120_000, frameSteps: 24,
     tools: [messageTool, searchStub, fetchStub],
     yield: createHostYield(), clock: () => performance.now(),
+    ...(continuationProgram === undefined || decider === undefined ? {} : { continuation: (ask: ContinuationAsk) => continuation === undefined ? Promise.resolve(undefined) : continuation.choose(ask) }),
     model: target => ({ generate: async (context, signal) => {
-      const name = readContextDescriptor(memory, target).name
+      const program = readContextDescriptor(memory, target)
+      const name = program.name
       generations.set(name, (generations.get(name) ?? 0) + 1)
+      // A decision program decides on the decision row, as the composition routes it; the rest generate.
+      if (programClass(program) === "decision" && decider !== undefined) return decisionFrame(decider, program.questions!).generate(context, signal)
       const generation = await generator.generate(context, signal)
       // A text model plays the voice: what it says is spoken and the call goes on listening, as the live adapter's
       // turns do; only a call it makes or a yield of its own stands as is.
@@ -109,10 +121,10 @@ async function harness(model: string, log: Logger) {
   })
   await machine.start(exportBundleOf(memory, main), appendValue(memory, {}))
   const world = new World(machine, { maxSteps: 96 })
+  continuation = continuationProgram === undefined || decider === undefined ? undefined : new Continuation(memory, () => world, continuationProgram, log.channel("continuation"))
   // The chat's surface as the seed compiled it: the tools the eval judges by must stand there, or the eval judges nothing.
   for (const name of ["send", "task"]) if (!world.compile().tools.some(tool => tool.name === name)) throw new Error(`the harness offers no ${name}: the seed's offer and the machine's tools disagree`)
-  const summaries = new Summaries(memory, () => world, () => main)
-  const sessions = new Sessions(memory, () => world, { summary: target => summaries.owns(target), call: target => target.equals(voice) }, log)
+  const sessions = new SessionRegistry(memory, () => world, { chat: "chat", voice: "voice", summaries: {} }, { logger: log })
   sessions.start()
   const delivered = () => new Conversation(world).page(world.head).messages.filter(message => message.role === "assistant" && message.origin?.via === SESSIONS_VIA)
   const text = (message: Readonly<{ content: readonly Readonly<{ kind: string; text?: string }>[] }>): string => message.content.map(part => part.kind === "text" ? part.text ?? "" : "").join("")
@@ -240,7 +252,7 @@ const routing = (line: "chat" | "voice") => {
   const sends = (h: Harness) => h.invocations.filter(call => call.program === line && (call.tool === "send" || call.to !== undefined))
   const after = (h: Harness, before: readonly string[]) => h.tasks().filter(task => !before.includes(task.sessid.toString()))
   /** The messages another computation delivered to a task's line: the effect of a send, however the line spelled it. */
-  const heardBy = (h: Harness, sessid: Address): number => { try { return h.world.compile(sessid).messages.filter(message => message.role === "user" && message.content.some(part => part.kind === "text" && /^Message from another computation/.test(part.text))).length } catch { return 0 } }
+  const heardBy = (h: Harness, sessid: Address): number => { try { return h.world.compile(sessid).messages.filter(message => message.role === "user" && (message.origin?.via === "host:task" || message.content.some(part => part.kind === "text" && /^Message from another computation/.test(part.text)))).length } catch { return 0 } }
   /** The line's own words after a point: what it said instead of, or beside, its calls. */
   const saidBy = (h: Harness, call: Address | undefined, since: number): string => {
     try { const page = call === undefined ? new Conversation(h.world).page(h.world.head).messages : h.world.compile(call).messages; return page.slice(since).filter(message => message.role === "assistant").map(message => h.text(message)).join(" / ").replace(/\s+/g, " ").slice(0, 200) } catch { return "" }
@@ -272,6 +284,8 @@ const routing = (line: "chat" | "voice") => {
     if (!settled) notes.push("nothing was routed within the time")
     const refused = refusals(h, traced)
     if (refused !== "") notes.push(`refused: ${refused}`)
+    const dockings = h.trace.slice(traced).filter(event => event.kind === "machine.continuation").length
+    if (dockings > 0) notes.push(`continued by the machine: ${dockings}`)
     if (call !== undefined) await h.world.finish(call, appendContent(h.memory, [{ kind: "text", text: "The call ended" }]))
     const continued = fresh.some(task => typeof argumentOf(h.memory, task.sessid)["continues"] === "string")
     return running ? heard > 0 && fresh.length === 0 : heard > 0 || continued
@@ -285,11 +299,15 @@ const routing = (line: "chat" | "voice") => {
     const target = h.tasks()[0]!
     const before = h.tasks().map(task => task.sessid.toString())
     const sendsBefore = sends(h).length
+    const said = pageLength(h, call)
+    const traced = h.trace.length
     await speak(h, call, second)
     const settled = await until(() => after(h, before).length > 0 || sends(h).length > sendsBefore, RUNNING_MS)
     const sent = sends(h).slice(sendsBefore)
     const fresh = after(h, before)
-    notes.push(`sends: ${sent.map(call => `${call.tool}→${call.to?.slice(0, 19) ?? "?"}`).join(", ") || "none"}`, `new tasks: ${fresh.map(task => String(argumentOf(h.memory, task.sessid)["request"] ?? "").slice(0, 40)).join(" | ") || "none"}`, `the first task heard ${heardBy(h, target.sessid)} message(s)`)
+    notes.push(`sends: ${sent.map(call => `${call.tool}→${call.to?.slice(0, 19) ?? "?"}`).join(", ") || "none"}`, `new tasks: ${fresh.map(task => String(argumentOf(h.memory, task.sessid)["request"] ?? "").slice(0, 40)).join(" | ") || "none"}`, `the first task heard ${heardBy(h, target.sessid)} message(s)`, `the line said: ${saidBy(h, call, said) || "nothing"}`)
+    const refused = refusals(h, traced)
+    if (refused !== "") notes.push(`refused: ${refused}`)
     if (!settled) notes.push("nothing happened within the time")
     if (call !== undefined) await h.world.finish(call, appendContent(h.memory, [{ kind: "text", text: "The call ended" }]))
     return fresh.length >= 1 && heardBy(h, target.sessid) === 0

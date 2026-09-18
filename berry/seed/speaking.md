@@ -1,5 +1,5 @@
 ---
-name: floor
+name: speaking
 description: Decide whether words the machine holds for a call should be spoken now or wait for a pause in the people's own talk. Call with the held words, what kind of ending they are, the recent exchange on the call and the silence since the last word; the answers say whether to speak now and how urgent the words are.
 parameters:
   type: object
@@ -31,7 +31,7 @@ parameters:
 model:
   class: decision
 questions:
-  speak:
+  now:
     type: noul
     instructions: Berry should speak these words right now, into the call as it stands.
     criteria:

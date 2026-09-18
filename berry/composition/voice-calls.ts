@@ -2,23 +2,22 @@ import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Context, Generation, LiveOptions, LiveSession, Model } from "../model.ts"
 import { LiveFault } from "../model.ts"
-import type { Call, CallOptions } from "../world/call.ts"
+import type { VoiceCall, VoiceCallOptions } from "../world/voice-call.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { contextDescriptorAt, readContextDescriptor } from "../processor/context-descriptor.ts"
 import { appendContent, readEvent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
 import { contextInvocation, type Registers } from "../processor/registers.ts"
 import type { World } from "../world/world.ts"
-import { callHistory } from "./call-history.ts"
-import { MediaSessions, type MediaSessionLifecycle, type SummaryRequest } from "./media-sessions.ts"
-import { lineTranscript } from "./summaries.ts"
+import { voiceCallHistory } from "./voice-call-history.ts"
+import { MediaSessions, type MediaSessionLifecycle } from "./media-sessions.ts"
 
 export type LiveModels = Readonly<{
   openLive(name: string, options: LiveOptions): Promise<LiveSession>
 }>
 
 /** Owns ephemeral media resources, never a second writable computation head. */
-export class LiveCalls extends MediaSessions<BoundCall, CallOptions> {
+export class VoiceCalls extends MediaSessions<BoundVoiceCall, VoiceCallOptions> {
   readonly #memory: Memory
   readonly #world: World
   readonly #target: Address
@@ -34,8 +33,8 @@ export class LiveCalls extends MediaSessions<BoundCall, CallOptions> {
   /** The call context's name: the name its sessions carry. */
   get name(): string { return this.#name }
 
-  constructor(memory: Memory, world: World, target: Address, models?: LiveModels, summarize?: SummaryRequest) {
-    super(summarize)
+  constructor(memory: Memory, world: World, target: Address, models?: LiveModels) {
+    super()
     this.#memory = memory
     this.#world = world
     this.#target = target
@@ -43,10 +42,10 @@ export class LiveCalls extends MediaSessions<BoundCall, CallOptions> {
     this.#name = readContextDescriptor(memory, target).name
   }
 
-  protected async open(options: CallOptions, lifecycle: MediaSessionLifecycle): Promise<BoundCall> {
+  protected async open(options: VoiceCallOptions, lifecycle: MediaSessionLifecycle): Promise<BoundVoiceCall> {
     this.#startingModel = options.model
-    const sessid = await this.#world.launch(this.#target, appendValue(this.#memory, { conversation: callHistory(this.#memory, this.#world.head, target => this.#reserved(target)) }))
-    return new BoundCall(this.#memory, this.#world, sessid, this.#models!, options, lifecycle)
+    const sessid = await this.#world.launch(this.#target, appendValue(this.#memory, { conversation: voiceCallHistory(this.#memory, this.#world.head, target => this.#reserved(target)) }))
+    return new BoundVoiceCall(this.#memory, this.#world, sessid, this.#models!, options, lifecycle)
   }
 
   select(target: Address, registers: Registers): Model | undefined {
@@ -85,14 +84,14 @@ export class LiveCalls extends MediaSessions<BoundCall, CallOptions> {
   }
 }
 
-class BoundCall implements Call, Model {
+class BoundVoiceCall implements VoiceCall, Model {
   readonly identity: Address
   readonly sessid: string
   readonly ready: Promise<LiveSession["rate"]>
   readonly #memory: Memory
   readonly #world: World
   readonly #models: LiveModels
-  readonly #options: CallOptions
+  readonly #options: VoiceCallOptions
   readonly #lifecycle: MediaSessionLifecycle
   #words = 0
   readonly #controller = new AbortController()
@@ -105,7 +104,7 @@ class BoundCall implements Call, Model {
   #ending: Promise<boolean> | undefined
   #retired = false
 
-  constructor(memory: Memory, world: World, identity: Address, models: LiveModels, options: CallOptions, lifecycle: MediaSessionLifecycle) {
+  constructor(memory: Memory, world: World, identity: Address, models: LiveModels, options: VoiceCallOptions, lifecycle: MediaSessionLifecycle) {
     this.#memory = memory
     this.#world = world
     this.identity = identity
@@ -186,20 +185,12 @@ class BoundCall implements Call, Model {
     // A provider end after the world stopped still releases the resource; the stopped world cannot be read.
     let head = this.identity
     try { head = this.#world.execution(this.identity)?.registers.head ?? this.identity } catch { /* Machine stopped: finish from the origin. */ }
-    const value = appendValue(this.#memory, { status: "ended", reason, conversation: callHistory(this.#memory, head, () => false), ...(error instanceof LiveFault ? { code: error.code } : {}) })
+    const value = appendValue(this.#memory, { status: "ended", reason, conversation: voiceCallHistory(this.#memory, head, () => false), ...(error instanceof LiveFault ? { code: error.code } : {}) })
     const content = appendContent(this.#memory, [{ kind: "data", address: value, mediaType: "application/json" }])
     // Defer finish until the promise is installed: abort/SDK callbacks may reenter.
     this.#ending = Promise.resolve().then(async () => {
-      const finished = await this.#world.finish(this.identity, content)
-      // What a call with the person's words in it leaves: its fixed execution head and the words as lines.
-      if (this.#words > 0) {
-        let source = head
-        try { source = this.#world.execution(this.identity)?.registers.head ?? head } catch { /* A stopped world keeps the head it had. */ }
-        let transcript: string[] = []
-        try { transcript = lineTranscript(this.#memory, source) } catch { /* A stopped world hands over no transcript. */ }
-        this.#lifecycle.ended({ source, link: `session:${this.sessid}`, transcript, named: { session: this.sessid } })
-      }
-      return finished
+      // What the call leaves, its summary, is the session registry's to launch from the record's own line.
+      return await this.#world.finish(this.identity, content)
     })
     this.#retire(error)
     return this.#ending

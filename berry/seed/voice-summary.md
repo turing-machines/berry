@@ -1,5 +1,5 @@
 ---
-name: call-summary
+name: voice-summary
 description: Summarize one finished voice call with Berry from its transcript.
 parameters:
   type: object

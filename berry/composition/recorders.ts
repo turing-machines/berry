@@ -8,7 +8,7 @@ import type { AudioRates } from "../world/media.ts"
 import type { Recording, RecordingOptions } from "../world/recording.ts"
 import type { Recordings } from "../world/recordings.ts"
 import { MediaSessions, type MediaSessionLifecycle, type SummaryRequest } from "./media-sessions.ts"
-import { spokenLine, unheardLine } from "./summaries.ts"
+import { spokenLine, unheardLine } from "./transcript.ts"
 
 /** The source a captured recording names in its metadata; the model's own recordings name what they like. */
 export const CAPTURE_SOURCE = "microphone"

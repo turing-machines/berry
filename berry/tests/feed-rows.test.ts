@@ -61,7 +61,7 @@ test("tool activity distinguishes completion, failure and a stopped invocation",
 test("a session chip stays visible while the tool work around it does not", () => {
   const messages: WireConversation["messages"] = [
     { id: "first", role: "assistant", content: [], calls: [call("1")] },
-    { id: "launch", role: "user", source: "machine", content: [], session: { sessid: "a".repeat(64), head: "b".repeat(64), name: "conversation", status: "waiting", busy: false } },
+    { id: "launch", role: "user", source: "machine", content: [], session: { sessid: "a".repeat(64), head: "b".repeat(64), name: "conversation", kind: "task", status: "waiting", busy: false } },
     { id: "second", role: "assistant", content: [], calls: [call("2")] },
   ]
   assert.deepEqual(feedRows(messages).map(row => [row.kind, row.id]), [["message", "launch"]])

@@ -1,0 +1,158 @@
+import type { Address } from "../../memory/address.ts"
+import type { Memory } from "../../memory/memory.ts"
+import type { SessionView } from "../../machine.ts"
+import { contextDescriptorAt } from "../../processor/context-descriptor.ts"
+import { decodeContent, readEvent, type InputOptions } from "../../processor/record.ts"
+import type { InputContent } from "../../processor/processor.ts"
+import { decodeJson, isJsonObject, type Json } from "../../utils/json.ts"
+import { parseJson } from "../../utils/parse-json.cjs"
+import type { World } from "../../world/world.ts"
+import type { EndingContext } from "./ending-context.ts"
+
+import type { SessionKind } from "../../world/session.ts"
+export type { SessionKind } from "../../world/session.ts"
+
+/** What a session ended with: words, for a program that generates; data, for one that decides. */
+export type Ending = Readonly<{ words?: string; data?: Json }>
+
+/** The world as a session sees it: enough to be launched, to wait, to be read and to be spoken to. */
+export type SessionWorld = Pick<World, "sessions" | "sessionsView" | "launch" | "subscribe" | "acceptTo" | "identityOf" | "publish" | "head">
+
+/** A session is a process of the machine: a computation with a line of its own in the record, launched from a
+ * program on a model of its class, taking inputs on its line and ending in words or data. What differs by kind is
+ * where the ending goes and whether the person's clients list it. */
+export interface Session {
+  readonly sessid: Address
+  readonly kind: SessionKind
+  /** The program's name in the seed. */
+  readonly program: string
+  /** Never listed to a model or a person: the machine's own decisions and summaries. */
+  readonly hidden: boolean
+  status(): "ready" | "waiting" | "terminal" | undefined
+  view(): SessionView | undefined
+  /** The computation that launched this session, when one did. */
+  launcher(): Address | undefined
+  /** Words for this session's line: a refinement, an answer, a delivery. */
+  input(content: InputContent, options?: InputOptions): Promise<Address>
+  /** Wait until the session has ended, within a bound. */
+  ended(timeoutMs: number, signal?: AbortSignal): Promise<void>
+  /** What the session ended with, once it has. */
+  ending(): Ending | undefined
+}
+
+/** The mechanisms every session shares, over the world's roads: waiting for the ending, reading it, speaking to the
+ * line, reading the argument and the launcher from the record. What a kind does with its ending is the child's. */
+export abstract class BaseSession implements Session {
+  abstract readonly kind: SessionKind
+  abstract readonly hidden: boolean
+  /** What the kind does with its ending: the flow's next step, decided by the child, run by the registry once. */
+  abstract onEnded(context: EndingContext): Promise<void>
+
+  protected readonly memory: Memory
+  protected readonly world: () => SessionWorld
+  readonly sessid: Address
+  readonly program: string
+
+  constructor(memory: Memory, world: () => SessionWorld, sessid: Address, program: string) {
+    this.memory = memory
+    this.world = world
+    this.sessid = sessid
+    this.program = program
+  }
+
+  status(): "ready" | "waiting" | "terminal" | undefined {
+    try { return this.world().sessions().find(session => session.sessid.equals(this.sessid))?.status } catch { return undefined }
+  }
+
+  view(): SessionView | undefined {
+    try { return this.world().sessionsView({ ended: true }).find(session => session.sessid.equals(this.sessid)) } catch { return undefined }
+  }
+
+  /** The head of this session's line as the world lists it now. */
+  head(): Address | undefined {
+    try { return this.world().sessions().find(session => session.sessid.equals(this.sessid))?.head } catch { return undefined }
+  }
+
+  launcher(): Address | undefined {
+    try {
+      const origin = readEvent(this.memory, this.sessid)
+      return origin.kind === "origin" && origin.parent !== undefined ? this.world().identityOf(origin.parent) : undefined
+    } catch { return undefined }
+  }
+
+  /** The argument the session was launched with, as JSON; nothing when it is not an object. */
+  argument(): Record<string, Json> {
+    try {
+      const origin = readEvent(this.memory, this.sessid)
+      if (origin.kind !== "origin") return {}
+      const value = decodeJson(this.memory.get(origin.argument)!.data())
+      return isJsonObject(value) ? value : {}
+    } catch { return {} }
+  }
+
+  input(content: InputContent, options: InputOptions = {}): Promise<Address> {
+    return this.world().acceptTo(this.sessid, content, options)
+  }
+
+  ended(timeoutMs: number, signal?: AbortSignal): Promise<void> {
+    const world = this.world()
+    const terminal = (): boolean => this.status() === "terminal"
+    if (terminal()) return Promise.resolve()
+    return new Promise((resolve, reject) => {
+      const done = (): void => { clearTimeout(timer); unsubscribe(); signal?.removeEventListener("abort", abort) }
+      const abort = (): void => { done(); reject(new Error("the wait for the session's ending was withdrawn")) }
+      const timer = setTimeout(() => { done(); reject(new Error(`the session did not end within ${timeoutMs} ms`)) }, timeoutMs)
+      const unsubscribe = world.subscribe(() => { if (terminal()) { done(); resolve() } })
+      signal?.addEventListener("abort", abort, { once: true })
+      if (terminal()) { done(); resolve() }
+    })
+  }
+
+  ending(): Ending | undefined {
+    if (this.status() !== "terminal") return undefined
+    const words = this.words()
+    return words === undefined ? {} : { words }
+  }
+
+  /** The words the session returned, once it has ended; nothing before or without any. */
+  protected words(): string | undefined {
+    const head = this.head()
+    return head === undefined || this.status() !== "terminal" ? undefined : returnedWords(this.memory, head)
+  }
+
+  /** What a session's ending is when it is data: its words read as JSON, the answers of a decision. */
+  protected data(): Json | undefined {
+    const words = this.words()
+    if (words === undefined) return undefined
+    try { return parseJson(words, { repair: false }) as Json } catch { return undefined }
+  }
+}
+
+/** The words a returned computation ended with, or nothing when it ended without any. */
+export const returnedWords = (memory: Memory, head: Address): string | undefined => {
+  let cursor: Address | undefined = head
+  for (let steps = 0; cursor !== undefined && steps < 256; steps++) {
+    const event = readEvent(memory, cursor)
+    if (event.kind === "return") {
+      const block = memory.get(event.value)
+      if (block === undefined) return undefined
+      try {
+        const text = decodeContent(block).flatMap(part => part.kind === "text" ? [part.text] : []).join("\n").trim()
+        return text === "" ? undefined : text
+      } catch { return undefined }
+    }
+    if (event.kind === "origin" || event.kind === "frame") return undefined
+    cursor = "predecessor" in event ? event.predecessor : undefined
+  }
+  return undefined
+}
+
+/** The program a session runs, by name, from its origin. */
+export const programOf = (memory: Pick<Memory, "get">, sessid: Address): Readonly<{ target: Address; name: string }> | undefined => {
+  try {
+    const origin = readEvent(memory, sessid)
+    if (origin.kind !== "origin") return undefined
+    const descriptor = contextDescriptorAt(memory, origin.target)
+    return descriptor === undefined ? undefined : { target: origin.target, name: descriptor.name }
+  } catch { return undefined }
+}

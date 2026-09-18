@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import { reference } from "../processor/references.ts"
-import { SESSIONS_VIA } from "../composition/sessions.ts"
+import { SESSIONS_VIA } from "../composition/sessions/via.ts"
 import { heardResults, launched, messaged, parked, scenario, spoken, stress, until, words } from "../scripts/sessions-scenario.ts"
 import { reference as ref } from "../processor/references.ts"
 import { readEvent } from "../processor/record.ts"
@@ -142,18 +142,18 @@ test("a program that declares itself a session runs as one however it is invoked
   assert.equal(f.turns.filter(turn => turn.name === "chat").length, 2, "the chat went on without waiting for the task")
 })
 
-test("a task launched from a call ends while the people talk: the chat has the words at once, the call hears them when the floor decides the people paused", { timeout: 15_000 }, async t => {
+test("a task launched from a call ends while the people talk: the chat has the words at once, the call hears them when the speaking decision decides the people paused", { timeout: 15_000 }, async t => {
   let f!: Awaited<ReturnType<typeof scenario>>
   const asks: number[] = []
   f = await scenario(turn => {
     if (turn.name === "chat") return ScriptedModel.say("Chat answer")
-    if (turn.name === "floor") {
+    if (turn.name === "speaking") {
       // The decision as the script plays it: the people paused once nobody has spoken for most of a second.
       // The ask is the frame's argument, as a decision frame reads it: the context's argument, JSON text.
       const ask = parseJson(turn.context.argument?.text ?? "{}") as { silence_ms?: number } | null
       const silence = ask?.silence_ms ?? 0
       asks.push(silence)
-      return ScriptedModel.say(JSON.stringify({ speak: { type: "noul", noul: silence >= 700 ? 0.9 : 0.1 }, urgency: { type: "score", score: 1.2, probabilities: {}, confidence: 0.8 } }))
+      return ScriptedModel.say(JSON.stringify({ now: { type: "noul", noul: silence >= 700 ? 0.9 : 0.1 }, urgency: { type: "score", score: 1.2, probabilities: {}, confidence: 0.8 } }))
     }
     if (turn.name === "voice") {
       const results = heardResults(turn.context)
@@ -162,13 +162,13 @@ test("a task launched from a call ends while the people talk: the chat has the w
       return /weather/.test(words(turn.context)) ? f.launch("What is the weather in Lisbon") : parked
     }
     return ScriptedModel.say("Lisbon: 24 degrees, clear")
-  }, { floor: { tickMs: 150, timeoutMs: 3000, holdMs: 10_000 } })
+  }, { speaking: { tickMs: 150, timeoutMs: 3000, holdMs: 10_000 } })
   t.after(() => f.close())
-  assert.ok(f.floor!.offered)
+  assert.ok(f.speaking!.offered)
   const call = await f.startCall({ conversation: {} })
   await f.world.acceptTo(call, [{ kind: "text", text: "What is the weather in Lisbon?" }])
-  // The floor waits in wall time, its ticks are timers: the scenario's immediates cannot wait for it.
-  const probe = () => `delivered=${f.delivered().length} asks=${asks.slice(0, 8).join("/")} holding=${f.floor!.holding.length}`
+  // The speaking waits in wall time, its ticks are timers: the scenario's immediates cannot wait for it.
+  const probe = () => `delivered=${f.delivered().length} asks=${asks.slice(0, 8).join("/")} holding=${f.speaking!.holding.length}`
   const within = async (ms: number, condition: () => boolean): Promise<void> => {
     const began = Date.now()
     while (!condition()) { if (Date.now() - began > ms) throw new Error(`not within ${ms} ms: ${probe()}`); await new Promise(resolve => setTimeout(resolve, 20)) }
@@ -184,19 +184,19 @@ test("a task launched from a call ends while the people talk: the chat has the w
   assert.match(text(f.delivered()[0]!), /Lisbon: 24 degrees, clear/, "the chat has the line the moment the task ends")
   await within(3000, () => asks.length >= 1)
   assert.equal(f.turns.filter(turn => turn.name === "voice" && heardResults(turn.context).length > 0).length, 0, "the call has not heard it: the first ask found no pause")
-  assert.deepEqual(f.floor!.holding.length, 1, "held")
+  assert.deepEqual(f.speaking!.holding.length, 1, "held")
   await within(8000, () => f.turns.some(turn => turn.name === "voice" && heardResults(turn.context).length > 0))
   assert.ok(asks.length >= 2, `asked again as the silence grew: ${asks.join(", ")}`)
   assert.ok(asks.at(-1)! >= 700, "the last ask saw the pause")
-  assert.deepEqual(f.floor!.holding, [], "released")
+  assert.deepEqual(f.speaking!.holding, [], "released")
   const heard = f.turns.find(turn => turn.name === "voice" && heardResults(turn.context).length > 0)!
   assert.deepEqual(heardResults(heard.context), ["Lisbon: 24 degrees, clear"], "the call hears the task's own words, as the machine value")
   const delivery = heard.context.messages.find(message => message.role === "user" && "source" in message && message.origin?.via === SESSIONS_VIA)!
   assert.equal(delivery.content[0]!.kind, "data")
   assert.equal(f.delivered().length, 1, "the chat got it once")
-  const floors = f.world.sessions().slice(1).filter(session => { const origin = readEventKind(f, session.sessid); return origin === "floor" })
+  const floors = f.world.sessions().slice(1).filter(session => { const origin = readEventKind(f, session.sessid); return origin === "speaking" })
   assert.ok(floors.length >= 2, "every ask is a session of the record, ended with its answers as data")
-  assert.ok(!f.world.sessionsView({ ended: true }).some(session => session.name === "floor"), "the machine's own decisions are never in the view")
+  assert.ok(!f.world.sessionsView({ ended: true }).some(session => session.name === "speaking"), "the machine's own decisions are never in the view")
   await f.hangUp(call)
   await f.settled()
 })
@@ -206,3 +206,113 @@ const readEventKind = (f: Awaited<ReturnType<typeof scenario>>, sessid: import("
   const origin = readEvent(f.memory, sessid)
   return origin.kind === "origin" ? readContextDescriptor(f.memory, origin.target).name : undefined
 }
+
+test("the machine continues a request at the task's door: words that go on with a running task land on its line, a new subject is a task of its own, and a task that ended goes on in a continuation", { timeout: 15_000 }, async t => {
+  let f!: Awaited<ReturnType<typeof scenario>>
+  const asks: string[] = []
+  f = await scenario(turn => {
+    if (turn.name === "chat") {
+      const heard = words(turn.context)
+      // The chat asks for work as it comes, by the one verb: the machine decides where each request lives.
+      if (/Only morning|Только утренние/.test(heard) && !/asked-morning/.test(heard)) return ScriptedModel.call("task", { request: "Only morning departures, please. asked-morning" })
+      if (/weather in Porto/.test(heard) && !/asked-porto/.test(heard)) return ScriptedModel.call("task", { request: "What is the weather in Porto? asked-porto" })
+      if (/Add the baggage/.test(heard) && !/asked-baggage/.test(heard)) return ScriptedModel.call("task", { request: "Add the baggage prices too. asked-baggage" })
+      if (launched(turn.context).length === 0) return f.launch("Find flights to Lisbon this Friday")
+      return ScriptedModel.say("Underway")
+    }
+    if (turn.name === "continuation") {
+      // The decision as the script plays it: the same subject goes on, another subject does not.
+      const ask = parseJson(turn.context.argument?.text ?? "{}") as { request?: string; task?: { request?: string } } | null
+      asks.push(`${ask?.request ?? ""} @ ${ask?.task?.request ?? ""}`)
+      const flights = /flights/i.test(ask?.task?.request ?? "") && !/Porto/.test(ask?.request ?? "")
+      return ScriptedModel.say(JSON.stringify({ continues: { type: "noul", noul: flights ? 0.92 : 0.05 } }))
+    }
+    if (turn.name === "task") {
+      // A task's request rides in its argument, the words it hears in its messages.
+      const heard = `${turn.context.argument?.text ?? ""} ${words(turn.context)}`
+      // The flights task waits for words after its first step, ends once it hears the morning condition, and a
+      // continuation of it answers the baggage request; the Porto task answers at once.
+      if (/Porto/.test(heard)) return ScriptedModel.say("Porto: 19 degrees, overcast")
+      if (/baggage/.test(heard)) return ScriptedModel.say("Baggage: 25 EUR on FR, included on TP")
+      if (/Only morning/.test(heard)) return ScriptedModel.say("Morning flights: TP 1234 06:40, TP 1240 09:15")
+      return parked
+    }
+    return parked
+  }, { continuation: { timeoutMs: 3000 } })
+  t.after(() => f.close())
+  assert.ok(f.continuation!.offered)
+  const probe = (): string => `tasks=${f.world.sessionsView({ ended: true }).filter(session => session.name === "task").map(session => `${session.request?.slice(0, 20)}:${session.status}`).join("|")} asks=${asks.join("|")} turns=${f.turns.map(turn => turn.name).join(",")} continues=${f.trace.filter(event => event.kind === "machine.continuation").length} delivered=${f.delivered().length}`
+  const stage = async (name: string, condition: () => boolean): Promise<void> => { await until(condition, 6000).catch(() => { throw new Error(`${name}: ${probe()}`) }) }
+  await f.say("Find flights to Lisbon this Friday.")
+  await stage("the flights task", () => f.world.sessionsView().some(session => session.name === "task"))
+  const flights = f.world.sessionsView().find(session => session.name === "task")!
+  assert.equal(flights.request, "Find flights to Lisbon this Friday")
+  // A condition on the running search: the machine continues it, the flights task hears it on its line, no new session.
+  await f.say("Only morning departures, please.")
+  await stage("the continued words", () => f.world.compile(flights.sessid).messages.some(message => message.role === "user" && message.origin?.via === "host:task"))
+  const continued = f.world.compile(flights.sessid).messages.find(message => message.role === "user" && message.origin?.via === "host:task")!
+  assert.match(text(continued), /^Only morning departures/, "the request's words, as the line said them")
+  assert.equal(f.world.sessionsView({ ended: true }).filter(session => session.name === "task").length, 1, "no task of its own")
+  assert.deepEqual(asks, ["Only morning departures, please. asked-morning @ Find flights to Lisbon this Friday"], "asked once, for the one candidate")
+  const receipt = f.turns.filter(turn => turn.name === "chat").at(-1)!
+  assert.match(words(receipt.context), /\\"continued\\":true/, "the receipt says the request joined a session")
+  await stage("the first ending", () => f.delivered().length === 1)
+  assert.match(text(f.delivered()[0]!), /Morning flights/)
+  // Another subject: the continuation says no, and the request is a task of its own.
+  await f.say("And what is the weather in Porto?")
+  await stage("the Porto ending", () => f.delivered().length === 2)
+  assert.equal(f.world.sessionsView({ ended: true }).filter(session => session.name === "task").length, 2, "a task of its own")
+  assert.match(text(f.delivered()[1]!), /Porto: 19 degrees/)
+  // The flights task ended; a request that goes on with it lands in a continuation whose argument names it.
+  await f.say("Add the baggage prices too.")
+  await stage("the baggage ending", () => f.delivered().length === 3)
+  const tasks = f.world.sessionsView({ ended: true }).filter(session => session.name === "task")
+  assert.equal(tasks.length, 3)
+  const continuation = tasks.at(-1)!
+  const origin = readEvent(f.memory, continuation.sessid)
+  assert.ok(origin.kind === "origin")
+  const argument = parseJson(new TextDecoder().decode(f.memory.get(origin.argument)!.data())) as { continues?: string }
+  assert.equal(argument.continues, ref(flights.sessid), "the continuation names the task that ended")
+  assert.match(text(f.delivered()[2]!), /Baggage: 25 EUR/)
+  assert.ok(asks.length >= 3 && asks.length <= 5, `one ask per candidate while candidates stand: ${asks.length}`)
+  assert.ok(asks.slice(2).some(ask => /flights/i.test(ask)), "the ended flights task was asked about the baggage words")
+})
+
+test("the continuation stands at the task's door on a call's line too: the voice asks for work twice, the second request lands on the first task", { timeout: 15_000 }, async t => {
+  let f!: Awaited<ReturnType<typeof scenario>>
+  const asks: string[] = []
+  f = await scenario(turn => {
+    if (turn.name === "chat") return ScriptedModel.say("Chat")
+    if (turn.name === "voice") {
+      const heard = words(turn.context)
+      if (/Only morning/.test(heard) && !/asked-morning/.test(heard)) return ScriptedModel.call("task", { request: "Only morning departures, please. asked-morning" })
+      if (/flights/.test(heard) && launched(turn.context).length === 0) return f.launch("Find flights to Lisbon this Friday")
+      return parked
+    }
+    if (turn.name === "continuation") {
+      const ask = parseJson(turn.context.argument?.text ?? "{}") as { request?: string; task?: { request?: string } } | null
+      asks.push(`${ask?.request ?? ""} @ ${ask?.task?.request ?? ""}`)
+      return ScriptedModel.say(JSON.stringify({ continues: { type: "noul", noul: 0.9 } }))
+    }
+    if (turn.name === "task") {
+      const heard = `${turn.context.argument?.text ?? ""} ${words(turn.context)}`
+      if (/Only morning/.test(heard)) return ScriptedModel.say("Morning flights: TP 1234 06:40")
+      return parked
+    }
+    return parked
+  }, { continuation: { timeoutMs: 3000 } })
+  t.after(() => f.close())
+  const probe = (): string => `tasks=${f.world.sessionsView({ ended: true }).filter(session => session.name === "task").map(session => `${session.request?.slice(0, 20)}:${session.status}`).join("|")} asks=${asks.join("|")} turns=${f.turns.map(turn => turn.name).join(",")} continues=${f.trace.filter(event => event.kind === "machine.continuation").length}`
+  const stage = async (name: string, condition: () => boolean): Promise<void> => { await until(condition, 6000).catch(() => { throw new Error(`${name}: ${probe()}`) }) }
+  const call = await f.startCall({ conversation: {} })
+  await f.world.acceptTo(call, [{ kind: "text", text: "Find me flights to Lisbon this Friday." }])
+  await stage("the flights task", () => f.world.sessionsView().some(session => session.name === "task"))
+  const flights = f.world.sessionsView().find(session => session.name === "task")!
+  assert.ok(flights.launcher!.equals(call), "launched by the call")
+  await f.world.acceptTo(call, [{ kind: "text", text: "Only morning departures, please." }])
+  await stage("the continued words", () => f.world.compile(flights.sessid).messages.some(message => message.role === "user" && message.origin?.via === "host:task"))
+  assert.equal(f.world.sessionsView({ ended: true }).filter(session => session.name === "task").length, 1, "no task of its own")
+  assert.deepEqual(asks, ["Only morning departures, please. asked-morning @ Find flights to Lisbon this Friday"])
+  await stage("the ending", () => f.delivered().length === 1)
+  await f.hangUp(call)
+})
