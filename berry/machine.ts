@@ -14,7 +14,7 @@ import { ExecutionTree } from "./processor/execution-tree.ts"
 import { compaction, completedCompaction, maintenanceReturn, windowFill, type Pressure, type WindowPolicy } from "./processor/compaction.ts"
 import { appendValue, encodeValue, type Tool, type ToolInvocation } from "./processor/invocation.ts"
 import { reference } from "./processor/references.ts"
-import { appendContent, decodeContent, eventReader, inputOptions, invocationAt, readEvent, repeatingFailure, requestId, type EventReader, type InputOptions } from "./processor/record.ts"
+import { appendContent, decodeContent, eventReader, inputOptions, invocationAt, readEvent, requestId, type EventReader, type InputOptions } from "./processor/record.ts"
 import { REFERENCE_PREFIX } from "./utils/reference-text.ts"
 import { readContextDescriptor } from "./processor/context-descriptor.ts"
 import { contextBytes, mediaBytes } from "./processor/context-size.ts"
@@ -64,7 +64,7 @@ export type MachineTrace =
   | Readonly<{ kind: "machine.run.end"; head: string; steps: number }>
   | Readonly<{ kind: "machine.run.cancelled"; head: string; steps: number }>
   | Readonly<{ kind: "machine.fault"; head?: string; reason: string }>
-  | Readonly<{ kind: "machine.exhausted"; head: string; reason?: "repeating_failure" }>
+  | Readonly<{ kind: "machine.exhausted"; head: string }>
 
 export type MachineObserver = (event: MachineTrace | ProcessorTrace) => void
 
@@ -118,8 +118,6 @@ export type RunResult = Readonly<{ head: Address; steps: number }>
 class Exhausted extends Error {
   constructor() { super("the run's budget is spent") }
 }
-/** The run's end for a computation that asked the same failing thing three times over: it rests until its next input. */
-class Repeating extends Exhausted {}
 
 class FinishComputation extends Error {
   readonly value: Address
@@ -751,8 +749,6 @@ export class Machine {
             const interrupted = this.#paused.has(key)
             this.#paused.add(key)
             if (cancellation.aborted || interrupted) return
-            // Stopped for asking the same failing thing three times, a computation rests, paused, until its next input.
-            if (error instanceof Repeating) return
             if (session.sessid.equals(this.registers.sessid)) { if (!(error instanceof Exhausted)) failure = error }
             else {
               const value = appendValue(this.#memory, { error: error instanceof Exhausted ? "computation_step_limit" : errorMessage(error) })
@@ -993,9 +989,6 @@ export class Machine {
               const last = read(state.registers.head)
               throw new InvocationFailure(new Error(`frame ${state.compiled.context.request} (${readContextDescriptor(this.#memory, state.compiled.target).name}) ended at its limit of ${frameLimit} generations in this run without a return: its last generation ${last.kind === "rejection" ? `was rejected (${last.reason})` : "made a call instead of ending with words"}; calling the routine again starts a fresh child`))
             }
-            // Three times in a row the same call failed the same way: the machine stops the asking, not the budget, and
-            // the computation rests until its next input.
-            if (repeatingFailure(this.#memory, state.registers.head, read)) { this.#observe?.({ kind: "machine.exhausted", head: state.registers.head.toString(), reason: "repeating_failure" }); throw new Repeating() }
             if (finalAttempts >= 2) { this.#observe?.({ kind: "machine.exhausted", head: state.registers.head.toString() }); throw new Exhausted() }
             if (budget.steps >= budget.maxSteps) { this.#observe?.({ kind: "machine.exhausted", head: state.registers.head.toString() }); throw new Exhausted() }
             step = budget.steps + 1

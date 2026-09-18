@@ -370,36 +370,3 @@ export const decodeContent = (block: Block): Content => {
  * from its words of that day (the words were respelled on 2026-09-10; a replay reads the cause, not the spelling). */
 export const rejectionCause = (event: Extract<Event, { kind: "rejection" }>): string | undefined =>
   event.cause ?? (event.reason === REASONING_WALL_REASON || event.reason.startsWith("hidden reasoning ran past the wall") ? REASONING_WALL_CAUSE : undefined)
-
-/** The one way a refused invocation stands on the line: a value that is nothing but an error. */
-const failureOf = (memory: Memory, value: Address): string | undefined => {
-  const block = memory.get(value)
-  if (block === undefined) return undefined
-  try {
-    const decoded = decodeJson(block.data())
-    return isJsonObject(decoded) && typeof decoded["error"] === "string" && Object.keys(decoded).length === 1 ? decoded["error"] : undefined
-  } catch { return undefined }
-}
-
-/** Three times in a row the same invocation failed the same way, with nothing between the askings but the
- * machine's own observations: asking again without an act between changes nothing, and a computation that keeps
- * asking is stopped by the machine, not by its budget (desktop 2026-09-18: a root sent its answer to "caller"
- * twelve times, ten seconds each, refused each time with the same words, before the model gave up). */
-export const repeatingFailure = (memory: Memory, head: Address, read: EventReader = eventReader(memory), times = 3): boolean => {
-  let cursor: Address | undefined = head
-  let signature: string | undefined
-  let seen = 0
-  for (let steps = 0; steps < times * 8 && cursor !== undefined && seen < times; steps++) {
-    const event: Event = read(cursor)
-    if (event.kind === "result") {
-      if (failureOf(memory, event.value) === undefined) return false
-      const call = invocationAt(memory, event.request, event.slot)
-      const next = `${call.tool}:${call.argument}:${event.value}`
-      if (signature !== undefined && next !== signature) return false
-      signature = next
-      seen++
-    } else if (event.kind !== "output" && event.kind !== "observation") return false
-    cursor = "predecessor" in event ? event.predecessor : undefined
-  }
-  return seen >= times
-}
