@@ -16,6 +16,15 @@ const MAX_OUTPUT = 8_388_608
  * be answered by reconnecting; every other loss (network, going away, internal error) is retried. */
 const FINAL_FAULT = /^gemini_ws_(1002|1003|1007|1008|1009|1010|4\d{3})$/
 const isFinal = (error: Error): boolean => error instanceof LiveFault && FINAL_FAULT.test(error.code)
+/** The newest input in the window that stands as an event of the record: what a manual turn answers. */
+const newestAddressed = (context: Context): string | undefined => {
+  for (let at = context.messages.length - 1; at >= 0; at--) {
+    const message = context.messages[at]!
+    if (message.role === "user" && !("source" in message && message.source === "machine")) { const id = message.event ?? message.address; if (id !== undefined) return id }
+  }
+  return undefined
+}
+
 const details = (rows: ModalityTokenCount[] | undefined): Partial<Record<Modality, number>> => {
   const result: Partial<Record<Modality, number>> = {}
   for (const row of rows ?? []) {
@@ -55,8 +64,8 @@ export class GeminiLiveSession implements LiveSession {
   #queued: Generation | undefined
   #generating = false
   #automatic = false
-  /** Turns by owner: the owner has spoken since the last turn, and the next generation takes it. */
-  #due = false
+  /** Manual turns: the newest addressed input the last turn answered; a generation with a newer one takes a turn. */
+  #turnMark: string | undefined
   #dirty = false
   #interrupted = false
   #inputText = ""
@@ -115,18 +124,17 @@ export class GeminiLiveSession implements LiveSession {
   get dropped(): number { return this.#dropped }
 
   /** Words the session's owner heard beside it, with whose voice they were: the person's input on the record, so
-   * they never come back as a text turn, and when the voice is the owner's, or one the owner could not tell, the
-   * turn is due and the next generation takes it. Another voice's words are context the model has heard already. */
+   * they never come back as a text turn. Whether they are answered is the owner's: it wakes the session for the
+   * words that are its to answer, and a generation with new words in view takes the turn. */
   async spoken(text: string, speaker: LiveSpeaker): Promise<void> {
     this.#assertOpen()
-    if (this.#options.turns !== "owner") throw new Error("Gemini live session takes its turns automatically")
+    if (this.#options.turns !== "manual") throw new Error("Gemini live session takes its turns automatically")
     let address: string
     try { address = await this.#options.onInput(text, speaker) } catch { this.#dropped += 1; return }
     if (this.#ended) throw this.#ended
     if (!address || this.#heard.has(address)) throw new Error("Gemini speech ingress must return a unique input-event address")
     if (this.#heard.size >= 2048) throw new Error("Gemini speech context bound exceeded")
     this.#heard.add(address)
-    if (speaker !== "other") this.#due = true
   }
 
   async generate(context: Context, signal?: AbortSignal, options?: GenerationOptions): Promise<Generation> {
@@ -158,11 +166,11 @@ export class GeminiLiveSession implements LiveSession {
       if (this.#wire === undefined) await this.#reconnect(context)
       this.#assertOpen()
       const config = this.#context.configuration(context, this.#options.voice ?? "Aoede", this.#options.maxOutput, this.#options.turns)
-      if (this.#context.changed(context, config) || (!this.#queued && !this.#context.contains(context, this.#epoch, this.#awaitingCalls))) {
+      if (this.#context.reconfigured(config) || (!this.#queued && !this.#context.contains(context, this.#epoch, this.#awaitingCalls))) {
         this.#emit({ kind: "cut" })
         this.#queued = undefined
         await this.#connect(context)
-      }
+      } else if (this.#context.moved(context)) this.#context.resync(context)
       this.#assertOpen()
       const tail = this.#context.tail(context, this.#epoch, this.#heard)
       if (this.#queued) {
@@ -179,7 +187,7 @@ export class GeminiLiveSession implements LiveSession {
         this.#queued = undefined
         return result
       }
-      return await this.#dispatch(tail)
+      return await this.#dispatch(tail, newestAddressed(context))
     } catch (error) {
       if (!this.#ended && this.#wire !== undefined) this.#recover(error instanceof Error ? error : new Error(String(error)))
       throw error
@@ -194,25 +202,32 @@ export class GeminiLiveSession implements LiveSession {
 
   close(): void { this.#end() }
 
-  async #request(context: Context): Promise<Generation> { return this.#dispatch(this.#context.tail(context, this.#epoch, this.#heard)) }
+  async #request(context: Context): Promise<Generation> { return this.#dispatch(this.#context.tail(context, this.#epoch, this.#heard), newestAddressed(context)) }
 
-  #dispatch(tail: ReturnType<GeminiLiveContext["tail"]>): Promise<Generation> {
+  #dispatch(tail: ReturnType<GeminiLiveContext["tail"]>, newest: string | undefined): Promise<Generation> {
     const responses = tail.responses.filter(response => response.id === undefined || !this.#cancelled.has(response.id))
-    const due = this.#due
-    if (!tail.turns.length && !responses.length && !this.#input?.pending && !this.#automatic && !this.#dirty && !due) return Promise.resolve({ items: [], finishReason: "yield" })
+    const writes = tail.turns.length > 0 || responses.length > 0 || this.#input?.pending === true
+    // A manual turn: the owner woke the session with words newer than the last turn answered.
+    const fresh = this.#options.turns === "manual" && newest !== undefined && newest !== this.#turnMark
+    if (!writes && !fresh && !this.#automatic && !this.#dirty) return Promise.resolve({ items: [], finishReason: "yield" })
     return new Promise<Generation>((resolve, reject) => {
       this.#pending = { resolve, reject }
       try {
-        const writes = tail.turns.length > 0 || responses.length > 0 || this.#input?.pending === true
-        if (writes || !due) {
+        const manual = this.#options.turns === "manual"
+        // Manual turns: words the machine writes are a turn of their own, opened and closed; a tool's answer alone
+        // continues the turn in progress and names none.
+        const spoken = manual && (tail.turns.length > 0 || this.#input?.pending === true)
+        if (writes || !fresh) {
+          if (spoken) this.#wire!.input({ activityStart: {} })
           this.#input!.write(tail.turns, responses)
+          if (spoken) this.#wire!.input({ activityEnd: {} })
           if (responses.length) this.#awaitingCalls = []
         } else {
-          // The owner's turn: the activity the session names covers every sound heard since the last turn.
+          // The turn the owner named: the activity covers every sound heard since the last turn, other voices as context.
           this.#wire!.input({ activityStart: {} })
           this.#wire!.input({ activityEnd: {} })
         }
-        this.#due = false
+        if (manual) this.#turnMark = newest
       } catch (error) { this.#end(error) }
     })
   }
@@ -293,7 +308,8 @@ export class GeminiLiveSession implements LiveSession {
     // not a spoken request. Do not manufacture an automatic greeting/tool call.
     const setupOnly = context.argument !== undefined && context.messages.every(message =>
       message.role === "user" && ("observation" in message && message.observation === true || !message.address && !message.event))
-    this.#input = new GeminiLiveInput(this.#wire, this.#context.tail(context, epoch, this.#heard).turns, !setupOnly)
+    // Manual turns answer nothing at a connect: the last words in view were answered or are context; a turn is named.
+    this.#input = new GeminiLiveInput(this.#wire, this.#context.tail(context, epoch, this.#heard).turns, !setupOnly && this.#options.turns !== "manual")
     for (const pcm16 of this.#backlog) this.#wire.input({ audio: { mimeType: "audio/pcm;rate=16000", data: Buffer.from(pcm16).toString("base64") } })
     this.#backlog = []
     this.#backlogBytes = 0
@@ -323,11 +339,13 @@ export class GeminiLiveSession implements LiveSession {
       this.#interrupted = true
       this.#emit({ kind: "cut" })
     }
-    if (content?.inputTranscription?.text) {
+    // Manual turns: the words are the owner's own transcript; whatever the provider transcribes of the room is not a
+    // second witness (desktop 2026-09-17: a provider transcript of background sound stood as the person's words).
+    if (content?.inputTranscription?.text && this.#options.turns !== "manual") {
       this.#inputText += content.inputTranscription.text
       if (this.#inputText.length > this.#options.maxRequestBytes) throw new Error("Gemini transcription bound exceeded")
     }
-    if (content?.inputTranscription?.finished) await this.#flushInput()
+    if (content?.inputTranscription?.finished && this.#options.turns !== "manual") await this.#flushInput()
     if (content?.generationComplete) await this.#flushInput()
     if (content?.outputTranscription?.text && !this.#interrupted) {
       this.#outputText += content.outputTranscription.text

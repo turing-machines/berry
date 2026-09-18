@@ -50,10 +50,10 @@ export class GeminiLiveContext {
       contextWindowCompression: { slidingWindow: {} },
       systemInstruction: contextInstructions(context, this.#format),
       speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
-      // Turns by owner: the provider's own activity detection is off, so no voice makes it answer; the session's
-      // owner names the turn, and the turn covers every sound heard since the last one, other voices included, as
+      // Manual turns: the provider's own activity detection is off, so no voice makes it answer; the session's
+      // owner names each turn, and the turn covers every sound heard since the last one, other voices included, as
       // context. The words come from the owner's own transcript then, not the provider's.
-      ...(turns === "owner" ? { realtimeInputConfig: { automaticActivityDetection: { disabled: true },
+      ...(turns === "manual" ? { realtimeInputConfig: { automaticActivityDetection: { disabled: true },
         activityHandling: ActivityHandling.START_OF_ACTIVITY_INTERRUPTS, turnCoverage: TurnCoverage.TURN_INCLUDES_ALL_INPUT } } : { inputAudioTranscription: {} }),
       outputAudioTranscription: {},
       tools: context.toolChoice === "none" || !context.tools.length ? [] : [{ functionDeclarations: context.tools.map(tool => ({
@@ -78,9 +78,33 @@ export class GeminiLiveContext {
     return calls.every(call => ids.has(call.id))
   }
 
-  changed(context: Context, config: LiveConnectConfig): boolean {
+  /** The program changed: system, tools or voice. Only this asks for another provider session. */
+  reconfigured(config: LiveConnectConfig): boolean { return this.#configuration !== JSON.stringify(config) }
+
+  /** The record's window moved under the session: what was sent is no longer the window's prefix. A compaction does
+   * this (the machine folded older turns into a summary); the provider's own window stands, so the session keeps
+   * the connection and only re-keys what it has already said and heard (desktop 2026-09-17: a call reconnected on
+   * its own compaction, re-sent the history and apologized for nothing). */
+  moved(context: Context): boolean {
     const keys = dialogue(context).map(messageKey)
-    return this.#configuration !== JSON.stringify(config) || !this.#keys.every((key, index) => keys[index] === key)
+    return !this.#keys.every((key, index) => keys[index] === key)
+  }
+
+  /** Re-key a moved window: everything up to the last message this session already sent or heard is known, the
+   * summary the machine put in front of it included; only what follows is new to say. */
+  resync(context: Context): void {
+    const messages = dialogue(context)
+    const keys = messages.map(messageKey)
+    const sent = new Set(this.#keys)
+    let kept = 0
+    for (const [at, key] of keys.entries()) if (sent.has(key)) kept = at + 1
+    if (kept === 0) {
+      for (const message of messages) {
+        if (!(message.role === "user" && "source" in message && message.source === "machine")) break
+        kept++
+      }
+    }
+    this.#keys = keys.slice(0, kept)
   }
 
   reset(config: LiveConnectConfig): void { this.#configuration = JSON.stringify(config); this.#keys = [] }

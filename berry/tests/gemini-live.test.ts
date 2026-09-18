@@ -69,17 +69,16 @@ models: {voice: {provider: p, wire: gemini-3.1-flash-live-preview, interaction: 
   return { opening, next, send, finish, events, inputs, speakers, peers, messages }
 }
 
-test("turns by owner: the provider's own activity detection is off, another voice's words are context that takes no turn, and the owner's words take it", async t => {
-  const f = await fixture(t, context(), { turns: "owner" })
+test("manual turns: the provider's own activity detection and transcription are off, words heard beside the session are recorded and never re-sent, and a generation with new words in view takes the turn", async t => {
+  const f = await fixture(t, context(), { turns: "manual" })
   const session = await f.opening
   const setup = (await f.next("setup")).event.setup
   assert.deepEqual(setup.realtimeInputConfig, { automaticActivityDetection: { disabled: true }, activityHandling: "START_OF_ACTIVITY_INTERRUPTS", turnCoverage: "TURN_INCLUDES_ALL_INPUT" })
   assert.equal(setup.inputAudioTranscription, undefined, "the words come from the owner's own transcript, not the provider's")
   await session.spoken!("the legend of StarCraft", "other")
   assert.deepEqual(f.inputs, ["the legend of StarCraft"]); assert.deepEqual(f.speakers, ["other"])
-  const idle = await session.generate(context([input("speech-1", "the legend of StarCraft")]))
-  assert.equal(idle.finishReason, "yield", "another voice's words are no turn")
-  assert.ok(!f.messages.some(message => message.event.realtimeInput?.activityStart || message.event.realtimeInput?.activityEnd))
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.ok(!f.messages.some(message => message.event.realtimeInput?.activityStart || message.event.realtimeInput?.activityEnd), "words spoken beside the session name no turn by themselves: the machine does, by waking it")
   await session.spoken!("Are you there?", "owner")
   const reply = session.generate(context([input("speech-1", "the legend of StarCraft"), input("speech-2", "Are you there?")]))
   const start = await f.next("realtimeInput")
@@ -90,6 +89,44 @@ test("turns by owner: the provider's own activity detection is off, another voic
   f.finish("Yes, I hear you")
   const generation = await reply
   assert.deepEqual(generation.items, [{ kind: "text", text: "Yes, I hear you" }])
+  const again = await session.generate(context([input("speech-1", "the legend of StarCraft"), input("speech-2", "Are you there?")]))
+  assert.equal(again.finishReason, "yield", "the same words in view name no second turn")
+  f.send({ serverContent: { inputTranscription: { text: "¿Qué es el número de cuenta?", finished: true } } })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.deepEqual(f.inputs, ["the legend of StarCraft", "Are you there?"], "the provider's own transcript of the room is no witness under manual turns")
+  // Words the machine writes are a turn of their own, opened and closed around them.
+  const sent = session.generate(context([input("speech-1", "the legend of StarCraft"), input("speech-2", "Are you there?"), { role: "user", event: "sha256:parent", content: [{ kind: "text", text: "The parent says: the meeting moved to Friday" }] }]))
+  assert.ok((await f.next("realtimeInput")).event.realtimeInput.activityStart)
+  assert.match(JSON.stringify((await f.next("realtimeInput")).event.realtimeInput), /meeting moved to Friday/)
+  assert.ok((await f.next("realtimeInput")).event.realtimeInput.activityEnd)
+  f.finish("Noted, Friday it is")
+  assert.deepEqual((await sent).items, [{ kind: "text", text: "Noted, Friday it is" }])
+})
+
+test("a compaction moves the record's window under a live session without a reconnect: the provider's own window stands", { timeout: 7000 }, async t => {
+  const f = await fixture(t, context())
+  const session = await f.opening
+  await f.next("setup")
+  const first = session.generate(context([input("sha256:a1", "First words")]))
+  await f.next("realtimeInput")
+  f.finish("First reply")
+  const reply1 = await first
+  const spoken1 = { role: "assistant" as const, address: "sha256:r1", content: [{ kind: "text" as const, text: "First reply" }], ...(reply1.continuation === undefined ? {} : { continuation: { ...reply1.continuation, address: "sha256:c1" } }) }
+  const second = session.generate(context([input("sha256:a1", "First words"), spoken1, input("sha256:a2", "Second words")]))
+  await f.next("realtimeInput")
+  f.finish("Second reply")
+  const reply2 = await second
+  const spoken2 = { role: "assistant" as const, address: "sha256:r2", content: [{ kind: "text" as const, text: "Second reply" }], ...(reply2.continuation === undefined ? {} : { continuation: { ...reply2.continuation, address: "sha256:c2" } }) }
+  const setups = f.messages.filter(message => "setup" in message.event).length
+  // The machine folded the first exchange into a summary: the window's prefix is another, the program the same.
+  const moved = context([{ role: "user", source: "machine", content: [{ kind: "text", text: "Frozen history summary: first words and their reply" }] }, input("sha256:a2", "Second words"), spoken2, input("sha256:a3", "Third words")])
+  const third = session.generate(moved)
+  const request = await f.next("realtimeInput")
+  assert.match(JSON.stringify(request.event.realtimeInput), /Third words/)
+  assert.equal(f.messages.filter(message => "setup" in message.event).length, setups, "no second setup: the connection stands")
+  assert.ok(!f.messages.some(message => JSON.stringify(message.event).includes("Frozen history summary")), "the summary is the record's, not a turn re-sent to the provider")
+  f.finish("Third reply")
+  assert.deepEqual((await third).items, [{ kind: "text", text: "Third reply" }])
 })
 
 for (const reason of ["hangup", "provider-failure"]) test(`Gemini preserves the last received usage on ${reason} without a turnComplete`, { timeout: 7000 }, async t => {

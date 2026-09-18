@@ -113,6 +113,23 @@ test("another voice's words in a call are the call's evidence: on the line with 
   } finally { await f.world.shutdown() }
 })
 
+test("anyone in the room who says the machine's name is answered: another voice addressing it by name wakes the call", { timeout: 5000 }, async () => {
+  const sessions: TestLiveSession[] = []
+  const f = await fixture({ openLive: async (_name, options) => { const session = new TestLiveSession(options); sessions.push(session); return session } })
+  try {
+    const call = await f.calls.start({ model: "test", onEvent: () => {} })
+    await call.ready
+    await tick()
+    sessions[0]!.respond = async () => ({ items: [{ kind: "text", text: "Yes?" }], finishReason: "yield" })
+    await sessions[0]!.options.onInput("Let's ask it. Berry, what do you think?", "other")
+    for (let n = 0; n < 20; n++) await tick()
+    assert.ok(sessions[0]!.turns >= 1, "the name is an address, whoever speaks")
+    await call.close()
+    for (let n = 0; n < 20; n++) await tick()
+    assert.deepEqual(f.summaries[0]!.transcript, ["someone: Let's ask it. Berry, what do you think?", "Berry: Yes?"])
+  } finally { await f.world.shutdown() }
+})
+
 test("the person's words in a call wake the call alone: a fresh root that never spoke stays as it stands", { timeout: 5000 }, async () => {
   let rootTurns = 0
   const sessions: TestLiveSession[] = []

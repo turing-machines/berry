@@ -233,9 +233,10 @@ export type LiveEvent =
 /** Whose voice settled words were, when the session's owner could judge it: the person the machine belongs to,
  * someone else in the room or on the computer, or a voice it could not tell. */
 export type LiveSpeaker = "owner" | "other" | "unknown"
-/** How a session takes its turns: the provider's own voice activity detection answers every voice, or the owner
- * alone takes the turn, every other voice being context the model hears and never answers. */
-export type LiveTurns = "automatic" | "owner"
+/** How a session takes its turns: the provider's own voice activity detection answers every voice, or manually,
+ * where the provider takes no turn of its own and the session's owner names each one by generating: the machine
+ * decides whose words are its to answer, and every other voice is context the model hears and never answers. */
+export type LiveTurns = "automatic" | "manual"
 
 export type LiveOptions = Readonly<{
   /** Initial window is available before opening the media connection. */
@@ -259,8 +260,8 @@ export interface LiveSession extends Model {
   input(pcm16: Uint8Array): void
   close(): void
   /** Words heard beside the session by its owner, with whose voice they were: recorded as the person's input
-   * through `onInput`, and when the voice is the owner's, the next generation takes the turn. Present where the
-   * session takes its turns by owner. */
+   * through `onInput`, so they never come back as a text turn. Whether they are answered is the owner's decision,
+   * made by waking the session or not. Present where the session takes its turns manually. */
   spoken?(text: string, speaker: LiveSpeaker): Promise<void>
 }
 

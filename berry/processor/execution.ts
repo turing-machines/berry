@@ -46,7 +46,7 @@ type Execution = Readonly<{
   tools: ReadonlyMap<string, PendingTool>
 }>
 
-type Request = { address: Address; count: number; prefix: Registers; length: number }
+type Request = { address: Address; count: number; prefix: Registers; length: number; machine: boolean }
 type Target = { address: Address; count: number }
 
 class Projection {
@@ -174,7 +174,7 @@ export class ExecutionIndex {
     this.#heads.delete(prior.current.head.toString())
     if (event.kind === "output") {
       const calls = event.items.filter(isInvocation)
-      if (calls.length > 0) prior.requests.set(address.toString(), { address, count: calls.length, prefix: prior.current, length: prior.length })
+      if (calls.length > 0) prior.requests.set(address.toString(), { address, count: calls.length, prefix: prior.current, length: prior.length, machine: event.source === "machine" })
       calls.forEach((call, slot) => {
         const id = requestId(address, slot)
         const invocation = Object.freeze({ request: address, slot, tool: call.tool, argument: call.argument })
@@ -211,6 +211,10 @@ export class ExecutionIndex {
         cursor = parent
       }
     }
+    // The machine's own invocation returning (the compactor's summary, most of all) is no reason for a computation
+    // waiting for input to step: a call waiting for the next words stays waiting, and the summary is adopted at the
+    // next admission (desktop 2026-09-17: a call answered its own compaction with an apology nobody asked for).
+    const machineResult = event.kind === "result" && prior.requests.get(event.request.toString())?.machine === true
     if (event.kind === "result") {
       const id = requestId(event.request, event.slot)
       const invocation = prior.unresolved.get(id)
@@ -236,7 +240,7 @@ export class ExecutionIndex {
     if (event.kind === "return") prior.standing = true
     else if (event.kind === "output" || event.kind === "rejection" || wakesInput(event) || (event.kind === "result" && !prior.final)) prior.standing = false
     if (event.kind === "output") prior.awaitingInput = event.awaitInput === true
-    else if (wakesInput(event) || event.kind === "result" || event.kind === "return" || event.kind === "rejection") prior.awaitingInput = false
+    else if (wakesInput(event) || (event.kind === "result" && !machineResult) || event.kind === "return" || event.kind === "rejection") prior.awaitingInput = false
     return prior
   }
 

@@ -12,6 +12,7 @@ import type { World } from "../world/world.ts"
 import { callHistory } from "./call-history.ts"
 import { MediaSessions, type MediaSessionLifecycle, type SummaryRequest } from "./media-sessions.ts"
 import { lineTranscript } from "./summaries.ts"
+import { floor } from "./floor.ts"
 
 export type LiveModels = Readonly<{
   openLive(name: string, options: LiveOptions): Promise<LiveSession>
@@ -153,11 +154,13 @@ class BoundCall implements Call, Model {
         ...(this.#options.voice === undefined ? {} : { voice: this.#options.voice }),
         onInput: async (text, speaker) => {
           if (this.#retired || this.#ending !== undefined) throw new Error("call is closed")
-          // Another voice's words are the call's evidence, never its turn: they stand on the line for the model to
-          // hear and the summary to keep, and wake nothing. The person's words, and a voice not judged, are the turn.
+          // The floor decides whose words the machine answers: the person's, and anyone's that address it by name, wake
+          // the call and are its turn; every other voice stands on the line as evidence the model has heard, waking
+          // nothing, kept for the summary.
+          const taken = floor(speaker, text) === "turn"
           const delivered = await this.#world.acceptTo(this.identity, [{ kind: "text", text }],
-            { origin: { via: "call", ...(speaker === undefined ? {} : { speaker }) }, ...(speaker === "other" ? { wake: false as const } : {}) })
-          if (speaker !== "other") this.#words++
+            { origin: { via: "call", ...(speaker === undefined ? {} : { speaker }) }, ...(taken ? {} : { wake: false as const }) })
+          if (taken) this.#words++
           return reference(delivered)
         },
         onEvent: event => {
