@@ -12,6 +12,8 @@ type Options = LiveOptions & Readonly<{ key: string; model: string; endpoint?: s
 type Pending = { resolve: (generation: Generation) => void; reject: (error: Error) => void }
 type Recovery = { since: number; attempt: number; timer: ReturnType<typeof setTimeout> | undefined; error: Error }
 const MAX_OUTPUT = 8_388_608
+/** Thirty seconds of the room's sound at 16 kHz mono PCM16: what a manual turn replays at most. */
+const ROOM_BYTES = 960_000
 /** A close the provider chose for this session's own request (protocol, policy, size, private 4xxx codes) cannot
  * be answered by reconnecting; every other loss (network, going away, internal error) is retried. */
 const FINAL_FAULT = /^gemini_ws_(1002|1003|1007|1008|1009|1010|4\d{3})$/
@@ -66,6 +68,11 @@ export class GeminiLiveSession implements LiveSession {
   #automatic = false
   /** Manual turns: the newest addressed input the last turn answered; a generation with a newer one takes a turn. */
   #turnMark: string | undefined
+  /** Manual turns: the room's sound since the last turn, utterance by utterance, replayed inside the next turn. */
+  #room: Uint8Array[] = []
+  #roomBytes = 0
+  /** Manual turns: an activity opened early by an interruption, which the next turn closes instead of opening its own. */
+  #activityOpen = false
   #dirty = false
   #interrupted = false
   #inputText = ""
@@ -106,6 +113,10 @@ export class GeminiLiveSession implements LiveSession {
   input(pcm16: Uint8Array): void {
     this.#assertOpen()
     if (!pcm16.byteLength || pcm16.byteLength % 2 || pcm16.byteLength > 32_000) throw new Error("Gemini input must be at most one second of mono PCM16")
+    // Manual turns: the provider hears the turn, not the room. The owner hears the room and says what was said, with
+    // its sound; nothing streams to the provider between turns (desktop 2026-09-18: with the stream on and an empty
+    // activity, the model answered nothing in Spanish and Portuguese, and the video was paid for as audio).
+    if (this.#options.turns === "manual") return
     const now = performance.now()
     this.#audioAllowance = Math.min(64_000, this.#audioAllowance + (now - this.#audioAt) * 32) - pcm16.byteLength
     this.#audioAt = now
@@ -126,15 +137,40 @@ export class GeminiLiveSession implements LiveSession {
   /** Words the session's owner heard beside it, with whose voice they were: the person's input on the record, so
    * they never come back as a text turn. Whether they are answered is the owner's: it wakes the session for the
    * words that are its to answer, and a generation with new words in view takes the turn. */
-  async spoken(text: string, speaker: LiveSpeaker): Promise<void> {
+  async spoken(text: string, speaker: LiveSpeaker, audio?: Uint8Array): Promise<void> {
     this.#assertOpen()
     if (this.#options.turns !== "manual") throw new Error("Gemini live session takes its turns automatically")
+    if (audio !== undefined && audio.byteLength > 0 && audio.byteLength % 2 === 0) {
+      // The room's recent sound, bounded: the oldest utterances leave first.
+      this.#room.push(audio.slice())
+      this.#roomBytes += audio.byteLength
+      while (this.#roomBytes > ROOM_BYTES && this.#room.length > 1) { const oldest = this.#room.shift()!; this.#roomBytes -= oldest.byteLength }
+    }
     let address: string
     try { address = await this.#options.onInput(text, speaker) } catch { this.#dropped += 1; return }
     if (this.#ended) throw this.#ended
     if (!address || this.#heard.has(address)) throw new Error("Gemini speech ingress must return a unique input-event address")
     if (this.#heard.size >= 2048) throw new Error("Gemini speech context bound exceeded")
     this.#heard.add(address)
+  }
+
+  /** The person is speaking, known from the head of their voice: the activity opens now, which stops what the model
+   * is saying (START_OF_ACTIVITY_INTERRUPTS), and the turn to come closes it. */
+  interrupt(): void {
+    if (this.#options.turns !== "manual" || this.#wire === undefined || this.#ended || this.#activityOpen) return
+    this.#wire.input({ activityStart: {} })
+    this.#activityOpen = true
+  }
+
+  /** The turn's own sound: everything the room said since the last turn, inside the activity, the last words last. */
+  #replay(): void {
+    for (const utterance of this.#room) {
+      for (let at = 0; at < utterance.byteLength; at += 32_000) {
+        this.#wire!.input({ audio: { mimeType: "audio/pcm;rate=16000", data: Buffer.from(utterance.subarray(at, Math.min(at + 32_000, utterance.byteLength))).toString("base64") } })
+      }
+    }
+    this.#room = []
+    this.#roomBytes = 0
   }
 
   async generate(context: Context, signal?: AbortSignal, options?: GenerationOptions): Promise<Generation> {
@@ -217,14 +253,18 @@ export class GeminiLiveSession implements LiveSession {
         // Manual turns: words the machine writes are a turn of their own, opened and closed; a tool's answer alone
         // continues the turn in progress and names none.
         const spoken = manual && (tail.turns.length > 0 || this.#input?.pending === true)
+        const open = (): void => { if (!this.#activityOpen) this.#wire!.input({ activityStart: {} }); this.#activityOpen = false }
         if (writes || !fresh) {
-          if (spoken) this.#wire!.input({ activityStart: {} })
+          if (spoken) { open(); this.#replay() }
           this.#input!.write(tail.turns, responses)
           if (spoken) this.#wire!.input({ activityEnd: {} })
           if (responses.length) this.#awaitingCalls = []
         } else {
-          // The turn the owner named: the activity covers every sound heard since the last turn, other voices as context.
-          this.#wire!.input({ activityStart: {} })
+          // The turn the owner named: its activity is the room's sound since the last turn, other voices first as
+          // context, the words that woke the session last; the start interrupts what the model was saying, unless an
+          // early interruption opened it already.
+          open()
+          this.#replay()
           this.#wire!.input({ activityEnd: {} })
         }
         if (manual) this.#turnMark = newest
@@ -289,6 +329,7 @@ export class GeminiLiveSession implements LiveSession {
     this.#heard.clear()
     this.#cancelled.clear()
     this.#automatic = false
+    this.#activityOpen = false
     this.#awaitingCalls = []
     this.#playoutUntil = 0
     this.#clearTurn()

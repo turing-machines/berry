@@ -259,10 +259,14 @@ export interface LiveSession extends Model {
   readonly rate: Readonly<{ input: number; output: number }>
   input(pcm16: Uint8Array): void
   close(): void
-  /** Words heard beside the session by its owner, with whose voice they were: recorded as the person's input
-   * through `onInput`, so they never come back as a text turn. Whether they are answered is the owner's decision,
-   * made by waking the session or not. Present where the session takes its turns manually. */
-  spoken?(text: string, speaker: LiveSpeaker): Promise<void>
+  /** Words heard beside the session by its owner, with whose voice they were and, when the owner has it, their
+   * sound: recorded as the person's input through `onInput`, so they never come back as a text turn, and kept as
+   * the room's recent sound, which the next turn replays to the provider as what it answers. Whether they are
+   * answered is the owner's decision, made by waking the session or not. Present where turns are manual. */
+  spoken?(text: string, speaker: LiveSpeaker, audio?: Uint8Array): Promise<void>
+  /** The person is speaking, known early from their voice: what the model is saying stops now, and the turn to come
+   * is already open. Present where turns are manual. */
+  interrupt?(): void
 }
 
 /** The limit a generation carries when the wall fell with nothing visible, hidden reasoning or silence: the adapter
