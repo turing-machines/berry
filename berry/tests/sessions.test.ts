@@ -13,7 +13,6 @@ import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { appendContent, readEvent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
-import { LaunchTool, LAUNCH_DEFINITION } from "../world/launch-tool.ts"
 import { MessageTool, SEND_DEFINITION } from "../world/message-tool.ts"
 import { World } from "../world/world.ts"
 import { Conversation } from "../server/conversation.ts"
@@ -29,16 +28,17 @@ const until = async (condition: () => boolean) => {
 async function fixture(generate: (name: string, context: Context, signal?: AbortSignal) => Promise<Generation>, steps = 20, maxSessions = 32) {
   const memory = volatileMemory()
   const heads = new VolatileHead()
-  const tools = [appendValue(memory, SEND_DEFINITION), appendValue(memory, LAUNCH_DEFINITION)]
-  const descriptor = (name: string, others: readonly Address[] = []) => {
+  const tools = [appendValue(memory, SEND_DEFINITION)]
+  const descriptor = (name: string, others: readonly Address[] = [], session = false) => {
     const system = memory.append(new TextEncoder().encode(name), [])
     const edges = edgeSet([system, ...tools, ...others])
-    return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" } }, edges.findIndex(edge => edge.equals(system))), edges)
+    return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" }, ...(session ? { session: true as const } : {}) }, edges.findIndex(edge => edge.equals(system))), edges)
   }
-  const worker = descriptor("worker")
+  // The worker declares itself a session: called by name from the chat, it runs as one and the receipt names it.
+  const worker = descriptor("worker", [], true)
   const root = descriptor("root", [worker])
   const machine: Machine = new Machine({ memory, heads, resultBytes: 16_000, maxSessions,
-    tools: [new MessageTool(async (...args) => (await machine.send(...args))), new LaunchTool(async (...args) => (await machine.launchFrom(...args)))],
+    tools: [new MessageTool(async (...args) => (await machine.send(...args)))],
     model: target => ({ generate: (context, signal) => generate(target.equals(root) ? "root" : "worker", context, signal) }),
   })
   await machine.start(exportBundle(memory, root), appendValue(memory, {}))
@@ -79,7 +79,7 @@ test("independent session identities preserve a resting chat, accept messages an
     const restoredHeads = new VolatileHead()
     restoredHeads.compareExchange(undefined, restoredHead)
     const restored = new Machine({ memory: restoredMemory, heads: restoredHeads, resultBytes: 16_000,
-      tools: [new MessageTool(() => { throw new Error("No replay") }), new LaunchTool(() => { throw new Error("No replay") })],
+      tools: [new MessageTool(() => { throw new Error("No replay") })],
       model: () => ({ generate: async () => { throw new Error("Reading cannot execute") } }),
     })
     await restored.start()
@@ -96,7 +96,7 @@ test("independent session identities preserve a resting chat, accept messages an
 test("launch records one independent origin and receipt atomically and never joins its return", { timeout: 5000 }, async () => {
   let rootTurns = 0, workerTurns = 0
   const f = (await fixture(async name => name === "root"
-    ? ++rootTurns === 1 ? ScriptedModel.call("launch", { tool: reference(f.worker), args: { task: "Independent work" } }) : ScriptedModel.say("Caller finished")
+    ? ++rootTurns === 1 ? ScriptedModel.call("worker", { task: "Independent work" }) : ScriptedModel.say("Caller finished")
     : (++workerTurns, parked)))
   try {
     const running = f.world.resume()

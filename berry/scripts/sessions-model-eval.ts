@@ -22,7 +22,6 @@ import { appendContent, readEvent } from "../processor/record.ts"
 import { Conversation } from "../server/conversation.ts"
 import { encodeJson, decodeJson, isJsonObject } from "../utils/json.ts"
 import { LogConfig, Logger, StderrSink, WireDirectory } from "../utils/log.ts"
-import { LaunchTool } from "../world/launch-tool.ts"
 import { MessageTool } from "../world/message-tool.ts"
 import { WEB_SEARCH_DEFINITION } from "../world/search-tool.ts"
 import { World } from "../world/world.ts"
@@ -76,7 +75,7 @@ async function harness(model: string, log: Logger) {
   const generations = new Map<string, number>()
   const invocations: Readonly<{ program: string; tool: string }>[] = []
   const machine: Machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 16_000, inputTimeoutMs: 120_000, frameSteps: 24,
-    tools: [new MessageTool(async (...args) => (await machine.send(...args))), new LaunchTool(async (...args) => (await machine.launchFrom(...args))), searchStub, fetchStub],
+    tools: [new MessageTool(async (...args) => (await machine.send(...args))), searchStub, fetchStub],
     yield: createHostYield(), clock: () => performance.now(),
     model: target => ({ generate: async (context, signal) => {
       const name = readContextDescriptor(memory, target).name
@@ -151,7 +150,12 @@ const scenarios: Readonly<Record<string, (h: Awaited<ReturnType<typeof harness>>
     const both = /Лиссабон|Lisbon/i.test(lines) && /(EUR|USD|евро|доллар)/i.test(lines)
     if (!both) notes.push("one of the two answers never reached the chat")
     if (h.tasks().length < 2) notes.push("the two requests rode in one task: answered, though the law asks for two")
-    return ok && both
+    // Every task that was launched ends in the chat: the second ending is owed as much as the first.
+    const all = await until(() => h.delivered().length >= Math.max(1, h.tasks().length), scenarioTimeoutMs)
+    notes.push(`endings after waiting: ${h.delivered().length} of ${h.tasks().length} task(s), tasks ${h.tasks().map(task => task.status).join(", ")}`)
+    if (!all) notes.push("a launched task's ending never reached the chat")
+    for (const message of h.delivered().slice(1)) notes.push(`chat line: ${h.text(message).replace(/\s+/g, " ").slice(0, 160)}`)
+    return ok && both && all
   },
   "chat-continue": async (h, notes) => {
     if (!await chatTask(h, notes, "Какая сейчас погода в Лиссабоне? Коротко.", 1)()) return false

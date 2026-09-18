@@ -11,9 +11,7 @@ const toolSymbol = (name: string): string => `${name}\u0000tool`
 /** A deferred reading names the whole descriptor, including its direct interface.
  * Compilation erases the source syntax; load never parses frontmatter. */
 const NAME = "[a-zA-Z0-9_./-]+"
-/** A link names a definition the model may need, and the verb it takes it by: `[[name]]` is a teaching to load,
- * `[[launch:name]]` a program to launch as a session of its own; the catalogue entry says which. */
-const REFERENCE = new RegExp(`\\[\\[\\s*(?:(load|launch):\\s*)?(${NAME})\\s*\\]\\]`, "g")
+const REFERENCE = new RegExp(`\\[\\[\\s*(${NAME})\\s*\\]\\]`, "g")
 
 type BodyPart = Uint8Array | Readonly<{ symbol: string; value: "reference" }>
 
@@ -52,10 +50,10 @@ const expanded = (descriptor: ContextDescriptorSource, source: SourceSet, stack:
     const before = fence
     fence = sourceFence(line, fence)
     const name = before === undefined && fence === undefined ? INCLUSION.exec(line)?.[1] : undefined
-    if (name === undefined) return before !== undefined || fence !== undefined ? line : line.replace(REFERENCE, (_, verb: string | undefined, spelling: string) => {
+    if (name === undefined) return before !== undefined || fence !== undefined ? line : line.replace(REFERENCE, (_, spelling: string) => {
       const referred = resolve(descriptor, source, spelling, `[[${spelling}]]`)
       if (referred.name === descriptor.name) throw new Error(`${descriptor.name}: a definition cannot reference itself`)
-      return `[[${verb === undefined ? "" : `${verb}:`}${referred.name}]]`
+      return `[[${referred.name}]]`
     })
     const included = resolve(descriptor, source, name, `{{${name}}}`)
     if (included.name === descriptor.name || stack.includes(included.name)) throw new Error(`${descriptor.name}: {{${name}}} includes itself`)
@@ -84,12 +82,11 @@ const bodyParts = (descriptor: ContextDescriptorSource, source: SourceSet): Read
     text += separator
     let at = 0
     for (const match of line.matchAll(REFERENCE)) {
-      const verb = match[1] ?? "load"
-      const name = match[2] as string
+      const name = match[1] as string
       const referred = source.get(name)
       if (referred === undefined) throw new Error(`${descriptor.name}: [[${name}]] names no definition`)
       if (name === descriptor.name) throw new Error(`${descriptor.name}: a definition cannot reference itself`)
-      text += `${line.slice(at, match.index)}${name} — ${referred.description.replace(/\s+/g, " ")} (${verb}: `
+      text += `${line.slice(at, match.index)}${name} — ${referred.description.replace(/\s+/g, " ")} (load: `
       flush()
       parts.push(Object.freeze({ symbol: name, value: "reference" as const }))
       text += ")"

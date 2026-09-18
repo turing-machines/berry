@@ -73,7 +73,7 @@ test("host timers retain residency and survive update shutdown with passive reco
 test("a fresh shell launches tasks and does no web work of its own: configured search and page reads are the task program's, offered without loading a descriptor", async t => {
   const { runtime } = (await fixture(t, undefined, { SERPER_API_KEY: "isolated-search-fixture" }))
   const tools = runtime.world.compile().tools.map(tool => tool.name)
-  assert.ok(tools.includes("launch"), "the chat launches tasks")
+  assert.ok(tools.includes("task"), "the chat calls tasks, programs that run as sessions of their own")
   assert.ok(tools.includes("send"))
   assert.ok(!tools.includes("web_search") && !tools.includes("web_fetch"), "the web is a task's, never the conversation's turn")
   const memory = volatileMemory()

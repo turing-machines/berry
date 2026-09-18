@@ -460,10 +460,10 @@ A task launched from the chat ends in the chat's line alone; a summary routine
 ends in its words there, as before; a call's ending is its summary's to report.
 
 Work that takes tools or time is a task, never the conversation's own turn:
-`main` and the voice program launch `task` (`seed/task.md`) with the request
+`main` and the voice program call `task` (`seed/task.md`) with the request
 in the person's words and the references it rests on, say it is underway and
 go on. A refinement goes to the running task with `send` to its sessid, which
-the launch receipt and the observation's `Sessions open on this machine` line
+the receipt and the observation's `Sessions open on this machine` line
 name; a message or input for a session that has ended continues it, in a new
 session of the same program whose argument names the one it continues
 (`Machine.#continued`), and the receipt names the new session. Only a program
@@ -471,13 +471,15 @@ whose parameters take `continues` is continued. A root's `caller` is the
 computation whose message it is answering, so a task's question reaches the
 conversation and the conversation's answer reaches the task.
 
-A program declares how it runs: `session: true` in its frontmatter says it is
-a session of its own, and the tool set binds it as a tool whose execution is
-its launch, so a raw `call` on it launches it too and the receipt names the
-session; the program's nature is the program's to declare, never the caller's
-verb to get right (a model told to launch the task called it). The seed links
-such a program with its verb, `[[launch:task]]`, and the catalogue entry says
-launch where a teaching's says load.
+A program declares how it runs, and a caller invokes every program the same
+way, by name or by address with `call`: by default the program is a child
+frame whose result joins the caller, `wait: true` holds the caller until the
+child's report, and `session: true` makes it a session of its own, bound as a
+tool whose execution is its launch, so the receipt names the session and the
+caller goes on. The program's nature is the program's to declare, never the
+caller's verb to get right (a model told to launch the task called it), and
+there is no launch tool for the model: `task` stands in `tools:` like any
+program.
 
 `npm run eval:sessions:models` plays the doctrine on living models with the
 real seed (`scripts/sessions-model-eval.ts`): a request in the chat becomes a

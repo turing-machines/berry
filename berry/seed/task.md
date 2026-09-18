@@ -23,7 +23,6 @@ tools:
   - web_search
   - web_fetch
   - send
-  - launch
   - recall
   - language
   - workflow

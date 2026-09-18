@@ -845,5 +845,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     addresses: visible,
     ...(descriptor.returns === undefined ? {} : { responseSchema: descriptor.returns }),
   })
-  return Object.freeze({ target: invoked.target, context, contexts: Object.freeze(offered.filter(binding => tools.addressed(binding.address) === undefined)), lastGeneration, memoryOnly, ...(emptyArgument ? {} : { task: spelledArgument.slice(0, TASK_BYTES) }) })
+  // A linked program stays offered by name whether it runs in a frame or, declared a session, through its launch
+  // binding: only the standing tools are not contexts.
+  return Object.freeze({ target: invoked.target, context, contexts: Object.freeze(offered.filter(binding => !tools.bindings.some(tool => tool.address.equals(binding.address)))), lastGeneration, memoryOnly, ...(emptyArgument ? {} : { task: spelledArgument.slice(0, TASK_BYTES) }) })
 }

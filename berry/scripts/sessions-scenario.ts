@@ -14,7 +14,6 @@ import { contextDescriptorData, readContextDescriptor, toolDefinitionAddress } f
 import { appendValue } from "../processor/invocation.ts"
 import { appendContent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
-import { LaunchTool, LAUNCH_DEFINITION } from "../world/launch-tool.ts"
 import { MessageTool, SEND_DEFINITION } from "../world/message-tool.ts"
 import { Sessions, SESSIONS_VIA } from "../composition/sessions.ts"
 import { Conversation } from "../server/conversation.ts"
@@ -58,7 +57,7 @@ export type Scenario = Awaited<ReturnType<typeof scenario>>
  * and launch tools, and the sessions owner delivering every ending; the script plays every model. */
 export async function scenario(script: Script, options: Readonly<{ maxSteps?: number; maxSessions?: number; inputTimeoutMs?: number; now?: () => string }> = {}) {
   const memory = volatileMemory(), heads = new VolatileHead()
-  const tools = [toolDefinitionAddress(memory, SEND_DEFINITION), toolDefinitionAddress(memory, LAUNCH_DEFINITION)]
+  const tools = [toolDefinitionAddress(memory, SEND_DEFINITION)]
   const descriptor = (name: string, others: readonly Address[] = [], parameters: Readonly<Record<string, Json>> = { type: "object" }, session = false) => {
     const system = memory.append(new TextEncoder().encode(name), [])
     const edges = edgeSet([system, ...tools, ...others])
@@ -71,7 +70,7 @@ export async function scenario(script: Script, options: Readonly<{ maxSteps?: nu
   const turns: Turn[] = []
   const trace: (MachineTrace | ProcessorTrace)[] = []
   const machine: Machine = new Machine({ memory, heads, resultBytes: 16_000, maxSessions: options.maxSessions ?? 64, inputTimeoutMs: options.inputTimeoutMs ?? 30_000,
-    tools: [new MessageTool(async (...args) => (await machine.send(...args))), new LaunchTool(async (...args) => (await machine.launchFrom(...args)))],
+    tools: [new MessageTool(async (...args) => (await machine.send(...args)))],
     model: (target, registers) => ({ generate: context => {
       const turn: Turn = { name: readContextDescriptor(memory, target).name, sessid: registers.sessid, context }
       turns.push(turn)
@@ -91,7 +90,7 @@ export async function scenario(script: Script, options: Readonly<{ maxSteps?: nu
   /** The person's words in the chat, accepted and the run resumed without waiting for it: a run ends only when no
    * session waits for input, and a conversation waits as long as it stands. */
   const say = async (text: string): Promise<void> => { await world.accept([{ kind: "text", text }]); void world.resume().catch(() => undefined) }
-  return { memory, machine, world, sessions, task, voice, main, turns, trace, delivered, close, startCall, hangUp, settled, say, launch: (request: string) => ScriptedModel.call("launch", { tool: reference(task), args: { request } }) }
+  return { memory, machine, world, sessions, task, voice, main, turns, trace, delivered, close, startCall, hangUp, settled, say, launch: (request: string) => ScriptedModel.call("task", { request }) }
 }
 
 /** A small deterministic generator, so a run with a seed replays exactly. */
@@ -114,7 +113,7 @@ export async function stress(seed: number, taskCount: number, callCount: number)
   const f = await scenario(turn => {
     if (turn.name === "main") {
       mainGenerations++
-      if (mainInputs === 1 && !launched(turn.context).length) return ScriptedModel.bundle(...Array.from({ length: taskCount }, (_, at) => ({ tool: "launch", args: { tool: reference(f.task), args: { request: `Main task ${at + 1}` } } })))
+      if (mainInputs === 1 && !launched(turn.context).length) return ScriptedModel.bundle(...Array.from({ length: taskCount }, (_, at) => ({ tool: "task", args: { request: `Main task ${at + 1}` } })))
       if (mainInputs === 1) return ScriptedModel.say("Underway")
       // The person's second word: refine the tasks still waiting, continue the ones that ended, once.
       if (mainInputs === 2 && !refinementsSent) {
@@ -128,7 +127,7 @@ export async function stress(seed: number, taskCount: number, callCount: number)
     if (turn.name === "voice") {
       const results = heardResults(turn.context)
       if (results.length) return spoken(`Heard: ${results.join(" / ")}`)
-      if (!launched(turn.context).length && /Ask the call/.test(words(turn.context))) return ScriptedModel.call("launch", { tool: reference(f.task), args: { request: `Call task ${turn.sessid.toString().slice(0, 6)}` } })
+      if (!launched(turn.context).length && /Ask the call/.test(words(turn.context))) return ScriptedModel.call("task", { request: `Call task ${turn.sessid.toString().slice(0, 6)}` })
       if (launched(turn.context).length) return spoken("Underway, I will tell you")
       return parked
     }

@@ -28,7 +28,6 @@ import { Services } from "./services.ts"
 import type { ServiceAccess } from "./service-access.ts"
 import { Machine } from "../machine.ts"
 import { MessageTool } from "../world/message-tool.ts"
-import { LaunchTool } from "../world/launch-tool.ts"
 import { Timers } from "../world/timers.ts"
 import { Recordings } from "../world/recordings.ts"
 import { Recall } from "../world/recall.ts"
@@ -334,7 +333,6 @@ class Runtime {
       this.timers,
       this.recordings,
       new MessageTool((...args) => machine.send(...args)),
-      new LaunchTool((...args) => machine.launchFrom(...args)),
       this.browsers,
       new Build({
         sources: this.environment.integer("BERRY_BUILD_SOURCES", 1_024),
