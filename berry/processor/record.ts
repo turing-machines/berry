@@ -28,8 +28,7 @@ export const requestId = (request: Address, slot: number): string => `${request}
 
 /** Attribution is supplied by the admitting host, never inferred from payload text.
  * The actor is identified within the source; neither spelling grants authority. */
-export type InputOrigin = Readonly<{ via: string; from?: string; speaker?: "owner" | "other" | "unknown" }>
-const SPEAKERS = new Set(["owner", "other", "unknown"])
+export type InputOrigin = Readonly<{ via: string; from?: string }>
 export type InputOptions = Readonly<{ source?: "machine"; origin?: InputOrigin; wake?: false }>
 
 export const inputOptions = (value: InputOptions): InputOptions => {
@@ -38,11 +37,10 @@ export const inputOptions = (value: InputOptions): InputOptions => {
   const origin = value.origin
   if (origin !== undefined && (!isJsonObject(origin) || typeof origin.via !== "string" || !origin.via.trim()
     || (origin.from !== undefined && (typeof origin.from !== "string" || !origin.from.trim()))
-    || (origin.speaker !== undefined && (typeof origin.speaker !== "string" || !SPEAKERS.has(origin.speaker)))
-    || Object.keys(origin).some(key => key !== "via" && key !== "from" && key !== "speaker"))) throw new Error("invalid input origin")
+    || Object.keys(origin).some(key => key !== "via" && key !== "from"))) throw new Error("invalid input origin")
   return {
     ...(value.source === undefined ? {} : { source: value.source }),
-    ...(origin === undefined ? {} : { origin: { via: origin.via, ...(origin.from === undefined ? {} : { from: origin.from }), ...(origin.speaker === undefined ? {} : { speaker: origin.speaker }) } }),
+    ...(origin === undefined ? {} : { origin: { via: origin.via, ...(origin.from === undefined ? {} : { from: origin.from }) } }),
     ...(value.wake === undefined ? {} : { wake: value.wake }),
   }
 }

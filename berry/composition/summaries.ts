@@ -57,9 +57,7 @@ export const lineTranscript = (memory: Memory, head: Address, who: Readonly<{ us
     if (event.kind === "origin" || event.kind === "frame") break
     const parts = event.kind === "input" && event.source !== "machine" ? event.content : event.kind === "output" && event.source !== "machine" ? event.items : []
     const text = parts.flatMap(part => part.kind === "text" ? [part.text] : []).join(" ")
-    // A voice the call's owner judged: someone else's words are someone's, a voice it could not tell is unknown.
-    const speaker = event.kind === "input" ? event.origin?.speaker : undefined
-    if (text.trim() !== "") lines.push(spokenLine(event.kind !== "input" ? who.assistant : speaker === "other" ? "someone" : speaker === "unknown" ? "unknown voice" : who.user, text))
+    if (text.trim() !== "") lines.push(spokenLine(event.kind === "input" ? who.user : who.assistant, text))
     cursor = "predecessor" in event ? event.predecessor : undefined
   }
   return lines.reverse()

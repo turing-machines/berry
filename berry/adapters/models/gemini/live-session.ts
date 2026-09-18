@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type { LiveServerMessage, ModalityTokenCount, UsageMetadata } from "@google/genai"
-import type { AddressFormat, Context, Generation, GenerationItem, GenerationOptions, LiveEvent, LiveOptions, LiveSession, LiveSpeaker, Modality, Usage, ModalityDefinition } from "../../../model.ts"
+import type { AddressFormat, Context, Generation, GenerationItem, GenerationOptions, LiveEvent, LiveOptions, LiveSession, Modality, Usage, ModalityDefinition } from "../../../model.ts"
 import { LiveFault } from "../../../model.ts"
 import { jsonText, type Json } from "../../../utils/json.ts"
 import { GeminiLiveTransport } from "./live-transport.ts"
@@ -8,31 +8,14 @@ import { GeminiLiveContext, liveContinuation, type NativeCall } from "./live-con
 import { GeminiLiveInput } from "./live-input.ts"
 import { LiveIngress } from "../live-ingress.ts"
 
-type Options = LiveOptions & Readonly<{ key: string; model: string; endpoint?: string; maxOutput: number; maxRequestBytes: number; timeoutMs: number; addressFormat: AddressFormat; modalities: ModalityDefinition; keepaliveMs?: number }>
+type Options = LiveOptions & Readonly<{ key: string; model: string; endpoint?: string; maxOutput: number; maxRequestBytes: number; timeoutMs: number; addressFormat: AddressFormat; modalities: ModalityDefinition }>
 type Pending = { resolve: (generation: Generation) => void; reject: (error: Error) => void }
 type Recovery = { since: number; attempt: number; timer: ReturnType<typeof setTimeout> | undefined; error: Error }
 const MAX_OUTPUT = 8_388_608
-/** Thirty seconds of the room's sound at 16 kHz mono PCM16, and at most this many lines: what a manual turn is given. */
-const ROOM_BYTES = 960_000
-const ROOM_LINES = 24
-/** Manual turns stream nothing between turns; a provider that hears nothing for long closes the connection (desktop
- * 2026-09-18: a call closed with 1008 after two and a half minutes of other voices only). After this long without a
- * word to the provider, a tenth of a second of silence keeps the connection, outside any activity, never in a turn. */
-const KEEPALIVE_MS = 20_000
-const SILENCE = Buffer.alloc(3_200).toString("base64")
 /** A close the provider chose for this session's own request (protocol, policy, size, private 4xxx codes) cannot
  * be answered by reconnecting; every other loss (network, going away, internal error) is retried. */
 const FINAL_FAULT = /^gemini_ws_(1002|1003|1007|1008|1009|1010|4\d{3})$/
 const isFinal = (error: Error): boolean => error instanceof LiveFault && FINAL_FAULT.test(error.code)
-/** The newest input in the window that stands as an event of the record: what a manual turn answers. */
-const newestAddressed = (context: Context): string | undefined => {
-  for (let at = context.messages.length - 1; at >= 0; at--) {
-    const message = context.messages[at]!
-    if (message.role === "user" && !("source" in message && message.source === "machine")) { const id = message.event ?? message.address; if (id !== undefined) return id }
-  }
-  return undefined
-}
-
 const details = (rows: ModalityTokenCount[] | undefined): Partial<Record<Modality, number>> => {
   const result: Partial<Record<Modality, number>> = {}
   for (const row of rows ?? []) {
@@ -72,15 +55,6 @@ export class GeminiLiveSession implements LiveSession {
   #queued: Generation | undefined
   #generating = false
   #automatic = false
-  /** Manual turns: the newest addressed input the last turn answered; a generation with a newer one takes a turn. */
-  #turnMark: string | undefined
-  /** Manual turns: what the room said since the last turn, utterance by utterance, given to the next turn: the words
-   * that take the turn as their own sound, every other voice as labelled text. */
-  #room: Readonly<{ speaker: LiveSpeaker; text: string; audio?: Uint8Array }>[] = []
-  #roomBytes = 0
-  /** Manual turns: an activity opened early by an interruption, which the next turn closes instead of opening its own. */
-  #activityOpen = false
-  #keepalive: ReturnType<typeof setInterval> | undefined
   #dirty = false
   #interrupted = false
   #inputText = ""
@@ -110,20 +84,6 @@ export class GeminiLiveSession implements LiveSession {
     if (options.maxDurationMs !== undefined) this.#lifetime = setTimeout(() => this.#end(new Error("Gemini live session duration exhausted")), bound(options.maxDurationMs, "duration"))
     this.#abort = () => this.#end(new Error("Gemini live session cancelled", { cause: options.signal?.reason }))
     options.signal?.addEventListener("abort", this.#abort, { once: true })
-    if (options.turns === "manual") {
-      const keepaliveMs = bound(options.keepaliveMs ?? KEEPALIVE_MS, "keepalive")
-      this.#keepalive = setInterval(() => this.#keepAlive(keepaliveMs), Math.max(10, Math.floor(keepaliveMs / 4)))
-      this.#keepalive.unref?.()
-    }
-  }
-
-  /** Silence to a provider that has heard nothing for long: between turns only, never into an open activity, a
-   * pending answer or a tool the model waits for. */
-  #keepAlive(afterMs: number): void {
-    if (this.#ended || this.#wire === undefined || this.#activityOpen || this.#pending !== undefined || this.#awaitingCalls.length > 0) return
-    if (this.#wire.idleMs < afterMs) return
-    try { this.#wire.input({ audio: { mimeType: "audio/pcm;rate=16000", data: SILENCE } }) }
-    catch { /* A closed transport is the recovery's to notice, never the keepalive's to end. */ }
   }
 
   static async open(options: Options): Promise<GeminiLiveSession> {
@@ -135,10 +95,6 @@ export class GeminiLiveSession implements LiveSession {
   input(pcm16: Uint8Array): void {
     this.#assertOpen()
     if (!pcm16.byteLength || pcm16.byteLength % 2 || pcm16.byteLength > 32_000) throw new Error("Gemini input must be at most one second of mono PCM16")
-    // Manual turns: the provider hears the turn, not the room. The owner hears the room and says what was said, with
-    // its sound; nothing streams to the provider between turns (desktop 2026-09-18: with the stream on and an empty
-    // activity, the model answered nothing in Spanish and Portuguese, and the video was paid for as audio).
-    if (this.#options.turns === "manual") return
     const now = performance.now()
     this.#audioAllowance = Math.min(64_000, this.#audioAllowance + (now - this.#audioAt) * 32) - pcm16.byteLength
     this.#audioAt = now
@@ -155,51 +111,6 @@ export class GeminiLiveSession implements LiveSession {
 
   /** Bytes of microphone sound dropped for arriving faster than realtime or while reconnecting. */
   get dropped(): number { return this.#dropped }
-
-  /** Words the session's owner heard beside it, with whose voice they were: the person's input on the record, so
-   * they never come back as a text turn. Whether they are answered is the owner's: it wakes the session for the
-   * words that are its to answer, and a generation with new words in view takes the turn. */
-  async spoken(text: string, speaker: LiveSpeaker, audio?: Uint8Array): Promise<void> {
-    this.#assertOpen()
-    if (this.#options.turns !== "manual") throw new Error("Gemini live session takes its turns automatically")
-    const sound = audio !== undefined && audio.byteLength > 0 && audio.byteLength % 2 === 0 ? audio.slice() : undefined
-    // The room's recent words with their sound, bounded: the oldest leave first.
-    this.#room.push({ speaker, text, ...(sound === undefined ? {} : { audio: sound }) })
-    this.#roomBytes += sound?.byteLength ?? 0
-    while ((this.#roomBytes > ROOM_BYTES || this.#room.length > ROOM_LINES) && this.#room.length > 1) { const oldest = this.#room.shift()!; this.#roomBytes -= oldest.audio?.byteLength ?? 0 }
-    let address: string
-    try { address = await this.#options.onInput(text, speaker) } catch { this.#dropped += 1; return }
-    if (this.#ended) throw this.#ended
-    if (!address || this.#heard.has(address)) throw new Error("Gemini speech ingress must return a unique input-event address")
-    if (this.#heard.size >= 2048) throw new Error("Gemini speech context bound exceeded")
-    this.#heard.add(address)
-  }
-
-  /** The person is speaking, known from the head of their voice: the activity opens now, which stops what the model
-   * is saying (START_OF_ACTIVITY_INTERRUPTS), and the turn to come closes it. */
-  interrupt(): void {
-    if (this.#options.turns !== "manual" || this.#wire === undefined || this.#ended || this.#activityOpen) return
-    this.#wire.input({ activityStart: {} })
-    this.#activityOpen = true
-  }
-
-  /** What the turn answers: the person's words, and the words that took the turn, as their own sound; everything
-   * else the room said since the last turn as labelled text before them, context the model reads and never mistakes
-   * for the person (desktop 2026-09-18: twenty seconds of a video's English replayed before a Russian question, and
-   * the model answered that it had not caught it). */
-  #replay(): void {
-    const last = this.#room.length - 1
-    for (const [at, said] of this.#room.entries()) {
-      const turn = (at === last || said.speaker === "owner") && said.audio !== undefined
-      if (turn) {
-        for (let offset = 0; offset < said.audio!.byteLength; offset += 32_000) {
-          this.#wire!.input({ audio: { mimeType: "audio/pcm;rate=16000", data: Buffer.from(said.audio!.subarray(offset, Math.min(offset + 32_000, said.audio!.byteLength))).toString("base64") } })
-        }
-      } else this.#wire!.input({ text: `${said.speaker === "owner" ? "The person" : said.speaker === "other" ? "Someone else in the room" : "A voice in the room"} said: ${said.text}` })
-    }
-    this.#room = []
-    this.#roomBytes = 0
-  }
 
   async generate(context: Context, signal?: AbortSignal, options?: GenerationOptions): Promise<Generation> {
     this.#assertOpen()
@@ -229,7 +140,7 @@ export class GeminiLiveSession implements LiveSession {
     try {
       if (this.#wire === undefined) await this.#reconnect(context)
       this.#assertOpen()
-      const config = this.#context.configuration(context, this.#options.voice ?? "Aoede", this.#options.maxOutput, this.#options.turns)
+      const config = this.#context.configuration(context, this.#options.voice ?? "Aoede", this.#options.maxOutput)
       if (this.#context.reconfigured(config) || (!this.#queued && !this.#context.contains(context, this.#epoch, this.#awaitingCalls))) {
         this.#emit({ kind: "cut" })
         this.#queued = undefined
@@ -251,7 +162,7 @@ export class GeminiLiveSession implements LiveSession {
         this.#queued = undefined
         return result
       }
-      return await this.#dispatch(tail, newestAddressed(context))
+      return await this.#dispatch(tail)
     } catch (error) {
       if (!this.#ended && this.#wire !== undefined) this.#recover(error instanceof Error ? error : new Error(String(error)))
       throw error
@@ -266,38 +177,17 @@ export class GeminiLiveSession implements LiveSession {
 
   close(): void { this.#end() }
 
-  async #request(context: Context): Promise<Generation> { return this.#dispatch(this.#context.tail(context, this.#epoch, this.#heard), newestAddressed(context)) }
+  async #request(context: Context): Promise<Generation> { return this.#dispatch(this.#context.tail(context, this.#epoch, this.#heard)) }
 
-  #dispatch(tail: ReturnType<GeminiLiveContext["tail"]>, newest: string | undefined): Promise<Generation> {
+  #dispatch(tail: ReturnType<GeminiLiveContext["tail"]>): Promise<Generation> {
     const responses = tail.responses.filter(response => response.id === undefined || !this.#cancelled.has(response.id))
     const writes = tail.turns.length > 0 || responses.length > 0 || this.#input?.pending === true
-    // A manual turn: the owner woke the session with words newer than the last turn answered.
-    const fresh = this.#options.turns === "manual" && newest !== undefined && newest !== this.#turnMark
-    if (!writes && !fresh && !this.#automatic && !this.#dirty) return Promise.resolve({ items: [], finishReason: "yield" })
+    if (!writes && !this.#automatic && !this.#dirty) return Promise.resolve({ items: [], finishReason: "yield" })
     return new Promise<Generation>((resolve, reject) => {
       this.#pending = { resolve, reject }
       try {
-        const manual = this.#options.turns === "manual"
-        // Manual turns: words the machine writes are a turn of their own, opened and closed; a tool's answer alone
-        // continues the turn in progress and names none.
-        const spoken = manual && (tail.turns.length > 0 || this.#input?.pending === true)
-        const open = (): void => { if (!this.#activityOpen) this.#wire!.input({ activityStart: {} }); this.#activityOpen = false }
-        if (writes || !fresh) {
-          if (spoken) { open(); this.#replay() }
-          this.#input!.write(tail.turns, responses)
-          if (spoken) this.#wire!.input({ activityEnd: {} })
-          if (responses.length) this.#awaitingCalls = []
-        } else {
-          // The turn the owner named: its activity is the room's sound since the last turn, other voices first as
-          // context, the words that woke the session last; the start interrupts what the model was saying, unless an
-          // early interruption opened it already.
-          open()
-          this.#replay()
-          this.#wire!.input({ activityEnd: {} })
-        }
-        // A tool's answer written alone opens no turn: the words that woke the session stay unanswered and take
-        // their turn once the answer's continuation is over.
-        if (manual && !(writes && !spoken && fresh)) this.#turnMark = newest
+        this.#input!.write(tail.turns, responses)
+        if (responses.length) this.#awaitingCalls = []
       } catch (error) { this.#end(error) }
     })
   }
@@ -359,11 +249,10 @@ export class GeminiLiveSession implements LiveSession {
     this.#heard.clear()
     this.#cancelled.clear()
     this.#automatic = false
-    this.#activityOpen = false
     this.#awaitingCalls = []
     this.#playoutUntil = 0
     this.#clearTurn()
-    const config = this.#context.configuration(context, this.#options.voice ?? "Aoede", this.#options.maxOutput, this.#options.turns)
+    const config = this.#context.configuration(context, this.#options.voice ?? "Aoede", this.#options.maxOutput)
     this.#context.reset(config)
     const ingress = new LiveIngress(error => { if (this.#epoch === epoch) this.#recover(error) })
     this.#wire = await GeminiLiveTransport.open({ key: this.#options.key, model: this.#options.model, config,
@@ -379,8 +268,7 @@ export class GeminiLiveSession implements LiveSession {
     // not a spoken request. Do not manufacture an automatic greeting/tool call.
     const setupOnly = context.argument !== undefined && context.messages.every(message =>
       message.role === "user" && ("observation" in message && message.observation === true || !message.address && !message.event))
-    // Manual turns answer nothing at a connect: the last words in view were answered or are context; a turn is named.
-    this.#input = new GeminiLiveInput(this.#wire, this.#context.tail(context, epoch, this.#heard).turns, !setupOnly && this.#options.turns !== "manual")
+    this.#input = new GeminiLiveInput(this.#wire, this.#context.tail(context, epoch, this.#heard).turns, !setupOnly)
     for (const pcm16 of this.#backlog) this.#wire.input({ audio: { mimeType: "audio/pcm;rate=16000", data: Buffer.from(pcm16).toString("base64") } })
     this.#backlog = []
     this.#backlogBytes = 0
@@ -414,13 +302,11 @@ export class GeminiLiveSession implements LiveSession {
       if (speaking) this.#interrupted = true
       this.#emit({ kind: "cut" })
     }
-    // Manual turns: the words are the owner's own transcript; whatever the provider transcribes of the room is not a
-    // second witness (desktop 2026-09-17: a provider transcript of background sound stood as the person's words).
-    if (content?.inputTranscription?.text && this.#options.turns !== "manual") {
+    if (content?.inputTranscription?.text) {
       this.#inputText += content.inputTranscription.text
       if (this.#inputText.length > this.#options.maxRequestBytes) throw new Error("Gemini transcription bound exceeded")
     }
-    if (content?.inputTranscription?.finished && this.#options.turns !== "manual") await this.#flushInput()
+    if (content?.inputTranscription?.finished) await this.#flushInput()
     if (content?.generationComplete) await this.#flushInput()
     if (content?.outputTranscription?.text && !this.#interrupted) {
       this.#outputText += content.outputTranscription.text
@@ -535,7 +421,6 @@ export class GeminiLiveSession implements LiveSession {
     this.#ended = error
     try { this.#flushUsage() } catch { /* Observer failure cannot retain the SDK resource. */ }
     clearTimeout(this.#lifetime)
-    clearInterval(this.#keepalive)
     if (this.#recovery) { clearTimeout(this.#recovery.timer); this.#recovery = undefined }
     this.#options.signal?.removeEventListener("abort", this.#abort)
     this.#lifecycle.abort()

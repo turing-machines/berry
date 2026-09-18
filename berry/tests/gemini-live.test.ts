@@ -3,7 +3,7 @@ import test, { type TestContext } from "node:test"
 import { once } from "node:events"
 import { WebSocketServer, type WebSocket } from "ws"
 import { ModelCatalog, ModelFactory } from "./fixtures/live-models.ts"
-import type { Context, LiveEvent, LiveSession, LiveSpeaker, LiveTurns } from "../model.ts"
+import type { Context, LiveEvent, LiveSession } from "../model.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
@@ -28,7 +28,7 @@ const until = async (condition: () => boolean) => {
   }
 }
 
-async function fixture(t: TestContext, initial = context(), options: { setup?: boolean; timeoutMs?: number; turns?: LiveTurns; keepaliveMs?: number; onInput?: (text: string) => string | Promise<string> } = {}) {
+async function fixture(t: TestContext, initial = context(), options: { setup?: boolean; timeoutMs?: number; onInput?: (text: string) => string | Promise<string> } = {}) {
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 })
   await once(server, "listening")
   const address = server.address()
@@ -36,7 +36,6 @@ async function fixture(t: TestContext, initial = context(), options: { setup?: b
   const messages: { event: Event; socket: WebSocket }[] = []
   const events: LiveEvent[] = []
   const inputs: string[] = []
-  const speakers: (LiveSpeaker | undefined)[] = []
   const peers: WebSocket[] = []
   let session: LiveSession | undefined
   server.on("connection", socket => {
@@ -55,8 +54,8 @@ async function fixture(t: TestContext, initial = context(), options: { setup?: b
   const catalog = ModelCatalog.fromText(`providers: {p: {protocol: gemini, auth_env: KEY, base_url: 'http://127.0.0.1:${address.port}'}}
 models: {voice: {provider: p, wire: gemini-3.1-flash-live-preview, interaction: live, max_output: 128, modalities: {input: [text, audio, image, video], output: [text, audio]}}}`)
   const factory = new ModelFactory({ catalog, authority: () => ({ environment: { KEY: "fixture-key" } }), maxAttempts: 1, maxRequestBytes: 65536, timeoutMs: options.timeoutMs ?? 3000, fetch: globalThis.fetch })
-  const opening = factory.openLive("voice", { context: initial, maxDurationMs: 15000, ...(options.turns === undefined ? {} : { turns: options.turns }), ...(options.keepaliveMs === undefined ? {} : { keepaliveMs: options.keepaliveMs }),
-    onEvent: event => events.push(event), onInput: (text, speaker) => { inputs.push(text); speakers.push(speaker); return options.onInput?.(text) ?? `speech-${inputs.length}` } }).then(value => { session = value; return value })
+  const opening = factory.openLive("voice", { context: initial, maxDurationMs: 15000,
+    onEvent: event => events.push(event), onInput: text => { inputs.push(text); return options.onInput?.(text) ?? `speech-${inputs.length}` } }).then(value => { session = value; return value })
   const next = async (key: string) => {
     await until(() => messages.some(message => key in message.event))
     return messages.splice(messages.findIndex(message => key in message.event), 1)[0]!
@@ -66,63 +65,8 @@ models: {voice: {provider: p, wire: gemini-3.1-flash-live-preview, interaction: 
     modelTurn: { role: "model", parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: "AQACAA==" } }] },
     outputTranscription: { text }, generationComplete: true, turnComplete: true,
   }, usageMetadata: { promptTokenCount: 10, responseTokenCount: 6, promptTokensDetails: [{ modality: "AUDIO", tokenCount: 8 }], responseTokensDetails: [{ modality: "AUDIO", tokenCount: 4 }] } }, peer)
-  return { opening, next, send, finish, events, inputs, speakers, peers, messages }
+  return { opening, next, send, finish, events, inputs, peers, messages }
 }
-
-test("manual turns: the provider's own activity detection and transcription are off, words heard beside the session are recorded and never re-sent, and a generation with new words in view takes the turn", async t => {
-  const f = await fixture(t, context(), { turns: "manual" })
-  const session = await f.opening
-  const setup = (await f.next("setup")).event.setup
-  assert.deepEqual(setup.realtimeInputConfig, { automaticActivityDetection: { disabled: true }, activityHandling: "START_OF_ACTIVITY_INTERRUPTS", turnCoverage: "TURN_INCLUDES_ONLY_ACTIVITY" })
-  assert.equal(setup.inputAudioTranscription, undefined, "the words come from the owner's own transcript, not the provider's")
-  session.input(new Uint8Array([1, 0, 2, 0]))
-  await new Promise(resolve => setTimeout(resolve, 20))
-  assert.ok(!f.messages.some(message => message.event.realtimeInput?.audio), "between turns nothing streams to the provider: the owner hears the room")
-  const legend = new Uint8Array(4000).fill(7), question = new Uint8Array(36_000).fill(9)
-  await session.spoken!("the legend of StarCraft", "other", legend)
-  assert.deepEqual(f.inputs, ["the legend of StarCraft"]); assert.deepEqual(f.speakers, ["other"])
-  await new Promise(resolve => setTimeout(resolve, 20))
-  assert.ok(!f.messages.some(message => message.event.realtimeInput?.activityStart || message.event.realtimeInput?.activityEnd), "words spoken beside the session name no turn by themselves: the machine does, by waking it")
-  await session.spoken!("Are you there?", "owner", question)
-  const reply = session.generate(context([input("speech-1", "the legend of StarCraft"), input("speech-2", "Are you there?")]))
-  const start = await f.next("realtimeInput")
-  assert.ok(start.event.realtimeInput.activityStart, "the owner's turn opens")
-  const said = await f.next("realtimeInput")
-  assert.equal(said.event.realtimeInput.text, "Someone else in the room said: the legend of StarCraft", "another voice's words come first as labelled text, never as sound the model could take for the person's")
-  const heard = [await f.next("realtimeInput"), await f.next("realtimeInput")].map(message => Buffer.from(message.event.realtimeInput.audio.data, "base64"))
-  assert.deepEqual(heard.map(chunk => [chunk.byteLength, chunk[0]]), [[32_000, 9], [4000, 9]], "the person's words are the turn's own sound, in bounded pieces")
-  const end = await f.next("realtimeInput")
-  assert.ok(end.event.realtimeInput.activityEnd, "and closes")
-  // The owner is speaking, known early: the activity opens at once, which stops the model; the turn then closes it.
-  session.interrupt!()
-  assert.ok((await f.next("realtimeInput")).event.realtimeInput.activityStart, "an interruption opens the activity early")
-  session.interrupt!()
-  await new Promise(resolve => setTimeout(resolve, 20))
-  assert.ok(!f.messages.some(message => message.event.realtimeInput?.activityStart), "opened once")
-  f.finish("Yes, I hear you")
-  const generation = await reply
-  assert.deepEqual(generation.items, [{ kind: "text", text: "Yes, I hear you" }])
-  await session.spoken!("Wait, one more thing", "owner", new Uint8Array(2000).fill(5))
-  const more = session.generate(context([input("speech-1", "the legend of StarCraft"), input("speech-2", "Are you there?"), input("speech-3", "Wait, one more thing")]))
-  const replayed = await f.next("realtimeInput")
-  assert.equal(Buffer.from(replayed.event.realtimeInput.audio.data, "base64")[0], 5, "the turn replays the words, opening no second activity")
-  assert.ok((await f.next("realtimeInput")).event.realtimeInput.activityEnd)
-  f.finish("Go on")
-  assert.deepEqual((await more).items, [{ kind: "text", text: "Go on" }])
-  assert.ok(!f.messages.some(message => "clientContent" in message.event && JSON.stringify(message.event).includes("Are you there")), "heard words never come back as a text turn")
-  const again = await session.generate(context([input("speech-1", "the legend of StarCraft"), input("speech-2", "Are you there?"), input("speech-3", "Wait, one more thing")]))
-  assert.equal(again.finishReason, "yield", "the same words in view name no second turn")
-  f.send({ serverContent: { inputTranscription: { text: "¿Qué es el número de cuenta?", finished: true } } })
-  await new Promise(resolve => setTimeout(resolve, 20))
-  assert.deepEqual(f.inputs, ["the legend of StarCraft", "Are you there?", "Wait, one more thing"], "the provider's own transcript of the room is no witness under manual turns")
-  // Words the machine writes are a turn of their own, opened and closed around them.
-  const sent = session.generate(context([input("speech-1", "the legend of StarCraft"), input("speech-2", "Are you there?"), input("speech-3", "Wait, one more thing"), { role: "user", event: "sha256:parent", content: [{ kind: "text", text: "The parent says: the meeting moved to Friday" }] }]))
-  assert.ok((await f.next("realtimeInput")).event.realtimeInput.activityStart)
-  assert.match(JSON.stringify((await f.next("realtimeInput")).event.realtimeInput), /meeting moved to Friday/)
-  assert.ok((await f.next("realtimeInput")).event.realtimeInput.activityEnd)
-  f.finish("Noted, Friday it is")
-  assert.deepEqual((await sent).items, [{ kind: "text", text: "Noted, Friday it is" }])
-})
 
 test("a compaction moves the record's window under a live session without a reconnect: the provider's own window stands", { timeout: 7000 }, async t => {
   const f = await fixture(t, context())
@@ -673,84 +617,3 @@ test("a live child uses Processor send, yields without polling and hangs up with
   assert.ok(machine.trace().events.some(({ event }) => event.kind === "input" && event.source === "machine"))
 })
 
-test("an interruption that cuts the last answer's playout leaves the turn that follows whole", { timeout: 7000 }, async t => {
-  const f = await fixture(t, context(), { turns: "manual" })
-  const session = await f.opening
-  await f.next("setup")
-  await session.spoken!("What time is it?", "owner", new Uint8Array(2000).fill(3))
-  const first = session.generate(context([input("speech-1", "What time is it?")]))
-  for (const key of ["activityStart", "audio", "activityEnd"]) assert.ok(key in (await f.next("realtimeInput")).event.realtimeInput)
-  f.finish("Half past three")
-  assert.deepEqual((await first).items, [{ kind: "text", text: "Half past three" }])
-  // The answer is still playing when the owner speaks: the activity opens early and the provider reports the cut.
-  session.interrupt!()
-  assert.ok((await f.next("realtimeInput")).event.realtimeInput.activityStart)
-  f.send({ serverContent: { interrupted: true } })
-  await until(() => f.events.some(event => event.kind === "cut"))
-  await session.spoken!("And the date?", "owner", new Uint8Array(2000).fill(4))
-  const second = session.generate(context([input("speech-1", "What time is it?"), input("speech-2", "And the date?")]))
-  assert.ok("audio" in (await f.next("realtimeInput")).event.realtimeInput, "the turn replays the words into the activity already open")
-  assert.ok((await f.next("realtimeInput")).event.realtimeInput.activityEnd)
-  f.finish("The eighteenth")
-  assert.deepEqual((await second).items, [{ kind: "text", text: "The eighteenth" }], "the cut belonged to the last answer, not to this turn")
-})
-
-test("a tool's answer written alone takes no turn: the words that woke the session keep theirs for the next generation", { timeout: 7000 }, async t => {
-  const tool = SEND_DEFINITION
-  const initial = context([input("task", "Delegate this")], [tool])
-  const f = await fixture(t, initial, { turns: "manual" })
-  const session = await f.opening
-  await f.next("setup")
-  const first = session.generate(initial)
-  assert.ok((await f.next("realtimeInput")).event.realtimeInput.activityStart)
-  assert.ok((await f.next("realtimeInput")).event.realtimeInput.activityEnd)
-  f.send({ toolCall: { functionCalls: [{ id: "native-id", name: "send", args: { to: "caller", value: JSON.stringify("task") } }] }, usageMetadata: { promptTokenCount: 10, responseTokenCount: 2 } })
-  const result = await first
-  assert.equal(result.finishReason, "tool")
-  // The owner speaks while the tool runs; its answer comes back with those words in view.
-  await session.spoken!("Actually, send it tomorrow", "owner", new Uint8Array(2000).fill(6))
-  const messages: Context["messages"] = [...initial.messages,
-    { role: "assistant", address: "request", content: [], calls: [{ id: "berry:0", tool: "send", args: { to: "caller", value: "task" } }], continuation: { ...result.continuation!, address: "continuation" } },
-    { role: "tool", call: "berry:0", address: "receipt", content: [{ kind: "text", text: "Delivered" }] },
-    input("speech-1", "Actually, send it tomorrow"),
-  ]
-  const second = session.generate(context(messages, [tool]))
-  assert.equal((await f.next("toolResponse")).event.toolResponse.functionResponses[0].id, "native-id")
-  await new Promise(resolve => setTimeout(resolve, 20))
-  assert.ok(!f.messages.some(message => message.event.realtimeInput?.activityStart), "the tool's answer opens no turn of its own")
-  f.finish("Sent")
-  assert.equal((await second).finishReason, "yield")
-  const third = session.generate(context(messages, [tool]))
-  assert.ok((await f.next("realtimeInput")).event.realtimeInput.activityStart, "the words still unanswered take the next turn")
-  assert.equal(Buffer.from((await f.next("realtimeInput")).event.realtimeInput.audio.data, "base64")[0], 6)
-  assert.ok((await f.next("realtimeInput")).event.realtimeInput.activityEnd)
-  f.finish("Tomorrow, then")
-  assert.deepEqual((await third).items, [{ kind: "text", text: "Tomorrow, then" }])
-})
-
-test("manual turns keep the connection with a breath of silence when nothing has been said to the provider for long, outside any turn", { timeout: 7000 }, async t => {
-  const f = await fixture(t, context(), { turns: "manual", keepaliveMs: 60 })
-  const session = await f.opening
-  await f.next("setup")
-  const breath = await f.next("realtimeInput")
-  const data = Buffer.from(breath.event.realtimeInput.audio.data, "base64")
-  assert.equal(data.byteLength, 3200, "a tenth of a second")
-  assert.ok(data.every(byte => byte === 0), "of silence")
-  assert.ok(!f.messages.some(message => message.event.realtimeInput?.activityStart), "in no activity")
-  // A pending answer is the provider's to give: the session says nothing meanwhile.
-  await session.spoken!("Still there?", "owner", new Uint8Array(2000).fill(2))
-  const reply = session.generate(context([input("speech-1", "Still there?")]))
-  for (const key of ["activityStart", "audio", "activityEnd"]) assert.ok(key in (await f.next("realtimeInput")).event.realtimeInput)
-  await new Promise(resolve => setTimeout(resolve, 150))
-  assert.ok(!f.messages.some(message => message.event.realtimeInput?.audio), "no breath while the answer is pending")
-  f.finish("Still here")
-  assert.deepEqual((await reply).items, [{ kind: "text", text: "Still here" }])
-  await f.next("realtimeInput")
-  session.close()
-  // Automatic turns stream the room's sound themselves and need no breath.
-  const automatic = await fixture(t, context(), { keepaliveMs: 60 })
-  await automatic.opening
-  await automatic.next("setup")
-  await new Promise(resolve => setTimeout(resolve, 200))
-  assert.ok(!automatic.messages.some(message => message.event.realtimeInput?.audio))
-})

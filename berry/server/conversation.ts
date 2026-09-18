@@ -175,7 +175,6 @@ export class Conversation {
         else if (summary !== undefined) add(address, { role: "assistant", content: [{ kind: "text", text: summary.text }], ...(event.origin === undefined ? {} : { origin: event.origin }) }, summary.at)
       } else if (event.kind === "input" && event.source !== "machine") add(address, { role: "user", address: (event.contentAddress ?? address).toString(),
         ...(event.origin === undefined ? {} : { origin: event.origin }), ...(event.wake === undefined ? {} : { wake: event.wake }),
-        ...(event.origin?.speaker === undefined ? {} : { speaker: event.origin.speaker }),
         content: content(event.content) })
       else if (event.kind === "output" && event.source !== "machine") {
         const invocations = event.items.filter(item => item.kind === "invoke").map((item, slot) => {
