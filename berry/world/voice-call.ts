@@ -3,6 +3,8 @@ import type { MediaSession, MediaSessionOptions } from "./media-session.ts"
 export type VoiceCallOptions = MediaSessionOptions & Readonly<{
   model: string
   voice?: string
+  /** The languages the person speaks, the client's own first: a hint for the live model's hearing. */
+  languages?: readonly string[]
 }>
 
 /** A voice call: one media session whose owner is a live model in a session of the machine. */

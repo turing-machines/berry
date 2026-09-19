@@ -259,3 +259,12 @@ test("a recording's socket is the same road on its own path: it offers nothing t
   const [error] = await once(refused, "unexpected-response").catch(() => [undefined]) as [unknown]
   assert.ok(error !== undefined || refused.readyState !== refused.OPEN, "a machine that cannot transcribe offers no recording socket")
 })
+
+test("a call's start carries the client's languages as a hint: well-formed codes reach the host, anything else is left out and refuses nothing", { timeout: 10_000 }, async t => {
+  const f = await fixture(t), c = await f.connect()
+  c.send({ type: "start", model: "voice", languages: ["ru-RU", "en-US", "not a code!", 7, "ru-RU", "de", "fr-CA", "es-419"] })
+  f.ready.resolve()
+  await until(() => f.counts.starts === 1)
+  assert.deepEqual(f.options.languages, ["ru-RU", "en-US", "de", "fr-CA"], "the codes that are well formed, each once, four at most")
+  c.send({ type: "hangup" })
+})

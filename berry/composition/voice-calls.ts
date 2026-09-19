@@ -150,6 +150,7 @@ class BoundVoiceCall implements VoiceCall, Model {
         context, signal: lifetime,
         ...(this.#options.maxDurationMs === undefined ? {} : { maxDurationMs: this.#options.maxDurationMs }),
         ...(this.#options.voice === undefined ? {} : { voice: this.#options.voice }),
+        ...(this.#options.languages === undefined ? {} : { languages: this.#options.languages }),
         onInput: async (text, heard) => {
           if (this.#retired || this.#ending !== undefined) throw new Error("call is closed")
           // A passage of a hearing still going on is recorded and wakes nobody: the answer belongs to its end.

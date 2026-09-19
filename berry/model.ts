@@ -246,7 +246,19 @@ export type LiveOptions = Readonly<{
   signal?: AbortSignal
   maxDurationMs?: number
   voice?: string
+  /** The languages the person speaks, as BCP-47 codes, the client's own first: a hint for the provider's hearing,
+   * never a rule for its speech. A provider that detects language by itself mishears a short sound by language
+   * first ("what?" heard as another language's, and answered in it); the hint is its own documented road. */
+  languages?: readonly string[]
 }>
+
+/** What a language hint may be: a few well-formed BCP-47 codes. */
+export const LANGUAGE_CODE = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}$/
+export const languageCodes = (value: unknown): readonly string[] | undefined => {
+  if (!Array.isArray(value)) return undefined
+  const codes = [...new Set(value.filter((code): code is string => typeof code === "string" && LANGUAGE_CODE.test(code)))].slice(0, 4)
+  return codes.length === 0 ? undefined : codes
+}
 
 /** One live session per computation. Audio moves continuously; responses enter
  * Processor only through generate. A provider with automatic turns may produce

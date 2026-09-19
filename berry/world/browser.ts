@@ -229,8 +229,12 @@ export class Browsers implements Tool {
     const existing = this.#sessions.get(id)
     if (existing !== undefined) return existing
     if (id.length < 1 || id.length > 256) throw new Error("browser identity must have 1 to 256 characters")
-    const normalized = externalHttpUrl(url)
-    if (normalized === undefined || new URL(normalized).username !== "" || new URL(normalized).password !== "") throw new Error("browser url must be HTTP(S) without credentials")
+    // A path of the machine's own, a page it made (`/screen/frame?address=…`), opens at the machine's door: the one
+    // that holds the door resolves it, so no line guesses a host or a port (desktop 2026-09-19: a task opened its
+    // page as `/screen/frame?…`, was refused, guessed http://localhost, and spent minutes finding its own site).
+    const own = /^\/(?!\/)/.test(url) ? new URL(url, `${this.#options.door}/`).href : url
+    const normalized = externalHttpUrl(own)
+    if (normalized === undefined || new URL(normalized).username !== "" || new URL(normalized).password !== "") throw new Error("browser url must be an absolute HTTP(S) URL without credentials, or a path of this machine's own beginning with / (a page made with store opens as /screen/frame?address=sha256:…)")
     if (title.trim() === "" || title.length > 200) throw new Error("browser title must contain 1 to 200 characters")
     if (this.#sessions.size >= this.#options.limit) throw new Error("browser session limit reached; close a browser first")
     const session = new BrowserSession(id, title, normalized, { ...this.#options, changed: () => this.#changed() })

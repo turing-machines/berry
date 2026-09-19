@@ -1027,7 +1027,16 @@ started a new task instead. The classifier is asked before the machine's line is
 taken, bounded by `BERRY_ROUTING_CLASSIFY_MS`, 20 s, and a classification that fails
 leaves the request a task of its own; a request that names `continues` asks
 nothing: a running session so named takes the words at once, an ended one goes
-on as the launch with `continues` always did. A session is stopped by one road, `interrupt`: the composer's Stop
+on as the launch with `continues` always did. Every call is read against its tool's schema at one door, the Processor's admission of a generation, whatever the
+tool: a program of the seed, one of the machine's own, or a connection's (an MCP server's), since every one of them
+carries a schema. The arguments are read as the tool will read them, a text parameter given as a reference read
+through to its words; a field the schema both requires and gives a default is filled with it (`withSchemaDefaults`:
+schemas generated from code list a defaulted field as required, and a model that read the default writes `{}`); and
+what does not fit is refused in words that name the field, `shot arguments: missing required field scale`,
+`arguments.path: expected string, received number`, with nothing of the generation recorded or run. No tool is the
+first to check its fields, and no provider dialect guesses at what a schema says: the MiniMax dialect's reading of
+empty arguments as "argument text that did not arrive whole" is gone, since it named no field and a model repeated
+`{}` ten times against it. A session is stopped by one road, `interrupt`: the composer's Stop
 (`POST /interrupt` with no session, the chat's reply cut and the line resting, since a chat never ends), a task's
 Stop in Glass (`POST /interrupt {session}`) and the `interrupt {session, reason?}` tool the chat and the voice hold
 all reach `SessionRegistry.interrupt`, and what it means is the session's own (`Session.interrupt`): a task's work is

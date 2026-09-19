@@ -28,7 +28,10 @@ export class CallClient extends MediaSessionClient<CallState> {
     const media = await this.capture(offer.iceServers ?? [])
     this.#model = model
     this.change({ phase: "connecting" })
-    this.send({ type: "start", model })
+    // The languages the person reads and writes in, the client's own first: a hint for the live model's hearing, so
+    // a short sound is not taken for another language's. A client that knows none sends none.
+    const languages = typeof navigator === "undefined" ? [] : [...new Set([...(navigator.languages ?? []), navigator.language].filter((code): code is string => typeof code === "string" && code !== ""))].slice(0, 4)
+    this.send({ type: "start", model, ...(languages.length === 0 ? {} : { languages }) })
     await media.offer()
   }
 

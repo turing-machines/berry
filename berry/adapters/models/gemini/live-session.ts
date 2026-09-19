@@ -147,7 +147,7 @@ export class GeminiLiveSession implements LiveSession {
     try {
       if (this.#wire === undefined) await this.#reconnect(context)
       this.#assertOpen()
-      const config = this.#context.configuration(context, this.#options.voice ?? "Aoede", this.#options.maxOutput)
+      const config = this.#context.configuration(context, this.#options.voice ?? "Aoede", this.#options.maxOutput, this.#options.languages ?? [])
       const reconfigured = this.#context.reconfigured(config)
       if (reconfigured || (!this.#queued && !this.#context.contains(context, this.#epoch, this.#awaitingCalls))) {
         this.#cut(reconfigured ? "reconfigured" : "context_diverged")
@@ -262,7 +262,7 @@ export class GeminiLiveSession implements LiveSession {
     this.#awaitingCalls = []
     this.#playoutUntil = 0
     this.#clearTurn()
-    const config = this.#context.configuration(context, this.#options.voice ?? "Aoede", this.#options.maxOutput)
+    const config = this.#context.configuration(context, this.#options.voice ?? "Aoede", this.#options.maxOutput, this.#options.languages ?? [])
     this.#context.reset(config)
     const ingress = new LiveIngress(error => { if (this.#epoch === epoch) this.#recover(error) })
     this.#wire = await GeminiLiveTransport.open({ key: this.#options.key, model: this.#options.model, config,

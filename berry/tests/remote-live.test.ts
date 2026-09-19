@@ -210,3 +210,29 @@ test("a refusal the account cannot outlive ends the remote session with its revi
     assert.equal(error.code, "live_access_ended")
   } finally { await host.close() }
 })
+
+test("a burst of sound after a client's stall never ends the call: the backlog is admitted, a flood beyond the bucket is dropped and said in the trace", { timeout: 15_000 }, async () => {
+  let heard = 0
+  const host = await endpoint(async () => ({ rate: { input: 16000, output: 24000 }, input: data => { heard += data.length }, close() {}, generate: async () => ({ items: [], finishReason: "yield" }) }))
+  const traces: string[] = []
+  let ended: Error | undefined, finished = false
+  try {
+    const client = await RemoteLiveSession.open(host.url, "fixture", "voice", { context, onInput: () => "",
+      onEvent: event => { if (event.kind === "trace") traces.push(`${event.event}:${JSON.stringify(event.data)}`); if (event.kind === "end") { finished = true; ended = event.error } } })
+    const frame = new Uint8Array(640)
+    // Three seconds of sound at once, as a loop that stalled sends it: more than two seconds within one, which ended a call before.
+    for (let n = 0; n < 150; n++) client.input(frame)
+    await delay(200)
+    assert.equal(finished, false, "the backlog of a stalled client is the same sound late, never a reason to hang up")
+    assert.equal(heard, 150 * 640, "and it is heard whole")
+    // A flood beyond the bucket: twenty seconds of sound at once.
+    for (let n = 0; n < 1000; n++) client.input(frame)
+    await delay(300)
+    assert.equal(finished, false, `a flood is dropped, never a hangup: ${ended?.message ?? ""}`)
+    assert.ok(heard < 1150 * 640, "sound beyond the bucket is dropped")
+    assert.ok(heard >= 150 * 640 + 300 * 640, "while what the bucket holds is heard")
+    assert.ok(traces.some(trace => trace.startsWith("audio_dropped:")), "and the trace says sound was dropped")
+    assert.equal((await client.generate(context)).finishReason, "yield", "the session goes on")
+    client.close()
+  } finally { await host.close() }
+})

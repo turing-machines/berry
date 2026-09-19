@@ -77,7 +77,7 @@ export class RemoteLiveSession implements LiveSession {
       wire.once("close", fail)
       options.signal?.addEventListener("abort", fail, { once: true })
       wire.once("open", () => {
-        try { wire.send(encodeLive({ type: "open", operation: randomUUID(), model, context, voice: options.voice, maxDurationMs: options.maxDurationMs })) }
+        try { wire.send(encodeLive({ type: "open", operation: randomUUID(), model, context, voice: options.voice, maxDurationMs: options.maxDurationMs, ...(options.languages === undefined ? {} : { languages: [...options.languages] }) })) }
         catch { fail() }
       })
     })

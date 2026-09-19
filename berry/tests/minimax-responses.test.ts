@@ -42,12 +42,15 @@ test("MiniMax JSON values preserve types and native continuations without changi
     assert.equal(replayed?.arguments, JSON.stringify(native))
   }
   // What the router lost or garbled is not the call the model wrote: dropped, named, written again.
-  for (const [arguments_, why] of [["{}", "empty where the tool requires to and value"], ['{"to":"caller","value]<]minimax[":"[</value>"}', "the router's markup inside a key"]] as const) {
+  for (const [arguments_, why] of [['{"to":"caller","value]<]minimax[":"[</value>"}', "the router's markup inside a key"]] as const) {
     const g = responsesGeneration(identity, { status: "completed", output: [{ type: "function_call", call_id: "lost", name: "send", arguments: arguments_ }] } as never, scoped)
     assert.deepEqual(g.items, [], why)
     assert.equal(g.finishReason, "limit", why)
     assert.match(g.limit ?? "", /did not arrive whole/, why)
   }
+  // Arguments that arrived empty are a call like any other to this dialect: the Processor reads it against the tool's
+  // schema at the one door and names the missing field.
+  assert.deepEqual(responsesGeneration(identity, { status: "completed", output: [{ type: "function_call", call_id: "empty", name: "send", arguments: "{}" }] } as never, scoped).items, [{ kind: "call", tool: "send", arguments: {} }])
   assert.throws(() => scoped.decode("send", { to: "caller", value: [] }), /JSON text/)
   assert.deepEqual(scoped.decode("send", ["caller", "news"]), ["caller", "news"], "Processor refuses malformed parameter shapes")
 })

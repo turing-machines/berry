@@ -1,3 +1,4 @@
+import { monitorEventLoopDelay } from "node:perf_hooks"
 import type { WebSocket } from "ws"
 import { LiveFault, type LiveEvent } from "../model.ts"
 import type { MediaPeer, MediaPeers } from "../world/media.ts"
@@ -158,9 +159,16 @@ export abstract class MediaSocket<S extends MediaSession, R> {
     this.#trace.unref()
   }
 
+  readonly #loop = (() => { const held = monitorEventLoopDelay({ resolution: 20 }); held.enable(); return held })()
+
   #road(): Readonly<Record<string, Json>> {
     const peer = this.#peer?.stats?.()
-    return { ...(this.#session === undefined ? {} : this.identity(this.#session)), ...(peer === undefined ? {} : { peer }),
+    // The machine's own loop, the thread every sound passes on its way to the model: the media worker's clock does
+    // not see it stall, and a stall is what turns a steady microphone into a burst (desktop 2026-09-19: a call was
+    // closed upstream with no cause in this log while the worker's loop read a steady 16 ms).
+    const loop = { maxMs: Math.round(this.#loop.max / 1e6), p99Ms: Math.round(this.#loop.percentile(99) / 1e6) }
+    this.#loop.reset()
+    return { ...(this.#session === undefined ? {} : this.identity(this.#session)), ...(peer === undefined ? {} : { peer }), loop,
       ...(this.#report === undefined ? {} : { browser: this.#report, browserAgeMs: Math.round(performance.now() - this.#reportedAt) }) }
   }
 
@@ -179,6 +187,7 @@ export abstract class MediaSocket<S extends MediaSession, R> {
       clearInterval(this.#heartbeat)
       clearInterval(this.#trace)
       const road = this.#road()
+      this.#loop.disable()
       this.#earlyAudio = []
       this.#earlyBytes = 0
       const cleanup = await Promise.allSettled([

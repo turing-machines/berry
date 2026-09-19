@@ -40,7 +40,7 @@ export class GeminiLiveContext {
 
   constructor(format: AddressFormat, modalities: ModalityDefinition) { this.#format = format; this.#modalities = modalities }
 
-  configuration(context: Context, voice: string, maxOutput: number): LiveConnectConfig {
+  configuration(context: Context, voice: string, maxOutput: number, languages: readonly string[] = []): LiveConnectConfig {
     this.#tools = new Map(context.tools.map(tool => [tool.name, new GeminiToolSchema(tool.parameters, true)]))
     const config = {
       responseModalities: [Modality.AUDIO], maxOutputTokens: maxOutput,
@@ -50,7 +50,11 @@ export class GeminiLiveContext {
       contextWindowCompression: { slidingWindow: {} },
       systemInstruction: contextInstructions(context, this.#format),
       speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
-      inputAudioTranscription: {}, outputAudioTranscription: {},
+      // The provider's documented hint for its hearing (AudioTranscriptionConfig.languageCodes): native audio chooses
+      // the language it speaks by itself and takes no code for it, and a short sound is misheard by language first
+      // (live probe 2026-09-19: "what?" in Russian heard as Spanish and answered in Spanish once in six without the
+      // hint, never in twelve with it).
+      inputAudioTranscription: languages.length === 0 ? {} : { languageCodes: [...languages] }, outputAudioTranscription: {},
       tools: context.toolChoice === "none" || !context.tools.length ? [] : [{ functionDeclarations: context.tools.map(tool => ({
         name: tool.name, description: toolDescription(tool, context.addresses, this.#format), parameters: this.#tools.get(tool.name)!.schema,
       })) }],

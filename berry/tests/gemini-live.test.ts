@@ -68,6 +68,23 @@ models: {voice: {provider: p, wire: gemini-3.1-flash-live-preview, class: live, 
   return { opening, next, send, finish, events, inputs, peers, messages }
 }
 
+/** The setup message a session sends with or without the person's languages. */
+async function fixtureWith(t: TestContext, languages: readonly string[] | undefined): Promise<Record<string, any>> {
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 })
+  await once(server, "listening")
+  const address = server.address()
+  assert.ok(address && typeof address !== "string")
+  let setup: Record<string, any> | undefined
+  server.on("connection", socket => socket.on("message", data => { const event = JSON.parse(data.toString()) as Event; if (event.setup) { setup = event.setup; socket.send(JSON.stringify({ setupComplete: {} })) } }))
+  const catalog = ModelCatalog.fromText(`providers: {p: {protocol: gemini, auth_env: KEY, base_url: 'http://127.0.0.1:${address.port}'}}
+models: {voice: {provider: p, wire: gemini-3.8-live, class: live, max_output: 128, modalities: {input: [text, audio, image, video], output: [text, audio]}}}`)
+  const factory = new ModelFactory({ catalog, authority: () => ({ environment: { KEY: "fixture-key" } }), maxAttempts: 1, maxRequestBytes: 65536, timeoutMs: 3000, fetch: globalThis.fetch })
+  const session = await factory.openLive("voice", { context: context(), maxDurationMs: 15000, onEvent: () => {}, onInput: () => "x", ...(languages === undefined ? {} : { languages }) })
+  t.after(async () => { session.close(); for (const peer of server.clients) peer.terminate(); await new Promise<void>(resolve => server.close(() => resolve())) })
+  await until(() => setup !== undefined)
+  return setup!
+}
+
 test("a compaction moves the record's window under a live session without a reconnect: the provider's own window stands", { timeout: 7000 }, async t => {
   const f = await fixture(t, context())
   const session = await f.opening
@@ -692,4 +709,11 @@ test("an ordinary call, heard words, a spoken line with a tool call, its receipt
   assert.equal(f.events.filter(event => event.kind === "cut").length, 0)
   assert.deepEqual(f.events.flatMap(event => event.kind === "trace" && event.event === "connect" ? [String(event.data["reason"])] : []), ["open"], "the session was opened once and never rebuilt")
   assert.ok(f.events.some(event => event.kind === "trace" && event.event === "turn_complete"), "a turn's end stands in the trace")
+})
+
+test("the person's languages reach the provider as its own hint for hearing, and a session without them leaves detection to the provider", { timeout: 7000 }, async t => {
+  const hinted = await fixtureWith(t, ["ru-RU", "en-US"])
+  assert.deepEqual(hinted.inputAudioTranscription, { languageCodes: ["ru-RU", "en-US"] })
+  const plain = await fixtureWith(t, undefined)
+  assert.deepEqual(plain.inputAudioTranscription, {})
 })

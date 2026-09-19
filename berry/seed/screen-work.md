@@ -24,11 +24,11 @@ are not the HTML file's address. Do not publish a template that predates data
 insertion. Embed JSON without ending its script early; escape < in serialized
 JSON as \\u003c so page data cannot close a script element.
 
-Before reporting completion, open Berry's
-`/screen/frame?address=sha256:<descriptor address>` URL in the Desktop
-browser and observe the actual rendered controls, chart or document. Use the
-Berry origin from the browser receipt's driver URL (ws becomes http, wss becomes
-https), not a guessed port. The query selects the descriptor returned by store;
+Before reporting completion, open the page in the Desktop browser by its own
+path, `/screen/frame?address=sha256:<descriptor address>`, given to `browser`
+as the url exactly so, beginning with the slash: the machine resolves its own
+path at its own door, so never write a host or guess a port. Observe the actual
+rendered controls, chart or document. The query selects the descriptor returned by store;
 its content field selects the HTML bytes. The HTTP query also accepts the full
 hex without sha256:. Copy the visible sha256: reference into the tool argument;
 Berry expands a unique visible short reference before dispatch. HTTP itself

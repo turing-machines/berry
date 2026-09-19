@@ -38,20 +38,19 @@ const damaged = (value: Json): boolean => typeof value === "string" ? ROUTER_MAR
  * https://github.com/vllm-project/vllm/issues/45687 */
 export class MiniMaxResponsesDialect extends ResponsesDialect {
   readonly #values: ReadonlyMap<string, JsonToolValues>
-  readonly #required: ReadonlyMap<string, readonly string[]>
   constructor(tools: readonly ToolDefinition[] = []) {
     super()
     this.#values = new Map(tools.map(tool => [tool.name, new JsonToolValues(tool.parameters, true)]))
-    this.#required = new Map(tools.map(tool => [tool.name, Array.isArray(tool.parameters["required"]) ? tool.parameters["required"].filter((name): name is string => typeof name === "string") : []]))
   }
   override bind(tools: readonly ToolDefinition[]): ResponsesDialect { return new MiniMaxResponsesDialect(tools) }
   override parameters(tool: ToolDefinition): Readonly<Record<string, Json>> { return this.#values.get(tool.name)?.schema ?? tool.parameters }
-  /** What the router lost or garbled on the way is not the call the model wrote: the call is dropped as one whose
-   * argument text did not arrive whole, named in the refusal, and the next generation writes it again (desktop
-   * 2026-09-16: four browser_evaluate calls of twenty came as {} with hundreds of output tokens behind each). */
+  /** What the router garbled on the way is not the call the model wrote: the call is dropped as one whose argument
+   * text did not arrive whole, named in the refusal, and the next generation writes it again. Arguments that arrived
+   * empty are no matter of this dialect: whether a tool takes none is its schema's to say, and the Processor reads
+   * every call against its schema at the one door, naming the field that is missing (desktop 2026-09-19: read here
+   * as "did not arrive whole", browser_take_screenshot came as {} ten times over, the refusal naming no field). */
   override decode(tool: string, value: Json): Json {
     if (damaged(value)) throw new Error("the call's arguments carry the router's own markup: they did not arrive whole")
-    if (isJsonObject(value) && Object.keys(value).length === 0 && (this.#required.get(tool)?.length ?? 0) > 0) throw new Error("the call's arguments arrived empty where the tool requires some: they did not arrive whole")
     return this.#values.has(tool) ? this.#values.get(tool)!.decode(value) : value
   }
   override encode(tool: string, value: Json): Json { return this.#values.has(tool) ? this.#values.get(tool)!.encode(value) : value }

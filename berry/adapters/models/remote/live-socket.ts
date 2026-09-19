@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import type WebSocket from "ws"
 import type { Context, LiveOptions, LiveSession } from "../../../model.ts"
-import { LiveFault } from "../../../model.ts"
+import { LiveFault, languageCodes } from "../../../model.ts"
 import { encodeLive, decodeLive } from "./live-codec.ts"
 
 export type LiveOpener = (operation: string, model: string, options: LiveOptions) => Promise<LiveSession>
@@ -19,8 +19,14 @@ export class LiveSessionSocket {
   #early: unknown[] = []
   #earlyBytes = 0
   #alive = true
-  #audioBytes = 0
-  #audioSince = performance.now()
+  // Sound is admitted by a bucket that refills a little faster than real time and holds ten seconds: a client whose
+  // loop stalled sends its backlog in one burst, and that is the same sound late, never a flood. Sound beyond the
+  // bucket is dropped and said in the trace; it never ends a call (desktop 2026-09-19: a call was closed as
+  // invalid_live_message with no input on its line, the one check a quiet line can fail being two seconds of sound
+  // within one).
+  #audioAllowance: number | undefined
+  #audioAt = performance.now()
+  #audioDropped = { bytes: 0, frames: 0, saidAt: Number.NEGATIVE_INFINITY }
 
   constructor(wire: WebSocket, open: LiveOpener) {
     this.#wire = wire
@@ -47,6 +53,8 @@ export class LiveSessionSocket {
           this.#context(message.context)
           void open(message.operation, message.model, { context: message.context, signal: this.#lifetime.signal,
             ...(message.voice === undefined ? {} : { voice: message.voice }), ...(message.maxDurationMs === undefined ? {} : { maxDurationMs: message.maxDurationMs }),
+            // A hint, never a condition: codes that are not well formed are left out.
+            ...(languageCodes(message.languages) === undefined ? {} : { languages: languageCodes(message.languages)! }),
             onInput: (text, heard) => {
               const id = `live:${randomUUID()}`
               this.#event({ type: "input", id, text, ...(heard?.passage === true ? { passage: true } : {}) })
@@ -68,13 +76,23 @@ export class LiveSessionSocket {
             this.#earlyBytes = 0
           }).catch(error => this.close(error instanceof LiveFault ? error.code : "live_admission_failed"))
         } else if (message.type === "audio" && this.#session && message.data instanceof Uint8Array) {
-          const now = performance.now()
-          if (now - this.#audioSince >= 1000) { this.#audioSince = now; this.#audioBytes = 0 }
-          this.#audioBytes += message.data.length
-          if (message.data.length % 2 || this.#audioBytes > this.#session.rate.input * 4) throw new Error("live audio capacity exceeded")
-          this.#session.input(message.data)
+          const now = performance.now(), second = this.#session.rate.input * 2
+          this.#audioAllowance = Math.min(second * 10, (this.#audioAllowance ?? second * 10) + (now - this.#audioAt) / 1000 * second * 1.25)
+          this.#audioAt = now
+          if (message.data.length % 2 === 0 && message.data.length <= this.#audioAllowance) {
+            this.#audioAllowance -= message.data.length
+            this.#session.input(message.data)
+          } else {
+            this.#audioDropped.bytes += message.data.length
+            this.#audioDropped.frames += 1
+            if (now - this.#audioDropped.saidAt >= 5000) {
+              this.#event({ type: "event", event: { kind: "trace", event: "audio_dropped", data: { bytes: this.#audioDropped.bytes, frames: this.#audioDropped.frames, odd: message.data.length % 2 === 1 } } })
+              this.#audioDropped = { bytes: 0, frames: 0, saidAt: now }
+            }
+          }
         } else if (message.type === "generate" && this.#session) {
-          this.#context(message.context)
+          // A context the socket cannot admit fails its own generation, as any failed generation does: the call stays.
+          try { this.#context(message.context) } catch { this.#send({ type: "generation", id: message.id, error: "invalid_live_context" }); return }
           // A generation still running is replaced by the next one; a race is never a hangup.
           this.#generation?.controller.abort(new Error("live generation replaced"))
           const generation = { id: message.id, controller: new AbortController() }
@@ -94,8 +112,12 @@ export class LiveSessionSocket {
             this.#generation.controller.abort(new Error("live generation cancelled"))
             this.#generation = undefined
           }
-        } else throw new Error("unexpected live message")
-      } catch { this.close("invalid_live_message") }
+        } else throw new Error(`unexpected live message: ${String(message.type).slice(0, 40)}`)
+      } catch (error) {
+        // The reason reaches the client's log before the wire closes: a call that ended this way is read from it.
+        try { this.#send({ type: "event", event: { kind: "trace", event: "socket_refused", data: { reason: (error instanceof Error ? error.message : String(error)).slice(0, 200) } } }) } catch { /* The wire may be gone. */ }
+        this.close("invalid_live_message")
+      }
     })
   }
 

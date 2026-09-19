@@ -437,3 +437,15 @@ test("HTTP screen reporting records the source edge and browser CDP is relayed",
   host.send('{"id":1,"result":{}}')
   assert.deepEqual(parseJson(String((await answered)[0])), { id: 7, result: {} })
 })
+
+test("a path of the machine's own opens at the machine's door: a page made with store is opened as /screen/frame?address=…, and nothing that is neither a path nor an HTTP(S) URL is opened", () => {
+  const time = clock()
+  const browsers = new Browsers({ ...time.options, open: () => {} })
+  const address = `sha256:${"a".repeat(64)}`
+  const own = browsers.open("own", `/screen/frame?address=${address}`, "My page")
+  assert.equal(own.url, `http://localhost:8787/screen/frame?address=${address}`, "the door that holds the machine resolves its own path: no line guesses a host or a port")
+  assert.equal(browsers.open("web", "https://example.com/docs", "Docs").url, "https://example.com/docs", "an absolute URL stands as it is")
+  assert.throws(() => browsers.open("other", "//evil.example/screen", "X"), /absolute HTTP\(S\) URL/, "a scheme-relative URL is no path of the machine's")
+  assert.throws(() => browsers.open("file", "file:///etc/passwd", "X"), /absolute HTTP\(S\) URL/)
+  assert.throws(() => browsers.open("bare", "screen/frame", "X"), /a path of this machine's own beginning with \//, "and the refusal says the road")
+})

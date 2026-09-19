@@ -32,6 +32,25 @@ export const schemaDefinition = (schema: Json, path = "schema", depth = 0): void
   }
 }
 
+/** A value with the defaults its schema states: a field the schema requires and gives a default, absent from the
+ * value, stands with that default, at any depth of objects the value holds. A schema that says both "required" and
+ * "default" has said what the field is when nobody names it (schemas generated from code list a defaulted field as
+ * required: a connection's browser_take_screenshot requires `scale` and defaults it to "css", and a model that read
+ * the default wrote {}). Nothing else is filled: an optional field stays absent, a required field without a default
+ * stays missing for the validation to name. */
+export const withSchemaDefaults = (value: Json, schema: Json, depth = 0): Json => {
+  if (depth > 64 || !isJsonObject(schema) || !isJsonObject(value)) return value
+  const properties = isJsonObject(schema.properties) ? schema.properties : {}
+  const filled: Record<string, Json> = {}
+  for (const [key, item] of Object.entries(value)) filled[key] = Object.hasOwn(properties, key) ? withSchemaDefaults(item, properties[key]!, depth + 1) : item
+  if (Array.isArray(schema.required)) for (const key of schema.required) {
+    if (typeof key !== "string" || Object.hasOwn(filled, key)) continue
+    const property = properties[key]
+    if (isJsonObject(property) && property.default !== undefined) filled[key] = property.default
+  }
+  return filled
+}
+
 export const validateSchema = (value: Json, schema: Json, path = "value", depth = 0): void => {
   if (depth > 64) throw new Error(`${path}: value nesting exceeds 64`)
   if (schema === true) return
@@ -71,6 +90,14 @@ export const validateSchema = (value: Json, schema: Json, path = "value", depth 
     const properties = isJsonObject(schema.properties) ? schema.properties : {}
     for (const [key, item] of Object.entries(value)) {
       const child = Object.hasOwn(properties, key) ? properties[key] : schema.additionalProperties
+      // A field the schema does not take is refused with what it does take, read from the schema itself: the next
+      // generation acts on "it takes no fields, pass {}" or on the list, where "is not allowed" left it guessing
+      // (living model 2026-09-19: skills that take nothing were called with `request` and `command`, a generation
+      // lost each time).
+      if (child === false && !Object.hasOwn(properties, key)) {
+        const taken = Object.keys(properties)
+        fail(`${key} is not a field here; ${taken.length === 0 ? "this takes no fields: pass {}" : `the fields are ${taken.join(", ")}`}`)
+      }
       if (child !== undefined) validateSchema(item, child, `${path}.${key}`, depth + 1)
     }
   }

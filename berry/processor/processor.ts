@@ -2,7 +2,7 @@ import { decodeUtf8, encodeUtf8 } from "../utils/utf8.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { observeSafely } from "../utils/observation.ts"
 import { decodeJson, isJsonObject, jsonObject } from "../utils/json.ts"
-import { validateSchema } from "../utils/schema.ts"
+import { validateSchema, withSchemaDefaults } from "../utils/schema.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import type { Json } from "../utils/json.ts"
 import { mediaType } from "../utils/media.ts"
@@ -16,7 +16,7 @@ import { contextInvocation, line, predecessor, registers, type Line, type Regist
 import { ExecutionIndex, standingReturn, type Child, type Session, type PendingTool, type ProcessorStatus } from "./execution.ts"
 export type { Child, PendingTool, ProcessorStatus } from "./execution.ts"
 import { contextDescriptorAt, readContextDescriptor } from "./context-descriptor.ts"
-import { decodeInvocation, CALL_NAME, materialize, visibleAddress, ToolSet, type Tool, type ToolInvocation, singleIntent } from "./invocation.ts"
+import { argumentObject, decodeInvocation, CALL_NAME, materialize, visibleAddress, ToolSet, type Tool, type ToolInvocation, singleIntent } from "./invocation.ts"
 import { canonicalized, reference, spokenReferences } from "./references.ts"
 import { processorTools, PROCESSOR_TOOL_NAMES } from "./tools.ts"
 import type { InspectionLimits } from "./inspection.ts"
@@ -153,7 +153,9 @@ const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem
       ? `unknown tool: ${item.tool}; no tool is offered to this generation, the frame's last: end with the words that are its return`
       : `unknown tool: ${item.tool}; the tools offered to this invocation are ${context.tools.map((tool) => tool.name).join(", ")}${head === undefined ? "" : reloadRoad(memory, tools, head, item.tool)}${item.tool.startsWith("browser_") ? "; browser_* tools are offered once browser {action:\"open\"} connects the page's automation in this frame" : ""}`)
   }
-  const args = singleIntent(jsonObject(item.arguments, `${item.tool} arguments`), context.tools.find((tool) => tool.name === item.tool)!)
+  const definition = context.tools.find((tool) => tool.name === item.tool)!
+  // The defaults a schema states are the call's where it names none: filled here, at the one door, for every tool.
+  const args = withSchemaDefaults(singleIntent(jsonObject(item.arguments, `${item.tool} arguments`), definition), definition.parameters) as Readonly<Record<string, Json>>
   const held: Invocation = item.tool === CALL_NAME ? decodeInvocation(memory, context, tools, args)
     : { kind: "invoke", tool: compiled.contexts.find(binding => binding.definition.name === item.tool)?.address ?? tools.named(item.tool)!.address, argument: materialize(memory, context, args, `${item.tool} arguments`) }
   const connected = tools.addressed(held.tool)
@@ -163,6 +165,16 @@ const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem
     const absent = withheld?.(held.tool)
     if (absent !== undefined) throw new Error(`${descriptor.name} is withheld on this machine: ${absent}`)
     validateSchema(parseJson(decodeUtf8(memory.get(held.argument)!.data()), { repair: false }) as Json, descriptor.parameters, `${descriptor.name} arguments`)
+  } else {
+    // One law for every call, at the one door: a connected tool's arguments, the machine's own or a connection's
+    // (an MCP server's), are read against the schema its definition carries before the generation is admitted, as a
+    // program's are. A call that lacks a required field, carries one the tool does not take or a value of the wrong
+    // type is refused here, in words that name the field, and nothing of the generation is recorded or run; no tool
+    // checks its fields again by hand and no provider dialect guesses at what a schema already says (desktop
+    // 2026-09-19: browser_take_screenshot came as {} ten times over, a dialect calling it "argument text that did
+    // not arrive whole" where the schema said which field was missing). The arguments are read as the tool will
+    // read them, a text parameter given as a reference read through to its words.
+    validateSchema(argumentObject(memory, held.argument, connected.definition) as Json, connected.definition.parameters, `${connected.definition.name} arguments`)
   }
   return held
 }

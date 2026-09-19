@@ -1488,8 +1488,17 @@ test("a reader is total where the intent is single: an argument of one key the t
   }
   assert.deepEqual(call({ 'invoke name="probe"': { path: "a.txt", text: "hello" } }), { path: "a.txt", text: "hello" }, "the leaked markup's key is read through")
   assert.deepEqual(call({ path: "a.txt" }), { path: "a.txt" }, "a plain argument is itself")
-  assert.deepEqual(call({ wrapper: { other: 1 } }), { wrapper: { other: 1 } }, "an unknown key over fields the tool does not take is left as it is, for the refusal to name")
-  assert.deepEqual(call({ wrapper: { text: "x" } }), { wrapper: { text: "x" } }, "an inner object missing a required field is not the argument")
+  // What is not the tool's argument is refused at the one door, by the tool's own schema, in words that name the
+  // field: nothing is recorded or run, and no tool checks its fields again by hand.
+  const refused = (args: Json): string => {
+    const head = processor.step(processor.state(processor.origin(root, argument(memory))), ScriptedModel.call("probe", args))
+    assert.equal(processor.state(head).status, "ready", "a refused generation leaves the line ready for the next")
+    return messageText(processor.compile(head).messages.at(-1))
+  }
+  assert.match(refused({ wrapper: { other: 1 } }), /probe arguments: missing required field path/, "an unknown key over fields the tool does not take is refused by the schema, the missing field named")
+  assert.match(refused({ wrapper: { text: "x" } }), /probe arguments: missing required field path/, "an inner object missing a required field is not the argument")
+  assert.match(refused({}), /probe arguments: missing required field path/, "an empty argument says which field it lacks, never that it \"did not arrive whole\"")
+  assert.match(refused({ path: 7 }), /probe arguments\.path: expected string, received number/, "a value of the wrong type is named with its path")
   void seen
 })
 
@@ -1549,4 +1558,35 @@ test("a picture leaves the window after the exchange that follows it, whatever t
   head = processor.step(processor.state(head), ScriptedModel.say("Any time."))
   head = processor.input(head, [{ kind: "text", text: "bye" }])
   assert.equal(rode(head), 0, "then it stands by reference again")
+})
+
+test("a call takes the defaults its tool's schema states: a field both required and defaulted is filled at the one door, so a model that read the default and wrote {} is not refused for it", () => {
+  const memory = volatileMemory()
+  // The shape a connection's tool has: generated from code, it lists a defaulted field as required.
+  const shot: Tool = { definition: { name: "shot", description: "capture", parameters: { type: "object", additionalProperties: false, required: ["scale"],
+    properties: { scale: { type: "string", enum: ["css", "device"], default: "css" }, fullPage: { type: "boolean", default: false }, area: { type: "object", required: ["unit"], properties: { unit: { type: "string", default: "px" }, width: { type: "integer" } } } } } },
+    execute: async (_held, invocation) => invocation.argument }
+  const root = descriptor(memory, "root", "ROOT", [toolDefinitionAddress(memory, shot.definition)])
+  const processor = new Processor(memory, { ...processorOptions, tools: [shot] })
+  const admitted = (args: Json): Json => {
+    const pending = processor.state(processor.step(processor.state(processor.origin(root, argument(memory))), ScriptedModel.call("shot", args)))
+    assert.equal(pending.status, "waiting", "the call is admitted")
+    return pending.status === "waiting" ? decodeJson(memory.get(pending.tools[0]!.argument)!.data()) : null
+  }
+  assert.deepEqual(admitted({}), { scale: "css" }, "the required field takes its default; an optional one stays absent")
+  assert.deepEqual(admitted({ scale: "device" }), { scale: "device" }, "a value the call names stands")
+  assert.deepEqual(admitted({ area: { width: 3 } }), { scale: "css", area: { width: 3, unit: "px" } }, "and so at any depth of objects the call holds")
+  const head = processor.step(processor.state(processor.origin(root, argument(memory))), ScriptedModel.call("shot", { scale: "huge" }))
+  assert.match(messageText(processor.compile(head).messages.at(-1)), /shot arguments\.scale: expected one of \["css","device"\]/, "a value outside the schema is still refused, by name")
+})
+
+test("a field a tool does not take is refused with what it does take, read from its schema: a tool that takes nothing says pass {}", () => {
+  const memory = volatileMemory()
+  const bare: Tool = { definition: { name: "bare", description: "takes nothing", parameters: { type: "object", additionalProperties: false } }, execute: async (_held, invocation) => invocation.argument }
+  const two: Tool = { definition: { name: "two", description: "takes two", parameters: { type: "object", additionalProperties: false, properties: { path: { type: "string" }, text: { type: "string" } } } }, execute: async (_held, invocation) => invocation.argument }
+  const root = descriptor(memory, "root", "ROOT", [toolDefinitionAddress(memory, bare.definition), toolDefinitionAddress(memory, two.definition)])
+  const processor = new Processor(memory, { ...processorOptions, tools: [bare, two] })
+  const refused = (tool: string, args: Json): string => messageText(processor.compile(processor.step(processor.state(processor.origin(root, argument(memory))), ScriptedModel.call(tool, args))).messages.at(-1))
+  assert.match(refused("bare", { request: "do it" }), /bare arguments: request is not a field here; this takes no fields: pass \{\}/)
+  assert.match(refused("two", { command: "ls" }), /two arguments: command is not a field here; the fields are path, text/)
 })

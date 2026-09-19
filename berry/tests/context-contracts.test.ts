@@ -90,7 +90,7 @@ test("contracts refuse unsupported constraints and never coerce evidence or acce
   const schema = { type: "object", additionalProperties: false, required: ["rows"], properties: { rows: { type: "array", minItems: 1, items: { type: "integer", minimum: 0 } } } }
   schemaDefinition(schema)
   assert.throws(() => validateSchema({ rows: ["1"] }, schema), /integer/)
-  assert.throws(() => validateSchema({ rows: [1], extra: true }, schema), /not allowed/)
+  assert.throws(() => validateSchema({ rows: [1], extra: true }, schema), /extra is not a field here; the fields are rows/)
   assert.throws(() => validateSchema({ rows: [-1] }, schema), /minimum/)
   validateSchema({ rows: [0, 1] }, schema)
 })
