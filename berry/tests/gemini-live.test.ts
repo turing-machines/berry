@@ -28,7 +28,7 @@ const until = async (condition: () => boolean) => {
   }
 }
 
-async function fixture(t: TestContext, initial = context(), options: { setup?: boolean; timeoutMs?: number; onInput?: (text: string) => string | Promise<string> } = {}) {
+async function fixture(t: TestContext, initial = context(), options: { setup?: boolean; timeoutMs?: number; onInput?: (text: string, heard?: Readonly<{ passage?: true }>) => string | Promise<string> } = {}) {
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 })
   await once(server, "listening")
   const address = server.address()
@@ -55,7 +55,7 @@ async function fixture(t: TestContext, initial = context(), options: { setup?: b
 models: {voice: {provider: p, wire: gemini-3.1-flash-live-preview, class: live, max_output: 128, modalities: {input: [text, audio, image, video], output: [text, audio]}}}`)
   const factory = new ModelFactory({ catalog, authority: () => ({ environment: { KEY: "fixture-key" } }), maxAttempts: 1, maxRequestBytes: 65536, timeoutMs: options.timeoutMs ?? 3000, fetch: globalThis.fetch })
   const opening = factory.openLive("voice", { context: initial, maxDurationMs: 15000,
-    onEvent: event => events.push(event), onInput: text => { inputs.push(text); return options.onInput?.(text) ?? `speech-${inputs.length}` } }).then(value => { session = value; return value })
+    onEvent: event => events.push(event), onInput: (text, heard) => { inputs.push(text); return options.onInput?.(text, heard) ?? `speech-${inputs.length}` } }).then(value => { session = value; return value })
   const next = async (key: string) => {
     await until(() => messages.some(message => key in message.event))
     return messages.splice(messages.findIndex(message => key in message.event), 1)[0]!
@@ -329,6 +329,44 @@ test("missing transcription-finished uses a structural boundary, never a silence
   assert.deepEqual(f.inputs, ["First second"])
   assert.deepEqual(generation.items, [{ kind: "text", text: "Reply" }])
   assert.equal(f.messages.some(message => message.event.realtimeInput?.text), false)
+})
+
+test("a hearing without a pause is recorded in passages once more words come, and its end is an input of its own", { timeout: 7000 }, async t => {
+  const passages: boolean[] = []
+  const f = await fixture(t, context(), { onInput: (_text, heard) => { passages.push(heard?.passage === true); return `speech-${passages.length}` } })
+  const session = await f.opening
+  await session.generate(context())
+  const sentence = `${"The red team holds the ramp and the blue team takes the third base ".repeat(7).trim()}.`
+  assert.ok(sentence.length >= 400)
+  f.send({ serverContent: { inputTranscription: { text: sentence } } })
+  await new Promise(resolve => setTimeout(resolve, 30))
+  assert.deepEqual(f.inputs, [], "a sentence's end alone is no evidence the hearing goes on")
+  f.send({ serverContent: { inputTranscription: { text: " What did they" } } })
+  await until(() => f.inputs.length === 1)
+  assert.deepEqual(passages, [true])
+  f.send({ serverContent: { inputTranscription: { text: " just do?" } } })
+  f.finish("They took a base")
+  await until(() => f.inputs.length === 2)
+  assert.deepEqual(f.inputs, [sentence, " What did they just do?"])
+  assert.deepEqual(passages, [true, false], "the hearing's end is an ordinary input, the one that wakes the line")
+  const generation = await session.generate(context([input("speech-1", sentence), input("speech-2", "What did they just do?")]))
+  assert.deepEqual(generation.items, [{ kind: "text", text: "They took a base" }])
+})
+
+test("captions carry each side's unrecorded words whole and empty once the record holds them", { timeout: 7000 }, async t => {
+  const f = await fixture(t)
+  const session = await f.opening
+  await session.generate(context())
+  f.send({ serverContent: { inputTranscription: { text: "What is " } } })
+  f.send({ serverContent: { inputTranscription: { text: "on screen?" } } })
+  f.send({ serverContent: { outputTranscription: { text: "A map" } } })
+  f.finish("")
+  await until(() => f.inputs.length === 1)
+  await session.generate(context([input("speech-1", "What is on screen?")]))
+  const captions = f.events.flatMap(event => event.kind === "caption" ? [`${event.side}:${event.text}`] : [])
+  assert.deepEqual(captions.filter(caption => caption.startsWith("heard:")), ["heard:What is ", "heard:What is on screen?", "heard:"])
+  assert.deepEqual(captions.filter(caption => caption.startsWith("said:")).slice(0, 1), ["said:A map"])
+  assert.equal(captions.filter(caption => caption.startsWith("said:")).at(-1), "said:")
 })
 
 test("function result retains the SDK's native id and calls remain Processor operands", { timeout: 7000 }, async t => {

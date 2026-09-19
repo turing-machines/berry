@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { Pressable, ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native"
 import type { MediaEntry } from "./presentation-types.ts"
 import { Composer } from "./composer.tsx"
@@ -7,6 +7,7 @@ import { FeedRow } from "./rows.tsx"
 import { DaySeparator } from "./day-separator.tsx"
 import { feedRows, workStatus } from "./feed-rows.ts"
 import { Typing } from "./typing.tsx"
+import { callCaptions } from "./call-captions.ts"
 import { color, layout, themedStyles } from "./theme"
 import type { MachineHandle } from "./use-machine.ts"
 import type { WireJson, WireMessage } from "../../../server/wire.ts"
@@ -29,7 +30,9 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
   readOnly?: boolean
   session?: string
 }>) => {
-  void session
+  // A call's transcript shows what is heard and said at once; the record's rows take the captions' place.
+  const captions = useSyncExternalStore(callCaptions.subscribe, callCaptions.snapshot)
+  const live = captions.sessid === session ? captions : undefined
   const scroll = useRef<ScrollView>(null)
   // The feed opens at its end, where a conversation is, and shows itself once it stands there: no scrolling to watch.
   const following = useRef(true)
@@ -66,7 +69,8 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
   }, [machine.conversation !== undefined])
   useEffect(() => () => clearTimeout(settle.current), [])
 
-  useEffect(pin, [messages.length, pin, composerHeight])
+  useEffect(pin, [messages.length, pin, composerHeight, live?.heard, live?.said])
+  useEffect(() => { if (live !== undefined) callCaptions.recorded() }, [messages.length, live !== undefined])
 
   const reachOlder = (height: number, y: number): void => {
     if (!machine.olderAvailable || machine.loadingOlder || anchor.current !== undefined) return
@@ -128,6 +132,8 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
             ? <DaySeparator label={entry.label} />
             : <FeedRow message={current(entry.message)} {...(entry.time === undefined ? {} : { time: entry.time })} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession: openSession })} {...(onRecording === undefined ? {} : { onRecording })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />}
         </View>)}
+        {live !== undefined && live.heard !== "" && <View style={styles.heard}><Text style={styles.heardText}>{live.heard}</Text></View>}
+        {live !== undefined && live.said !== "" && <View style={styles.said}><Text style={styles.saidText}>{live.said}</Text></View>}
         {working !== undefined && (onActivity === undefined ? <Typing />
           : <Pressable accessibilityRole="button" accessibilityLabel="What Berry is doing" onPress={onActivity} style={styles.typing}><Typing /></Pressable>)}
         {machine.error !== undefined && <View style={styles.trouble} accessibilityRole="alert">
@@ -161,6 +167,10 @@ const styles = themedStyles(() => ({
   feed: { width: "100%", maxWidth: layout.contentMaxWidth, alignSelf: "center", paddingHorizontal: 18, gap: 10 },
   empty: { color: color.inkMuted, fontSize: 13, textAlign: "center", paddingTop: 36 },
   typing: { alignSelf: "flex-start" },
+  heard: { maxWidth: "100%", minWidth: 0, alignSelf: "flex-end", backgroundColor: color.bubbleOut, opacity: 0.72, borderRadius: 18, borderBottomRightRadius: 5, paddingHorizontal: 14, paddingVertical: 9 },
+  heardText: { color: color.bubbleOutInk, fontSize: 15, lineHeight: 21 },
+  said: { maxWidth: "100%", minWidth: 0, alignSelf: "flex-start", backgroundColor: color.bubbleIn, opacity: 0.72, borderRadius: 18, borderBottomLeftRadius: 5, paddingHorizontal: 14, paddingVertical: 9 },
+  saidText: { color: color.bubbleInInk, fontSize: 15, lineHeight: 21 },
   trouble: { alignSelf: "flex-start", maxWidth: "92%", flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10, backgroundColor: color.noticeBg, borderWidth: 1, borderColor: color.noticeEdge, borderRadius: 16, borderBottomLeftRadius: 5, paddingHorizontal: 14, paddingVertical: 9 },
   troubleText: { flexShrink: 1, color: color.noticeText, fontSize: 14, lineHeight: 20 },
   troubleAction: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14, backgroundColor: color.surface },

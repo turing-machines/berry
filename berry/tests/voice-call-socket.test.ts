@@ -105,6 +105,9 @@ test("call wire admits inference after media, forwards rates/audio/cuts, and ret
   f.events.onAudio(new Uint8Array([5, 6]))
   assert.deepEqual(f.input, [new Uint8Array([5, 6])])
   f.options.onEvent({ kind: "cut" })
+  f.options.onEvent({ kind: "caption", side: "heard", text: "What is on" })
+  await until(() => c.messages.some(message => message["type"] === "caption"))
+  assert.deepEqual(c.messages.find(message => message["type"] === "caption"), { type: "caption", side: "heard", text: "What is on" })
   const closed = once(c.wire, "close")
   c.send({ type: "hangup" })
   await closed

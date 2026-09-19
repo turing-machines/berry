@@ -121,6 +121,25 @@ test("a transcript the record refuses is dropped on the remote wire, never a han
   } finally { await host.close() }
 })
 
+test("a passage and a caption cross the remote wire as they are", { timeout: 10_000 }, async () => {
+  let options!: LiveOptions
+  const host = await endpoint(async (_operation, _model, supplied) => { options = supplied; return { rate: { input: 16000, output: 24000 }, input() {}, close() {}, generate: async () => ({ items: [], finishReason: "yield" }) } })
+  const heard: [string, boolean][] = []
+  const captions: string[] = []
+  try {
+    const client = await RemoteLiveSession.open(host.url, "fixture", "voice", { context,
+      onEvent: event => { if (event.kind === "caption") captions.push(`${event.side}:${event.text}`) },
+      onInput: (text, passage) => { heard.push([text, passage?.passage === true]); return `sha256:${String(heard.length).repeat(64).slice(0, 64)}` } })
+    await options.onInput("The cast goes on.", { passage: true })
+    await options.onInput("What happened?")
+    options.onEvent({ kind: "caption", side: "said", text: "They took" })
+    for (let i = 0; (heard.length < 2 || captions.length < 1) && i < 50; i++) await delay(10)
+    assert.deepEqual(heard, [["The cast goes on.", true], ["What happened?", false]])
+    assert.deepEqual(captions, ["said:They took"])
+    client.close()
+  } finally { await host.close() }
+})
+
 test("a cancelled remote generation fails only itself: the session stays and the next generation answers", { timeout: 10_000 }, async () => {
   let closed = 0, generations = 0
   const host = await endpoint(async (_operation, _model) => ({ rate: { input: 16000, output: 24000 }, input() {}, close() { closed++ },

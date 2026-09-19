@@ -223,6 +223,8 @@ export class LiveFault extends Error {
 export type LiveEvent =
   | Readonly<{ kind: "audio"; item: string; data: Uint8Array }>
   | Readonly<{ kind: "cut" }>
+  /** The words of one side that the record does not hold yet, whole each time; empty once the record holds them. */
+  | Readonly<{ kind: "caption"; side: "heard" | "said"; text: string }>
   | Readonly<{ kind: "usage"; id: string; source: "response" | "transcription"; total: Usage;
       input: Partial<Record<Modality, number>>; output: Partial<Record<Modality, number>>; cached: Partial<Record<Modality, number>> }>
   | Readonly<{ kind: "transcriptionUsage"; id: string; seconds: number }>
@@ -232,8 +234,10 @@ export type LiveOptions = Readonly<{
   /** Initial window is available before opening the media connection. */
   context: Context
   /** Persist settled speech through ordinary addressed input, returning its
-   * event address. Equal words still have different input occurrences. */
-  onInput: (text: string) => string | Promise<string>
+   * event address. Equal words still have different input occurrences. A passage is a piece of a hearing that is
+   * still going on, a stream or people talking without a pause: it is recorded as it is heard and wakes nobody,
+   * since the provider's turn, and the answer, belong to the hearing's end. */
+  onInput: (text: string, options?: Readonly<{ passage?: true }>) => string | Promise<string>
   onEvent: (event: LiveEvent) => void
   signal?: AbortSignal
   maxDurationMs?: number

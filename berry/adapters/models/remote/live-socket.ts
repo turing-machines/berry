@@ -47,9 +47,9 @@ export class LiveSessionSocket {
           this.#context(message.context)
           void open(message.operation, message.model, { context: message.context, signal: this.#lifetime.signal,
             ...(message.voice === undefined ? {} : { voice: message.voice }), ...(message.maxDurationMs === undefined ? {} : { maxDurationMs: message.maxDurationMs }),
-            onInput: text => {
+            onInput: (text, heard) => {
               const id = `live:${randomUUID()}`
-              this.#event({ type: "input", id, text })
+              this.#event({ type: "input", id, text, ...(heard?.passage === true ? { passage: true } : {}) })
               return id
             },
             onEvent: event => {

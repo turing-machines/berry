@@ -42,6 +42,7 @@ export class SessionRegistry implements EndingContext {
   readonly logger: Logger | undefined
   readonly #now: () => string
   #delivering: Promise<void> = Promise.resolve()
+  readonly #summarizing = new Set<string>()
   #unsubscribe: (() => void) | undefined
   #chat: Address | undefined
 
@@ -112,14 +113,26 @@ export class SessionRegistry implements EndingContext {
     return published !== undefined
   }
 
+  /** Whether a summary of this source was launched already: read from the record's own sessions, never from the view,
+   * which hides the machine's own (desktop 2026-09-19: the view hid the summaries and a call was summarized thirty
+   * times). */
   summarized(source: Address): boolean {
     const spelled = reference(source)
-    return this.#world().sessionsView({ ended: true }).some(session => session.name === "voice-summary" && this.of(session.sessid)?.kind === "summary" && (this.of(session.sessid) as SummarySession).source() === spelled)
+    for (const held of this.#world().sessions().slice(1)) {
+      const program = programOf(this.#memory, held.sessid)
+      if (program === undefined || this.kindOfProgram(program.target) !== "summary") continue
+      if (new SummarySession(this.#memory, this.#world, held.sessid, program.name).source() === spelled) return true
+    }
+    return false
   }
 
   async summarize(kind: "voice" | "recording", ending: SessionEnding): Promise<void> {
     const target = kind === "voice" ? this.#programs.summaries.voice : this.#programs.summaries.recording
     if (target === undefined) { this.logger?.warn("summary.unavailable", { kind, source: ending.source.toString() }); return }
+    // One summary per source in this process, whatever the record says: a source asked for once is never asked again.
+    const source = ending.source.toString()
+    if (this.#summarizing.has(source)) return
+    this.#summarizing.add(source)
     try {
       const sessid = await SummarySession.launch(this.#world(), this.#memory, target, ending)
       if (sessid !== undefined) this.logger?.info("summary.launched", { kind, source: ending.source.toString(), lines: ending.transcript.length, session: sessid.toString() })

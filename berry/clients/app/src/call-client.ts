@@ -1,4 +1,5 @@
 import { CALL_CAPTURE } from "./call-media-port.ts"
+import { callCaptions } from "./call-captions.ts"
 import { MediaSessionClient, type MediaDependencies, type MediaSessionState } from "./media-session-client.ts"
 
 export type CallState = MediaSessionState & Readonly<{ model?: string }>
@@ -31,7 +32,9 @@ export class CallClient extends MediaSessionClient<CallState> {
     await media.offer()
   }
 
-  protected ready(): void {}
+  protected ready(message: Record<string, any>): void { if (typeof message.sessid === "string") callCaptions.begin(message.sessid) }
+  protected override caption(side: "heard" | "said", text: string): void { callCaptions.caption(side, text) }
+  override close(error?: string): void { callCaptions.end(); super.close(error) }
 
   protected words(code: string): string {
     if (code === "connection_ended") return "The call connection ended."

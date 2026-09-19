@@ -12,6 +12,12 @@ type Options = LiveOptions & Readonly<{ key: string; model: string; endpoint?: s
 type Pending = { resolve: (generation: Generation) => void; reject: (error: Error) => void }
 type Recovery = { since: number; attempt: number; timer: ReturnType<typeof setTimeout> | undefined; error: Error }
 const MAX_OUTPUT = 8_388_608
+/** A hearing still going on is recorded in passages: at a sentence's end once it is this long, and at the bound whatever it ends with. */
+const PASSAGE_CHARS = 400
+const PASSAGE_BOUND = 1200
+const passageDue = (heard: string): boolean => heard.length >= PASSAGE_BOUND || (heard.length >= PASSAGE_CHARS && /[.!?…]["')\]]?\s*$/.test(heard))
+/** A caption carries the end of what is not yet on the record; a client's line holds no more. */
+const CAPTION_CHARS = 4000
 /** A close the provider chose for this session's own request (protocol, policy, size, private 4xxx codes) cannot
  * be answered by reconnecting; every other loss (network, going away, internal error) is retried. */
 const FINAL_FAULT = /^gemini_ws_(1002|1003|1007|1008|1009|1010|4\d{3})$/
@@ -55,6 +61,7 @@ export class GeminiLiveSession implements LiveSession {
   #queued: Generation | undefined
   #generating = false
   #automatic = false
+  readonly #captioned = { heard: "", said: "" }
   #dirty = false
   #interrupted = false
   #inputText = ""
@@ -275,6 +282,20 @@ export class GeminiLiveSession implements LiveSession {
   }
 
   async #receive(event: LiveServerMessage): Promise<void> {
+    try { await this.#received(event) } finally { this.#caption() }
+  }
+
+  /** The words heard and said that the record does not hold yet, as the provider gives them: a client shows them at
+   * once, and the record's own rows take their place (desktop 2026-09-19: the person's words stood in the feed only
+   * once the answer was generated, and the answer's only once it was spoken to its end). */
+  #caption(): void {
+    if (this.#ended) return
+    const heard = this.#inputText.slice(-CAPTION_CHARS), said = this.#interrupted ? "" : this.#outputText.slice(-CAPTION_CHARS)
+    if (heard !== this.#captioned.heard) { this.#captioned.heard = heard; this.#emit({ kind: "caption", side: "heard", text: heard }) }
+    if (said !== this.#captioned.said) { this.#captioned.said = said; this.#emit({ kind: "caption", side: "said", text: said }) }
+  }
+
+  async #received(event: LiveServerMessage): Promise<void> {
     if (event.toolCall?.functionCalls?.length || event.serverContent?.outputTranscription?.text
       || event.serverContent?.modelTurn?.parts?.some(part => part.inlineData?.data || part.text && !part.thought)) this.#responseActivity?.()
     if (Buffer.byteLength(JSON.stringify(event)) > MAX_OUTPUT) throw new Error("Gemini live event byte bound exceeded")
@@ -303,6 +324,13 @@ export class GeminiLiveSession implements LiveSession {
       this.#emit({ kind: "cut" })
     }
     if (content?.inputTranscription?.text) {
+      // A hearing without a pause, a stream playing or people talking on, is one provider activity for minutes: what
+      // is heard is recorded in passages, at a sentence's end or at the bound, so the record, the feed and the silence
+      // a decision measures are current (desktop 2026-09-19: 3 min 42 s of a cast reached the record as one input of
+      // 3.9 kB after the video was paused, and the line had looked silent all the while). A passage is recorded only
+      // when more words have come, the evidence that the hearing goes on, so the hearing's end always holds words
+      // of its own and wakes the line.
+      if (content.inputTranscription.text.trim() && passageDue(this.#inputText)) await this.#flushInput(true)
       this.#inputText += content.inputTranscription.text
       if (this.#inputText.length > this.#options.maxRequestBytes) throw new Error("Gemini transcription bound exceeded")
     }
@@ -352,19 +380,20 @@ export class GeminiLiveSession implements LiveSession {
     }
   }
 
-  async #flushInput(): Promise<void> {
+  async #flushInput(passage = false): Promise<void> {
     if (!this.#inputText.trim()) { this.#inputText = ""; return }
     const text = this.#inputText
     this.#inputText = ""
     // Words the record refuses (a barrier, a closing call) are dropped, never a hangup: the provider keeps its own
     // context of what was said and the session keeps listening.
     let address: string
-    try { address = await this.#options.onInput(text) } catch { this.#dropped += 1; return }
+    try { address = await this.#options.onInput(text, passage ? { passage: true } : undefined) } catch { this.#dropped += 1; return }
     if (this.#ended) throw this.#ended
     if (!address || this.#heard.has(address)) throw new Error("Gemini speech ingress must return a unique input-event address")
     if (this.#heard.size >= 2048) throw new Error("Gemini speech context bound exceeded")
     this.#heard.add(address)
-    this.#automatic = true
+    // The provider's turn belongs to the hearing's end: a passage promises no response of its own.
+    if (!passage) this.#automatic = true
   }
 
   #settle(items: readonly GenerationItem[], native: readonly NativeCall[]): void {

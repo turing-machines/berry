@@ -60,8 +60,11 @@ const fixture = async (models?: LiveModels, rootModel: Model = { generate: async
   const root = descriptor("root")
   const voiceSummary = descriptor("voice-summary")
   let calls!: VoiceCalls
+  let registry!: SessionRegistry
   const heads = new VolatileHead()
   const machine: Machine = new Machine({ memory, heads, resultBytes: 16_000,
+    // The machine hides the registry's own sessions from every view, as the composition has it hide them.
+    own: target => registry !== undefined && registry.hidden(target),
     tools: [new MessageTool(async (...args) => (await machine.send(...args)))],
     model: (target, registers) => calls.select(target, registers) ?? rootModel,
   })
@@ -69,8 +72,9 @@ const fixture = async (models?: LiveModels, rootModel: Model = { generate: async
   const world = new World(machine, { maxSteps: 100 })
   calls = new VoiceCalls(memory, world, voice, models)
   // The registry launches a call's summary from the record's own line once the call has ended with words in it.
-  const registry = new SessionRegistry(memory, () => world, { chat: "root", voice: "voice", summaries: { voice: voiceSummary } })
-  const summaries = () => world.sessionsView({ ended: true }).filter(session => session.name === "voice-summary").map(session => JSON.parse(new TextDecoder().decode(memory.get((readEvent(memory, session.sessid) as { argument: Address }).argument)!.data())) as { source: string; link: string; session?: string; transcript: string[] })
+  registry = new SessionRegistry(memory, () => world, { chat: "root", voice: "voice", summaries: { voice: voiceSummary } })
+  // The summaries as the record holds them: the view hides them, being the machine's own.
+  const summaries = () => world.sessions().slice(1).filter(session => { const origin = readEvent(memory, session.sessid); return origin.kind === "origin" && origin.target.equals(voiceSummary) }).map(session => JSON.parse(new TextDecoder().decode(memory.get((readEvent(memory, session.sessid) as { argument: Address }).argument)!.data())) as { source: string; link: string; session?: string; transcript: string[] })
   return { memory, world, calls, machine, heads, voice, summaries, registry }
 }
 
@@ -108,6 +112,27 @@ test("the person's words in a call wake the call alone: a fresh root that never 
     await call.close()
     for (let n = 0; n < 20; n++) await tick()
     assert.equal(rootTurns, 0, "nor by the call's end")
+  } finally { await f.world.shutdown() }
+})
+
+test("a passage of a hearing still going on is recorded on the call's line and wakes nobody; the hearing's end wakes the call", { timeout: 5000 }, async () => {
+  const sessions: TestLiveSession[] = []
+  const f = await fixture({ openLive: async (_name, options) => { const session = new TestLiveSession(options); sessions.push(session); return session } })
+  try {
+    const call = await f.calls.start({ model: "test", onEvent: () => {} })
+    await call.ready
+    await tick()
+    sessions[0]!.respond = async () => ({ items: [{ kind: "text", text: "Here is what I heard" }], finishReason: "yield" })
+    const turns = sessions[0]!.turns
+    const before = f.world.head
+    await sessions[0]!.options.onInput("The red team takes the third base and holds the ramp.", { passage: true })
+    for (let n = 0; n < 20; n++) await tick()
+    assert.ok(!f.world.head.equals(before), "the passage stands on the record")
+    assert.equal(sessions[0]!.turns, turns, "and asks nobody for an answer")
+    await sessions[0]!.options.onInput("What did they just do?")
+    for (let n = 0; n < 20; n++) await tick()
+    assert.ok(sessions[0]!.turns > turns, "the hearing's end wakes the call")
+    await call.close()
   } finally { await f.world.shutdown() }
 })
 

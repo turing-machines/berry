@@ -128,6 +128,7 @@ export abstract class MediaSocket<S extends MediaSession, R> {
       if (this.#closing) return
       if (event.kind === "end") { void this.close(event.error instanceof LiveFault ? event.error.code : event.error ? this.failureCode : undefined, !event.error); return }
       if (event.kind === "cut") { this.#earlyAudio = []; this.#earlyBytes = 0; peer.cut() }
+      if (event.kind === "caption") this.#send({ type: "caption", side: event.side, text: event.text })
       if (event.kind === "audio") {
         if (this.#configured) peer.write(event.data)
         else if (this.#earlyBytes + event.data.byteLength <= 1_048_576) {

@@ -3,6 +3,7 @@ import test from "node:test"
 import { setImmediate } from "node:timers/promises"
 import { CallClient, type CallState } from "../clients/app/src/call-client.ts"
 import type { CallMedia } from "../clients/app/src/call-media-port.ts"
+import { callCaptions } from "../clients/app/src/call-captions.ts"
 
 class Wire {
   readyState = 1
@@ -73,4 +74,24 @@ test("denied microphone is terminal and a later call can connect and hang up", a
   client.close()
   assert.equal(closed, 1)
   assert.equal(state.phase, "ended")
+})
+
+test("a call's captions stand under its session at once, give way when the record holds them, and end with the call", async () => {
+  const wire = new Wire()
+  let state!: CallState
+  const client = new CallClient("ws://test", { socket: async () => wire as unknown as WebSocket, media: async () => media(() => {}) }, value => { state = value })
+  await setImmediate()
+  wire.receive({ type: "available", models: ["voice"] })
+  await setImmediate()
+  wire.receive({ type: "ready", sessid: "sessid" })
+  wire.receive({ type: "caption", side: "heard", text: "What is on" })
+  wire.receive({ type: "caption", side: "said", text: "A map" })
+  assert.deepEqual(callCaptions.snapshot(), { sessid: "sessid", heard: "What is on", said: "A map" })
+  wire.receive({ type: "caption", side: "heard", text: "" })
+  assert.equal(callCaptions.snapshot().heard, "What is on", "the words stand until the feed shows the record's row")
+  callCaptions.recorded()
+  assert.deepEqual(callCaptions.snapshot(), { sessid: "sessid", heard: "", said: "A map" }, "only the side the record holds gives way")
+  assert.equal(state.phase, "active", "a caption is no fault")
+  client.close()
+  assert.deepEqual(callCaptions.snapshot(), { heard: "", said: "" })
 })

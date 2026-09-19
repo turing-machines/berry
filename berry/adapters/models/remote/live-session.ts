@@ -95,7 +95,7 @@ export class RemoteLiveSession implements LiveSession {
           if (this.#occurrences.size >= 4096) throw new Error("live input capacity exceeded")
           // Words the record refuses are dropped, never a hangup; the remote side keeps its own context of them.
           let address: string
-          try { address = await this.#options.onInput(message.text) } catch { return }
+          try { address = await this.#options.onInput(message.text, message.passage === true ? { passage: true } : undefined) } catch { return }
           if (this.#ended) return
           this.#occurrences.set(address, message.id)
         } else if (message.type === "event") {

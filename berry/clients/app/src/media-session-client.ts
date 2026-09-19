@@ -42,6 +42,8 @@ export abstract class MediaSessionClient<State extends MediaSessionState = Media
   protected abstract start(offer: Record<string, any>): Promise<void>
   /** What the ready line says beyond readiness. */
   protected abstract ready(message: Record<string, any>): void
+  /** A side's words the record does not hold yet; a kind that shows none lets them pass. */
+  protected caption(_side: "heard" | "said", _text: string): void {}
   /** The person's words for a code the machine ended the session with. */
   protected abstract words(code: string): string
   /** The person's words when nothing answered in time, and when the microphone is denied. */
@@ -83,6 +85,8 @@ export abstract class MediaSessionClient<State extends MediaSessionState = Media
           this.#reporting = setInterval(() => {
             void this.#media?.stats?.().then(stats => { if (!this.#ended && Object.keys(stats).length) this.send({ type: "stats", ...stats }) }).catch(() => {})
           }, 10_000)
+        } else if (message.type === "caption") {
+          if ((message.side === "heard" || message.side === "said") && typeof message.text === "string") this.caption(message.side, message.text)
         } else if (message.type === "ended") this.close(message.code ? this.words(message.code) : undefined)
         else throw new Error("Unexpected response")
       } catch (error) { this.close(this.error(error)) }
