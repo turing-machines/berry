@@ -96,7 +96,7 @@ const past = (what: string, size: number, name: string, limit: number, road: str
 
 /** Admission of a whole tree is decided before its first Block: a refused tree leaves no trace. act names the tool's
  * act on the tree ("import_directory copies every file under x into memory"); at is the entry being admitted. */
-const admit = (value: FileValue, limits: FileLimits, act: string, at: string, state = { bytes: 0, entries: 0 }, depth = 0): void => {
+export const admit = (value: FileValue, limits: FileLimits, act: string, at: string, state = { bytes: 0, entries: 0 }, depth = 0): void => {
   if (depth > limits.depth) throw new Error(`${act} and the tree is deeper than ${limits.depth} levels at ${at}. ${LISTING_ROAD}`)
   if (value.kind === "file") {
     state.bytes += value.size
@@ -114,7 +114,8 @@ const admit = (value: FileValue, limits: FileLimits, act: string, at: string, st
   }
 }
 
-const manifest = async (value: FileValue, memory: Memory): Promise<Address> => {
+/** A file as its bytes, a directory as its immutable graph: what import_directory returns and a published site stands on. */
+export const manifest = async (value: FileValue, memory: Memory): Promise<Address> => {
   if (value.kind === "file") return memory.append(await fileBytes(value), [])
   const children: { name: string; kind: FileValue["kind"]; address: Address }[] = []
   for (const { name, value: child } of [...value.entries].sort((left, right) => compareText(left.name, right.name))) {
@@ -452,7 +453,7 @@ const fileTool = (definition: ToolDefinition, execute: Tool["execute"], window?:
 const NEAREST_NAMED = 12
 /** A refusal for an absent path names what stands nearest to it, as edit_file quotes the closest lines: the entries
  * of its directory, those sharing its name's beginning first, so the retry is a copy of a name that stands. */
-const absent = async (files: Files, path: string): Promise<string> => {
+export const absent = async (files: Files, path: string): Promise<string> => {
   const cut = path.lastIndexOf("/")
   const directory = cut > 0 ? path.slice(0, cut) : cut === 0 ? "/" : "."
   const held = await files.read(directory)

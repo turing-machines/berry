@@ -14,6 +14,8 @@ import { evalValue } from "../scripts/eval-value.ts"
 import { jsonText } from "../utils/json.ts"
 
 const triage = `---
+model:
+  class: classifier
 name: triage
 description: Decide how a support message is handled.
 parameters:
@@ -22,8 +24,6 @@ parameters:
   properties:
     message: {type: string}
   required: [message]
-model:
-  class: classifier
 questions:
   urgent:
     type: noul
@@ -54,7 +54,7 @@ test("a program that classifies is a seed definition: its questions are its fron
   assert.throws(() => parseSourceBlock(triage.replace("questions:", "tools: [load]\nquestions:"), "triage.md"), /the classifier class and tools exclude each other/)
   assert.throws(() => parseSourceBlock(triage.replace("questions:", "session: true\nquestions:"), "triage.md"), /the classifier class and session exclude each other/)
   assert.throws(() => parseSourceBlock(triage.replace("type: noul", "type: guess"), "triage.md"), /noul, choice or score/)
-  assert.throws(() => parseSourceBlock(triage.replace("model:\n  class: classifier\n", ""), "triage.md"), /say model: \{class: classifier\}/, "the class is declared, never inferred from the questions")
+  assert.throws(() => parseSourceBlock(triage.replace("  class: classifier\n", "  class: generation\n"), "triage.md"), /say model: \{class: classifier\}/, "the class is declared, never inferred from the questions")
   assert.throws(() => parseSourceBlock(triage.replace("  class: classifier\n", "  class: generation\n"), "triage.md"), /is of the classifier class/)
   assert.throws(() => parseSourceBlock(triage.replace("  class: classifier\n", "  class: classifier\n  effort: low\n"), "triage.md"), /effort: a parameter of generation/)
   assert.throws(() => parseSourceBlock(triage.replace("  class: classifier\n", "  class: classifier\n  role: bad role\n"), "triage.md"), /model\.role/)
@@ -83,6 +83,8 @@ test("a decision frame's model asks the program's questions over the frame's arg
 
 test("a caller invokes the program as any routine, the child frame decides in one generation and returns the answers as its result", async () => {
   const main = `---
+model:
+  class: generation
 name: main
 description: The root.
 tools: [triage]

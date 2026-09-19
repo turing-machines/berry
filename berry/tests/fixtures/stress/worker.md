@@ -1,4 +1,6 @@
 ---
+model:
+  class: generation
 name: worker
 description: Load one ledger partition, filter eligible rows, and compute its revenue in integer cents.
 parameters:

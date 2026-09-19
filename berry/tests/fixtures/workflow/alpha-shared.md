@@ -1,4 +1,6 @@
 ---
+model:
+  class: generation
 name: alpha_shared
 description: Verify the shared alpha evidence.
 parameters:

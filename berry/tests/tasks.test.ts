@@ -251,11 +251,12 @@ test("the machine routes a request at the task's door: words that go on with a r
     if (turn.name === "task") {
       // A task's request rides in its argument, the words it hears in its messages.
       const heard = `${turn.context.argument?.text ?? ""} ${words(turn.context)}`
-      // The flights task waits for words after its first step, ends once it hears the morning condition, and a
-      // continuation of it answers the baggage request; the Porto task answers at once.
+      // The flights task stores a screen at its first step and waits for words, ends once it hears the morning
+      // condition, and a continuation of it answers the baggage request; the Porto task answers at once.
       if (/Porto/.test(heard)) return ScriptedModel.say("Porto: 19 degrees, overcast")
       if (/baggage/.test(heard)) return ScriptedModel.say("Baggage: 25 EUR on FR, included on TP")
       if (/Only morning/.test(heard)) return ScriptedModel.say("Morning flights: TP 1234 06:40, TP 1240 09:15")
+      if (!/Lisbon board/.test(heard)) return ScriptedModel.call("store", { value: { title: "Lisbon board", url: "https://example.com/lisbon" } })
       return parked
     }
     return parked
@@ -268,6 +269,7 @@ test("the machine routes a request at the task's door: words that go on with a r
   await stage("the flights task", () => f.world.sessionsView().some(session => session.name === "task"))
   const flights = f.world.sessionsView().find(session => session.name === "task")!
   assert.equal(flights.request, "Find flights to Lisbon this Friday")
+  await stage("the stored screen", () => f.world.sessionsView().some(session => session.sessid.equals(flights.sessid) && session.made !== undefined && !session.busy))
   // A condition on the running search: the machine continues it, the flights task hears it on its line, no new session.
   await f.say("Only morning departures, please.")
   await stage("the continued words", () => f.world.compile(flights.sessid).messages.some(message => message.role === "user" && message.origin?.via === "host:task"))
@@ -277,6 +279,10 @@ test("the machine routes a request at the task's door: words that go on with a r
   assert.deepEqual(asks, ["Only morning departures, please. asked-morning @ first=Find flights to Lisbon this Friday"], "asked once, the one candidate under the first slot")
   const receipt = f.turns.filter(turn => turn.name === "chat").at(-1)!
   assert.match(words(receipt.context), /\\"continued\\":true/, "the receipt says the request joined a session")
+  // The receipt says what stands where the words went, as the one view reads that session: the line that asked has
+  // something true to say of the task, never a bare `continued`.
+  const joined = machineValues(receipt.context).flatMap(value => isJsonObject(value) && isJsonObject(value["result"]) && isJsonObject(value["result"]["value"]) && value["result"]["value"]["continued"] === true ? [value["result"]["value"]] : []).at(-1)!
+  assert.deepEqual({ state: joined["state"], doing: joined["doing"], made: joined["made"] }, { state: "waiting for input", doing: "calling store", made: ["screen: Lisbon board"] })
   await stage("the first ending", () => f.delivered().length === 1)
   assert.match(text(f.delivered()[0]!), /Morning flights/)
   // Another subject: the routing says new, and the request is a task of its own.

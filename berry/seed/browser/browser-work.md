@@ -1,4 +1,6 @@
 ---
+model:
+  class: generation
 name: browser-work
 description: "Operate this machine's visible browser through Playwright MCP: navigate, click, scroll, read pages and capture evidence."
 tools:

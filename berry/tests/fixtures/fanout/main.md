@@ -1,4 +1,6 @@
 ---
+model:
+  class: generation
 name: main
 description: Launch ten independent jobs on the same worker context and collect their results.
 parameters:

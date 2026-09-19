@@ -1,4 +1,6 @@
 ---
+model:
+  class: generation
 name: voice-summary
 description: Summarize one finished voice call with Berry from its transcript.
 parameters:
@@ -19,7 +21,7 @@ parameters:
       type: array
       items:
         type: string
-      description: the call as lines in order, `you` for the person and `Berry` for its own spoken replies
+      description: the call as lines in order, `you` for the person, `Berry` for its own spoken replies, `heard` for what was heard and got no answer
     unread:
       type: string
       description: where the transcript was cut when it did not fit; absent when it is whole
@@ -28,7 +30,10 @@ parameters:
       description: the link target the summary opens with, to copy exactly
 ---
 The argument carries the call as `transcript` lines in the order they were
-spoken: `you` is the person, `Berry` its own spoken replies. When `unread` is
+spoken: `you` is the person, `Berry` its own spoken replies. A `heard` line was
+heard during the call and got no answer: sound in the room, other people's
+talk, or words whose answer was cut short. It is not what the person asked of
+Berry: leave it out unless the lines around it show the person meant it. When `unread` is
 present the transcript was cut there: summarize the lines given and say where
 the unread part begins. Read nothing else: the transcript is the call as it
 was spoken, and `source` and `session` are only what the link opens.

@@ -1,4 +1,6 @@
 ---
+model:
+  class: generation
 name: main
 description: Compute a factorial by recursively calling this same context through its supplied Address.
 parameters:

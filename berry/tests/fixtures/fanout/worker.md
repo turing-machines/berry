@@ -1,4 +1,6 @@
 ---
+model:
+  class: generation
 name: worker
 description: Independently square the number in one assigned job and return its identified result.
 parameters:

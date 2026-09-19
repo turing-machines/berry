@@ -1,4 +1,6 @@
 ---
+model:
+  class: generation
 name: document-work
 description: Read attached PDFs and other documents when native content is unavailable, or extract selected pages, tables and text on the attached computer.
 tools:

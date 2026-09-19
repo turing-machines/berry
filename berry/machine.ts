@@ -16,7 +16,7 @@ import { reference } from "./processor/references.ts"
 import { appendContent, decodeContent, eventReader, inputOptions, invocationAt, isInvocation, readEvent, requestId, type EventReader, type InputOptions } from "./processor/record.ts"
 import { REFERENCE_PREFIX } from "./utils/reference-text.ts"
 import { contextDescriptorAt, programClass, readContextDescriptor } from "./processor/context-descriptor.ts"
-import { sessionCancelled, sessionDoing, sessionHeard, sessionHolds, sessionRequest, type Cancellation } from "./processor/session-view.ts"
+import { sessionCancelled, sessionDoing, sessionHeard, sessionHolds, sessionMade, sessionRequest, type Cancellation } from "./processor/session-view.ts"
 import { contextBytes, mediaBytes } from "./processor/context-size.ts"
 import { binaryMediaType } from "./utils/media.ts"
 
@@ -82,10 +82,17 @@ export type RoutingAsk = Readonly<{ line: Address; program: string; request: str
 export type SessionView = Readonly<{ sessid: Address; head: Address; name: string; status: "terminal" | "waiting" | "ready"; busy: boolean; request?: string; launcher?: Address; launchedBy?: string; doing?: string
   /** What the session's calls were about, newest first, each `tool: subject`: its searches, pages, files, asks. */
   holds?: readonly string[]
+  /** What it made, newest first: the files it wrote, each by its path, and the screens it stored. */
+  made?: readonly string[]
   /** The words it heard after its launch, newest first: refinements and answers. */
   heard?: readonly string[]
   /** The session ended interrupted, by the person or by a line on their word, never with a result. */
   cancelled?: Cancellation }>
+
+/** A session's standing as a line reads it, in its observation and in the receipt of a request routed into the
+ * session alike: whether it works, what it is at, what it made and what it holds. */
+const sessionStanding = (session: SessionView): Readonly<Record<string, Json>> => ({ state: session.busy ? "working" : session.status === "terminal" ? "ended" : session.status === "waiting" ? "waiting for input" : "idle",
+  ...(session.doing === undefined ? {} : { doing: session.doing }), ...(session.made === undefined ? {} : { made: [...session.made] }), ...(session.holds === undefined ? {} : { holds: [...session.holds] }) })
 
 export type MachineOptions = Readonly<{
   memory: Memory
@@ -445,10 +452,12 @@ export class Machine {
       const doing = sessionDoing(this.#memory, session.head, read)
       const cancelled = status === "terminal" ? sessionCancelled(this.#memory, session.head, read) : undefined
       // The root's own line is the conversation: what it holds and heard is its window, never a view's.
-      const holds = views.length === 0 ? [] : sessionHolds(this.#memory, session.head, read)
-      const heard = views.length === 0 ? [] : sessionHeard(this.#memory, session.head, read)
+      const conversation = session.sessid.equals(root.registers.sessid)
+      const holds = conversation ? [] : sessionHolds(this.#memory, session.head, read)
+      const made = conversation ? [] : sessionMade(this.#memory, session.head, read)
+      const heard = conversation ? [] : sessionHeard(this.#memory, session.head, read)
       views.push({ sessid: session.sessid, head: session.head, name, status, busy: this.working(session.sessid, read), ...(request === undefined ? {} : { request }),
-        ...(launcher === undefined ? {} : { launcher }), ...(launchedBy === undefined ? {} : { launchedBy }), ...(doing === undefined ? {} : { doing }), ...(holds.length === 0 ? {} : { holds }), ...(heard.length === 0 ? {} : { heard }), ...(cancelled === undefined ? {} : { cancelled }) })
+        ...(launcher === undefined ? {} : { launcher }), ...(launchedBy === undefined ? {} : { launchedBy }), ...(doing === undefined ? {} : { doing }), ...(holds.length === 0 ? {} : { holds }), ...(made.length === 0 ? {} : { made }), ...(heard.length === 0 ? {} : { heard }), ...(cancelled === undefined ? {} : { cancelled }) })
       if (views.length >= 33) break
     }
     return views
@@ -502,7 +511,11 @@ export class Machine {
         if (route !== undefined && route.state.status !== "terminal" && this.#executors.get(sessid.toString())?.controller.signal.aborted !== true) {
           const delivered = this.#processor.input(route.state.registers.head, [{ kind: "text", text: continued.request }], { origin: { via: ROUTED_VIA, from: reference(identity) } })
           head = this.#tree.replace(route, delivered)
-          const receipt = appendValue(this.#memory, { sessid: reference(sessid), continued: true, ...(sessid.equals(continued.session) ? {} : { continues: reference(continued.session) }) })
+          // The receipt says where the words went and what stands there, as the one view reads the session the
+          // request goes on with: a bare `continued` left the line that asked nothing true to say of the task (phone
+          // call 2026-09-19).
+          const stands = this.sessionsView({ ended: true }).find(view => view.sessid.equals(continued.session))
+          const receipt = appendValue(this.#memory, { sessid: reference(sessid), continued: true, ...(sessid.equals(continued.session) ? {} : { continues: reference(continued.session) }), ...(stands === undefined ? {} : sessionStanding(stands)) })
           const sender = this.#tree.locate(head, identity)!
           head = this.#tree.replace(sender, this.#processor.result(sender.state.registers.head, invocation.request, invocation.slot, receipt))
           await this.#commit(head, "result")
@@ -1264,10 +1277,9 @@ export class Machine {
               // waits, whether this line launched it and what it is at now, so a word that goes on with a task finds
               // its session by its request, never by a guess.
               ...(beside.length === 0 ? {} : { sessions: beside.map(session => ({ sessid: reference(session.sessid), name: session.name,
-                ...(session.request === undefined ? {} : { request: session.request }), state: session.busy ? "working" : session.status === "waiting" ? "waiting for input" : "idle",
+                ...(session.request === undefined ? {} : { request: session.request }),
                 ...(session.launcher !== undefined && session.launcher.equals(state.registers.sessid) ? { mine: true } : session.launchedBy === undefined ? {} : { launchedBy: session.launchedBy }),
-                ...(session.doing === undefined ? {} : { doing: session.doing }), ...(session.holds === undefined ? {} : { holds: session.holds }),
-                ...(session.heard === undefined ? {} : { heard: session.heard }) })) }),
+                ...sessionStanding(session), ...(session.heard === undefined ? {} : { heard: session.heard }) })) }),
               currentGenerationIncluded: true,
               context: { projectionBytes: contextBytes(state.compiled.context), mediaBytes: mediaBytes(state.compiled.context), limitBytes, pressure: this.#contextPressure, observationIncluded: false, ...windowFill(this.#memory, state.registers.head, this.#contextTokens?.(state.compiled.target, state.registers), read) },
             }), edgeSet(beside.map(session => session.sessid)))

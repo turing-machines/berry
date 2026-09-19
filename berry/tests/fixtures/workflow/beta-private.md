@@ -1,4 +1,6 @@
 ---
+model:
+  class: generation
 name: beta_private
 description: Verify the private beta evidence.
 parameters:

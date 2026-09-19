@@ -68,7 +68,8 @@ export type Generation = Readonly<{
   finishReason: FinishReason
   continuation?: Continuation
   usage?: Usage
-  /** With finishReason limit: what the output limit cut, stated for the rejection that teaches. */
+  /** With finishReason limit: what the output limit cut, stated for the rejection that teaches; or why the machine
+   * refused the words before their admission (a link to a page that does not stand), which rest as a cut's do. */
   limit?: string
   /** The limit's code beside its words: the provider's incomplete reason (max_output_tokens), the adapter's walls
    * (reasoning_wall, generation_wall) or the cut call (argument_cut); the record keeps it, so a fold or a replay reads
@@ -80,6 +81,10 @@ export type Generation = Readonly<{
   hidden?: string
   /** Bounded incomplete output bytes, for inspection only. They are never call operands or native replay. */
   draft?: Uint8Array
+  /** What the machine made of these words before their admission, never a model's or an adapter's to set: the
+   * addresses of the Blocks it stored for them (a page published from the link that names its workspace path), which
+   * the words may name though no window showed them. */
+  made?: readonly string[]
 }>
 
 export type MessagePart =

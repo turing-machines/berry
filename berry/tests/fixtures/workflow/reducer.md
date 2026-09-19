@@ -1,4 +1,6 @@
 ---
+model:
+  class: generation
 name: reducer
 description: Reduce verified branch results.
 parameters:

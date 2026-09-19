@@ -1,4 +1,6 @@
 ---
+model:
+  class: generation
 name: counterexample
 description: >-
   Challenge a candidate that passes examples but claims general correctness.

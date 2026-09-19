@@ -678,7 +678,7 @@ test("a generation that carried nothing is a rejection that teaches, not an empt
 
 test("stop hands off visible artifact references and never grants a hidden address", async () => {
   const memory = volatileMemory()
-  const source = memory.append(bytes("---\nname: main\ndescription: descriptor\nparameters: {type: object}\ntools: []\n---\nDESCRIPTOR"), [])
+  const source = memory.append(bytes("---\nmodel:\n  class: generation\nname: main\ndescription: descriptor\nparameters: {type: object}\ntools: []\n---\nDESCRIPTOR"), [])
   const build = new Build({ sources: 8, bytes: 10000 })
   const compiler = descriptor(memory, "compiler", `COMPILER ${reference(source)}`, [toolDefinitionAddress(memory, build.definition)], [source])
   const payload = argument(memory, "payload")

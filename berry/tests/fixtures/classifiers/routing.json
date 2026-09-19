@@ -737,6 +737,9 @@
             "request": "Write a one-page summary of the quarterly sales spreadsheet",
             "status": "ended",
             "doing": "ended: The summary is saved as sales-summary.md, four sections.",
+            "made": [
+              "sales-summary.md"
+            ],
             "holds": [
               "write_file: sales-summary.md",
               "read_file: sales-q3.xlsx"
@@ -747,6 +750,9 @@
             "request": "Compare three 14-inch laptops under 1500 euros in a table",
             "status": "ended",
             "doing": "ended: The table is saved as laptops.md with prices and battery life.",
+            "made": [
+              "laptops.md"
+            ],
             "holds": [
               "write_file: laptops.md",
               "web_search: 14 inch laptops under 1500 euros review"
@@ -772,6 +778,9 @@
             "request": "Compare three 14-inch laptops under 1500 euros in a table",
             "status": "ended",
             "doing": "ended: The table is saved as laptops.md with prices and battery life.",
+            "made": [
+              "laptops.md"
+            ],
             "holds": [
               "write_file: laptops.md",
               "web_search: 14 inch laptops under 1500 euros review"
@@ -782,6 +791,9 @@
             "request": "Write a one-page summary of the quarterly sales spreadsheet",
             "status": "ended",
             "doing": "ended: The summary is saved as sales-summary.md, four sections.",
+            "made": [
+              "sales-summary.md"
+            ],
             "holds": [
               "write_file: sales-summary.md",
               "read_file: sales-q3.xlsx"

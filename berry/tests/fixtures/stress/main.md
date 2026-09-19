@@ -1,4 +1,6 @@
 ---
+model:
+  class: generation
 name: main
 description: Dispatch all supplied ledger partitions concurrently to instances of one worker, then aggregate their results.
 parameters:

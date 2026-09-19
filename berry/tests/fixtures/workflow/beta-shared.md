@@ -1,4 +1,6 @@
 ---
+model:
+  class: generation
 name: beta_shared
 description: Verify the shared beta evidence.
 parameters:

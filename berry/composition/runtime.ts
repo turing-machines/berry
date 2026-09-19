@@ -64,6 +64,7 @@ import { ComputerTools } from "../world/computer-tools.ts"
 import { Mcp } from "../world/mcp.ts"
 import { Workspace } from "../world/workspace.ts"
 import { FileTools, type Files } from "../world/files.ts"
+import { Pages } from "../world/pages.ts"
 import { World } from "../world/world.ts"
 import { Build } from "./build.ts"
 import { pace, walls, wallsInARow, reserveOf } from "./governor.ts"
@@ -77,6 +78,13 @@ import type { Computer } from "../world/computer.ts"
 import { pdfText } from "../adapters/documents/pdf-text.ts"
 
 const ROOT = join(import.meta.dirname, "..")
+
+/** The call that attaches the pinned Playwright server to the page, made with the connection: the server connects to
+ * its endpoint and reads the pages there on a tab tool's first call alone, and a tool that takes the current tab as it
+ * finds it, `browser_wait_for` among them, called first answers "No open pages available" with the page standing
+ * (hosted 2026-09-19: the receipt said connected, the wait called after it found no page; a process browser on this
+ * computer answers the same). Listing the tabs reads them and changes nothing; the receipt then says driving. */
+export const BROWSER_ATTACH = { tool: "browser_tabs", args: { action: "list" } } as const
 
 /** One step of a deployment's prelude: a skill of the seed read by its name, or a tool called by the name the window
  * offers once the steps before it have landed. */
@@ -119,6 +127,7 @@ class Runtime {
   readonly world: World
   readonly timers: Timers
   readonly recordings: Recordings
+  readonly pages: Pages
   #recall: SemanticIndex | undefined
   get recall(): SemanticIndex {
     if (!this.#recall) throw new Error("Recall index is not ready; use load or history by address meanwhile")
@@ -219,7 +228,7 @@ class Runtime {
       ? `$env:BERRY_NODE $env:BERRY_BROWSER_SERVER --cdp-endpoint '${driver}' --output-dir .`
       : `"$BERRY_NODE" "$BERRY_BROWSER_SERVER" --cdp-endpoint '${driver}' --output-dir .`
     const automation = {
-      connect: (driver: string, memory: Memory, invocation: ToolInvocation, signal?: AbortSignal) => this.mcp.connect(memory, requestId(invocation.request, invocation.slot), browserServer(driver), "browser", undefined, signal),
+      connect: (driver: string, memory: Memory, invocation: ToolInvocation, signal?: AbortSignal) => this.mcp.connect(memory, requestId(invocation.request, invocation.slot), browserServer(driver), "browser", undefined, signal, { first: BROWSER_ATTACH }),
       disconnect: (connection: string) => this.mcp.disconnect(connection),
     }
     this.browsers = new Browsers({ ...displayOptions, door: browserDoor.href.replace(/\/$/, ""), automation,
@@ -343,6 +352,8 @@ class Runtime {
       entries: fileEntries,
       depth: fileDepth,
     }, worldFiles, { pdf: pdfText })
+    // A page is published by the link that names its path, through the same file port and bounds as the file tools.
+    this.pages = new Pages(files, memory, { bytes: fileBytes, entries: fileEntries, depth: fileDepth })
     this.timers = new Timers(memory, () => this.world, {
       now: Date.now,
       later: displayOptions.later,
@@ -459,7 +470,9 @@ class Runtime {
             characters: generation.items.reduce((sum, item) => item.kind === "text" ? sum + item.text.length : sum, 0),
             calls: generation.items.flatMap(item => item.kind === "call" ? [item.tool] : []), finish: generation.finishReason,
             ...(generation.usage === undefined ? {} : { usage: generation.usage }) })
-          return guardGeneration(redactor, generation)
+          // Words that end a turn publish the pages they link before they are admitted; a call's words were spoken,
+          // so nothing of them is rewritten or refused.
+          return live === undefined ? this.pages.publish(guardGeneration(redactor, generation)) : guardGeneration(redactor, generation)
         } }
       },
       // The shown part of a result: above the receipt's inline bound with its own escaping, so an inline stream is never cut a second time.
@@ -781,6 +794,7 @@ export class Composition {
   get door(): string { return this.#current.door }
   get world(): World { return this.#current.world }
   get browsers(): Browsers { return this.#current.browsers }
+  get pages(): Pages { return this.#current.pages }
   get casts(): Casts { return this.#current.casts }
   /** The machine's MCP connections, made by the model or by a page opening. */
   get mcp(): Mcp { return this.#current.mcp }

@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto"
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { tmpdir } from "node:os"
-import { Composition } from "../composition/runtime.ts"
+import { BROWSER_ATTACH, Composition } from "../composition/runtime.ts"
 import { BerryServer } from "../server/server.ts"
 import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import { FileSystem } from "../adapters/computer/file-system.ts"
@@ -124,7 +124,12 @@ test("a process browser serves the same CDP page and cast without Desktop", { sk
     "--cdp-endpoint", `${base.replace("http", "ws")}/browser/${session.driveToken}/drive`, "--output-dir", root], root)
   t.after(() => mcp.close())
   await mcp.start()
+  // The pinned server reads its pages on a tab tool's first call alone: the composition attaches it with the
+  // connection, so a tool that takes the current tab as it finds it, called first, finds the page.
+  assert.equal(jsonObject(await mcp.execute(JSON.stringify({ id: 0, timeoutMs: 5000, ...BROWSER_ATTACH })), "attach result")["ok"], true)
+  assert.equal(session.snapshot().driving, true, "the attached server drives the page")
   for (const [index, call] of [
+    { tool: "browser_wait_for", args: { time: 0.1 } },
     { tool: "browser_snapshot", args: { filename: "snapshot.md" } },
     { tool: "browser_evaluate", args: { function: "() => ({title: document.title, note: document.querySelector('input').value})", filename: "dataset.json" } },
     { tool: "browser_take_screenshot", args: { filename: "evidence.png" } },

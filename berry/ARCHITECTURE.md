@@ -3289,7 +3289,18 @@ semantics; a journal-only attachment never pretends to recover a writable PTY.
 Screens are an application protocol over ordinary values, read by `Screens`
 in server/screen.ts. A descriptor is canonical JSON `{title, content, mediaType}`
 with content a reference carried by an edge, or `{title, url}` for a live HTTP(S)
-application. The ordinary store operation constructs it. An assistant link
+application. The ordinary store operation constructs it, and for an HTML page
+the machine constructs it itself: words that end a turn and link a workspace
+path, `[Name](dir/index.html)`, pass `Pages.publish` (world/pages.ts) at the
+composition's model door before admission, which reads the file through the
+file port (its directory, when an index.html names files standing beside it),
+stores the descriptor titled by the link's name, spells the link as
+`screen:sha256:<descriptor>` and carries the address as `Generation.made`, the
+one way words name a Block no window showed; a path where no page stands
+refuses the generation as a cut does, its reason naming the path.
+`GET /workspace/<path>` makes the same screen of the file as it stands and
+redirects to it, so a page is looked at under its sandbox before any words
+publish it, and nothing mutable is served. An assistant link
 `screen:sha256:<descriptor>` publishes it; the selected root line's latest
 publication per title determines the Screens list, independently of Context base.
 Opening a historical link selects its exact version. History does not execute

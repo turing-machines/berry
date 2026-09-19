@@ -1,4 +1,6 @@
 ---
+model:
+  class: classifier
 name: speaking
 description: Classify words the machine holds for a call, whether they should be spoken now or wait for a pause in the people's own talk. Call with the held words, what kind of ending they are, the recent exchange on the call and the silence since the last word; the answers say whether to speak now and how urgent the words are.
 parameters:
@@ -28,8 +30,6 @@ parameters:
       type: number
       description: Milliseconds since the last word on the call.
   required: [words, kind, transcript, silence_ms]
-model:
-  class: classifier
 questions:
   now:
     type: noul

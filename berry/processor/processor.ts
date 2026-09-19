@@ -386,6 +386,7 @@ export class Processor {
     let continuation: Readonly<{ continuation?: Data }> = {}
     let notes: Address | undefined
     const draft = generation.draft === undefined ? undefined : this.#memory.append(generation.draft, [])
+    const visible = generation.made === undefined ? compiled.context : { ...compiled.context, addresses: [...compiled.context.addresses, ...generation.made] }
     try {
       if (generation.finishReason === "yield" && (generation.limit !== undefined || generation.draft !== undefined || compiled.lastGeneration)) throw new Error("yield requires an open invocation with no incomplete generation")
       if (draft !== undefined && (generation.limit === undefined || generation.finishReason === "stop")) throw new Error("incomplete draft requires a cut generation, never an accepted answer")
@@ -396,9 +397,10 @@ export class Processor {
           const text = bareContent(item.text)
           if (text.trim() === "") return []
           // Every accepted message now stands as Content with bound references, including words beside a call.
-          // Reject invented references before appending that Content, so a proposal cannot fault the machine.
-          for (const token of spokenReferences(text)) visibleAddress(compiled.context, token, "content", (address) => this.#memory.get(address) !== undefined)
-          return [{ kind: "text", text: canonicalized(compiled.context.addresses, text) }]
+          // Reject invented references before appending that Content, so a proposal cannot fault the machine. What
+          // the machine itself made of these words before their admission stands beside the window.
+          for (const token of spokenReferences(text)) visibleAddress(visible, token, "content", (address) => this.#memory.get(address) !== undefined)
+          return [{ kind: "text", text: canonicalized(visible.addresses, text) }]
         }
         if (item.kind === "data") {
           return [{ kind: "data", address: this.#memory.append(item.data, []), mediaType: mediaType(item.mediaType) }]

@@ -1,0 +1,152 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { tmpdir } from "node:os"
+import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
+import { Address } from "../memory/address.ts"
+import { Composition, BerryServer, ModelCatalog, type Generation } from "../public.ts"
+import { ScriptedModel } from "../adapters/models/scripted-model.ts"
+import { contextDescriptorData } from "../processor/context-descriptor.ts"
+import { appendValue } from "../processor/invocation.ts"
+import { Processor } from "../processor/processor.ts"
+import { decodeContent, readEvent } from "../processor/record.ts"
+import { reference } from "../processor/references.ts"
+import { Screens } from "../server/screen.ts"
+import { decodeUtf8, encodeUtf8 } from "../utils/utf8.ts"
+import type { Files, FileValue } from "../world/files.ts"
+import { ABSENT_PAGE_CAUSE, Pages } from "../world/pages.ts"
+
+/** A workspace held in memory: paths to bytes, read as the file port reads them, a directory as its tree. */
+class TreeFiles implements Files {
+  readonly #held: ReadonlyMap<string, string>
+  reads: string[] = []
+  constructor(held: Readonly<Record<string, string>>) { this.#held = new Map(Object.entries(held)) }
+  read(path: string): FileValue | undefined {
+    this.reads.push(path)
+    const at = path === "." ? "" : `${path.replace(/\/$/, "")}/`
+    const exact = this.#held.get(path)
+    if (exact !== undefined) { const bytes = encodeUtf8(exact); return { kind: "file", size: bytes.length, read: () => bytes } }
+    const names = [...new Set([...this.#held.keys()].filter(name => name.startsWith(at)).map(name => name.slice(at.length).split("/")[0]!))]
+    return names.length === 0 ? undefined : { kind: "directory", entries: names.sort().map(name => ({ name, value: this.read(`${at}${name}`)! })) }
+  }
+  write(): void { throw new Error("a published page writes nothing") }
+}
+
+const limits = { bytes: 1_000_000, entries: 64, depth: 8 }
+const said = (text: string): Generation => ({ items: [{ kind: "text", text }], finishReason: "stop" })
+const words = (generation: Generation): string => generation.items.flatMap(item => item.kind === "text" ? [item.text] : []).join("")
+
+test("a page is published by the link that names its path: the machine stores the screen, titled by the link, and the link names it", async () => {
+  const memory = volatileMemory()
+  const files = new TreeFiles({ "lighthouse-tour/index.html": "<!doctype html><h1>Lighthouse tour</h1><a href=\"https://example.com/map\">Map</a>" })
+  const admitted = await new Pages(files, memory, limits).publish(said("Here it is: [**Lighthouse tour**](lighthouse-tour/index.html), and again [**Lighthouse tour**](./lighthouse-tour/index.html)."))
+  assert.equal(admitted.finishReason, "stop")
+  assert.equal(admitted.made?.length, 1, "one page named twice is one screen")
+  const address = admitted.made![0]!
+  assert.equal(words(admitted), `Here it is: [**Lighthouse tour**](screen:sha256:${address}), and again [**Lighthouse tour**](screen:sha256:${address}).`)
+  const screens = new Screens({ read: at => memory.get(at) })
+  const screen = screens.resolve(Address.parse(address))
+  assert.deepEqual({ kind: screen.kind, title: screen.title }, { kind: "page", title: "Lighthouse tour" })
+  assert.match(decodeUtf8(screens.frame(screen)), /<h1>Lighthouse tour<\/h1>/)
+  assert.deepEqual(files.reads, ["lighthouse-tour/index.html"], "a page that names nothing beside it never walks its directory")
+})
+
+test("an index.html that names files standing beside it is published as its directory", async () => {
+  const memory = volatileMemory()
+  const files = new TreeFiles({ "dist/index.html": "<!doctype html><link rel=stylesheet href=\"./assets/site.css\"><script src='app.js'></script>", "dist/app.js": "document.title = 'Ledger'", "dist/assets/site.css": "body{margin:0}", "notes.txt": "not part of the site" })
+  const admitted = await new Pages(files, memory, limits).publish(said("[Ledger](dist/index.html)"))
+  const screens = new Screens({ read: at => memory.get(at) })
+  const screen = screens.resolve(Address.parse(admitted.made![0]!))
+  assert.deepEqual({ kind: screen.kind, title: screen.title }, { kind: "site", title: "Ledger" })
+  assert.equal(decodeUtf8(screens.asset(screen, ["assets", "site.css"]).data), "body{margin:0}")
+  assert.equal(screens.asset(screen, ["app.js"]).mediaType, "text/javascript")
+  assert.throws(() => screens.asset(screen, ["notes.txt"]), /absent/, "the site is the page's own directory, never the workspace")
+})
+
+test("a link to a page that does not stand refuses the words whole, in words that name the path and what stands nearest", async () => {
+  const memory = volatileMemory()
+  const pages = new Pages(new TreeFiles({ "tides/index.html": "<!doctype html><p>Tides</p>" }), memory, limits)
+  const refused = await pages.publish({ ...said("The site is ready and published: [Tide table](tides/table.html)"), usage: { input: 10, output: 5 } })
+  assert.equal(refused.finishReason, "limit")
+  assert.equal(refused.cause, ABSENT_PAGE_CAUSE)
+  assert.match(refused.limit!, /\[Tide table\]\(tides\/table\.html\) names no page that can be published/)
+  assert.match(refused.limit!, /tides\/table\.html; tides holds index\.html/)
+  assert.equal(words(refused), "The site is ready and published: [Tide table](tides/table.html)", "the words rest as they were said")
+  assert.deepEqual(refused.usage, { input: 10, output: 5 })
+  assert.equal(refused.made, undefined)
+})
+
+test("only the words that end a turn publish, and only links that name a workspace page", async () => {
+  const memory = volatileMemory()
+  const files = new TreeFiles({ "report.html": "<!doctype html><p>Report</p>" })
+  const pages = new Pages(files, memory, limits)
+  const untouched = "See [the guide](https://example.com/guide.html), [notes](notes.md), ![chart](chart.html), `[quoted](absent.html)` and\n```\n[fenced](absent.html)\n```"
+  assert.equal(await pages.publish(said(untouched)).then(words), untouched)
+  const beside: Generation = { items: [{ kind: "text", text: "Writing [Report](absent.html) now." }, { kind: "call", tool: "write_file", arguments: { path: "absent.html", text: "" } }], finishReason: "tool" }
+  assert.equal(await pages.publish(beside), beside, "words beside a call are no ending")
+  assert.deepEqual(files.reads, [])
+  assert.match(words(await pages.publish(said("[Report](report.html \"The report\")"))), /^\[Report\]\(screen:sha256:[0-9a-f]{64}\)$/)
+})
+
+test("a frame's return names the screen the machine made of its words, and no words name one the machine did not make", async () => {
+  const memory = volatileMemory()
+  const processor = new Processor(memory, { resultBytes: 4096 })
+  const program = (name: string): Address => {
+    const system = memory.append(encodeUtf8(name), [])
+    return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" } }, 0), [system])
+  }
+  const worker = program("worker")
+  const origin = processor.origin(program("root"), appendValue(memory, {}))
+  const asked = processor.input(origin, [{ kind: "data", address: worker, mediaType: "application/octet-stream" }])
+  const launched = processor.step(processor.state(asked), ScriptedModel.call("call", { tool: reference(worker), argument: {} }))
+  const child = processor.state(launched).children[0]!
+  const admitted = await new Pages(new TreeFiles({ "almanac.html": "<!doctype html><p>Almanac</p>" }), memory, limits).publish(said("Done: [Almanac](almanac.html)"))
+  const invented = processor.step(processor.state(child.head), said(words(admitted)))
+  assert.equal(readEvent(memory, invented).kind, "rejection", "the same address as a model's own words names nothing its window showed")
+  const returned = processor.step(processor.state(invented), admitted)
+  const event = readEvent(memory, returned)
+  assert.ok(event.kind === "return")
+  assert.deepEqual(decodeContent(memory.get(event.value)!), [{ kind: "text", text: `Done: [Almanac](screen:sha256:${admitted.made![0]})` }])
+  assert.ok(memory.get(event.value)!.edges.some(edge => edge.toString() === admitted.made![0]), "the return holds the screen as its edge")
+})
+
+const catalog = ModelCatalog.fromText(`providers:
+  test: { protocol: openai, auth_env: UNUSED }
+models:
+  test: { provider: test, wire: test, max_output: 128 }
+`)
+
+test("an answer's link publishes a workspace page end to end: refused while the page is absent, then listed, served sandboxed, and looked at by its path before any words", async t => {
+  const root = mkdtempSync(join(tmpdir(), "berry-pages-"))
+  const workspace = join(root, "workspace")
+  mkdirSync(join(workspace, "harbour"), { recursive: true })
+  writeFileSync(join(workspace, "harbour", "index.html"), "<!doctype html><link rel=\"stylesheet\" href=\"harbour.css\"><h1>Harbour</h1>")
+  writeFileSync(join(workspace, "harbour", "harbour.css"), "h1{color:teal}")
+  writeFileSync(join(workspace, "solo.html"), "<!doctype html><p>Solo</p>")
+  const runtime = new Composition({ environment: { BERRY_DIR: join(root, "state"), BERRY_WORKSPACE: workspace, BERRY_MODEL: "test", BERRY_COMPUTER_UNSAFE: "1", LOG: "off" }, catalog,
+    // The first words claim a page that was never written; the refusal stands in the window, and the next name what stands.
+    models: { create: () => ({ generate: async context => said(context.messages.some(message => "rejection" in message && message.rejection === true) ? "Published: [Harbour](harbour/index.html)" : "Published: [Harbour](harbor/index.html)") }) } })
+  await runtime.ready
+  const server = new BerryServer({ runtime })
+  t.after(async () => { await runtime.shutdown(); await server.close(); rmSync(root, { recursive: true, force: true }) })
+  await server.listen(0)
+  const base = `http://127.0.0.1:${server.address()!.port}`
+  await runtime.world.input([{ kind: "text", text: "Make the harbour page" }])
+  const events = runtime.world.trace().events.map(entry => entry.event)
+  const rejection = events.find(event => event.kind === "rejection")
+  assert.ok(rejection?.kind === "rejection" && /harbor\/index\.html/.test(rejection.reason) && rejection.cause === ABSENT_PAGE_CAUSE, "the false claim was refused in words that name the path")
+  const listed = await (await fetch(`${base}/screens`)).json() as { address: string; title: string }[]
+  assert.deepEqual(listed.map(screen => screen.title), ["Harbour"], "the Screens panel lists it as any screen")
+  const site = await fetch(`${base}/site/${listed[0]!.address}/harbour.css`)
+  assert.equal(await site.text(), "h1{color:teal}")
+  assert.match(site.headers.get("content-security-policy") ?? "", /^sandbox /)
+  const looked = await fetch(`${base}/workspace/harbour/index.html`, { redirect: "manual" })
+  assert.equal(looked.status, 302)
+  assert.match(looked.headers.get("location") ?? "", /^\.\.\/\.\.\/site\/[0-9a-f]{64}\/$/, "the way there is relative, so a door under a prefix keeps it")
+  const solo = await fetch(`${base}/workspace/solo.html`)
+  assert.match(solo.url, /\/screen\/frame\?address=[0-9a-f]{64}$/)
+  assert.match(await solo.text(), /<p>Solo<\/p>/)
+  assert.match(solo.headers.get("content-security-policy") ?? "", /^sandbox /)
+  assert.equal((await fetch(`${base}/workspace/absent.html`)).status, 400)
+})

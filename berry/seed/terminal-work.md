@@ -1,4 +1,6 @@
 ---
+model:
+  class: generation
 name: terminal-work
 description: Load when planning extended work under a wall clock, step limit or external budget, and when approaching the return reserve.
 ---

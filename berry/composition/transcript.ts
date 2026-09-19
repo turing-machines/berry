@@ -33,16 +33,21 @@ export const clipTranscript = (lines: readonly string[], bytes = TRANSCRIPT_BYTE
 
 /** A finished voice call's line as transcript lines, oldest first: the person's own inputs and Berry's spoken
  * replies. The setup argument at the origin is quoted earlier conversation, and the machine's own events are not
- * speech. */
+ * speech. A heard line the voice answered with nothing stands as `heard`, never as the person's: it is the room's
+ * sound, the people's own talk, or a question whose answer the person cut, and the record cannot tell which, so the
+ * line is kept under its own name and the reader weighs it (phone 2026-09-19: a cast playing in the room was
+ * summarized as what the person said). */
 export const lineTranscript = (memory: Memory, head: Address, who: Readonly<{ user: string; assistant: string }> = { user: "you", assistant: "Berry" }): string[] => {
   const lines: string[] = []
-  let cursor: Address | undefined = head
+  let cursor: Address | undefined = head, unanswered = false
   for (let steps = 0; cursor !== undefined && steps < 16_384; steps++) {
     const event = readEvent(memory, cursor)
     if (event.kind === "origin" || event.kind === "frame") break
+    // Read backwards, the output met last is the one that followed: a passage shares its hearing's answer.
+    if (event.kind === "output" && event.source !== "machine") unanswered = event.items.length === 0
     const parts = event.kind === "input" && event.source !== "machine" ? event.content : event.kind === "output" && event.source !== "machine" ? event.items : []
     const text = parts.flatMap(part => part.kind === "text" ? [part.text] : []).join(" ")
-    if (text.trim() !== "") lines.push(spokenLine(event.kind === "input" ? who.user : who.assistant, text))
+    if (text.trim() !== "") lines.push(spokenLine(event.kind !== "input" ? who.assistant : unanswered ? "heard" : who.user, text))
     cursor = "predecessor" in event ? event.predecessor : undefined
   }
   return lines.reverse()

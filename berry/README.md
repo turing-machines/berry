@@ -781,7 +781,12 @@ user and agent share one shell, including editor modes, cursor and selection bar
 Closing the tab leaves the shell running; ask Berry to stop the terminal to end it.
 
 Screen revisions are ordinary immutable graph values published with
-`screen:sha256:<descriptor>` links. The latest publication for each title appears
+`screen:sha256:<descriptor>` links. An HTML page needs no `store`: an answer or
+a task's return that links its workspace path, `[Name](dir/index.html)`, is
+published by the machine as those words are admitted (`world/pages.ts`), and a
+link to a page that does not stand refuses the words.
+`/workspace/<path>` opens the same sandboxed screen of the file as it stands,
+for looking before publishing. The latest publication for each title appears
 in Screens; historical links open their exact revision. `Screens` validates
 descriptors and reads graph assets, `ScreenSession` owns mounted-page reports and
 cancellation, and Glass renders the public projection. Reports return through
@@ -807,7 +812,9 @@ as the HTTP(S) base URL for driver receipts. It must have no credentials, query
 or fragment. Session capability checks still apply at the destination.
 The generic [stdio MCP client](seed/mcp/client.ts) and pinned
 `@playwright/mcp@0.0.79` server are supplied with the installation. Opening a
-browser connects the server on the page's driver: the open receipt names the
+browser connects the server on the page's driver and attaches it to the page
+with the connection, since the server reads its pages on a tab tool's first
+call alone and `browser_wait_for` called first would find none: the open receipt names the
 connection and the browser tools now offered by name (`browser_snapshot`,
 `browser_click`, `browser_evaluate` and the rest), and closing the page
 disconnects them. Any other MCP server connects with `mcp {action:"connect",
@@ -1002,7 +1009,8 @@ The sessions a model sees are one view, `Machine.sessionsView`
 for input, idle), `mine` when the observing line launched it or `launchedBy`
 otherwise, `doing`, its newest words or the tools its newest step called, `holds`, what its calls were about,
 newest first, each as `tool: subject` (the searches it ran, the pages it opened, the files it touched, the asks it
-gave its skills), and `heard`, the words it heard after its launch, the refinements routed into it and the answers
+gave its skills), `made`, the files its writes put in place, each by its path, and the screens it stored, read from
+the receipts and kept apart from `holds`, which rolls, and `heard`, the words it heard after its launch, the refinements routed into it and the answers
 to its questions, since a task's subject moves with them and its first request alone goes stale.
 The observation carries it every step, the server's `/sessions` lists it
 (ended sessions included, for the feed), and a classifier program is handed it
@@ -1014,14 +1022,16 @@ them, four at most, the running first, stand in one ask, each under a slot
 (`first` to `fourth`), and the program's one question, a choice, names a slot or
 `new`, so the tasks are compared with each other and a request costs one
 exchange however many stand. Each task stands in the ask as the view shows it, its request, how it stands, what
-it is `doing`, what it `holds` and what it `heard`, so a request that names no subject of its own ("scroll to the
+it is `doing`, what it `holds`, what it `made` and what it `heard`, so a request that names no subject of its own ("scroll to the
 prices", "which of them are wider") goes to the task that holds what it points at; the fixture proves every slot at
 the machine's threshold, not by the choice alone. The probabilities are read over the slots that
 hold a task and `new` alone; a task above `BERRY_ROUTING_THRESHOLD`, 0.7, takes
 the request as words on its line (`origin.via: host:task`; an ended one goes on
-in a session whose argument names it), the receipt says `continued`, and
+in a session whose argument names it), the receipt says `continued` and how that session stands in the one view,
+its `state`, `doing`, `made` and `holds`, so the line that asked has something true to say of it, and
 anything less is a task of its
-own. The model decides that a request is work and says what; the machine
+own. A question about work under way is answered by the asking line from the view and is never a `task`, and a
+task asked on its line how the work stands answers with `send` to `caller` and goes on, since `return` ends it. The model decides that a request is work and says what; the machine
 decides where it lives, since a model told to send a refinement to a session
 started a new task instead. The classifier is asked before the machine's line is
 taken, bounded by `BERRY_ROUTING_CLASSIFY_MS`, 20 s, and a classification that fails

@@ -1,4 +1,6 @@
 ---
+model:
+  class: generation
 name: compact-summary
 description: Summarize this invocation's inherited conversation for continued work. The machine supplies the history; call with no arguments.
 parameters:

@@ -1,4 +1,6 @@
 ---
+model:
+  class: classifier
 name: compact-fold
 description: Classify an older tool result, whether it still needs to stand in the window. The machine supplies the candidate with the goal and the recent exchange; the answers fold the result to its head and address, or keep it whole.
 parameters:
@@ -40,8 +42,6 @@ parameters:
           description: How many generations came after the result.
       required: [request, slot, call, tool, argument, result, age]
   required: [goal, recent, candidate]
-model:
-  class: classifier
 questions:
   call_matters:
     type: noul

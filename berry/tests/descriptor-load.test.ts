@@ -24,28 +24,38 @@ const probe: Tool = { definition: { name: "probe", description: "Observe the hos
 const fixture = (resultBytes = 16_384) => {
   const memory = volatileMemory()
   const source = new Map(parseSourceBlock(`---
+model:
+  class: generation
 name: main
 description: The caller
 ---
 Read when needed: [[ module ]]
 ---
+model:
+  class: generation
 name: module
 description: A useful interface
 tools: [probe, worker]
 ---
 Module instructions. Nested reading: [[nested]]
 ---
+model:
+  class: generation
 name: nested
 description: Read separately
 tools: [deeper]
 ---
 Nested instructions.
 ---
+model:
+  class: generation
 name: deeper
 description: A nested computation
 ---
 Deeper work.
 ---
+model:
+  class: generation
 name: worker
 description: A focused computation
 ---
@@ -129,7 +139,7 @@ test("byte windows, ordinary frontmatter and unshown interfaces do not offer too
   const { memory, processor, module, origin, invoke } = fixture()
   const bytes = await invoke(origin, "load", { from: reference(module), start_byte: 0, end_byte: 16 })
   assert.ok(!names(processor.compile(bytes)).includes("probe"))
-  const raw = memory.append(encodeUtf8("---\nname: fake\ntools: [probe]\n---\nJust text"), [])
+  const raw = memory.append(encodeUtf8("---\nmodel:\n  class: generation\nname: fake\ntools: [probe]\n---\nJust text"), [])
   const input = processor.input(bytes, [{ kind: "data", address: raw, mediaType: "text/plain" }])
   const loaded = await invoke(input, "load", { from: reference(raw) })
   assert.ok(!names(processor.compile(loaded)).includes("probe"))

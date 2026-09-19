@@ -1,7 +1,7 @@
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorAt } from "./context-descriptor.ts"
-import { decodeContent, readEvent, type Event, type EventReader } from "./record.ts"
+import { decodeContent, isInvocation, readEvent, requestId, type Event, type EventReader } from "./record.ts"
 import { decodeJson, isJsonObject } from "../utils/json.ts"
 
 /** How much of a session's request and of its newest words a view carries: enough to tell sessions apart and to
@@ -90,6 +90,45 @@ export const sessionHolds = (memory: Pick<Memory, "get">, head: Address, read: E
     cursor = event.predecessor
   }
   return held
+}
+
+/** How many of the things a session made a view carries, newest first. */
+export const MADE_ITEMS = 6
+const FILE_WRITERS: readonly string[] = ["write_file", "edit_file"]
+
+/** What a session made, read from its own line newest first: the files its writes put in place, each by its path,
+ * and the screens it stored, each as `screen: title`. Read from the receipts, so a write that was refused made
+ * nothing, and kept apart from `holds`, which rolls: five newer searches pushed a site's file out of the view, and
+ * nothing in it said the file stood (phone call 2026-09-19). */
+export const sessionMade = (memory: Pick<Memory, "get">, head: Address, read: EventReader | ((address: Address) => Event) = address => readEvent(memory, address)): readonly string[] => {
+  const made: string[] = []
+  const receipts = new Map<string, Address>()
+  let cursor: Address | undefined = head
+  for (let steps = 0; cursor !== undefined && steps < HOLDS_REACH && made.length < MADE_ITEMS; steps++) {
+    let event: Event
+    try { event = read(cursor) } catch { break }
+    if (event.kind === "origin" || event.kind === "frame") break
+    if (event.kind === "result") receipts.set(requestId(event.request, event.slot), event.value)
+    if (event.kind === "output") {
+      const calls = event.items.filter(isInvocation)
+      for (let slot = calls.length - 1; slot >= 0 && made.length < MADE_ITEMS; slot--) {
+        const receipt = receipts.get(requestId(cursor, slot))
+        if (receipt === undefined) continue
+        let thing: string | undefined
+        try {
+          const name = toolNameOf(memory, calls[slot]!.tool), value = decodeJson(memory.get(receipt)!.data())
+          if (!isJsonObject(value)) continue
+          if (FILE_WRITERS.includes(name) && typeof value["file"] === "string") { const argument = decodeJson(memory.get(calls[slot]!.argument)!.data()); if (isJsonObject(argument) && typeof argument["path"] === "string") thing = argument["path"] }
+          else if (name === "store" && typeof value["title"] === "string" && (typeof value["content"] === "string" || typeof value["url"] === "string")) thing = `screen: ${value["title"]}`
+        } catch { /* A receipt or an argument that does not read names nothing made. */ }
+        if (thing === undefined) continue
+        const line = glimpse(thing, HOLDS_GLIMPSE)
+        if (!made.includes(line)) made.push(line)
+      }
+    }
+    cursor = event.predecessor
+  }
+  return made
 }
 
 /** The words a session heard after it was launched, newest first: refinements routed into it, answers to its

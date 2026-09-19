@@ -1,4 +1,6 @@
 ---
+model:
+  class: generation
 name: screen-work
 description: Publish generated interfaces, documents and interactive application screens.
 ---
@@ -6,50 +8,50 @@ Load the computer instructions before writing screen files or starting their
 backends: [[computer-work]]. Loading a linked descriptor stays in this frame;
 its direct tools are offered while its read remains in the current window.
 
-Screens are ordinary graph values. For a self-contained generated interface,
-write an HTML file with write_file, then store {value:{title:"Name",
-content:"sha256:<the file address>",mediaType:"text/html"}}. Publish the returned
-descriptor in your words as [Name](screen:sha256:<descriptor address>). The
-Screens panel keeps the latest published descriptor for each title on the root
-conversation; opening a historical link reads that exact revision. History
-never executes a page. A new descriptor with the same title replaces the listed
-revision, never its immutable bytes.
+A page is published by naming it. Write the HTML file with write_file, then
+name it in the words that end your turn as an ordinary Markdown link to its
+workspace path: [Lighthouse tour](lighthouse-tour/index.html). The machine
+reads the file as it stands when those words are admitted and makes it a
+screen titled by the link's name; the person opens it from your words and from
+the Screens panel. Nothing else publishes a page: a page you did not link is
+not on the person's screen, so never say it is ready, published or in the
+Screens panel without that link. A link to a path where no file stands refuses
+your words whole and names what stands nearest.
 
-The content address must name the final file bytes. write_file and edit_file
-return a receipt whose file field names those bytes; the receipt's own address
-names metadata. read_file returns the file itself, even when only one line is
-shown. If exec builds or changes the HTML, read_file that final path before
-storing its content reference. A exec receipt, its stdout, and a workspace path
-are not the HTML file's address. Do not publish a template that predates data
-insertion. Embed JSON without ending its script early; escape < in serialized
-JSON as \\u003c so page data cannot close a script element.
+The Screens panel keeps the latest screen for each title on the root
+conversation; opening a historical link shows that exact revision, and history
+never executes a page. To change a published page, change the file and link it
+again under the same name: the new screen replaces the listed revision, never
+its immutable bytes. Do not publish a template that predates data insertion.
+Embed JSON without ending its script early; escape < in serialized JSON as
+\\u003c so page data cannot close a script element.
 
-Before reporting completion, open the page in the Desktop browser by its own
-path, `/screen/frame?address=sha256:<descriptor address>`, given to `browser`
-as the url exactly so, beginning with the slash: the machine resolves its own
-path at its own door, so never write a host or guess a port. Observe the actual
-rendered controls, chart or document. The query selects the descriptor returned by store;
-its content field selects the HTML bytes. The HTTP query also accepts the full
-hex without sha256:. Copy the visible sha256: reference into the tool argument;
-Berry expands a unique visible short reference before dispatch. HTTP itself
-requires the full address when used outside tools. A malformed URL does not require
-storing the same descriptor again or replacing it with its content address.
-For browser operation, load the browser instructions from the available catalogue.
-Inspect console errors and verify the expected data is drawn. Verify the published
-URL itself; a temporary file server does not exercise the screen's sandbox or
-publication path. Check that chart counts, units, weights and data coverage agree
-with its labels. Distinguish an observed distribution from a fitted curve and
-name the estimation method and excluded records. A successful build,
-file size, or substring such as "has data: True" proves neither script execution
-nor a usable preview. Repair failures and publish a new descriptor with the same
-title; historical addresses always retain their original content.
+A page with files of its own beside it, a build's output, is the index.html of
+a directory of its own: link that index.html and its whole directory is
+published with it. Build with relative asset paths (for Vite, base:"./"). A
+page that names nothing beside it is published as that one file.
 
-The same descriptor displays text/markdown, text/plain, application/json, images,
-audio, video and application/pdf. Source shows the original text. A multi-file
-static application uses import_directory on its built output, then stores that
-root as content with mediaType application/vnd.berry.directory. Build with
-relative asset paths (for Vite, base:"./"); index.html is the entry. A directory
-without index.html displays its files. No host filesystem path becomes a URL.
+Before reporting completion, look at the page in the Desktop browser by the
+machine's own path for it, `/workspace/<its workspace path>`, for example
+`/workspace/lighthouse-tour/index.html`, given to `browser` as the url exactly
+so, beginning with the slash: the machine resolves its own path at its own
+door, so never write a host or guess a port. It shows the file as it stands
+now, under the sandbox the published page runs in; a temporary file server
+exercises neither. For browser operation, load the browser instructions from
+the available catalogue. Observe the actual rendered controls, chart or
+document, inspect console errors and verify the expected data is drawn. Check
+that chart counts, units, weights and data coverage agree with its labels.
+Distinguish an observed distribution from a fitted curve and name the
+estimation method and excluded records. A successful build, file size, or
+substring such as "has data: True" proves neither script execution nor a
+usable preview. Repair failures in the file and look again before you link it.
+
+A value that is not an HTML page is a screen through store: text/markdown,
+text/plain, application/json, images, audio, video and application/pdf display
+from store {value:{title:"Name",content:"sha256:<the file address>",
+mediaType:"..."}}, the content being what read_file returned or the file field
+of a write_file receipt, published in your words as
+[Name](screen:sha256:<the returned address>). Source shows the original text.
 
 A live application instead uses store {value:{title:"Name",url:"http://localhost:PORT/"}}
 and the same screen link. Start its backend with spawn and verify an actual HTTP

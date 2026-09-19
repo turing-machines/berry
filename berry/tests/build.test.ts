@@ -32,6 +32,8 @@ const encoder = new TextEncoder()
 const resultBytes = 1_000_000
 const limits = Object.freeze({ sources: 32, bytes: 1_000_000 })
 const source = (name: string, body: string, tools: readonly string[] = []): string => `---
+model:
+  class: generation
 name: ${name}
 description: ${name} context
 parameters:
@@ -57,7 +59,7 @@ const system = (memory: Memory, target: Address): string => {
 }
 
 test("omitted source parameters and tools link identically to an explicit zero-parameter definition", () => {
-  const header = "---\nname: main\ndescription: A callable teaching\n"
+  const header = "---\nmodel:\n  class: generation\nname: main\ndescription: A callable teaching\n"
   const read = (fields: string) => parseSourceBlock(`${header}${fields}---\nTeaching`, "source")[0]!
   const short = read("")
   const explicit = read("parameters: {type: object, additionalProperties: false}\ntools: []\n")
@@ -72,11 +74,13 @@ test("omitted source parameters and tools link identically to an explicit zero-p
   for (const fields of ["parameters: null\n", "parameters: []\n", "tools: null\n", "tools: false\n", "extra: true\n"]) {
     assert.throws(() => read(fields), /parameters|tools|unknown frontmatter/)
   }
-  assert.throws(() => parseSourceBlock("---\nname: main\n---\nTeaching", "source"), /missing frontmatter field description/)
+  assert.throws(() => parseSourceBlock("---\nmodel:\n  class: generation\nname: main\n---\nTeaching", "source"), /missing frontmatter field description/)
+  assert.throws(() => parseSourceBlock("---\nname: main\ndescription: A teaching\n---\nTeaching", "source"), /first field is model/, "a definition says its model's class before its name")
+  assert.throws(() => parseSourceBlock("---\nmodel:\n  role: main\nname: main\ndescription: A teaching\n---\nTeaching", "source"), /model\.class is required/, "and the class is said, never read from an absence")
 })
 
 test("source line endings do not change definition boundaries or compiled graph identity", () => {
-  const lf = `${source("main", "[[guide]]\n```\n---\nname: literal\n```\n", ["guide"])}\n${source("guide", "First line\nSecond line\n")}`
+  const lf = `${source("main", "[[guide]]\n```\n---\nmodel:\n  class: generation\nname: literal\n```\n", ["guide"])}\n${source("guide", "First line\nSecond line\n")}`
   const compile = (text: string) => compileSeed(new Map(parseSourceBlock(text, "fixture").map(value => [value.name, value])), "main")
   const expected = compile(lf)
   assert.deepEqual(compile(lf.replaceAll("\n", "\r\n")), expected)

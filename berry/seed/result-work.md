@@ -1,4 +1,6 @@
 ---
+model:
+  class: generation
 name: result-work
 description: Present useful results and publish readable deliverables.
 ---

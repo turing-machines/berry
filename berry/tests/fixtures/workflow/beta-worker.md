@@ -1,4 +1,6 @@
 ---
+model:
+  class: generation
 name: beta_worker
 description: Run both beta reviewers concurrently.
 parameters:

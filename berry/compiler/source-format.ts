@@ -42,23 +42,27 @@ const starts = (text: string): readonly number[] => {
     const line = text.slice(at, end < 0 ? text.length : end)
     const before = fence
     fence = sourceFence(line, fence)
-    if (before === undefined && fence === undefined && at > 0 && line === "---" && text.startsWith("name:", next)) found.push(at)
+    if (before === undefined && fence === undefined && at > 0 && line === "---" && text.startsWith("model:", next)) found.push(at)
     at = next
   }
   return Object.freeze(found)
 }
 
 const definition = (text: string, origin: string): ContextDescriptorSource => {
-  if (!text.startsWith("---\nname:")) throw new Error(`${origin}: definition must begin with frontmatter whose first field is name`)
+  // A definition says the class of model it runs on before anything else, its name included: which of the three
+  // classes a program belongs to is read from its first lines and never from an absence.
+  if (!text.startsWith("---\nmodel:")) throw new Error(`${origin}: definition must begin with frontmatter whose first field is model, as model: then class: generation, live or classifier on the next line`)
   const end = text.indexOf("\n---\n", 4)
   if (end < 0) throw new Error(`${origin}: unterminated frontmatter`)
   const fields = mapping(parse(text.slice(4, end)), origin)
-  const required = ["name", "description"]
-  const allowed = [...required, "parameters", "tools", "effects", "wait", "returns", "session", "model", "questions"]
+  const required = ["model", "name", "description"]
+  const allowed = [...required, "parameters", "tools", "effects", "wait", "returns", "session", "questions"]
   const unknown = Object.keys(fields).find((field) => !allowed.includes(field))
   if (unknown !== undefined) throw new Error(`${origin}: unknown frontmatter field ${unknown}`)
   const missing = required.find((field) => fields[field] === undefined)
   if (missing !== undefined) throw new Error(`${origin}: missing frontmatter field ${missing}`)
+  const model = fields["model"]
+  if (typeof model !== "object" || model === null || Array.isArray(model) || (model as Record<string, unknown>)["class"] === undefined) throw new Error(`${origin}: model.class is required: generation, live or classifier`)
 
   const name = fields["name"]
   const description = fields["description"]

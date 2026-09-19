@@ -1,4 +1,6 @@
 ---
+model:
+  class: generation
 name: workflow
 description: Run the nested concurrent audit workflow.
 parameters:

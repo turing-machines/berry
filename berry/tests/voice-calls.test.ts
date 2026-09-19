@@ -144,15 +144,25 @@ test("redial receives recent chat and spoken history from the graph as setup, wi
     const first = (await f.calls.start({ model: "test", onEvent: () => {} }))
     await first.ready
     await tick()
+    // A cast plays in the room: the voice answers it with nothing, before the person's words and after them.
+    await sessions[0]!.options.onInput("The red team takes the third base.", { passage: true })
+    await sessions[0]!.options.onInput("And holds the ramp.")
+    for (let n = 0; n < 20; n++) await tick()
     sessions[0]!.respond = async () => ({ items: [{ kind: "text", text: "We chose the northern site" }], finishReason: "yield" })
     await sessions[0]!.options.onInput("Remember our northern site decision")
-    await tick()
+    for (let n = 0; n < 20; n++) await tick()
+    sessions[0]!.respond = async () => parked
+    await sessions[0]!.options.onInput("Maybe the blue team is next.")
+    for (let n = 0; n < 20; n++) await tick()
+    const line = f.world.sessions().find(session => `sha256:${session.sessid}` === first.sessid)!.head
+    assert.match(JSON.stringify(voiceCallHistory(f.memory, line, () => false).messages), /third base.*holds the ramp.*blue team/, "the call's own line keeps everything heard, for whoever reads the call itself")
     await first.close()
     await f.registry.deliver()
     assert.equal(f.summaries().length, 1, "a call with the person's words is followed by its summary when it ends")
     assert.equal(f.summaries()[0]!.session, first.sessid, "and names its session for the link")
     assert.equal(f.summaries()[0]!.link, `session:${first.sessid}`)
-    assert.deepEqual(f.summaries()[0]!.transcript, ["you: Remember our northern site decision", "Berry: We chose the northern site"], "with the call's own words as lines")
+    assert.deepEqual(f.summaries()[0]!.transcript, ["heard: The red team takes the third base.", "heard: And holds the ramp.", "you: Remember our northern site decision", "Berry: We chose the northern site", "heard: Maybe the blue team is next."],
+      "with the words said to the voice and its replies as lines, and what it answered with nothing kept as heard, never as the person's")
     await f.registry.deliver()
     assert.equal(f.summaries().length, 1, "once")
     await f.world.resume()
@@ -162,6 +172,7 @@ test("redial receives recent chat and spoken history from the graph as setup, wi
     assert.match(history, /observatory/)
     assert.match(history, /northern site decision/)
     assert.match(history, /We chose the northern site/)
+    assert.doesNotMatch(history, /third base|holds the ramp|blue team/, "a heard line the voice answered with nothing is no turn of the person's in the next call")
     assert.notEqual(first.sessid, second.sessid)
     assert.equal(sessions[1]!.options.maxDurationMs, undefined, "ordinary calls have no artificial timer")
     await second.close()

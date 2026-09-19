@@ -1,4 +1,6 @@
 ---
+model:
+  class: generation
 name: main
 description: Build a polished playable 2D platformer through recursive task decomposition, parallel production, integration, and evidence-driven repair.
 parameters:
@@ -167,6 +169,8 @@ and quality criteria are evidenced. A playable incomplete game is still a useful
 artifact, but it must not be labeled a fully verified high-quality result.
 
 ---
+model:
+  class: generation
 name: design
 description: Turn a platformer brief into a coherent, testable game specification and shared production interfaces.
 parameters:
@@ -213,6 +217,8 @@ movement, teleportation, invulnerability, victory shortcuts, or canned state.
 This makes failed behavior diagnosable without prescribing the game architecture.
 
 ---
+model:
+  class: generation
 name: implement
 description: Implement and test one bounded gameplay or infrastructure contribution against agreed interfaces.
 parameters:
@@ -246,6 +252,8 @@ instead of silently inventing a parallel API. Ask your parent through the return
 value to coordinate changes. Complete a usable contribution before polishing.
 
 ---
+model:
+  class: generation
 name: visuals
 description: Produce cohesive detailed platformer graphics, animation, and visual feedback as usable local assets or rendering code.
 parameters:
@@ -275,6 +283,8 @@ unverified. Return the contribution manifest, preview paths, palette, animation
 inventory, and exact limitations. Never claim to have seen an image from its path.
 
 ---
+model:
+  class: generation
 name: audio
 description: Compose and implement looping platformer music, gameplay sounds, and working audio controls.
 parameters:
@@ -304,6 +314,8 @@ hear the result, label musical/mix approval unverified. Return files, integratio
 instructions, cue inventory, checks, and known issues; do not return only a plan.
 
 ---
+model:
+  class: generation
 name: levels
 description: Build complete platformer levels with fair progression, secrets, checkpoints, and testable routes.
 parameters:
@@ -332,6 +344,8 @@ the parent concrete routes for the playtester. Keep later levels substantial;
 three recolored copies of one short corridor do not satisfy varied content.
 
 ---
+model:
+  class: generation
 name: integrate
 description: Assemble contributions into one reproducible candidate, resolve interfaces, build, and report exact artifacts.
 parameters:
@@ -361,6 +375,8 @@ fresh copy of the accepted candidate and must be rebuilt and rechecked afterward
 Do not modify any external evaluator or treat a worker's self-report as a pass.
 
 ---
+model:
+  class: generation
 name: playtest
 description: Exercise a fixed game build through real browser input and report reproducible functional and playability defects.
 parameters:
@@ -390,6 +406,8 @@ Return structured checks and prioritized repair tasks. If browser access or
 telemetry is missing, report that limitation honestly; never invent a playthrough.
 
 ---
+model:
+  class: generation
 name: presentation
 description: Audit a fixed platformer candidate for visual, musical, and interaction quality using observed evidence.
 parameters:

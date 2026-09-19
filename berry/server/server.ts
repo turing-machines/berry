@@ -72,6 +72,8 @@ type RuntimePort = Readonly<{
   world: World
   browsers: Browsers
   casts: Casts
+  /** The screen of the page standing at a workspace path, made through the file port. */
+  pages?: Readonly<{ screen(path: string): Promise<Address> }>
   generation: string
   resetting: boolean
   updating?: boolean
@@ -531,6 +533,17 @@ export class BerryServer {
       const asset = this.#screens.asset(screen, site[2]!.split("/").map(decodeURIComponent))
       response.writeHead(200, headers({ "content-type": asset.mediaType, "content-length": String(asset.data.length), "content-security-policy": `sandbox ${SCREEN_SANDBOX}`, "x-content-type-options": "nosniff", "cache-control": this.#accessPolicy === undefined ? "public, max-age=31536000, immutable" : "private, no-store" }))
       response.end(asset.data)
+      return
+    }
+    // A page of the workspace is looked at before any words publish it: the machine makes the screen of what stands
+    // at the path now, through the file port, and sends the reader to it, so what is seen is what a link to the
+    // path would publish, under the same sandbox; nothing of the workspace is served as it changes. The way there is
+    // relative, so a door that stands under a prefix keeps it.
+    const page = /^\/workspace\/(.+)$/.exec(url.pathname)
+    if (request.method === "GET" && page !== null && runtime?.pages !== undefined) {
+      const screen = this.#screens.resolve(await runtime.pages.screen(decodeURIComponent(page[1]!)))
+      response.writeHead(302, headers({ location: `${"../".repeat(url.pathname.split("/").length - 2)}${screen.kind === "site" ? `site/${screen.address}/` : `screen/frame?address=${screen.address}`}`, "cache-control": "no-store" }))
+      response.end()
       return
     }
     if (route === "GET /link-preview") {

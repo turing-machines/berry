@@ -28,6 +28,8 @@ const resultBytes = 1_000_000
 const schema = Object.freeze({ type: "object" as const, additionalProperties: true })
 const unit = (memory: Memory) => memory.append(encodeJson({}), [])
 const descriptorSource = (name: string, body: string): string => `---
+model:
+  class: generation
 name: ${name}
 description: ${name} context
 parameters:
@@ -281,10 +283,10 @@ const cases: readonly Case[] = [
     name: "returned-descriptor-fanout-invokes-results",
     run: async () => {
       const source = volatileMemory()
-      const sourceA = source.append(encodeUtf8(`---\nname: main\ndescription: descriptor a\nparameters: ${JSON.stringify(schema)}\ntools: []\n---\nDESCRIPTOR_A`), [])
+      const sourceA = source.append(encodeUtf8(`---\nmodel:\n  class: generation\nname: main\ndescription: descriptor a\nparameters: ${JSON.stringify(schema)}\ntools: []\n---\nDESCRIPTOR_A`), [])
       const build = new Build({ sources: 8, bytes: 10000 })
       const factoryA = descriptor(source, "factory_a", `FACTORY_A ${reference(sourceA)}`, [toolDefinitionAddress(source, build.definition)], [sourceA])
-      const sourceB = source.append(encodeUtf8(`---\nname: main\ndescription: descriptor b\nparameters: ${JSON.stringify(schema)}\ntools: []\n---\nDESCRIPTOR_B`), [])
+      const sourceB = source.append(encodeUtf8(`---\nmodel:\n  class: generation\nname: main\ndescription: descriptor b\nparameters: ${JSON.stringify(schema)}\ntools: []\n---\nDESCRIPTOR_B`), [])
       const factoryB = descriptor(source, "factory_b", `FACTORY_B ${reference(sourceB)}`, [toolDefinitionAddress(source, build.definition)], [sourceB])
       const root = descriptor(source, "root", "ROOT", [factoryA, factoryB])
       const descriptorTextA = new Block(encodeUtf8("DESCRIPTOR_A"), []).address

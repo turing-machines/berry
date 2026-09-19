@@ -112,6 +112,10 @@ export type ConnectOptions = Readonly<{
   environment?: Readonly<Record<string, string>>
   /** Only the tools the server declares read-only (annotations.readOnlyHint) are bound; the rest stay unbound. */
   readOnly?: boolean
+  /** A call the machine makes on the server before its tools stand, never the model's and never recorded: a server
+   * that attaches to what it drives on some first call attaches here, and a call that fails is a connection that did
+   * not stand. */
+  first?: Readonly<{ tool: string; args: Readonly<Record<string, Json>> }>
 }>
 
 type Connection = Readonly<{
@@ -251,6 +255,15 @@ export class Mcp implements Tool {
     if (!isJsonObject(reply) || reply["ok"] !== true || !isJsonObject(reply["result"]) || !Array.isArray(reply["result"]["tools"])) {
       await link.close()
       throw new Error(`MCP server did not stand: ${isJsonObject(reply) && typeof reply["error"] === "string" ? reply["error"] : "no catalog"}`)
+    }
+    if (options.first !== undefined) {
+      let first: Json
+      try { first = await link.request(`${id}:first`, { tool: options.first.tool, args: options.first.args }, timeout, signal) }
+      catch (error) { await link.close().catch(() => undefined); throw error }
+      if (!isJsonObject(first) || first["ok"] !== true) {
+        await link.close()
+        throw new Error(`MCP server did not stand: ${options.first.tool} answered ${isJsonObject(first) && typeof first["error"] === "string" ? first["error"] : JSON.stringify(isJsonObject(first) ? first["result"] ?? null : null).slice(0, 300)}`)
+      }
     }
     const declared = reply["result"]["tools"].slice(0, MAX_TOOLS)
     const reserved = new Set(this.#reserved())

@@ -113,6 +113,17 @@ test("a connection whose process ends brings no tools, and the mcp tool itself c
   assert.equal(processes.running, 0)
 })
 
+test("a connection's first call is the machine's, made before its tools stand; one that fails leaves no connection and no process", async t => {
+  const { root, mcp, memory, server, processes } = await fixture(t)
+  const receipt = jsonObject(await mcp.connect(memory, "connect:4", server, "fixture", undefined, undefined, { first: { tool: "echo", args: { attach: "page" } } }), "connect receipt")
+  assert.equal(receipt.connection, "connect:4")
+  assert.deepEqual(JSON.parse((await readFile(join(root, "calls.jsonl"), "utf8")).trim()), { name: "echo", args: { attach: "page" } }, "the server heard it with the connection, before any tool of the model's")
+  await mcp.disconnect("connect:4")
+  await assert.rejects(mcp.connect(memory, "connect:5", server, "fixture", undefined, undefined, { first: { tool: "error", args: { reason: "no page" } } }), /did not stand: error answered .*Foreign refusal/)
+  assert.deepEqual(mcp.list(), [], "a server whose first call failed is no connection")
+  assert.equal(processes.running, 0, "and leaves no process behind")
+})
+
 test("a frame offers a connection's tools where it offers the connecting tool, and never elsewhere", async t => {
   const { mcp, memory, server } = await fixture(t)
   await mcp.connect(memory, "connect:1", server, "fixture")

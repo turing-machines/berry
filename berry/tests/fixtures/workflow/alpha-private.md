@@ -1,4 +1,6 @@
 ---
+model:
+  class: generation
 name: alpha_private
 description: Verify the private alpha evidence.
 parameters:

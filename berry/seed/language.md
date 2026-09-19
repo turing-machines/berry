@@ -1,4 +1,6 @@
 ---
+model:
+  class: generation
 name: language
 description: Create, test, and iterate Berry context definitions when the operator explicitly asks to develop this machine's instructions. Not a code generator for other languages; write ordinary files with write_file.
 parameters:
@@ -22,8 +24,9 @@ to invoke an existing descriptor or for requests unrelated to developing context
 
 A source library contains context definitions and their dependencies. One UTF-8 source Block may contain one
 definition or several. Every definition has top-level YAML frontmatter followed
-by its complete body. It must begin exactly with `---` and `name:` as the first
-field. A later top-level frontmatter beginning the same way starts another
+by its complete body. It must begin exactly with `---` and `model:` as the first
+field, with `class:` on the next line: `generation`, `live` or `classifier`,
+required in every definition. A later top-level frontmatter beginning the same way starts another
 definition. Apparent frontmatter inside a fenced Markdown code block is body
 text, not a definition boundary.
 
@@ -31,6 +34,8 @@ This source library uses two definitions in one source Block:
 
 ```markdown
 ---
+model:
+  class: generation
 name: main
 description: Analyze text with a focused child context.
 parameters:
@@ -46,6 +51,8 @@ You are the root context. Call `analyze` with the argument text,
 then explain its exact result.
 
 ---
+model:
+  class: generation
 name: analyze
 description: Analyze one piece of text.
 parameters:
@@ -63,6 +70,11 @@ Return a concise analysis of argument.text without calling tools.
 
 The admitted frontmatter fields are exactly:
 
+- `model` is required and comes first. Its `class` is required: `generation`
+  for a program that writes and calls tools, `live` for one that holds a spoken
+  conversation, `classifier` for one that answers `questions`. It may name a
+  `role`, and what the class takes: `effort` or `window` for generation,
+  `voice` for live.
 - `name` is required and contains 1 through 64 ASCII letters, digits, `_`, or
   `-`. It is a source symbol and the provider-visible tool name of that
   definition when a caller lists it in `tools`.

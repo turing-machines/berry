@@ -1,4 +1,6 @@
 ---
+model:
+  class: generation
 name: messaging-work
 description: Exchange tasks or results with another open computation, including your caller.
 tools:

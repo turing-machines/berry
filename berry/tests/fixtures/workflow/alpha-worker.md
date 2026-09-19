@@ -1,4 +1,6 @@
 ---
+model:
+  class: generation
 name: alpha_worker
 description: Run both alpha reviewers concurrently.
 parameters:
