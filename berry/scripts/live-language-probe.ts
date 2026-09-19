@@ -17,8 +17,8 @@ const catalog = loadCatalog(environment.snapshot())
 const factory = new ModelFactory({ catalog, authority: () => ({ environment: environment.snapshot() }), maxAttempts: 1, maxRequestBytes: 262144, timeoutMs: 30_000, fetch: globalThis.fetch })
 const seed = readFileSync(fileURLToPath(new URL("../seed/voice/voice.md", import.meta.url)), "utf8").split("\n---\n").slice(1).join("\n---\n")
 const asks = (process.env.ASKS ?? "Tell me in two sentences how a bicycle gearbox works.|What?").split("|").map(ask => ask.trim()).filter(Boolean)
-const expected = process.env.EXPECT === "cyrillic" ? /[Ѐ-ӿ]/ : /[A-Za-z]/
-const other = process.env.EXPECT === "cyrillic" ? /[A-Za-z]/g : /[Ѐ-ӿ]/g
+const expected = process.env.EXPECT === "cyrillic" ? /[\u0400-\u04FF]/ : /[A-Za-z]/
+const other = process.env.EXPECT === "cyrillic" ? /[A-Za-z]/g : /[\u0400-\u04FF]/g
 const ai = new GoogleGenAI({ apiKey: environment.get("GEMINI_API_KEY")! })
 async function speech(text: string): Promise<Uint8Array> {
   const cache = `${process.env.SPEECH_CACHE ?? tmpdir()}/berry-ask-${Buffer.from(text).toString("hex").slice(0, 32)}.pcm`

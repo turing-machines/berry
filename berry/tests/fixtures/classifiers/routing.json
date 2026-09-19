@@ -875,6 +875,64 @@
           "min": 0.7
         }
       }
+    },
+    {
+      "name": "the same thing asked of another source goes on with the task that found it, ended or not",
+      "state": {
+        "request": "How much is a gravel tyre at the Velo North shop?",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "How much does a gravel bike tyre cost?",
+            "status": "ended",
+            "doing": "ended: A 40 mm gravel tyre costs 35 to 60 euros new, depending on the brand.",
+            "holds": [
+              "web_fetch: https://tyre-prices.example/gravel",
+              "web_search: gravel bike tyre price"
+            ]
+          }
+        ],
+        "recent": [
+          {
+            "role": "assistant",
+            "text": "A 40 mm gravel tyre costs 35 to 60 euros new, depending on the brand."
+          },
+          {
+            "role": "user",
+            "text": "Ask how much it is at Velo North."
+          }
+        ]
+      },
+      "expect": {
+        "route": {
+          "choice": "first",
+          "min": 0.7
+        }
+      }
+    },
+    {
+      "name": "the same kind of question about another thing is work of its own",
+      "state": {
+        "request": "How much does a bike helmet cost?",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "How much does a gravel bike tyre cost?",
+            "status": "ended",
+            "doing": "ended: A 40 mm gravel tyre costs 35 to 60 euros new, depending on the brand.",
+            "holds": [
+              "web_fetch: https://tyre-prices.example/gravel",
+              "web_search: gravel bike tyre price"
+            ]
+          }
+        ],
+        "recent": []
+      },
+      "expect": {
+        "route": {
+          "choice": "new"
+        }
+      }
     }
   ]
 }

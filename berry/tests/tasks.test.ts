@@ -343,6 +343,7 @@ test("the routing stands at the task's door on a call's line too: the voice asks
   // their first words: the call's line holds the task it asked for, the task heard the words routed into it.
   const view = f.world.sessionsView({ ended: true })
   assert.deepEqual(view.find(session => session.sessid.equals(flights.sessid))!.heard, ["Only morning departures, please. asked-morning"], "the task's subject moved with the refinement it took")
+  assert.match(view.find(session => session.sessid.equals(flights.sessid))!.doing ?? "", /^ended: Morning flights/, "an ended task says how it ended, so a request that goes on with what it found is routed by that")
   assert.ok(view.find(session => session.sessid.equals(call))!.holds!.some(held => held === "task: Find flights to Lisbon this Friday"), "a call's line holds what its calls were about")
   await stage("the ending", () => f.delivered().length === 1)
   await f.hangUp(call)

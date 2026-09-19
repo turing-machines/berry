@@ -247,7 +247,7 @@ export class GeminiLiveSession implements LiveSession {
   #recoveryMs(): number { return Math.max(10_000, this.#options.timeoutMs * 4) }
 
   async #connect(context: Context, reason = "open"): Promise<void> {
-    this.#trace("connect", { reason, messages: context.messages.length })
+    this.#trace("connect", { reason, messages: context.messages.length, languages: [...(this.#options.languages ?? [])] })
     this.#flushUsage()
     this.#lastContext = context
     const epoch = randomUUID()
@@ -336,7 +336,9 @@ export class GeminiLiveSession implements LiveSession {
       // inherit (desktop 2026-09-18: an owner's interruption of the last answer left the next turn empty).
       const speaking = this.#dirty || Boolean(content.modelTurn?.parts?.length || content.outputTranscription?.text || event.toolCall?.functionCalls?.length)
       if (speaking) this.#interrupted = true
-      this.#cut("provider_interrupted", { speaking, saidChars: this.#outputText.length, audioMs: Math.round(this.#bytes / 48), playoutLeftMs: Math.max(0, Math.round(playoutLeft)) })
+      // The words the voice had begun stand in the trace: the record keeps nothing of a turn that was cut, and a call
+      // where the voice kept starting and stopping is read from what it was starting to say.
+      this.#cut("provider_interrupted", { speaking, saidChars: this.#outputText.length, said: this.#outputText.slice(0, 240), audioMs: Math.round(this.#bytes / 48), playoutLeftMs: Math.max(0, Math.round(playoutLeft)) })
     }
     if (content?.inputTranscription?.text) {
       // A hearing without a pause, a stream playing or people talking on, is one provider activity for minutes: what

@@ -439,7 +439,10 @@ export class Machine {
         try { launcher = computationStart(this.#processor.registers(origin.parent)); const parent = read(launcher); if (parent.kind === "origin") launchedBy = readContextDescriptor(this.#memory, parent.target).name } catch { launcher = undefined }
       }
       const request = sessionRequest(this.#memory, origin.argument)
-      const doing = status === "terminal" ? undefined : sessionDoing(this.#memory, session.head, read)
+      // An ended session says how it ended, the head of its words: a request that goes on with what a task found is
+      // routed by that (desktop 2026-09-19: an ended task stood in the routing's ask with nothing under `doing`, and a
+      // follow-up about the same thing at another source fell just under the threshold and began the search again).
+      const doing = sessionDoing(this.#memory, session.head, read)
       const cancelled = status === "terminal" ? sessionCancelled(this.#memory, session.head, read) : undefined
       // The root's own line is the conversation: what it holds and heard is its window, never a view's.
       const holds = views.length === 0 ? [] : sessionHolds(this.#memory, session.head, read)
