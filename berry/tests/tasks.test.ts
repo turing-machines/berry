@@ -207,7 +207,7 @@ const readEventKind = (f: Awaited<ReturnType<typeof scenario>>, sessid: import("
   return origin.kind === "origin" ? readContextDescriptor(f.memory, origin.target).name : undefined
 }
 
-test("the machine continues a request at the task's door: words that go on with a running task land on its line, a new subject is a task of its own, and a task that ended goes on in a continuation", { timeout: 15_000 }, async t => {
+test("the machine routes a request at the task's door: words that go on with a running task land on its line, a new subject is a task of its own, and a task that ended goes on in a continuation", { timeout: 15_000 }, async t => {
   let f!: Awaited<ReturnType<typeof scenario>>
   const asks: string[] = []
   f = await scenario(turn => {
@@ -220,12 +220,14 @@ test("the machine continues a request at the task's door: words that go on with 
       if (launched(turn.context).length === 0) return f.launch("Find flights to Lisbon this Friday")
       return ScriptedModel.say("Underway")
     }
-    if (turn.name === "continuation") {
-      // The classifier as the script plays it: the same subject goes on, another subject does not.
-      const ask = parseJson(turn.context.argument?.text ?? "{}") as { request?: string; task?: { request?: string } } | null
-      asks.push(`${ask?.request ?? ""} @ ${ask?.task?.request ?? ""}`)
-      const flights = /flights/i.test(ask?.task?.request ?? "") && !/Porto/.test(ask?.request ?? "")
-      return ScriptedModel.say(JSON.stringify({ continues: { type: "noul", noul: flights ? 0.92 : 0.05 } }))
+    if (turn.name === "routing") {
+      // The classifier as the script plays it, one ask over every task of the line: the same subject goes on with
+      // the flights task under whatever slot it stands, another subject is new.
+      const ask = parseJson(turn.context.argument?.text ?? "{}") as { request?: string; tasks?: { slot: string; request?: string }[] } | null
+      asks.push(`${ask?.request ?? ""} @ ${(ask?.tasks ?? []).map(task => `${task.slot}=${task.request ?? ""}`).join(";")}`)
+      const flights = /Porto/.test(ask?.request ?? "") ? undefined : (ask?.tasks ?? []).find(task => /flights/i.test(task.request ?? ""))
+      const route = flights?.slot ?? "new"
+      return ScriptedModel.say(JSON.stringify({ route: { type: "choice", choice: route, probabilities: { [route]: 0.92, ...(route === "new" ? {} : { new: 0.08 }) }, confidence: 0.92 } }))
     }
     if (turn.name === "task") {
       // A task's request rides in its argument, the words it hears in its messages.
@@ -238,10 +240,10 @@ test("the machine continues a request at the task's door: words that go on with 
       return parked
     }
     return parked
-  }, { continuation: { timeoutMs: 3000 } })
+  }, { routing: { timeoutMs: 3000 } })
   t.after(() => f.close())
-  assert.ok(f.continuation!.offered)
-  const probe = (): string => `tasks=${f.world.sessionsView({ ended: true }).filter(session => session.name === "task").map(session => `${session.request?.slice(0, 20)}:${session.status}`).join("|")} asks=${asks.join("|")} turns=${f.turns.map(turn => turn.name).join(",")} continues=${f.trace.filter(event => event.kind === "machine.continuation").length} delivered=${f.delivered().length}`
+  assert.ok(f.routing!.offered)
+  const probe = (): string => `tasks=${f.world.sessionsView({ ended: true }).filter(session => session.name === "task").map(session => `${session.request?.slice(0, 20)}:${session.status}`).join("|")} asks=${asks.join("|")} turns=${f.turns.map(turn => turn.name).join(",")} continues=${f.trace.filter(event => event.kind === "machine.routing").length} delivered=${f.delivered().length}`
   const stage = async (name: string, condition: () => boolean): Promise<void> => { await until(condition, 6000).catch(() => { throw new Error(`${name}: ${probe()}`) }) }
   await f.say("Find flights to Lisbon this Friday.")
   await stage("the flights task", () => f.world.sessionsView().some(session => session.name === "task"))
@@ -253,12 +255,12 @@ test("the machine continues a request at the task's door: words that go on with 
   const continued = f.world.compile(flights.sessid).messages.find(message => message.role === "user" && message.origin?.via === "host:task")!
   assert.match(text(continued), /^Only morning departures/, "the request's words, as the line said them")
   assert.equal(f.world.sessionsView({ ended: true }).filter(session => session.name === "task").length, 1, "no task of its own")
-  assert.deepEqual(asks, ["Only morning departures, please. asked-morning @ Find flights to Lisbon this Friday"], "asked once, for the one candidate")
+  assert.deepEqual(asks, ["Only morning departures, please. asked-morning @ first=Find flights to Lisbon this Friday"], "asked once, the one candidate under the first slot")
   const receipt = f.turns.filter(turn => turn.name === "chat").at(-1)!
   assert.match(words(receipt.context), /\\"continued\\":true/, "the receipt says the request joined a session")
   await stage("the first ending", () => f.delivered().length === 1)
   assert.match(text(f.delivered()[0]!), /Morning flights/)
-  // Another subject: the continuation says no, and the request is a task of its own.
+  // Another subject: the routing says new, and the request is a task of its own.
   await f.say("And what is the weather in Porto?")
   await stage("the Porto ending", () => f.delivered().length === 2)
   assert.equal(f.world.sessionsView({ ended: true }).filter(session => session.name === "task").length, 2, "a task of its own")
@@ -274,25 +276,29 @@ test("the machine continues a request at the task's door: words that go on with 
   const argument = parseJson(new TextDecoder().decode(f.memory.get(origin.argument)!.data())) as { continues?: string }
   assert.equal(argument.continues, ref(flights.sessid), "the continuation names the task that ended")
   assert.match(text(f.delivered()[2]!), /Baggage: 25 EUR/)
-  assert.ok(asks.length >= 3 && asks.length <= 5, `one ask per candidate while candidates stand: ${asks.length}`)
-  assert.ok(asks.slice(2).some(ask => /flights/i.test(ask)), "the ended flights task was asked about the baggage words")
+  assert.equal(asks.length, 3, `one ask per request, however many tasks stand: ${asks.join(" | ")}`)
+  assert.ok(/baggage/.test(asks[2]!) && /flights/i.test(asks[2]!) && /Porto/.test(asks[2]!), "the baggage words were asked over both tasks of the line at once, the ended flights task among them")
 })
 
-test("the continuation stands at the task's door on a call's line too: the voice asks for work twice, the second request lands on the first task", { timeout: 15_000 }, async t => {
+test("the routing stands at the task's door on a call's line too: the voice asks for work twice, the second request lands on the first task", { timeout: 15_000 }, async t => {
   let f!: Awaited<ReturnType<typeof scenario>>
+  let strayed: string | undefined
   const asks: string[] = []
   f = await scenario(turn => {
     if (turn.name === "chat") return ScriptedModel.say("Chat")
     if (turn.name === "voice") {
       const heard = words(turn.context)
-      if (/Only morning/.test(heard) && !/asked-morning/.test(heard)) return ScriptedModel.call("task", { request: "Only morning departures, please. asked-morning" })
+      // The voice names a message of its window as what the request continues: a `continues` that names no task of
+      // the line answers nothing, so the classifier is asked all the same.
+      const message = turn.context.messages.flatMap(held => "address" in held && typeof held.address === "string" ? [held.address] : []).at(-1)
+      if (/Only morning/.test(heard) && !/asked-morning/.test(heard)) { strayed = message; return ScriptedModel.call("task", { request: "Only morning departures, please. asked-morning", ...(message === undefined ? {} : { continues: message }) }) }
       if (/flights/.test(heard) && launched(turn.context).length === 0) return f.launch("Find flights to Lisbon this Friday")
       return parked
     }
-    if (turn.name === "continuation") {
-      const ask = parseJson(turn.context.argument?.text ?? "{}") as { request?: string; task?: { request?: string } } | null
-      asks.push(`${ask?.request ?? ""} @ ${ask?.task?.request ?? ""}`)
-      return ScriptedModel.say(JSON.stringify({ continues: { type: "noul", noul: 0.9 } }))
+    if (turn.name === "routing") {
+      const ask = parseJson(turn.context.argument?.text ?? "{}") as { request?: string; tasks?: { slot: string; request?: string }[] } | null
+      asks.push(`${ask?.request ?? ""} @ ${(ask?.tasks ?? []).map(task => `${task.slot}=${task.request ?? ""}`).join(";")}`)
+      return ScriptedModel.say(JSON.stringify({ route: { type: "choice", choice: "first", probabilities: { first: 0.9, new: 0.1 }, confidence: 0.9 } }))
     }
     if (turn.name === "task") {
       const heard = `${turn.context.argument?.text ?? ""} ${words(turn.context)}`
@@ -300,9 +306,9 @@ test("the continuation stands at the task's door on a call's line too: the voice
       return parked
     }
     return parked
-  }, { continuation: { timeoutMs: 3000 } })
+  }, { routing: { timeoutMs: 3000 } })
   t.after(() => f.close())
-  const probe = (): string => `tasks=${f.world.sessionsView({ ended: true }).filter(session => session.name === "task").map(session => `${session.request?.slice(0, 20)}:${session.status}`).join("|")} asks=${asks.join("|")} turns=${f.turns.map(turn => turn.name).join(",")} continues=${f.trace.filter(event => event.kind === "machine.continuation").length}`
+  const probe = (): string => `tasks=${f.world.sessionsView({ ended: true }).filter(session => session.name === "task").map(session => `${session.request?.slice(0, 20)}:${session.status}`).join("|")} asks=${asks.join("|")} turns=${f.turns.map(turn => turn.name).join(",")} continues=${f.trace.filter(event => event.kind === "machine.routing").length}`
   const stage = async (name: string, condition: () => boolean): Promise<void> => { await until(condition, 6000).catch(() => { throw new Error(`${name}: ${probe()}`) }) }
   const call = await f.startCall({ conversation: {} })
   await f.world.acceptTo(call, [{ kind: "text", text: "Find me flights to Lisbon this Friday." }])
@@ -312,7 +318,8 @@ test("the continuation stands at the task's door on a call's line too: the voice
   await f.world.acceptTo(call, [{ kind: "text", text: "Only morning departures, please." }])
   await stage("the continued words", () => f.world.compile(flights.sessid).messages.some(message => message.role === "user" && message.origin?.via === "host:task"))
   assert.equal(f.world.sessionsView({ ended: true }).filter(session => session.name === "task").length, 1, "no task of its own")
-  assert.deepEqual(asks, ["Only morning departures, please. asked-morning @ Find flights to Lisbon this Friday"])
+  assert.deepEqual(asks, ["Only morning departures, please. asked-morning @ first=Find flights to Lisbon this Friday"])
+  assert.match(strayed ?? "", /^sha256:/, "the request named a message as what it continues, and was asked about all the same")
   await stage("the ending", () => f.delivered().length === 1)
   await f.hangUp(call)
 })

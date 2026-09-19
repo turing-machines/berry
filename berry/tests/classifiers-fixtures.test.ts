@@ -6,7 +6,7 @@ import { FIXTURES, checkFixture, classifierPrograms, judge, readFixture } from "
 
 test("every classifier program of the seed has a fixture of invented examples that fits its parameters and asks only its questions", () => {
   const programs = classifierPrograms()
-  assert.deepEqual([...programs.keys()].sort(), ["attention", "compact-fold", "continuation", "speaking"])
+  assert.deepEqual([...programs.keys()].sort(), ["attention", "compact-fold", "routing", "speaking"])
   for (const [name, program] of programs) {
     if (name === "compact-fold") { assert.ok(!existsSync(join(FIXTURES, "compact-fold.json")), "compact-fold is proved by the compaction tests and the ladder; its candidates are the record's"); continue }
     const fixture = readFixture(name)
@@ -14,10 +14,13 @@ test("every classifier program of the seed has a fixture of invented examples th
     checkFixture(program, fixture)
     for (const held of fixture.cases) assert.doesNotMatch(JSON.stringify(held.state), /[Ѐ-ӿ]/, `${name}: ${held.name}: examples are invented English, never a person's own words`)
   }
-  const dock = programs.get("continuation")!
-  assert.throws(() => checkFixture(dock, { program: "continuation", cases: [{ name: "x", state: { request: "m", task: { status: "working" } }, expect: { mood: { min: 0.5 } } }] }), /does not ask/)
-  assert.throws(() => checkFixture(dock, { program: "continuation", cases: [{ name: "x", state: { text: "m" }, expect: { continues: { min: 0.5 } } }] }))
-  assert.throws(() => checkFixture(dock, { program: "continuation", cases: [{ name: "x", state: { request: "m", task: { status: "working" } }, expect: { continues: {} } }] }), /a min or a max/)
+  const routing = programs.get("routing")!
+  const tasks = [{ slot: "first", status: "working" }]
+  assert.throws(() => checkFixture(routing, { program: "routing", cases: [{ name: "x", state: { request: "m", tasks }, expect: { mood: { min: 0.5 } } }] }), /does not ask/)
+  assert.throws(() => checkFixture(routing, { program: "routing", cases: [{ name: "x", state: { text: "m" }, expect: { route: { choice: "new" } } }] }))
+  assert.throws(() => checkFixture(routing, { program: "routing", cases: [{ name: "x", state: { request: "m", tasks }, expect: { route: { choice: "fifth" } } }] }), /a choice among the options/)
+  const attention = programs.get("attention")!
+  assert.throws(() => checkFixture(attention, { program: "attention", cases: [{ name: "x", state: readFixture("attention").cases[0]!.state, expect: { interrupt: {} } }] }), /a min or a max/)
 })
 
 test("an answer is judged by the bounds the fixture states", () => {

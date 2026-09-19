@@ -10,8 +10,8 @@ import { compileSeed, seedOffer } from "../composition/seed.ts"
 import { SessionRegistry } from "../composition/sessions/registry.ts"
 import { SESSIONS_VIA } from "../composition/sessions/via.ts"
 import { readSource } from "../composition/source.ts"
-import { Machine, type ContinuationAsk, type MachineTrace } from "../machine.ts"
-import { Continuation } from "../composition/continuation.ts"
+import { Machine, type RoutingAsk, type MachineTrace } from "../machine.ts"
+import { Routing } from "../composition/routing.ts"
 import { classifierFrame } from "../model.ts"
 import type { Address } from "../memory/address.ts"
 import { importBundle } from "../memory/bundle.ts"
@@ -86,10 +86,10 @@ async function harness(model: string, log: Logger) {
   let machine!: Machine
   const messageTool = new MessageTool(async (...args) => (await machine.send(...args)))
   const offered = seedOffer(source, [messageTool, searchStub, fetchStub])
-  // The continuation stands as the composition stands it: the seed's program by its name, the catalog's classifier row classifying,
+  // The routing stands as the composition stands it: the seed's program by its name, the catalog's classifier row classifying,
   // asked by the machine at the task's door; without a classifier row the eval runs as a machine without the organ.
-  const continuationProgram = source.has("continuation") ? importBundle(memory, compileSeed(source, "continuation", offered)) : undefined
-  let continuation: Continuation | undefined
+  const routingProgram = source.has("routing") ? importBundle(memory, compileSeed(source, "routing", offered)) : undefined
+  let routing: Routing | undefined
   const main = importBundle(memory, compileSeed(source, "chat", offered))
   const voice = importBundle(memory, compileSeed(source, "voice", offered))
   const factory = new ModelFactory({ wire: WireDirectory.fromEnvironment(process.env), maxRequestBytes: 8 * 1024 * 1024, catalog, authority: () => ({ environment: process.env }), maxConcurrency: 8, maxAttempts: 2, timeoutMs: 180_000, fetch: globalThis.fetch, log: log.channel("model") })
@@ -102,7 +102,7 @@ async function harness(model: string, log: Logger) {
   machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 16_000, inputTimeoutMs: 120_000, frameSteps: 24,
     tools: [messageTool, searchStub, fetchStub],
     yield: createHostYield(), clock: () => performance.now(),
-    ...(continuationProgram === undefined || classifier === undefined ? {} : { continuation: (ask: ContinuationAsk) => continuation === undefined ? Promise.resolve(undefined) : continuation.choose(ask) }),
+    ...(routingProgram === undefined || classifier === undefined ? {} : { routing: (ask: RoutingAsk) => routing === undefined ? Promise.resolve(undefined) : routing.choose(ask) }),
     model: target => ({ generate: async (context, signal) => {
       const program = readContextDescriptor(memory, target)
       const name = program.name
@@ -121,7 +121,7 @@ async function harness(model: string, log: Logger) {
   })
   await machine.start(exportBundleOf(memory, main), appendValue(memory, {}))
   const world = new World(machine, { maxSteps: 96 })
-  continuation = continuationProgram === undefined || classifier === undefined ? undefined : new Continuation(memory, () => world, continuationProgram, log.channel("continuation"))
+  routing = routingProgram === undefined || classifier === undefined ? undefined : new Routing(memory, () => world, routingProgram, log.channel("routing"))
   // The chat's surface as the seed compiled it: the tools the eval judges by must stand there, or the eval judges nothing.
   for (const name of ["send", "task"]) if (!world.compile().tools.some(tool => tool.name === name)) throw new Error(`the harness offers no ${name}: the seed's offer and the machine's tools disagree`)
   const sessions = new SessionRegistry(memory, () => world, { chat: "chat", voice: "voice", summaries: {} }, { logger: log })
@@ -284,7 +284,7 @@ const routing = (line: "chat" | "voice") => {
     if (!settled) notes.push("nothing was routed within the time")
     const refused = refusals(h, traced)
     if (refused !== "") notes.push(`refused: ${refused}`)
-    const dockings = h.trace.slice(traced).filter(event => event.kind === "machine.continuation").length
+    const dockings = h.trace.slice(traced).filter(event => event.kind === "machine.routing").length
     if (dockings > 0) notes.push(`continued by the machine: ${dockings}`)
     if (call !== undefined) await h.world.finish(call, appendContent(h.memory, [{ kind: "text", text: "The call ended" }]))
     const continued = fresh.some(task => typeof argumentOf(h.memory, task.sessid)["continues"] === "string")

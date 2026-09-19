@@ -1,0 +1,566 @@
+{
+  "program": "routing",
+  "cases": [
+    {
+      "name": "a condition on a running search continues it",
+      "state": {
+        "request": "Only morning departures, please.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Find flights to Lisbon this Friday",
+            "status": "working",
+            "doing": "calling web_fetch"
+          }
+        ],
+        "recent": [
+          {
+            "role": "user",
+            "text": "Find flights to Lisbon this Friday."
+          },
+          {
+            "role": "assistant",
+            "text": "Looking for flights, I will report back."
+          }
+        ]
+      },
+      "expect": {
+        "route": {
+          "choice": "first"
+        }
+      }
+    },
+    {
+      "name": "the next step on the page a task opened continues it",
+      "state": {
+        "request": "Scroll down to the prices and tell me what a table lamp costs.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Open the Nordic Lamps shop in the browser",
+            "status": "working",
+            "doing": "calling browser"
+          }
+        ],
+        "recent": [
+          {
+            "role": "user",
+            "text": "Open the Nordic Lamps shop in the browser."
+          }
+        ]
+      },
+      "expect": {
+        "route": {
+          "choice": "first"
+        }
+      }
+    },
+    {
+      "name": "a different subject is work of its own",
+      "state": {
+        "request": "What is the weather in Porto right now?",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Find flights to Lisbon this Friday",
+            "status": "working",
+            "doing": "calling web_search"
+          }
+        ],
+        "recent": [
+          {
+            "role": "user",
+            "text": "Find flights to Lisbon this Friday."
+          }
+        ]
+      },
+      "expect": {
+        "route": {
+          "choice": "new"
+        }
+      }
+    },
+    {
+      "name": "the same subject in another place is work of its own",
+      "state": {
+        "request": "Now find hotels in Porto for the same weekend.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Find a hotel in Lisbon for the weekend",
+            "status": "ended",
+            "doing": "ended: Three hotels in Lisbon with breakfast under 150 EUR: Alfama, Baixa Rooms, Tejo View."
+          }
+        ],
+        "recent": []
+      },
+      "expect": {
+        "route": {
+          "choice": "new"
+        }
+      }
+    },
+    {
+      "name": "a correction of the request continues the task",
+      "state": {
+        "request": "Sorry, I meant Saturday, not Friday.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Find flights to Lisbon this Friday",
+            "status": "working",
+            "doing": "calling web_search"
+          }
+        ],
+        "recent": []
+      },
+      "expect": {
+        "route": {
+          "choice": "first"
+        }
+      }
+    },
+    {
+      "name": "an answer to the task's question continues it",
+      "state": {
+        "request": "Yes, the second address.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Order the replacement cable",
+            "status": "waiting",
+            "doing": "Which delivery address should I use, the office or the second one on file?"
+          }
+        ],
+        "recent": []
+      },
+      "expect": {
+        "route": {
+          "choice": "first"
+        }
+      }
+    },
+    {
+      "name": "the next step on the file a task made continues it",
+      "state": {
+        "request": "Add a paragraph about the deadline at the end.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Write a note about the meeting",
+            "status": "ended",
+            "doing": "ended: The note is saved as meeting-note.md with the decisions and owners."
+          }
+        ],
+        "recent": []
+      },
+      "expect": {
+        "route": {
+          "choice": "first"
+        }
+      }
+    },
+    {
+      "name": "using what the task found continues it",
+      "state": {
+        "request": "Email the flight options to Anna.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Find flights to Lisbon this Friday",
+            "status": "ended",
+            "doing": "ended: Four flights on Friday, from 89 EUR."
+          }
+        ],
+        "recent": []
+      },
+      "expect": {
+        "route": {
+          "choice": "first"
+        }
+      }
+    },
+    {
+      "name": "a task about another page is not this one",
+      "state": {
+        "request": "Scroll to the prices.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Summarize the quarterly report",
+            "status": "working",
+            "doing": "calling read_file"
+          }
+        ],
+        "recent": [
+          {
+            "role": "user",
+            "text": "Open the Nordic Lamps shop in the browser."
+          },
+          {
+            "role": "user",
+            "text": "And summarize the quarterly report."
+          }
+        ]
+      },
+      "expect": {
+        "route": {
+          "choice": "new"
+        }
+      }
+    },
+    {
+      "name": "two searches stand: a condition on the flights goes to the flights",
+      "state": {
+        "request": "Only direct flights, no layovers.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Find flights to Lisbon this Friday",
+            "status": "working",
+            "doing": "calling web_fetch"
+          },
+          {
+            "slot": "second",
+            "request": "Find a hotel near the Lisbon conference centre for two nights",
+            "status": "working",
+            "doing": "calling web_search"
+          }
+        ],
+        "recent": []
+      },
+      "expect": {
+        "route": {
+          "choice": "first"
+        }
+      }
+    },
+    {
+      "name": "the same two in the other order: the flights stand second",
+      "state": {
+        "request": "Only direct flights, no layovers.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Find a hotel near the Lisbon conference centre for two nights",
+            "status": "working",
+            "doing": "calling web_search"
+          },
+          {
+            "slot": "second",
+            "request": "Find flights to Lisbon this Friday",
+            "status": "working",
+            "doing": "calling web_fetch"
+          }
+        ],
+        "recent": []
+      },
+      "expect": {
+        "route": {
+          "choice": "second"
+        }
+      }
+    },
+    {
+      "name": "two searches stand: a condition on the hotel goes to the hotel",
+      "state": {
+        "request": "It needs a gym and breakfast included.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Find flights to Lisbon this Friday",
+            "status": "working",
+            "doing": "calling web_fetch"
+          },
+          {
+            "slot": "second",
+            "request": "Find a hotel near the Lisbon conference centre for two nights",
+            "status": "working",
+            "doing": "calling web_search"
+          }
+        ],
+        "recent": []
+      },
+      "expect": {
+        "route": {
+          "choice": "second"
+        }
+      }
+    },
+    {
+      "name": "the same two in the other order: the hotel stands first",
+      "state": {
+        "request": "It needs a gym and breakfast included.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Find a hotel near the Lisbon conference centre for two nights",
+            "status": "working",
+            "doing": "calling web_search"
+          },
+          {
+            "slot": "second",
+            "request": "Find flights to Lisbon this Friday",
+            "status": "working",
+            "doing": "calling web_fetch"
+          }
+        ],
+        "recent": []
+      },
+      "expect": {
+        "route": {
+          "choice": "first"
+        }
+      }
+    },
+    {
+      "name": "two travel tasks stand and the request is neither: new",
+      "state": {
+        "request": "What is the weather in Porto tomorrow?",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Find flights to Lisbon this Friday",
+            "status": "working",
+            "doing": "calling web_fetch"
+          },
+          {
+            "slot": "second",
+            "request": "Find a hotel near the Lisbon conference centre for two nights",
+            "status": "working",
+            "doing": "calling web_search"
+          }
+        ],
+        "recent": []
+      },
+      "expect": {
+        "route": {
+          "choice": "new"
+        }
+      }
+    },
+    {
+      "name": "an answer to the waiting task's question goes to it, not to the running ones",
+      "state": {
+        "request": "Use the Berlin office address.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Find flights to Lisbon this Friday",
+            "status": "working",
+            "doing": "calling web_fetch"
+          },
+          {
+            "slot": "second",
+            "request": "Open the bike shop's site and find the gravel tyres page",
+            "status": "working",
+            "doing": "calling browser_click"
+          },
+          {
+            "slot": "third",
+            "request": "Draft the March invoice for the design studio as a PDF",
+            "status": "waiting",
+            "doing": "The draft stands at invoice-march.pdf; which address goes on it?"
+          }
+        ],
+        "recent": [
+          {
+            "role": "assistant",
+            "text": "The invoice task asks which address goes on the invoice."
+          }
+        ]
+      },
+      "expect": {
+        "route": {
+          "choice": "third"
+        }
+      }
+    },
+    {
+      "name": "the next step on the page a task holds, among three",
+      "state": {
+        "request": "Add the 40 millimetre ones to the basket.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Draft the March invoice for the design studio as a PDF",
+            "status": "waiting",
+            "doing": "The draft stands at invoice-march.pdf; which address goes on it?"
+          },
+          {
+            "slot": "second",
+            "request": "Open the bike shop's site and find the gravel tyres page",
+            "status": "working",
+            "doing": "calling browser_click"
+          },
+          {
+            "slot": "third",
+            "request": "Find flights to Lisbon this Friday",
+            "status": "working",
+            "doing": "calling web_fetch"
+          }
+        ],
+        "recent": []
+      },
+      "expect": {
+        "route": {
+          "choice": "second"
+        }
+      }
+    },
+    {
+      "name": "a follow-up on an ended task's file, with a running task beside it",
+      "state": {
+        "request": "Add a column with the weight of each laptop.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Open the bike shop's site and find the gravel tyres page",
+            "status": "working",
+            "doing": "calling browser_click"
+          },
+          {
+            "slot": "second",
+            "request": "Compare three 14-inch laptops under 1500 euros in a table",
+            "status": "ended",
+            "doing": "ended: The table is saved as laptops.md with prices and battery life."
+          }
+        ],
+        "recent": []
+      },
+      "expect": {
+        "route": {
+          "choice": "second"
+        }
+      }
+    },
+    {
+      "name": "four tasks stand: the request goes on with the fourth",
+      "state": {
+        "request": "Which day is the council vote, and is it open to the public?",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Find flights to Lisbon this Friday",
+            "status": "working",
+            "doing": "calling web_fetch"
+          },
+          {
+            "slot": "second",
+            "request": "Open the bike shop's site and find the gravel tyres page",
+            "status": "working",
+            "doing": "calling browser_click"
+          },
+          {
+            "slot": "third",
+            "request": "Draft the March invoice for the design studio as a PDF",
+            "status": "waiting",
+            "doing": "The draft stands at invoice-march.pdf; which address goes on it?"
+          },
+          {
+            "slot": "fourth",
+            "request": "Find this week's news about the city tram extension",
+            "status": "ended",
+            "doing": "ended: Three articles, the council vote is on Thursday."
+          }
+        ],
+        "recent": []
+      },
+      "expect": {
+        "route": {
+          "choice": "fourth"
+        }
+      }
+    },
+    {
+      "name": "four tasks stand and the request is none of them: new",
+      "state": {
+        "request": "Convert the attached recording to MP3.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Find flights to Lisbon this Friday",
+            "status": "working",
+            "doing": "calling web_fetch"
+          },
+          {
+            "slot": "second",
+            "request": "Open the bike shop's site and find the gravel tyres page",
+            "status": "working",
+            "doing": "calling browser_click"
+          },
+          {
+            "slot": "third",
+            "request": "Draft the March invoice for the design studio as a PDF",
+            "status": "waiting",
+            "doing": "The draft stands at invoice-march.pdf; which address goes on it?"
+          },
+          {
+            "slot": "fourth",
+            "request": "Find this week's news about the city tram extension",
+            "status": "ended",
+            "doing": "ended: Three articles, the council vote is on Thursday."
+          }
+        ],
+        "recent": []
+      },
+      "expect": {
+        "route": {
+          "choice": "new"
+        }
+      }
+    },
+    {
+      "name": "the same subject in another place, among similar tasks: new",
+      "state": {
+        "request": "Find flights to Madrid next month.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Find a hotel near the Lisbon conference centre for two nights",
+            "status": "working",
+            "doing": "calling web_search"
+          },
+          {
+            "slot": "second",
+            "request": "Find flights to Lisbon this Friday",
+            "status": "working",
+            "doing": "calling web_fetch"
+          }
+        ],
+        "recent": []
+      },
+      "expect": {
+        "route": {
+          "choice": "new"
+        }
+      }
+    },
+    {
+      "name": "a thank-you is no work for any task: new",
+      "state": {
+        "request": "Thanks, that is all for now.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Find flights to Lisbon this Friday",
+            "status": "working",
+            "doing": "calling web_fetch"
+          },
+          {
+            "slot": "second",
+            "request": "Find a hotel near the Lisbon conference centre for two nights",
+            "status": "working",
+            "doing": "calling web_search"
+          }
+        ],
+        "recent": []
+      },
+      "expect": {
+        "route": {
+          "choice": "new"
+        }
+      }
+    }
+  ]
+}

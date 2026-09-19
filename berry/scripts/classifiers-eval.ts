@@ -18,7 +18,7 @@ import type { ClassifierAnswers } from "../model.ts"
  * The fixtures are invented English examples, never a person's own words. The seed is the prompt; this proves it.
  *
  *   npm run eval:classifiers                 every program with a fixture, one run each
- *   npm run eval:classifiers -- dock --runs 3
+ *   npm run eval:classifiers -- routing --runs 3
  */
 
 export type Expectation = Readonly<{ min?: number; max?: number; choice?: string }>
@@ -102,7 +102,7 @@ if (process.argv[1] !== undefined && import.meta.url === new URL(`file://${proce
       try {
         const classified = await decision.classify({ context: program.body.trim(), input: held.state }, program.questions!)
         why = judge(classified.answers, held.expect)
-        spelled = Object.entries(classified.answers).map(([question, answer]) => `${question}=${answer.type === "noul" ? answer.noul : answer.type === "score" ? answer.score : answer.choice}`).join(" ")
+        spelled = Object.entries(classified.answers).map(([question, answer]) => `${question}=${answer.type === "noul" ? answer.noul : answer.type === "score" ? answer.score : `${answer.choice} (${(answer.probabilities[answer.choice] ?? 0).toFixed(2)})`}`).join(" ")
       } catch (error) { why = `fault: ${errorMessage(error)}` }
       if (why !== undefined) failed += 1
       console.log(`  ${why === undefined ? "ok " : "MISS"} ${held.name}${runs > 1 ? ` #${run}` : ""}: ${spelled}${why === undefined ? "" : ` — ${why}`} (${Math.round(performance.now() - started)} ms)`)

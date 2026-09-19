@@ -975,11 +975,11 @@ summary and the base moves. A fold is an event of the record, never a rewrite;
 The machine's own classifications are programs of the classifier class: `compact-fold` folds the
 window's older results, `attention` says how loudly words the person has not
 seen should reach them, `speaking` says whether words held for a call are spoken
-now, and `continuation` says whether a request for work goes on with a task the same
-line already launched. The
-compactors, `attention`, `speaking` and `continuation` are the machine's own: programs the seed
+now, and `routing` says where a request for work goes, into one of the tasks the same
+line already launched or into a task of its own. The
+compactors, `attention`, `speaking` and `routing` are the machine's own: programs the seed
 fills by their names (`seed/compact-fold.md`, `seed/compact-summary.md`,
-`seed/attention.md`, `seed/speaking.md`, `seed/continuation.md`), each compiled as its own root, never
+`seed/attention.md`, `seed/speaking.md`, `seed/routing.md`), each compiled as its own root, never
 linked from the chat and so never on the model's surface, launched by the
 machine alone. Attention runs when a
 client asks for its notices while nobody is looking: once per reply, as a
@@ -1005,16 +1005,20 @@ The observation carries it every step, the server's `/sessions` lists it
 (ended sessions included, for the feed), and a classifier program is handed it
 as state; ended sessions and the machine's own classifications are never in a
 model's view, since an ending names its session where it is delivered.
-`continuation` is asked by the machine at the task's door (`Machine.launchFrom`): when
-the line that calls `task` has tasks of its own running or just ended, each is
-a candidate, asked in turn whether the request goes on with it; the first
-above `BERRY_CONTINUATION_THRESHOLD`, 0.7, takes the request as words on its line
-(`origin.via: host:task`; an ended one goes on in a continuation whose
-argument names it), the receipt says `continued`, and none means a task of its
+`routing` is asked by the machine at the task's door (`Machine.launchFrom`): when
+the line that calls `task` has tasks of its own running or just ended, all of
+them, four at most, the running first, stand in one ask, each under a slot
+(`first` to `fourth`), and the program's one question, a choice, names a slot or
+`new`, so the tasks are compared with each other and a request costs one
+exchange however many stand. The probabilities are read over the slots that
+hold a task and `new` alone; a task above `BERRY_ROUTING_THRESHOLD`, 0.7, takes
+the request as words on its line (`origin.via: host:task`; an ended one goes on
+in a session whose argument names it), the receipt says `continued`, and
+anything less is a task of its
 own. The model decides that a request is work and says what; the machine
 decides where it lives, since a model told to send a refinement to a session
 started a new task instead. The classifier is asked before the machine's line is
-taken, bounded by `BERRY_CONTINUATION_CLASSIFY_MS`, 20 s, and a classification that fails
+taken, bounded by `BERRY_ROUTING_CLASSIFY_MS`, 20 s, and a classification that fails
 leaves the request a task of its own; a request that names `continues` asks
 nothing: a running session so named takes the words at once, an ended one goes
 on as the launch with `continues` always did. `eval:classifiers` proves each against its fixture of invented examples

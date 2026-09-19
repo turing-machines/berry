@@ -56,7 +56,7 @@ import { REASONING_EFFORTS, classifierFrame, type ReasoningEffort, type Model, t
 import { AlgorithmicCompaction, ClassifierCompaction, SummaryCompaction } from "../processor/compaction.ts"
 import { Attention } from "./attention.ts"
 import { Speaking } from "./speaking.ts"
-import { Continuation } from "./continuation.ts"
+import { Routing } from "./routing.ts"
 import { SessionRegistry } from "./sessions/registry.ts"
 import type { SessionKind } from "../world/session.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
@@ -141,8 +141,8 @@ class Runtime {
   readonly attention: Attention
   /** The speaking owner: a call hears the machine's words at a pause in the people's talk, classified by the seed's speaking program. */
   readonly speaking: Speaking
-  /** The continuation owner: where a request for work lives, a session the line launched or one of its own, classified by the seed's continuation program. */
-  readonly continuation: Continuation
+  /** The routing owner: where a request for work goes, a session the line launched or one of its own, classified by the seed's routing program. */
+  readonly routing: Routing
   readonly #factory: Pick<ModelFactory, "create"> & Partial<LiveModels> & Partial<Pick<ModelFactory, "classify">>
   readonly #catalog: ModelCatalog
   /** The roles bound at boot: the row each role of the seed's programs resolved to, or why it did not. A program
@@ -390,7 +390,7 @@ class Runtime {
     }
     const voice = program("voice")
     if (voice === undefined) throw new Error("the seed has no voice program: seed/voice/voice.md is the machine's call")
-    const own = { fold: program("compact-fold"), summary: program("compact-summary"), attention: program("attention"), speaking: program("speaking"), continuation: program("continuation"), voiceSummary: program("voice-summary"), recordingSummary: program("recording-summary") }
+    const own = { fold: program("compact-fold"), summary: program("compact-summary"), attention: program("attention"), speaking: program("speaking"), routing: program("routing"), voiceSummary: program("voice-summary"), recordingSummary: program("recording-summary") }
     // The roles the seed's programs declare are bound once, here: env for a run, the catalog's roles, the class's
     // own row. A program whose role stands unbound is withheld, not refused: the machine boots without the organ.
     for (const root of [chat, voice, ...Object.values(own).filter((address): address is Address => address !== undefined)]) for (const block of closure(memory, root)) {
@@ -496,8 +496,8 @@ class Runtime {
       tools: guardTools(this.redactor, connected),
       withheld: program => this.#withheld.get(program.toString()),
       own: program => this.#registry.hidden(program),
-      // Where a request for work lives is the machine's classification at the task's door, by the seed's continuation program.
-      continuation: ask => this.continuation.choose(ask),
+      // Where a request for work lives is the machine's classification at the task's door, by the seed's routing program.
+      routing: ask => this.routing.choose(ask),
       observe: diagnostics.observe,
       yield: options.yield ?? createHostYield(),
       frameSteps: this.environment.integer("BERRY_FRAME_STEPS", 256),
@@ -522,8 +522,8 @@ class Runtime {
     })
     // The speaking stands where the seed has the program and the catalog binds a classifier row to it: a call hears a
     // task's ending when the people pause, the machine asking, never the model.
-    this.continuation = new Continuation(memory, () => this.world, own.continuation !== undefined && !this.#withheld.has(own.continuation.toString()) ? own.continuation : undefined, this.logger.channel("continuation"),
-      { threshold: Number(this.environment.get("BERRY_CONTINUATION_THRESHOLD") ?? "0.7"), timeoutMs: this.environment.integer("BERRY_CONTINUATION_CLASSIFY_MS", 20_000) })
+    this.routing = new Routing(memory, () => this.world, own.routing !== undefined && !this.#withheld.has(own.routing.toString()) ? own.routing : undefined, this.logger.channel("routing"),
+      { threshold: Number(this.environment.get("BERRY_ROUTING_THRESHOLD") ?? "0.7"), timeoutMs: this.environment.integer("BERRY_ROUTING_CLASSIFY_MS", 20_000) })
     this.speaking = new Speaking(memory, () => this.world, own.speaking !== undefined && !this.#withheld.has(own.speaking.toString()) ? own.speaking : undefined, this.logger.channel("speaking"),
       // The classification's own bound is wide: the road rate-limits and retries (desktop 2026-09-18: a 429 held the first
       // ask 20 s), and a classification that runs out speaks the words, so a tight bound only speaks over the people.
