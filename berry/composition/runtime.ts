@@ -28,6 +28,7 @@ import { Services } from "./services.ts"
 import type { ServiceAccess } from "./service-access.ts"
 import { Machine } from "../machine.ts"
 import { MessageTool } from "../world/message-tool.ts"
+import { InterruptTool } from "../world/interrupt-tool.ts"
 import { Timers } from "../world/timers.ts"
 import { Recordings } from "../world/recordings.ts"
 import { Recall } from "../world/recall.ts"
@@ -353,6 +354,12 @@ class Runtime {
       this.timers,
       this.recordings,
       new MessageTool((...args) => machine.send(...args)),
+      // A line's word for the one road that interrupts: the registry decides what may be, the receipt names what ended.
+      new InterruptTool(async (invocation, session, reason) => {
+        const line = machine.identityOf(invocation.request)
+        const interrupted = await this.#registry.interrupt(session, { by: reference(line), ...(reason === undefined ? {} : { reason }) })
+        return appendValue(memory, { sessid: reference(session), interrupted, ...(interrupted ? { ended: "cancelled" } : {}) })
+      }),
       this.browsers,
       new Build({
         sources: this.environment.integer("BERRY_BUILD_SOURCES", 1_024),
@@ -565,6 +572,8 @@ class Runtime {
   /** Whether a session on this target is the host's own summary routine, whose words the host delivers to the feed. */
   /** The kind of session a program runs as, by the registry's one law: the chat, a voice call, a task, or one of the
    * machine's own, a summary or a classification, which no client lists. */
+  /** The person's Stop, through the one road: the chat's reply when no session is named. */
+  interrupt(session?: Address): Promise<boolean> { return this.#registry.interrupt(session) }
   sessionKind(target: Address): SessionKind { return this.#registry.kindOfProgram(target) }
 
   startCall(options: VoiceCallOptions): Promise<VoiceCall> {
@@ -790,6 +799,7 @@ export class Composition {
   }
   select(name: string): void { if (this.resetting || this.updating) throw new Error("machine is unavailable"); this.#current.select(name) }
   get callName(): string { return this.#current.callName }
+  interrupt(session?: Address): Promise<boolean> { return this.#current.interrupt(session) }
   sessionKind(target: Address): SessionKind { return this.#current.sessionKind(target) }
 
   startCall(options: VoiceCallOptions): Promise<VoiceCall> {

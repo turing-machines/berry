@@ -10,7 +10,7 @@ import { readCards, foldAnswers } from "./card-spec.ts"
 import { CardFaceView } from "./cards.tsx"
 import { screenReport } from "./screen-report.ts"
 import { displayParts, resolveFile } from "./message-parts.ts"
-import { timeLabel } from "./feed-rows.ts"
+import { sessionStanding, timeLabel } from "./feed-rows.ts"
 import { ProseView } from "./prose-view"
 import type { ReferenceLink } from "./screen-link.ts"
 import { LinkPreviews } from "./link-previews"
@@ -172,7 +172,7 @@ export const FeedRow = ({ message, time, source, onMedia, onScreen, onSession, o
     const session = message.session
     const live = session.status !== "terminal"
     return <SessionChip side="assistant" live={live} glyph={live ? "briefcase" : "briefcase-outline"} title={session.title ?? session.name}
-      detail={live ? (session.busy ? "Working…" : "Waiting") : ended(session)} label={`Open ${session.title ?? session.name} session`}
+      detail={sessionStanding(session, ended(session))} label={`Open ${session.title ?? session.name} session`}
       stamp={stamp} stampLabel="Started at" onPress={() => onSession?.(session.sessid)} />
   }
   if ("source" in message && message.source === "machine") return null

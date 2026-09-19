@@ -8,6 +8,23 @@ import { reference as ref } from "../processor/references.ts"
 import { readEvent } from "../processor/record.ts"
 import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import { parseJson } from "../utils/parse-json.cjs"
+import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
+import type { Context } from "../model.ts"
+
+/** The machine values a line holds, decoded: a receipt, a delivered ending, a cancellation. */
+const machineValues = (context: Context): Json[] => context.messages.flatMap(message => message.content.flatMap(part => {
+  try {
+    if (part.kind === "data" && part.mediaType === "application/json") return [decodeJson(part.data)]
+    if (part.kind === "text" && part.text.trimStart().startsWith("{")) return [parseJson(part.text, { repair: false }) as Json]
+  } catch { /* Words that are no value. */ }
+  return []
+}))
+/** A tool's receipt stands under `result.value` in its envelope; a delivered value stands bare. */
+const holds = (context: Context, key: string): boolean => machineValues(context).some(value => {
+  if (!isJsonObject(value)) return false
+  const result = value["result"]
+  return value[key] === true || (isJsonObject(result) && isJsonObject(result["value"]) && result["value"][key] === true)
+})
 
 const text = (message: Readonly<{ content: readonly Readonly<{ kind: string; text?: string }>[] }>): string => message.content.map(part => part.kind === "text" ? part.text ?? "" : "").join("")
 
@@ -321,5 +338,63 @@ test("the routing stands at the task's door on a call's line too: the voice asks
   assert.deepEqual(asks, ["Only morning departures, please. asked-morning @ first=Find flights to Lisbon this Friday"])
   assert.match(strayed ?? "", /^sha256:/, "the request named a message as what it continues, and was asked about all the same")
   await stage("the ending", () => f.delivered().length === 1)
+  await f.hangUp(call)
+})
+
+test("a line interrupts a task on the person's word: the task ends cancelled at once, reports nothing, and the chat keeps the fact as the machine's data", { timeout: 15_000 }, async t => {
+  let f!: Awaited<ReturnType<typeof scenario>>
+  f = await scenario(turn => {
+    if (turn.name === "chat") {
+      const heard = words(turn.context)
+      const open = launched(turn.context)
+      if (/Never mind/.test(heard) && open.length === 1 && !holds(turn.context, "interrupted")) return ScriptedModel.call("interrupt", { session: open[0]!, reason: "the person no longer wants it" })
+      if (holds(turn.context, "interrupted")) return ScriptedModel.say("Stopped")
+      if (open.length === 0) return f.launch("Find flights to Lisbon this Friday")
+      return ScriptedModel.say("Underway")
+    }
+    return parked
+  })
+  t.after(() => f.close())
+  await f.say("Find me flights to Lisbon this Friday.")
+  await until(() => f.world.sessionsView().some(session => session.name === "task"), 6000)
+  const task = f.world.sessionsView().find(session => session.name === "task")!
+  await f.say("Never mind the flights.")
+  await until(() => f.world.sessionsView({ ended: true }).some(session => session.sessid.equals(task.sessid) && session.status === "terminal"), 6000)
+  const ended = f.world.sessionsView({ ended: true }).find(session => session.sessid.equals(task.sessid))!
+  assert.deepEqual(ended.cancelled, { cancelled: true, by: ref(f.world.sessions()[0]!.sessid), reason: "the person no longer wants it" }, "cancelled by the chat line, with its reason")
+  assert.ok(!f.world.sessionsView().some(session => session.sessid.equals(task.sessid)), "an interrupted task leaves the open sessions")
+  await until(() => holds(f.world.compile(f.world.sessions()[0]!.sessid), "cancelled"), 6000)
+  assert.equal(f.delivered().length, 0, "a cancelled task reports nothing to the person's feed")
+  assert.ok(holds(f.world.compile(f.world.sessions()[0]!.sessid), "interrupted"), "the receipt names what ended")
+  await assert.rejects(f.sessions.interrupt(task.sessid), /ended already/, "a task that ended is not interrupted again")
+})
+
+test("the person's Stop on a task a call asked for ends it cancelled: the call learns it as data and is not woken, nothing is held to be spoken, and a call itself is never interrupted", { timeout: 15_000 }, async t => {
+  let f!: Awaited<ReturnType<typeof scenario>>
+  let held = 0
+  f = await scenario(turn => {
+    if (turn.name === "chat") return ScriptedModel.say("Chat")
+    if (turn.name === "voice") {
+      const heard = words(turn.context)
+      if (/flights/.test(heard) && launched(turn.context).length === 0) return f.launch("Find flights to Lisbon this Friday")
+      return parked
+    }
+    if (turn.name === "speaking") { held++; return ScriptedModel.say(JSON.stringify({ now: { type: "noul", noul: 0.9 }, urgency: { type: "score", score: 1, probabilities: { "1": 1 }, confidence: 1 } })) }
+    return parked
+  }, { speaking: { tickMs: 50, holdMs: 2000, timeoutMs: 2000 } })
+  t.after(() => f.close())
+  const call = await f.startCall({ conversation: {} })
+  await f.world.acceptTo(call, [{ kind: "text", text: "Find me flights to Lisbon this Friday." }])
+  await until(() => f.world.sessionsView().some(session => session.name === "task"), 6000)
+  const task = f.world.sessionsView().find(session => session.name === "task")!
+  const voiceTurns = f.turns.filter(turn => turn.name === "voice").length
+  assert.equal(await f.sessions.interrupt(task.sessid), true, "the person's Stop ends the task")
+  await until(() => holds(f.world.compile(call), "cancelled"), 6000)
+  assert.deepEqual(f.world.sessionsView({ ended: true }).find(session => session.sessid.equals(task.sessid))!.cancelled, { cancelled: true, by: "person" })
+  for (let n = 0; n < 40; n++) await new Promise(resolve => setImmediate(resolve))
+  assert.equal(f.turns.filter(turn => turn.name === "voice").length, voiceTurns, "the call learns of the cancellation as data and is not woken to speak of it")
+  assert.equal(held, 0, "nothing is held for the call to say")
+  assert.equal(f.delivered().length, 0, "and nothing reaches the person's feed")
+  await assert.rejects(f.sessions.interrupt(call), /hangs up/, "a call ends only by the person's hangup")
   await f.hangUp(call)
 })

@@ -115,8 +115,9 @@ export class Api {
     await this.#request("/resume", {})
   }
 
-  async interrupt(): Promise<void> {
-    await this.#request("/interrupt", {})
+  /** The one Stop: no session named is the chat's reply, a session named is that session's work. */
+  async interrupt(session?: string): Promise<void> {
+    await this.#request("/interrupt", session === undefined ? {} : { session })
   }
 
   async reset(generation: string): Promise<StatePage> {

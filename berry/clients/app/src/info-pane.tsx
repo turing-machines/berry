@@ -3,7 +3,7 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-nati
 import type { WireMessage } from "../../../server/wire.ts"
 import { dataEntries } from "./attachments.tsx"
 import { VideoTile } from "./video-tile"
-import { workStatus } from "./feed-rows.ts"
+import { sessionStanding, workStatus } from "./feed-rows.ts"
 import type { DockContent, MediaEntry } from "./presentation-types.ts"
 import { color, themedStyles } from "./theme"
 import type { MachineHandle } from "./use-machine.ts"
@@ -32,10 +32,10 @@ export const InfoPane = ({ machine, server, onContent, onMedia }: Readonly<{
   // The sessions open on the machine now, as the machine lists them: a task's line leaves the list when it ends, and
   // its ending stands in the feed with a link to its transcript.
   const sessions = machine.sessions.filter(session => session.kind === "task" && session.status !== "terminal")
+  const chat = machine.sessions.find(session => session.kind === "chat")
   const calls = messages.filter((message: WireMessage) => message.session?.kind === "voice").length
-  // What Berry is doing right now stands on the activity row, the way a live activity expands from its pill.
+  // What the chat itself is at right now; every task says its own on its row.
   const working = workStatus(messages, machine.busy)
-  const acted = messages.some(message => message.role === "assistant" && (message.calls?.length ?? 0) > 0)
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.body}>
       <View style={styles.identity}>
@@ -44,7 +44,6 @@ export const InfoPane = ({ machine, server, onContent, onMedia }: Readonly<{
         <Text style={styles.subtitle}>{machine.live ? "Your machine, online" : "Your machine, reconnecting…"}</Text>
       </View>
       <View style={styles.group}>
-        <Row icon="pulse-outline" label="Activity" detail={working ?? (acted ? "What Berry has done for you" : "Nothing yet")} live={working !== undefined} onPress={() => onContent({ kind: "activity" })} />
         <Row icon="desktop-outline" label="Screens" detail="Pages Berry made for you" onPress={() => onContent({ kind: "screens", server })} />
         <Row icon="globe-outline" label="Browser" detail={machine.browsers.length ? `${machine.browsers.length} open` : "Nothing open"} onPress={() => onContent({ kind: "browser", server })} />
         {calls > 0 && <Row icon="call-outline" label="Calls" detail={`${calls} in this conversation`} />}
@@ -58,10 +57,14 @@ export const InfoPane = ({ machine, server, onContent, onMedia }: Readonly<{
             onPress={() => onContent({ kind: "recording", id: recording.id, server })} />)}
         </View>
       </>}
-      {sessions.length > 0 && <>
+      {/* What the machine is doing, as its sessions: the chat's own line first, then every open task, each saying what
+          it is at and opening its work; a task's row holds its Stop, the same road as the composer's. */}
+      {(chat !== undefined || sessions.length > 0) && <>
         <Text style={styles.section}>SESSIONS</Text>
         <View style={styles.group}>
-          {sessions.map(session => <Row key={session.sessid} icon="chatbubbles-outline" live={session.busy} label={session.title ?? session.name} detail={session.busy ? "Working" : "Waiting"} onPress={() => onContent({ kind: "session", sessid: session.sessid, server })} />)}
+          {chat !== undefined && <Row icon="chatbubble-ellipses-outline" live={working !== undefined} label="Chat" detail={working ?? "Idle"} onPress={() => onContent({ kind: "session", sessid: chat.sessid, server })} />}
+          {sessions.map(session => <Row key={session.sessid} icon="briefcase-outline" live={session.busy} label={session.title ?? session.name} detail={sessionStanding(session)}
+            onPress={() => onContent({ kind: "session", sessid: session.sessid, server })} onStop={() => { void machine.interrupt(session.sessid) }} />)}
         </View>
       </>}
       <Text style={styles.section}>MEDIA</Text>
@@ -88,18 +91,20 @@ export const InfoPane = ({ machine, server, onContent, onMedia }: Readonly<{
   )
 }
 
-const Row = ({ icon, label, detail, live = false, onPress }: Readonly<{ icon: keyof typeof Ionicons.glyphMap; label: string; detail?: string; live?: boolean; onPress?(): void }>) => (
+const Row = ({ icon, label, detail, live = false, onPress, onStop }: Readonly<{ icon: keyof typeof Ionicons.glyphMap; label: string; detail?: string; live?: boolean; onPress?(): void; onStop?(): void }>) => (
   <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={onPress === undefined} onPress={onPress} style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
     <View style={styles.rowGlyph}><Ionicons name={icon} size={18} color={color.accent} />{live && <View style={styles.rowLive} />}</View>
     <View style={styles.rowWords}>
       <Text numberOfLines={1} style={styles.rowLabel}>{label}</Text>
       {detail !== undefined && <Text numberOfLines={1} style={styles.rowDetail}>{detail}</Text>}
     </View>
+    {onStop !== undefined && <Pressable accessibilityRole="button" accessibilityLabel={`Stop ${label}`} hitSlop={8} onPress={onStop} style={styles.rowStop}><Ionicons name="stop" size={12} color={color.danger} /></Pressable>}
     {onPress !== undefined && <Ionicons name="chevron-forward" size={15} color={color.inkFaint} />}
   </Pressable>
 )
 
 const styles = themedStyles(() => ({
+  rowStop: { width: 26, height: 26, borderRadius: 13, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: color.border, backgroundColor: color.surface },
   scroll: { flex: 1 },
   body: { padding: 14, gap: 8, paddingBottom: 40 },
   identity: { alignItems: "center", gap: 4, paddingVertical: 10 },

@@ -202,7 +202,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   assert.deepEqual(system.edges.map(address => readContextDescriptor(memory, address).name).sort(), ["browser-work", "computer-work", "document-work", "messaging-work", "recording-summary", "routine-work", "screen-work", "shared-terminal-work", "terminal-work", "voice-summary"])
   assert.doesNotMatch(text, /\[\[|\{\{|frontmatter|SKILL\.md|Programs:/)
   assert.doesNotMatch(text, /# computer work|# terminal work/, "the catalogue does not inline instructions")
-  assert.equal(closure(memory, root).length, 58, "twenty descriptors and their systems plus eighteen shared world-tool definitions; the machine's own programs, compact-fold, compact-summary, attention and floor, are roots of their own")
+  assert.equal(closure(memory, root).length, 59, "twenty descriptors and their systems plus nineteen shared world-tool definitions, interrupt among them; the machine's own programs, the compaction, attention, speaking and routing, are roots of their own")
   const processor = new Processor(memory, processorOptions)
   const supplied = argument(memory)
   const origin = processor.origin(root, supplied)

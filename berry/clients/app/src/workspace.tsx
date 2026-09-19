@@ -211,7 +211,7 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
         {!narrow && <Rail place={place} onPlace={onPlace} {...(hasAccount ? { account: account ?? "" } : {})} />}
         <View style={styles.center}>
           {chat ? <>
-            <ChatPane machine={machine} topInset={CONTROLS_HEIGHT} onMedia={openMedia} onSession={sessid => show({ kind: "session", sessid, server })} onRecording={id => show({ kind: "recording", id, server })} onScreen={(address) => show({ kind: "screen", address, server })} onActivity={() => show({ kind: "activity" })} />
+            <ChatPane machine={machine} topInset={CONTROLS_HEIGHT} onMedia={openMedia} onSession={sessid => show({ kind: "session", sessid, server })} onRecording={id => show({ kind: "recording", id, server })} onScreen={(address) => show({ kind: "screen", address, server })} onActivity={() => { const open = machine.sessions.filter(held => held.kind === "task" && held.status !== "terminal"); show(open.length === 1 ? { kind: "session", sessid: open[0]!.sessid, server } : { kind: "info", server }) }} />
             {/* The controls float over the glass: the presence pill at the left, the call and the rest at the right. */}
             <View id="berry-titlebar" style={styles.controls} {...chrome}>
               <Pressable role="button" accessibilityLabel="Conversation info" accessibilityState={{ expanded: infoOpen }} onPress={toggleInfo} style={[styles.pill, infoOpen && styles.pillOn]}>

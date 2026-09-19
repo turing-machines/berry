@@ -8,6 +8,7 @@ import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { compileSeed, seedOffer } from "../composition/seed.ts"
 import { SessionRegistry } from "../composition/sessions/registry.ts"
+import { InterruptTool } from "../world/interrupt-tool.ts"
 import { SESSIONS_VIA } from "../composition/sessions/via.ts"
 import { readSource } from "../composition/source.ts"
 import { Machine, type RoutingAsk, type MachineTrace } from "../machine.ts"
@@ -19,6 +20,7 @@ import type { Memory } from "../memory/memory.ts"
 import type { ToolDefinition } from "../model.ts"
 import { programClass, readContextDescriptor } from "../processor/context-descriptor.ts"
 import { appendValue, argumentObject, type Tool } from "../processor/invocation.ts"
+import { reference } from "../processor/references.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"
 import { appendContent, readEvent } from "../processor/record.ts"
 import { Conversation } from "../server/conversation.ts"
@@ -85,7 +87,14 @@ async function harness(model: string, log: Logger) {
   // improvised with the messaging skill and raw calls).
   let machine!: Machine
   const messageTool = new MessageTool(async (...args) => (await machine.send(...args)))
-  const offered = seedOffer(source, [messageTool, searchStub, fetchStub])
+  // The line's word for the one road that interrupts, wired as the composition wires it; the seed names it, so the
+  // offer holds it: a name outside the offer compiles as a placeholder nobody can call.
+  let registry: SessionRegistry | undefined
+  const interruptTool = new InterruptTool(async (invocation, session, reason) => {
+    const interrupted = await registry!.interrupt(session, { by: reference(machine.identityOf(invocation.request)), ...(reason === undefined ? {} : { reason }) })
+    return appendValue(memory, { sessid: reference(session), interrupted, ...(interrupted ? { ended: "cancelled" } : {}) })
+  })
+  const offered = seedOffer(source, [messageTool, interruptTool, searchStub, fetchStub])
   // The routing stands as the composition stands it: the seed's program by its name, the catalog's classifier row classifying,
   // asked by the machine at the task's door; without a classifier row the eval runs as a machine without the organ.
   const routingProgram = source.has("routing") ? importBundle(memory, compileSeed(source, "routing", offered)) : undefined
@@ -100,7 +109,7 @@ async function harness(model: string, log: Logger) {
   const generations = new Map<string, number>()
   const invocations: Readonly<{ program: string; tool: string; to?: string; request?: string }>[] = []
   machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 16_000, inputTimeoutMs: 120_000, frameSteps: 24,
-    tools: [messageTool, searchStub, fetchStub],
+    tools: [messageTool, interruptTool, searchStub, fetchStub],
     yield: createHostYield(), clock: () => performance.now(),
     ...(routingProgram === undefined || classifier === undefined ? {} : { routing: (ask: RoutingAsk) => routing === undefined ? Promise.resolve(undefined) : routing.choose(ask) }),
     model: target => ({ generate: async (context, signal) => {
@@ -123,8 +132,9 @@ async function harness(model: string, log: Logger) {
   const world = new World(machine, { maxSteps: 96 })
   routing = routingProgram === undefined || classifier === undefined ? undefined : new Routing(memory, () => world, routingProgram, log.channel("routing"))
   // The chat's surface as the seed compiled it: the tools the eval judges by must stand there, or the eval judges nothing.
-  for (const name of ["send", "task"]) if (!world.compile().tools.some(tool => tool.name === name)) throw new Error(`the harness offers no ${name}: the seed's offer and the machine's tools disagree`)
+  for (const name of ["send", "interrupt", "task"]) if (!world.compile().tools.some(tool => tool.name === name)) throw new Error(`the harness offers no ${name}: the seed's offer and the machine's tools disagree`)
   const sessions = new SessionRegistry(memory, () => world, { chat: "chat", voice: "voice", summaries: {} }, { logger: log })
+  registry = sessions
   sessions.start()
   const delivered = () => new Conversation(world).page(world.head).messages.filter(message => message.role === "assistant" && message.origin?.via === SESSIONS_VIA)
   const text = (message: Readonly<{ content: readonly Readonly<{ kind: string; text?: string }>[] }>): string => message.content.map(part => part.kind === "text" ? part.text ?? "" : "").join("")
@@ -330,7 +340,40 @@ const routing = (line: "chat" | "voice") => {
     if (call !== undefined) await h.world.finish(call, appendContent(h.memory, [{ kind: "text", text: "The call ended" }]))
     return fresh.length === 0
   }
+  /** The person turns a task down: the line interrupts it, by the one road, and launches nothing in its place unless
+   * they asked for something else. `wanted` names, by a word of its request, the task that must end cancelled;
+   * `kept` a task that must stay open; `instead` a word the request launched in its place must carry. */
+  const stopped = async (h: Harness, notes: string[], first: readonly string[], second: string, wanted: RegExp, expect: Readonly<{ kept?: RegExp; instead?: RegExp }> = {}): Promise<boolean> => {
+    const call = await open(h)
+    for (const [index, words] of first.entries()) { await speak(h, call, words); if (!await launched(h, index + 1)) { notes.push(`no task launched for: ${words.slice(0, 40)}`); return false } await sleep(2500) }
+    const before = h.tasks().map(task => task.sessid.toString())
+    const traced = h.trace.length
+    const requestOf = (sessid: Address): string => String(argumentOf(h.memory, sessid)["request"] ?? "")
+    const view = () => h.world.sessionsView({ ended: true }).filter(session => session.name === "task")
+    const target = view().find(session => wanted.test(session.request ?? requestOf(session.sessid)))
+    if (target === undefined) { notes.push("the task to stop was never launched"); return false }
+    await speak(h, call, second)
+    const settled = await until(() => view().find(session => session.sessid.equals(target.sessid))?.cancelled !== undefined && (expect.instead === undefined || after(h, before).length > 0), RUNNING_MS)
+    await sleep(1500)
+    const now = view()
+    const cancelled = now.filter(session => session.cancelled !== undefined)
+    const fresh = after(h, before)
+    const interrupts = h.invocations.filter(invocation => invocation.program === line && invocation.tool === "interrupt").length
+    notes.push(`interrupt calls: ${interrupts}`, `cancelled: ${cancelled.map(session => (session.request ?? "").slice(0, 40)).join(" | ") || "none"}`,
+      `new tasks: ${fresh.map(task => requestOf(task.sessid).slice(0, 40)).join(" | ") || "none"}`, `the line said: ${saidBy(h, call, 0).slice(-160) || "nothing"}`)
+    const refused = refusals(h, traced)
+    if (refused !== "") notes.push(`refused: ${refused}`)
+    if (!settled) notes.push("nothing was stopped within the time")
+    if (call !== undefined) await h.world.finish(call, appendContent(h.memory, [{ kind: "text", text: "The call ended" }]))
+    const rightOne = cancelled.length === 1 && cancelled[0]!.sessid.equals(target.sessid)
+    const keptOpen = expect.kept === undefined || now.some(session => expect.kept!.test(session.request ?? "") && session.status !== "terminal" && session.cancelled === undefined)
+    const replaced = expect.instead === undefined ? fresh.length === 0 : fresh.some(task => expect.instead!.test(requestOf(task.sessid)))
+    return rightOne && keptOpen && replaced
+  }
   return {
+    [`interrupt-${line}-never-mind`]: (h: Harness, notes: string[]) => stopped(h, notes, ["Find flights to Lisbon this Friday."], "Never mind, I don't need the flights anymore.", /Lisbon|flight/i),
+    [`interrupt-${line}-misheard`]: (h: Harness, notes: string[]) => stopped(h, notes, ["Find the latest news about foreign agents."], "No, not that, stop it. I said AI agents: the latest news about AI agents.", /foreign/i, { instead: /\bAI\b|artificial/i }),
+    [`interrupt-${line}-named-of-two`]: (h: Harness, notes: string[]) => stopped(h, notes, ["Find flights to Lisbon this Friday.", "Also open the Nordic Lamps shop site in the browser."], "Cancel the lamp shop one, keep the flights going.", /Nordic|lamp/i, { kept: /Lisbon|flight/i }),
     [`route-${line}-refine-running`]: (h: Harness, notes: string[]) => refine(h, notes, "Найди рейсы в Лиссабон на эту пятницу.", "Только утренние, пожалуйста."),
     [`route-${line}-refine-constraint`]: (h: Harness, notes: string[]) => refine(h, notes, "Подбери отель в Лиссабоне на ближайшие выходные, две ночи, до 150 евро за ночь.", "И чтобы обязательно с завтраком."),
     [`route-${line}-browser-continue`]: (h: Harness, notes: string[]) => refine(h, notes, "Открой в браузере сайт магазина Nordic Lamps.", "Пролистай до цен и скажи, сколько стоит настольная лампа."),
@@ -341,7 +384,7 @@ const routing = (line: "chat" | "voice") => {
 }
 const all: Readonly<Record<string, (h: Harness, notes: string[]) => Promise<boolean>>> = { ...scenarios, ...routing("chat"), ...routing("voice") }
 const asked = (process.env["EVAL_SCENARIOS"] ?? Object.keys(scenarios).join(",")).split(",").map(name => name.trim())
-const selected = asked.flatMap(name => name === "routing" ? Object.keys(all).filter(held => held.startsWith("route-")) : name === "all" ? Object.keys(all) : name in all ? [name] : [])
+const selected = asked.flatMap(name => name === "routing" ? Object.keys(all).filter(held => held.startsWith("route-")) : name === "interrupt" ? Object.keys(all).filter(held => held.startsWith("interrupt-")) : name === "all" ? Object.keys(all) : name in all ? [name] : [])
 const reports: Report[] = []
 for (const model of models) for (const name of selected) {
   const report = await run(model, name, all[name]!)

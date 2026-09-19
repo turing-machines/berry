@@ -26,17 +26,21 @@ export const timeLabel = (time: string): string => {
 
 /** Visible messages only, the way a messenger reads: tool work never enters the feed. A day separator
  * precedes the first message of each day that carries an admission time. */
+/** Whether a message stands in a feed the way a messenger reads: tool work and the machine's own lines never do. */
+const stands = (message: WireMessage): boolean => {
+  // A recording's chip stands in the feed like a call's; in a transcript, every heard line and every gap stands.
+  const heard = message.gap !== undefined || (message.origin?.via === "host:recordings" && message.recording === undefined && message.content.some(part => part.kind === "text" && part.text.trim() !== ""))
+  if (message.session || message.recording || heard) return true
+  if (message.role === "tool" || ("source" in message && message.source === "machine")) return false
+  if (message.role !== "user" && !displayParts(message).some(part => part.kind === "data" || part.text.trim() !== "")) return false
+  return isReply(message) || message.role !== "assistant"
+}
+
 export function feedRows(messages: WireConversation["messages"], now = new Date()): readonly FeedEntry[] {
   const rows: FeedEntry[] = []
   let day: string | undefined
   for (const message of messages) {
-    // A recording's chip stands in the feed like a call's; in a transcript, every heard line and every gap stands.
-    const heard = message.gap !== undefined || (message.origin?.via === "host:recordings" && message.recording === undefined && message.content.some(part => part.kind === "text" && part.text.trim() !== ""))
-    if (!message.session && !message.recording && !heard) {
-      if (message.role === "tool" || ("source" in message && message.source === "machine")) continue
-      if (message.role !== "user" && !displayParts(message).some(part => part.kind === "data" || part.text.trim() !== "")) continue
-      if (!isReply(message) && message.role === "assistant") continue
-    }
+    if (!stands(message)) continue
     const time = message.time !== undefined && Number.isFinite(Date.parse(message.time)) ? message.time : undefined
     if (time !== undefined) {
       const date = new Date(time), key = dayKey(date)
@@ -85,6 +89,7 @@ export const callWords = (tool: string, args: WireJson): string => {
   if (tool === "task") return "Started a task"
   if (tool === "call") return "Called a program"
   if (tool === "send") return "Sent a message to a task"
+  if (tool === "interrupt") return "Stopped a task"
   if (tool === "timer") return a.op === "cancel" ? "Cancelled a reminder" : a.op === "list" ? "Checked the reminders" : of("at") ? `Set a reminder for ${when(of("at"))}` : "Set a reminder"
   if (tool === "recording") return a.op === "open" ? "Started a recording" : a.op === "close" ? "Finished a recording" : a.op === "list" ? "Checked the recordings" : "Added to a recording"
   if (tool === "mcp") return of("action") ? `Used a connected tool: ${of("action")}` : "Used a connected tool"
@@ -115,30 +120,36 @@ export const callDetail = (result: ToolResult | undefined, state: CallState): st
   return text ? gist(text, 160) : undefined
 }
 
-/** What the feed keeps out of sight, as a list a person can read: each step's own note in Berry's words, then a
- * line per call in the order it happened, under the day it belongs to, the way the chat names its days. The
- * fields of the receipts stay where they are; the machine details hold them. */
-export function activityLines(messages: WireConversation["messages"], busy: boolean, now = new Date()): readonly ActivityLine[] {
+/** A session's line as its work reads: what it said to the person as the feed shows it, and between those, a line
+ * per thing it did with the step's own note, in the order they happened. The chat's feed hides the work; a task's
+ * pane is where a person who opened the task reads it. */
+export type StreamEntry = FeedEntry | Extract<ActivityLine, { kind: "note" | "call" }>
+export function streamRows(messages: WireConversation["messages"], busy: boolean, now = new Date()): readonly StreamEntry[] {
   const results = new Map(messages.flatMap(message => message.role === "tool" ? [[message.call, message] as const] : []))
-  const lines: ActivityLine[] = []
+  const rows: StreamEntry[] = []
   let day: string | undefined
   for (const message of messages) {
-    if (message.role !== "assistant" || message.session || !message.calls?.length) continue
+    const shown = stands(message)
+    const calls = message.role === "assistant" && !message.session ? message.calls ?? [] : []
+    if (!shown && calls.length === 0) continue
     const time = message.time !== undefined && Number.isFinite(Date.parse(message.time)) ? message.time : undefined
     if (time !== undefined) {
       const date = new Date(time), key = dayKey(date)
-      if (key !== day) { day = key; lines.push({ kind: "day", id: `day:${key}`, label: dayLabel(date, now) }) }
+      if (key !== day) { day = key; rows.push({ kind: "day", id: key, label: dayLabel(date, now) }) }
     }
-    const note = message.content.flatMap(part => part.kind === "text" ? [part.text] : []).join("").replace(/\s+/g, " ").trim()
-    if (note !== "") lines.push({ kind: "note", id: `${message.id}:note`, text: note.length > 600 ? `${note.slice(0, 599)}…` : note })
-    for (const call of message.calls) {
+    if (shown) rows.push({ kind: "message", id: message.id, message, ...(time === undefined ? {} : { time }) })
+    else {
+      const note = message.content.flatMap(part => part.kind === "text" ? [part.text] : []).join("").replace(/\s+/g, " ").trim()
+      if (note !== "") rows.push({ kind: "note", id: `${message.id}:note`, text: note.length > 600 ? `${note.slice(0, 599)}…` : note })
+    }
+    for (const call of calls) {
       const result = results.get(call.id)
       const state = callState(call, result, busy)
       const detail = callDetail(result, state)
-      lines.push({ kind: "call", id: call.id, text: callWords(call.tool, call.args), ...(detail === undefined ? {} : { detail }), state })
+      rows.push({ kind: "call", id: call.id, text: callWords(call.tool, call.args), ...(detail === undefined ? {} : { detail }), state })
     }
   }
-  return lines
+  return rows
 }
 
 export function callState(call: ToolCall, result: ToolResult | undefined, busy: boolean): CallState {
@@ -162,6 +173,18 @@ const ACTIVITY: readonly (readonly [RegExp, string])[] = [
   [/write|store|edit|save/, "Saving…"],
   [/launch|spawn|send|stdin|stop/, "Running a task…"],
 ]
+
+/** How a session stands, in a word a person reads: what it is at while it is open, how it ended once it has. */
+export const sessionStanding = (session: Readonly<{ status: string; busy: boolean; doing?: string; cancelled?: true }>, ended = "Ended"): string =>
+  session.status !== "terminal" ? doingWords(session) : session.cancelled === true ? "Stopped" : ended
+
+/** What a session is at, in the words a person expects: the machine says `calling web_search`, a person reads
+ * "Searching the web…"; a session that waits says so. */
+export const doingWords = (session: Readonly<{ busy: boolean; doing?: string }>): string => {
+  const tool = /^calling ([a-z0-9_.-]+)/i.exec(session.doing ?? "")?.[1]
+  if (tool !== undefined) return ACTIVITY.find(([pattern]) => pattern.test(tool))?.[1] ?? "Working…"
+  return session.busy ? "Working…" : "Waiting for you"
+}
 
 /** What the machine is doing right now, in the words a person expects from a companion: a running tool
  * names an activity, otherwise it is thinking. Nothing while it is idle; the details never reach the feed. */

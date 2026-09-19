@@ -81,6 +81,9 @@ type RuntimePort = Readonly<{
    * and no listing for it. */
   /** The kind of session a program runs as; a kind no client lists (a summary, a classification) is not listed. */
   sessionKind?(target: Address): SessionKind
+  /** The one road that interrupts a session on the person's Stop: no session named is the chat's reply. A session
+   * that is not interrupted, a call, the machine's own, refuses with its reason. */
+  interrupt?(session?: Address): Promise<boolean>
   /** Whether the composition can transcribe a microphone into a recording; absent means as `startRecording` says. */
   recordingOffered?: boolean
   /** What the machine's generations have cost, and the budget they stand under. */
@@ -728,7 +731,17 @@ export class BerryServer {
       return
     }
     if (route === "POST /interrupt") {
-      answer(response, 200, { interrupted: await this.#world.interrupt(), head: this.#world.head.toString() })
+      // One road for every Stop: no session named is the chat's reply, a session named is that session's work. What
+      // a named session's Stop means, and whether it may be, is the sessions' law, which a runtime holds; a world
+      // alone has the chat's Stop and nothing else, so no call is ever cut around that law.
+      const body = await this.#body(request, 1024, true)
+      if (!isJsonObject(body) || Object.keys(body).some(key => key !== "session") || (body["session"] !== undefined && typeof body["session"] !== "string")) { fault(response, 400, "interrupt_invalid", "an interrupt names a session or nothing"); return }
+      const session = body["session"] === undefined ? undefined : queryAddress(body["session"] as string)
+      try {
+        if (session !== undefined && this.#options.runtime?.interrupt === undefined) { fault(response, 409, "interrupt_refused", "this machine interrupts its chat alone"); return }
+        const interrupted = this.#options.runtime?.interrupt !== undefined ? await this.#options.runtime.interrupt(session) : await this.#world.interrupt()
+        answer(response, 200, { interrupted, head: this.#world.head.toString() })
+      } catch (error) { fault(response, 409, "interrupt_refused", errorMessage(error)) }
       return
     }
     if (route === "POST /model") {
@@ -767,7 +780,8 @@ export class BerryServer {
       // The machine's own sessions, summaries and classifications, are no session of the person's: their words reach the feed as the host's publication.
       if (kind === "summary" || kind === "classification") return []
       return [{ sessid: session.sessid.toString(), head: session.head.toString(), name: session.name, kind, status: session.status, busy: session.busy,
-        ...(session.request === undefined ? {} : { title: session.request.slice(0, 80) }), ...sessionSpan(memory, session.head) }]
+        ...(session.request === undefined ? {} : { title: session.request.slice(0, 80) }), ...(session.doing === undefined ? {} : { doing: session.doing }),
+        ...(session.cancelled === undefined ? {} : { cancelled: true as const }), ...sessionSpan(memory, session.head) }]
     })
   }
 

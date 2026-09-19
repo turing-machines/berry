@@ -1,7 +1,7 @@
 import { appendValue } from "../../processor/invocation.ts"
 import { reference } from "../../processor/references.ts"
 import { SESSIONS_VIA } from "./via.ts"
-import { BaseSession } from "./session.ts"
+import { BaseSession, InterruptRefused, type InterruptCause } from "./session.ts"
 import type { EndingContext } from "./ending-context.ts"
 
 /** A task is work a conversation asked for, running as a session of its own on the generation model; the model of
@@ -18,11 +18,30 @@ export class TaskSession extends BaseSession {
     return typeof request === "string" && request.trim() !== "" ? request.trim().slice(0, 80) : this.program
   }
 
+  /** A task interrupted ends cancelled, at once and with no result: by the person's Stop or by a line on their word. */
+  override interrupt(cause?: InterruptCause): Promise<boolean> {
+    if (this.status() === "terminal") return Promise.reject(new InterruptRefused("the task has ended already"))
+    return this.world().interrupt(this.sessid, cause)
+  }
+
   async onEnded(context: EndingContext): Promise<void> {
     const id = this.sessid.toString()
     if (context.published(id)) return
-    const words = this.ending()?.words
     const requester = this.launcher()
+    const cancelled = this.view()?.cancelled
+    if (cancelled !== undefined) {
+      // A cancelled task reports nothing: no words on the chat's feed, nothing held for a call. The chat line keeps
+      // the fact as the machine's data and wakes nobody, so the model never offers to go on with what the person
+      // stopped; a call that asked for the task learns the same way, unless the call itself interrupted it.
+      const note = appendValue(this.memory, { id, kind: "task", routine: this.program, at: context.now(), link: `session:${reference(this.sessid)}`, title: this.title(),
+        cancelled: true, by: cancelled.by, ...(cancelled.reason === undefined ? {} : { reason: cancelled.reason }) })
+      const told = requester !== undefined && !requester.equals(context.chat) && context.open(requester) && cancelled.by !== reference(requester)
+      await context.publish(id, note, told ? { to: requester, content: [{ kind: "data" as const, address: note, mediaType: "application/json" }],
+        options: { source: "machine" as const, origin: { via: SESSIONS_VIA, from: reference(this.sessid) }, wake: false } } : undefined)
+      context.logger?.info("task.cancelled", { routine: this.program, session: id, by: cancelled.by, ...(cancelled.reason === undefined ? {} : { reason: cancelled.reason }) })
+      return
+    }
+    const words = this.ending()?.words
     const heard = requester !== undefined && !requester.equals(context.chat) && context.open(requester)
     const link = `session:${reference(this.sessid)}`
     const value = appendValue(this.memory, { id, kind: "task", routine: this.program, at: context.now(), link, title: this.title(),

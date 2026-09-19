@@ -12,7 +12,7 @@ import type { SessionEnding } from "../media-sessions.ts"
 import { ChatSession } from "./chat-session.ts"
 import type { EndingContext } from "./ending-context.ts"
 import { ClassificationSession } from "./classification-session.ts"
-import { programOf, type BaseSession, type SessionKind, type SessionWorld } from "./session.ts"
+import { InterruptRefused, programOf, type BaseSession, type InterruptCause, type SessionKind, type SessionWorld } from "./session.ts"
 import { SummarySession } from "./summary-session.ts"
 import { TaskSession } from "./task-session.ts"
 import { SESSIONS_VIA } from "./via.ts"
@@ -98,6 +98,16 @@ export class SessionRegistry implements EndingContext {
       case "classification": return new AnyClassification(this.#memory, world, sessid, program.name)
       case "task": return new TaskSession(this.#memory, world, sessid, program.name)
     }
+  }
+
+  /** The one road that interrupts a session: the person's Stop with no session named is the chat's, a task's Stop
+   * and a line's `interrupt` name theirs. What it means, and whether it may be, is the session's own. */
+  async interrupt(sessid: Address | undefined, cause?: InterruptCause): Promise<boolean> {
+    const session = this.of(sessid ?? this.chat)
+    if (session === undefined || session.hidden) throw new InterruptRefused("no session a person or a line can interrupt stands at that address")
+    const interrupted = await session.interrupt(cause)
+    this.logger?.info("session.interrupted", { session: session.sessid.toString(), kind: session.kind, by: cause?.by ?? "person", interrupted })
+    return interrupted
   }
 
   open(identity: Address): boolean {

@@ -9,6 +9,7 @@ import type { ToolInvocation } from "../processor/invocation.ts"
 import type { Context } from "../model.ts"
 import type { ExecutionTrace, InputContent, ProcessorStatus } from "../processor/processor.ts"
 import { inputOptions, readEvent, type InputOptions } from "../processor/record.ts"
+import { CANCELLED_BY_PERSON } from "../processor/session-view.ts"
 import { decodeJson, isJsonObject } from "../utils/json.ts"
 export type { InputOptions, InputOrigin } from "../processor/record.ts"
 export type { InputContent } from "../processor/processor.ts"
@@ -212,12 +213,16 @@ export class World {
     return this.#accepted(() => this.#machine.publish(via, derive, invocation, signal), result => result?.active !== true ? false : result.effect === "launch" || (result.effect === "input" && result.toRoot === false) ? "sessions" : true)
   }
 
-  async finish(identity: Address, value: Address, options: Readonly<{ resume?: boolean }> = {}): Promise<boolean> {
+  finish(identity: Address, value: Address, options: Readonly<{ resume?: boolean }> = {}): Promise<boolean> {
+    return this.#ending(() => this.#machine.finish(identity, value), options)
+  }
+
+  async #ending(end: () => Promise<boolean>, options: Readonly<{ resume?: boolean }> = {}): Promise<boolean> {
     this.#admit()
     this.#settling++
     this.#notifyActivity(true)
     try {
-      const finished = await this.#machine.finish(identity, value)
+      const finished = await end()
       if (finished && options.resume !== false) void this.#sessions().catch(() => undefined)
       return finished
     } finally { this.#settling--; this.#notifyActivity(this.busy) }
@@ -237,7 +242,15 @@ export class World {
     return this.#active?.result ?? this.#run(true)
   }
 
-  async interrupt(): Promise<boolean> {
+  /** Interrupt a session: the one road for the person's Stop, for a task's and for a line's word. The chat line is
+   * interrupted as it always was, its reply cut and the line resting until the next words, since a chat never ends;
+   * any other session's work is cut and the session ends cancelled, by whoever asked, never with a result. */
+  async interrupt(identity?: Address, cause: Readonly<{ by: string; reason?: string }> = { by: CANCELLED_BY_PERSON }): Promise<boolean> {
+    if (identity !== undefined && !identity.equals(this.#machine.registers.sessid)) {
+      const ended = await this.#ending(() => this.#machine.cancel(identity, cause))
+      this.#observe?.({ kind: "world.interrupt", active: ended, cause: "operator" })
+      return ended
+    }
     const run = this.#active
     if (run === undefined) return false
     if (!this.#machine.sessions().slice(1).some(session => session.status !== "terminal")) {

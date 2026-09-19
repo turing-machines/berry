@@ -26,6 +26,29 @@ export const sessionRequest = (memory: Pick<Memory, "get">, argument: Address): 
   } catch { return undefined }
 }
 
+/** The ending of a session the person, or a line on their word, interrupted: the machine's own value, so every reader
+ * of the record tells a cancelled session from one that ended with a result. */
+export type Cancellation = Readonly<{ cancelled: true; by: string; reason?: string }>
+export const CANCELLED_BY_PERSON = "person"
+
+/** Whether a line ended cancelled, read from its return: the machine's cancellation value, or nothing. */
+export const sessionCancelled = (memory: Pick<Memory, "get">, head: Address, read: EventReader | ((address: Address) => Event) = address => readEvent(memory, address)): Cancellation | undefined => {
+  try {
+    let cursor: Address | undefined = head
+    for (let steps = 0; cursor !== undefined && steps < 16; steps++) {
+      const event: Event = read(cursor)
+      if (event.kind === "origin" || event.kind === "frame") return undefined
+      if (event.kind !== "return") { cursor = event.predecessor; continue }
+      const parts = decodeContent(memory.get(event.value)!)
+      if (parts.length !== 1 || parts[0]!.kind !== "data") return undefined
+      const value = decodeJson(memory.get(parts[0]!.address)!.data())
+      if (!isJsonObject(value) || value["cancelled"] !== true || typeof value["by"] !== "string") return undefined
+      return { cancelled: true, by: value["by"], ...(typeof value["reason"] === "string" ? { reason: value["reason"] } : {}) }
+    }
+    return undefined
+  } catch { return undefined }
+}
+
 /** A tool's name from the block an invocation names: a context descriptor's or a definition's. */
 const toolNameOf = (memory: Pick<Memory, "get">, tool: Address): string => {
   const descriptor = contextDescriptorAt(memory, tool)

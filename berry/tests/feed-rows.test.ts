@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { activityLines, callState, callWords, feedRows, workStatus, type ToolCall, type ToolResult } from "../clients/app/src/feed-rows.ts"
+import { callState, callWords, doingWords, feedRows, sessionStanding, streamRows, workStatus, type ToolCall, type ToolResult } from "../clients/app/src/feed-rows.ts"
 import { isReply, type WireConversation } from "../server/wire.ts"
 
 const call = (id: string, tool = "load"): ToolCall => ({ id, tool, args: {}, request: "a".repeat(64), target: "b".repeat(64), argument: "c".repeat(64) })
@@ -67,7 +67,7 @@ test("a session chip stays visible while the tool work around it does not", () =
   assert.deepEqual(feedRows(messages).map(row => [row.kind, row.id]), [["message", "launch"]])
 })
 
-test("the activity reads as plain words, one line per call under the day it happened, never a field of JSON", () => {
+test("a session's work reads as plain words, one line per call under the day it happened, never a field of JSON", () => {
   const messages: WireConversation["messages"] = [
     { id: "user", role: "user", content: [{ kind: "text", text: "Look at the clip" }] },
     { id: "first", role: "assistant", time: "2026-09-15T16:09:29.000Z", content: [{ kind: "text", text: "extracting frames" }],
@@ -77,8 +77,8 @@ test("the activity reads as plain words, one line per call under the day it happ
     { id: "second", role: "assistant", time: "2026-09-15T16:10:00.000Z", content: [], calls: [{ ...call("3", "web_search"), args: { query: "AI agents news" } }, { ...call("4", "timer"), args: { op: "set", at: "2026-09-17T09:00:00+03:00", action: { kind: "input", value: "x" } } }] },
     { id: "final", role: "assistant", content: [{ kind: "text", text: "A dog on a board." }] },
   ]
-  const lines = activityLines(messages, true, new Date("2026-09-15T16:30:00.000Z"))
-  assert.deepEqual(lines.map(line => line.kind === "day" ? `day:${line.label}` : line.kind === "note" ? `note:${line.text}` : `${line.state}:${line.text}`),
+  const lines = streamRows(messages, true, new Date("2026-09-15T16:30:00.000Z")).filter(row => row.kind !== "message")
+  assert.deepEqual(lines.map(line => line.kind === "day" ? `day:${line.label}` : line.kind === "note" ? `note:${line.text}` : line.kind === "call" ? `${line.state}:${line.text}` : ""),
     ["day:Today", "note:extracting frames", "returned:Ran a command: ffmpeg -i video.mp4 -frames:v 1 frame0.jpg", "failed:Read frame_4s.jpg", "running:Searched the web for “AI agents news”", `running:Set a reminder for ${new Date("2026-09-17T09:00:00+03:00").toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`],
     "one day separator, the step's own note, then a line per call in order; words alone are the reply, not activity")
   const calls = lines.filter((line): line is Extract<typeof line, { kind: "call" }> => line.kind === "call")
@@ -86,7 +86,35 @@ test("the activity reads as plain words, one line per call under the day it happ
   assert.match(calls[1]!.detail!, /^Failed: filesystem value does not stand/)
   assert.equal(calls[2]!.detail, "Working…")
   assert.ok(calls.every(line => !/[{}\[\]"]/.test(line.text)), "no field of JSON reaches the person")
-  assert.equal(activityLines(messages, false).filter(line => line.kind === "call").at(-1)!.state, "incomplete")
+  assert.equal(streamRows(messages, false).flatMap(line => line.kind === "call" ? [line] : []).at(-1)!.state, "incomplete")
   assert.equal(callWords("web_fetch", { url: "https://example.com/news/today" }), "Read a page at example.com/news/today")
   assert.equal(callWords("some_new_tool", {}), "Used some new tool")
+})
+
+test("a session's own pane reads as its work: what it said stands as the feed shows it, and between those a line per thing it did with the step's note", () => {
+  const messages: WireConversation["messages"] = [
+    { id: "asked", role: "user", content: [{ kind: "text", text: "Find flights to Lisbon" }] },
+    { id: "step", role: "assistant", content: [{ kind: "text", text: "Looking at two airlines." }], calls: [{ ...call("1", "web_search"), args: { query: "flights to Lisbon" } }, call("2", "web_fetch")] },
+    result("1", JSON.stringify({ results: [1, 2, 3] })), result("2", JSON.stringify({ error: "the page refused the request" })),
+    { id: "machine", role: "user", source: "machine", content: [{ kind: "text", text: "observation" }] },
+    { id: "answer", role: "assistant", content: [{ kind: "text", text: "Two morning flights." }] },
+  ]
+  const rows = streamRows(messages, false)
+  assert.deepEqual(rows.map(row => [row.kind, row.id]), [["message", "asked"], ["note", "step:note"], ["call", "1"], ["call", "2"], ["message", "answer"]])
+  const lines = rows.flatMap(row => row.kind === "call" ? [row] : [])
+  assert.equal(lines[0]!.text, "Searched the web for “flights to Lisbon”")
+  assert.equal(lines[0]!.detail, "3 results")
+  assert.equal(lines[1]!.state, "failed", "a failure says so at once")
+  assert.deepEqual(feedRows(messages).map(row => row.id), ["asked", "answer"], "the chat's feed still hides the work")
+  assert.equal(callWords("interrupt", {}), "Stopped a task")
+})
+
+test("a session says what it is at in a person's words, and how it ended once it has", () => {
+  assert.equal(doingWords({ busy: true, doing: "calling web_search" }), "Searching the web…")
+  assert.equal(doingWords({ busy: true, doing: "calling browser_click, browser_type" }), "Looking at a web page…")
+  assert.equal(doingWords({ busy: true, doing: "Comparing the two fares" }), "Working…")
+  assert.equal(doingWords({ busy: false }), "Waiting for you")
+  assert.equal(sessionStanding({ status: "ready", busy: true, doing: "calling web_fetch" }), "Working…")
+  assert.equal(sessionStanding({ status: "terminal", busy: false }, "Ended · 2:10"), "Ended · 2:10")
+  assert.equal(sessionStanding({ status: "terminal", busy: false, cancelled: true }, "Ended · 0:40"), "Stopped", "an interrupted session never reads as one that ended with a result")
 })

@@ -46,7 +46,8 @@ export type MachineHandle = Readonly<{
   send(content: readonly WireInputPart[]): Promise<boolean>
   report(address: string, event: WireJson): Promise<boolean>
   resume(): Promise<void>
-  interrupt(): Promise<void>
+  /** The one Stop: the chat's reply, or the session named. */
+  interrupt(session?: string): Promise<void>
   selectModel(name: string): Promise<void>
 }>
 
@@ -237,7 +238,7 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
     send: (content) => perform(() => api.send(content)),
     report: (address, event) => perform(() => api.screenInput(address, { event }, AbortSignal.timeout(300_000))),
     resume: async () => { await perform(() => api.resume()) },
-    interrupt: async () => { await perform(() => api.interrupt()) },
+    interrupt: async (session?: string) => { await perform(() => api.interrupt(session)) },
     selectModel: async (name) => { await perform(() => api.selectModel(name)) },
   }
 }

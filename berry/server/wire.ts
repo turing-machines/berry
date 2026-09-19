@@ -101,6 +101,10 @@ export type WireSession = Readonly<{ sessid: string; head: string; name: string;
   kind: "chat" | "voice" | "task"
   /** What the session is about, in the person's words: a task's request as it was asked. */
   title?: string
+  /** What an open session is at now: its newest words, or the tools its newest step called (`calling web_search`). */
+  doing?: string
+  /** The session ended interrupted, by the person or by a line on their word: it reported no result. */
+  cancelled?: true
   /** The first and last admission clocks the session's own record shows. */
   began?: string; ended?: string }>
 

@@ -5,7 +5,8 @@ import type { MediaEntry } from "./presentation-types.ts"
 import { Composer } from "./composer.tsx"
 import { FeedRow } from "./rows.tsx"
 import { DaySeparator } from "./day-separator.tsx"
-import { feedRows, workStatus } from "./feed-rows.ts"
+import { feedRows, streamRows, workStatus } from "./feed-rows.ts"
+import { ActivityCall, ActivityNote } from "./activity-line.tsx"
 import { Typing } from "./typing.tsx"
 import { callCaptions } from "./call-captions.ts"
 import { color, layout, themedStyles } from "./theme"
@@ -17,7 +18,7 @@ const TAIL_GAP = 64
 /** Within this many points of the top, the page of older messages is asked for: the feed reads the line by pages. */
 const TOP_REACH = 320
 
-export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, onActivity, readOnly = false, session = "root", topInset = 0 }: Readonly<{
+export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, onActivity, readOnly = false, stream = false, session = "root", topInset = 0 }: Readonly<{
   machine: MachineHandle
   /** Room at the top for controls that float over the feed. */
   topInset?: number
@@ -28,6 +29,8 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
   onSession?(sessid: string): void
   onRecording?(id: string): void
   readOnly?: boolean
+  /** A session's own pane shows its work between its words: a line per thing it did. The chat's feed never does. */
+  stream?: boolean
   session?: string
 }>) => {
   // A call's transcript shows what is heard and said at once; the record's rows take the captions' place.
@@ -45,7 +48,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
   const [settled, setSettled] = useState(false)
   const [composerHeight, setComposerHeight] = useState(readOnly ? 0 : 76)
   const messages = machine.conversation?.messages ?? []
-  const entries = useMemo(() => feedRows(messages), [messages])
+  const entries = useMemo(() => stream ? streamRows(messages, machine.busy) : feedRows(messages), [messages, stream, machine.busy])
   const working = workStatus(messages, machine.busy)
   const answers = new Map<string, WireJson[]>()
   for (const message of messages) {
@@ -130,6 +133,8 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
         {entries.map(entry => <View key={`${entry.kind}:${entry.id}`} onLayout={pin}>
           {entry.kind === "day"
             ? <DaySeparator label={entry.label} />
+            : entry.kind === "call" ? <ActivityCall line={entry} />
+            : entry.kind === "note" ? <ActivityNote text={entry.text} />
             : <FeedRow message={current(entry.message)} {...(entry.time === undefined ? {} : { time: entry.time })} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession: openSession })} {...(onRecording === undefined ? {} : { onRecording })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />}
         </View>)}
         {live !== undefined && live.heard !== "" && <View style={styles.heard}><Text style={styles.heardText}>{live.heard}</Text></View>}
@@ -151,7 +156,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
           <Ionicons name="arrow-down" size={15} color={color.ink} />
         </Pressable>
       )}
-      {!readOnly && <Composer busy={machine.busy} onSend={machine.send} onStop={machine.interrupt} onHeight={setComposerHeight} />}
+      {!readOnly && <Composer busy={machine.busy} onSend={machine.send} onStop={() => machine.interrupt()} onHeight={setComposerHeight} />}
     </View>
   )
 }

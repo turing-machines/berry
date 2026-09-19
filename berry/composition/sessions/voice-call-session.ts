@@ -1,7 +1,7 @@
 import type { Address } from "../../memory/address.ts"
 import { reference } from "../../processor/references.ts"
 import { lineTranscript } from "../transcript.ts"
-import { BaseSession } from "./session.ts"
+import { BaseSession, InterruptRefused } from "./session.ts"
 import type { EndingContext } from "./ending-context.ts"
 
 /** A voice call is a session on the live model, held open by the person until they hang up; its ending is the
@@ -10,6 +10,9 @@ import type { EndingContext } from "./ending-context.ts"
 export class VoiceCallSession extends BaseSession {
   readonly kind = "voice" as const
   readonly hidden = false
+
+  /** A call ends only when the person hangs up: no line's word and no Stop cuts it. */
+  override interrupt(): Promise<boolean> { return Promise.reject(new InterruptRefused("a call ends when the person hangs up and is never interrupted")) }
 
   /** The call's line as transcript lines, the person's words and Berry's spoken replies. */
   transcript(head: Address): string[] {

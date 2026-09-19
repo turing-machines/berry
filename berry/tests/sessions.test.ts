@@ -17,7 +17,7 @@ import { MessageTool, SEND_DEFINITION } from "../world/message-tool.ts"
 import { World } from "../world/world.ts"
 import { Conversation } from "../server/conversation.ts"
 import { BerryServer } from "../server/server.ts"
-import type { StatePage, WireConversation } from "../server/wire.ts"
+import type { StatePage, WireConversation, WireSession } from "../server/wire.ts"
 
 const parked: Generation = { items: [], finishReason: "yield" }
 const tick = async () => { await setImmediate(); await setImmediate() }
@@ -159,6 +159,27 @@ test("transport projects a durable session chip and reads its feed through the o
     assert.equal(finalChip.id, chip.id)
     assert.equal(finalChip.session!.status, "terminal")
     assert.equal(readEvent(f.memory, sessid).kind, "origin")
+  } finally { await server.close(); await f.world.shutdown() }
+})
+
+test("the Stop road: a world alone keeps the chat's Stop and refuses a named session, and the sessions list says a session ended interrupted", { timeout: 5000 }, async () => {
+  let turns = 0
+  const f = (await fixture(async name => name === "root" ? ScriptedModel.say("Chat") : (++turns, parked)))
+  const server = new BerryServer({ world: f.world })
+  await server.listen(0, "127.0.0.1")
+  const base = `http://127.0.0.1:${server.address()!.port}`
+  const post = (body: unknown) => fetch(`${base}/interrupt`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+  try {
+    const sessid = await f.world.launch(f.worker, appendValue(f.memory, {}))
+    await until(() => turns === 1)
+    assert.equal((await post({ session: 7 })).status, 400, "an interrupt names a session or nothing")
+    assert.equal((await post({ session: `sha256:${sessid}` })).status, 409, "what a named session's Stop means is the sessions' law: a world alone has the chat's Stop")
+    assert.equal((await post({})).status, 200, "no session named is the chat's own Stop, as it always was")
+    assert.equal(await f.world.interrupt(sessid, { by: "person" }), true, "the machine ends the session cancelled")
+    const listed = (await (await fetch(`${base}/sessions`)).json() as WireSession[]).find(session => session.sessid === sessid.toString())!
+    assert.equal(listed.status, "terminal")
+    assert.equal(listed.cancelled, true, "the list says the session ended interrupted, not with a result")
+    assert.equal(await f.world.interrupt(sessid, { by: "person" }), false, "a session that ended is not interrupted again")
   } finally { await server.close(); await f.world.shutdown() }
 })
 

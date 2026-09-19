@@ -15,6 +15,7 @@ import { appendValue } from "../processor/invocation.ts"
 import { appendContent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
 import { MessageTool, SEND_DEFINITION } from "../world/message-tool.ts"
+import { InterruptTool, INTERRUPT_DEFINITION } from "../world/interrupt-tool.ts"
 import { SessionRegistry } from "../composition/sessions/registry.ts"
 import { SESSIONS_VIA } from "../composition/sessions/via.ts"
 import { Speaking } from "../composition/speaking.ts"
@@ -77,7 +78,7 @@ const SPEAKING_QUESTIONS: Readonly<Record<string, Json>> = {
  * and launch tools, and the sessions owner delivering every ending; the script plays every model. */
 export async function scenario(script: Script, options: Readonly<{ maxSteps?: number; maxSessions?: number; inputTimeoutMs?: number; now?: () => string; speaking?: Readonly<{ tickMs?: number; holdMs?: number; timeoutMs?: number }>; routing?: Readonly<{ threshold?: number; timeoutMs?: number }> }> = {}) {
   const memory = volatileMemory(), heads = new VolatileHead()
-  const tools = [toolDefinitionAddress(memory, SEND_DEFINITION)]
+  const tools = [toolDefinitionAddress(memory, SEND_DEFINITION), toolDefinitionAddress(memory, INTERRUPT_DEFINITION)]
   const descriptor = (name: string, others: readonly Address[] = [], parameters: Readonly<Record<string, Json>> = { type: "object" }, session = false, questions?: Readonly<Record<string, Json>>) => {
     const system = memory.append(new TextEncoder().encode(name), [])
     const edges = edgeSet([system, ...(questions === undefined ? tools : []), ...others])
@@ -94,9 +95,15 @@ export async function scenario(script: Script, options: Readonly<{ maxSteps?: nu
   let routing: Routing | undefined
   const main = descriptor("chat", [task, voice])
   const turns: Turn[] = []
+  let sessions!: SessionRegistry
   const trace: (MachineTrace | ProcessorTrace)[] = []
   const machine: Machine = new Machine({ memory, heads, resultBytes: 16_000, maxSessions: options.maxSessions ?? 64, inputTimeoutMs: options.inputTimeoutMs ?? 30_000,
-    tools: [new MessageTool(async (...args) => (await machine.send(...args)))],
+    tools: [new MessageTool(async (...args) => (await machine.send(...args))),
+      // The line's word for the one road that interrupts, wired as the composition wires it.
+      new InterruptTool(async (invocation, session, reason) => {
+        const interrupted = await sessions.interrupt(session, { by: reference(machine.identityOf(invocation.request)), ...(reason === undefined ? {} : { reason }) })
+        return appendValue(memory, { sessid: reference(session), interrupted, ...(interrupted ? { ended: "cancelled" } : {}) })
+      })],
     ...(routingProgram === undefined ? {} : { routing: (ask: RoutingAsk) => routing === undefined ? Promise.resolve(undefined) : routing.choose(ask) }),
     model: (target, registers) => ({ generate: context => {
       const turn: Turn = { name: readContextDescriptor(memory, target).name, sessid: registers.sessid, context }
@@ -109,7 +116,7 @@ export async function scenario(script: Script, options: Readonly<{ maxSteps?: nu
   const world = new World(machine, { maxSteps: options.maxSteps ?? 400 })
   const speaking = speakingProgram === undefined ? undefined : new Speaking(memory, () => world, speakingProgram, undefined, options.speaking)
   routing = routingProgram === undefined ? undefined : new Routing(memory, () => world, routingProgram, undefined, options.routing)
-  const sessions = new SessionRegistry(memory, () => world, { chat: "chat", voice: "voice", summaries: {} }, { ...(speaking === undefined ? {} : { speaking }), now: options.now ?? (() => "2026-09-18T15:00:00.000Z") })
+  sessions = new SessionRegistry(memory, () => world, { chat: "chat", voice: "voice", summaries: {} }, { ...(speaking === undefined ? {} : { speaking }), now: options.now ?? (() => "2026-09-18T15:00:00.000Z") })
   sessions.start()
   const delivered = () => new Conversation(world).page(world.head).messages.filter(message => message.role === "assistant" && message.origin?.via === SESSIONS_VIA)
   const close = async () => { sessions.stop(); speaking?.close(); await world.shutdown() }

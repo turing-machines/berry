@@ -16,7 +16,13 @@ export type { SessionKind } from "../../world/session.ts"
 export type Ending = Readonly<{ words?: string; data?: Json }>
 
 /** The world as a session sees it: enough to be launched, to wait, to be read and to be spoken to. */
-export type SessionWorld = Pick<World, "sessions" | "sessionsView" | "launch" | "subscribe" | "acceptTo" | "identityOf" | "publish" | "head">
+export type SessionWorld = Pick<World, "sessions" | "sessionsView" | "launch" | "subscribe" | "acceptTo" | "identityOf" | "publish" | "head" | "interrupt">
+
+/** Who interrupts a session: the person, by a client's Stop, or a line on their word, by its reference. */
+export type InterruptCause = Readonly<{ by: string; reason?: string }>
+
+/** A session that is not interrupted says why, in words its asker can read. */
+export class InterruptRefused extends Error {}
 
 /** A session is a process of the machine: a computation with a line of its own in the record, launched from a
  * program on a model of its class, taking inputs on its line and ending in words or data. What differs by kind is
@@ -38,6 +44,9 @@ export interface Session {
   ended(timeoutMs: number, signal?: AbortSignal): Promise<void>
   /** What the session ended with, once it has. */
   ending(): Ending | undefined
+  /** The one road that stops a session's work, the person's Stop, a task's and a line's word alike: what it means
+   * is the kind's, a chat resting until the next words, a task ending cancelled, a call refusing. */
+  interrupt(cause?: InterruptCause): Promise<boolean>
 }
 
 /** The mechanisms every session shares, over the world's roads: waiting for the ending, reading it, speaking to the
@@ -45,7 +54,7 @@ export interface Session {
 export abstract class BaseSession implements Session {
   abstract readonly kind: SessionKind
   abstract readonly hidden: boolean
-  /** What the kind does with its ending: the flow's next step, classified by the child, run by the registry once. */
+  /** What the kind does with its ending: the flow's next step, decided by the child, run by the registry once. */
   abstract onEnded(context: EndingContext): Promise<void>
 
   protected readonly memory: Memory
@@ -92,6 +101,11 @@ export abstract class BaseSession implements Session {
 
   input(content: InputContent, options: InputOptions = {}): Promise<Address> {
     return this.world().acceptTo(this.sessid, content, options)
+  }
+
+  /** A kind that says nothing else is not interrupted: the machine's own sessions end by themselves. */
+  interrupt(_cause?: InterruptCause): Promise<boolean> {
+    return Promise.reject(new InterruptRefused(`a ${this.kind} session is the machine's own and is not interrupted`))
   }
 
   ended(timeoutMs: number, signal?: AbortSignal): Promise<void> {

@@ -16,7 +16,7 @@ import { reference } from "./processor/references.ts"
 import { appendContent, decodeContent, eventReader, inputOptions, invocationAt, readEvent, requestId, type EventReader, type InputOptions } from "./processor/record.ts"
 import { REFERENCE_PREFIX } from "./utils/reference-text.ts"
 import { contextDescriptorAt, programClass, readContextDescriptor } from "./processor/context-descriptor.ts"
-import { sessionDoing, sessionRequest } from "./processor/session-view.ts"
+import { sessionCancelled, sessionDoing, sessionRequest, type Cancellation } from "./processor/session-view.ts"
 import { contextBytes, mediaBytes } from "./processor/context-size.ts"
 import { binaryMediaType } from "./utils/media.ts"
 
@@ -79,7 +79,9 @@ export type RoutingAsk = Readonly<{ line: Address; program: string; request: str
 
 /** One session of the machine as the one view shows it: its identity and head, its program, what it was asked, its
  * standing, whether it works, the line that launched it and what it is at now. */
-export type SessionView = Readonly<{ sessid: Address; head: Address; name: string; status: "terminal" | "waiting" | "ready"; busy: boolean; request?: string; launcher?: Address; launchedBy?: string; doing?: string }>
+export type SessionView = Readonly<{ sessid: Address; head: Address; name: string; status: "terminal" | "waiting" | "ready"; busy: boolean; request?: string; launcher?: Address; launchedBy?: string; doing?: string
+  /** The session ended interrupted, by the person or by a line on their word, never with a result. */
+  cancelled?: Cancellation }>
 
 export type MachineOptions = Readonly<{
   memory: Memory
@@ -434,8 +436,9 @@ export class Machine {
       }
       const request = sessionRequest(this.#memory, origin.argument)
       const doing = status === "terminal" ? undefined : sessionDoing(this.#memory, session.head, read)
+      const cancelled = status === "terminal" ? sessionCancelled(this.#memory, session.head, read) : undefined
       views.push({ sessid: session.sessid, head: session.head, name, status, busy: this.working(session.sessid, read), ...(request === undefined ? {} : { request }),
-        ...(launcher === undefined ? {} : { launcher }), ...(launchedBy === undefined ? {} : { launchedBy }), ...(doing === undefined ? {} : { doing }) })
+        ...(launcher === undefined ? {} : { launcher }), ...(launchedBy === undefined ? {} : { launchedBy }), ...(doing === undefined ? {} : { doing }), ...(cancelled === undefined ? {} : { cancelled }) })
       if (views.length >= 33) break
     }
     return views
@@ -537,7 +540,8 @@ export class Machine {
       // A `continues` that names no session of the line is no answer to where the request goes: the classifier is asked.
     }
     if (this.#routing === undefined) return undefined
-    const candidates = [...own.filter(session => session.status !== "terminal"), ...own.filter(session => session.status === "terminal").slice(-2).reverse()]
+    // A task the person interrupted is no place for a request to go on: they turned it down.
+    const candidates = [...own.filter(session => session.status !== "terminal"), ...own.filter(session => session.status === "terminal" && session.cancelled === undefined).slice(-2).reverse()]
     if (candidates.length === 0) return undefined
     try {
       const session = await this.#routing({ line, program, request, candidates })
@@ -550,7 +554,10 @@ export class Machine {
     if (1 + sessions.filter(session => this.#processor.status(session.head) !== "terminal").length >= this.#maxSessions) throw Object.assign(new Error("machine concurrent computation limit reached"), { code: "effect_busy" })
   }
 
-  async interrupt(identity: Address = this.registers.sessid): Promise<boolean> {
+  /** The root's reply is cut and the line rests until the next words: the root never ends. Any other session is
+   * stopped by `cancel`, which ends it; there is no pausing a session that can end. */
+  async interrupt(): Promise<boolean> {
+    const identity = this.registers.sessid
     const executor = this.#executors.get(identity.toString())
     if (executor === undefined) return false
     this.#paused.add(identity.toString())
@@ -794,6 +801,16 @@ export class Machine {
       for (const wake of this.#inputWakes.values()) wake()
     }
     return true
+  }
+
+  /** A session the person, or a line on their word, interrupted ends cancelled: its work is cut as any finish cuts
+   * it, and its return is the machine's cancellation value, which no reader takes for a result. The root never
+   * ends: its interruption is `interrupt`. */
+  cancel(identity: Address, cause: Readonly<{ by: string; reason?: string }>): Promise<boolean> {
+    if (identity.equals(this.registers.sessid)) throw new Error("the root line never ends: it is interrupted, never cancelled")
+    const reason = cause.reason?.trim().slice(0, 300)
+    const value = appendValue(this.#memory, { cancelled: true, by: cause.by, ...(reason === undefined || reason === "" ? {} : { reason }) })
+    return this.finish(identity, appendContent(this.#memory, [{ kind: "data", address: value, mediaType: "application/json" }]))
   }
 
   #finishTree(head: Address, value: Address): Address {

@@ -1021,7 +1021,17 @@ started a new task instead. The classifier is asked before the machine's line is
 taken, bounded by `BERRY_ROUTING_CLASSIFY_MS`, 20 s, and a classification that fails
 leaves the request a task of its own; a request that names `continues` asks
 nothing: a running session so named takes the words at once, an ended one goes
-on as the launch with `continues` always did. `eval:classifiers` proves each against its fixture of invented examples
+on as the launch with `continues` always did. A session is stopped by one road, `interrupt`: the composer's Stop
+(`POST /interrupt` with no session, the chat's reply cut and the line resting, since a chat never ends), a task's
+Stop in Glass (`POST /interrupt {session}`) and the `interrupt {session, reason?}` tool the chat and the voice hold
+all reach `SessionRegistry.interrupt`, and what it means is the session's own (`Session.interrupt`): a task's work is
+cut and it ends cancelled (`World.interrupt(session)`, `Machine.cancel`, a return whose one value is
+`{cancelled, by, reason?}`), a call refuses, since a call ends only by the person's hangup, and the machine's own
+sessions refuse. A cancelled task reports nothing: no words in the feed, nothing held for a call; the chat line, and
+a call that asked for the task, keep the fact as the machine's data and are not woken, the sessions view and the
+wire say `cancelled`, and routing never sends a request into a task the person turned down. A server over a world
+alone has the chat's Stop and nothing else. `EVAL_SCENARIOS=interrupt` proves the word on the living model (never
+mind, a misheard request stopped and asked again, one of two named). `eval:classifiers` proves each against its fixture of invented examples
 (`tests/fixtures/classifiers/<name>.json`, states within the program's parameters
 and bounds on its answers) on the row the catalog binds to its role; name
 programs to narrow it, `--runs` for repetitions. A fixture is checked against
