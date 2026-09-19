@@ -26,7 +26,8 @@
       },
       "expect": {
         "route": {
-          "choice": "first"
+          "choice": "first",
+          "min": 0.7
         }
       }
     },
@@ -51,7 +52,8 @@
       },
       "expect": {
         "route": {
-          "choice": "first"
+          "choice": "first",
+          "min": 0.7
         }
       }
     },
@@ -116,7 +118,8 @@
       },
       "expect": {
         "route": {
-          "choice": "first"
+          "choice": "first",
+          "min": 0.7
         }
       }
     },
@@ -136,7 +139,8 @@
       },
       "expect": {
         "route": {
-          "choice": "first"
+          "choice": "first",
+          "min": 0.7
         }
       }
     },
@@ -156,7 +160,8 @@
       },
       "expect": {
         "route": {
-          "choice": "first"
+          "choice": "first",
+          "min": 0.7
         }
       }
     },
@@ -176,7 +181,8 @@
       },
       "expect": {
         "route": {
-          "choice": "first"
+          "choice": "first",
+          "min": 0.7
         }
       }
     },
@@ -231,7 +237,8 @@
       },
       "expect": {
         "route": {
-          "choice": "first"
+          "choice": "first",
+          "min": 0.7
         }
       }
     },
@@ -257,7 +264,8 @@
       },
       "expect": {
         "route": {
-          "choice": "second"
+          "choice": "second",
+          "min": 0.7
         }
       }
     },
@@ -283,7 +291,8 @@
       },
       "expect": {
         "route": {
-          "choice": "second"
+          "choice": "second",
+          "min": 0.7
         }
       }
     },
@@ -309,7 +318,8 @@
       },
       "expect": {
         "route": {
-          "choice": "first"
+          "choice": "first",
+          "min": 0.7
         }
       }
     },
@@ -372,7 +382,8 @@
       },
       "expect": {
         "route": {
-          "choice": "third"
+          "choice": "third",
+          "min": 0.7
         }
       }
     },
@@ -404,7 +415,8 @@
       },
       "expect": {
         "route": {
-          "choice": "second"
+          "choice": "second",
+          "min": 0.7
         }
       }
     },
@@ -430,7 +442,8 @@
       },
       "expect": {
         "route": {
-          "choice": "second"
+          "choice": "second",
+          "min": 0.7
         }
       }
     },
@@ -468,7 +481,8 @@
       },
       "expect": {
         "route": {
-          "choice": "fourth"
+          "choice": "fourth",
+          "min": 0.7
         }
       }
     },
@@ -559,6 +573,306 @@
       "expect": {
         "route": {
           "choice": "new"
+        }
+      }
+    },
+    {
+      "name": "two open pages: the prices are asked of the lamp shop by what it holds",
+      "state": {
+        "request": "Scroll to the prices and tell me what the desk lamp costs.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Open the bike shop's site and find the gravel tyres page",
+            "status": "waiting",
+            "doing": "The gravel tyres page is open, 12 models listed.",
+            "holds": [
+              "browser: https://velo-north.example/tyres/gravel",
+              "browser: https://velo-north.example/"
+            ]
+          },
+          {
+            "slot": "second",
+            "request": "Open the Nordic Lamps shop site in the browser",
+            "status": "waiting",
+            "doing": "The shop's front page is open.",
+            "holds": [
+              "browser: https://nordic-lamps.example/",
+              "web_search: Nordic Lamps shop official site"
+            ]
+          }
+        ],
+        "recent": []
+      },
+      "expect": {
+        "route": {
+          "choice": "second",
+          "min": 0.7
+        }
+      }
+    },
+    {
+      "name": "the same two pages in the other order",
+      "state": {
+        "request": "Scroll to the prices and tell me what the desk lamp costs.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Open the Nordic Lamps shop site in the browser",
+            "status": "waiting",
+            "doing": "The shop's front page is open.",
+            "holds": [
+              "browser: https://nordic-lamps.example/",
+              "web_search: Nordic Lamps shop official site"
+            ]
+          },
+          {
+            "slot": "second",
+            "request": "Open the bike shop's site and find the gravel tyres page",
+            "status": "waiting",
+            "doing": "The gravel tyres page is open, 12 models listed.",
+            "holds": [
+              "browser: https://velo-north.example/tyres/gravel",
+              "browser: https://velo-north.example/"
+            ]
+          }
+        ],
+        "recent": []
+      },
+      "expect": {
+        "route": {
+          "choice": "first",
+          "min": 0.7
+        }
+      }
+    },
+    {
+      "name": "two open pages: the tyre width is asked of the bike shop by what it holds",
+      "state": {
+        "request": "Which of them come in 40 millimetres?",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Open the Nordic Lamps shop site in the browser",
+            "status": "waiting",
+            "doing": "The shop's front page is open.",
+            "holds": [
+              "browser: https://nordic-lamps.example/",
+              "web_search: Nordic Lamps shop official site"
+            ]
+          },
+          {
+            "slot": "second",
+            "request": "Open the bike shop's site and find the gravel tyres page",
+            "status": "waiting",
+            "doing": "The gravel tyres page is open, 12 models listed.",
+            "holds": [
+              "browser: https://velo-north.example/tyres/gravel",
+              "browser: https://velo-north.example/"
+            ]
+          }
+        ],
+        "recent": []
+      },
+      "expect": {
+        "route": {
+          "choice": "second",
+          "min": 0.7
+        }
+      }
+    },
+    {
+      "name": "two travel searches: a second condition follows the refinement the flights already heard",
+      "state": {
+        "request": "And no later than nine o'clock.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Find trains from Porto to Madrid next week",
+            "status": "working",
+            "doing": "calling web_search",
+            "holds": [
+              "web_search: Porto Madrid train timetable next week"
+            ]
+          },
+          {
+            "slot": "second",
+            "request": "Find flights to Lisbon this Friday",
+            "status": "working",
+            "doing": "calling web_fetch",
+            "holds": [
+              "web_fetch: https://skyroutes.example/lisbon?date=friday",
+              "web_search: flights to Lisbon Friday"
+            ],
+            "heard": [
+              "Only morning departures, please."
+            ]
+          }
+        ],
+        "recent": [
+          {
+            "role": "user",
+            "text": "Only morning departures, please."
+          },
+          {
+            "role": "assistant",
+            "text": "Narrowing the flights to the morning."
+          }
+        ]
+      },
+      "expect": {
+        "route": {
+          "choice": "second",
+          "min": 0.7
+        }
+      }
+    },
+    {
+      "name": "two ended files: a column goes to the table, by the file it made",
+      "state": {
+        "request": "Add a column with the weight of each one.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Write a one-page summary of the quarterly sales spreadsheet",
+            "status": "ended",
+            "doing": "ended: The summary is saved as sales-summary.md, four sections.",
+            "holds": [
+              "write_file: sales-summary.md",
+              "read_file: sales-q3.xlsx"
+            ]
+          },
+          {
+            "slot": "second",
+            "request": "Compare three 14-inch laptops under 1500 euros in a table",
+            "status": "ended",
+            "doing": "ended: The table is saved as laptops.md with prices and battery life.",
+            "holds": [
+              "write_file: laptops.md",
+              "web_search: 14 inch laptops under 1500 euros review"
+            ]
+          }
+        ],
+        "recent": []
+      },
+      "expect": {
+        "route": {
+          "choice": "second",
+          "min": 0.7
+        }
+      }
+    },
+    {
+      "name": "two ended files: a shorter version goes to the summary, by the file it made",
+      "state": {
+        "request": "Make it half as long, keep the four sections.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Compare three 14-inch laptops under 1500 euros in a table",
+            "status": "ended",
+            "doing": "ended: The table is saved as laptops.md with prices and battery life.",
+            "holds": [
+              "write_file: laptops.md",
+              "web_search: 14 inch laptops under 1500 euros review"
+            ]
+          },
+          {
+            "slot": "second",
+            "request": "Write a one-page summary of the quarterly sales spreadsheet",
+            "status": "ended",
+            "doing": "ended: The summary is saved as sales-summary.md, four sections.",
+            "holds": [
+              "write_file: sales-summary.md",
+              "read_file: sales-q3.xlsx"
+            ]
+          }
+        ],
+        "recent": []
+      },
+      "expect": {
+        "route": {
+          "choice": "second",
+          "min": 0.7
+        }
+      }
+    },
+    {
+      "name": "a bare request that fits nothing a task holds is work of its own",
+      "state": {
+        "request": "Translate it into German.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Find flights to Lisbon this Friday",
+            "status": "working",
+            "doing": "calling web_fetch",
+            "holds": [
+              "web_fetch: https://skyroutes.example/lisbon?date=friday",
+              "web_search: flights to Lisbon Friday"
+            ],
+            "heard": [
+              "Only morning departures, please."
+            ]
+          },
+          {
+            "slot": "second",
+            "request": "Find trains from Porto to Madrid next week",
+            "status": "working",
+            "doing": "calling web_search",
+            "holds": [
+              "web_search: Porto Madrid train timetable next week"
+            ]
+          }
+        ],
+        "recent": [
+          {
+            "role": "user",
+            "text": "Here is the letter from the landlord I told you about."
+          }
+        ]
+      },
+      "expect": {
+        "route": {
+          "choice": "new"
+        }
+      }
+    },
+    {
+      "name": "the same site but another thing to do there still goes on with the page that is open",
+      "state": {
+        "request": "Now find their returns policy.",
+        "tasks": [
+          {
+            "slot": "first",
+            "request": "Open the bike shop's site and find the gravel tyres page",
+            "status": "waiting",
+            "doing": "The gravel tyres page is open, 12 models listed.",
+            "holds": [
+              "browser: https://velo-north.example/tyres/gravel",
+              "browser: https://velo-north.example/"
+            ]
+          },
+          {
+            "slot": "second",
+            "request": "Find flights to Lisbon this Friday",
+            "status": "working",
+            "doing": "calling web_fetch",
+            "holds": [
+              "web_fetch: https://skyroutes.example/lisbon?date=friday",
+              "web_search: flights to Lisbon Friday"
+            ],
+            "heard": [
+              "Only morning departures, please."
+            ]
+          }
+        ],
+        "recent": []
+      },
+      "expect": {
+        "route": {
+          "choice": "first",
+          "min": 0.7
         }
       }
     }

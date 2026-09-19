@@ -11,12 +11,12 @@ import { Processor, type ExecutionTrace, type InputContent, type ProcessorOption
 import { computationStart, contextInvocation, line, type Registers } from "./processor/registers.ts"
 import { ExecutionTree } from "./processor/execution-tree.ts"
 import { adoptions, compact, maintenanceReturn, viewAt, windowFill, SummaryCompaction, type Compactor, type Pressure, type WindowPolicy } from "./processor/compaction.ts"
-import { appendValue, encodeValue, type Tool, type ToolInvocation } from "./processor/invocation.ts"
+import { appendValue, encodeValue, INTERRUPT_NAME, type Tool, type ToolInvocation } from "./processor/invocation.ts"
 import { reference } from "./processor/references.ts"
-import { appendContent, decodeContent, eventReader, inputOptions, invocationAt, readEvent, requestId, type EventReader, type InputOptions } from "./processor/record.ts"
+import { appendContent, decodeContent, eventReader, inputOptions, invocationAt, isInvocation, readEvent, requestId, type EventReader, type InputOptions } from "./processor/record.ts"
 import { REFERENCE_PREFIX } from "./utils/reference-text.ts"
 import { contextDescriptorAt, programClass, readContextDescriptor } from "./processor/context-descriptor.ts"
-import { sessionCancelled, sessionDoing, sessionRequest, type Cancellation } from "./processor/session-view.ts"
+import { sessionCancelled, sessionDoing, sessionHeard, sessionHolds, sessionRequest, type Cancellation } from "./processor/session-view.ts"
 import { contextBytes, mediaBytes } from "./processor/context-size.ts"
 import { binaryMediaType } from "./utils/media.ts"
 
@@ -80,6 +80,10 @@ export type RoutingAsk = Readonly<{ line: Address; program: string; request: str
 /** One session of the machine as the one view shows it: its identity and head, its program, what it was asked, its
  * standing, whether it works, the line that launched it and what it is at now. */
 export type SessionView = Readonly<{ sessid: Address; head: Address; name: string; status: "terminal" | "waiting" | "ready"; busy: boolean; request?: string; launcher?: Address; launchedBy?: string; doing?: string
+  /** What the session's calls were about, newest first, each `tool: subject`: its searches, pages, files, asks. */
+  holds?: readonly string[]
+  /** The words it heard after its launch, newest first: refinements and answers. */
+  heard?: readonly string[]
   /** The session ended interrupted, by the person or by a line on their word, never with a result. */
   cancelled?: Cancellation }>
 
@@ -437,8 +441,11 @@ export class Machine {
       const request = sessionRequest(this.#memory, origin.argument)
       const doing = status === "terminal" ? undefined : sessionDoing(this.#memory, session.head, read)
       const cancelled = status === "terminal" ? sessionCancelled(this.#memory, session.head, read) : undefined
+      // The root's own line is the conversation: what it holds and heard is its window, never a view's.
+      const holds = views.length === 0 ? [] : sessionHolds(this.#memory, session.head, read)
+      const heard = views.length === 0 ? [] : sessionHeard(this.#memory, session.head, read)
       views.push({ sessid: session.sessid, head: session.head, name, status, busy: this.working(session.sessid, read), ...(request === undefined ? {} : { request }),
-        ...(launcher === undefined ? {} : { launcher }), ...(launchedBy === undefined ? {} : { launchedBy }), ...(doing === undefined ? {} : { doing }), ...(cancelled === undefined ? {} : { cancelled }) })
+        ...(launcher === undefined ? {} : { launcher }), ...(launchedBy === undefined ? {} : { launchedBy }), ...(doing === undefined ? {} : { doing }), ...(holds.length === 0 ? {} : { holds }), ...(heard.length === 0 ? {} : { heard }), ...(cancelled === undefined ? {} : { cancelled }) })
       if (views.length >= 33) break
     }
     return views
@@ -529,7 +536,12 @@ export class Machine {
     } catch { return undefined }
     let line: Address, program: string
     try { line = computationStart(this.#processor.registers(invocation.request)); program = readContextDescriptor(this.#memory, target).name } catch { return undefined }
-    const own = this.sessionsView({ ended: true }).filter(session => session.name === program && session.launcher?.equals(line) === true)
+    // A generation that asks for work and interrupts a task in one batch means the work for anywhere but that task:
+    // the calls of a batch run in no order, and a request routed into a session the same batch cuts dies with it
+    // (living model 2026-09-19: a misheard request's correction rode into the wrong task, which was then interrupted).
+    const interrupted = this.#interruptedBy(invocation.request)
+    const own = this.sessionsView({ ended: true }).filter(session => session.name === program && session.launcher?.equals(line) === true
+      && !interrupted.some(spelled => session.sessid.toString().startsWith(spelled)))
     if (continues !== undefined) {
       // The request names the session it goes on with: a running one takes the words at once, no classifier asked
       // (a model told of `continues` for an ended task names a running one too); an ended one goes on as the launch
@@ -547,6 +559,22 @@ export class Machine {
       const session = await this.#routing({ line, program, request, candidates })
       return session === undefined ? undefined : { session, request }
     } catch { return undefined }
+  }
+
+  /** The sessions a generation's own batch interrupts, as it spelled them: read from the batch's `interrupt` calls. */
+  #interruptedBy(request: Address): readonly string[] {
+    const tool = this.#processor.tool(INTERRUPT_NAME)
+    if (tool === undefined) return []
+    try {
+      const event = readEvent(this.#memory, request)
+      if (event.kind !== "output") return []
+      return event.items.flatMap(item => {
+        if (!isInvocation(item) || !item.tool.equals(tool)) return []
+        const value = decodeJson(this.#memory.get(item.argument)!.data())
+        const spelled = isJsonObject(value) && typeof value["session"] === "string" ? value["session"].replace(/^sha256:/, "") : ""
+        return spelled.length >= 12 ? [spelled] : []
+      })
+    } catch { return [] }
   }
 
   #admitSession(): void {
@@ -705,7 +733,14 @@ export class Machine {
           // on its line (desktop 2026-09-18: a call's request was done and its answer sent to "caller" twelve times,
           // refused each time with nothing more said, while the call waited for it).
           const messenger = this.#messenger(source.state.registers.head)
-          if (messenger === undefined) throw new Error("root computation has no caller and no computation has messaged it; send needs to: the identity of an open computation")
+          if (messenger === undefined) {
+            // The refusal says what would work, since a line that reads only "no caller" repeats the call (living
+            // model 2026-09-19: ten identical sends to `caller` while two tasks ran, each refused in the same words):
+            // the open sessions by their references and requests, and the road a refinement takes.
+            const open = this.sessionsView().filter(session => !session.sessid.equals(identity)).slice(0, 6)
+              .map(session => `${reference(session.sessid)} (${session.name}${session.request === undefined ? "" : `: ${session.request.slice(0, 80)}`})`)
+            throw new Error(`this line has no caller and no computation has messaged it, so caller names nothing here and repeating the call changes nothing. ${open.length === 0 ? "No other session is open." : `Open sessions: ${open.join("; ")}.`} To answer a question a task asked, send to its sessid. Words that refine a task or go on with it, running or ended, are asked with task: the machine routes them into the task they belong to`)
+          }
           destination = messenger
         }
       } else {
@@ -720,7 +755,10 @@ export class Machine {
       // A message for a session that has ended continues it: the same program, a new session whose argument names
       // the one it continues, takes the message, and the receipt names the new session.
       let continued: Address | undefined
-      if (target !== undefined && target.state.status === "terminal" && !destination.equals(this.registers.sessid)) {
+      // A session the person interrupted is not gone on with by a message: they turned it down, and the work they
+      // want now is asked for anew.
+      const turnedDown = target !== undefined && target.state.status === "terminal" && sessionCancelled(this.#memory, target.state.registers.head) !== undefined
+      if (target !== undefined && target.state.status === "terminal" && !turnedDown && !destination.equals(this.registers.sessid)) {
         const next = this.#continued(head, destination)
         if (next !== undefined) { continued = destination; head = next.head; destination = next.sessid; target = this.#tree.locate(head, destination) }
       }
@@ -728,7 +766,7 @@ export class Machine {
       // a nested caller. Only terminal or explicitly closing scopes refuse input.
       const closed = target === undefined || (target.state.status === "terminal" && !destination.equals(this.registers.sessid)) || this.#executors.get(destination.toString())?.controller.signal.aborted
       let receipt: Address
-      if (closed) receipt = appendValue(this.#memory, { delivered: false, to: reference(destination), reason: "computation_closed" })
+      if (closed) receipt = appendValue(this.#memory, { delivered: false, to: reference(destination), reason: turnedDown ? "computation_cancelled: the person interrupted this task; ask for the work they want now with task" : "computation_closed" })
       else {
         const envelope = appendValue(this.#memory, { from: reference(identity), to: reference(destination), request: reference(invocation.request), slot: invocation.slot, tool: reference(invocation.tool), value: reference(value) })
         const delivered = this.#processor.input(target!.state.registers.head, [
@@ -770,6 +808,10 @@ export class Machine {
   /** The sessions open beside a computation, for its observation: what is running now, by name and identity. */
   /** The computation whose message stands newest on a line: what a root, which has no caller of its own, answers when
    * it sends to its caller. */
+  /** The computation whose message a root is answering: the newest on its line that a computation sent it by `send`,
+   * a task's question. A session's delivered ending is no such message: which task the person's next words go on
+   * with is the routing's to say, never the order endings arrived in (living model 2026-09-19: read as a message,
+   * the newest ending took a refinement meant for another task). */
   #messenger(head: Address): Address | undefined {
     const entries = line(this.#memory, head, eventReader(this.#memory), "computation")
     for (let at = entries.length - 1; at >= 0; at--) {
@@ -1221,7 +1263,8 @@ export class Machine {
               ...(beside.length === 0 ? {} : { sessions: beside.map(session => ({ sessid: reference(session.sessid), name: session.name,
                 ...(session.request === undefined ? {} : { request: session.request }), state: session.busy ? "working" : session.status === "waiting" ? "waiting for input" : "idle",
                 ...(session.launcher !== undefined && session.launcher.equals(state.registers.sessid) ? { mine: true } : session.launchedBy === undefined ? {} : { launchedBy: session.launchedBy }),
-                ...(session.doing === undefined ? {} : { doing: session.doing }) })) }),
+                ...(session.doing === undefined ? {} : { doing: session.doing }), ...(session.holds === undefined ? {} : { holds: session.holds }),
+                ...(session.heard === undefined ? {} : { heard: session.heard }) })) }),
               currentGenerationIncluded: true,
               context: { projectionBytes: contextBytes(state.compiled.context), mediaBytes: mediaBytes(state.compiled.context), limitBytes, pressure: this.#contextPressure, observationIncluded: false, ...windowFill(this.#memory, state.registers.head, this.#contextTokens?.(state.compiled.target, state.registers), read) },
             }), edgeSet(beside.map(session => session.sessid)))

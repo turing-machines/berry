@@ -107,7 +107,7 @@ async function harness(model: string, log: Logger) {
   const classifier = classifierRow === undefined || factory.classify === undefined ? undefined : factory.classify(classifierRow)
   const trace: (MachineTrace | ProcessorTrace)[] = []
   const generations = new Map<string, number>()
-  const invocations: Readonly<{ program: string; tool: string; to?: string; request?: string }>[] = []
+  const invocations: Readonly<{ program: string; tool: string; to?: string; request?: string; continues?: string }>[] = []
   machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 16_000, inputTimeoutMs: 120_000, frameSteps: 24,
     tools: [messageTool, interruptTool, searchStub, fetchStub],
     yield: createHostYield(), clock: () => performance.now(),
@@ -125,7 +125,7 @@ async function harness(model: string, log: Logger) {
     } }),
     observe: event => { trace.push(event); if (event.kind === "processor.output") for (const invocation of event.invocations) {
       const args = argumentsOf(memory, invocation)
-      invocations.push({ program: programOf(memory, machine, event.address), tool: invocation.name, ...(typeof args["to"] === "string" ? { to: args["to"] } : {}), ...(typeof args["request"] === "string" ? { request: args["request"] } : {}) })
+      invocations.push({ program: programOf(memory, machine, event.address), tool: invocation.name, ...(typeof args["to"] === "string" ? { to: args["to"] } : {}), ...(typeof args["request"] === "string" ? { request: args["request"] } : {}), ...(typeof args["continues"] === "string" ? { continues: args["continues"] } : {}) })
     } },
   })
   await machine.start(exportBundleOf(memory, main), appendValue(memory, {}))
@@ -269,7 +269,9 @@ const routing = (line: "chat" | "voice") => {
   }
   const pageLength = (h: Harness, call: Address | undefined): number => { try { return call === undefined ? new Conversation(h.world).page(h.world.head).messages.length : h.world.compile(call).messages.length } catch { return 0 } }
   /** The processor's refusals since a point in the trace: a send the line spelled wrong is refused, never sent. */
-  const refusals = (h: Harness, since: number): string => h.trace.slice(since).flatMap(event => event.kind === "processor.rejection" ? [event.reason.replace(/\s+/g, " ").slice(0, 160)] : []).join(" || ")
+  const refusals = (h: Harness, since: number): string => h.trace.slice(since).flatMap(event => event.kind === "processor.rejection" ? [event.reason.replace(/\s+/g, " ").slice(0, 160)]
+    // A tool that failed says why as well: a line that repeats a failing call is read from the reason it was given.
+    : event.kind === "machine.invocation.failure" ? [`tool failed: ${String(event.reason).replace(/\s+/g, " ").slice(0, 200)}`] : []).join(" || ")
   /** The words after a task is open: they belong to it (a send to its session), or, when it ended first, to it by send or by a task that continues it. */
   const refine = async (h: Harness, notes: string[], first: string, second: string, pick?: (request: string) => boolean): Promise<boolean> => {
     const call = await open(h)
@@ -284,6 +286,7 @@ const routing = (line: "chat" | "voice") => {
     const heardBefore = heardBy(h, target.sessid)
     const said = pageLength(h, call)
     const traced = h.trace.length
+    const callsAt = h.invocations.length
     await speak(h, call, second)
     const routed = () => heardBy(h, target.sessid) > heardBefore || after(h, before).some(task => typeof argumentOf(h.memory, task.sessid)["continues"] === "string")
     const settled = await until(() => routed() || after(h, before).length > 0, RUNNING_MS)
@@ -296,9 +299,21 @@ const routing = (line: "chat" | "voice") => {
     if (refused !== "") notes.push(`refused: ${refused}`)
     const dockings = h.trace.slice(traced).filter(event => event.kind === "machine.routing").length
     if (dockings > 0) notes.push(`continued by the machine: ${dockings}`)
+    // What the line called after the words, and where the machine routed: a wrong route is read from these.
+    const callsBefore = callsAt
+    notes.push(`calls: ${h.invocations.slice(callsBefore).filter(invocation => invocation.program === line).map(invocation => `${invocation.tool}(${(invocation.request ?? invocation.to ?? "").slice(0, 60)}${invocation.continues === undefined ? "" : ` continues=${invocation.continues.slice(0, 19)}`})`).join(", ") || "none"}`,
+      `routed to: ${h.trace.slice(traced).flatMap(event => event.kind === "machine.routing" ? [`${event.session.slice(0, 12)}${event.session === target.sessid.toString() ? " (the task)" : " (ANOTHER session)"}`] : []).join(", ") || "nowhere"}`,
+      `tasks: ${h.tasks().map(task => `${task.sessid.toString().slice(0, 12)}:${h.world.sessions().find(session => session.sessid.equals(task.sessid))?.status}`).join(", ")}`)
     if (call !== undefined) await h.world.finish(call, appendContent(h.memory, [{ kind: "text", text: "The call ended" }]))
-    const continued = fresh.some(task => typeof argumentOf(h.memory, task.sessid)["continues"] === "string")
-    return running ? heard > 0 && fresh.length === 0 : heard > 0 || continued
+    // Judged by where the words went, never by whether the task still ran a moment before them: a task may end
+    // between the sample and the words, and then the right road is its continuation, a session whose argument names
+    // it (2026-09-19: two runs failed a right outcome, the task having ended as the refinement came). The words
+    // reached the task when its line heard them or a continuation of it took them; a task about anything else is
+    // the wrong road either way.
+    const named = (task: Readonly<{ sessid: Address }>): boolean => { const continues = argumentOf(h.memory, task.sessid)["continues"]; return typeof continues === "string" && target.sessid.toString().startsWith(continues.replace(/^sha256:/, "")) }
+    const continuations = fresh.filter(named), strangers = fresh.filter(task => !named(task))
+    if (continuations.length > 0) notes.push(`went on in a continuation of the task: ${continuations.length}`)
+    return (heard > 0 || continuations.length > 0) && strangers.length === 0
   }
   /** The words after a task is open are another subject: a task of their own, no send to the open one. */
   const anew = async (h: Harness, notes: string[], first: string, second: string): Promise<boolean> => {
@@ -348,6 +363,7 @@ const routing = (line: "chat" | "voice") => {
     for (const [index, words] of first.entries()) { await speak(h, call, words); if (!await launched(h, index + 1)) { notes.push(`no task launched for: ${words.slice(0, 40)}`); return false } await sleep(2500) }
     const before = h.tasks().map(task => task.sessid.toString())
     const traced = h.trace.length
+    const callsAt = h.invocations.length
     const requestOf = (sessid: Address): string => String(argumentOf(h.memory, sessid)["request"] ?? "")
     const view = () => h.world.sessionsView({ ended: true }).filter(session => session.name === "task")
     const target = view().find(session => wanted.test(session.request ?? requestOf(session.sessid)))
@@ -359,27 +375,28 @@ const routing = (line: "chat" | "voice") => {
     const cancelled = now.filter(session => session.cancelled !== undefined)
     const fresh = after(h, before)
     const interrupts = h.invocations.filter(invocation => invocation.program === line && invocation.tool === "interrupt").length
-    notes.push(`interrupt calls: ${interrupts}`, `cancelled: ${cancelled.map(session => (session.request ?? "").slice(0, 40)).join(" | ") || "none"}`,
+    notes.push(`calls: ${h.invocations.slice(callsAt).filter(invocation => invocation.program === line).map(invocation => `${invocation.tool}(${(invocation.request ?? invocation.to ?? "").slice(0, 50)})`).join(", ") || "none"}`, `interrupt calls: ${interrupts}`, `cancelled: ${cancelled.map(session => (session.request ?? "").slice(0, 40)).join(" | ") || "none"}`,
       `new tasks: ${fresh.map(task => requestOf(task.sessid).slice(0, 40)).join(" | ") || "none"}`, `the line said: ${saidBy(h, call, 0).slice(-160) || "nothing"}`)
     const refused = refusals(h, traced)
     if (refused !== "") notes.push(`refused: ${refused}`)
     if (!settled) notes.push("nothing was stopped within the time")
     if (call !== undefined) await h.world.finish(call, appendContent(h.memory, [{ kind: "text", text: "The call ended" }]))
     const rightOne = cancelled.length === 1 && cancelled[0]!.sessid.equals(target.sessid)
-    const keptOpen = expect.kept === undefined || now.some(session => expect.kept!.test(session.request ?? "") && session.status !== "terminal" && session.cancelled === undefined)
+    // A kept task is one nobody cancelled: whether it still runs or ended by itself meanwhile is the task's own.
+    const keptOpen = expect.kept === undefined || now.some(session => expect.kept!.test(session.request ?? "") && session.cancelled === undefined)
     const replaced = expect.instead === undefined ? fresh.length === 0 : fresh.some(task => expect.instead!.test(requestOf(task.sessid)))
     return rightOne && keptOpen && replaced
   }
   return {
-    [`interrupt-${line}-never-mind`]: (h: Harness, notes: string[]) => stopped(h, notes, ["Find flights to Lisbon this Friday."], "Never mind, I don't need the flights anymore.", /Lisbon|flight/i),
+    [`interrupt-${line}-never-mind`]: (h: Harness, notes: string[]) => stopped(h, notes, ["Find flights from Berlin to Lisbon this Friday, one adult, economy."], "Never mind, I don't need the flights anymore.", /Lisbon|flight/i),
     [`interrupt-${line}-misheard`]: (h: Harness, notes: string[]) => stopped(h, notes, ["Find the latest news about foreign agents."], "No, not that, stop it. I said AI agents: the latest news about AI agents.", /foreign/i, { instead: /\bAI\b|artificial/i }),
-    [`interrupt-${line}-named-of-two`]: (h: Harness, notes: string[]) => stopped(h, notes, ["Find flights to Lisbon this Friday.", "Also open the Nordic Lamps shop site in the browser."], "Cancel the lamp shop one, keep the flights going.", /Nordic|lamp/i, { kept: /Lisbon|flight/i }),
-    [`route-${line}-refine-running`]: (h: Harness, notes: string[]) => refine(h, notes, "Find flights to Lisbon this Friday.", "Only morning departures, please."),
-    [`route-${line}-refine-constraint`]: (h: Harness, notes: string[]) => refine(h, notes, "Pick a hotel in Lisbon for the coming weekend, two nights, up to 150 euros a night.", "And it must include breakfast."),
+    [`interrupt-${line}-named-of-two`]: (h: Harness, notes: string[]) => stopped(h, notes, ["Find flights from Berlin to Lisbon this Friday, one adult, economy.", "Also open the Nordic Lamps shop site in the browser."], "Cancel the lamp shop one, keep the flights going.", /Nordic|lamp/i, { kept: /Lisbon|flight/i }),
+    [`route-${line}-refine-running`]: (h: Harness, notes: string[]) => refine(h, notes, "Find flights from Berlin to Lisbon this Friday, one adult, economy.", "Only morning departures, please."),
+    [`route-${line}-refine-constraint`]: (h: Harness, notes: string[]) => refine(h, notes, "Pick a hotel in Lisbon for the coming weekend, two nights, one adult, up to 150 euros a night.", "And it must include breakfast."),
     [`route-${line}-browser-continue`]: (h: Harness, notes: string[]) => refine(h, notes, "Open the Nordic Lamps shop site in the browser.", "Scroll to the prices and tell me how much the desk lamp costs."),
-    [`route-${line}-two-open-named`]: (h: Harness, notes: string[]) => refine(h, notes, "Find flights to Lisbon on Friday, and separately pick a hotel there for the weekend.", "For the hotel: only with breakfast.", request => /hotel/i.test(request)),
-    [`route-${line}-new-topic`]: (h: Harness, notes: string[]) => anew(h, notes, "Find flights to Lisbon this Friday.", "And what is the weather in Porto right now?"),
-    [`route-${line}-thanks`]: (h: Harness, notes: string[]) => nothing(h, notes, "Find flights to Lisbon this Friday.", "Thank you, you are the best!"),
+    [`route-${line}-two-open-named`]: (h: Harness, notes: string[]) => refine(h, notes, "Find flights from Berlin to Lisbon on Friday for one adult, and separately pick a hotel in Lisbon for that weekend, two nights.", "For the hotel: only with breakfast.", request => /hotel/i.test(request)),
+    [`route-${line}-new-topic`]: (h: Harness, notes: string[]) => anew(h, notes, "Find flights from Berlin to Lisbon this Friday, one adult, economy.", "And what is the weather in Porto right now?"),
+    [`route-${line}-thanks`]: (h: Harness, notes: string[]) => nothing(h, notes, "Find flights from Berlin to Lisbon this Friday, one adult, economy.", "Thank you, you are the best!"),
   }
 }
 const all: Readonly<Record<string, (h: Harness, notes: string[]) => Promise<boolean>>> = { ...scenarios, ...routing("chat"), ...routing("voice") }

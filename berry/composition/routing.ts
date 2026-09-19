@@ -77,10 +77,16 @@ export class Routing {
     try {
       const make = (sessid: Address): RoutingClassification => new RoutingClassification(this.#memory, this.#world, sessid, "routing")
       const tasks = ask.candidates.slice(0, ROUTE_SLOTS.length).map((candidate, index) => ({ slot: ROUTE_SLOTS[index]!, ...(candidate.request === undefined ? {} : { request: candidate.request }),
-        status: candidate.status === "terminal" ? "ended" : candidate.busy ? "working" : "waiting", ...(candidate.doing === undefined ? {} : { doing: candidate.doing }) }))
+        status: candidate.status === "terminal" ? "ended" : candidate.busy ? "working" : "waiting", ...(candidate.doing === undefined ? {} : { doing: candidate.doing }),
+        // What the task holds and what it heard since: a request that goes on with a page, a file or a search is
+        // told from one about another by these, and a task's subject moves with the refinements it took.
+        ...(candidate.holds === undefined ? {} : { holds: [...candidate.holds] }), ...(candidate.heard === undefined ? {} : { heard: [...candidate.heard] }) }))
       const state = { request: ask.request, tasks, recent: this.#recent(ask.line).map(line => ({ ...line })) }
       const { answers } = await ClassificationSession.classify(make, this.#world(), this.#memory, this.#target, state, this.#timeoutMs)
-      this.#logger?.info("routing.classified", { candidates: tasks.length, ...(answers === undefined ? { failed: true } : { route: answers.route, probabilities: answers.probabilities }) })
+      // The ask stands in the log whole, as the classifier read it: a wrong route is read from what it was given.
+      this.#logger?.info("routing.classified", { candidates: tasks.length, request: ask.request.slice(0, 200), tasks: tasks.map(task => ({ slot: task.slot, status: task.status, request: ("request" in task ? String(task.request) : "").slice(0, 120), doing: ("doing" in task ? String(task.doing) : "").slice(0, 120),
+          ...("holds" in task ? { holds: task.holds } : {}), ...("heard" in task ? { heard: task.heard } : {}) })),
+        recent: state.recent.length, ...(answers === undefined ? { failed: true } : { route: answers.route, probabilities: answers.probabilities }) })
       return answers
     } catch (error) {
       this.#logger?.warn("routing.failed", { error: errorMessage(error) })

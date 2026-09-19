@@ -14,6 +14,8 @@ import { FOLD_WORDS } from "./text.ts"
 
 const CALL_OPERANDS = ["tool", "argument"] as const
 export const CALL_NAME = "call"
+/** The tool a line interrupts a session with; the machine reads a generation's batch for it at the task's door. */
+export const INTERRUPT_NAME = "interrupt"
 
 /** The raw call declaration stays constant even when descriptor reads change
  * named bindings. Its target is a visible reference, never a generated enum. */

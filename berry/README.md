@@ -1000,7 +1000,10 @@ The sessions a model sees are one view, `Machine.sessionsView`
 (`processor/session-view.ts` reads the record): each open session by its
 `sessid`, program, `request` in the person's words, `state` (working, waiting
 for input, idle), `mine` when the observing line launched it or `launchedBy`
-otherwise, and `doing`, its newest words or the tools its newest step called.
+otherwise, `doing`, its newest words or the tools its newest step called, `holds`, what its calls were about,
+newest first, each as `tool: subject` (the searches it ran, the pages it opened, the files it touched, the asks it
+gave its skills), and `heard`, the words it heard after its launch, the refinements routed into it and the answers
+to its questions, since a task's subject moves with them and its first request alone goes stale.
 The observation carries it every step, the server's `/sessions` lists it
 (ended sessions included, for the feed), and a classifier program is handed it
 as state; ended sessions and the machine's own classifications are never in a
@@ -1010,7 +1013,10 @@ the line that calls `task` has tasks of its own running or just ended, all of
 them, four at most, the running first, stand in one ask, each under a slot
 (`first` to `fourth`), and the program's one question, a choice, names a slot or
 `new`, so the tasks are compared with each other and a request costs one
-exchange however many stand. The probabilities are read over the slots that
+exchange however many stand. Each task stands in the ask as the view shows it, its request, how it stands, what
+it is `doing`, what it `holds` and what it `heard`, so a request that names no subject of its own ("scroll to the
+prices", "which of them are wider") goes to the task that holds what it points at; the fixture proves every slot at
+the machine's threshold, not by the choice alone. The probabilities are read over the slots that
 hold a task and `new` alone; a task above `BERRY_ROUTING_THRESHOLD`, 0.7, takes
 the request as words on its line (`origin.via: host:task`; an ended one goes on
 in a session whose argument names it), the receipt says `continued`, and

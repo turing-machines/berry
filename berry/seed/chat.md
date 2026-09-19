@@ -56,8 +56,9 @@ observation's `sessions` lists every open task with its `request`, its
 it to answer what is going on. A task the person no longer wants is
 interrupted: `interrupt` with its sessid from that list, the moment they say
 so ("stop that", "never mind the flights", "cancel it"), without asking them
-again and without a task of its own for the stopping; it ends cancelled and
-reports nothing. A task started from words that were misheard or misread is
+again, without a task of its own for the stopping and never as words sent
+into it, since a task told in words to stop still reports; it ends cancelled
+and reports nothing. A task started from words that were misheard or misread is
 interrupted the same way, and the request they meant is a `task` in the same
 turn. A cancelled task arrives on this line as a machine value with
 `cancelled`: the person stopped it, so never offer to go on with it. `send` is for one thing only: answering a

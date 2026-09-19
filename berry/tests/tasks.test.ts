@@ -6,6 +6,8 @@ import { SESSIONS_VIA } from "../composition/sessions/via.ts"
 import { heardResults, launched, messaged, parked, scenario, spoken, stress, until, words } from "../scripts/sessions-scenario.ts"
 import { reference as ref } from "../processor/references.ts"
 import { readEvent } from "../processor/record.ts"
+import { appendValue } from "../processor/invocation.ts"
+import type { Address } from "../memory/address.ts"
 import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
@@ -337,6 +339,11 @@ test("the routing stands at the task's door on a call's line too: the voice asks
   assert.equal(f.world.sessionsView({ ended: true }).filter(session => session.name === "task").length, 1, "no task of its own")
   assert.deepEqual(asks, ["Only morning departures, please. asked-morning @ first=Find flights to Lisbon this Friday"])
   assert.match(strayed ?? "", /^sha256:/, "the request named a message as what it continues, and was asked about all the same")
+  // The one view says what a session holds and heard, so a classifier and a model tell sessions apart by more than
+  // their first words: the call's line holds the task it asked for, the task heard the words routed into it.
+  const view = f.world.sessionsView({ ended: true })
+  assert.deepEqual(view.find(session => session.sessid.equals(flights.sessid))!.heard, ["Only morning departures, please. asked-morning"], "the task's subject moved with the refinement it took")
+  assert.ok(view.find(session => session.sessid.equals(call))!.holds!.some(held => held === "task: Find flights to Lisbon this Friday"), "a call's line holds what its calls were about")
   await stage("the ending", () => f.delivered().length === 1)
   await f.hangUp(call)
 })
@@ -397,4 +404,113 @@ test("the person's Stop on a task a call asked for ends it cancelled: the call l
   assert.equal(f.delivered().length, 0, "and nothing reaches the person's feed")
   await assert.rejects(f.sessions.interrupt(call), /hangs up/, "a call ends only by the person's hangup")
   await f.hangUp(call)
+})
+
+test("a generation that asks for work and interrupts a task in one batch never routes the work into that task: the correction of a misheard request starts a task of its own", { timeout: 15_000 }, async t => {
+  let f!: Awaited<ReturnType<typeof scenario>>
+  const asks: string[] = []
+  f = await scenario(turn => {
+    if (turn.name === "chat") {
+      const heard = words(turn.context)
+      const open = launched(turn.context)
+      // The worst order: the work is asked for first, the interruption second, in one generation.
+      if (/I said AI agents/.test(heard) && open.length === 1 && !holds(turn.context, "interrupted")) return { finishReason: "tool" as const, items: [
+        { kind: "call" as const, tool: "task", arguments: { request: "Find the latest news about AI agents" } },
+        { kind: "call" as const, tool: "interrupt", arguments: { session: open[0]!, reason: "misheard" } }] }
+      if (open.length === 0) return f.launch("Find the latest news about foreign agents")
+      return ScriptedModel.say("Underway")
+    }
+    if (turn.name === "routing") {
+      // A classifier that would send the correction into the task it corrects, as the seed's words allow.
+      const ask = parseJson(turn.context.argument?.text ?? "{}") as { tasks?: { slot: string; request?: string }[] } | null
+      asks.push((ask?.tasks ?? []).map(task => task.request ?? "").join(";"))
+      return ScriptedModel.say(JSON.stringify({ route: { type: "choice", choice: "first", probabilities: { first: 0.95, new: 0.05 }, confidence: 0.95 } }))
+    }
+    return parked
+  }, { routing: { timeoutMs: 3000 } })
+  t.after(() => f.close())
+  await f.say("Find me the latest news about foreign agents.")
+  await until(() => f.world.sessionsView().some(session => session.name === "task"), 6000)
+  const wrong = f.world.sessionsView().find(session => session.name === "task")!
+  await f.say("No, stop that. I said AI agents.")
+  await until(() => f.world.sessionsView({ ended: true }).filter(session => session.name === "task").length === 2, 6000)
+  const tasks = f.world.sessionsView({ ended: true }).filter(session => session.name === "task")
+  assert.ok(tasks.find(session => session.sessid.equals(wrong.sessid))!.cancelled !== undefined, "the misheard task is cancelled")
+  const right = tasks.find(session => !session.sessid.equals(wrong.sessid))!
+  assert.equal(right.request, "Find the latest news about AI agents", "the correction is a task of its own")
+  assert.notEqual(right.status, "terminal", "and it lives: it never rode into the task that was cut")
+  assert.deepEqual(asks, [], "the interrupted task was no candidate, so nothing was asked")
+  assert.equal(f.world.sessionsView({ ended: true }).find(session => session.sessid.equals(wrong.sessid))!.heard, undefined, "the wrong task heard nothing of the correction")
+})
+
+test("a refinement after a task's ending is asked with task and goes on in its continuation: send caller names nothing on a root no computation messaged, and a task the person interrupted is never gone on with by a message", { timeout: 15_000 }, async t => {
+  let f!: Awaited<ReturnType<typeof scenario>>
+  let step = 0, refusedSend = false
+  let laptops: Address | undefined
+  f = await scenario(turn => {
+    if (turn.name === "chat") {
+      const heard = words(turn.context)
+      if (/fourth laptop/.test(heard) && laptops !== undefined && !refusedSend) { refusedSend = true; return ScriptedModel.call("send", { to: ref(laptops), value: "Add a fourth laptop." }) }
+      if (launched(turn.context).length === 0) return f.launch("Find flights from Berlin to Lisbon this Friday")
+      // The line first answers the ending with send caller, is refused in words that say the road, and takes it.
+      if (/Only morning/.test(heard) && step === 0) { step = 1; return ScriptedModel.call("send", { to: "caller", value: "Only morning departures, please." }) }
+      if (step === 1) { step = 2; return ScriptedModel.call("task", { request: "Only morning departures, please." }) }
+      return ScriptedModel.say("Underway")
+    }
+    if (turn.name === "routing") return ScriptedModel.say(JSON.stringify({ route: { type: "choice", choice: "first", probabilities: { first: 0.95, new: 0.05 }, confidence: 0.95 } }))
+    if (turn.name === "task") {
+      const heard = `${turn.context.argument?.text ?? ""} ${words(turn.context)}`
+      return /Only morning/.test(heard) ? ScriptedModel.say("Morning flights: TP 1234 06:40") : ScriptedModel.say("Five flights on Friday, the first at 06:40")
+    }
+    return parked
+  }, { routing: { timeoutMs: 3000 } })
+  t.after(() => f.close())
+  await f.say("Find me flights from Berlin to Lisbon this Friday.")
+  await until(() => f.delivered().length === 1, 6000)
+  const first = f.world.sessionsView({ ended: true }).find(session => session.name === "task")!
+  assert.equal(first.status, "terminal", "the task ended and its ending stands on the chat line")
+  await f.say("Only morning departures, please.")
+  await until(() => f.delivered().length === 2, 6000)
+  const errors = machineValues(f.world.compile(f.world.sessions()[0]!.sessid)).flatMap(value => isJsonObject(value) && isJsonObject(value["result"]) && isJsonObject(value["result"]["value"]) && typeof value["result"]["value"]["error"] === "string" ? [value["result"]["value"]["error"]] : [])
+  assert.match(errors[0] ?? "", /running or ended, are asked with task/, "a delivered ending is no message to answer: the refusal says the road")
+  const tasks = f.world.sessionsView({ ended: true }).filter(session => session.name === "task")
+  assert.equal(tasks.length, 2, "asked with task, the words went on in a continuation of the task that ended")
+  const continuation = tasks.find(session => !session.sessid.equals(first.sessid))!
+  const argument = parseJson(new TextDecoder().decode(f.memory.get((readEvent(f.memory, continuation.sessid) as { argument: Address }).argument)!.data())) as { continues?: string }
+  assert.equal(argument.continues, ref(first.sessid), "its argument names the task it continues")
+  // A task the person interrupted is not gone on with by a message: the receipt says why, and nothing is launched.
+  laptops = await f.world.launch(f.task, appendValue(f.memory, { request: "Compare three laptops" }))
+  assert.equal(await f.sessions.interrupt(laptops), true)
+  await until(() => f.world.sessionsView({ ended: true }).find(session => session.sessid.equals(laptops!))?.cancelled !== undefined, 6000)
+  const before = f.world.sessionsView({ ended: true }).length
+  await f.say("Add a fourth laptop to the comparison.")
+  await until(() => refusedSend, 6000)
+  await until(() => !f.world.busy, 6000)
+  assert.equal(f.world.sessionsView({ ended: true }).length, before, "no continuation of a task the person turned down")
+  const receipts = machineValues(f.world.compile(f.world.sessions()[0]!.sessid)).flatMap(value => isJsonObject(value) && isJsonObject(value["result"]) && isJsonObject(value["result"]["value"]) ? [value["result"]["value"]] : [])
+  assert.ok(receipts.some(receipt => receipt["delivered"] === false && typeof receipt["reason"] === "string" && receipt["reason"].startsWith("computation_cancelled")), "the receipt says the person interrupted it")
+})
+
+test("a root that sends to caller before anyone messaged it is told what would work: the open sessions by reference and request, and that a refinement is asked with task", { timeout: 15_000 }, async t => {
+  let f!: Awaited<ReturnType<typeof scenario>>
+  let tried = false
+  f = await scenario(turn => {
+    if (turn.name === "chat") {
+      if (launched(turn.context).length === 0) return f.launch("Find flights from Berlin to Lisbon this Friday")
+      if (/Only morning/.test(words(turn.context)) && !tried) { tried = true; return ScriptedModel.call("send", { to: "caller", value: "Only morning departures." }) }
+      return ScriptedModel.say("Underway")
+    }
+    return parked
+  })
+  t.after(() => f.close())
+  await f.say("Find me flights from Berlin to Lisbon this Friday.")
+  await until(() => f.world.sessionsView().some(session => session.name === "task"), 6000)
+  const task = f.world.sessionsView().find(session => session.name === "task")!
+  await f.say("Only morning departures, please.")
+  const refusal = (): string | undefined => machineValues(f.world.compile(f.world.sessions()[0]!.sessid)).flatMap(value => isJsonObject(value) && isJsonObject(value["result"]) && isJsonObject(value["result"]["value"]) && typeof value["result"]["value"]["error"] === "string" ? [value["result"]["value"]["error"]] : [])[0]
+  await until(() => refusal() !== undefined, 6000)
+  assert.match(refusal()!, /no caller and no computation has messaged it/)
+  assert.ok(refusal()!.includes(task.sessid.toString().slice(0, 12)), "the refusal names the open session by its reference")
+  assert.match(refusal()!, /Find flights from Berlin to Lisbon this Friday/, "with what it was asked")
+  assert.match(refusal()!, /asked with task/, "and says the road a refinement takes")
 })

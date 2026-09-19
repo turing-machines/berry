@@ -56,6 +56,60 @@ const toolNameOf = (memory: Pick<Memory, "get">, tool: Address): string => {
   try { const value = decodeJson(memory.get(tool)!.data()); return isJsonObject(value) && typeof value["name"] === "string" ? value["name"] : "?" } catch { return "?" }
 }
 
+/** How much of what a session holds and heard a view carries: a few things, each a line. */
+export const HOLDS_ITEMS = 5
+export const HOLDS_GLIMPSE = 110
+export const HEARD_ITEMS = 3
+const HOLDS_REACH = 256
+/** The arguments that say what a call was about: the search, the page, the file, the command, the ask of a skill. */
+const SUBJECT_KEYS = ["query", "url", "path", "file", "title", "command", "request", "site", "name"] as const
+
+/** What a session holds, read from its own line newest first: what its calls were about, the searches it ran, the
+ * pages it opened, the files it touched, the asks it gave its skills, each as `tool: subject`. A request that goes
+ * on with a page or a file is told from one about another by this, never by the session's first words alone. */
+export const sessionHolds = (memory: Pick<Memory, "get">, head: Address, read: EventReader | ((address: Address) => Event) = address => readEvent(memory, address)): readonly string[] => {
+  const held: string[] = []
+  let cursor: Address | undefined = head
+  for (let steps = 0; cursor !== undefined && steps < HOLDS_REACH && held.length < HOLDS_ITEMS; steps++) {
+    let event: Event
+    try { event = read(cursor) } catch { break }
+    if (event.kind === "origin" || event.kind === "frame") break
+    if (event.kind === "output") {
+      for (const item of [...event.items].reverse()) {
+        if (!("tool" in item) || held.length >= HOLDS_ITEMS) continue
+        let subject: string | undefined
+        try {
+          const value = decodeJson(memory.get(item.argument)!.data())
+          if (isJsonObject(value)) for (const key of SUBJECT_KEYS) { const found = value[key]; if (typeof found === "string" && found.trim() !== "") { subject = found; break } }
+        } catch { /* An argument that is no JSON object names no subject. */ }
+        if (subject === undefined) continue
+        const line = glimpse(`${toolNameOf(memory, item.tool)}: ${subject}`, HOLDS_GLIMPSE)
+        if (!held.includes(line)) held.push(line)
+      }
+    }
+    cursor = event.predecessor
+  }
+  return held
+}
+
+/** The words a session heard after it was launched, newest first: refinements routed into it, answers to its
+ * questions. A task's subject moves with them, so a view that shows only the first request shows a stale one. */
+export const sessionHeard = (memory: Pick<Memory, "get">, head: Address, read: EventReader | ((address: Address) => Event) = address => readEvent(memory, address)): readonly string[] => {
+  const heard: string[] = []
+  let cursor: Address | undefined = head
+  for (let steps = 0; cursor !== undefined && steps < HOLDS_REACH && heard.length < HEARD_ITEMS; steps++) {
+    let event: Event
+    try { event = read(cursor) } catch { break }
+    if (event.kind === "origin" || event.kind === "frame") break
+    if (event.kind === "input" && event.source !== "machine") {
+      const words = event.content.flatMap(part => part.kind === "text" ? [part.text] : []).join(" ").trim()
+      if (words !== "") heard.push(glimpse(words, DOING_GLIMPSE))
+    }
+    cursor = event.predecessor
+  }
+  return heard
+}
+
 /** What a session is at now, read from its line newest first: its newest words, or the tools its newest step
  * called, or the newest words it heard; the first of these that stands within reach. */
 export const sessionDoing = (memory: Pick<Memory, "get">, head: Address, read: EventReader | ((address: Address) => Event) = address => readEvent(memory, address)): string | undefined => {

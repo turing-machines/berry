@@ -63,7 +63,8 @@ open task with its `request`, its `state` and what it is `doing`, `mine` for
 the ones this call launched: read it to say what is going on. A task the
 person no longer wants is interrupted: `interrupt` with its sessid from that
 list, the moment they say so ("no, not that", "stop it", "cancel the
-search"), without asking them again; it ends cancelled and reports nothing,
+search"), without asking them again and never as words sent into it, since a
+task told in words to stop still reports; it ends cancelled and reports nothing,
 and you say in a few words that it is stopped. A task started from words you
 misheard is interrupted the same way, and the request they meant is a `task`
 in the same turn. `send` is for

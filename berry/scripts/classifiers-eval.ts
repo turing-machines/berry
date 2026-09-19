@@ -14,7 +14,8 @@ import type { ClassifierAnswers } from "../model.ts"
 
 /** The classifiers eval: every program of the classifier class in the seed is asked its own questions over the
  * example states of its fixture (tests/fixtures/classifiers/<name>.json), on the row the catalog binds to its role,
- * and each answer is judged by the bounds the fixture states: a noul or a score within min and max, a choice named.
+ * and each answer is judged by the bounds the fixture states: a noul or a score within min and max, a choice named,
+ * and at least as probable as its min where the machine acts on a threshold.
  * The fixtures are invented English examples, never a person's own words. The seed is the prompt; this proves it.
  *
  *   npm run eval:classifiers                 every program with a fixture, one run each
@@ -64,7 +65,14 @@ export const judge = (answers: ClassifierAnswers, expect: Case["expect"]): strin
   for (const [question, expectation] of Object.entries(expect)) {
     const answer = answers[question]
     if (answer === undefined) return `${question}: no answer`
-    if (answer.type === "choice") { if (expectation.choice !== undefined && answer.choice !== expectation.choice) return `${question}: chose ${answer.choice}, expected ${expectation.choice}`; continue }
+    if (answer.type === "choice") {
+      if (expectation.choice !== undefined && answer.choice !== expectation.choice) return `${question}: chose ${answer.choice}, expected ${expectation.choice}`
+      // A choice the machine acts on above a threshold is proved at that threshold: the right option chosen weakly
+      // is the wrong effect (the routing takes a task's slot at 0.7 and starts a task of its own below it).
+      const share = expectation.choice === undefined ? undefined : answer.probabilities[expectation.choice] ?? 0
+      if (expectation.min !== undefined && share !== undefined && share < expectation.min) return `${question}: chose ${answer.choice} at ${share.toFixed(2)}, below ${expectation.min}`
+      continue
+    }
     const value = answer.type === "noul" ? answer.noul : answer.score
     if (expectation.min !== undefined && value < expectation.min) return `${question}: ${value} below ${expectation.min}`
     if (expectation.max !== undefined && value > expectation.max) return `${question}: ${value} above ${expectation.max}`
