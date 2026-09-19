@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { Linking } from "react-native"
+import { Linking, View } from "react-native"
 import { WebView } from "react-native-webview"
 import { encodeBase64 } from "../../../utils/base64.ts"
 import { parseJson } from "../../../utils/parse-json.cjs"
@@ -9,9 +9,14 @@ import { themeCss, tokensOf } from "./palette.ts"
 import { color } from "./theme"
 import type { ProseProps } from "./prose-view"
 
-/** The same sanitized Markdown HTML, without script or account authority from model text. */
+/** The same sanitized Markdown HTML, without script or account authority from model text. A web view has no width of
+ * its own, and a bubble takes the width of what it holds, so the two left to each other settle on nothing: a bubble a
+ * padding wide with its words a letter to a line (Android 2026-09-19). The page measures the words as they would run
+ * unwrapped, and a frame takes that width, bounded by the room the bubble has, and the page's height. The frame holds
+ * the size because the web view cannot: its `style` reaches an inner view under a container of its own that flexes,
+ * which stood 400 points tall around one line of 26. */
 export function ProseView({ html, onOpen, onAttachment }: ProseProps) {
-  const [height, setHeight] = useState(80)
+  const [size, setSize] = useState<Readonly<{ width: number; height: number }>>()
   const [images, setImages] = useState<ReadonlyMap<string, string>>(new Map())
   useEffect(() => {
     const controller = new AbortController()
@@ -48,22 +53,27 @@ export function ProseView({ html, onOpen, onAttachment }: ProseProps) {
     for (const [uri, data] of images) content = content.replaceAll(`src="${uri}"`, `src="${data}"`)
     return { html: `<!doctype html><html data-theme="${color.ink === tokensOf("dark").ink ? "dark" : "light"}"><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${themeCss()}${PROSE_CSS}html,body{margin:0;background:transparent}body{color:${color.ink}}.doc{color:${color.ink}}</style></head><body><div class="doc">${content}</div><script>
 const send=value=>window.ReactNativeWebView.postMessage(JSON.stringify(value));
-new ResizeObserver(()=>send({height:Math.ceil(document.body.getBoundingClientRect().height)})).observe(document.body);
+const doc=document.querySelector('.doc');
+const measure=()=>{doc.style.position='absolute';doc.style.width='max-content';const width=Math.ceil(doc.getBoundingClientRect().width)+1;doc.style.position='';doc.style.width='';send({width,height:Math.ceil(document.body.getBoundingClientRect().height)})};
+new ResizeObserver(measure).observe(document.body);
 document.addEventListener('click',event=>{const link=event.target.closest('a,[data-screen],[data-recording],[data-session],[data-media]');if(!link)return;event.preventDefault();send({screen:link.getAttribute('data-screen'),recording:link.getAttribute('data-recording'),session:link.getAttribute('data-session'),media:link.getAttribute('data-media'),href:link.getAttribute('href')})});
 </script></body></html>` }
   }, [html, images, color.ink])
-  return <WebView source={source} style={{ height, backgroundColor: "transparent" }} scrollEnabled={false}
+  return <View style={{ width: size?.width ?? 10_000, maxWidth: "100%", height: size?.height ?? 80, overflow: "hidden" }}><WebView source={source} style={{ flex: 1, backgroundColor: "transparent" }} scrollEnabled={false}
     allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false} mixedContentMode="never"
     originWhitelist={["about:blank"]} onShouldStartLoadWithRequest={request => request.url === "about:blank"}
     onMessage={event => {
       try {
-        const value = parseJson(event.nativeEvent.data) as { height?: number; screen?: string; recording?: string; session?: string; media?: string; href?: string }
-        if (Number.isFinite(value.height) && value.height! > 0 && value.height! <= 100_000) setHeight(value.height!)
+        const value = parseJson(event.nativeEvent.data) as { width?: number; height?: number; screen?: string; recording?: string; session?: string; media?: string; href?: string }
+        if (Number.isFinite(value.height) && value.height! > 0 && value.height! <= 100_000 && Number.isFinite(value.width) && value.width! > 0) {
+          const next = { width: Math.min(value.width!, 10_000), height: value.height! }
+          setSize(held => held?.width === next.width && held.height === next.height ? held : next)
+        }
         else if (value.screen && /^[a-f0-9]{12,64}$/.test(value.screen)) onOpen?.({ kind: "screen", address: value.screen })
         else if (value.recording && /^[a-f0-9]{12,64}$/.test(value.recording)) onOpen?.({ kind: "recording", address: value.recording })
         else if (value.session && /^[a-f0-9]{12,64}$/.test(value.session)) onOpen?.({ kind: "session", address: value.session })
         else if (value.media && /^[a-f0-9]{64}$/.test(value.media)) onAttachment?.(value.media)
         else if (value.href && /^https?:\/\//.test(value.href)) void Linking.openURL(value.href)
       } catch { /* Only the bounded presentation bridge is accepted. */ }
-    }} />
+    }} /></View>
 }

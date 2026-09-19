@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons"
 import { useEffect, useState } from "react"
-import { ActivityIndicator, Pressable, Text, View } from "react-native"
+import { ActivityIndicator, Pressable, Text, View, useWindowDimensions } from "react-native"
 import { color, themedStyles } from "./theme"
 
 /** What a session says of itself for the row: its kind and the words of its pill, its setup and its stop. */
@@ -20,8 +20,9 @@ export const useElapsedSeconds = (began: number | undefined): number => {
 }
 
 /** The one row a media session shows wherever it shows, in the chat header and in the desktop's floating bar: the
- * live pill with its clock, the microphone and the stop; with `onOpen`, a Berry button that brings the app back. */
-export function MediaSessionRow({ face, phase, muted, seconds, onMute, onStop, onOpen }: Readonly<{
+ * live pill with its clock, the microphone and the stop; with `onOpen`, a Berry button that brings the app back, and
+ * with `onSpeaker`, on a phone, the choice between the loudspeaker and the earpiece. */
+export function MediaSessionRow({ face, phase, muted, seconds, onMute, onStop, onOpen, speaker, onSpeaker }: Readonly<{
   face: MediaSessionFace
   phase: "connecting" | "active"
   muted: boolean
@@ -29,8 +30,13 @@ export function MediaSessionRow({ face, phase, muted, seconds, onMute, onStop, o
   onMute(muted: boolean): void
   onStop(): void
   onOpen?(): void
+  speaker?: boolean
+  onSpeaker?(speaker: boolean): void
 }>) {
   const recording = face.kind === "recording"
+  // A phone's header holds Berry's pill, this row and the menu in one line: there the live pill says the clock alone,
+  // since three round buttons beside the whole title pushed the menu off the screen (Pixel 9, 2026-09-19).
+  const narrow = useWindowDimensions().width < 480
   const elapsed = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
   return <View style={styles.row}>
     {onOpen !== undefined && <Pressable accessibilityRole="button" accessibilityLabel="Open Berry" onPress={onOpen} style={[styles.round, styles.berry]}>
@@ -38,8 +44,12 @@ export function MediaSessionRow({ face, phase, muted, seconds, onMute, onStop, o
     </Pressable>}
     <View style={styles.live}>
       {phase === "connecting" ? <ActivityIndicator size="small" color={color.inkSecondary} /> : <View style={[styles.dot, recording && styles.recDot]} />}
-      <Text style={styles.title}>{phase === "connecting" ? face.connectingWords : `${face.title} · ${elapsed}`}</Text>
+      <Text style={styles.title} accessibilityLabel={`${face.title}, ${elapsed}`}>{phase === "connecting" ? face.connectingWords : narrow ? elapsed : `${face.title} · ${elapsed}`}</Text>
     </View>
+    {onSpeaker !== undefined && !recording && <Pressable accessibilityRole="button" accessibilityLabel={speaker ? "Use the earpiece" : "Use the loudspeaker"} accessibilityState={{ selected: speaker === true }}
+      onPress={() => onSpeaker(!speaker)} style={[styles.round, !speaker && styles.mutedRound]}>
+      <Ionicons name={speaker ? "volume-high" : "ear-outline"} size={17} color={color.ink} />
+    </Pressable>}
     <Pressable accessibilityRole="button" accessibilityLabel={muted ? "Unmute microphone" : "Mute microphone"} onPress={() => onMute(!muted)} style={[styles.round, muted && styles.mutedRound]}>
       <Ionicons name={muted ? "mic-off" : "mic"} size={17} color={color.ink} />
     </Pressable>

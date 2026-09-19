@@ -1,7 +1,8 @@
 import { Ionicons } from "@expo/vector-icons"
-import { useCallback, useEffect, useMemo, useState } from "react"
-import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
-import { ImageView as Image } from "./image-view"
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
+import { Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
+import { SafeAreaInsetsContext } from "react-native-safe-area-context"
+import { ImageView as Image, imageSize } from "./image-view"
 import { clientEnvironment } from "./client-environment"
 import type { WirePart } from "../../../server/wire.ts"
 import { useKeydown } from "./dom.ts"
@@ -152,7 +153,7 @@ const FittedImage = ({ uri }: Readonly<{ uri: string }>) => {
   useEffect(() => {
     let live = true
     setNatural(undefined)
-    Image.getSize(uri, (width, height) => { if (live) setNatural({ width: Math.max(1, width), height: Math.max(1, height) }) }, () => { if (live) setNatural({ width: 4, height: 3 }) })
+    imageSize(uri).then(({ width, height }) => { if (live) setNatural({ width: Math.max(1, width), height: Math.max(1, height) }) }, () => { if (live) setNatural({ width: 4, height: 3 }) })
     return () => { live = false }
   }, [uri])
   const scale = box && natural ? Math.min(box.width / natural.width, box.height / natural.height) : 0
@@ -172,6 +173,32 @@ export const MediaPane = ({ entry, autoplay = false }: Readonly<{ entry: MediaEn
   return <View style={styles.document}><TextMedia key={entry.uri} entry={entry} binary /></View>
 }
 
+/** A phone's viewer is handled the way a messenger's is: a swipe aside turns the page, a swipe up or down puts the
+ * viewer away, and the picture follows the finger. Both are the platform's own paging scrolls, one inside the other,
+ * the vertical one with an empty page above and below the media whose arrival is the closing: a responder written in
+ * JavaScript is never asked about a move inside a modal on Android (2026-09-19). Only the page shown and its
+ * neighbours hold their media, and only the page shown plays. */
+const SwipePages = ({ entries, index, onIndex, onClose, label }: Readonly<{ entries: readonly MediaEntry[]; index: number; onIndex(index: number): void; onClose(): void; label: string }>) => {
+  const [box, setBox] = useState<Readonly<{ width: number; height: number }>>()
+  const pages = useRef<ScrollView>(null)
+  useEffect(() => { if (box) pages.current?.scrollTo({ x: index * box.width, animated: true }) }, [index, box?.width])
+  return <View style={styles.surface} onLayout={event => setBox({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}>
+    {box && <ScrollView pagingEnabled showsVerticalScrollIndicator={false} overScrollMode="never" bounces={false} contentOffset={{ x: 0, y: box.height }}
+      onMomentumScrollEnd={event => { if (Math.round(event.nativeEvent.contentOffset.y / box.height) !== 1) onClose() }}>
+      <View style={{ height: box.height }} />
+      <ScrollView ref={pages} horizontal pagingEnabled nestedScrollEnabled showsHorizontalScrollIndicator={false} overScrollMode="never" bounces={false}
+        contentOffset={{ x: index * box.width, y: 0 }} style={{ height: box.height }}
+        onMomentumScrollEnd={event => { const page = Math.round(event.nativeEvent.contentOffset.x / box.width); if (page !== index && entries[page] !== undefined) onIndex(page) }}>
+        {entries.map((entry, at) => <View key={`${entry.address}:${at}`} style={{ width: box.width, height: box.height }}>
+          <Pressable accessibilityLabel={label} onPress={onClose} style={StyleSheet.absoluteFill} />
+          <View style={styles.viewerBody} pointerEvents="box-none">{Math.abs(at - index) <= 1 && <MediaPane entry={entry} tone="overlay" autoplay={at === index} />}</View>
+        </View>)}
+      </ScrollView>
+      <View style={{ height: box.height }} />
+    </ScrollView>}
+  </View>
+}
+
 /** The one surface a picture, clip or document stands on, over the chat or in the dock: the media at its own
  * size, the backdrop around it, the pager under it; a tap on the backdrop closes whichever host holds it. */
 export const MediaSurface = ({ entries, index, onIndex, onClose, tone = "overlay", label = "Close viewer" }: Readonly<{
@@ -187,10 +214,12 @@ export const MediaSurface = ({ entries, index, onIndex, onClose, tone = "overlay
   const ink = tone === "overlay" ? color.overlayInk : color.inkSecondary
   return (
     <View style={styles.surface}>
-      <Pressable accessibilityLabel={label} onPress={onClose} style={StyleSheet.absoluteFill} />
-      <View style={styles.viewerBody} pointerEvents="box-none">
-        <MediaPane entry={entry} tone={tone} autoplay />
-      </View>
+      {tone === "overlay" && Platform.OS !== "web" ? <SwipePages entries={entries} index={index} onIndex={onIndex} onClose={onClose} label={label} /> : <>
+        <Pressable accessibilityLabel={label} onPress={onClose} style={StyleSheet.absoluteFill} />
+        <View style={styles.viewerBody} pointerEvents="box-none">
+          <MediaPane entry={entry} tone={tone} autoplay />
+        </View>
+      </>}
       {entries.length > 1 && (
         <View style={styles.pager} pointerEvents="box-none">
           <Pressable accessibilityLabel="Previous attachment" disabled={index === 0} onPress={() => onIndex(index - 1)}><Ionicons name="chevron-back" size={20} color={ink} /></Pressable>
@@ -215,11 +244,14 @@ export const Viewer = ({ entries, index, onIndex, onClose, onDock }: Readonly<{
     if (event.key === "ArrowLeft" && index > 0) onIndex(index - 1)
     if (event.key === "ArrowRight" && index < entries.length - 1) onIndex(index + 1)
   }, [entries.length, index, onClose, onIndex]))
+  // The overlay runs edge to edge, so its header stands below the status bar and its pager above the gesture bar: the
+  // close button sat under the clock, where no tap reached it (Android 2026-09-19).
+  const insets = useContext(SafeAreaInsetsContext)
   const entry = entries[index]
   if (entry === undefined) return null
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.viewer}>
+    <Modal visible transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+      <View style={[styles.viewer, { paddingTop: insets?.top ?? 0, paddingBottom: insets?.bottom ?? 0 }]}>
         <View style={styles.viewerHeader}>
           <View style={styles.viewerTitle}>
             <Text style={styles.viewerName} numberOfLines={1}>{entry.name ?? entry.mediaType}</Text>

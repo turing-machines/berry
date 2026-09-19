@@ -120,7 +120,8 @@ export const BrowserPane = ({ server }: Readonly<{ server: string }>) => {
 }
 
 const styles = themedStyles(() => ({
-  pane: { flex: 1, minHeight: 0, backgroundColor: color.surface },
+  // The dock's frame owns the ground its pages stand on; a page that paints its own reads as a strip under the frame's top.
+  pane: { flex: 1, minHeight: 0 },
   guest: { flex: 1, minHeight: 0 },
   pages: { flex: 1, minHeight: 0, overflow: "hidden" },
   page: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },

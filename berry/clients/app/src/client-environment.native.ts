@@ -2,6 +2,7 @@ import Constants from "expo-constants"
 import * as SecureStore from "expo-secure-store"
 import { createAuthClient } from "better-auth/react"
 import { expoClient } from "@better-auth/expo/client"
+import { reloadAppAsync } from "expo"
 import { fetch as nativeFetch } from "expo/fetch"
 import { parseJson } from "../../../utils/parse-json.cjs"
 import { randomUUID } from "expo-crypto"
@@ -9,14 +10,36 @@ import { File } from "expo-file-system"
 import { saveResponse } from "./save-download.native.ts"
 
 const configuration = Constants.expoConfig?.extra
-export const cloudOrigin = String(configuration?.cloudOrigin ?? "https://app.stage.strawberry.ai")
 export const appScheme = String(configuration?.appScheme ?? "berry-stage")
-const origin = new URL(cloudOrigin)
-if (origin.protocol !== "https:" || origin.origin !== cloudOrigin) throw new Error("The mobile build requires an HTTPS cloud origin")
 
-/** Better Auth owns session persistence; credentials only travel to the build's cloud origin. */
+/** An account server this build may sign in to: HTTPS anywhere, plain HTTP only for a developer's Cloud on the
+ * phone's own loopback, where `adb reverse` lands it. */
+const accountOrigin = (value: unknown, loopback: boolean): string => {
+  const url = new URL(String(value))
+  if (url.origin !== value || !(url.protocol === "https:" || (loopback && url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname)))) throw new Error("The mobile build requires an HTTPS cloud origin")
+  return url.origin
+}
+const distribution = accountOrigin(configuration?.cloudOrigin ?? "https://app.stage.strawberry.ai", false)
+const devCloud = configuration?.devCloudOrigin === undefined ? undefined : accountOrigin(configuration.devCloudOrigin, true)
+
+export type CloudChoice = Readonly<{ label: string; origin: string }>
+/** The Clouds this build signs in to: the distribution's, and in a preview a developer's own. A store build holds one,
+ * so it shows no choice. */
+export const clouds: readonly CloudChoice[] = [{ label: "Berry Cloud", origin: distribution }, ...(devCloud ? [{ label: "Dev Cloud", origin: devCloud }] : [])]
+const cloudKey = `${appScheme}.cloud`
+const chosen = (): string | null => { try { return SecureStore.getItem(cloudKey) } catch { return null } }
+/** One Cloud for the life of the process: every module reads the same origin, so another choice restarts the app. */
+export const cloudOrigin = devCloud !== undefined && chosen() === devCloud ? devCloud : distribution
+export async function chooseCloud(origin: string): Promise<void> {
+  if (!clouds.some(cloud => cloud.origin === origin)) throw new Error("This build does not connect to that Cloud")
+  if (origin === cloudOrigin) return
+  await SecureStore.setItemAsync(cloudKey, origin)
+  await reloadAppAsync("The person chose another Cloud")
+}
+
+/** Better Auth owns session persistence; credentials only travel to the chosen cloud origin, each Cloud keeping its own sign-in. */
 class NativeClientEnvironment {
-  readonly auth = createAuthClient({ baseURL: cloudOrigin, plugins: [expoClient({ scheme: appScheme, storagePrefix: appScheme, storage: SecureStore })] })
+  readonly auth = createAuthClient({ baseURL: cloudOrigin, plugins: [expoClient({ scheme: appScheme, storagePrefix: cloudOrigin === distribution ? appScheme : `${appScheme}.dev`, storage: SecureStore })] })
   identity = randomUUID
   readFile = (uri: string): Promise<ArrayBuffer> => new File(uri).arrayBuffer()
   releaseFile = (_uri: string): void => {} // The system picker owns native cache lifetime.

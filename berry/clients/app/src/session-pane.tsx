@@ -37,7 +37,7 @@ export function SessionPane({ server, sessid, onContent }: Readonly<{ server: st
 
 const styles = themedStyles(() => ({
   pane: { flex: 1, minWidth: 0 },
-  header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: color.border, backgroundColor: color.panel },
+  header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: color.border },
   words: { flex: 1, minWidth: 0, gap: 2 },
   title: { color: color.ink, fontSize: 13.5, fontWeight: "600", lineHeight: 18 },
   standing: { color: color.inkMuted, fontSize: 12, lineHeight: 16 },

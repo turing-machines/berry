@@ -14,11 +14,13 @@ const TILE = 88
 
 /** What the conversation holds, the way a messenger's contact page lists it: media, documents, pages,
  * threads. Everything here is already in the feed; this is the shortcut to it. */
-export const InfoPane = ({ machine, server, onContent, onMedia }: Readonly<{
+export const InfoPane = ({ machine, server, onContent, onMedia, onChat }: Readonly<{
   machine: MachineHandle
   server: string
   onContent(content: DockContent): void
   onMedia(entries: readonly MediaEntry[], index: number): void
+  /** Back to the chat: the card's way to the conversation it is the card of. */
+  onChat(): void
 }>) => {
   const messages = machine.conversation?.messages ?? []
   const unique = new Map<string, MediaEntry>()
@@ -57,12 +59,14 @@ export const InfoPane = ({ machine, server, onContent, onMedia }: Readonly<{
             onPress={() => onContent({ kind: "recording", id: recording.id, server })} />)}
         </View>
       </>}
+      {/* The chat's row leads to the chat itself: its session is the conversation on the main screen, and the dock
+          showing the same feed a second time was a way to nowhere. */}
       {/* What the machine is doing, as its sessions: the chat's own line first, then every open task, each saying what
           it is at and opening its work; a task's row holds its Stop, the same road as the composer's. */}
       {(chat !== undefined || sessions.length > 0) && <>
         <Text style={styles.section}>SESSIONS</Text>
         <View style={styles.group}>
-          {chat !== undefined && <Row icon="chatbubble-ellipses-outline" live={working !== undefined} label="Chat" detail={working ?? "Idle"} onPress={() => onContent({ kind: "session", sessid: chat.sessid, server })} />}
+          {chat !== undefined && <Row icon="chatbubble-ellipses-outline" live={working !== undefined} label="Chat" detail={working ?? "Idle"} onPress={onChat} />}
           {sessions.map(session => <Row key={session.sessid} icon="briefcase-outline" live={session.busy} label={session.title ?? session.name} detail={sessionStanding(session)}
             onPress={() => onContent({ kind: "session", sessid: session.sessid, server })} onStop={() => { void machine.interrupt(session.sessid) }} />)}
         </View>

@@ -212,8 +212,9 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
         <View style={styles.center}>
           {chat ? <>
             <ChatPane machine={machine} topInset={CONTROLS_HEIGHT} onMedia={openMedia} onSession={sessid => show({ kind: "session", sessid, server })} onRecording={id => show({ kind: "recording", id, server })} onScreen={(address) => show({ kind: "screen", address, server })} onActivity={() => { const open = machine.sessions.filter(held => held.kind === "task" && held.status !== "terminal"); show(open.length === 1 ? { kind: "session", sessid: open[0]!.sessid, server } : { kind: "info", server }) }} />
-            {/* The controls float over the glass: the presence pill at the left, the call and the rest at the right. */}
-            <View id="berry-titlebar" style={styles.controls} {...chrome}>
+            {/* The controls float over the glass: the presence pill at the left, the call and the rest at the right. On a
+                phone the open dock is a screen with a bar of its own, and the chat's controls wait under it. */}
+            {!(narrow && dockOpen) && <View id="berry-titlebar" style={styles.controls} {...chrome}>
               <Pressable role="button" accessibilityLabel="Conversation info" accessibilityState={{ expanded: infoOpen }} onPress={toggleInfo} style={[styles.pill, infoOpen && styles.pillOn]}>
                 <View style={styles.avatar}><Text style={styles.avatarText}>B</Text></View>
                 <View style={styles.words}>
@@ -228,7 +229,7 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
                   <Ionicons name="ellipsis-horizontal" size={18} color={color.ink} />
                 </Pressable>}
               </View>
-            </View>
+            </View>}
           </> : <>
             {/* A screen of the app: its name in the bar, and on a phone, where no rail stands, the way back to the chat. */}
             <View id="berry-titlebar" style={styles.bar} {...chrome}>
@@ -275,7 +276,7 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
         )}
         {narrow && dockOpen && <Pressable accessibilityLabel="Dismiss side dock" style={styles.backdrop} onPress={closeDock} />}
         {dockOpen && (
-          <View style={narrow ? [styles.overlay, { width: container }] : [styles.dock, { width: dockWidth }]}>
+          <View style={narrow ? [styles.overlay, styles.dockScreen, { width: container }] : [styles.dock, { width: dockWidth }]}>
             <AuxDock content={dockContent} machine={machine} server={server} container={container} narrow={narrow} onClose={closeDock} onContent={setDockContent} onMedia={openMedia} onBrowserSlot={setBrowserSlot} />
           </View>
         )}
@@ -332,5 +333,7 @@ const styles = themedStyles(() => ({
   menuLabel: { color: color.ink, fontSize: 13 },
   dock: { backgroundColor: color.panel },
   backdrop: { ...(StyleSheet.absoluteFill as object), backgroundColor: color.scrim },
+  // A phone's dock is a screen of the app on the app's ground, with no edge of a side panel.
+  dockScreen: { backgroundColor: color.ground, borderLeftWidth: 0, boxShadow: "none" },
   overlay: { position: "absolute", top: 0, right: 0, bottom: 0, backgroundColor: color.panel, borderLeftWidth: 1, borderLeftColor: color.border, boxShadow: `0 8px 24px ${color.shadow}` },
 }))

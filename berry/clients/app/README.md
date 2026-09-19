@@ -30,6 +30,48 @@ It is for testing, not Play Store distribution. Keep the local generated key to
 update an installed preview; a different CI key requires uninstalling that preview.
 Uninstalling removes local login state, not the cloud machine or its files.
 
+### Connection settings
+
+A preview's sign-in screen has a gear in its corner: the connection settings, where the phone chooses between the
+build's Cloud and a dev Cloud at `http://127.0.0.1:8788`. The choice is kept on the phone, restarts the app, and each
+Cloud keeps its own sign-in. The dev Cloud is `npm run dev` on the developer's computer, landed on the phone's loopback
+over USB:
+
+```sh
+adb reverse tcp:8788 tcp:8788
+```
+
+`npm run dev` holds that road by itself: `scripts/phone-link.ts` starts beside the Cloud, finds the adb that sees this
+computer's USB (the Windows one under WSL; `BERRY_ADB` names another), restores the road after every replug, brings an
+offline phone back, and restarts an adb that stopped answering. `npm run mobile:link` runs it alone, and
+`npm run mobile:phone` builds the preview, installs it on every phone adb holds and opens it.
+
+The cable is needed once. The link opens adb on the plugged phone's network port and connects to it at its Wi-Fi
+address, which it remembers in `logs/phone-link.json`: with the cable out the same roads hold over Wi-Fi while phone
+and computer share a network, and installs and the log follow. A restart of the phone closes that port, and one more
+plug opens it again; `BERRY_PHONE_WIFI=off` keeps the link to the cable. With both transports up, `adb` wants
+`-s <serial>` or `-s <address>:5555`.
+
+Calls and recordings carry their sound over WebRTC, whose UDP does not travel a TCP road, so the development stack
+runs a TURN relay of its own on the loopback two ports above the Cloud (8790, `cloud/scripts/dev-relay.ts`, coturn over
+TCP with the deployment's per-negotiation credentials), and the link holds that port as the phone's second road.
+
+### Logs
+
+Nothing a developer's stack says is lost, whoever reads the terminal. `logs/` at the repository root (`BERRY_DEV_LOGS`
+names another place) keeps, each rotated at 32 MB with three generations:
+
+- `cloud.log`: everything `npm run dev` prints, under its time, the build and the phone link included.
+- `phone.log`: everything Android logged under the preview's uid: its JavaScript console, its web views, its crashes
+  with their component stacks. The link widens the phone's log ring to 16 MB and resumes from the last line kept, so a
+  replug or a restart of the stack leaves no hole.
+
+Desktop keeps its own beside its other state, `logs/desktop.log` under the installation's user data
+(`%APPDATA%/berry-desktop` on Windows): the shell's failures, Glass's console, and every process that went away.
+
+The preview admits plain HTTP on the phone's loopback and nowhere else (`app.config.ts`, `withLoopbackCleartext`). A
+store build knows one Cloud and shows no gear.
+
 ## iOS and store builds
 
 On macOS with Xcode 26.6 selected (matching CI and Expo SDK 57's build image),

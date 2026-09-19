@@ -59,6 +59,8 @@
     "desktop:renderer": "npm --prefix clients/desktop run renderer",
     "desktop:release": "npm --prefix clients/desktop run release --",
     "mobile:android": "node scripts/mobile-build.ts android",
+    "mobile:phone": "node scripts/mobile-build.ts android --install",
+    "mobile:link": "node scripts/phone-link.ts",
     "mobile:ios": "node scripts/mobile-build.ts ios",
     "mobile:start": "npm --prefix clients/app start",
     "arch": "node scripts/arch-check.ts",

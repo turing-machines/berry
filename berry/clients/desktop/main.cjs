@@ -19,6 +19,7 @@ const { BrowserHosts } = require("./browser-host.cjs")
 const { openAccountBrowser } = require("./account-browser.cjs")
 const { LocalDesktop } = require("./local-desktop.cjs")
 const { DesktopPreferences } = require("./desktop-preferences.cjs")
+const { DesktopJournal } = require("./desktop-journal.cjs")
 const { ResidentDesktop } = require("./resident-desktop.cjs")
 const { MiniBar, mirrorOf } = require("./mini-bar.cjs")
 const { DesktopUpdates } = require("./desktop-updates.cjs")
@@ -128,6 +129,9 @@ const saveWindowState = (window) => {
     /* an eye preference: losing it loses an arrangement, never a fact */
   }
 }
+
+// Everything the shell and Glass say is kept from before the first window: logs/desktop.log beside the machine.
+if (SINGLE) new DesktopJournal(path.join(app.getPath("userData"), "logs")).follow(app, url => url.startsWith("berry://app/"))
 
 app.whenReady().then(() => {
   if (!SINGLE) return
