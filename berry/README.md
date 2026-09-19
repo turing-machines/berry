@@ -982,11 +982,12 @@ summary and the base moves. A fold is an event of the record, never a rewrite;
 The machine's own classifications are programs of the classifier class: `compact-fold` folds the
 window's older results, `attention` says how loudly words the person has not
 seen should reach them, `speaking` says whether words held for a call are spoken
-now, and `routing` says where a request for work goes, into one of the tasks the same
-line already launched or into a task of its own. The
-compactors, `attention`, `speaking` and `routing` are the machine's own: programs the seed
+now, `routing` says where a request for work goes, into one of the tasks the same
+line already launched or into a task of its own, and `completion` says whether a task's
+return has its trace in the record of the work. The
+compactors, `attention`, `speaking`, `routing` and `completion` are the machine's own: programs the seed
 fills by their names (`seed/compact-fold.md`, `seed/compact-summary.md`,
-`seed/attention.md`, `seed/speaking.md`, `seed/routing.md`), each compiled as its own root, never
+`seed/attention.md`, `seed/speaking.md`, `seed/routing.md`, `seed/completion.md`), each compiled as its own root, never
 linked from the chat and so never on the model's surface, launched by the
 machine alone. Attention runs when a
 client asks for its notices while nobody is looking: once per reply, as a
@@ -1037,7 +1038,20 @@ started a new task instead. The classifier is asked before the machine's line is
 taken, bounded by `BERRY_ROUTING_CLASSIFY_MS`, 20 s, and a classification that fails
 leaves the request a task of its own; a request that names `continues` asks
 nothing: a running session so named takes the words at once, an ended one goes
-on as the launch with `continues` always did. Every call is read against its tool's schema at one door, the Processor's admission of a generation, whatever the
+on as the launch with `continues` always did. `completion` is asked when a task returns, before its ending is
+delivered (`composition/completion.ts`, at `TaskSession.onEnded`): the machine reads the task's line, and the lines
+it continues, into bounded facts, the request, the words heard, the return, what was made, the last calls with
+their outcomes, the processes left running and how each link's target stands, and the program's questions are of
+evidence alone, `covered`, `claimed`, `failed`, `unfinished`, `unanswered`. Done is `covered` at
+`BERRY_COMPLETION_THRESHOLD`, 0.7, or over and every other question under it, and the ending is delivered as
+ever; otherwise it is held back and the findings, in the words of the program's own criteria with the facts they
+were read from, enter the task's line as a machine value (`origin.via: host:completion`), so the task goes on in a
+continuation whose return is checked in its turn. The last of `BERRY_COMPLETION_CHECKS`, 2, holds nothing back
+and delivers the ending with `unconfirmed`, which the chat and the voice are told to say plainly; a classification
+that fails or runs past `BERRY_COMPLETION_CLASSIFY_MS`, 20 s, delivers as ever, the record alone says what was
+held, so a restart repeats nothing, and `BERRY_COMPLETION=off` leaves the check out of a run. The log says
+`completion.check` with the facts as the classifier read them, then `completion.pass`, `completion.refuse` or
+`completion.unconfirmed` with the answers and the time taken. Every call is read against its tool's schema at one door, the Processor's admission of a generation, whatever the
 tool: a program of the seed, one of the machine's own, or a connection's (an MCP server's), since every one of them
 carries a schema. The arguments are read as the tool will read them, a text parameter given as a reference read
 through to its words; a field the schema both requires and gives a default is filled with it (`withSchemaDefaults`:

@@ -10,7 +10,7 @@ import type { SpeakingHold } from "../../world/speaking.ts"
 import { RecordedValues } from "../../world/recorded-values.ts"
 import type { SessionEnding } from "../media-sessions.ts"
 import { ChatSession } from "./chat-session.ts"
-import type { EndingContext } from "./ending-context.ts"
+import type { CompletionGate, EndingContext } from "./ending-context.ts"
 import { ClassificationSession } from "./classification-session.ts"
 import { InterruptRefused, programOf, type BaseSession, type InterruptCause, type SessionKind, type SessionWorld } from "./session.ts"
 import { SummarySession } from "./summary-session.ts"
@@ -21,7 +21,7 @@ import type { Json } from "../../utils/json.ts"
 
 /** The programs the registry knows by name: the chat, the voice call, and the summaries it launches on endings. */
 export type RegistryPrograms = Readonly<{ chat: string; voice: string; summaries: Readonly<{ voice?: Address; recording?: Address }> }>
-type Options = Readonly<{ speaking?: SpeakingHold; logger?: Logger; now?: () => string }>
+type Options = Readonly<{ speaking?: SpeakingHold; completion?: CompletionGate; logger?: Logger; now?: () => string }>
 
 /** A classification session of no owner's own: the registry reads any classification's answers as data. */
 class AnyClassification extends ClassificationSession<Record<string, Json>> {
@@ -39,6 +39,7 @@ export class SessionRegistry implements EndingContext {
   readonly #programs: RegistryPrograms
   readonly #records: RecordedValues
   readonly speaking: SpeakingHold | undefined
+  readonly completion: CompletionGate | undefined
   readonly logger: Logger | undefined
   readonly #now: () => string
   #delivering: Promise<void> = Promise.resolve()
@@ -52,6 +53,7 @@ export class SessionRegistry implements EndingContext {
     this.#programs = programs
     this.#records = new RecordedValues(memory, SESSIONS_VIA)
     this.speaking = options.speaking
+    this.completion = options.completion
     this.logger = options.logger
     this.#now = options.now ?? (() => new Date().toISOString())
   }

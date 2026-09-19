@@ -1318,6 +1318,29 @@ the classification and never asks twice. A client under 0.5 on `interrupt` shows
 notice silently; an unclassified notice shows as it always did, so a machine
 without a classifier row loses nothing but the quiet.
 
+The seed's completion program is asked where a task's return becomes an ending
+and before anyone hears it (`TaskSession.onEnded`, `composition/completion.ts`).
+A model cannot tell whether it finished; what its return claims and what the
+record shows can be compared. The machine collects the facts of the task's
+line and of the lines it continues, by the one view's readers and each within a
+bound, the request, the words heard, the return, what was made, the last calls
+with their outcomes, the processes left running and how each linked target
+stands, and the classifier answers questions of evidence about them, never of
+quality. One fixed rule reads the answers: done when `covered` stands at the
+threshold or over and every other question under it. Done, the ending is
+delivered exactly as without a check. Not done, the ending is held back and the
+findings enter the task's line as a machine value (`origin.via:
+host:completion`), each worded by the program's own criterion for the side the
+answer fell on, with the facts it was read from; an ended task goes on in a
+continuation, as on any input, and that continuation's return is checked in its
+turn. The last of `BERRY_COMPLETION_CHECKS` holds nothing back: the ending is
+delivered with `unconfirmed`, so the line that asked can say so. The record is
+the only memory: a held ending stands unpublished while a continuation of its
+session opens with the check's words naming it, and the checks spent are the
+held endings behind a session, so a restart holds back, delivers and counts
+nothing twice. No program, no classifier row, a classification that fails or
+runs past its bound: the ending is delivered as it always was.
+
 Call composition supplies a bounded recent conversation as an explicit initial
 argument, derived solely from the standing root and its host-owned voice sessions.
 It includes source events and the snapshot head for ordinary addressed recall;

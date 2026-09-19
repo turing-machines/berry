@@ -6,6 +6,18 @@ import type { SpeakingHold } from "../../world/speaking.ts"
 import type { SessionEnding } from "../media-sessions.ts"
 import type { SessionKind } from "./session.ts"
 
+/** What the completion check said of a task's ending: refused, the ending held back and the task gone on in a
+ * continuation that delivers in its place, or delivered, with what stayed unconfirmed, in the seed's words, when the
+ * check did not pass and may hold the ending back no more. */
+export type Checked = Readonly<{ refused: boolean; unconfirmed?: readonly string[] }>
+/** The completion check as a task's ending meets it; the composition owns it. Nothing answered is no check: the
+ * ending is delivered as it always was. */
+export type CompletionGate = Readonly<{
+  /** Whether the check held this session's ending back, in this life or an earlier one: the record's memory. */
+  withheld(sessid: Address): boolean
+  check(sessid: Address, words: string, at: string): Promise<Checked | undefined>
+}>
+
 /** What a session's ending may do, handed to it by the registry: publish on the chat line once, speak to an open
  * line, ask the speaking classifier, launch a summary, and know what the other sessions are. */
 export type EndingContext = Readonly<{
@@ -24,6 +36,8 @@ export type EndingContext = Readonly<{
   /** Whether a summary of this source was launched already. */
   summarized(source: Address): boolean
   speaking: SpeakingHold | undefined
+  /** The completion check a task's ending passes before it is delivered, where the machine has one. */
+  completion: CompletionGate | undefined
   now(): string
   logger: Logger | undefined
 }>

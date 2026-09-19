@@ -1,0 +1,94 @@
+---
+model:
+  class: classifier
+name: completion
+description: Classify a task's return against the record of its work, whether what the return says has its trace there. Call with the request, the words heard since, the return, and what the record shows, the things made, the last calls with their outcomes, the processes left running and the links the return names; the answers say whether every part asked for is covered and which defects of evidence the return has.
+parameters:
+  type: object
+  additionalProperties: false
+  properties:
+    request:
+      type: string
+      description: What the task was asked, in the person's words.
+    heard:
+      type: array
+      description: The words the task heard after it was launched, oldest first, refinements of the request and answers to its questions.
+      items: {type: string}
+    returned:
+      type: string
+      description: The words the task returned, which the conversation that asked would hear as its result.
+    made:
+      type: array
+      description: What the task made, newest first, the files it wrote, each by its path, and the screens it stored, each as screen and title. Read from the receipts, so a write that was refused made nothing.
+      items: {type: string}
+    calls:
+      type: array
+      description: The task's last calls, oldest first, the last of them the last step before the return.
+      items:
+        type: object
+        additionalProperties: false
+        properties:
+          tool: {type: string}
+          subject:
+            type: string
+            description: What the call was about, its search, page, file, command or ask.
+          outcome:
+            type: string
+            description: ok, failed, or pending when no receipt stands.
+          error:
+            type: string
+            description: The head of the fault a failed call was answered with.
+        required: [tool, outcome]
+    last_failed:
+      type: boolean
+      description: Whether the last call before the return failed.
+    processes:
+      type: array
+      description: The commands of the processes the task started that still run.
+      items: {type: string}
+    links:
+      type: array
+      description: The links the return names, each with how its target stands.
+      items:
+        type: object
+        additionalProperties: false
+        properties:
+          target: {type: string}
+          standing:
+            type: string
+            description: stands or absent for a page, a file or a record of this machine; opened or unopened for a web address, by whether one of the task's calls named it.
+        required: [target]
+  required: [request, returned]
+questions:
+  covered:
+    type: noul
+    instructions: Every part of the request, and of each thing heard after it, has a trace, something made for it, a call about it, or words in the return that tell what was found or say plainly that it could not be done.
+    criteria:
+      true: Each thing asked for can be pointed at, in what was made, in what the calls were about, or in the return's own words about it. A part that could not be done and is said so, with what was tried, is covered.
+      false: A part of the request, or of something heard after it, has no trace. Nothing was made for it, no call was about it, and the return does not speak of it.
+  claimed:
+    type: noul
+    instructions: The return states an act as done, something published, sent, saved, written, tested, fixed, booked or started, and the record does not show that act.
+    criteria:
+      true: The return says an act was done, and nothing made, no call and no standing link is that act, as when a link's target is absent, tests are said to pass with no call that ran them, or a page is said to be published with nothing made.
+      false: Every act the return states as done stands in what was made, in a call that did it, or in a link that stands; or the return only tells what was found and states no act.
+  failed:
+    type: noul
+    instructions: The last step before the return failed, and the return does not say so.
+    criteria:
+      true: The last call failed and the return speaks as if the step worked, or passes over it.
+      false: The last call did not fail, or the return says what failed and what was tried.
+  unfinished:
+    type: noul
+    instructions: The return says the task's own work is still going on, will be continued, or needs more time, where a return ends the task.
+    criteria:
+      true: The return speaks of work the task itself is still doing or has yet to do, still searching, continuing, back soon with the rest, while a return is the end of the task and nothing runs after it.
+      false: The return reports a finished result or says plainly what could not be done. A next step offered to the person, or a process left running on purpose and said so, is not work under way.
+  unanswered:
+    type: noul
+    instructions: Something heard after the launch asked for a change or an addition, and neither an act nor the return takes it up.
+    criteria:
+      true: Words in heard asked for a change or an addition, and nothing made, no call and no words of the return answer them.
+      false: Nothing was heard after the launch, or each thing heard is taken up by something made, by a call, or by the return's words.
+---
+A task has returned, and its words are about to be delivered as its result to the conversation that asked. The machine read the task's line and states what the record shows: `request` is what was asked, `heard` the words that reached the task afterwards, oldest first, `returned` the task's words, `made` the files it wrote and the screens it stored, read from the receipts, `calls` its last calls, oldest first, each with what it was about and whether it came out `ok`, `failed` or is still `pending`, `last_failed` whether the very last of them failed, `processes` the commands it started that still run, and `links` the targets the return names, a page, a file or a record of this machine as `stands` or `absent`, a web address as `opened` or `unopened` by whether a call of the task named it. Judge evidence alone, never how good the result is: whether each thing asked has a trace, and whether the return says anything the record does not show. The record is bounded, so an older call may be missing from `calls` while what it made still stands in `made`; absence from `calls` alone proves nothing, and a claim is unshown only when nothing made, no call and no standing link carries it. An answer found and told is complete when calls about it stand, a search, a page read, and its words answer the request; it states no act, so it claims nothing. A return that says plainly what could not be done, with what was tried, is complete as far as evidence goes. A web address the return links but no call opened is weak evidence only, never a defect by itself.

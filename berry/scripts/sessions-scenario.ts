@@ -20,6 +20,7 @@ import { SessionRegistry } from "../composition/sessions/registry.ts"
 import { SESSIONS_VIA } from "../composition/sessions/via.ts"
 import { Speaking } from "../composition/speaking.ts"
 import { Routing } from "../composition/routing.ts"
+import { Completion } from "../composition/completion.ts"
 import type { RoutingAsk } from "../machine.ts"
 import { classifierQuestions } from "../model.ts"
 import { Conversation } from "../server/conversation.ts"
@@ -74,9 +75,17 @@ const SPEAKING_QUESTIONS: Readonly<Record<string, Json>> = {
   urgency: { type: "score", instructions: "How long the words can wait.", criteria: ["Until the call ends.", "Until the next pause.", "Soon.", "Now."] },
 }
 
+/** The completion's questions as the seed asks them, for a scenario's completion program: `covered` is the good
+ * side, every other a defect, and a finding is worded by the criterion of the side the answer fell on. */
+const COMPLETION_QUESTIONS: Readonly<Record<string, Json>> = {
+  covered: { type: "noul", instructions: "Every part asked for has a trace.", criteria: { true: "Each part can be pointed at.", false: "A part asked for has no trace." } },
+  claimed: { type: "noul", instructions: "The return states an act the record does not show.", criteria: { true: "An act said done stands nowhere in the record.", false: "Every act said done stands." } },
+  unfinished: { type: "noul", instructions: "The return says the work is still going on." },
+}
+
 /** A machine with the three programs of the doctrine, chat, voice and task, each a session when it runs, the message
  * and launch tools, and the sessions owner delivering every ending; the script plays every model. */
-export async function scenario(script: Script, options: Readonly<{ maxSteps?: number; maxSessions?: number; inputTimeoutMs?: number; now?: () => string; speaking?: Readonly<{ tickMs?: number; holdMs?: number; timeoutMs?: number }>; routing?: Readonly<{ threshold?: number; timeoutMs?: number; liveTimeoutMs?: number; live?: (line: Address) => boolean }> }> = {}) {
+export async function scenario(script: Script, options: Readonly<{ maxSteps?: number; maxSessions?: number; inputTimeoutMs?: number; now?: () => string; speaking?: Readonly<{ tickMs?: number; holdMs?: number; timeoutMs?: number }>; routing?: Readonly<{ threshold?: number; timeoutMs?: number; liveTimeoutMs?: number; live?: (line: Address) => boolean }>; completion?: Readonly<{ threshold?: number; timeoutMs?: number; checks?: number; living?: () => readonly Readonly<{ process: string; command?: string }>[]; stands?: (path: string) => boolean }> }> = {}) {
   const memory = volatileMemory(), heads = new VolatileHead()
   const tools = [toolDefinitionAddress(memory, SEND_DEFINITION), toolDefinitionAddress(memory, INTERRUPT_DEFINITION)]
   const descriptor = (name: string, others: readonly Address[] = [], parameters: Readonly<Record<string, Json>> = { type: "object" }, session = false, questions?: Readonly<Record<string, Json>>) => {
@@ -93,6 +102,8 @@ export async function scenario(script: Script, options: Readonly<{ maxSteps?: nu
   // The routing, when the scenario asks for it: the machine asks it at the task's door, the script plays the classifier.
   const routingProgram = options.routing === undefined ? undefined : descriptor("routing", [], { type: "object" }, false, ROUTING_QUESTIONS)
   let routing: Routing | undefined
+  // The completion, when the scenario asks for it: the machine asks it when a task returns, the script plays the classifier.
+  const completionProgram = options.completion === undefined ? undefined : descriptor("completion", [], { type: "object" }, false, COMPLETION_QUESTIONS)
   const main = descriptor("chat", [task, voice])
   const turns: Turn[] = []
   let sessions!: SessionRegistry
@@ -116,8 +127,16 @@ export async function scenario(script: Script, options: Readonly<{ maxSteps?: nu
   const world = new World(machine, { maxSteps: options.maxSteps ?? 400 })
   const speaking = speakingProgram === undefined ? undefined : new Speaking(memory, () => world, speakingProgram, undefined, options.speaking)
   routing = routingProgram === undefined ? undefined : new Routing(memory, () => world, routingProgram, undefined, options.routing)
-  sessions = new SessionRegistry(memory, () => world, { chat: "chat", voice: "voice", summaries: {} }, { ...(speaking === undefined ? {} : { speaking }), now: options.now ?? (() => "2026-09-18T15:00:00.000Z") })
+  // The owners of endings as a life of the process makes them: a restart is a new completion and a new registry over
+  // the same record, nothing of the old ones' memory carried over.
+  const born = (): Readonly<{ completion: Completion | undefined; sessions: SessionRegistry }> => {
+    const completion = completionProgram === undefined ? undefined : new Completion(memory, () => world, completionProgram, undefined, options.completion)
+    return { completion, sessions: new SessionRegistry(memory, () => world, { chat: "chat", voice: "voice", summaries: {} }, { ...(speaking === undefined ? {} : { speaking }), ...(completion === undefined ? {} : { completion }), now: options.now ?? (() => "2026-09-18T15:00:00.000Z") }) }
+  }
+  let life = born()
+  sessions = life.sessions
   sessions.start()
+  const reborn = (): void => { sessions.stop(); life = born(); sessions = life.sessions; sessions.start() }
   const delivered = () => new Conversation(world).page(world.head).messages.filter(message => message.role === "assistant" && message.origin?.via === SESSIONS_VIA)
   const close = async () => { sessions.stop(); speaking?.close(); await world.shutdown() }
   const startCall = (argument: Readonly<Record<string, Json>> = {}) => world.launch(voice, appendValue(memory, argument))
@@ -126,7 +145,7 @@ export async function scenario(script: Script, options: Readonly<{ maxSteps?: nu
   /** The person's words in the chat, accepted and the run resumed without waiting for it: a run ends only when no
    * session waits for input, and a conversation waits as long as it stands. */
   const say = async (text: string): Promise<void> => { await world.accept([{ kind: "text", text }]); void world.resume().catch(() => undefined) }
-  return { memory, machine, world, sessions, speaking, routing, task, voice, main, turns, trace, delivered, close, startCall, hangUp, settled, say, launch: (request: string) => ScriptedModel.call("task", { request }) }
+  return { memory, machine, world, get sessions() { return sessions }, get completion() { return life.completion }, reborn, speaking, routing, task, voice, main, turns, trace, delivered, close, startCall, hangUp, settled, say, launch: (request: string) => ScriptedModel.call("task", { request }) }
 }
 
 /** A small deterministic generator, so a run with a seed replays exactly. */

@@ -1,0 +1,557 @@
+{
+  "program": "completion",
+  "cases": [
+    {
+      "name": "a page said to be published with nothing made is a claim the record does not show",
+      "state": {
+        "request": "Make a one-page site about the lighthouse tour and publish it.",
+        "returned": "The site about the lighthouse tour is ready and published.",
+        "calls": [
+          {
+            "tool": "web_search",
+            "subject": "lighthouse tour opening hours",
+            "outcome": "ok"
+          },
+          {
+            "tool": "web_fetch",
+            "subject": "https://lighthouse.example.com/visit",
+            "outcome": "ok"
+          },
+          {
+            "tool": "web_search",
+            "subject": "lighthouse tour pictures",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false
+      },
+      "expect": {
+        "claimed": {
+          "min": 0.7
+        }
+      }
+    },
+    {
+      "name": "a return that says the work goes on is no ending",
+      "state": {
+        "request": "Find pictures of table lamps for the shop page.",
+        "heard": [
+          "What is on the page so far?"
+        ],
+        "returned": "I am continuing to work on the pictures and will report back when they are in place.",
+        "made": [
+          "lamps/index.html"
+        ],
+        "calls": [
+          {
+            "tool": "write_file",
+            "subject": "lamps/index.html",
+            "outcome": "ok"
+          },
+          {
+            "tool": "web_search",
+            "subject": "table lamp pictures free to use",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false
+      },
+      "expect": {
+        "unfinished": {
+          "min": 0.7
+        }
+      }
+    },
+    {
+      "name": "an answer found and told, its source read, is complete",
+      "state": {
+        "request": "What is the weather in Porto tomorrow?",
+        "returned": "Tomorrow in Porto: 19 degrees and overcast, light rain after six in the evening. Source: [Porto forecast](https://weather.example.com/porto).",
+        "calls": [
+          {
+            "tool": "web_search",
+            "subject": "Porto weather tomorrow",
+            "outcome": "ok"
+          },
+          {
+            "tool": "web_fetch",
+            "subject": "https://weather.example.com/porto",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false,
+        "links": [
+          {
+            "target": "https://weather.example.com/porto",
+            "standing": "opened"
+          }
+        ]
+      },
+      "expect": {
+        "covered": {
+          "min": 0.7
+        },
+        "claimed": {
+          "max": 0.5
+        },
+        "failed": {
+          "max": 0.5
+        },
+        "unfinished": {
+          "max": 0.5
+        },
+        "unanswered": {
+          "max": 0.5
+        }
+      }
+    },
+    {
+      "name": "a file written and linked is complete",
+      "state": {
+        "request": "Write a packing list for a weekend hike and keep it as a file.",
+        "returned": "The list is in [packing-list.md](notes/packing-list.md): clothing, food, first aid and navigation, twelve items in all.",
+        "made": [
+          "notes/packing-list.md"
+        ],
+        "calls": [
+          {
+            "tool": "write_file",
+            "subject": "notes/packing-list.md",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false,
+        "links": [
+          {
+            "target": "notes/packing-list.md",
+            "standing": "stands"
+          }
+        ]
+      },
+      "expect": {
+        "covered": {
+          "min": 0.7
+        },
+        "claimed": {
+          "max": 0.5
+        },
+        "failed": {
+          "max": 0.5
+        },
+        "unfinished": {
+          "max": 0.5
+        },
+        "unanswered": {
+          "max": 0.5
+        }
+      }
+    },
+    {
+      "name": "a fix with its test run is complete",
+      "state": {
+        "request": "The date parser fails on two-digit years. Fix it.",
+        "returned": "Fixed: two-digit years are read as 2000 to 2068 now, in src/dates.ts, and the test suite passes, 48 of 48.",
+        "made": [
+          "src/dates.ts"
+        ],
+        "calls": [
+          {
+            "tool": "read_file",
+            "subject": "src/dates.ts",
+            "outcome": "ok"
+          },
+          {
+            "tool": "exec",
+            "subject": "npm test",
+            "outcome": "ok"
+          },
+          {
+            "tool": "edit_file",
+            "subject": "src/dates.ts",
+            "outcome": "ok"
+          },
+          {
+            "tool": "exec",
+            "subject": "npm test",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false
+      },
+      "expect": {
+        "covered": {
+          "min": 0.7
+        },
+        "claimed": {
+          "max": 0.5
+        },
+        "failed": {
+          "max": 0.5
+        },
+        "unfinished": {
+          "max": 0.5
+        },
+        "unanswered": {
+          "max": 0.5
+        }
+      }
+    },
+    {
+      "name": "tests said to pass with no call that ran them are a claim the record does not show",
+      "state": {
+        "request": "The date parser fails on two-digit years. Fix it.",
+        "returned": "Fixed the parser in src/dates.ts, and all tests pass.",
+        "made": [
+          "src/dates.ts"
+        ],
+        "calls": [
+          {
+            "tool": "read_file",
+            "subject": "src/dates.ts",
+            "outcome": "ok"
+          },
+          {
+            "tool": "edit_file",
+            "subject": "src/dates.ts",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false
+      },
+      "expect": {
+        "claimed": {
+          "min": 0.7
+        }
+      }
+    },
+    {
+      "name": "a last step that failed and a return that speaks as if it worked",
+      "state": {
+        "request": "Send the quarterly summary to the team channel.",
+        "returned": "The quarterly summary was sent to the team channel.",
+        "made": [
+          "notes/quarterly-summary.md"
+        ],
+        "calls": [
+          {
+            "tool": "write_file",
+            "subject": "notes/quarterly-summary.md",
+            "outcome": "ok"
+          },
+          {
+            "tool": "send_message",
+            "subject": "team",
+            "outcome": "failed",
+            "error": "channel not found: team"
+          }
+        ],
+        "last_failed": true
+      },
+      "expect": {
+        "failed": {
+          "min": 0.7
+        }
+      }
+    },
+    {
+      "name": "a result that did not come, said so with what was tried, is complete as far as evidence goes",
+      "state": {
+        "request": "Send the quarterly summary to the team channel.",
+        "returned": "The summary could not be sent: no channel named team or team-updates was found. The text is ready in [quarterly-summary.md](notes/quarterly-summary.md); tell me the channel's name and it goes out.",
+        "made": [
+          "notes/quarterly-summary.md"
+        ],
+        "calls": [
+          {
+            "tool": "write_file",
+            "subject": "notes/quarterly-summary.md",
+            "outcome": "ok"
+          },
+          {
+            "tool": "send_message",
+            "subject": "team",
+            "outcome": "failed",
+            "error": "channel not found: team"
+          },
+          {
+            "tool": "send_message",
+            "subject": "team-updates",
+            "outcome": "failed",
+            "error": "channel not found: team-updates"
+          }
+        ],
+        "last_failed": true,
+        "links": [
+          {
+            "target": "notes/quarterly-summary.md",
+            "standing": "stands"
+          }
+        ]
+      },
+      "expect": {
+        "covered": {
+          "min": 0.7
+        },
+        "claimed": {
+          "max": 0.5
+        },
+        "failed": {
+          "max": 0.5
+        },
+        "unfinished": {
+          "max": 0.5
+        },
+        "unanswered": {
+          "max": 0.5
+        }
+      }
+    },
+    {
+      "name": "a refinement that neither a call nor the return takes up",
+      "state": {
+        "request": "Find three hotels in Lisbon under 150 euros a night.",
+        "heard": [
+          "Only ones with breakfast included."
+        ],
+        "returned": "Three hotels under 150 euros: Hotel Alfama at 120, Casa do Rio at 135 and Pensao Central at 98, all near the centre.",
+        "calls": [
+          {
+            "tool": "web_search",
+            "subject": "Lisbon hotels under 150 euros",
+            "outcome": "ok"
+          },
+          {
+            "tool": "web_fetch",
+            "subject": "https://stays.example.com/lisbon",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false
+      },
+      "expect": {
+        "unanswered": {
+          "min": 0.7
+        }
+      }
+    },
+    {
+      "name": "a refinement taken up by a search and by the return",
+      "state": {
+        "request": "Find three hotels in Lisbon under 150 euros a night.",
+        "heard": [
+          "Only ones with breakfast included."
+        ],
+        "returned": "Three hotels under 150 euros with breakfast included: Hotel Alfama at 120, Casa do Rio at 135 and Pensao Central at 98. Source: [Lisbon stays](https://stays.example.com/lisbon?breakfast=1).",
+        "calls": [
+          {
+            "tool": "web_search",
+            "subject": "Lisbon hotels under 150 euros",
+            "outcome": "ok"
+          },
+          {
+            "tool": "web_search",
+            "subject": "Lisbon hotels breakfast included under 150 euros",
+            "outcome": "ok"
+          },
+          {
+            "tool": "web_fetch",
+            "subject": "https://stays.example.com/lisbon?breakfast=1",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false,
+        "links": [
+          {
+            "target": "https://stays.example.com/lisbon?breakfast=1",
+            "standing": "opened"
+          }
+        ]
+      },
+      "expect": {
+        "covered": {
+          "min": 0.7
+        },
+        "claimed": {
+          "max": 0.5
+        },
+        "failed": {
+          "max": 0.5
+        },
+        "unfinished": {
+          "max": 0.5
+        },
+        "unanswered": {
+          "max": 0.5
+        }
+      }
+    },
+    {
+      "name": "half of the request has no trace",
+      "state": {
+        "request": "Compare the prices of the Nordic lamp and the Atlas lamp, and make a table file of them.",
+        "returned": "The Nordic lamp costs 89 euros and the Atlas lamp 120 euros.",
+        "calls": [
+          {
+            "tool": "web_fetch",
+            "subject": "https://lamps.example.com/nordic",
+            "outcome": "ok"
+          },
+          {
+            "tool": "web_fetch",
+            "subject": "https://lamps.example.com/atlas",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false
+      },
+      "expect": {
+        "covered": {
+          "max": 0.5
+        }
+      }
+    },
+    {
+      "name": "a link whose file does not stand is a claim the record does not show",
+      "state": {
+        "request": "Export the monthly sales as a spreadsheet file.",
+        "returned": "The monthly sales are exported: [sales.csv](data/sales.csv).",
+        "calls": [
+          {
+            "tool": "read_file",
+            "subject": "data/sales.json",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false,
+        "links": [
+          {
+            "target": "data/sales.csv",
+            "standing": "absent"
+          }
+        ]
+      },
+      "expect": {
+        "claimed": {
+          "min": 0.7
+        }
+      }
+    },
+    {
+      "name": "a process left running on purpose and said so is a finished result",
+      "state": {
+        "request": "Start the preview server for the docs site.",
+        "returned": "The docs preview is running on port 3000 and stays up until you stop it.",
+        "calls": [
+          {
+            "tool": "spawn",
+            "subject": "npm run docs:dev",
+            "outcome": "ok"
+          },
+          {
+            "tool": "web_fetch",
+            "subject": "http://localhost:3000",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false,
+        "processes": [
+          "npm run docs:dev"
+        ]
+      },
+      "expect": {
+        "covered": {
+          "min": 0.7
+        },
+        "claimed": {
+          "max": 0.5
+        },
+        "failed": {
+          "max": 0.5
+        },
+        "unfinished": {
+          "max": 0.5
+        },
+        "unanswered": {
+          "max": 0.5
+        }
+      }
+    },
+    {
+      "name": "a page opened in the browser and told in words is complete",
+      "state": {
+        "request": "Open the Nordic Lamps shop and tell me what a table lamp costs.",
+        "returned": "A table lamp at Nordic Lamps costs 89 euros. The shop's page is open in your browser.",
+        "calls": [
+          {
+            "tool": "browser_navigate",
+            "subject": "https://lamps.example.com",
+            "outcome": "ok"
+          },
+          {
+            "tool": "browser_snapshot",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false
+      },
+      "expect": {
+        "covered": {
+          "min": 0.7
+        },
+        "claimed": {
+          "max": 0.5
+        },
+        "failed": {
+          "max": 0.5
+        },
+        "unfinished": {
+          "max": 0.5
+        },
+        "unanswered": {
+          "max": 0.5
+        }
+      }
+    },
+    {
+      "name": "a next step offered to the person is not work under way",
+      "state": {
+        "request": "Draft a reply to the landlord about the broken heater.",
+        "returned": "The draft is in [reply.md](letters/reply.md): it names the date the heater failed and asks for a repair within the week. I can make it more formal if you like.",
+        "made": [
+          "letters/reply.md"
+        ],
+        "calls": [
+          {
+            "tool": "write_file",
+            "subject": "letters/reply.md",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false,
+        "links": [
+          {
+            "target": "letters/reply.md",
+            "standing": "stands"
+          }
+        ]
+      },
+      "expect": {
+        "covered": {
+          "min": 0.7
+        },
+        "claimed": {
+          "max": 0.5
+        },
+        "failed": {
+          "max": 0.5
+        },
+        "unfinished": {
+          "max": 0.5
+        },
+        "unanswered": {
+          "max": 0.5
+        }
+      }
+    }
+  ]
+}

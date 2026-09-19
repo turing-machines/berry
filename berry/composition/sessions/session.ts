@@ -90,14 +90,7 @@ export abstract class BaseSession implements Session {
   }
 
   /** The argument the session was launched with, as JSON; nothing when it is not an object. */
-  argument(): Record<string, Json> {
-    try {
-      const origin = readEvent(this.memory, this.sessid)
-      if (origin.kind !== "origin") return {}
-      const value = decodeJson(this.memory.get(origin.argument)!.data())
-      return isJsonObject(value) ? value : {}
-    } catch { return {} }
-  }
+  argument(): Record<string, Json> { return argumentOf(this.memory, this.sessid) }
 
   input(content: InputContent, options: InputOptions = {}): Promise<Address> {
     return this.world().acceptTo(this.sessid, content, options)
@@ -159,6 +152,16 @@ export const returnedWords = (memory: Memory, head: Address): string | undefined
     cursor = "predecessor" in event ? event.predecessor : undefined
   }
   return undefined
+}
+
+/** The argument a session was launched with, as JSON, read from its origin; nothing when it is not an object. */
+export const argumentOf = (memory: Pick<Memory, "get">, sessid: Address): Record<string, Json> => {
+  try {
+    const origin = readEvent(memory, sessid)
+    if (origin.kind !== "origin") return {}
+    const value = decodeJson(memory.get(origin.argument)!.data())
+    return isJsonObject(value) ? value : {}
+  } catch { return {} }
 }
 
 /** The program a session runs, by name, from its origin. */

@@ -224,6 +224,12 @@ export class ComputerTools {
     return [...new Set([...this.#attachments.values(), ...this.#foreground])].filter(attachment => !attachment.exited).length
   }
 
+  /** The processes that live now, each by its identity, the `<request>:<slot>` of the call that started it, and its
+   * shell line: read-only as the count is, so whoever asks what a line left running consumes no exit observation. */
+  get living(): readonly Readonly<{ process: string; command?: string }>[] {
+    return [...this.#attachments].filter(([, attachment]) => !attachment.exited).map(([process, attachment]) => ({ process, ...(attachment.command === undefined ? {} : { command: attachment.command }) }))
+  }
+
   #once(invocation: ToolInvocation, effect: () => Promise<Address>): Promise<Address> {
     const id = requestId(invocation.request, invocation.slot)
     const standing = this.#effects.get(id)

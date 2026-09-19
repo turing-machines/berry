@@ -58,6 +58,7 @@ import { AlgorithmicCompaction, ClassifierCompaction, SummaryCompaction } from "
 import { Attention } from "./attention.ts"
 import { Speaking } from "./speaking.ts"
 import { Routing } from "./routing.ts"
+import { COMPLETION_CHECKS, COMPLETION_THRESHOLD, Completion } from "./completion.ts"
 import { SessionRegistry } from "./sessions/registry.ts"
 import type { SessionKind } from "../world/session.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
@@ -153,6 +154,8 @@ class Runtime {
   readonly speaking: Speaking
   /** The routing owner: where a request for work goes, a session the line launched or one of its own, classified by the seed's routing program. */
   readonly routing: Routing
+  /** The completion owner: a task's return read against the record of its work before its ending is delivered, classified by the seed's completion program. */
+  readonly completion: Completion
   readonly #factory: Pick<ModelFactory, "create"> & Partial<LiveModels> & Partial<Pick<ModelFactory, "classify">>
   readonly #catalog: ModelCatalog
   /** The roles bound at boot: the row each role of the seed's programs resolved to, or why it did not. A program
@@ -408,7 +411,7 @@ class Runtime {
     }
     const voice = program("voice")
     if (voice === undefined) throw new Error("the seed has no voice program: seed/voice/voice.md is the machine's call")
-    const own = { fold: program("compact-fold"), summary: program("compact-summary"), attention: program("attention"), speaking: program("speaking"), routing: program("routing"), voiceSummary: program("voice-summary"), recordingSummary: program("recording-summary") }
+    const own = { fold: program("compact-fold"), summary: program("compact-summary"), attention: program("attention"), speaking: program("speaking"), routing: program("routing"), completion: program("completion"), voiceSummary: program("voice-summary"), recordingSummary: program("recording-summary") }
     // The roles the seed's programs declare are bound once, here: env for a run, the catalog's roles, the class's
     // own row. A program whose role stands unbound is withheld, not refused: the machine boots without the organ.
     for (const root of [chat, voice, ...Object.values(own).filter((address): address is Address => address !== undefined)]) for (const block of closure(memory, root)) {
@@ -556,10 +559,15 @@ class Runtime {
       // The classification's own bound is wide: the road rate-limits and retries (desktop 2026-09-18: a 429 held the first
       // ask 20 s), and a classification that runs out speaks the words, so a tight bound only speaks over the people.
       { tickMs: this.environment.integer("BERRY_SPEAKING_TICK_MS", 4000), holdMs: this.environment.integer("BERRY_SPEAKING_HOLD_MS", 90_000), threshold: Number(this.environment.get("BERRY_SPEAKING_THRESHOLD") ?? "0.5"), timeoutMs: this.environment.integer("BERRY_SPEAKING_CLASSIFY_MS", 25_000) })
+    // The completion check stands where the seed has the program and the catalog binds a classifier row to it, and
+    // BERRY_COMPLETION=off leaves it out for a run, so the same work is compared with the check and without it.
+    this.completion = new Completion(memory, () => this.world, own.completion !== undefined && !this.#withheld.has(own.completion.toString()) && this.environment.get("BERRY_COMPLETION") !== "off" ? own.completion : undefined, this.logger.channel("completion"),
+      { threshold: Number(this.environment.get("BERRY_COMPLETION_THRESHOLD") ?? String(COMPLETION_THRESHOLD)), checks: this.environment.integer("BERRY_COMPLETION_CHECKS", COMPLETION_CHECKS), timeoutMs: this.environment.integer("BERRY_COMPLETION_CLASSIFY_MS", 20_000),
+        living: () => this.#computerTools.living, stands: async path => (await files.stat?.(path)) !== undefined || (await files.read(path)) !== undefined })
     // Every session is one of the registry's kinds by its program, and every ending goes where its kind says: a task's
     // words to the line that asked and the chat, a call's transcript to its summary, a summary's words to the chat, a
     // classification's answers to whoever asked. A recording that ends with words in it asks the registry for its summary.
-    this.#registry = new SessionRegistry(memory, () => this.world, { chat: "chat", voice: "voice", summaries: { ...(own.voiceSummary === undefined ? {} : { voice: own.voiceSummary }), ...(own.recordingSummary === undefined ? {} : { recording: own.recordingSummary }) } }, { speaking: this.speaking, logger: this.logger })
+    this.#registry = new SessionRegistry(memory, () => this.world, { chat: "chat", voice: "voice", summaries: { ...(own.voiceSummary === undefined ? {} : { voice: own.voiceSummary }), ...(own.recordingSummary === undefined ? {} : { recording: own.recordingSummary }) } }, { speaking: this.speaking, completion: this.completion, logger: this.logger })
     this.#recorders = new Recorders(this.recordings, services.speech, address => this.world.read(address), () => new Date().toISOString(), this.logger, ending => this.#registry.summarize("recording", ending))
     // Attention stands where the seed has the program and the catalog binds a classifier row to it.
     this.attention = new Attention(memory, () => this.world, own.attention !== undefined && !this.#withheld.has(own.attention.toString()) ? own.attention : undefined, this.logger.channel("attention"))
@@ -802,6 +810,8 @@ export class Composition {
   get modelNames(): readonly string[] { return this.#current.modelNames }
   get liveModelNames(): readonly string[] { return this.#current.liveModelNames }
   get attention(): Attention { return this.#current.attention }
+  /** The completion owner, so a run says whether its tasks' returns are checked. */
+  get completion(): Completion { return this.#current.completion }
   /** What this machine's generations have cost, and the budget they stand under. */
   usage(): UsagePage { return this.#current.meter.page() }
   /** The machine's own invocations before the model's first generation; see Runtime.prelude. */

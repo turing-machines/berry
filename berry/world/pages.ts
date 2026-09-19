@@ -16,6 +16,13 @@ const LINK = /(?<!!)\[([^\]\n]*)\]\(\s*(<[^>\n]+>|[^()\s]+)(?:\s+"[^"\n]*")?\s*\
 const ELSEWHERE = /^[a-z][a-z0-9+.-]*:|^\/\/|^#/i
 const BESIDE = /\b(?:src|href|poster)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi
 
+/** The targets of the links words name, in order and once each, by the one reading of a link: code is quoted, never
+ * said, so a link inside a fence or a code span names nothing. */
+export const linkTargets = (text: string): readonly string[] => {
+  const quoted = [...text.matchAll(CODE)].map(match => [match.index, match.index + match[0].length] as const)
+  return [...new Set([...text.matchAll(LINK)].filter(match => !quoted.some(([start, end]) => match.index >= start && match.index < end)).map(match => match[2]!.replace(/^<|>$/g, "")))]
+}
+
 /** The workspace path a link's target names when it names a page: an HTML file, no scheme and no host. */
 const pagePath = (target: string): string | undefined => {
   let path = target.replace(/^<|>$/g, "").replace(/[?#].*$/, "")

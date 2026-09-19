@@ -64,6 +64,15 @@ const HOLDS_REACH = 256
 /** The arguments that say what a call was about: the search, the page, the file, the command, the ask of a skill. */
 const SUBJECT_KEYS = ["query", "url", "path", "file", "title", "command", "request", "site", "name"] as const
 
+/** What a call was about: the first of the subject keys its argument names, or nothing. */
+const subjectOf = (memory: Pick<Memory, "get">, argument: Address): string | undefined => {
+  try {
+    const value = decodeJson(memory.get(argument)!.data())
+    if (isJsonObject(value)) for (const key of SUBJECT_KEYS) { const found = value[key]; if (typeof found === "string" && found.trim() !== "") return found }
+  } catch { /* An argument that is no JSON object names no subject. */ }
+  return undefined
+}
+
 /** What a session holds, read from its own line newest first: what its calls were about, the searches it ran, the
  * pages it opened, the files it touched, the asks it gave its skills, each as `tool: subject`. A request that goes
  * on with a page or a file is told from one about another by this, never by the session's first words alone. */
@@ -77,11 +86,7 @@ export const sessionHolds = (memory: Pick<Memory, "get">, head: Address, read: E
     if (event.kind === "output") {
       for (const item of [...event.items].reverse()) {
         if (!("tool" in item) || held.length >= HOLDS_ITEMS) continue
-        let subject: string | undefined
-        try {
-          const value = decodeJson(memory.get(item.argument)!.data())
-          if (isJsonObject(value)) for (const key of SUBJECT_KEYS) { const found = value[key]; if (typeof found === "string" && found.trim() !== "") { subject = found; break } }
-        } catch { /* An argument that is no JSON object names no subject. */ }
+        const subject = subjectOf(memory, item.argument)
         if (subject === undefined) continue
         const line = glimpse(`${toolNameOf(memory, item.tool)}: ${subject}`, HOLDS_GLIMPSE)
         if (!held.includes(line)) held.push(line)
@@ -100,11 +105,11 @@ const FILE_WRITERS: readonly string[] = ["write_file", "edit_file"]
  * and the screens it stored, each as `screen: title`. Read from the receipts, so a write that was refused made
  * nothing, and kept apart from `holds`, which rolls: five newer searches pushed a site's file out of the view, and
  * nothing in it said the file stood (phone call 2026-09-19). */
-export const sessionMade = (memory: Pick<Memory, "get">, head: Address, read: EventReader | ((address: Address) => Event) = address => readEvent(memory, address)): readonly string[] => {
+export const sessionMade = (memory: Pick<Memory, "get">, head: Address, read: EventReader | ((address: Address) => Event) = address => readEvent(memory, address), bounds: Readonly<{ reach?: number }> = {}): readonly string[] => {
   const made: string[] = []
   const receipts = new Map<string, Address>()
   let cursor: Address | undefined = head
-  for (let steps = 0; cursor !== undefined && steps < HOLDS_REACH && made.length < MADE_ITEMS; steps++) {
+  for (let steps = 0; cursor !== undefined && steps < (bounds.reach ?? HOLDS_REACH) && made.length < MADE_ITEMS; steps++) {
     let event: Event
     try { event = read(cursor) } catch { break }
     if (event.kind === "origin" || event.kind === "frame") break
@@ -133,20 +138,57 @@ export const sessionMade = (memory: Pick<Memory, "get">, head: Address, read: Ev
 
 /** The words a session heard after it was launched, newest first: refinements routed into it, answers to its
  * questions. A task's subject moves with them, so a view that shows only the first request shows a stale one. */
-export const sessionHeard = (memory: Pick<Memory, "get">, head: Address, read: EventReader | ((address: Address) => Event) = address => readEvent(memory, address)): readonly string[] => {
+export const sessionHeard = (memory: Pick<Memory, "get">, head: Address, read: EventReader | ((address: Address) => Event) = address => readEvent(memory, address), bounds: Readonly<{ items?: number; glimpse?: number; reach?: number }> = {}): readonly string[] => {
   const heard: string[] = []
+  const items = bounds.items ?? HEARD_ITEMS, reach = bounds.reach ?? HOLDS_REACH
   let cursor: Address | undefined = head
-  for (let steps = 0; cursor !== undefined && steps < HOLDS_REACH && heard.length < HEARD_ITEMS; steps++) {
+  for (let steps = 0; cursor !== undefined && steps < reach && heard.length < items; steps++) {
     let event: Event
     try { event = read(cursor) } catch { break }
     if (event.kind === "origin" || event.kind === "frame") break
     if (event.kind === "input" && event.source !== "machine") {
       const words = event.content.flatMap(part => part.kind === "text" ? [part.text] : []).join(" ").trim()
-      if (words !== "") heard.push(glimpse(words, DOING_GLIMPSE))
+      if (words !== "") heard.push(glimpse(words, bounds.glimpse ?? DOING_GLIMPSE))
     }
     cursor = event.predecessor
   }
   return heard
+}
+
+/** One call of a session's line as its receipt shows it: its identity, `<request>:<slot>`, which a process it started
+ * carries too, the tool, what the call was about, and how it came out, `failed` with the head of the fault when the
+ * receipt is the machine's failure value or a command's exit other than zero, `pending` while no receipt stands. */
+export type SessionCall = Readonly<{ id: string; tool: string; subject?: string; outcome: "ok" | "failed" | "pending"; error?: string }>
+
+/** A session's calls, newest first, each with its outcome read from its receipt: what `holds` says a call was about,
+ * this says of how it ended, so a return that speaks of a step can be read against the step (phone 2026-09-19: a
+ * task returned that its page was published, and no call of its line had made one). */
+export const sessionCalls = (memory: Pick<Memory, "get">, head: Address, read: EventReader | ((address: Address) => Event) = address => readEvent(memory, address), bounds: Readonly<{ items?: number; reach?: number }> = {}): readonly SessionCall[] => {
+  const calls: SessionCall[] = []
+  const receipts = new Map<string, Address>()
+  const items = bounds.items ?? HOLDS_ITEMS, reach = bounds.reach ?? HOLDS_REACH
+  let cursor: Address | undefined = head
+  for (let steps = 0; cursor !== undefined && steps < reach && calls.length < items; steps++) {
+    let event: Event
+    try { event = read(cursor) } catch { break }
+    if (event.kind === "origin" || event.kind === "frame") break
+    if (event.kind === "result") receipts.set(requestId(event.request, event.slot), event.value)
+    if (event.kind === "output") {
+      const invoked = event.items.filter(isInvocation)
+      for (let slot = invoked.length - 1; slot >= 0 && calls.length < items; slot--) {
+        const id = requestId(cursor, slot), receipt = receipts.get(id), subject = subjectOf(memory, invoked[slot]!.argument)
+        let outcome: SessionCall["outcome"] = receipt === undefined ? "pending" : "ok", error: string | undefined
+        try {
+          const value = receipt === undefined ? undefined : decodeJson(memory.get(receipt)!.data())
+          if (isJsonObject(value) && typeof value["error"] === "string") { outcome = "failed"; error = glimpse(value["error"], DOING_GLIMPSE) }
+          else if (isJsonObject(value) && typeof value["exitCode"] === "number" && value["exitCode"] !== 0) { outcome = "failed"; error = glimpse(`exit ${value["exitCode"]}${typeof value["stderr"] === "string" && value["stderr"].trim() !== "" ? `: ${value["stderr"]}` : ""}`, DOING_GLIMPSE) }
+        } catch { /* A receipt that is no JSON value says nothing of a failure. */ }
+        calls.push({ id, tool: toolNameOf(memory, invoked[slot]!.tool), ...(subject === undefined ? {} : { subject: glimpse(subject, HOLDS_GLIMPSE) }), outcome, ...(error === undefined ? {} : { error }) })
+      }
+    }
+    cursor = event.predecessor
+  }
+  return calls
 }
 
 /** What a session is at now, read from its line newest first: its newest words, or the tools its newest step
