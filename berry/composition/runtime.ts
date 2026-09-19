@@ -52,8 +52,8 @@ import { closure } from "../memory/graph.ts"
 import { reference } from "../processor/references.ts"
 import { LOAD_NAME } from "../processor/tools.ts"
 import type { Json } from "../utils/json.ts"
-import { REASONING_EFFORTS, decisionFrame, type ReasoningEffort, type Model, type Generation, type Decision, type ModelClass } from "../model.ts"
-import { AlgorithmicCompaction, DecisionCompaction, SummaryCompaction } from "../processor/compaction.ts"
+import { REASONING_EFFORTS, classifierFrame, type ReasoningEffort, type Model, type Generation, type Classifier, type ModelClass } from "../model.ts"
+import { AlgorithmicCompaction, ClassifierCompaction, SummaryCompaction } from "../processor/compaction.ts"
 import { Attention } from "./attention.ts"
 import { Speaking } from "./speaking.ts"
 import { Continuation } from "./continuation.ts"
@@ -85,7 +85,7 @@ export type CompositionOptions = Readonly<{
   environment: Readonly<Record<string, string | undefined>>
   argument?: Json
   catalog?: ModelCatalog
-  models?: Pick<ModelFactory, "create"> & Partial<LiveModels> & Partial<Pick<ModelFactory, "decide">>
+  models?: Pick<ModelFactory, "create"> & Partial<LiveModels> & Partial<Pick<ModelFactory, "classify">>
   /** One authority for every paid capability, independent of machine placement. Omitted means OSS BYOK. */
   services?: ServiceAccess
   /** Host-selected ICE/TURN configuration or a different physical media adapter. */
@@ -137,13 +137,13 @@ class Runtime {
   readonly #calls: VoiceCalls
   readonly #recorders: Recorders
   readonly #registry: SessionRegistry
-  /** How loudly words the person has not seen reach them: the seed's attention program, decided once per reply. */
+  /** How loudly words the person has not seen reach them: the seed's attention program, classified once per reply. */
   readonly attention: Attention
-  /** The speaking owner: a call hears the machine's words at a pause in the people's talk, decided by the seed's speaking program. */
+  /** The speaking owner: a call hears the machine's words at a pause in the people's talk, classified by the seed's speaking program. */
   readonly speaking: Speaking
-  /** The continuation owner: where a request for work lives, a session the line launched or one of its own, decided by the seed's continuation program. */
+  /** The continuation owner: where a request for work lives, a session the line launched or one of its own, classified by the seed's continuation program. */
   readonly continuation: Continuation
-  readonly #factory: Pick<ModelFactory, "create"> & Partial<LiveModels> & Partial<Pick<ModelFactory, "decide">>
+  readonly #factory: Pick<ModelFactory, "create"> & Partial<LiveModels> & Partial<Pick<ModelFactory, "classify">>
   readonly #catalog: ModelCatalog
   /** The roles bound at boot: the row each role of the seed's programs resolved to, or why it did not. A program
    * whose role stands unbound is withheld from the surface, by its address, with the reason. */
@@ -151,9 +151,9 @@ class Runtime {
   readonly #withheld = new Map<string, string>()
   /** The machine's own programs, the compactors: the window's pressure calls them, never a model, so they are not
    * on the surface a model sees (sessions on models 2026-09-18: fourteen compactor generations in one scenario). */
-  /** The models opened for roles beside the default generation one, and the deciders, each once per row. */
+  /** The models opened for roles beside the default generation one, and the classifiers, each once per row. */
   readonly #generators = new Map<string, Model>()
-  readonly #deciders = new Map<string, Decision>()
+  readonly #classifiers = new Map<string, Classifier>()
   readonly #computerTools: ComputerTools
   readonly computer: Computer
   #modelName: string
@@ -374,7 +374,7 @@ class Runtime {
     const source = readSource(join(ROOT, "seed"))
     const restored = heads.read() !== undefined
     // The machine's mechanisms are its vocabulary, and the seed fills each by a program of that name, compiled as its
-    // own root: the chat, the call, and the machine's own, the compaction, attention and the speaking decision. A program the seed
+    // own root: the chat, the call, and the machine's own, the compaction, attention and the speaking classifier. A program the seed
     // lacks leaves the machine without that organ; none of them is linked from the chat, so none stands on the
     // model's surface, and the chat's tools are what the model calls, nothing else.
     const compiled = (name: string): ReturnType<typeof compileSeed> | undefined => source.has(name) ? compileSeed(name === "chat" && options.returns !== undefined ? withReturns(source, "chat", options.returns) : source, name, offered) : undefined
@@ -414,15 +414,15 @@ class Runtime {
       connected: () => guardTools(this.redactor, this.mcp.tools),
       model: (target, registers) => {
         const meter = this.meter, redactor = this.redactor
-        // A program that decides runs on the Decision port: its frame's argument is the state, its questions are
+        // A program that decides runs on the Classifier port: its frame's argument is the state, its questions are
         // asked, its answers are its one generation, metered and guarded as any generation is.
         const program = readContextDescriptor(memory, target)
-        if (programClass(program) === "decision") {
-          const decides = decisionFrame(this.#decider(program), program.questions!)
+        if (programClass(program) === "classifier") {
+          const classifies = classifierFrame(this.#classifier(program), program.questions!)
           return { generate: async (context, signal) => {
             meter.admit()
             let generation: Generation
-            try { generation = await decides.generate(context, signal) }
+            try { generation = await classifies.generate(context, signal) }
             catch (error) { throw redactor.error(error) }
             if (generation.usage !== undefined) meter.add(generation.usage)
             return guardGeneration(redactor, generation)
@@ -477,26 +477,26 @@ class Runtime {
       // The pictures scroll: pictures stand in the window within half the byte bound, so a frame-by-frame look at a
       // video presses the byte wall before it breaks the request, and older frames stay one read_file away.
       mediaBytes: Math.floor(contextBytes / 2),
-      // The compaction, BERRY_COMPACTION: `decision` (the default while the decision road is proved) folds by the
-      // seed's compact-fold program on the decision row and summarizes only at the wall; `ladder` tries the fold, the
+      // The compaction, BERRY_COMPACTION: `classifier` (the default while the classifier road is proved) folds by the
+      // seed's compact-fold program on the classifier row and summarizes only at the wall; `ladder` tries the fold, the
       // rule alone, then the summary, dearest last; `summary` is the summary alone. Each mechanism is present only
       // where the seed and the catalog offer it.
       compactors: () => {
         const fold = own.fold, compact = own.summary
-        const decides = fold !== undefined && !this.#withheld.has(fold.toString())
+        const classifies = fold !== undefined && !this.#withheld.has(fold.toString())
         const rule = { keepRecent: this.environment.integer("BERRY_FOLD_KEEP", 6), head: this.environment.integer("BERRY_FOLD_HEAD", 300) }
-        const mode = this.environment.get("BERRY_COMPACTION") ?? "decision"
-        if (!["decision", "ladder", "summary"].includes(mode)) throw new Error("BERRY_COMPACTION must be decision, ladder or summary")
-        const decision = decides ? [new DecisionCompaction(fold, { ...rule, minBytes: this.environment.integer("BERRY_FOLD_DECIDE_BYTES", 512), batch: this.environment.integer("BERRY_FOLD_BATCH", 12), threshold: Number(this.environment.get("BERRY_FOLD_THRESHOLD") ?? "0.5") })] : []
-        const summary = compact === undefined ? [] : [new SummaryCompaction(compact, { onlyAtWall: mode === "decision" && decides })]
+        const mode = this.environment.get("BERRY_COMPACTION") ?? "classifier"
+        if (!["classifier", "ladder", "summary"].includes(mode)) throw new Error("BERRY_COMPACTION must be classifier, ladder or summary")
+        const decision = classifies ? [new ClassifierCompaction(fold, { ...rule, minBytes: this.environment.integer("BERRY_FOLD_CLASSIFY_BYTES", 512), batch: this.environment.integer("BERRY_FOLD_BATCH", 12), threshold: Number(this.environment.get("BERRY_FOLD_THRESHOLD") ?? "0.5") })] : []
+        const summary = compact === undefined ? [] : [new SummaryCompaction(compact, { onlyAtWall: mode === "classifier" && classifies })]
         if (mode === "summary") return summary
-        if (mode === "decision") return [...decision, ...summary]
-        return [...decision, new AlgorithmicCompaction({ ...rule, minBytes: this.environment.integer("BERRY_FOLD_BYTES", 2048) }, compact === undefined ? [] : [compact], decides ? [fold] : []), ...summary]
+        if (mode === "classifier") return [...decision, ...summary]
+        return [...decision, new AlgorithmicCompaction({ ...rule, minBytes: this.environment.integer("BERRY_FOLD_BYTES", 2048) }, compact === undefined ? [] : [compact], classifies ? [fold] : []), ...summary]
       },
       tools: guardTools(this.redactor, connected),
       withheld: program => this.#withheld.get(program.toString()),
       own: program => this.#registry.hidden(program),
-      // Where a request for work lives is the machine's decision at the task's door, by the seed's continuation program.
+      // Where a request for work lives is the machine's classification at the task's door, by the seed's continuation program.
       continuation: ask => this.continuation.choose(ask),
       observe: diagnostics.observe,
       yield: options.yield ?? createHostYield(),
@@ -520,20 +520,20 @@ class Runtime {
     this.#calls = new VoiceCalls(memory, this.world, voice, this.#factory.openLive === undefined ? undefined : {
       openLive: (name, options) => this.#factory.openLive!(name, options),
     })
-    // The speaking stands where the seed has the program and the catalog binds a decision row to it: a call hears a
+    // The speaking stands where the seed has the program and the catalog binds a classifier row to it: a call hears a
     // task's ending when the people pause, the machine asking, never the model.
     this.continuation = new Continuation(memory, () => this.world, own.continuation !== undefined && !this.#withheld.has(own.continuation.toString()) ? own.continuation : undefined, this.logger.channel("continuation"),
-      { threshold: Number(this.environment.get("BERRY_CONTINUATION_THRESHOLD") ?? "0.7"), timeoutMs: this.environment.integer("BERRY_CONTINUATION_DECIDE_MS", 20_000) })
+      { threshold: Number(this.environment.get("BERRY_CONTINUATION_THRESHOLD") ?? "0.7"), timeoutMs: this.environment.integer("BERRY_CONTINUATION_CLASSIFY_MS", 20_000) })
     this.speaking = new Speaking(memory, () => this.world, own.speaking !== undefined && !this.#withheld.has(own.speaking.toString()) ? own.speaking : undefined, this.logger.channel("speaking"),
-      // The decision's own bound is wide: the road rate-limits and retries (desktop 2026-09-18: a 429 held the first
-      // ask 20 s), and a decision that runs out gives the speaking decision, so a tight bound only speaks over the people.
-      { tickMs: this.environment.integer("BERRY_SPEAKING_TICK_MS", 4000), holdMs: this.environment.integer("BERRY_SPEAKING_HOLD_MS", 90_000), threshold: Number(this.environment.get("BERRY_SPEAKING_THRESHOLD") ?? "0.5"), timeoutMs: this.environment.integer("BERRY_SPEAKING_DECIDE_MS", 25_000) })
+      // The classification's own bound is wide: the road rate-limits and retries (desktop 2026-09-18: a 429 held the first
+      // ask 20 s), and a classification that runs out speaks the words, so a tight bound only speaks over the people.
+      { tickMs: this.environment.integer("BERRY_SPEAKING_TICK_MS", 4000), holdMs: this.environment.integer("BERRY_SPEAKING_HOLD_MS", 90_000), threshold: Number(this.environment.get("BERRY_SPEAKING_THRESHOLD") ?? "0.5"), timeoutMs: this.environment.integer("BERRY_SPEAKING_CLASSIFY_MS", 25_000) })
     // Every session is one of the registry's kinds by its program, and every ending goes where its kind says: a task's
     // words to the line that asked and the chat, a call's transcript to its summary, a summary's words to the chat, a
-    // decision's answers to whoever asked. A recording that ends with words in it asks the registry for its summary.
+    // classification's answers to whoever asked. A recording that ends with words in it asks the registry for its summary.
     this.#registry = new SessionRegistry(memory, () => this.world, { chat: "chat", voice: "voice", summaries: { ...(own.voiceSummary === undefined ? {} : { voice: own.voiceSummary }), ...(own.recordingSummary === undefined ? {} : { recording: own.recordingSummary }) } }, { speaking: this.speaking, logger: this.logger })
     this.#recorders = new Recorders(this.recordings, services.speech, address => this.world.read(address), () => new Date().toISOString(), this.logger, ending => this.#registry.summarize("recording", ending))
-    // Attention stands where the seed has the program and the catalog binds a decision row to it.
+    // Attention stands where the seed has the program and the catalog binds a classifier row to it.
     this.attention = new Attention(memory, () => this.world, own.attention !== undefined && !this.#withheld.has(own.attention.toString()) ? own.attention : undefined, this.logger.channel("attention"))
     this.ready = started.then(async () => {
       // The record is the meter's source: what every session's line already cost is folded once, at birth.
@@ -564,7 +564,7 @@ class Runtime {
   get callName(): string { return this.#calls.name }
   /** Whether a session on this target is the host's own summary routine, whose words the host delivers to the feed. */
   /** The kind of session a program runs as, by the registry's one law: the chat, a voice call, a task, or one of the
-   * machine's own, a summary or a decision, which no client lists. */
+   * machine's own, a summary or a classification, which no client lists. */
   sessionKind(target: Address): SessionKind { return this.#registry.kindOfProgram(target) }
 
   startCall(options: VoiceCallOptions): Promise<VoiceCall> {
@@ -588,7 +588,7 @@ class Runtime {
     if (row === undefined) return { absent: `no ${cls} row is bound to it: name roles.${role} or roles.${cls} in the catalog, or ${variable} for a run` }
     const entry = this.#catalog.entry(row)
     if (entry.class !== cls) throw new Error(`the role ${role} binds ${row}, a ${entry.class} row, to a program of the ${cls} class`)
-    if (cls === "decision" && this.#factory.decide === undefined) return { absent: "the composed models cannot decide" }
+    if (cls === "classifier" && this.#factory.classify === undefined) return { absent: "the composed models cannot classify" }
     if (cls === "live" && this.#factory.openLive === undefined) return { absent: "no live session opens in this composition" }
     return { row }
   }
@@ -615,12 +615,12 @@ class Runtime {
     return model
   }
 
-  #decider(program: ContextDescriptor): Decision {
+  #classifier(program: ContextDescriptor): Classifier {
     const row = this.#rowOf(program)
-    let decision = this.#deciders.get(row)
+    let decision = this.#classifiers.get(row)
     if (decision === undefined) {
-      decision = this.#factory.decide!(row)
-      this.#deciders.set(row, decision)
+      decision = this.#factory.classify!(row)
+      this.#classifiers.set(row, decision)
     }
     return decision
   }

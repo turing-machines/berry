@@ -51,7 +51,7 @@ export type Pressure = "tokens" | "bytes" | "wall"
 export type FoldEntry = Readonly<{ request: Address; slot: number; head: number }>
 
 /** What a compactor proposes: a delivered summary to adopt (the base moves), a fold to write (the projection
- * changes), a frame to start (a summary or decisions), or nothing; `by` names the mechanism, kept in the record. */
+ * changes), a frame to start (a summary or classifications), or nothing; `by` names the mechanism, kept in the record. */
 export type Compaction =
   | Readonly<{ kind: "adopt"; next: Address; base: Address; result: Address; beforeBytes: number; afterBytes: number }>
   | Readonly<{ kind: "fold"; next: Address; entries: readonly FoldEntry[]; by: string; beforeBytes: number; afterBytes: number }>
@@ -161,7 +161,7 @@ export const maintenanceReturn = (memory: Memory, head: Address, targets: readon
 /** Compaction is an abstract mechanism with three bodies, composed in an order and tried as a ladder: a change of
  * the window's projection that shrinks it without rewriting the record. A summary moves the base behind a note the
  * model wrote (lossy, the model's); a fold names results that stand as their heads and addresses from here on, decided
- * by a rule (free, blind) or by a decision model asked the seed's questions (cheap, sighted); load brings any folded
+ * by a rule (free, blind) or by a classifier asked the seed's questions (cheap, sighted); load brings any folded
  * result back whole. The laws are one: a compactor never compacts its own frame, a running compactor is waited for, a
  * delivered outcome is adopted whether or not the window presses, each mechanism has one attempt per base and one
  * more at the wall after work, and a frame is started only under a clock that covers it. */
@@ -291,7 +291,7 @@ const candidates = (view: View, rule: FoldRule, exclude: readonly Address[]): re
 }
 
 /** A fold's attempt stands only while no result arrived after it: a fold is not a frame that may fail, and every new
- * result is new matter for the rule or the decision, so the attempt is spent by the results it saw, not by the base. */
+ * result is new matter for the rule or the classifier, so the attempt is spent by the results it saw, not by the base. */
 const sinceResults = (view: View, last: number): number => last >= 0 && view.recent.slice(last + 1).some(({ event }) => event.kind === "result") ? -1 : last
 
 /** The candidates a program that folds was asked about since the base, by their call id: what it kept stands. */
@@ -315,7 +315,7 @@ const written = (view: View, entries: readonly FoldEntry[], by: string): Extract
 }
 
 /** The rule alone: free, instant, blind. Every candidate folds to its head; the rule is data in the event's `by`. It
- * does not overrule a sighted judgment: a result a decision program (`respect`) was asked about and kept stands, and
+ * does not overrule a sighted judgment: a result a classifier program (`respect`) was asked about and kept stands, and
  * the summary, the model's own, is the rung that may let it go. */
 export class AlgorithmicCompaction implements Compactor {
   readonly name = "algorithm"
@@ -335,21 +335,21 @@ export class AlgorithmicCompaction implements Compactor {
   }
 }
 
-export type DecisionRule = FoldRule & Readonly<{ batch: number; threshold: number }>
+export type ClassifierRule = FoldRule & Readonly<{ batch: number; threshold: number }>
 
 const clip = (text: string, length: number): string => text.length <= length ? text : `${text.slice(0, length)}…`
 const textOf = (memory: Memory, address: Address, length: number): string => clip(resultText(memory, address, length + 1).text, length)
 
-/** A decision model asked the seed's questions, one frame per candidate, launched as one batch: does the call still
+/** A classifier asked the seed's questions, one frame per candidate, launched as one batch: does the call still
  * matter, does its result still need to stand verbatim. The answers land as results and are adopted as one fold that
  * names what folds and folds the answers themselves, so the window keeps none of the bookkeeping. */
-export class DecisionCompaction implements Compactor {
-  readonly name = "decision"
+export class ClassifierCompaction implements Compactor {
+  readonly name = "classifier"
   readonly targets: readonly Address[]
   readonly #target: Address
-  readonly #rule: DecisionRule
+  readonly #rule: ClassifierRule
   readonly #exclude: readonly Address[]
-  constructor(target: Address, rule: DecisionRule, exclude: readonly Address[] = []) { this.#target = target; this.#rule = rule; this.targets = Object.freeze([target]); this.#exclude = exclude }
+  constructor(target: Address, rule: ClassifierRule, exclude: readonly Address[] = []) { this.#target = target; this.#rule = rule; this.targets = Object.freeze([target]); this.#exclude = exclude }
 
   attempted(view: View): number {
     return sinceResults(view, view.recent.findLastIndex(({ event }) => (event.kind === "fold" && event.by === this.name) || (event.kind === "output" && event.source === "machine" && event.items.some(item => isInvocation(item) && item.tool.equals(this.#target)))))
@@ -363,7 +363,7 @@ export class DecisionCompaction implements Compactor {
     const { memory } = view
     const messages = view.state.compiled.context.messages.filter(message => !isObservation(message))
     // The candidate's head and the recent words ride the argument, which the launch notice spells in the window too,
-    // so they are short: a decision reads a glimpse, the record holds the whole.
+    // so they are short: a classifier reads a glimpse, the record holds the whole.
     const recent = messages.slice(-Math.max(1, Math.min(this.#rule.keepRecent, 4))).map(message => ({ role: message.role, text: clip(message.content.map(part => part.kind === "text" ? part.text : `[${part.mediaType}]`).join("\n"), 160) }))
     const goal = clip(view.state.compiled.task ?? "", 300)
     const calls = found.map(candidate => ({ tool: this.#target, argument: appendValue(memory, {

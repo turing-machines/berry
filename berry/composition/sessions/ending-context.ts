@@ -7,7 +7,7 @@ import type { SessionEnding } from "../media-sessions.ts"
 import type { SessionKind } from "./session.ts"
 
 /** What a session's ending may do, handed to it by the registry: publish on the chat line once, speak to an open
- * line, ask the speaking decision, launch a summary, and know what the other sessions are. */
+ * line, ask the speaking classifier, launch a summary, and know what the other sessions are. */
 export type EndingContext = Readonly<{
   /** The chat's own line, the root. */
   chat: Address

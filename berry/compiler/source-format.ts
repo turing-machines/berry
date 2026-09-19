@@ -72,7 +72,7 @@ const definition = (text: string, origin: string): ContextDescriptorSource => {
   if (!Array.isArray(tools) || tools.some((tool) => typeof tool !== "string" || !TOOL_NAME.test(tool))) throw new Error(`${origin}: tools must be names of definitions or of the world's tools`)
   const names = tools as string[]
   if (new Set(names).size !== names.length) throw new Error(`${origin}: tools contain a duplicate`)
-  if (fields["questions"] !== undefined && names.length > 0) throw new Error(`${origin}: a program that decides calls no tools: the decision class and tools exclude each other`)
+  if (fields["questions"] !== undefined && names.length > 0) throw new Error(`${origin}: a program that classifies calls no tools: the classifier class and tools exclude each other`)
   const body = text.slice(end + 5)
   return Object.freeze({
     name,

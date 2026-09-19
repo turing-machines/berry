@@ -1,13 +1,13 @@
 ---
 name: attention
-description: Decide how loudly a reply to the person should reach them when they are not looking. Call with the reply, what kind of ending it reports and the recent exchange; the answers score its urgency and say whether it should interrupt them now.
+description: Classify how loudly a reply to the person should reach them when they are not looking. Call with the reply, what kind of ending it reports and the recent exchange; the answers score its urgency and say whether it should interrupt them now.
 parameters:
   type: object
   additionalProperties: false
   properties:
     id:
       type: string
-      description: The reply's event address, so the record holds one decision per reply.
+      description: The reply's event address, so the record holds one classification per reply.
     reply:
       type: string
       description: The words the person has not seen yet.
@@ -26,7 +26,7 @@ parameters:
         required: [role, text]
   required: [reply, kind]
 model:
-  class: decision
+  class: classifier
 questions:
   urgency:
     type: score

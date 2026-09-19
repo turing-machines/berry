@@ -20,7 +20,7 @@ import { SESSIONS_VIA } from "../composition/sessions/via.ts"
 import { Speaking } from "../composition/speaking.ts"
 import { Continuation } from "../composition/continuation.ts"
 import type { ContinuationAsk } from "../machine.ts"
-import { decisionQuestions } from "../model.ts"
+import { classifierQuestions } from "../model.ts"
 import { Conversation } from "../server/conversation.ts"
 
 /** One generation of one session: which program, which session, what it sees. */
@@ -81,15 +81,15 @@ export async function scenario(script: Script, options: Readonly<{ maxSteps?: nu
   const descriptor = (name: string, others: readonly Address[] = [], parameters: Readonly<Record<string, Json>> = { type: "object" }, session = false, questions?: Readonly<Record<string, Json>>) => {
     const system = memory.append(new TextEncoder().encode(name), [])
     const edges = edgeSet([system, ...(questions === undefined ? tools : []), ...others])
-    return memory.append(contextDescriptorData({ name, description: name, parameters, ...(session ? { session: true as const } : {}), ...(questions === undefined ? {} : { model: { class: "decision" as const, role: "decision" }, questions: decisionQuestions(questions) }) }, edges.findIndex(edge => edge.equals(system))), edges)
+    return memory.append(contextDescriptorData({ name, description: name, parameters, ...(session ? { session: true as const } : {}), ...(questions === undefined ? {} : { model: { class: "classifier" as const, role: "classifier" }, questions: classifierQuestions(questions) }) }, edges.findIndex(edge => edge.equals(system))), edges)
   }
   // The task declares itself a session: however a conversation invokes it, it runs as one.
   const task = descriptor("task", [], TASK_PARAMETERS, true)
   const voice = descriptor("voice", [task])
-  // The speaking, when the scenario asks for it: a program of the decision class the machine runs by its name, its
-  // decision played by the script as words spelling the answers.
+  // The speaking, when the scenario asks for it: a program of the classifier class the machine runs by its name, its
+  // classifier played by the script as words spelling the answers.
   const speakingProgram = options.speaking === undefined ? undefined : descriptor("speaking", [], { type: "object" }, false, SPEAKING_QUESTIONS)
-  // The continuation, when the scenario asks for it: the machine asks it at the task's door, the script plays the decision.
+  // The continuation, when the scenario asks for it: the machine asks it at the task's door, the script plays the classifier.
   const continuationProgram = options.continuation === undefined ? undefined : descriptor("continuation", [], { type: "object" }, false, CONTINUATION_QUESTIONS)
   let continuation: Continuation | undefined
   const main = descriptor("chat", [task, voice])

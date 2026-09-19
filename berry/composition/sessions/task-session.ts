@@ -7,7 +7,7 @@ import type { EndingContext } from "./ending-context.ts"
 /** A task is work a conversation asked for, running as a session of its own on the generation model; the model of
  * the line calls `task`, and the machine continues the request into a running task of the line or starts one. Its
  * ending reaches the conversation that asked, when it is not the chat and still open, and the chat line either way,
- * as one publication with a link to the task's line. A call hears it when the speaking decision is free. */
+ * as one publication with a link to the task's line. A call hears it when the speaking classifier says the people paused. */
 export class TaskSession extends BaseSession {
   readonly kind = "task" as const
   readonly hidden = false
@@ -29,7 +29,7 @@ export class TaskSession extends BaseSession {
       ...(requester === undefined ? {} : { requester: reference(requester) }), ...(words === undefined ? { failed: true } : { text: words }) })
     // Both lines hear the same machine value, as data: a value binds the references its words spell, the task's
     // session and the pages it made, so the line that asked can name them; words as text bind nothing. A call hears
-    // its words when the speaking decision is free: the speaking decision holds them and delivers at a pause in the people's talk.
+    // its words when the speaking classifier says the people paused: the speaking owner holds them and delivers at a pause in the people's talk.
     const delivery = { to: requester!, content: [{ kind: "data" as const, address: value, mediaType: "application/json" }], options: { source: "machine" as const, origin: { via: SESSIONS_VIA, from: reference(this.sessid) } } }
     const floored = heard && context.speaking !== undefined && context.kindOf(requester!) === "voice"
     const published = await context.publish(id, value, heard && !floored ? delivery : undefined)

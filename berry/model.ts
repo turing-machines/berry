@@ -264,10 +264,10 @@ export const REASONING_WALL_REASON = "nothing visible arrived within the wall, h
 
 /** The classes of the compute organ, one axis in the catalog and in the seed, named by what a frame does on them:
  * generation writes the window's next turn through `Model`, the whole family of language models; live hears and
- * speaks in duplex through `LiveSession`, the calls; decision answers typed questions over a state with calibrated
- * probabilities and writes no text through `Decision`, the System One models. A row declares its class, a program
+ * speaks in duplex through `LiveSession`, the calls; classifier answers typed questions over a state with calibrated
+ * probabilities and writes no text through `Classifier`, the System One models. A row declares its class, a program
  * declares the class it runs on, and the composition binds the one to the other by role. */
-export const MODEL_CLASSES = ["generation", "live", "decision"] as const
+export const MODEL_CLASSES = ["generation", "live", "classifier"] as const
 export type ModelClass = (typeof MODEL_CLASSES)[number]
 
 /** A role is a name a program binds a model by and a catalog binds a row to: the class names are roles too, the
@@ -299,32 +299,32 @@ export const programModel = (value: unknown): ProgramModel => {
   return Object.freeze({ class: cls as ModelClass, role: role as string, ...(effort === undefined ? {} : { effort: effort as ReasoningEffort }), ...(window === undefined ? {} : { window: window as number }), ...(voice === undefined ? {} : { voice: voice as string }) })
 }
 
-/** The System One wire, the decision contract's standard as the road speaks it (TypeSafe's own endpoint, the router's
+/** The System One wire, the classifier contract's standard as the road speaks it (TypeSafe's own endpoint, the router's
  * decisions endpoint, the open servers that answer the same body): a state, typed questions, typed answers. A noul asks
  * whether a statement holds and answers with its probability; a choice picks one option of a named set and answers with
  * the pick, a distribution over the set and a confidence; a score rates the state on ordered levels and answers with the
  * expected level, a distribution over the levels by index and a confidence. Instructions and criteria are the question's
  * words: they live in the seed like every other prompt, never in code. */
-export type DecisionQuestion =
+export type ClassifierQuestion =
   | Readonly<{ type: "noul"; instructions: string; criteria?: Readonly<{ true?: string; false?: string }> }>
   | Readonly<{ type: "choice"; instructions: string; criteria: Readonly<Record<string, string | null>> }>
   | Readonly<{ type: "score"; instructions: string; criteria: readonly string[] }>
-export type DecisionQuestions = Readonly<Record<string, DecisionQuestion>>
-export type DecisionAnswer =
+export type ClassifierQuestions = Readonly<Record<string, ClassifierQuestion>>
+export type ClassifierAnswer =
   | Readonly<{ type: "noul"; noul: number }>
   | Readonly<{ type: "choice"; choice: string; probabilities: Readonly<Record<string, number>>; confidence: number }>
   | Readonly<{ type: "score"; score: number; probabilities: Readonly<Record<string, number>>; confidence: number }>
-export type DecisionAnswers = Readonly<Record<string, DecisionAnswer>>
-/** The answers and the provider's count of the state's tokens, so the record prices a decision like a generation. */
-export type Decided = Readonly<{ answers: DecisionAnswers; usage?: Usage }>
+export type ClassifierAnswers = Readonly<Record<string, ClassifierAnswer>>
+/** The answers and the provider's count of the state's tokens, so the record prices a classification like a generation. */
+export type Classified = Readonly<{ answers: ClassifierAnswers; usage?: Usage }>
 
-export interface Decision {
-  decide(state: Json, questions: DecisionQuestions, signal?: AbortSignal): Promise<Decided>
+export interface Classifier {
+  classify(state: Json, questions: ClassifierQuestions, signal?: AbortSignal): Promise<Classified>
 }
 
 /** A choice names at most this many options (Jev's cardinality), a score at most this many levels, and two of either. */
-export const DECISION_OPTIONS = 255
-export const DECISION_LEVELS = 10
+export const CLASSIFIER_OPTIONS = 255
+export const CLASSIFIER_LEVELS = 10
 const QUESTION_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/
 const words = (value: unknown, where: string): string => {
   if (typeof value !== "string" || value.trim() === "") throw new Error(`${where}: expected words`)
@@ -332,11 +332,11 @@ const words = (value: unknown, where: string): string => {
 }
 
 /** The questions as data the contract admits: named, typed, each with its words and a bounded set of options. */
-export const decisionQuestions = (value: unknown): DecisionQuestions => {
+export const classifierQuestions = (value: unknown): ClassifierQuestions => {
   if (!isJsonObject(value)) throw new Error("questions: expected a mapping of question name to question")
   const names = Object.keys(value)
   if (names.length === 0) throw new Error("questions: at least one question")
-  const questions: Record<string, DecisionQuestion> = {}
+  const questions: Record<string, ClassifierQuestion> = {}
   for (const name of names) {
     if (!QUESTION_NAME.test(name)) throw new Error(`questions.${name}: a question is named by letters, digits, _ . - and starts with a letter, digit or _`)
     const raw = value[name]
@@ -355,11 +355,11 @@ export const decisionQuestions = (value: unknown): DecisionQuestions => {
     } else if (type === "choice") {
       if (!isJsonObject(criteria)) throw new Error(`questions.${name}.criteria: a choice's criteria map each option to its words or null`)
       const options = Object.keys(criteria)
-      if (options.length < 2 || options.length > DECISION_OPTIONS) throw new Error(`questions.${name}.criteria: 2 to ${DECISION_OPTIONS} options`)
+      if (options.length < 2 || options.length > CLASSIFIER_OPTIONS) throw new Error(`questions.${name}.criteria: 2 to ${CLASSIFIER_OPTIONS} options`)
       for (const option of options) if (criteria[option] !== null) words(criteria[option], `questions.${name}.criteria.${option}`)
       questions[name] = { type, instructions, criteria: criteria as Readonly<Record<string, string | null>> }
     } else if (type === "score") {
-      if (!Array.isArray(criteria) || criteria.length < 2 || criteria.length > DECISION_LEVELS) throw new Error(`questions.${name}.criteria: a score's criteria list 2 to ${DECISION_LEVELS} ordered levels`)
+      if (!Array.isArray(criteria) || criteria.length < 2 || criteria.length > CLASSIFIER_LEVELS) throw new Error(`questions.${name}.criteria: a score's criteria list 2 to ${CLASSIFIER_LEVELS} ordered levels`)
       questions[name] = { type, instructions, criteria: Object.freeze(criteria.map((level, index) => words(level, `questions.${name}.criteria[${index}]`))) }
     } else throw new Error(`questions.${name}.type: noul, choice or score`)
   }
@@ -386,9 +386,9 @@ const distribution = (value: unknown, outcomes: readonly string[], where: string
 /** The answers as the contract admits them, checked against the questions asked: one answer per question of the
  * question's type, a choice among the options asked, a score within the levels asked, every probability a
  * probability. The vendor promises no type errors; the record keeps only what the machine checked. */
-export const decisionAnswers = (questions: DecisionQuestions, value: unknown): DecisionAnswers => {
+export const classifierAnswers = (questions: ClassifierQuestions, value: unknown): ClassifierAnswers => {
   if (!isJsonObject(value)) throw new Error("answers: expected a mapping of question name to answer")
-  const answers: Record<string, DecisionAnswer> = {}
+  const answers: Record<string, ClassifierAnswer> = {}
   for (const [name, question] of Object.entries(questions)) {
     const raw = value[name]
     if (!isJsonObject(raw)) throw new Error(`answers.${name}: no answer`)
@@ -411,18 +411,18 @@ export const decisionAnswers = (questions: DecisionQuestions, value: unknown): D
 }
 
 /** A program that decides, run as a frame: the frame's argument is the state, the program's words are the context
- * beside it, the program's questions are asked of the Decision port, and the answers come back as the frame's one
- * generation, a stop whose text is the answers as JSON with the road's usage. So the record keeps a decision as it
+ * beside it, the program's questions are asked of the Classifier port, and the answers come back as the frame's one
+ * generation, a stop whose text is the answers as JSON with the road's usage. So the record keeps a classification as it
  * keeps a generation, the frame returns the answers as its result, and nothing in the machine's frame path changes:
- * a decision is a frame whose model decides. The window's messages are not sent: a decision reads its argument. */
-export const decisionFrame = (decision: Decision, questions: DecisionQuestions): Model => ({
+ * a classification is a frame whose model classifies. The window's messages are not sent: a classification reads its argument. */
+export const classifierFrame = (decision: Classifier, questions: ClassifierQuestions): Model => ({
   generate: async (context, signal) => {
     let argument: Json = {}
     if (context.argument !== undefined) {
       try { argument = parseJson(context.argument.text, { repair: false }) as Json } catch { argument = context.argument.text }
     }
     const words = context.system.trim()
-    const decided = await decision.decide(words === "" ? argument : { context: words, input: argument }, questions, signal)
-    return { items: [{ kind: "text", text: jsonText(decided.answers) }], finishReason: "stop", ...(decided.usage === undefined ? {} : { usage: decided.usage }) }
+    const classified = await decision.classify(words === "" ? argument : { context: words, input: argument }, questions, signal)
+    return { items: [{ kind: "text", text: jsonText(classified.answers) }], finishReason: "stop", ...(classified.usage === undefined ? {} : { usage: classified.usage }) }
   },
 })

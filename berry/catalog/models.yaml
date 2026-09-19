@@ -95,7 +95,7 @@ models:
   jev:
     provider: openrouter
     wire: typesafe/jev-1.13
-    class: decision
+    class: classifier
     modalities: {input: [text], output: []}
     context: 32000
     price: {input: 0.042, output: 0}
@@ -105,4 +105,4 @@ models:
 roles:
   generation: minimax-m3
   live: gemini-live
-  decision: jev
+  classifier: jev

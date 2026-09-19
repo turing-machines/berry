@@ -326,7 +326,7 @@ export class GeminiLiveSession implements LiveSession {
     if (content?.inputTranscription?.text) {
       // A hearing without a pause, a stream playing or people talking on, is one provider activity for minutes: what
       // is heard is recorded in passages, at a sentence's end or at the bound, so the record, the feed and the silence
-      // a decision measures are current (desktop 2026-09-19: 3 min 42 s of a cast reached the record as one input of
+      // a classifier measures are current (desktop 2026-09-19: 3 min 42 s of a cast reached the record as one input of
       // 3.9 kB after the video was paused, and the line had looked silent all the while). A passage is recorded only
       // when more words have come, the evidence that the hearing goes on, so the hearing's end always holds words
       // of its own and wakes the line.

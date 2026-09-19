@@ -1,13 +1,13 @@
 ---
 name: speaking
-description: Decide whether words the machine holds for a call should be spoken now or wait for a pause in the people's own talk. Call with the held words, what kind of ending they are, the recent exchange on the call and the silence since the last word; the answers say whether to speak now and how urgent the words are.
+description: Classify words the machine holds for a call, whether they should be spoken now or wait for a pause in the people's own talk. Call with the held words, what kind of ending they are, the recent exchange on the call and the silence since the last word; the answers say whether to speak now and how urgent the words are.
 parameters:
   type: object
   additionalProperties: false
   properties:
     id:
       type: string
-      description: The held words' id, so the record holds one decision per ask.
+      description: The held words' id, so the record holds one classification per ask.
     words:
       type: string
       description: What the machine has to say, a task's ending or a summary.
@@ -29,7 +29,7 @@ parameters:
       description: Milliseconds since the last word on the call.
   required: [words, kind, transcript, silence_ms]
 model:
-  class: decision
+  class: classifier
 questions:
   now:
     type: noul

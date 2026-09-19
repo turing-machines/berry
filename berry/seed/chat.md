@@ -1,6 +1,6 @@
 ---
 name: chat
-description: The chat, Berry's conversation with the person, the language program that operates the machine for them; the machine's own programs, compaction, attention, the speaking decision, the summaries, stand beside it by their names, never among its tools.
+description: The chat, Berry's conversation with the person, the language program that operates the machine for them; the machine's own programs, compaction, attention, the speaking classifier, the summaries, stand beside it by their names, never among its tools.
 parameters:
   type: object
   additionalProperties: true

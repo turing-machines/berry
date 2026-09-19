@@ -122,8 +122,8 @@ export type MachineOptions = Readonly<{
   /** Select an ordinary routine from the already imported root closure. */
   /** A program whose organ this machine lacks: withheld from the surface with the words returned. */
   withheld?: (program: Address) => string | undefined
-  /** The machine's own programs, the compaction, attention, the speaking decision, the summaries: their sessions are the host's
-   * decisions and reports, never sessions a model or a person addresses, so no view lists them. */
+  /** The machine's own programs, the compaction, attention, the speaking classifier, the summaries: their sessions are the host's
+   * classifications and reports, never sessions a model or a person addresses, so no view lists them. */
   own?: (program: Address) => boolean
   /** Where a request for work lives: asked at the door of a session program, with the sessions of that program the
    * asking line launched, running or just ended, as candidates; the session the request goes on with, or nothing
@@ -411,9 +411,9 @@ export class Machine {
 
   /** The one view of the machine's sessions, read from the record: each by its identity and program, what it was
    * asked, whether it works or waits, which line launched it and what it is at now. A model reads it in its
-   * observation, a decision program is handed it as state, a client lists it; one reader, so they never differ. Ended
+   * observation, a classifier program is handed it as state, a client lists it; one reader, so they never differ. Ended
    * sessions are left out unless asked for: what has ended is named by its ending, delivered where it belongs. The
-   * machine's own programs, compaction, attention, the speaking decision, the summaries, are never listed. */
+   * machine's own programs, compaction, attention, the speaking classifier, the summaries, are never listed. */
   sessionsView(options: Readonly<{ ended?: boolean }> = {}): readonly SessionView[] {
     const read = eventReader(this.#memory)
     const root = this.#processor.execution(this.head, read)
@@ -426,8 +426,8 @@ export class Machine {
       if (origin.kind !== "origin") continue
       if (this.#own?.(origin.target) === true || this.#withheld?.(origin.target) !== undefined) continue
       let name = "session"
-      // A decision's session is the machine's own by its class: its ending is data for whoever asked, never a line.
-      try { const program = readContextDescriptor(this.#memory, origin.target); if (programClass(program) === "decision") continue; name = program.name } catch { /* A session without a readable program keeps the plain name. */ }
+      // A classification's session is the machine's own by its class: its ending is data for whoever asked, never a line.
+      try { const program = readContextDescriptor(this.#memory, origin.target); if (programClass(program) === "classifier") continue; name = program.name } catch { /* A session without a readable program keeps the plain name. */ }
       let launcher: Address | undefined, launchedBy: string | undefined
       if (origin.parent !== undefined) {
         try { launcher = computationStart(this.#processor.registers(origin.parent)); const parent = read(launcher); if (parent.kind === "origin") launchedBy = readContextDescriptor(this.#memory, parent.target).name } catch { launcher = undefined }
@@ -471,7 +471,7 @@ export class Machine {
   }
 
   launchFrom(invocation: ToolInvocation, target: Address, argument: Address): Promise<Address> {
-    // The decision is asked before the machine's line is taken: a decision takes its time on the wire, and the
+    // The classifier is asked before the machine's line is taken: a classification takes its time on the wire, and the
     // machine's commits do not wait for it.
     return this.#continuationPlan(invocation, target, argument).then(continued => this.#serialize(async () => {
       const identity = computationStart(this.#processor.registers(invocation.request))
@@ -499,7 +499,7 @@ export class Machine {
           this.#observe?.({ kind: "machine.continuation", line: identity.toString(), session: sessid.toString(), ...(sessid.equals(continued.session) ? {} : { continues: continued.session.toString() }), request: continued.request })
           return receipt
         }
-        // The session the decision named is gone: the request is work of its own.
+        // The session the classifier named is gone: the request is work of its own.
       }
       this.#admitSession()
       if (source === undefined || !source.state.tools.some(tool => tool.request.equals(invocation.request) && tool.slot === invocation.slot && tool.tool.equals(invocation.tool) && tool.argument.equals(invocation.argument))) throw new Error("launch requires a pending invocation")
@@ -515,7 +515,7 @@ export class Machine {
 
   /** Whether a request at a session program's door goes on with a session the asking line launched: the candidates
    * are that program's sessions of the line, running first, then the two newest ended; none, or a request that
-   * names what it continues, asks nothing. A decision that fails leaves the request a session of its own. */
+   * names what it continues, asks nothing. A classification that fails leaves the request a session of its own. */
   async #continuationPlan(invocation: ToolInvocation, target: Address, argument: Address): Promise<Readonly<{ session: Address; request: string }> | undefined> {
     let request: string, continues: string | undefined
     try {
@@ -528,7 +528,7 @@ export class Machine {
     try { line = computationStart(this.#processor.registers(invocation.request)); program = readContextDescriptor(this.#memory, target).name } catch { return undefined }
     const own = this.sessionsView({ ended: true }).filter(session => session.name === program && session.launcher?.equals(line) === true)
     if (continues !== undefined) {
-      // The request names the session it goes on with: a running one takes the words at once, no decision asked
+      // The request names the session it goes on with: a running one takes the words at once, no classifier asked
       // (a model told of `continues` for an ended task names a running one too); an ended one goes on as the launch
       // with `continues` always did, its new session reading the old line.
       const spelled = continues.replace(/^sha256:/, "")

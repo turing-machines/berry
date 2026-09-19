@@ -35,7 +35,7 @@ parameters:
         required: [role, text]
   required: [request, task]
 model:
-  class: decision
+  class: classifier
 questions:
   continues:
     type: noul

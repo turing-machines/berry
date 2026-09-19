@@ -12,7 +12,7 @@ import type { EndingContext } from "./ending-context.ts"
 import type { SessionKind } from "../../world/session.ts"
 export type { SessionKind } from "../../world/session.ts"
 
-/** What a session ended with: words, for a program that generates; data, for one that decides. */
+/** What a session ended with: words, for a program that generates; data, for one that classifies. */
 export type Ending = Readonly<{ words?: string; data?: Json }>
 
 /** The world as a session sees it: enough to be launched, to wait, to be read and to be spoken to. */
@@ -26,7 +26,7 @@ export interface Session {
   readonly kind: SessionKind
   /** The program's name in the seed. */
   readonly program: string
-  /** Never listed to a model or a person: the machine's own decisions and summaries. */
+  /** Never listed to a model or a person: the machine's own classifications and summaries. */
   readonly hidden: boolean
   status(): "ready" | "waiting" | "terminal" | undefined
   view(): SessionView | undefined
@@ -45,7 +45,7 @@ export interface Session {
 export abstract class BaseSession implements Session {
   abstract readonly kind: SessionKind
   abstract readonly hidden: boolean
-  /** What the kind does with its ending: the flow's next step, decided by the child, run by the registry once. */
+  /** What the kind does with its ending: the flow's next step, classified by the child, run by the registry once. */
   abstract onEnded(context: EndingContext): Promise<void>
 
   protected readonly memory: Memory
@@ -120,7 +120,7 @@ export abstract class BaseSession implements Session {
     return head === undefined || this.status() !== "terminal" ? undefined : returnedWords(this.memory, head)
   }
 
-  /** What a session's ending is when it is data: its words read as JSON, the answers of a decision. */
+  /** What a session's ending is when it is data: its words read as JSON, the answers of a classification. */
   protected data(): Json | undefined {
     const words = this.words()
     if (words === undefined) return undefined

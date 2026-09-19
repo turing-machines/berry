@@ -6,13 +6,13 @@ import type { Logger } from "../utils/log.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import type { SpeakingAnswer, SpeakingAsk, SpeakingHold, SpeakingPort, HeldDelivery } from "../world/speaking.ts"
 import { voiceCallHistory } from "./voice-call-history.ts"
-import { DecisionSession, noul, score } from "./sessions/decision-session.ts"
+import { ClassificationSession, noul, score } from "./sessions/classification-session.ts"
 import type { SessionWorld } from "./sessions/session.ts"
 import { SESSIONS_VIA } from "./sessions/via.ts"
 export type { SpeakingAnswer, SpeakingAsk, SpeakingHold, SpeakingPort, HeldDelivery } from "../world/speaking.ts"
 
-/** The speaking decision: whether words the machine holds for a call are spoken now, and how long they can wait. */
-export class SpeakingDecision extends DecisionSession<SpeakingAnswer> {
+/** The speaking classification: whether words the machine holds for a call are spoken now, and how long they can wait. */
+export class SpeakingClassification extends ClassificationSession<SpeakingAnswer> {
   parse(answers: Record<string, Json>): SpeakingAnswer | undefined {
     const now = noul(answers, "now"), urgency = score(answers, "urgency")
     return now === undefined || urgency === undefined ? undefined : { now, urgency }
@@ -24,12 +24,12 @@ type FloorWorld = SessionWorld
 type Options = Readonly<{ timeoutMs?: number; tickMs?: number; holdMs?: number; threshold?: number; now?: () => number }>
 type Held = { delivery: HeldDelivery; since: number; lastWordAt: number; head: string | undefined; attempts: number; busy: boolean; again: boolean; timer: ReturnType<typeof setTimeout> | undefined; unsubscribe: () => void }
 
-/** The speaking owner: the seed's speaking program, a program of the decision class the composition withholds from the
+/** The speaking owner: the seed's speaking program, a program of the classifier class the composition withholds from the
  * model, asked by the machine whether words it holds for a call, a task's ending, should be spoken now or wait for a
- * pause in the people's own talk. The chat line has the words already; the call hears them when the speaking decision is free:
+ * pause in the people's own talk. The chat line has the words already; the call hears them when the speaking classifier says the people paused:
  * the decision is asked at once, again whenever a word lands on the call's line, and again as the silence grows, and
  * the words go over the people only when the decision says they cannot wait or the hold has run its bound. A decision
- * that fails gives the speaking decision, never the silence: the person asked for the words. */
+ * that fails speaks the words, never holds them in silence: the person asked for the words. */
 export class Speaking implements SpeakingPort, SpeakingHold {
   readonly #memory: Memory
   readonly #world: () => FloorWorld
@@ -55,7 +55,7 @@ export class Speaking implements SpeakingPort, SpeakingHold {
     this.#now = options.now ?? (() => Date.now())
   }
 
-  /** Whether this machine decides at all: the seed offers the program and the catalog binds a decision row to it. */
+  /** Whether this machine classifies at all: the seed offers the program and the catalog binds a classifier row to it. */
   get offered(): boolean { return this.#target !== undefined && !this.#closed }
   /** The deliveries held now, by id. */
   get holding(): readonly string[] { return [...this.#held.keys()] }
@@ -78,12 +78,12 @@ export class Speaking implements SpeakingPort, SpeakingHold {
     return true
   }
 
-  async decide(ask: SpeakingAsk, signal?: AbortSignal): Promise<SpeakingAnswer | undefined> {
+  async classify(ask: SpeakingAsk, signal?: AbortSignal): Promise<SpeakingAnswer | undefined> {
     if (this.#target === undefined) return undefined
     try {
-      const make = (sessid: Address): SpeakingDecision => new SpeakingDecision(this.#memory, this.#world, sessid, "speaking")
-      const { answers: answer } = await DecisionSession.decide(make, this.#world(), this.#memory, this.#target, { id: ask.id, words: ask.words, kind: ask.kind, transcript: [...ask.transcript], silence_ms: ask.silenceMs }, this.#timeoutMs, signal)
-      this.#logger?.info("speaking.decided", { id: ask.id, silenceMs: ask.silenceMs, ...(answer ?? { failed: true }) })
+      const make = (sessid: Address): SpeakingClassification => new SpeakingClassification(this.#memory, this.#world, sessid, "speaking")
+      const { answers: answer } = await ClassificationSession.classify(make, this.#world(), this.#memory, this.#target, { id: ask.id, words: ask.words, kind: ask.kind, transcript: [...ask.transcript], silence_ms: ask.silenceMs }, this.#timeoutMs, signal)
+      this.#logger?.info("speaking.classified", { id: ask.id, silenceMs: ask.silenceMs, ...(answer ?? { failed: true }) })
       return answer
     } catch (error) {
       this.#logger?.warn("speaking.failed", { id: ask.id, error: errorMessage(error) })
@@ -116,10 +116,10 @@ export class Speaking implements SpeakingPort, SpeakingHold {
         const silenceMs = Math.max(0, now - held.lastWordAt)
         held.attempts += 1
         const lines = voiceCallHistory(this.#memory, head, () => false).messages.slice(-12).map(line => ({ role: line.role, text: line.text }))
-        const answer = await this.decide({ id: `${held.delivery.id}#${held.attempts}`, words: held.delivery.words, kind: held.delivery.kind, transcript: lines, silenceMs })
+        const answer = await this.classify({ id: `${held.delivery.id}#${held.attempts}`, words: held.delivery.words, kind: held.delivery.kind, transcript: lines, silenceMs })
         if (this.#closed || !this.#held.has(held.delivery.id)) return
         const heldMs = this.#now() - held.since
-        const reason = answer === undefined ? "the decision failed" : answer.now >= this.#threshold ? "the speaking decision is free" : answer.urgency >= 2.5 ? "the words cannot wait" : heldMs >= this.#holdMs ? "the hold ran its bound" : undefined
+        const reason = answer === undefined ? "the decision failed" : answer.now >= this.#threshold ? "the people paused" : answer.urgency >= 2.5 ? "the words cannot wait" : heldMs >= this.#holdMs ? "the hold ran its bound" : undefined
         if (reason !== undefined) {
           await this.#speak(held, reason, heldMs)
           return

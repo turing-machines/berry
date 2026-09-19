@@ -11,7 +11,7 @@ import { RecordedValues } from "../../world/recorded-values.ts"
 import type { SessionEnding } from "../media-sessions.ts"
 import { ChatSession } from "./chat-session.ts"
 import type { EndingContext } from "./ending-context.ts"
-import { DecisionSession } from "./decision-session.ts"
+import { ClassificationSession } from "./classification-session.ts"
 import { programOf, type BaseSession, type SessionKind, type SessionWorld } from "./session.ts"
 import { SummarySession } from "./summary-session.ts"
 import { TaskSession } from "./task-session.ts"
@@ -23,10 +23,10 @@ import type { Json } from "../../utils/json.ts"
 export type RegistryPrograms = Readonly<{ chat: string; voice: string; summaries: Readonly<{ voice?: Address; recording?: Address }> }>
 type Options = Readonly<{ speaking?: SpeakingHold; logger?: Logger; now?: () => string }>
 
-/** A decision session of no owner's own: the registry reads any decision's answers as data. */
-class AnyDecision extends DecisionSession<Record<string, Json>> {
+/** A classification session of no owner's own: the registry reads any classification's answers as data. */
+class AnyClassification extends ClassificationSession<Record<string, Json>> {
   parse(answers: Record<string, Json>): Record<string, Json> { return answers }
-  async onEnded(): Promise<void> { /* A decision's ending is its asker's to read. */ }
+  async onEnded(): Promise<void> { /* A classification's ending is its asker's to read. */ }
 }
 
 /** One law for every session's ending, and one place that knows what kind a session is: the registry maps a
@@ -68,7 +68,7 @@ export class SessionRegistry implements EndingContext {
   kindOfProgram(target: Address): SessionKind {
     const descriptor = contextDescriptorAt(this.#memory, target)
     if (descriptor === undefined) return "task"
-    if (programClass(descriptor) === "decision") return "decision"
+    if (programClass(descriptor) === "classifier") return "classification"
     if (descriptor.name === this.#programs.chat) return "chat"
     if (descriptor.name === this.#programs.voice) return "voice"
     if (descriptor.name === "recording-summary" || descriptor.name === "voice-summary") return "summary"
@@ -83,7 +83,7 @@ export class SessionRegistry implements EndingContext {
   /** Whether a program's sessions are the machine's own, never listed to a model or a person. */
   hidden(target: Address): boolean {
     const kind = this.kindOfProgram(target)
-    return kind === "summary" || kind === "decision"
+    return kind === "summary" || kind === "classification"
   }
 
   /** The session a computation is, typed by its program. */
@@ -95,7 +95,7 @@ export class SessionRegistry implements EndingContext {
       case "chat": return new ChatSession(this.#memory, world, sessid, program.name)
       case "voice": return new VoiceCallSession(this.#memory, world, sessid, program.name)
       case "summary": return new SummarySession(this.#memory, world, sessid, program.name)
-      case "decision": return new AnyDecision(this.#memory, world, sessid, program.name)
+      case "classification": return new AnyClassification(this.#memory, world, sessid, program.name)
       case "task": return new TaskSession(this.#memory, world, sessid, program.name)
     }
   }

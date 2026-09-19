@@ -142,14 +142,14 @@ test("a program that declares itself a session runs as one however it is invoked
   assert.equal(f.turns.filter(turn => turn.name === "chat").length, 2, "the chat went on without waiting for the task")
 })
 
-test("a task launched from a call ends while the people talk: the chat has the words at once, the call hears them when the speaking decision decides the people paused", { timeout: 15_000 }, async t => {
+test("a task launched from a call ends while the people talk: the chat has the words at once, the call hears them when the speaking classifier says the people paused", { timeout: 15_000 }, async t => {
   let f!: Awaited<ReturnType<typeof scenario>>
   const asks: number[] = []
   f = await scenario(turn => {
     if (turn.name === "chat") return ScriptedModel.say("Chat answer")
     if (turn.name === "speaking") {
-      // The decision as the script plays it: the people paused once nobody has spoken for most of a second.
-      // The ask is the frame's argument, as a decision frame reads it: the context's argument, JSON text.
+      // The classifier as the script plays it: the people paused once nobody has spoken for most of a second.
+      // The ask is the frame's argument, as a classifier frame reads it: the context's argument, JSON text.
       const ask = parseJson(turn.context.argument?.text ?? "{}") as { silence_ms?: number } | null
       const silence = ask?.silence_ms ?? 0
       asks.push(silence)
@@ -196,7 +196,7 @@ test("a task launched from a call ends while the people talk: the chat has the w
   assert.equal(f.delivered().length, 1, "the chat got it once")
   const floors = f.world.sessions().slice(1).filter(session => { const origin = readEventKind(f, session.sessid); return origin === "speaking" })
   assert.ok(floors.length >= 2, "every ask is a session of the record, ended with its answers as data")
-  assert.ok(!f.world.sessionsView({ ended: true }).some(session => session.name === "speaking"), "the machine's own decisions are never in the view")
+  assert.ok(!f.world.sessionsView({ ended: true }).some(session => session.name === "speaking"), "the machine's own classifications are never in the view")
   await f.hangUp(call)
   await f.settled()
 })
@@ -221,7 +221,7 @@ test("the machine continues a request at the task's door: words that go on with 
       return ScriptedModel.say("Underway")
     }
     if (turn.name === "continuation") {
-      // The decision as the script plays it: the same subject goes on, another subject does not.
+      // The classifier as the script plays it: the same subject goes on, another subject does not.
       const ask = parseJson(turn.context.argument?.text ?? "{}") as { request?: string; task?: { request?: string } } | null
       asks.push(`${ask?.request ?? ""} @ ${ask?.task?.request ?? ""}`)
       const flights = /flights/i.test(ask?.task?.request ?? "") && !/Porto/.test(ask?.request ?? "")

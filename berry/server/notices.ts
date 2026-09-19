@@ -59,8 +59,8 @@ export class Notices {
   readonly #world: Pick<World, "head" | "read">
   constructor(world: Pick<World, "head" | "read">) { this.#world = world }
 
-  /** With an attention port and nobody looking, every notice of the page is decided once, by the reply it names:
-   * how urgent, whether to interrupt; a decision that fails or takes too long leaves the notice as it always was. */
+  /** With an attention port and nobody looking, every notice of the page is classified once, by the reply it names:
+   * how urgent, whether to interrupt; a classification that fails or takes too long leaves the notice as it always was. */
   async page(head: Address, since: Address | undefined, attended: boolean, attention?: AttentionPort, signal?: AbortSignal): Promise<NoticesPage> {
     // Only a `since` on the current line names replies after it; a fresh or reset client starts from the head. The
     // page is the feed's own window from that event on, the event itself read again and left out here.
@@ -82,7 +82,7 @@ export class Notices {
     if (attention !== undefined && !attended && shown.length > 0) {
       await Promise.all(asks.filter(ask => ask.at >= offset).map(async ask => {
         const notice = shown[ask.at - offset]!
-        const loudness = await attention.decide({ id: notice.id, reply: notice.body, kind: ask.kind, recent: ask.recent }, signal)
+        const loudness = await attention.classify({ id: notice.id, reply: notice.body, kind: ask.kind, recent: ask.recent }, signal)
         if (loudness !== undefined) shown[ask.at - offset] = { ...notice, urgency: loudness.urgency, interrupt: loudness.interrupt }
       }))
     }

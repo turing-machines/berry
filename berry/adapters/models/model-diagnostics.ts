@@ -1,6 +1,6 @@
 import { Logger, type WireRecord, type WireSink } from "../../utils/log.ts"
 import { errorMessage } from "../../utils/errors.cjs"
-import type { Context, Decided, Generation } from "../../model.ts"
+import type { Context, Classified, Generation } from "../../model.ts"
 import { contextInstructions } from "../../model.ts"
 
 type Options = Readonly<{
@@ -109,10 +109,10 @@ export const observeGeneration = async (
   }
 }
 
-type DecisionOptions = Readonly<{
+type ClassificationOptions = Readonly<{
   provider: string
   model: string
-  /** The frame's request the decision serves, when one does; the wire files the exchange under it. */
+  /** The frame's request the classification serves, when one does; the wire files the exchange under it. */
   request?: string
   questions: number
   stateBytes: number
@@ -122,24 +122,24 @@ type DecisionOptions = Readonly<{
   signal?: AbortSignal
 }>
 
-/** One decision, observed as a generation is: the call's size in, the road's identity and count out, every attempt's
- * transport in between, so a fold reads decisions and generations from the same lines. */
-export const observeDecision = async (
-  options: DecisionOptions,
-  run: (fetch: typeof globalThis.fetch, log: Logger) => Promise<Readonly<{ id?: string | undefined; decided: Decided }>>,
-): Promise<Decided> => {
+/** One classification, observed as a generation is: the call's size in, the road's identity and count out, every attempt's
+ * transport in between, so a fold reads classifications and generations from the same lines. */
+export const observeClassification = async (
+  options: ClassificationOptions,
+  run: (fetch: typeof globalThis.fetch, log: Logger) => Promise<Readonly<{ id?: string | undefined; classified: Classified }>>,
+): Promise<Classified> => {
   const log = (options.log ?? Logger.silent("model")).with({ provider: options.provider, model: options.model })
   const started = performance.now()
   let attempts = 0
-  log.debug("model.decide.begin", { questions: options.questions, stateBytes: options.stateBytes })
-  const fetch = observedFetch(options, { provider: options.provider, model: options.model, request: options.request ?? "decision", turn: options.questions }, log, () => ++attempts)
+  log.debug("model.classify.begin", { questions: options.questions, stateBytes: options.stateBytes })
+  const fetch = observedFetch(options, { provider: options.provider, model: options.model, request: options.request ?? "classification", turn: options.questions }, log, () => ++attempts)
   try {
-    const { id, decided } = await run(fetch, log)
-    log.info("model.decide.end", () => ({ ms: performance.now() - started, attempts, ...(id === undefined ? {} : { decisionId: id }), answers: Object.keys(decided.answers).length,
-      ...(decided.usage === undefined ? {} : { usage: { inputTokens: decided.usage.input, outputTokens: decided.usage.output } }) }))
-    return decided
+    const { id, classified } = await run(fetch, log)
+    log.info("model.classify.end", () => ({ ms: performance.now() - started, attempts, ...(id === undefined ? {} : { classificationId: id }), answers: Object.keys(classified.answers).length,
+      ...(classified.usage === undefined ? {} : { usage: { inputTokens: classified.usage.input, outputTokens: classified.usage.output } }) }))
+    return classified
   } catch (error) {
-    log[options.signal?.aborted === true ? "info" : "warn"](options.signal?.aborted === true ? "model.decide.cancelled" : "model.decide.failed", { ms: performance.now() - started, attempts, ...modelError(error) })
+    log[options.signal?.aborted === true ? "info" : "warn"](options.signal?.aborted === true ? "model.classify.cancelled" : "model.classify.failed", { ms: performance.now() - started, attempts, ...modelError(error) })
     throw error
   }
 }

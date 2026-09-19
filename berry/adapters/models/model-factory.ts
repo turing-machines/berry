@@ -1,6 +1,6 @@
 import type { Logger, WireSink } from "../../utils/log.ts"
 import type { ModelCatalog } from "./model-catalog.ts"
-import type { Model, ReasoningEffort, LiveOptions, LiveSession, Decision } from "../../model.ts"
+import type { Model, ReasoningEffort, LiveOptions, LiveSession, Classifier } from "../../model.ts"
 import { ResponsesModel } from "./responses/responses-model.ts"
 import { AnthropicModel } from "./anthropic/anthropic-model.ts"
 import { ModelScheduler } from "./model-scheduler.ts"
@@ -9,7 +9,7 @@ import { MiMoResponsesDialect } from "./xiaomi/mimo-responses.ts"
 import { OpenAIRealtimeSession } from "./openai/realtime-session.ts"
 import { GeminiLiveSession } from "./gemini/live-session.ts"
 import { RemoteLiveSession } from "./remote/live-session.ts"
-import { DecisionModel } from "./systemone/decision-model.ts"
+import { ClassifierModel } from "./systemone/classifier-model.ts"
 
 export type ModelFactoryOptions = Readonly<{
   catalog: ModelCatalog
@@ -37,7 +37,7 @@ export class ModelFactory {
 
   create(name: string, overrides?: Readonly<{ maxOutput?: number; reasoningEffort?: ReasoningEffort; reasoningWall?: number }>): Model {
     const entry = this.#options.catalog.entry(name)
-    if (entry.class === "decision") throw new Error(`model ${name} decides and does not generate: open it with ModelFactory.decide`)
+    if (entry.class === "classifier") throw new Error(`model ${name} classifies and does not generate: open it with ModelFactory.classify`)
     if (entry.class === "live") throw new Error(`model ${name} requires a live session`)
     if (entry.provider.protocol === "gemini") throw new Error("Gemini requires the live adapter")
     if (entry.provider.protocol === "berry") throw new Error("Berry remote protocol requires a live session")
@@ -74,16 +74,16 @@ export class ModelFactory {
     return scheduler === undefined ? model : { generate: (context, signal, options) => scheduler.generate(model, context, signal, options) }
   }
 
-  /** A decision row as the Decision port: the System One wire on the router's decisions road, or on a gateway's own
-   * base URL. Decisions are one exchange each and light, so the generation scheduler does not queue them. */
-  decide(name: string): Decision {
+  /** A classifier row as the Classifier port: the System One wire on the router's decisions road, or on a gateway's own
+   * base URL. Classifications are one exchange each and light, so the generation scheduler does not queue them. */
+  classify(name: string): Classifier {
     const entry = this.#options.catalog.entry(name)
-    if (entry.class !== "decision") throw new Error(`model ${name} generates and does not decide: open it with ModelFactory.create`)
+    if (entry.class !== "classifier") throw new Error(`model ${name} generates and does not classify: open it with ModelFactory.create`)
     if (entry.provider.protocol !== "openrouter") throw new Error(`model ${name}: the decisions road rides the router`)
     const authority = this.#options.authority(name)
     const key = authority.environment[entry.provider.authEnv]
     if (!key) throw new Error(`model ${name}: set ${entry.provider.authEnv}`)
-    return new DecisionModel({
+    return new ClassifierModel({
       provider: "openrouter", key, model: entry.wire,
       ...(entry.provider.baseUrl === undefined ? {} : { endpoint: entry.provider.baseUrl }),
       maxRequestBytes: this.#options.maxRequestBytes, maxAttempts: this.#options.maxAttempts, timeoutMs: this.#options.timeoutMs,
@@ -96,7 +96,7 @@ export class ModelFactory {
 
   openLive(name: string, options: LiveOptions, overrides?: Readonly<{ maxOutput?: number }>): Promise<LiveSession> {
     const entry = this.#options.catalog.entry(name)
-    if (entry.class === "decision") throw new Error(`model ${name} decides and does not generate: open it with ModelFactory.decide`)
+    if (entry.class === "classifier") throw new Error(`model ${name} classifies and does not generate: open it with ModelFactory.classify`)
     if (entry.class !== "live") throw new Error(`model ${name} does not support live interaction`)
     const key = this.#options.authority(name).environment[entry.provider.authEnv]
     if (!key) throw new Error(`model ${name}: set ${entry.provider.authEnv}`)

@@ -1,7 +1,7 @@
 import { decodeJson, encodeJson, isJsonObject, jsonObject } from "../utils/json.ts"
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import { decisionQuestions, programModel, type DecisionQuestions, type ProgramModel, type ToolDefinition } from "../model.ts"
+import { classifierQuestions, programModel, type ClassifierQuestions, type ProgramModel, type ToolDefinition } from "../model.ts"
 import { decodeText } from "./text.ts"
 import { schemaDefinition } from "../utils/schema.ts"
 import type { Json } from "../utils/json.ts"
@@ -23,9 +23,9 @@ export type ContextDescriptor = ToolDefinition & Readonly<{
  * call on it being a launch whose receipt names the session, since the program's nature is the program's to declare
  * and not the caller's verb to get right (MiniMax 2026-09-18: told to launch the task, it called it). `model` says
  * which class of model its frames run on and by which role the catalog binds the row, generation by its own name
- * when the block is absent, the language's own law; a program of the decision class carries `questions`, the ones
+ * when the block is absent, the language's own law; a program of the classifier class carries `questions`, the ones
  * its frame asks over its argument as the state, and has no tools and is no session. */
-export type ContextPolicy = Readonly<{ effects?: "memory"; wait?: true; returns?: Json; session?: true; model?: ProgramModel; questions?: DecisionQuestions }>
+export type ContextPolicy = Readonly<{ effects?: "memory"; wait?: true; returns?: Json; session?: true; model?: ProgramModel; questions?: ClassifierQuestions }>
 
 /** The class a program runs on, generation when it says nothing. */
 export const programClass = (policy: Pick<ContextPolicy, "model">): ProgramModel["class"] => policy.model?.class ?? "generation"
@@ -36,11 +36,11 @@ export const contextPolicy = (value: Readonly<Record<string, unknown>>): Context
   if (value.returns !== undefined) schemaDefinition(value.returns as Json, "returns")
   if (value.session !== undefined && value.session !== true) throw new Error("session must be true when specified")
   const model = value.model === undefined ? undefined : programModel(value.model)
-  const questions = value.questions === undefined ? undefined : decisionQuestions(value.questions)
+  const questions = value.questions === undefined ? undefined : classifierQuestions(value.questions)
   const cls = model?.class ?? "generation"
-  if (cls === "decision" && questions === undefined) throw new Error("a program of the decision class asks questions: name them under questions")
-  if (cls !== "decision" && questions !== undefined) throw new Error("a program with questions is of the decision class: say model: {class: decision}")
-  if (cls === "decision" && value.session === true) throw new Error("a program that decides is no session: the decision class and session exclude each other")
+  if (cls === "classifier" && questions === undefined) throw new Error("a program of the classifier class asks questions: name them under questions")
+  if (cls !== "classifier" && questions !== undefined) throw new Error("a program with questions is of the classifier class: say model: {class: classifier}")
+  if (cls === "classifier" && value.session === true) throw new Error("a program that classifies is no session: the classifier class and session exclude each other")
   return { ...(value.session === true ? { session: true as const } : {}), ...(value.effects === undefined ? {} : { effects: "memory" as const }), ...(value.wait === true ? { wait: true as const } : {}), ...(value.returns === undefined ? {} : { returns: value.returns as Json }), ...(model === undefined ? {} : { model }), ...(questions === undefined ? {} : { questions }) }
 }
 

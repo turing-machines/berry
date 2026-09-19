@@ -11,7 +11,7 @@ import { Modalities, REASONING_EFFORTS, ADDRESS_FORMATS, MODEL_CLASSES, ROLE_NAM
  * with its upstream pins), anthropic (the Messages API, direct), gemini and
  * berry (live sessions). A row's class is what it is for, one axis: generation,
  * the default, writes the window's next turn; live hears and speaks in duplex on
- * a direct endpoint; decision answers typed questions over a state with
+ * a direct endpoint; classifier answers typed questions over a state with
  * probabilities and writes no text (the System One wire, on the router's
  * decisions road), so it has no output cap, no reasoning, no presentation and
  * one host. The roles section binds names to rows: a class name is the
@@ -35,7 +35,7 @@ type ModelEntry = Readonly<{
   provider: Provider
   wire: string
   class: ModelClass
-  /** The output ceiling in the model's tokens; 0 for a decision row, which writes no output tokens. */
+  /** The output ceiling in the model's tokens; 0 for a classifier row, which writes no output tokens. */
   maxOutput: number
   price?: Price
   /** The model's context length in its own tokens, when the catalog names it: the capacity of its window. */
@@ -131,18 +131,18 @@ const parseCatalog = (text: string): Parsed => {
     const wire = held["wire"]
     if (typeof wire !== "string" || wire === "") refuse(`models.${name}.wire`, "the model id the wire understands")
     if (held["interaction"] !== undefined) refuse(`models.${name}.interaction`, "retired: say class: live")
-    if (held["contract"] !== undefined) refuse(`models.${name}.contract`, "retired: say class: decision")
+    if (held["contract"] !== undefined) refuse(`models.${name}.contract`, "retired: say class: classifier")
     const cls = held["class"] ?? "generation"
     if (!(MODEL_CLASSES as readonly unknown[]).includes(cls)) refuse(`models.${name}.class`, `expected ${MODEL_CLASSES.join(", ")}`)
-    const decides = cls === "decision"
-    if (decides) {
-      if ((provider as Provider).protocol !== "openrouter") refuse(`models.${name}.class`, "a decision row rides the router's decisions road (the openrouter protocol)")
+    const classifies = cls === "classifier"
+    if (classifies) {
+      if ((provider as Provider).protocol !== "openrouter") refuse(`models.${name}.class`, "a classifier row rides the router's decisions road (the openrouter protocol)")
       for (const field of ["max_output", "reasoning_effort", "reasoning_floor", "address_format", "upstream"]) {
-        if (held[field] !== undefined) refuse(`models.${name}.${field}`, "a decision row writes no output tokens, reasons in no effort, presents no window and has one host: omit it")
+        if (held[field] !== undefined) refuse(`models.${name}.${field}`, "a classifier row writes no output tokens, reasons in no effort, presents no window and has one host: omit it")
       }
-      if (held["context"] === undefined) refuse(`models.${name}.context`, "a decision row names the window its state fits")
+      if (held["context"] === undefined) refuse(`models.${name}.context`, "a classifier row names the window its state fits")
     }
-    const maxOutput = decides ? 0 : positiveInteger(`models.${name}.max_output`, held["max_output"])
+    const maxOutput = classifies ? 0 : positiveInteger(`models.${name}.max_output`, held["max_output"])
     const context = held["context"] === undefined ? undefined : positiveInteger(`models.${name}.context`, held["context"])
     const reasoningEffort = held["reasoning_effort"]
     if (reasoningEffort !== undefined && !(REASONING_EFFORTS as readonly unknown[]).includes(reasoningEffort)) {
@@ -161,8 +161,8 @@ const parseCatalog = (text: string): Parsed => {
     let modalities: Modalities
     try { modalities = new Modalities(held["modalities"]) }
     catch (error) { refuse(`models.${name}.modalities`, String(error)) }
-    if (decides) {
-      if (!modalities!.input.includes("text") || modalities!.output.length !== 0) refuse(`models.${name}.modalities`, "a decision row reads text (its state) and writes decisions, not media: output: []")
+    if (classifies) {
+      if (!modalities!.input.includes("text") || modalities!.output.length !== 0) refuse(`models.${name}.modalities`, "a classifier row reads text (its state) and writes classifications, not media: output: []")
     } else if (!modalities!.input.length || !modalities!.output.length) refuse(`models.${name}.modalities`, "input and output must be non-empty")
     if (cls === "live" && ((provider as Provider).protocol === "openrouter" || (provider as Provider).protocol === "anthropic" || !modalities!.input.includes("audio") || !modalities!.output.includes("audio"))) {
       refuse(`models.${name}.class`, "live requires a direct endpoint and audio input/output")
@@ -219,7 +219,7 @@ export class ModelCatalog {
 
   /** A catalog projected by another version of the software, a Cloud newer than the Desktop's runtime: a row this
    * parser cannot read is dropped with its reason, and so is a role that named it, instead of refusing the whole
-   * catalog and the boot with it (desktop 2026-09-18: a decision row without max_output stopped an older runtime at
+   * catalog and the boot with it (desktop 2026-09-18: a classifier row without max_output stopped an older runtime at
    * load-package). The rows that stand are the law as ever; what was dropped is said, never silent. */
   static fromProjection(text: string, dropped?: (row: string, reason: string) => void): ModelCatalog {
     const root: unknown = parse(text)

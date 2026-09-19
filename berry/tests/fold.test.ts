@@ -10,8 +10,8 @@ import { edgeSet } from "../memory/block.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Address } from "../memory/address.ts"
-import { decisionFrame, type Context, type Decision } from "../model.ts"
-import { AlgorithmicCompaction, DecisionCompaction, SummaryCompaction } from "../processor/compaction.ts"
+import { classifierFrame, type Context, type Classifier } from "../model.ts"
+import { AlgorithmicCompaction, ClassifierCompaction, SummaryCompaction } from "../processor/compaction.ts"
 import { isObservation } from "../processor/compile.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
@@ -86,7 +86,7 @@ test("the rule alone folds older big results to their heads under pressure, writ
   assert.ok(words(contexts[contexts.length - 2]!).length < 30_000)
 })
 
-test("a decision model asked the seed's fold questions keeps what still matters verbatim, folds the rest, and folds its own answers; the ladder tries it before the rule and the summary", { timeout: 20_000 }, async () => {
+test("a classifier asked the seed's fold questions keeps what still matters verbatim, folds the rest, and folds its own answers; the ladder tries it before the rule and the summary", { timeout: 20_000 }, async () => {
   const memory = volatileMemory()
   // The compaction programs are the machine's own, compiled by their names as roots of their own, never from the chat.
   const source = readSource(new URL("../seed", import.meta.url).pathname)
@@ -98,7 +98,7 @@ test("a decision model asked the seed's fold questions keeps what still matters 
   const root = descriptor(memory, "root", [fold, compact])
   const { addresses, argument, reel: loads } = reel(memory, 1)
   const asked: Array<{ state: unknown }> = []
-  const decision: Decision = { decide: async (state, questions) => {
+  const decision: Classifier = { classify: async (state, questions) => {
     asked.push({ state })
     assert.deepEqual(Object.keys(questions).sort(), ["call_matters", "result_verbatim"])
     const candidate = (state as { input: { candidate: { result: { head: string } } } }).input.candidate
@@ -110,9 +110,9 @@ test("a decision model asked the seed's fold questions keeps what still matters 
   const parents: Context[] = []
   const observed: string[] = []
   const machine = new Machine({ memory, heads: new VolatileHead(), ...options, contextBytes: 30_000,
-    compactors: () => [new DecisionCompaction(fold, { keepRecent: 1, minBytes: 1000, head: 40, batch: 12, threshold: 0.5 }, [compact]), new AlgorithmicCompaction({ keepRecent: 1, minBytes: 1000, head: 40 }, [compact], [fold]), new SummaryCompaction(compact)],
+    compactors: () => [new ClassifierCompaction(fold, { keepRecent: 1, minBytes: 1000, head: 40, batch: 12, threshold: 0.5 }, [compact]), new AlgorithmicCompaction({ keepRecent: 1, minBytes: 1000, head: 40 }, [compact], [fold]), new SummaryCompaction(compact)],
     observe: event => { if (event.kind === "machine.fold") observed.push(`fold:${event.by}`); if (event.kind === "machine.compaction.start") observed.push(`start:${event.by}`) },
-    model: target => target.equals(fold) ? decisionFrame(decision, program.questions!) : ({ generate: async context => {
+    model: target => target.equals(fold) ? classifierFrame(decision, program.questions!) : ({ generate: async context => {
       if (systemOf(context) !== "root") { summaries += 1; return ScriptedModel.say("a note") }
       parents.push(context)
       return scripted.generate(context)
@@ -120,17 +120,17 @@ test("a decision model asked the seed's fold questions keeps what still matters 
   await machine.start(exportBundle(memory, root), argument)
   await machine.run(40)
   assert.equal(machine.status, "terminal")
-  assert.ok(asked.length >= 2, "the decision model was asked once per candidate")
+  assert.ok(asked.length >= 2, "the classifier was asked once per candidate")
   const state = asked[0]!.state as { context: string; input: { goal: string; recent: unknown[]; candidate: { call: string; tool: string; result: { head: string; bytes: number }; age: number } } }
   assert.match(state.context, /offered for folding/)
   assert.equal(state.input.candidate.tool, "load")
   assert.ok(state.input.candidate.result.bytes >= BIG)
-  const folds = machine.trace().events.flatMap(({ event }) => event.kind === "fold" && event.by === "decision" ? [event] : [])
-  assert.ok(folds.length >= 1, "the decision's fold stands in the record")
+  const folds = machine.trace().events.flatMap(({ event }) => event.kind === "fold" && event.by === "classifier" ? [event] : [])
+  assert.ok(folds.length >= 1, "the classifier's fold stands in the record")
   assert.ok(folds.some(event => event.entries.some(entry => entry.head === 40)), "a result the model let go folds to its head, since its call still matters")
   assert.ok(folds.every(event => event.entries.some(entry => entry.head === 0)), "every fold folds the answers themselves")
-  assert.equal(observed[0], "start:decision", "the ladder asks the decision model first")
-  assert.ok(observed.indexOf("fold:decision") < (observed.indexOf("start:summary") === -1 ? Infinity : observed.indexOf("start:summary")), "the summary, the dearest rung, comes after the decision's fold when it comes at all")
+  assert.equal(observed[0], "start:classifier", "the ladder asks the classifier first")
+  assert.ok(observed.indexOf("fold:classifier") < (observed.indexOf("start:summary") === -1 ? Infinity : observed.indexOf("start:summary")), "the summary, the dearest rung, comes after the decision's fold when it comes at all")
   const seen = parents.map(words).find(text => /Result folded to its first 40 characters/.test(text))
   assert.ok(seen !== undefined, "the parent saw a folded result")
   assert.match(seen!, /KEEP B{1000,}/, "the result the model kept stands whole")
@@ -141,7 +141,7 @@ test("a decision model asked the seed's fold questions keeps what still matters 
   const batch = machine.trace().events.find(({ event }) => event.kind === "output" && event.source === "machine")
   assert.ok(batch !== undefined && batch.event.kind === "output" && batch.event.items.length >= 2, "the candidates were asked in one batch")
   const answer = machine.trace().events.find(({ event }) => event.kind === "return" && event.usage?.model === "typesafe/jev-1.13")
-  assert.ok(answer !== undefined, "a decision is a return with the road's usage, priced as a generation is")
+  assert.ok(answer !== undefined, "a classification is a return with the road's usage, priced as a generation is")
   const value = answer!.event.kind === "return" ? decodeJson(memory.get(answer!.event.value)!.data()) : undefined
   assert.ok(value !== undefined)
 })

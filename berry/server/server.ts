@@ -79,13 +79,13 @@ type RuntimePort = Readonly<{
   media?: MediaPeers
   /** Whether a session launched on this target is the host's own routine, whose words it delivers to the feed: no chip
    * and no listing for it. */
-  /** The kind of session a program runs as; a kind no client lists (a summary, a decision) is not listed. */
+  /** The kind of session a program runs as; a kind no client lists (a summary, a classification) is not listed. */
   sessionKind?(target: Address): SessionKind
   /** Whether the composition can transcribe a microphone into a recording; absent means as `startRecording` says. */
   recordingOffered?: boolean
   /** What the machine's generations have cost, and the budget they stand under. */
   usage?(): UsagePage
-  /** How loudly a reply the person has not seen should reach them, decided once per reply by the seed's attention program. */
+  /** How loudly a reply the person has not seen should reach them, classified once per reply by the seed's attention program. */
   attention?: AttentionPort
 }> & Partial<VoiceCallHost> & Partial<RecordingHost>
 
@@ -764,8 +764,8 @@ export class BerryServer {
       if (origin.kind !== "origin") throw new Error("session sessid must name its origin")
       // The kind is the registry's law where a runtime stands; a world alone knows its chat and its call by name.
       const kind = this.#options.runtime?.sessionKind?.(origin.target) ?? (index === 0 ? "chat" : callName !== undefined && session.name === callName ? "voice" : "task")
-      // The machine's own sessions, summaries and decisions, are no session of the person's: their words reach the feed as the host's publication.
-      if (kind === "summary" || kind === "decision") return []
+      // The machine's own sessions, summaries and classifications, are no session of the person's: their words reach the feed as the host's publication.
+      if (kind === "summary" || kind === "classification") return []
       return [{ sessid: session.sessid.toString(), head: session.head.toString(), name: session.name, kind, status: session.status, busy: session.busy,
         ...(session.request === undefined ? {} : { title: session.request.slice(0, 80) }), ...sessionSpan(memory, session.head) }]
     })

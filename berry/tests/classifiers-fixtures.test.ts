@@ -2,10 +2,10 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
-import { FIXTURES, checkFixture, decisionPrograms, judge, readFixture } from "../scripts/decisions-eval.ts"
+import { FIXTURES, checkFixture, classifierPrograms, judge, readFixture } from "../scripts/classifiers-eval.ts"
 
-test("every decision program of the seed has a fixture of invented examples that fits its parameters and asks only its questions", () => {
-  const programs = decisionPrograms()
+test("every classifier program of the seed has a fixture of invented examples that fits its parameters and asks only its questions", () => {
+  const programs = classifierPrograms()
   assert.deepEqual([...programs.keys()].sort(), ["attention", "compact-fold", "continuation", "speaking"])
   for (const [name, program] of programs) {
     if (name === "compact-fold") { assert.ok(!existsSync(join(FIXTURES, "compact-fold.json")), "compact-fold is proved by the compaction tests and the ladder; its candidates are the record's"); continue }

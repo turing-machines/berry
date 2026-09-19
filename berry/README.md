@@ -483,7 +483,7 @@ program. A program declares the model it runs on under `model:`: its `class`,
 `generation` unless said, its `role`, the class unless said, and what it asks
 of the class within the row's own ceilings, an `effort` or a working `window`
 for generation, a `voice` for live; it names no provider and no wire, the
-catalog binds the role to a row. A program of the decision class carries
+catalog binds the role to a row. A program of the classifier class carries
 `questions:`, the ones its frame asks of the bound row over its argument as the
 state, with its words as the context, and returns the answers, one generation,
 no tools, no session; the questions' words live in the seed like every other
@@ -940,14 +940,14 @@ A row's `class` names what it is for, one axis: `generation`, the default,
 writes the window's next turn through the `Model` port, the whole family of
 language models; `live` hears and speaks in duplex through `LiveSession`, on a
 direct endpoint with audio in and out, never offered as an ordinary chat model;
-`decision` answers typed questions over a state with calibrated probabilities
+`classifier` answers typed questions over a state with calibrated probabilities
 and writes no text, the System One wire (TypeSafe's Jev, the router's decisions
 road, the open servers that answer the same body), opened through
-`ModelFactory.decide` as the `Decision` port. A noul asks whether a statement
+`ModelFactory.classify` as the `Classifier` port. A noul asks whether a statement
 holds and answers its probability; a choice picks one option of a named set and
 answers the pick, a distribution and a confidence; a score rates the state on
 ordered levels and answers the expected level with a distribution by index. A
-decision row reads text, declares `output: []`, names its `context` and its
+classifier row reads text, declares `output: []`, names its `context` and its
 price (output tokens cost nothing) and carries no output cap, effort,
 presentation or pin. The catalog's `roles:` bind names to rows: a class name is
 the default row of its class, checked to be of that class, and any other name
@@ -955,24 +955,24 @@ is a program's own binding; a class with exactly one row needs no name, a class
 with several and no name has no default, since an order is not a choice.
 `BERRY_MODEL` and `BERRY_MODEL_<ROLE>` override a binding for one run. The
 example catalog's `jev` row and its `roles` are the shape; `eval:catalog`
-proves a decision row with the `decide` probe, four questions over a state
+proves a classifier row with the `classify` probe, four questions over a state
 built around the nonce, judged by the state's own facts.
 
 Compaction is one law with three mechanisms; `BERRY_COMPACTION` composes them:
-`decision`, the default while the decision road is proved, folds by the
+`classifier`, the default while the classifier road is proved, folds by the
 seed's `compact-fold` program and summarizes only at the wall; `ladder` is the
 three dearest last; `summary` is the summary alone. In the ladder the
-seed's `compact-fold` program asks the catalog's decision row, once per older result,
+seed's `compact-fold` program asks the catalog's classifier row, once per older result,
 whether the call still matters and whether its text must still stand verbatim,
 and the answers fold what may go to its first lines and its address (`load`
 reads the whole back); then the rule alone folds every older result above
 `BERRY_FOLD_BYTES` (2048) to `BERRY_FOLD_HEAD` characters (300), keeping the
 newest `BERRY_FOLD_KEEP` generations (6); then the `compact-summary` routine writes the
 summary and the base moves. A fold is an event of the record, never a rewrite;
-`BERRY_FOLD_BATCH` (12) candidates are decided per round at `BERRY_FOLD_THRESHOLD`
-(0.5), and a machine without a decision row skips the first rung.
+`BERRY_FOLD_BATCH` (12) candidates are classified per round at `BERRY_FOLD_THRESHOLD`
+(0.5), and a machine without a classifier row skips the first rung.
 
-The seed's own decisions are programs of the decision class: `compact-fold` folds the
+The machine's own classifications are programs of the classifier class: `compact-fold` folds the
 window's older results, `attention` says how loudly words the person has not
 seen should reach them, `speaking` says whether words held for a call are spoken
 now, and `continuation` says whether a request for work goes on with a task the same
@@ -985,15 +985,15 @@ machine alone. Attention runs when a
 client asks for its notices while nobody is looking: once per reply, as a
 session of its own off the chat line, its ending data and never words, the
 record its only memory, so a second client or a restart reads the same
-decision; the notice carries `urgency` and `interrupt`, and a client under 0.5
+classification; the notice carries `urgency` and `interrupt`, and a client under 0.5
 shows it silently. `speaking` runs when a task launched from a call ends while the
-call stands: the chat gets the words at once, and the call hears them when the
-speaking decides the people paused (`composition/speaking.ts` holds the delivery,
+call stands: the chat gets the words at once, and the call hears them when
+`speaking` says the people paused (`composition/speaking.ts` holds the delivery,
 asks the program at once, again at every word on the call's line and every
 `BERRY_SPEAKING_TICK_MS`, 4 s, and delivers when `speak` reaches
 `BERRY_SPEAKING_THRESHOLD`, 0.5, when `urgency` says the words cannot wait, or
-when the hold has run `BERRY_SPEAKING_HOLD_MS`, 90 s; a decision that runs past
-`BERRY_SPEAKING_DECIDE_MS`, 25 s, or fails gives the speaking decision, never the silence). The voice program itself stays silent on talk not
+when the hold has run `BERRY_SPEAKING_HOLD_MS`, 90 s; a classification that runs past
+`BERRY_SPEAKING_CLASSIFY_MS`, 25 s, or fails speaks the words, never holds them in silence). The voice program itself stays silent on talk not
 addressed to it, which the live row's proactive audio honours at no cost
 (`gemini-3.8-live`; `scripts/live-speaking-probe.ts` is the probe of that road).
 The sessions a model sees are one view, `Machine.sessionsView`
@@ -1002,8 +1002,8 @@ The sessions a model sees are one view, `Machine.sessionsView`
 for input, idle), `mine` when the observing line launched it or `launchedBy`
 otherwise, and `doing`, its newest words or the tools its newest step called.
 The observation carries it every step, the server's `/sessions` lists it
-(ended sessions included, for the feed), and a decision program is handed it
-as state; ended sessions and the machine's own decisions are never in a
+(ended sessions included, for the feed), and a classifier program is handed it
+as state; ended sessions and the machine's own classifications are never in a
 model's view, since an ending names its session where it is delivered.
 `continuation` is asked by the machine at the task's door (`Machine.launchFrom`): when
 the line that calls `task` has tasks of its own running or just ended, each is
@@ -1013,12 +1013,12 @@ above `BERRY_CONTINUATION_THRESHOLD`, 0.7, takes the request as words on its lin
 argument names it), the receipt says `continued`, and none means a task of its
 own. The model decides that a request is work and says what; the machine
 decides where it lives, since a model told to send a refinement to a session
-started a new task instead. The decision is asked before the machine's line is
-taken, bounded by `BERRY_CONTINUATION_DECIDE_MS`, 20 s, and a decision that fails
+started a new task instead. The classifier is asked before the machine's line is
+taken, bounded by `BERRY_CONTINUATION_CLASSIFY_MS`, 20 s, and a classification that fails
 leaves the request a task of its own; a request that names `continues` asks
 nothing: a running session so named takes the words at once, an ended one goes
-on as the launch with `continues` always did. `eval:decisions` proves each against its fixture of invented examples
-(`tests/fixtures/decisions/<name>.json`, states within the program's parameters
+on as the launch with `continues` always did. `eval:classifiers` proves each against its fixture of invented examples
+(`tests/fixtures/classifiers/<name>.json`, states within the program's parameters
 and bounds on its answers) on the row the catalog binds to its role; name
 programs to narrow it, `--runs` for repetitions. A fixture is checked against
 its program before any model is asked.

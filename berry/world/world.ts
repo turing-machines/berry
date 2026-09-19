@@ -104,7 +104,7 @@ export class World {
   execution(identity?: Address) { return this.#machine.execution(identity) }
   observe(identity?: Address) { return this.#machine.observe(identity) }
   sessions() { return this.#machine.sessions() }
-  /** The one view of the sessions, as the machine reads it for its models, its decisions and its clients. */
+  /** The one view of the sessions, as the machine reads it for its models, its classifiers and its clients. */
   sessionsView(options: Readonly<{ ended?: boolean }> = {}) { return this.#machine.sessionsView(options) }
   /** The computation a head of the record belongs to. */
   identityOf(head: Address): Address { return this.#machine.identityOf(head) }

@@ -5,7 +5,7 @@ import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { parseSourceBlock } from "../compiler/source-format.ts"
 import { compileSeed } from "../composition/seed.ts"
 import { importBundle } from "../memory/bundle.ts"
-import { decisionFrame, type Decided, type Decision, type DecisionQuestions } from "../model.ts"
+import { classifierFrame, type Classified, type Classifier, type ClassifierQuestions } from "../model.ts"
 import { contextDescriptorData, readContextDescriptor, routinesOf } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { Processor } from "../processor/processor.ts"
@@ -23,7 +23,7 @@ parameters:
     message: {type: string}
   required: [message]
 model:
-  class: decision
+  class: classifier
 questions:
   urgent:
     type: noul
@@ -40,27 +40,27 @@ questions:
 Support messages arrive from paying customers; a duplicate charge is a billing matter.
 `
 
-const answers: Decided["answers"] = {
+const answers: Classified["answers"] = {
   urgent: { type: "noul", noul: 0.93 },
   team: { type: "choice", choice: "billing", probabilities: { billing: 0.97, technical: 0.03 }, confidence: 0.95 },
   mood: { type: "score", score: 1.4, probabilities: { "0": 0.1, "1": 0.4, "2": 0.5 }, confidence: 0.4 },
 }
 
-test("a program that decides is a seed definition: its questions are its frontmatter, it calls no tools and is no session", () => {
+test("a program that classifies is a seed definition: its questions are its frontmatter, it calls no tools and is no session", () => {
   const [source] = parseSourceBlock(triage, "triage.md")
   assert.deepEqual(Object.keys(source!.questions!), ["urgent", "team", "mood"])
   assert.equal(source!.questions!["team"]!.type, "choice")
   assert.deepEqual(source!.tools, [])
-  assert.throws(() => parseSourceBlock(triage.replace("questions:", "tools: [load]\nquestions:"), "triage.md"), /the decision class and tools exclude each other/)
-  assert.throws(() => parseSourceBlock(triage.replace("questions:", "session: true\nquestions:"), "triage.md"), /the decision class and session exclude each other/)
+  assert.throws(() => parseSourceBlock(triage.replace("questions:", "tools: [load]\nquestions:"), "triage.md"), /the classifier class and tools exclude each other/)
+  assert.throws(() => parseSourceBlock(triage.replace("questions:", "session: true\nquestions:"), "triage.md"), /the classifier class and session exclude each other/)
   assert.throws(() => parseSourceBlock(triage.replace("type: noul", "type: guess"), "triage.md"), /noul, choice or score/)
-  assert.throws(() => parseSourceBlock(triage.replace("model:\n  class: decision\n", ""), "triage.md"), /say model: \{class: decision\}/, "the class is declared, never inferred from the questions")
-  assert.throws(() => parseSourceBlock(triage.replace("  class: decision\n", "  class: generation\n"), "triage.md"), /is of the decision class/)
-  assert.throws(() => parseSourceBlock(triage.replace("  class: decision\n", "  class: decision\n  effort: low\n"), "triage.md"), /effort: a parameter of generation/)
-  assert.throws(() => parseSourceBlock(triage.replace("  class: decision\n", "  class: decision\n  role: bad role\n"), "triage.md"), /model\.role/)
-  const bound = parseSourceBlock(triage.replace("  class: decision\n", "  class: decision\n  role: triage\n"), "triage.md")[0]!
-  assert.deepEqual(bound.model, { class: "decision", role: "triage" })
-  assert.deepEqual(source!.model, { class: "decision", role: "decision" }, "the role is the class unless said otherwise")
+  assert.throws(() => parseSourceBlock(triage.replace("model:\n  class: classifier\n", ""), "triage.md"), /say model: \{class: classifier\}/, "the class is declared, never inferred from the questions")
+  assert.throws(() => parseSourceBlock(triage.replace("  class: classifier\n", "  class: generation\n"), "triage.md"), /is of the classifier class/)
+  assert.throws(() => parseSourceBlock(triage.replace("  class: classifier\n", "  class: classifier\n  effort: low\n"), "triage.md"), /effort: a parameter of generation/)
+  assert.throws(() => parseSourceBlock(triage.replace("  class: classifier\n", "  class: classifier\n  role: bad role\n"), "triage.md"), /model\.role/)
+  const bound = parseSourceBlock(triage.replace("  class: classifier\n", "  class: classifier\n  role: triage\n"), "triage.md")[0]!
+  assert.deepEqual(bound.model, { class: "classifier", role: "triage" })
+  assert.deepEqual(source!.model, { class: "classifier", role: "classifier" }, "the role is the class unless said otherwise")
   const memory = volatileMemory()
   const system = memory.append(new TextEncoder().encode(source!.body), [])
   const address = memory.append(contextDescriptorData(source!, 0), [system])
@@ -69,14 +69,14 @@ test("a program that decides is a seed definition: its questions are its frontma
 })
 
 test("a decision frame's model asks the program's questions over the frame's argument with the program's words as context, and the answers are its one generation", async () => {
-  const asked: Array<{ state: unknown; questions: DecisionQuestions }> = []
-  const decision: Decision = { decide: async (state, questions) => { asked.push({ state, questions }); return { answers, usage: { input: 412, output: 85, model: "typesafe/jev-1.13" } } } }
+  const asked: Array<{ state: unknown; questions: ClassifierQuestions }> = []
+  const decision: Classifier = { classify: async (state, questions) => { asked.push({ state, questions }); return { answers, usage: { input: 412, output: 85, model: "typesafe/jev-1.13" } } } }
   const [source] = parseSourceBlock(triage, "triage.md")
-  const model = decisionFrame(decision, source!.questions!)
+  const model = classifierFrame(decision, source!.questions!)
   const generation = await model.generate({ request: "r", system: source!.body, argument: { address: "a", text: JSON.stringify({ message: "Charged twice for order A-104." }), notice: "argument" }, messages: [], tools: [], addresses: [] })
   assert.deepEqual(asked[0], { state: { context: source!.body.trim(), input: { message: "Charged twice for order A-104." } }, questions: source!.questions })
   assert.deepEqual(generation, { items: [{ kind: "text", text: jsonText(answers) }], finishReason: "stop", usage: { input: 412, output: 85, model: "typesafe/jev-1.13" } }, "the answers as canonical JSON, the record's one spelling")
-  const bare = await decisionFrame(decision, source!.questions!).generate({ request: "r", system: "  ", argument: { address: "a", text: "not json", notice: "argument" }, messages: [], tools: [], addresses: [] })
+  const bare = await classifierFrame(decision, source!.questions!).generate({ request: "r", system: "  ", argument: { address: "a", text: "not json", notice: "argument" }, messages: [], tools: [], addresses: [] })
   assert.deepEqual(asked[1]!.state, "not json", "words that are not JSON are the state as they stand; no words, no context wrapper")
   assert.equal(bare.finishReason, "stop")
 })
@@ -96,14 +96,14 @@ Route support messages by calling triage.
   const routine = routinesOf(memory, shell).find(address => readContextDescriptor(memory, address).name === "triage")!
   const program = readContextDescriptor(memory, routine)
   assert.deepEqual(Object.keys(program.questions!).sort(), ["mood", "team", "urgent"], "the questions ride the record canonically")
-  const decision: Decision = { decide: async () => ({ answers, usage: { input: 412, output: 85, model: "typesafe/jev-1.13" } }) }
+  const decision: Classifier = { classify: async () => ({ answers, usage: { input: 412, output: 85, model: "typesafe/jev-1.13" } }) }
   const processor = new Processor(memory, { resultBytes: 8192 })
   let caller = processor.origin(root, appendValue(memory, {}))
   caller = processor.step(processor.state(caller), ScriptedModel.call("triage", { message: "Charged twice for order A-104." }))
   const child = processor.state(caller).children[0]!.head
   const compiled = processor.compile(child)
   assert.match(compiled.argument!.text, /Charged twice/)
-  const generation = await decisionFrame(decision, program.questions!).generate(compiled)
+  const generation = await classifierFrame(decision, program.questions!).generate(compiled)
   const returned = processor.step(processor.state(child), generation)
   const event = readEvent(memory, returned)
   assert.equal(event.kind, "return", "one generation, the answers, and the frame returns")
