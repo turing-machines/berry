@@ -148,10 +148,11 @@ export class GeminiLiveSession implements LiveSession {
       if (this.#wire === undefined) await this.#reconnect(context)
       this.#assertOpen()
       const config = this.#context.configuration(context, this.#options.voice ?? "Aoede", this.#options.maxOutput)
-      if (this.#context.reconfigured(config) || (!this.#queued && !this.#context.contains(context, this.#epoch, this.#awaitingCalls))) {
-        this.#emit({ kind: "cut" })
+      const reconfigured = this.#context.reconfigured(config)
+      if (reconfigured || (!this.#queued && !this.#context.contains(context, this.#epoch, this.#awaitingCalls))) {
+        this.#cut(reconfigured ? "reconfigured" : "context_diverged")
         this.#queued = undefined
-        await this.#connect(context)
+        await this.#connect(context, reconfigured ? "reconfigured" : "context_diverged")
       } else if (this.#context.moved(context)) this.#context.resync(context)
       this.#assertOpen()
       const tail = this.#context.tail(context, this.#epoch, this.#heard)
@@ -160,9 +161,9 @@ export class GeminiLiveSession implements LiveSession {
         // work must be delivered on the next admission, not lost behind it.
         if (tail.turns.length || tail.responses.length) {
           this.#context.reset(config)
-          this.#emit({ kind: "cut" })
+          this.#cut("machine_work_behind_provider_turn")
           this.#queued = undefined
-          await this.#connect(context)
+          await this.#connect(context, "machine_work_behind_provider_turn")
           return await this.#request(context)
         }
         const result = this.#queued
@@ -192,6 +193,7 @@ export class GeminiLiveSession implements LiveSession {
     if (!writes && !this.#automatic && !this.#dirty) return Promise.resolve({ items: [], finishReason: "yield" })
     return new Promise<Generation>((resolve, reject) => {
       this.#pending = { resolve, reject }
+      this.#trace("dispatch", { turns: tail.turns.length, responses: responses.length, automatic: this.#automatic, dirty: this.#dirty })
       try {
         this.#input!.write(tail.turns, responses)
         if (responses.length) this.#awaitingCalls = []
@@ -221,7 +223,7 @@ export class GeminiLiveSession implements LiveSession {
     const pending = this.#pending
     this.#pending = undefined
     this.#queued = undefined
-    this.#emit({ kind: "cut" })
+    this.#cut(`recover: ${error.message.slice(0, 160)}`)
     pending?.reject(error)
     if (this.#recovery === undefined) this.#recovery = { since: performance.now(), attempt: 0, timer: undefined, error }
     else this.#recovery.error = error
@@ -244,7 +246,8 @@ export class GeminiLiveSession implements LiveSession {
   /** How long a lost provider connection is retried before the session ends: well past one setup timeout. */
   #recoveryMs(): number { return Math.max(10_000, this.#options.timeoutMs * 4) }
 
-  async #connect(context: Context): Promise<void> {
+  async #connect(context: Context, reason = "open"): Promise<void> {
+    this.#trace("connect", { reason, messages: context.messages.length })
     this.#flushUsage()
     this.#lastContext = context
     const epoch = randomUUID()
@@ -305,7 +308,18 @@ export class GeminiLiveSession implements LiveSession {
       this.#cancelled.add(id)
     }
     const content = event.serverContent
+    if (event.goAway) this.#trace("go_away", { timeLeft: String(event.goAway.timeLeft ?? "") })
+    if (event.toolCall?.functionCalls?.length) this.#trace("tool_call", { calls: event.toolCall.functionCalls.map(call => String(call.name ?? "?")), saidChars: this.#outputText.length })
+    if (event.toolCallCancellation?.ids?.length) this.#trace("tool_call_cancelled", { ids: event.toolCallCancellation.ids.length })
+    if (content?.generationComplete) this.#trace("generation_complete", { saidChars: this.#outputText.length, audioMs: Math.round(this.#bytes / 48) })
     if (content?.turnComplete) {
+      // The provider's own word for why the turn ended stands in the log: a turn that stops mid-sentence is read
+      // from it, with how much was said and how much sound was still to play.
+      this.#trace("turn_complete", { reason: String(content.turnCompleteReason ?? ""), waitingForInput: content.waitingForInput === true, saidChars: this.#outputText.length,
+        audioMs: Math.round(this.#bytes / 48), playoutLeftMs: Math.max(0, Math.round(this.#playoutUntil - performance.now())), interrupted: this.#interrupted, pending: this.#pending !== undefined,
+        ...(this.#usage === undefined ? {} : { outputTokens: this.#usage.output, inputTokens: this.#usage.input, cap: this.#options.maxOutput,
+          // The provider ends a turn at its cap mid-word and names no reason: the count says it.
+          capped: this.#usage.output >= this.#options.maxOutput * 0.8 }) })
       this.#playoutUntil = 0
       // A tool batch settles a Processor generation before the provider turn
       // ends. Only the native boundary closes its financial usage snapshot.
@@ -314,6 +328,7 @@ export class GeminiLiveSession implements LiveSession {
       if (this.#ended) return
     }
     if (content?.interrupted) {
+      const playoutLeft = this.#playoutUntil - performance.now()
       this.#playoutUntil = 0
       this.#responseActivity?.()
       // The cut belongs to the turn that was speaking: the one in progress when it has produced output, or produces
@@ -321,7 +336,7 @@ export class GeminiLiveSession implements LiveSession {
       // inherit (desktop 2026-09-18: an owner's interruption of the last answer left the next turn empty).
       const speaking = this.#dirty || Boolean(content.modelTurn?.parts?.length || content.outputTranscription?.text || event.toolCall?.functionCalls?.length)
       if (speaking) this.#interrupted = true
-      this.#emit({ kind: "cut" })
+      this.#cut("provider_interrupted", { speaking, saidChars: this.#outputText.length, audioMs: Math.round(this.#bytes / 48), playoutLeftMs: Math.max(0, Math.round(playoutLeft)) })
     }
     if (content?.inputTranscription?.text) {
       // A hearing without a pause, a stream playing or people talking on, is one provider activity for minutes: what
@@ -387,7 +402,8 @@ export class GeminiLiveSession implements LiveSession {
     // Words the record refuses (a barrier, a closing call) are dropped, never a hangup: the provider keeps its own
     // context of what was said and the session keeps listening.
     let address: string
-    try { address = await this.#options.onInput(text, passage ? { passage: true } : undefined) } catch { this.#dropped += 1; return }
+    this.#trace("heard", { chars: text.length, passage })
+    try { address = await this.#options.onInput(text, passage ? { passage: true } : undefined) } catch { this.#dropped += 1; this.#trace("heard_dropped", { chars: text.length }); return }
     if (this.#ended) throw this.#ended
     if (!address || this.#heard.has(address)) throw new Error("Gemini speech ingress must return a unique input-event address")
     if (this.#heard.size >= 2048) throw new Error("Gemini speech context bound exceeded")
@@ -441,6 +457,10 @@ export class GeminiLiveSession implements LiveSession {
     if (event) this.#options.onEvent(event)
   }
   #emit(event: LiveEvent): void { if (!this.#ended) this.#options.onEvent(event) }
+  /** For the log alone: an observer that fails never touches the session. */
+  #trace(event: string, data: Readonly<Record<string, Json>> = {}): void { try { this.#emit({ kind: "trace", event, data: { turn: this.#turn, ...data } }) } catch { /* The log is no part of the call. */ } }
+  /** The listener's sound is cut, and the log says why: the provider heard the person, the session was rebuilt, or it failed. */
+  #cut(reason: string, data: Readonly<Record<string, Json>> = {}): void { this.#trace("cut", { reason, ...data }); this.#emit({ kind: "cut" }) }
 
   #end(cause?: unknown): void {
     if (this.#ended) return

@@ -514,3 +514,29 @@ test("a root that sends to caller before anyone messaged it is told what would w
   assert.match(refusal()!, /Find flights from Berlin to Lisbon this Friday/, "with what it was asked")
   assert.match(refusal()!, /asked with task/, "and says the road a refinement takes")
 })
+
+test("on a call the routing classification has a bound of its own: a classifier that runs past it leaves the request a task of its own, and the receipt is not held for it", { timeout: 15_000 }, async t => {
+  let f!: Awaited<ReturnType<typeof scenario>>
+  f = await scenario(turn => {
+    if (turn.name === "chat") return ScriptedModel.say("Chat")
+    if (turn.name === "voice") {
+      const heard = words(turn.context)
+      if (/Only morning/.test(heard) && !/asked-morning/.test(heard)) return ScriptedModel.call("task", { request: "Only morning departures, please. asked-morning" })
+      if (/flights/.test(heard) && launched(turn.context).length === 0) return f.launch("Find flights to Lisbon this Friday")
+      return parked
+    }
+    // A classifier that would route the words into the task, but answers after the call's bound has run out.
+    if (turn.name === "routing") return new Promise(resolve => setTimeout(() => resolve(ScriptedModel.say(JSON.stringify({ route: { type: "choice", choice: "first", probabilities: { first: 0.95, new: 0.05 }, confidence: 0.95 } }))), 1500)) as never
+    return parked
+  }, { routing: { timeoutMs: 10_000, liveTimeoutMs: 150, live: () => true } })
+  t.after(() => f.close())
+  const call = await f.startCall({ conversation: {} })
+  await f.world.acceptTo(call, [{ kind: "text", text: "Find me flights to Lisbon this Friday." }])
+  await until(() => f.world.sessionsView().some(session => session.name === "task"), 6000)
+  const began = performance.now()
+  await f.world.acceptTo(call, [{ kind: "text", text: "Only morning departures, please." }])
+  await until(() => f.world.sessionsView({ ended: true }).filter(session => session.name === "task").length === 2, 6000)
+  assert.ok(performance.now() - began < 1200, `the receipt came within the call's bound, not the classifier's time: ${Math.round(performance.now() - began)} ms`)
+  assert.equal(f.trace.filter(event => event.kind === "machine.routing").length, 0, "nothing was routed: the request is a task of its own")
+  await f.hangUp(call)
+})

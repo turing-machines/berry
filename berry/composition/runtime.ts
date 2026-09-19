@@ -524,13 +524,21 @@ class Runtime {
       redact: this.redactor,
     })
     this.liveModelNames = this.#factory.openLive === undefined ? [] : catalog.names("live")
+    // The live session's own trace goes to the log and no further: why a sound was cut, why a session was rebuilt, how
+    // the provider ended a turn. A call that sounded wrong is read from these lines (desktop 2026-09-19: an answer
+    // stopped mid-word and a line was said twice, and the log held neither cause).
+    const live = this.logger.channel("voice")
     this.#calls = new VoiceCalls(memory, this.world, voice, this.#factory.openLive === undefined ? undefined : {
-      openLive: (name, options) => this.#factory.openLive!(name, options),
+      openLive: (name, options) => this.#factory.openLive!(name, { ...options, onEvent: event => {
+        if (event.kind === "trace") { live.info(`voice.live.${event.event}`, event.data); return }
+        options.onEvent(event)
+      } }),
     })
     // The speaking stands where the seed has the program and the catalog binds a classifier row to it: a call hears a
     // task's ending when the people pause, the machine asking, never the model.
     this.routing = new Routing(memory, () => this.world, own.routing !== undefined && !this.#withheld.has(own.routing.toString()) ? own.routing : undefined, this.logger.channel("routing"),
-      { threshold: Number(this.environment.get("BERRY_ROUTING_THRESHOLD") ?? "0.7"), timeoutMs: this.environment.integer("BERRY_ROUTING_CLASSIFY_MS", 20_000) })
+      { threshold: Number(this.environment.get("BERRY_ROUTING_THRESHOLD") ?? "0.7"), timeoutMs: this.environment.integer("BERRY_ROUTING_CLASSIFY_MS", 20_000),
+        liveTimeoutMs: this.environment.integer("BERRY_ROUTING_CALL_CLASSIFY_MS", 2500), live: line => this.#registry.kindOf(line) === "voice" })
     this.speaking = new Speaking(memory, () => this.world, own.speaking !== undefined && !this.#withheld.has(own.speaking.toString()) ? own.speaking : undefined, this.logger.channel("speaking"),
       // The classification's own bound is wide: the road rate-limits and retries (desktop 2026-09-18: a 429 held the first
       // ask 20 s), and a classification that runs out speaks the words, so a tight bound only speaks over the people.

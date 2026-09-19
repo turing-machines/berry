@@ -76,7 +76,7 @@ const SPEAKING_QUESTIONS: Readonly<Record<string, Json>> = {
 
 /** A machine with the three programs of the doctrine, chat, voice and task, each a session when it runs, the message
  * and launch tools, and the sessions owner delivering every ending; the script plays every model. */
-export async function scenario(script: Script, options: Readonly<{ maxSteps?: number; maxSessions?: number; inputTimeoutMs?: number; now?: () => string; speaking?: Readonly<{ tickMs?: number; holdMs?: number; timeoutMs?: number }>; routing?: Readonly<{ threshold?: number; timeoutMs?: number }> }> = {}) {
+export async function scenario(script: Script, options: Readonly<{ maxSteps?: number; maxSessions?: number; inputTimeoutMs?: number; now?: () => string; speaking?: Readonly<{ tickMs?: number; holdMs?: number; timeoutMs?: number }>; routing?: Readonly<{ threshold?: number; timeoutMs?: number; liveTimeoutMs?: number; live?: (line: Address) => boolean }> }> = {}) {
   const memory = volatileMemory(), heads = new VolatileHead()
   const tools = [toolDefinitionAddress(memory, SEND_DEFINITION), toolDefinitionAddress(memory, INTERRUPT_DEFINITION)]
   const descriptor = (name: string, others: readonly Address[] = [], parameters: Readonly<Record<string, Json>> = { type: "object" }, session = false, questions?: Readonly<Record<string, Json>>) => {

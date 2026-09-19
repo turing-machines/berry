@@ -9,7 +9,9 @@ import { voiceCallHistory } from "./voice-call-history.ts"
 import { ClassificationSession } from "./sessions/classification-session.ts"
 import type { SessionWorld } from "./sessions/session.ts"
 
-type Options = Readonly<{ timeoutMs?: number; threshold?: number }>
+/** `live` says whether the asking line is a voice call: there a receipt that takes seconds is heard, so the
+ * classification has a bound of its own. */
+type Options = Readonly<{ timeoutMs?: number; liveTimeoutMs?: number; threshold?: number; live?: (line: Address) => boolean }>
 /** The slots a task stands under in one ask, as the seed's routing program names them; `new` is work of its own. */
 export const ROUTE_SLOTS = ["first", "second", "third", "fourth"] as const
 export const ROUTE_NEW = "new"
@@ -41,6 +43,8 @@ export class Routing {
   readonly #target: Address | undefined
   readonly #logger: Logger | undefined
   readonly #timeoutMs: number
+  readonly #liveTimeoutMs: number
+  readonly #live: ((line: Address) => boolean) | undefined
   readonly #threshold: number
 
   constructor(memory: Memory, world: () => SessionWorld, target: Address | undefined, logger?: Logger, options: Options = {}) {
@@ -49,6 +53,11 @@ export class Routing {
     this.#target = target
     this.#logger = logger
     this.#timeoutMs = options.timeoutMs ?? 20_000
+    // On a call the task's receipt waits for this classification, and the voice that has said "on it" says it again
+    // when the receipt is late (live probe 2026-09-19: no repeat at 0 and 2.5 s, a repeat every time at 7 s, the
+    // road's own spike that day). A classification that runs past the bound leaves the request a task of its own.
+    this.#liveTimeoutMs = options.liveTimeoutMs ?? 2500
+    this.#live = options.live
     this.#threshold = options.threshold ?? 0.7
   }
 
@@ -82,11 +91,13 @@ export class Routing {
         // told from one about another by these, and a task's subject moves with the refinements it took.
         ...(candidate.holds === undefined ? {} : { holds: [...candidate.holds] }), ...(candidate.heard === undefined ? {} : { heard: [...candidate.heard] }) }))
       const state = { request: ask.request, tasks, recent: this.#recent(ask.line).map(line => ({ ...line })) }
-      const { answers } = await ClassificationSession.classify(make, this.#world(), this.#memory, this.#target, state, this.#timeoutMs)
+      const bound = this.#live?.(ask.line) === true ? Math.min(this.#liveTimeoutMs, this.#timeoutMs) : this.#timeoutMs
+      const began = performance.now()
+      const { answers } = await ClassificationSession.classify(make, this.#world(), this.#memory, this.#target, state, bound)
       // The ask stands in the log whole, as the classifier read it: a wrong route is read from what it was given.
       this.#logger?.info("routing.classified", { candidates: tasks.length, request: ask.request.slice(0, 200), tasks: tasks.map(task => ({ slot: task.slot, status: task.status, request: ("request" in task ? String(task.request) : "").slice(0, 120), doing: ("doing" in task ? String(task.doing) : "").slice(0, 120),
           ...("holds" in task ? { holds: task.holds } : {}), ...("heard" in task ? { heard: task.heard } : {}) })),
-        recent: state.recent.length, ...(answers === undefined ? { failed: true } : { route: answers.route, probabilities: answers.probabilities }) })
+        recent: state.recent.length, ms: Math.round(performance.now() - began), boundMs: bound, ...(answers === undefined ? { failed: true } : { route: answers.route, probabilities: answers.probabilities }) })
       return answers
     } catch (error) {
       this.#logger?.warn("routing.failed", { error: errorMessage(error) })

@@ -118,3 +118,15 @@ test("a session says what it is at in a person's words, and how it ended once it
   assert.equal(sessionStanding({ status: "terminal", busy: false }, "Ended · 2:10"), "Ended · 2:10")
   assert.equal(sessionStanding({ status: "terminal", busy: false, cancelled: true }, "Ended · 0:40"), "Stopped", "an interrupted session never reads as one that ended with a result")
 })
+
+test("a call's transcript shows every word Berry said, beside a tool call too, where a chat keeps such words out as the step's note", () => {
+  const messages: WireConversation["messages"] = [
+    { id: "asked", role: "user", content: [{ kind: "text", text: "Find the news about agents." }] },
+    { id: "spoken", role: "assistant", content: [{ kind: "text", text: "Looking for the news." }], calls: [call("1", "task")] },
+    result("1", JSON.stringify({ sessid: "sha256:aa" })),
+    { id: "silent", role: "assistant", content: [] },
+    { id: "answer", role: "assistant", content: [{ kind: "text", text: "Here is what came back." }] },
+  ]
+  assert.deepEqual(feedRows(messages).map(row => row.id), ["asked", "answer"], "a chat's feed keeps words beside a call out")
+  assert.deepEqual(feedRows(messages, new Date(), true).map(row => row.id), ["asked", "spoken", "answer"], "a call's transcript shows what was said aloud, and never an empty turn or a receipt")
+})

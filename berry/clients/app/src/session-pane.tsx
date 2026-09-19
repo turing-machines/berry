@@ -27,7 +27,7 @@ export function SessionPane({ server, sessid, onContent }: Readonly<{ server: st
           <Text style={styles.stopText}>Stop</Text>
         </Pressable>}
       </View>}
-      <ChatPane machine={machine} readOnly stream={works} session={sessid}
+      <ChatPane machine={machine} readOnly stream={works} spoken={session?.kind === "voice"} session={sessid}
         onMedia={(entries, index) => onContent({ kind: "media", entries, index })}
         onScreen={address => onContent({ kind: "screen", address, server })}
         onSession={sessid => onContent({ kind: "session", sessid, server })} />

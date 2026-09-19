@@ -193,7 +193,7 @@ test("a dropped live wire is redialed with a fresh paid operation and the call c
     assert.equal(answer.items[0]?.kind === "text" ? answer.items[0].text : undefined, "answer 2")
     assert.equal(operations.length, 2)
     assert.notEqual(operations[0], operations[1], "a redial is a fresh operation, never a replay of a paid one")
-    assert.deepEqual(events.filter(kind => kind !== "usage"), ["cut"], "the listener hears a cut, never an end")
+    assert.deepEqual(events.filter(kind => kind !== "usage"), ["trace", "cut"], "the listener hears a cut, never an end, and the log says the wire was redialed")
     client.close()
   } finally { await host.close() }
 })

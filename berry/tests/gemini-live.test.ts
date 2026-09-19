@@ -655,3 +655,41 @@ test("a live child uses Processor send, yields without polling and hangs up with
   assert.ok(machine.trace().events.some(({ event }) => event.kind === "input" && event.source === "machine"))
 })
 
+
+test("an ordinary call, heard words, a spoken line with a tool call, its receipt, a silent turn, the next words, cuts no sound and rebuilds no session", { timeout: 9000 }, async t => {
+  const tool = { name: "task", description: "Work for the person.", parameters: { type: "object", additionalProperties: false, required: ["request"], properties: { request: { type: "string" } } } }
+  const f = await fixture(t, context([], [tool as never]))
+  const session = await f.opening
+  await session.generate(context([], [tool as never]))
+  const audio = { inlineData: { mimeType: "audio/pcm;rate=24000", data: "AQACAA==" } }
+  // The person asks; the voice says it is underway and calls the task in one turn.
+  f.send({ serverContent: { inputTranscription: { text: "Find the news about agents.", finished: true } } })
+  await until(() => f.inputs.length === 1)
+  let messages: Context["messages"] = [input("speech-1", "Find the news about agents.")]
+  const first = session.generate(context(messages, [tool as never]))
+  f.send({ serverContent: { modelTurn: { role: "model", parts: [audio] }, outputTranscription: { text: "Looking for the news." } } })
+  f.send({ toolCall: { functionCalls: [{ id: "native-1", name: "task", args: { request: "Find the news about agents" } }] } })
+  const called = await first
+  assert.equal(called.finishReason, "tool")
+  messages = [...messages, { role: "assistant", address: "request-1", content: [{ kind: "text", text: "Looking for the news." }], calls: [{ id: "berry:1", tool: "task", args: { request: "Find the news about agents" } }], continuation: { ...called.continuation!, address: "continuation-1" } },
+    { role: "tool", call: "berry:1", address: "receipt-1", content: [{ kind: "text", text: JSON.stringify({ sessid: "sha256:aa" }) }] }]
+  // The receipt goes back; the provider ends its turn without a word, as it does when it has said it already.
+  const afterReceipt = session.generate(context(messages, [tool as never]))
+  await f.next("toolResponse")
+  f.send({ serverContent: { generationComplete: true, turnComplete: true }, usageMetadata: { promptTokenCount: 12, responseTokenCount: 0 } })
+  const silent = await afterReceipt
+  assert.deepEqual(silent.items, [], "a silent turn is a completed turn")
+  messages = [...messages, { role: "assistant", address: "silent-1", content: [], continuation: { ...silent.continuation!, address: "continuation-silent" } }]
+  // The person speaks again; the voice answers and calls again.
+  f.send({ serverContent: { inputTranscription: { text: "And launch a site.", finished: true } } })
+  await until(() => f.inputs.length === 2)
+  messages = [...messages, input("speech-2", "And launch a site.")]
+  const second = session.generate(context(messages, [tool as never]))
+  f.send({ serverContent: { modelTurn: { role: "model", parts: [audio] }, outputTranscription: { text: "Launching the site." } } })
+  f.send({ toolCall: { functionCalls: [{ id: "native-2", name: "task", args: { request: "Launch a site" } }] } })
+  assert.equal((await second).finishReason, "tool")
+  assert.deepEqual(f.events.flatMap(event => event.kind === "trace" && event.event === "cut" ? [String(event.data["reason"])] : []), [], "no sound was cut")
+  assert.equal(f.events.filter(event => event.kind === "cut").length, 0)
+  assert.deepEqual(f.events.flatMap(event => event.kind === "trace" && event.event === "connect" ? [String(event.data["reason"])] : []), ["open"], "the session was opened once and never rebuilt")
+  assert.ok(f.events.some(event => event.kind === "trace" && event.event === "turn_complete"), "a turn's end stands in the trace")
+})

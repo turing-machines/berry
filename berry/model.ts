@@ -225,6 +225,10 @@ export type LiveEvent =
   | Readonly<{ kind: "cut" }>
   /** The words of one side that the record does not hold yet, whole each time; empty once the record holds them. */
   | Readonly<{ kind: "caption"; side: "heard" | "said"; text: string }>
+  /** What the session did and why, for the log alone: a connection and its cause, a cut and its cause, a turn's end
+   * as the provider said it, what was heard, a tool call and its response. A call that sounded wrong is read from
+   * these, where the record keeps the words but not why they stopped. */
+  | Readonly<{ kind: "trace"; event: string; data: Readonly<Record<string, Json>> }>
   | Readonly<{ kind: "usage"; id: string; source: "response" | "transcription"; total: Usage;
       input: Partial<Record<Modality, number>>; output: Partial<Record<Modality, number>>; cached: Partial<Record<Modality, number>> }>
   | Readonly<{ kind: "transcriptionUsage"; id: string; seconds: number }>

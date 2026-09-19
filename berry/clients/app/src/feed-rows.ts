@@ -26,21 +26,24 @@ export const timeLabel = (time: string): string => {
 
 /** Visible messages only, the way a messenger reads: tool work never enters the feed. A day separator
  * precedes the first message of each day that carries an admission time. */
-/** Whether a message stands in a feed the way a messenger reads: tool work and the machine's own lines never do. */
-const stands = (message: WireMessage): boolean => {
+/** Whether a message stands in a feed the way a messenger reads: tool work and the machine's own lines never do. In a
+ * call's transcript every word Berry said stands, beside a tool call too: there the words were spoken aloud, where in
+ * a chat words beside calls are the step's own note (desktop 2026-09-19: "Looking for the news", said with the task's
+ * call, was heard and never shown). */
+const stands = (message: WireMessage, spoken = false): boolean => {
   // A recording's chip stands in the feed like a call's; in a transcript, every heard line and every gap stands.
   const heard = message.gap !== undefined || (message.origin?.via === "host:recordings" && message.recording === undefined && message.content.some(part => part.kind === "text" && part.text.trim() !== ""))
   if (message.session || message.recording || heard) return true
   if (message.role === "tool" || ("source" in message && message.source === "machine")) return false
   if (message.role !== "user" && !displayParts(message).some(part => part.kind === "data" || part.text.trim() !== "")) return false
-  return isReply(message) || message.role !== "assistant"
+  return spoken || isReply(message) || message.role !== "assistant"
 }
 
-export function feedRows(messages: WireConversation["messages"], now = new Date()): readonly FeedEntry[] {
+export function feedRows(messages: WireConversation["messages"], now = new Date(), spoken = false): readonly FeedEntry[] {
   const rows: FeedEntry[] = []
   let day: string | undefined
   for (const message of messages) {
-    if (!stands(message)) continue
+    if (!stands(message, spoken)) continue
     const time = message.time !== undefined && Number.isFinite(Date.parse(message.time)) ? message.time : undefined
     if (time !== undefined) {
       const date = new Date(time), key = dayKey(date)

@@ -18,7 +18,7 @@ const TAIL_GAP = 64
 /** Within this many points of the top, the page of older messages is asked for: the feed reads the line by pages. */
 const TOP_REACH = 320
 
-export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, onActivity, readOnly = false, stream = false, session = "root", topInset = 0 }: Readonly<{
+export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, onActivity, readOnly = false, stream = false, spoken = false, session = "root", topInset = 0 }: Readonly<{
   machine: MachineHandle
   /** Room at the top for controls that float over the feed. */
   topInset?: number
@@ -31,6 +31,8 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
   readOnly?: boolean
   /** A session's own pane shows its work between its words: a line per thing it did. The chat's feed never does. */
   stream?: boolean
+  /** A call's transcript: every word Berry said was said aloud, beside a tool call too, so every one stands. */
+  spoken?: boolean
   session?: string
 }>) => {
   // A call's transcript shows what is heard and said at once; the record's rows take the captions' place.
@@ -48,7 +50,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
   const [settled, setSettled] = useState(false)
   const [composerHeight, setComposerHeight] = useState(readOnly ? 0 : 76)
   const messages = machine.conversation?.messages ?? []
-  const entries = useMemo(() => stream ? streamRows(messages, machine.busy) : feedRows(messages), [messages, stream, machine.busy])
+  const entries = useMemo(() => stream ? streamRows(messages, machine.busy) : feedRows(messages, new Date(), spoken), [messages, stream, spoken, machine.busy])
   const working = workStatus(messages, machine.busy)
   const answers = new Map<string, WireJson[]>()
   for (const message of messages) {

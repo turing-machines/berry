@@ -182,7 +182,10 @@ export class RemoteLiveSession implements LiveSession {
       const wire = this.#wire
       this.#wire = undefined
       wire.terminate()
-      try { this.#options.onEvent({ kind: "cut" }) } catch { /* A failed observer cannot keep the session from redialing. */ }
+      try {
+        this.#options.onEvent({ kind: "trace", event: "cut", data: { reason: `remote_redial: ${error.message.slice(0, 160)}` } })
+        this.#options.onEvent({ kind: "cut" })
+      } catch { /* A failed observer cannot keep the session from redialing. */ }
     }
     if (this.#recovery === undefined) this.#recovery = { since: performance.now(), attempt: 0, timer: undefined, error }
     else this.#recovery.error = error
