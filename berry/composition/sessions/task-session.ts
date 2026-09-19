@@ -27,9 +27,6 @@ export class TaskSession extends BaseSession {
   async onEnded(context: EndingContext): Promise<void> {
     const id = this.sessid.toString()
     if (context.published(id)) return
-    // An ending the completion check held back is never delivered: the task went on in a continuation, whose ending
-    // is the task's. Read before anything else, since a held ending stands unpublished at every head from then on.
-    if (context.completion?.withheld(this.sessid) === true) return
     const requester = this.launcher()
     const cancelled = this.view()?.cancelled
     if (cancelled !== undefined) {
@@ -44,19 +41,17 @@ export class TaskSession extends BaseSession {
       context.logger?.info("task.cancelled", { routine: this.program, session: id, by: cancelled.by, ...(cancelled.reason === undefined ? {} : { reason: cancelled.reason }) })
       return
     }
-    const words = this.ending()?.words
-    // The completion check stands here, where a task's return becomes an ending and before anyone hears it: what the
-    // return claims is read against what the record shows (phone 2026-09-19: "ready and published" with nothing
-    // published; "I continue working" as a return, which ended the task). Refused, nothing is delivered and the task
-    // goes on; no check, or one that fails, delivers as ever; a return without words claims nothing.
-    const checked = words === undefined ? undefined : await context.completion?.check(this.sessid, words, context.now())
-    if (checked?.refused === true) return
+    // A return that stands here passed the completion check at the model's door or was admitted by its bound, the
+    // task closed only then (phone 2026-09-20: an ending held back here went on in a second session, and the person
+    // saw the task's chip end and an identical one appear). What the last check could not confirm stands beside the
+    // return in the record, so this life or the next says it.
+    const { words, unconfirmed } = this.ending() ?? {}
     const heard = requester !== undefined && !requester.equals(context.chat) && context.open(requester)
     const link = `session:${reference(this.sessid)}`
     const value = appendValue(this.memory, { id, kind: "task", routine: this.program, at: context.now(), link, title: this.title(),
       ...(requester === undefined ? {} : { requester: reference(requester) }), ...(words === undefined ? { failed: true } : { text: words }),
       // What the check could not confirm rides with the ending, so the line that asked can say so.
-      ...(checked?.unconfirmed === undefined ? {} : { unconfirmed: [...checked.unconfirmed] }) })
+      ...(unconfirmed === undefined ? {} : { unconfirmed: [...unconfirmed] }) })
     // Both lines hear the same machine value, as data: a value binds the references its words spell, the task's
     // session and the pages it made, so the line that asked can name them; words as text bind nothing. A call hears
     // its words when the speaking classifier says the people paused: the speaking owner holds them and delivers at a pause in the people's talk.
@@ -66,6 +61,6 @@ export class TaskSession extends BaseSession {
     if (!published) return
     const held = floored && context.speaking!.hold({ id, to: requester!, from: this.sessid, value, words: words ?? "The task ended without a result.", kind: "task" })
     if (floored && !held) await this.world().acceptTo(requester!, delivery.content, delivery.options)
-    context.logger?.info("task.delivered", { routine: this.program, session: id, ...(requester === undefined ? {} : { requester: requester.toString(), heard, ...(held ? { held: true } : {}) }), ...(words === undefined ? { failed: true } : { characters: words.length }), ...(checked?.unconfirmed === undefined ? {} : { unconfirmed: checked.unconfirmed.length }) })
+    context.logger?.info("task.delivered", { routine: this.program, session: id, ...(requester === undefined ? {} : { requester: requester.toString(), heard, ...(held ? { held: true } : {}) }), ...(words === undefined ? { failed: true } : { characters: words.length }), ...(unconfirmed === undefined ? {} : { unconfirmed: unconfirmed.length }) })
   }
 }

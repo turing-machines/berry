@@ -1,34 +1,53 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
-import { COMPLETION_VIA } from "../composition/completion.ts"
+import { UNFINISHED_WORK_CAUSE } from "../composition/completion.ts"
+import { Composition } from "../composition/runtime.ts"
 import { SESSIONS_VIA } from "../composition/sessions/via.ts"
-import type { Context, Generation } from "../model.ts"
-import { reference } from "../processor/references.ts"
+import type { Address } from "../memory/address.ts"
+import type { Memory } from "../memory/memory.ts"
+import type { Classifier, Context, Generation } from "../model.ts"
+import { decodeContent } from "../processor/record.ts"
+import { line } from "../processor/registers.ts"
 import { sessionCalls } from "../processor/session-view.ts"
-import { launched, parked, scenario, until, type Turn } from "../scripts/sessions-scenario.ts"
+import { launched, parked, scenario, until, type Scenario, type Script, type Turn } from "../scripts/sessions-scenario.ts"
 import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import { parseJson } from "../utils/parse-json.cjs"
+import { ABSENT_PAGE_CAUSE } from "../world/pages.ts"
 
 const text = (message: Readonly<{ content: readonly Readonly<{ kind: string; text?: string }>[] }>): string => message.content.map(part => part.kind === "text" ? part.text ?? "" : "").join("")
 /** The completion's answers as the classifier spells them. */
 const answers = (covered: number, claimed: number, unfinished: number): Generation => ScriptedModel.say(JSON.stringify({ covered: { type: "noul", noul: covered }, claimed: { type: "noul", noul: claimed }, unfinished: { type: "noul", noul: unfinished } }))
-const PASS = answers(0.95, 0.03, 0.02)
+const PASS = answers(0.95, 0.03, 0.02), CLAIMED = answers(0.9, 0.93, 0.05)
 /** The ask a completion turn was handed: the facts, as the classifier reads them. */
 const asked = (turn: Turn): Record<string, Json> => parseJson(turn.context.argument?.text ?? "{}") as Record<string, Json>
-/** The check's words on a task's line: the machine value it was woken with. */
-const feedback = (context: Context): Record<string, Json> | undefined => context.messages.flatMap(message => message.role === "user" && "source" in message && message.source === "machine" && message.origin?.via === COMPLETION_VIA
-  ? message.content.flatMap(part => { if (part.kind !== "data") return []; const value = decodeJson(part.data); return isJsonObject(value) ? [value] : [] }) : [])[0]
+/** The model's door as the composition wires it (composition/runtime.ts): a task session's own line passes the gate
+ * before its generation reaches the Processor. A scenario's task has no frame below its line, so the program's name
+ * says whose line it is; the signal stands for the one the machine hands a generation and aborts on a Stop. */
+const door = (f: () => Scenario, script: Script, signal?: AbortSignal): Script => async turn => {
+  const generation = await script(turn), completion = f().completion
+  return turn.name !== "task" || completion === undefined ? generation : completion.gate(turn.sessid, turn.context, generation, signal)
+}
+/** Whether a window holds the check's refusal: the rejection of a return, said by its code. */
+const refused = (context: Context): boolean => context.messages.some(message => "rejection" in message && message.rejection === true && text(message).startsWith(`generation rejected: ${UNFINISHED_WORK_CAUSE}: `))
+/** The check's refusals a line's record holds, each with its findings as data and the words it refused. */
+const refusals = (f: Scenario, head: Address): readonly Readonly<{ findings: Record<string, Json>; words: string }>[] => line(f.memory, head).flatMap(({ event }) => event.kind !== "rejection" || event.cause !== UNFINISHED_WORK_CAUSE ? []
+  : [{ findings: parseJson(event.reason.slice(UNFINISHED_WORK_CAUSE.length + 2)) as Record<string, Json>, words: decodeContent(f.memory.get(event.value!)!).map(part => part.kind === "text" ? part.text : "").join("") }])
+const tasks = (f: Scenario) => f.world.sessions().slice(1).filter(session => f.sessions.kindOf(session.sessid) === "task")
 /** The endings published on the chat line, as the machine values the line that asked reads. */
-const endings = (f: Awaited<ReturnType<typeof scenario>>): Record<string, Json>[] => f.world.compile().messages.flatMap(message => message.role === "user" && "source" in message && message.source === "machine" && message.origin?.via === SESSIONS_VIA
+const endings = (f: Scenario): Record<string, Json>[] => f.world.compile().messages.flatMap(message => message.role === "user" && "source" in message && message.source === "machine" && message.origin?.via === SESSIONS_VIA
   ? message.content.flatMap(part => { if (part.kind !== "data") return []; const value = decodeJson(part.data); return isJsonObject(value) ? [value] : [] }) : [])
-const chat = (f: () => Awaited<ReturnType<typeof scenario>>, request: string) => (turn: Turn): Generation => launched(turn.context).length ? ScriptedModel.say("Underway") : f().launch(request)
+const chat = (f: () => Scenario, request: string) => (turn: Turn): Generation => launched(turn.context).length ? ScriptedModel.say("Underway") : f().launch(request)
 
-test("a return the record bears out is delivered once, exactly as without a check, and the classifier read the facts of the task's line", { timeout: 10_000 }, async t => {
-  let f!: Awaited<ReturnType<typeof scenario>>
+test("a return the record bears out is admitted and delivered once, exactly as without a check, and the classifier read the facts of the task's line", { timeout: 10_000 }, async t => {
+  let f!: Scenario
   const asks: Record<string, Json>[] = []
   let running: string | undefined
-  f = await scenario(turn => {
+  f = await scenario(door(() => f, turn => {
     if (turn.name === "chat") return chat(() => f, "Put the Lisbon departures on a board")(turn)
     if (turn.name === "completion") { asks.push(asked(turn)); return PASS }
     const heard = JSON.stringify(turn.context.messages)
@@ -39,7 +58,7 @@ test("a return the record bears out is delivered once, exactly as without a chec
     const stored = /\\"result\\":\{\\"address\\":\\"(sha256:[0-9a-f]+)\\"/.exec(heard)![1]!
     if (!/must name a frame or origin/.test(heard)) return ScriptedModel.call("send", { to: stored, value: "to no one" })
     return ScriptedModel.say(`Morning departures are on the [board](https://example.com/lisbon), notes in [the plan](notes/plan.md), the screen is [here](screen:${/"role":"tool","call":"[^"]+","address":"(sha256:[0-9a-f]{64})"/.exec(heard)![1]!}).`)
-  }, { completion: { timeoutMs: 3000, stands: path => path === "notes/standing.md", living: () => running === undefined ? [] : [{ process: running, command: "npm run serve" }, { process: "elsewhere:0", command: "sleep 600" }] } })
+  }), { completion: { timeoutMs: 3000, stands: path => path === "notes/standing.md", living: () => running === undefined ? [] : [{ process: running, command: "npm run serve" }, { process: "elsewhere:0", command: "sleep 600" }] } })
   t.after(() => f.close())
   assert.ok(f.completion!.offered)
   await f.say("Put the Lisbon departures on a board")
@@ -54,7 +73,8 @@ test("a return the record bears out is delivered once, exactly as without a chec
   assert.equal(f.delivered().length, 1, "delivered once")
   assert.match(text(f.delivered()[0]!), /^Morning departures are on the \[board\]/)
   assert.equal(endings(f)[0]!["unconfirmed"], undefined, "a passed ending is the ending it always was")
-  assert.equal(f.world.sessions().slice(1).filter(session => f.sessions.kindOf(session.sessid) === "task").length, 1, "no continuation")
+  assert.equal(tasks(f).length, 1, "one task, one session")
+  assert.deepEqual(refusals(f, tasks(f)[0]!.head), [], "nothing was refused")
   assert.equal(asks.length, 1, "one check")
   // The classifier's window spells the screen's reference short, as every window does; the fault's head is the send's own words.
   const screen = /\(screen:(sha256:[0-9a-f]+)\)/.exec(asks[0]!["returned"] as string)![1]!
@@ -67,50 +87,50 @@ test("a return the record bears out is delivered once, exactly as without a chec
     calls: [{ tool: "store", outcome: "ok" }, { tool: "send", outcome: "failed", error: fault }], last_failed: true,
     processes: ["npm run serve"],
     links: [{ target: "https://example.com/lisbon", standing: "unopened" }, { target: "notes/plan.md", standing: "absent" }, { target: `screen:${screen}`, standing: "stands" }],
-  }, "the request, what was heard, the return, what was made, the calls oldest first with their outcomes, what still runs and how each link stands")
+  }, "the request, what was heard, the return as it came from the model, what was made, the calls oldest first with their outcomes, what still runs and how each link stands")
 })
 
-test("a return the record does not bear out is not delivered: the findings wake the task in the seed's words with their evidence, and the ending that follows is delivered once", { timeout: 10_000 }, async t => {
-  let f!: Awaited<ReturnType<typeof scenario>>
+test("a return the record does not bear out is refused at the door: the session stays open and nothing is delivered, the findings ride the rejection in the seed's words, and the return that passes ends the same session with one ending", { timeout: 10_000 }, async t => {
+  let f!: Scenario
   const asks: Record<string, Json>[] = []
-  const woken: Turn[] = []
-  f = await scenario(turn => {
+  let release!: () => void
+  const waiting = new Promise<void>(resolve => { release = resolve })
+  f = await scenario(door(() => f, async turn => {
     if (turn.name === "chat") return chat(() => f, "Make a page about table lamps")(turn)
-    if (turn.name === "completion") { asks.push(asked(turn)); return asks.length === 1 ? answers(0.9, 0.93, 0.05) : PASS }
-    if (feedback(turn.context) === undefined) return ScriptedModel.say("The page is ready and published.")
-    woken.push(turn)
+    if (turn.name === "completion") { asks.push(asked(turn)); return asks.length === 1 ? CLAIMED : PASS }
+    if (!refused(turn.context)) return ScriptedModel.say("The page is ready and published.")
+    await waiting
     return /Table lamps/.test(JSON.stringify(turn.context.messages)) ? ScriptedModel.say("The page is stored now.") : ScriptedModel.call("store", { value: { title: "Table lamps", url: "https://example.com/lamps" } })
-  }, { completion: { timeoutMs: 3000 } })
+  }), { completion: { timeoutMs: 3000 } })
   t.after(() => f.close())
   await f.say("Make a page about table lamps")
+  await until(() => f.turns.some(turn => turn.name === "task" && refused(turn.context)))
+  await f.sessions.deliver()
+  assert.equal(f.delivered().length, 0, "a refused return is no ending: nothing is delivered")
+  assert.notEqual(tasks(f)[0]!.status, "terminal", "and the session stands open, generating again on its own line")
+  release()
   await until(() => f.delivered().length === 1)
   await f.settled()
   await f.sessions.deliver()
-  assert.equal(f.delivered().length, 1, "one ending for the person, the second return's")
+  assert.equal(f.delivered().length, 1, "one ending for the person, the return that passed")
   assert.match(text(f.delivered()[0]!), /^The page is stored now\.\n\n\[Make a page about table lamps\]\(session:sha256:/)
   assert.equal(endings(f)[0]!["unconfirmed"], undefined)
-  const tasks = f.world.sessions().slice(1).filter(session => f.sessions.kindOf(session.sessid) === "task")
-  assert.equal(tasks.length, 2, "the ended task went on in a continuation, as on any input")
-  assert.ok(f.completion!.withheld(tasks[0]!.sessid) && !f.completion!.withheld(tasks[1]!.sessid), "the first ending is held, the second is not")
-  assert.match(woken[0]!.context.argument?.text ?? "", new RegExp(`"continues":"${reference(tasks[0]!.sessid).slice(0, 19)}`), "the continuation names the session whose return was held")
-  const value = feedback(woken[0]!.context)!
-  assert.deepEqual({ kind: value["kind"], session: value["session"], check: value["check"], of: value["of"], returned: value["returned"] }, { kind: "completion", session: reference(tasks[0]!.sessid), check: 1, of: 2, returned: "The page is ready and published." })
-  assert.deepEqual(value["unconfirmed"], [{ question: "claimed", finding: "An act said done stands nowhere in the record." }], "the finding is the program's own criterion for the side the answer fell on; nothing was made, so no evidence stands beside it")
+  assert.equal(tasks(f).length, 1, "one task, one session: no continuation stands beside it")
+  assert.deepEqual(refusals(f, tasks(f)[0]!.head), [{ words: "The page is ready and published.", findings: { check: 1, of: 2, unconfirmed: [{ question: "claimed", finding: "An act said done stands nowhere in the record." }] } }],
+    "the finding is the program's own criterion for the side the answer fell on, and the refused words rest as data; nothing was made, so no evidence stands beside it")
   assert.equal(asks.length, 2, "each return was checked")
-  assert.deepEqual(asks[1]!["made"], ["screen: Table lamps"], "the second check reads the whole trajectory, the continuation's line and the line it continues")
-  assert.equal(asks[1]!["request"], "Make a page about table lamps")
+  assert.deepEqual(asks[1]!["made"], ["screen: Table lamps"], "the second check reads what the task did after the refusal")
+  assert.equal(asks[1]!["returned"], "The page is stored now.")
 })
 
-test("the last check holds nothing back: the ending is delivered with what stayed unconfirmed, and no third return is asked for", { timeout: 10_000 }, async t => {
-  let f!: Awaited<ReturnType<typeof scenario>>
+test("the last check refuses nothing: the second return is admitted whatever the answers, the ending carries what stayed unconfirmed, and no third return is asked for", { timeout: 10_000 }, async t => {
+  let f!: Scenario
   let asks = 0
-  let told: Record<string, Json> | undefined
-  f = await scenario(turn => {
+  f = await scenario(door(() => f, turn => {
     if (turn.name === "chat") return chat(() => f, "Find pictures of table lamps")(turn)
     if (turn.name === "completion") { asks += 1; return answers(0.4, 0.1, 0.9) }
-    told ??= feedback(turn.context)
-    return ScriptedModel.say(feedback(turn.context) === undefined ? "I continue working." : "Still looking for pictures.")
-  }, { completion: { timeoutMs: 3000 } })
+    return ScriptedModel.say(refused(turn.context) ? "Still looking for pictures." : "I continue working.")
+  }), { completion: { timeoutMs: 3000 } })
   t.after(() => f.close())
   await f.say("Find pictures of table lamps")
   await until(() => f.delivered().length === 1)
@@ -119,20 +139,21 @@ test("the last check holds nothing back: the ending is delivered with what staye
   assert.equal(f.delivered().length, 1)
   assert.match(text(f.delivered()[0]!), /^Still looking for pictures\./, "the person hears an end, the second return")
   assert.deepEqual(endings(f)[0]!["unconfirmed"], ["A part asked for has no trace.", "The return says the work is still going on."], "what stayed unconfirmed rides with the ending, a question without criteria worded by its instructions")
-  assert.deepEqual(told!["unconfirmed"], [{ question: "covered", finding: "A part asked for has no trace.", evidence: { request: "Find pictures of table lamps" } }, { question: "unfinished", finding: "The return says the work is still going on." }],
-    "the held return's findings reached the task, each pointing at the facts it was read from, where any stand")
+  assert.deepEqual(refusals(f, tasks(f)[0]!.head).map(held => held.findings["unconfirmed"]), [[{ question: "covered", finding: "A part asked for has no trace.", evidence: { request: "Find pictures of table lamps" } }, { question: "unfinished", finding: "The return says the work is still going on." }]],
+    "one refusal, its findings each pointing at the facts it was read from, where any stand")
   assert.equal(asks, 2, "two checks and no more")
-  assert.equal(f.world.sessions().slice(1).filter(session => f.sessions.kindOf(session.sessid) === "task").length, 2, "one continuation and no more")
+  assert.equal(tasks(f).length, 1, "one session")
+  assert.equal(f.turns.filter(turn => turn.name === "task").length, 2, "and no third return")
 })
 
-test("a classification that fails or runs past its bound delivers the ending as ever, and a machine without the program never asks", { timeout: 10_000 }, async t => {
+test("a classification that fails or runs past its bound admits the return as ever, and a machine without the program never asks", { timeout: 10_000 }, async t => {
   for (const [name, play, options] of [
     ["answers that are no answers", () => ScriptedModel.say("not the answers"), { completion: { timeoutMs: 3000 } }],
-    ["a classifier past its bound", () => new Promise(resolve => setTimeout(() => resolve(PASS), 1500)) as never, { completion: { timeoutMs: 150 } }],
+    ["a classifier past its bound", () => new Promise(resolve => setTimeout(() => resolve(CLAIMED), 1500)) as never, { completion: { timeoutMs: 150 } }],
     ["no completion program", () => { throw new Error("never asked") }, {}],
   ] as const) {
-    let f!: Awaited<ReturnType<typeof scenario>>
-    f = await scenario(turn => turn.name === "chat" ? chat(() => f, "Find the three latest quotes")(turn) : turn.name === "completion" ? play() : ScriptedModel.say("Found three quotes: A, B and C"), options)
+    let f!: Scenario
+    f = await scenario(door(() => f, turn => turn.name === "chat" ? chat(() => f, "Find the three latest quotes")(turn) : turn.name === "completion" ? play() : ScriptedModel.say("Found three quotes: A, B and C")), options)
     t.after(() => f.close())
     await f.say("Find the three latest quotes")
     await until(() => f.delivered().length === 1)
@@ -140,65 +161,170 @@ test("a classification that fails or runs past its bound delivers the ending as 
     assert.equal(f.delivered().length, 1, name)
     assert.match(text(f.delivered()[0]!), /^Found three quotes: A, B and C\n\n\[Find the three latest quotes\]\(session:/, name)
     assert.deepEqual(Object.keys(endings(f)[0]!).sort(), ["at", "id", "kind", "link", "requester", "routine", "text", "title"], `${name}: the ending is the value it always was`)
-    assert.equal(f.world.sessions().slice(1).filter(session => f.sessions.kindOf(session.sessid) === "task").length, 1, name)
+    assert.equal(tasks(f).length, 1, name)
+    assert.deepEqual(refusals(f, tasks(f)[0]!.head), [], `${name}: nothing was refused`)
   }
 })
 
-test("a restart between a held ending and the return that follows loses nothing and repeats nothing: the record says what was held and how many checks are spent", { timeout: 10_000 }, async t => {
-  let f!: Awaited<ReturnType<typeof scenario>>
+test("a restart loses nothing and repeats nothing: the record alone says how many checks a line has spent, and what stayed unconfirmed stands beside the return for the life that delivers it", { timeout: 10_000 }, async t => {
+  let f!: Scenario
   let asks = 0
   let release!: () => void
   const waiting = new Promise<void>(resolve => { release = resolve })
-  f = await scenario(async turn => {
+  f = await scenario(door(() => f, async turn => {
     if (turn.name === "chat") return chat(() => f, "Make a page about table lamps")(turn)
-    // Every check finds the same defect: only the count of checks spent lets the second ending through.
-    if (turn.name === "completion") { asks += 1; return answers(0.9, 0.93, 0.05) }
-    if (feedback(turn.context) === undefined) return ScriptedModel.say("The page is ready and published.")
+    // Every check finds the same defect: only the count of checks spent lets the second return through.
+    if (turn.name === "completion") { asks += 1; return CLAIMED }
+    if (!refused(turn.context)) return ScriptedModel.say("The page is ready and published.")
     await waiting
     return ScriptedModel.say("The page could not be published: the store refused it.")
-  }, { completion: { timeoutMs: 3000 } })
+  }), { completion: { timeoutMs: 3000 } })
   t.after(() => f.close())
   await f.say("Make a page about table lamps")
-  await until(() => f.turns.some(turn => turn.name === "task" && feedback(turn.context) !== undefined))
-  assert.equal(f.delivered().length, 0, "the first ending is held")
-  const held = f.world.sessions().slice(1).find(session => f.sessions.kindOf(session.sessid) === "task")!
-  // The process's next life: new owners over the same record, the old ones' memory gone.
+  await until(() => f.turns.some(turn => turn.name === "task" && refused(turn.context)))
+  // The process's next life between the refusal and the return that follows: new owners over the same record.
   f.reborn()
-  await f.sessions.deliver()
-  assert.ok(f.completion!.withheld(held.sessid), "the held ending is read from the record")
-  assert.equal(f.delivered().length, 0, "and stays held: the continuation delivers in its place")
-  assert.equal(asks, 1, "nothing is asked again about it")
+  // And no owner of endings at all while the task returns, so its ending waits for the life after that one.
+  f.sessions.stop()
   release()
+  await until(() => tasks(f)[0]!.status === "terminal")
+  assert.equal(asks, 2, "the second check was asked, and counted as the last from the record")
+  assert.equal(f.delivered().length, 0)
+  f.reborn()
   await until(() => f.delivered().length === 1)
   await f.settled()
   await f.sessions.deliver()
   assert.equal(f.delivered().length, 1, "one ending, once")
   assert.match(text(f.delivered()[0]!), /^The page could not be published/)
-  assert.deepEqual(endings(f)[0]!["unconfirmed"], ["An act said done stands nowhere in the record."], "the second check was the last, counted from the record")
-  assert.equal(asks, 2)
-  assert.equal(f.world.sessions().slice(1).filter(session => f.sessions.kindOf(session.sessid) === "task").length, 2)
+  assert.deepEqual(endings(f)[0]!["unconfirmed"], ["An act said done stands nowhere in the record."], "read from the return's own event, by a life that never asked the classifier")
+  assert.equal(tasks(f).length, 1)
+  assert.equal(refusals(f, tasks(f)[0]!.head).length, 1)
 })
 
-test("a task that went on before its check came back is not held back: the person's words continued it, so its ending is delivered with what stayed unconfirmed and no second continuation stands beside theirs", { timeout: 10_000 }, async t => {
-  let f!: Awaited<ReturnType<typeof scenario>>
-  let asks = 0
-  f = await scenario(async turn => {
+test("a person's Stop during the check cancels cleanly: the check is withdrawn with the generation, nothing is refused or admitted, and the task ends cancelled with no result", { timeout: 10_000 }, async t => {
+  let f!: Scenario
+  let release!: () => void
+  const waiting = new Promise<void>(resolve => { release = resolve })
+  const stop = new AbortController()
+  f = await scenario(door(() => f, async turn => {
     if (turn.name === "chat") return chat(() => f, "Draft the letter")(turn)
-    if (turn.name === "completion") {
-      asks += 1
-      // While the first check is out, words reach the ended task and continue it, as any input does.
-      if (asks === 1) await f.world.acceptTo(f.world.sessions().slice(1).find(session => f.sessions.kindOf(session.sessid) === "task")!.sessid, [{ kind: "text", text: "Add a closing line" }])
-      return asks === 1 ? answers(0.9, 0.93, 0.05) : PASS
-    }
-    return ScriptedModel.say(/Add a closing line/.test(JSON.stringify(turn.context.messages)) ? "Closing line added." : "The letter is drafted and sent.")
-  }, { completion: { timeoutMs: 3000 } })
+    if (turn.name === "completion") { await waiting; return CLAIMED }
+    return ScriptedModel.say("The letter is drafted and sent.")
+  }, stop.signal), { completion: { timeoutMs: 3000 } })
   t.after(() => f.close())
   await f.say("Draft the letter")
-  await until(() => f.delivered().length === 2)
+  await until(() => f.turns.some(turn => turn.name === "completion"))
+  // The machine aborts the signal it handed the generation as it cancels the session; the scenario's model door
+  // hands none, so the test's stands for it.
+  stop.abort(new DOMException("interrupted", "AbortError"))
+  assert.equal(await f.sessions.interrupt(tasks(f)[0]!.sessid), true, "the Stop does not wait out the check")
+  release()
   await f.settled()
   await f.sessions.deliver()
-  assert.deepEqual(f.delivered().map(message => text(message).split("\n")[0]), ["The letter is drafted and sent.", "Closing line added."], "both endings, each once")
-  assert.deepEqual(endings(f).map(ending => ending["unconfirmed"]), [["An act said done stands nowhere in the record."], undefined])
-  assert.equal(f.world.sessions().slice(1).filter(session => f.sessions.kindOf(session.sessid) === "task").length, 2, "the person's continuation alone")
+  const ended = f.world.sessionsView({ ended: true }).find(session => session.sessid.equals(tasks(f)[0]!.sessid))!
+  assert.deepEqual(ended.cancelled, { cancelled: true, by: "person" })
+  assert.equal(f.delivered().length, 0, "a cancelled task reports nothing")
+  const events = line(f.memory, tasks(f)[0]!.head).map(({ event }) => event)
+  assert.ok(!events.some(event => event.kind === "rejection"), "the verdict that came after the Stop refused nothing")
+  assert.equal(events.filter(event => event.kind === "return").length, 1, "and the one return is the cancellation's")
+  assert.equal(f.turns.filter(turn => turn.name === "task").length, 1, "the task never generated again")
+})
+
+test("words that reach the task while its return is checked enter its line as after any step: refused or passed, the next generation reads them, the same session goes on, and a pass that was no return spends no check", { timeout: 10_000 }, async t => {
+  for (const [name, first] of [["refused", CLAIMED], ["passed", PASS]] as const) {
+    let f!: Scenario
+    const asks: Record<string, Json>[] = []
+    f = await scenario(door(() => f, async turn => {
+      if (turn.name === "chat") return chat(() => f, "Draft the letter")(turn)
+      if (turn.name === "completion") {
+        asks.push(asked(turn))
+        // While the first check is out, a refinement reaches the task, which has not ended.
+        if (asks.length === 1) await f.world.acceptTo(tasks(f)[0]!.sessid, [{ kind: "text", text: "Add a closing line" }])
+        return asks.length === 1 ? first : PASS
+      }
+      return ScriptedModel.say(/Add a closing line/.test(JSON.stringify(turn.context.messages)) ? "The letter is drafted, with a closing line." : "The letter is drafted.")
+    }), { completion: { timeoutMs: 3000 } })
+    t.after(() => f.close())
+    await f.say("Draft the letter")
+    await until(() => f.delivered().length === 1)
+    await f.settled()
+    await f.sessions.deliver()
+    assert.deepEqual(f.delivered().map(message => text(message).split("\n")[0]), ["The letter is drafted, with a closing line."], `${name}: one ending, the return that read the refinement`)
+    assert.equal(tasks(f).length, 1, `${name}: the refinement continued nothing, the task was open`)
+    assert.equal(refusals(f, tasks(f)[0]!.head).length, name === "refused" ? 1 : 0, name)
+    assert.deepEqual(asks.map(ask => [ask["returned"], ask["heard"]]), [["The letter is drafted.", undefined], ["The letter is drafted, with a closing line.", ["Add a closing line"]]], `${name}: the second check reads the words heard`)
+    assert.equal(endings(f)[0]!["unconfirmed"], undefined, name)
+  }
+})
+
+test("what is no task's return in words is never asked about, and a frame's last generation is never refused", { timeout: 10_000 }, async t => {
+  let f!: Scenario
+  let asks = 0
+  f = await scenario(turn => {
+    if (turn.name === "chat") return chat(() => f, "Compare two kettles")(turn)
+    if (turn.name === "completion") { asks += 1; return CLAIMED }
+    return parked
+  }, { completion: { timeoutMs: 3000 } })
+  t.after(() => f.close())
+  await f.say("Compare two kettles")
+  await until(() => tasks(f).length === 1 && f.turns.some(turn => turn.name === "task"))
+  const task = tasks(f)[0]!.sessid, context = f.world.compile(task), said = ScriptedModel.say("Both kettles are compared and the table is saved.")
+  // Deliberately exempt: words under a result schema are a value a program reads against that schema, the Processor's
+  // own gate, and claim nothing to a person.
+  const value = ScriptedModel.say("{\"kettles\":2}"), call = ScriptedModel.call("store", { value: { title: "Kettles", url: "https://example.com/kettles" } })
+  assert.equal(await f.completion!.gate(task, { ...context, responseSchema: { type: "object" } }, value), value, "a structured value passes unread")
+  assert.equal(await f.completion!.gate(task, context, call), call, "a call is no return")
+  assert.equal(await f.completion!.gate(task, context, parked), parked, "a wait is no return")
+  const absent: Generation = { ...said, finishReason: "limit", limit: "the page does not stand", cause: ABSENT_PAGE_CAUSE }
+  assert.equal(await f.completion!.gate(task, context, absent), absent, "words another check refused already are no return")
+  assert.equal(asks, 0, "none of them was asked about")
+  // A frame's last generation accepts no call, so a refusal would leave it nothing to do: it is admitted with what
+  // stayed unconfirmed, as the bound's is.
+  const last = await f.completion!.gate(task, { ...context, toolChoice: "none" }, said)
+  assert.deepEqual({ finishReason: last.finishReason, unconfirmed: last.unconfirmed }, { finishReason: "stop", unconfirmed: ["An act said done stands nowhere in the record."] })
+  const first = await f.completion!.gate(task, context, said)
+  assert.deepEqual({ finishReason: first.finishReason, cause: first.cause, unconfirmed: first.unconfirmed }, { finishReason: "limit", cause: UNFINISHED_WORK_CAUSE, unconfirmed: undefined }, "the same words with calls still open to them are refused")
   assert.equal(asks, 2)
+})
+
+test("the composition's door, with the seed's own programs: a task's return that links a page that does not stand is refused for that first and asks nothing, the return that follows is checked and refused in the seed's words, and the bound admits the next with what stayed unconfirmed, in one session", { timeout: 20_000 }, async t => {
+  const root = mkdtempSync(join(tmpdir(), "berry-completion-"))
+  mkdirSync(join(root, "workspace", "harbour"), { recursive: true })
+  writeFileSync(join(root, "workspace", "harbour", "index.html"), "<!doctype html><h1>Harbour</h1>")
+  const catalog = ModelCatalog.fromText(`
+providers:
+  router: {protocol: openrouter, auth_env: OPENROUTER_API_KEY}
+models:
+  chat: {provider: router, wire: vendor/chat, max_output: 1024, modalities: {input: [text], output: [text]}, upstream: [Vendor], context: 100000, price: {input: 1, output: 2}}
+  jev: {provider: router, wire: typesafe/jev-1.13, class: classifier, context: 32000, modalities: {input: [text], output: []}, price: {input: 0.042, output: 0}}
+`)
+  const rejected = (context: Context, code: string): boolean => context.messages.some(message => "rejection" in message && message.rejection === true && text(message).includes(code))
+  // One model plays the chat and the task: the task is the line whose argument holds a request.
+  const generate = async (context: Context): Promise<Generation> => {
+    if (!/"request"/.test(context.argument?.text ?? "")) return JSON.stringify(context.messages).includes("sessid") ? ScriptedModel.say("Underway") : ScriptedModel.call("task", { request: "Make the harbour page" })
+    return ScriptedModel.say(rejected(context, "harbor/index.html") ? "The page is ready and published: [Harbour](harbour/index.html)" : "The page is ready: [Harbour](harbor/index.html)")
+  }
+  let asks = 0
+  // Every classifier program of the seed asks here; the completion's is the one that asks `covered`, and it finds a claim unshown each time.
+  const classify = (): Classifier => ({ classify: async (_state, questions) => {
+    if (!("covered" in questions)) return { answers: {} }
+    asks += 1
+    return { answers: Object.fromEntries(Object.keys(questions).map(name => [name, { type: "noul" as const, noul: name === "covered" ? 0.9 : name === "claimed" ? 0.93 : 0.04 }])) }
+  } })
+  const runtime = new Composition({ environment: { BERRY_DIR: join(root, "state"), BERRY_WORKSPACE: join(root, "workspace"), BERRY_MODEL: "chat", BERRY_COMPUTER_UNSAFE: "1", OPENROUTER_API_KEY: "fixture", SERPER_API_KEY: "", LOG: "off" }, catalog, models: { create: () => ({ generate }), classify } })
+  await runtime.ready
+  t.after(async () => { await runtime.shutdown(); rmSync(root, { recursive: true, force: true }) })
+  await runtime.world.input([{ kind: "text", text: "Make the harbour page" }])
+  const ending = (): Record<string, Json> | undefined => runtime.world.compile().messages.flatMap(message => message.role === "user" && message.origin?.via === SESSIONS_VIA ? message.content.flatMap(part => { if (part.kind !== "data") return []; const value = decodeJson(part.data); return isJsonObject(value) ? [value] : [] }) : [])[0]
+  await until(() => ending() !== undefined && !runtime.world.busy)
+  const shown = runtime.world.sessionsView({ ended: true }).filter(session => session.name === "task")
+  assert.equal(shown.length, 1, "one task, one session, one chip")
+  const events = line({ get: address => runtime.world.read(address) } as Memory, shown[0]!.head).map(({ event }) => event)
+  assert.deepEqual(events.flatMap(event => event.kind === "rejection" ? [event.cause] : []), [ABSENT_PAGE_CAUSE, UNFINISHED_WORK_CAUSE], "the page's refusal first, the check's second")
+  assert.equal(asks, 2, "the return the page refused was never asked about")
+  const refusal = events.find((event): event is Extract<typeof event, { kind: "rejection" }> => event.kind === "rejection" && event.cause === UNFINISHED_WORK_CAUSE)!
+  const findings = (parseJson(refusal.reason.slice(UNFINISHED_WORK_CAUSE.length + 2)) as Record<string, Json>)["unconfirmed"] as Record<string, Json>[]
+  assert.deepEqual(findings.map(held => held["question"]), ["claimed"])
+  assert.deepEqual(ending()!["unconfirmed"], [findings[0]!["finding"]], "the ending says what the last check could not confirm, in the seed's own criterion")
+  assert.match(ending()!["text"] as string, /\[Harbour\]\(screen:sha256:[0-9a-f]{64}\)/, "and the page the return linked was published before the check read it")
 })

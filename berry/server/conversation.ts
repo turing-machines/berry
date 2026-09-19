@@ -167,12 +167,14 @@ export class Conversation {
         const session = sessions.find(session => session.sessid === event.head.toString())
         if (session && !launches.has(session.sessid)) {
           launches.add(session.sessid)
-          add(address, { role: "user", source: "machine", content: [], session })
+          // An entry of the feed stands at its own clock: a chip that took the last observation's instead stood in
+          // yesterday after midnight, and the day's label came after it, before the first message (phone 2026-09-20).
+          add(address, { role: "user", source: "machine", content: [], session }, session.began)
         }
       } else if (event.kind === "input" && event.source === "machine") {
         const recording = opening(event)
         const summary = recording === undefined ? delivered(event) : undefined
-        if (recording !== undefined) add(address, { role: "user", source: "machine", content: [], recording })
+        if (recording !== undefined) add(address, { role: "user", source: "machine", content: [], recording }, recording.began)
         // The words alone, with the clock of their delivery: the value's edges name the source the link opens, no attachment.
         else if (summary !== undefined) add(address, { role: "assistant", content: [{ kind: "text", text: summary.text }], ...(event.origin === undefined ? {} : { origin: event.origin }) }, summary.at)
       } else if (event.kind === "input" && event.source !== "machine") add(address, { role: "user", address: (event.contentAddress ?? address).toString(),

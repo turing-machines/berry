@@ -1,8 +1,8 @@
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
+import { bareContent, type Context, type Generation } from "../model.ts"
 import { contextDescriptorAt } from "../processor/context-descriptor.ts"
-import { appendValue } from "../processor/invocation.ts"
-import { reference } from "../processor/references.ts"
+import { canonicalized } from "../processor/references.ts"
 import { line } from "../processor/registers.ts"
 import { sessionCalls, sessionHeard, sessionMade, type SessionCall } from "../processor/session-view.ts"
 import { errorMessage } from "../utils/errors.cjs"
@@ -11,17 +11,22 @@ import type { Logger } from "../utils/log.ts"
 import { REFERENCE_PREFIX } from "../utils/reference-text.ts"
 import { linkTargets } from "../world/pages.ts"
 import { ClassificationSession } from "./sessions/classification-session.ts"
-import type { Checked, CompletionGate } from "./sessions/ending-context.ts"
 import { argumentOf, type SessionWorld } from "./sessions/session.ts"
 
-/** The via of the words the check puts on a task's line when it holds the task's ending back. */
-export const COMPLETION_VIA = "host:completion"
-/** One threshold reads every answer, the routing's: a held ending costs the person a wait and a passed one a false
+/** The refusal's code beside its words, as a cut's: the record keeps why a return was not admitted, and the checks a
+ * line has spent are its rejections of this cause. */
+export const UNFINISHED_WORK_CAUSE = "unfinished_work"
+/** One threshold reads every answer, the routing's: a refused return costs the person a wait and a passed one a false
  * "done", and neither is taken on a guess. */
 export const COMPLETION_THRESHOLD = 0.7
-/** How many of a task's returns are checked. The last check holds nothing back: what it could not confirm is
- * delivered with the ending, so a task is sent back to work once and the person always hears an end. */
+/** How many of a line's returns are checked. The last check refuses nothing: what it could not confirm is delivered
+ * with the ending, so a task is sent back to work once and the person always hears an end. */
 export const COMPLETION_CHECKS = 2
+/** The check's bound. It stands inside a step, the task's line and the person's chip waiting on it with the return
+ * in hand, so it is a dozen of the classifier's measured answers (Jev 2026-09-19: about 0.4 s a check) and no more,
+ * where it was 20 s while the check ran after the task had ended and held no line. Past it the return is admitted
+ * unchecked, as on a machine with no classifier. */
+export const COMPLETION_CLASSIFY_MS = 5000
 /** The one question whose truth is the good side; every other question of the program names a defect, so the seed
  * grows defects without the code. */
 const COVERED = "covered"
@@ -52,23 +57,24 @@ export class CompletionClassification extends ClassificationSession<CompletionAn
 }
 
 /** The completion owner: the seed's completion program, a program of the classifier class the composition withholds
- * from the model, asked by the machine when a task returns, before the ending is delivered. A model cannot tell
- * whether it finished (phone 2026-09-19: a task returned "ready and published" with nothing published, and another
- * returned "I continue working", which ended it with its search abandoned); what a return claims and what the
- * record shows can be compared, so the machine collects the facts of the task's line, deterministically, and the
- * classifier answers questions of evidence about them, never of quality.
+ * from the model, asked by the machine at the model's door when a task would return, before the return is admitted.
+ * A model cannot tell whether it finished (phone 2026-09-19: a task returned "ready and published" with nothing
+ * published, and another returned "I continue working", which ended it with its search abandoned); what a return
+ * claims and what the record shows can be compared, so the machine collects the facts of the task's line,
+ * deterministically, and the classifier answers questions of evidence about them, never of quality.
  *
  * The verdict is one fixed rule: done when `covered` stands at the threshold or over and every other question under
- * it. Done, the ending is delivered exactly as without a check. Not done, the ending is held back and the findings
- * enter the task's line as the machine's words, each in the wording of the seed's own criteria with the facts it
- * was read from; an ended task goes on in a continuation, as on any input, and that continuation's return is
- * checked in its turn. The last check holds nothing back: the ending is delivered with what stayed unconfirmed. No
- * program, no classifier row, a classification that fails or runs past its bound: the ending is delivered as ever.
+ * it. Done, the return is admitted exactly as without a check, the session ends and the sessions owner delivers its
+ * ending. Not done, the return is refused on the rejection road, as a link to a page that does not stand is: the
+ * reason is the findings, each in the wording of the seed's own criteria with the facts it was read from, and the
+ * same session generates again on the same line, one task, one session (phone 2026-09-20: the check stood at the
+ * ending and sent the ended task on in a continuation, so the person saw the task's chip end and an identical one
+ * appear). The last check refuses nothing: the return is admitted with what stayed unconfirmed beside it. No program,
+ * no classifier row, a classification that fails or runs past its bound: the return is admitted as ever.
  *
- * The record is the only memory. A held ending is one that stands unpublished while a continuation of its session
- * opens with the check's words naming it, and the checks a task has spent are the held endings behind it, so a
- * restart holds back nothing twice, delivers nothing twice and counts from where it was. */
-export class Completion implements CompletionGate {
+ * The record is the only memory: the checks a line has spent are its rejections of this cause, so a restart counts
+ * from where it was. */
+export class Completion {
   readonly #memory: Memory
   readonly #world: () => SessionWorld
   readonly #target: Address | undefined
@@ -78,15 +84,13 @@ export class Completion implements CompletionGate {
   readonly #checks: number
   readonly #living: Options["living"]
   readonly #stands: Options["stands"]
-  /** The endings this life held back or found held: a held ending is asked about at every head from then on. */
-  readonly #withheld = new Set<string>()
 
   constructor(memory: Memory, world: () => SessionWorld, target: Address | undefined, logger?: Logger, options: Options = {}) {
     this.#memory = memory
     this.#world = world
     this.#target = target
     this.#logger = logger
-    this.#timeoutMs = options.timeoutMs ?? 20_000
+    this.#timeoutMs = options.timeoutMs ?? COMPLETION_CLASSIFY_MS
     this.#threshold = options.threshold ?? COMPLETION_THRESHOLD
     this.#checks = options.checks ?? COMPLETION_CHECKS
     this.#living = options.living
@@ -96,52 +100,42 @@ export class Completion implements CompletionGate {
   /** Whether this machine checks at all: the seed offers the program and the catalog binds a classifier row to it. */
   get offered(): boolean { return this.#target !== undefined }
 
-  /** Read from the record whatever this machine checks now: an ending held in an earlier life stays held. */
-  withheld(sessid: Address): boolean {
-    const id = sessid.toString()
-    if (this.#withheld.has(id)) return true
-    try {
-      if (!this.#continuations(sessid).some(held => this.#opened(held.head, reference(sessid)))) return false
-      this.#withheld.add(id)
-      return true
-    } catch { return false }
-  }
-
-  async check(sessid: Address, words: string, at: string): Promise<Checked | undefined> {
-    if (this.#target === undefined) return undefined
+  /** The door: a generation of a task session's own line, admitted as it came or refused as a cut is. Whose lines
+   * pass here is the composition's to say; what of a generation is a return is said here: words that end the turn
+   * with no call beside them. Words under a result schema are a value a program reads against that schema, the
+   * Processor's own gate, and claim nothing to a person, so they pass unread. A frame's last generation accepts no
+   * call and could not work on, so it is read and never refused. */
+  async gate(sessid: Address, context: Pick<Context, "addresses" | "responseSchema" | "toolChoice">, generation: Generation, signal?: AbortSignal): Promise<Generation> {
+    if (this.#target === undefined || generation.finishReason !== "stop" || context.responseSchema !== undefined || generation.items.some(item => item.kind === "call")) return generation
+    // The words as the record would keep them: the window's notation stripped, every reference spelled whole.
+    const words = canonicalized([...context.addresses, ...generation.made ?? []], generation.items.flatMap(item => item.kind === "text" ? [bareContent(item.text)] : []).join("\n")).trim()
+    const head = this.#world().sessions().find(held => held.sessid.equals(sessid))?.head
+    if (words === "" || head === undefined) return generation
     const session = sessid.toString(), began = performance.now()
     try {
-      const spent = this.#spent(sessid)
+      const check = line(this.#memory, head).filter(({ event }) => event.kind === "rejection" && event.cause === UNFINISHED_WORK_CAUSE).length + 1
       const facts = await this.facts(sessid, words)
       // The ask stands in the log whole, as the classifier read it: a wrong verdict is read from what it was given.
-      this.#logger?.info("completion.check", { session, check: spent + 1, of: this.#checks, facts })
+      this.#logger?.info("completion.check", { session, check, of: this.#checks, facts })
       const make = (classification: Address): CompletionClassification => new CompletionClassification(this.#memory, this.#world, classification, "completion")
-      const { answers } = await ClassificationSession.classify(make, this.#world(), this.#memory, this.#target, facts, this.#timeoutMs)
+      const { answers } = await ClassificationSession.classify(make, this.#world(), this.#memory, this.#target, facts, this.#timeoutMs, signal)
       const ms = Math.round(performance.now() - began)
-      if (answers === undefined) { this.#logger?.warn("completion.failed", { session, ms, boundMs: this.#timeoutMs }); return undefined }
-      const findings = this.#findings(answers)
-      if (findings.length === 0) { this.#logger?.info("completion.pass", { session, check: spent + 1, answers, ms }); return { refused: false } }
-      const unconfirmed = findings.map(held => held.finding)
-      // The ending is held back while a check is left and the task has not gone on already: words from the person
-      // that reached the ended task first continued it, and a second continuation beside theirs would split the work.
-      if (spent + 1 < this.#checks && this.#continuations(sessid).length === 0) {
-        try {
-          const value = appendValue(this.#memory, { kind: "completion", session: reference(sessid), at, check: spent + 1, of: this.#checks, returned: cut(words, BOUNDS.words),
-            unconfirmed: findings.map(held => ({ ...held, ...this.#evidence(held.question, facts) })) })
-          const delivered = await this.#world().acceptTo(sessid, [{ kind: "data", address: value, mediaType: "application/json" }], { source: "machine", origin: { via: COMPLETION_VIA, from: reference(sessid) } })
-          this.#withheld.add(session)
-          this.#logger?.info("completion.refuse", { session, check: spent + 1, questions: findings.map(held => held.question), answers, continuation: this.#world().identityOf(delivered).toString(), ms })
-          return { refused: true }
-        } catch (error) {
-          // A task that cannot go on, the sessions' bound reached or the machine closing, still ends for the person.
-          this.#logger?.warn("completion.held", { session, error: errorMessage(error) })
-        }
+      if (answers === undefined) { this.#logger?.warn("completion.failed", { session, ms, boundMs: this.#timeoutMs }); return generation }
+      const findings = this.#findings(answers), questions = findings.map(held => held.question)
+      if (findings.length === 0) { this.#logger?.info("completion.pass", { session, check, answers, ms }); return generation }
+      if (check < this.#checks && context.toolChoice !== "none") {
+        this.#logger?.info("completion.refuse", { session, check, questions, answers, ms })
+        // The refusal rides the rejection road: nothing of the generation is admitted, its words rest as data the
+        // rejection names, and the reason is data too, the code and the findings, no sentence of it written here.
+        return { ...generation, finishReason: "limit", cause: UNFINISHED_WORK_CAUSE, limit: `${UNFINISHED_WORK_CAUSE}: ${JSON.stringify({ check, of: this.#checks, unconfirmed: findings.map(held => ({ ...held, ...this.#evidence(held.question, facts) })) })}` }
       }
-      this.#logger?.info("completion.unconfirmed", { session, check: spent + 1, questions: findings.map(held => held.question), answers, ms })
-      return { refused: false, unconfirmed }
+      this.#logger?.info("completion.unconfirmed", { session, check, questions, answers, ms })
+      return { ...generation, unconfirmed: findings.map(held => held.finding) }
     } catch (error) {
+      // A person's Stop during the check is the generation's own abort: nothing is admitted and nothing is logged as a fault.
+      signal?.throwIfAborted()
       this.#logger?.warn("completion.failed", { session, error: errorMessage(error), ms: Math.round(performance.now() - began) })
-      return undefined
+      return generation
     }
   }
 
@@ -201,30 +195,5 @@ export class Completion implements CompletionGate {
   #continues(sessid: Address): Address | undefined {
     const named = argumentOf(this.#memory, sessid)["continues"]
     try { return typeof named === "string" && named.startsWith(REFERENCE_PREFIX) ? Address.parse(named.slice(REFERENCE_PREFIX.length)) : undefined } catch { return undefined }
-  }
-
-  /** The sessions that continue a session, as the record's own sessions name it in their arguments. */
-  #continuations(sessid: Address): readonly Readonly<{ sessid: Address; head: Address }>[] {
-    const spelled = reference(sessid)
-    return this.#world().sessions().slice(1).filter(held => argumentOf(this.#memory, held.sessid)["continues"] === spelled)
-  }
-
-  /** Whether a line opens with the check's words about the session it continues: the input that made the
-   * continuation stands next to its origin, since both land in one commit. */
-  #opened(head: Address, from: string): boolean {
-    const first = line(this.#memory, head)[1]?.event
-    return first?.kind === "input" && first.source === "machine" && first.origin?.via === COMPLETION_VIA && first.origin.from === from
-  }
-
-  /** The checks a task has spent: the held endings behind this session, each the one its line opens about. */
-  #spent(sessid: Address): number {
-    const heads = new Map(this.#world().sessions().map(held => [held.sessid.toString(), held.head]))
-    let spent = 0
-    for (let at: Address | undefined = sessid; at !== undefined && spent < this.#checks; spent++) {
-      const head = heads.get(at.toString()), before = this.#continues(at)
-      if (head === undefined || before === undefined || !this.#opened(head, reference(before))) break
-      at = before
-    }
-    return spent
   }
 }

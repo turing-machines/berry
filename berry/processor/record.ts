@@ -65,8 +65,9 @@ export type Event =
   | Readonly<{ kind: "rejection"; predecessor: Address; reason: string; cause?: string; value?: Address; usage?: Usage }>
   /** limit: the words of a cut that ended the generation after these items were complete, so the calls are made and the loss is named. */
   | Readonly<{ kind: "output"; predecessor: Address; items: readonly OutputItem[]; contentAddress?: Address; continuation?: Data; source?: "machine"; usage?: Usage; limit?: string; draft?: Address; awaitInput?: true }>
-  /** A return's notes: the words a structured return was said with, before the value, kept as data beside it. */
-  | Readonly<{ kind: "return"; predecessor: Address; value: Address; continuation?: Data; usage?: Usage; source?: "machine"; notes?: Address }>
+  /** A return's notes: the words a structured return was said with, before the value, kept as data beside it.
+   * unconfirmed: what the machine's door could not confirm of the words it admitted, kept for the ending to say. */
+  | Readonly<{ kind: "return"; predecessor: Address; value: Address; continuation?: Data; usage?: Usage; source?: "machine"; notes?: Address; unconfirmed?: readonly string[] }>
   | Readonly<{ kind: "result"; predecessor: Address; request: Address; slot: number; value: Address }>
 
 export const contentEdges = (content: Content): readonly Address[] => content.flatMap((part) => part.kind === "text" ? [] : [part.address])
@@ -129,7 +130,7 @@ const eventJson = (event: Event, edges: readonly Address[]): Json => {
       let part = 0
       return { event: "output", predecessor: edge(event.predecessor), ...(event.contentAddress === undefined ? {} : { content: edge(event.contentAddress) }), items: event.items.map((item) => isInvocation(item) ? invocationJson(item, edge) : event.contentAddress === undefined ? contentJson(item, edge) : { content: part++ }), ...continuation, ...usage, ...(event.limit === undefined ? {} : { limit: event.limit }), ...(event.draft === undefined ? {} : { draft: edge(event.draft) }), ...(event.source === undefined ? {} : { source: event.source }), ...(event.awaitInput === undefined ? {} : { awaitInput: event.awaitInput }) }
     }
-    case "return": return { event: "return", predecessor: edge(event.predecessor), value: edge(event.value), ...continuation, ...usage, ...(event.source === undefined ? {} : { source: event.source }), ...(event.notes === undefined ? {} : { notes: edge(event.notes) }) }
+    case "return": return { event: "return", predecessor: edge(event.predecessor), value: edge(event.value), ...continuation, ...usage, ...(event.source === undefined ? {} : { source: event.source }), ...(event.notes === undefined ? {} : { notes: edge(event.notes) }), ...(event.unconfirmed === undefined ? {} : { unconfirmed: [...event.unconfirmed] }) }
     case "result": return { event: "result", predecessor: edge(event.predecessor), request: edge(event.request), slot: event.slot, value: edge(event.value) }
   }
 }
@@ -188,7 +189,7 @@ const parseEvent = (value: Json, edges: readonly Address[], get: (address: Addre
   const event = jsonObject(value, "event")
   const kind = event["event"]
   const source = (kind === "input" || kind === "return") && event["source"] !== undefined ? (() => {
-    if (event["source"] !== "machine" || (kind === "return" && (event["continuation"] !== undefined || event["usage"] !== undefined || event["notes"] !== undefined))) throw new Error("invalid machine event authorship")
+    if (event["source"] !== "machine" || (kind === "return" && (event["continuation"] !== undefined || event["usage"] !== undefined || event["notes"] !== undefined || event["unconfirmed"] !== undefined))) throw new Error("invalid machine event authorship")
     return { source: "machine" as const }
   })() : {}
   const heldContent = (value: Json): Readonly<{ contentAddress: Address; content: Content }> => {
@@ -248,6 +249,7 @@ const parseEvent = (value: Json, edges: readonly Address[], get: (address: Addre
       ...parseContinuation(event["continuation"], edges),
       ...parseUsage(event["usage"]),
       ...(event["notes"] === undefined ? {} : { notes: edgeAt(edges, event["notes"], "return notes") }),
+      ...(Array.isArray(event["unconfirmed"]) ? { unconfirmed: event["unconfirmed"].filter((held): held is string => typeof held === "string") } : {}),
     }
   }
   if (kind === "result") {

@@ -1318,28 +1318,34 @@ the classification and never asks twice. A client under 0.5 on `interrupt` shows
 notice silently; an unclassified notice shows as it always did, so a machine
 without a classifier row loses nothing but the quiet.
 
-The seed's completion program is asked where a task's return becomes an ending
-and before anyone hears it (`TaskSession.onEnded`, `composition/completion.ts`).
-A model cannot tell whether it finished; what its return claims and what the
-record shows can be compared. The machine collects the facts of the task's
-line and of the lines it continues, by the one view's readers and each within a
-bound, the request, the words heard, the return, what was made, the last calls
-with their outcomes, the processes left running and how each linked target
-stands, and the classifier answers questions of evidence about them, never of
-quality. One fixed rule reads the answers: done when `covered` stands at the
-threshold or over and every other question under it. Done, the ending is
-delivered exactly as without a check. Not done, the ending is held back and the
-findings enter the task's line as a machine value (`origin.via:
-host:completion`), each worded by the program's own criterion for the side the
-answer fell on, with the facts it was read from; an ended task goes on in a
-continuation, as on any input, and that continuation's return is checked in its
-turn. The last of `BERRY_COMPLETION_CHECKS` holds nothing back: the ending is
-delivered with `unconfirmed`, so the line that asked can say so. The record is
-the only memory: a held ending stands unpublished while a continuation of its
-session opens with the check's words naming it, and the checks spent are the
-held endings behind a session, so a restart holds back, delivers and counts
-nothing twice. No program, no classifier row, a classification that fails or
-runs past its bound: the ending is delivered as it always was.
+The seed's completion program is asked where a task would return and before the
+return is admitted: at the composition's model door (`composition/runtime.ts`,
+`composition/completion.ts`), for a generation of a task session's own line that
+ends the turn in words, after the pages those words link are published, so a
+link to a page that does not stand is refused for that first. A model cannot
+tell whether it finished; what its return claims and what the record shows can
+be compared. The machine collects the facts of the task's line and of the lines
+it continues, by the one view's readers and each within a bound, the request,
+the words heard, the return, what was made, the last calls with their outcomes,
+the processes left running and how each linked target stands, and the
+classifier answers questions of evidence about them, never of quality. One
+fixed rule reads the answers: done when `covered` stands at the threshold or
+over and every other question under it. Done, the return is admitted exactly as
+without a check, the session ends and the sessions owner delivers its ending.
+Not done, the generation is refused on the rejection road with the cause
+`unfinished_work`, its reason the findings as data, each worded by the
+program's own criterion for the side the answer fell on, with the facts it was
+read from, and the same session generates again on the same line: a task is one
+session from its launch to its one ending. The record is the only memory: the
+checks a line has spent are its rejections of that cause, so a restart counts
+from where it was. The last of `BERRY_COMPLETION_CHECKS` refuses nothing: the
+return is admitted with `unconfirmed` on its event, read by whichever life
+delivers the ending, so the line that asked can say so. A return under a result
+schema is a value the Processor reads against that schema and passes unread; a
+frame's last generation accepts no call and is never refused. No program, no
+classifier row, a classification that fails or runs past its bound, a few
+seconds since a line waits on it: the return is admitted as it always was. A
+Stop during the check is the generation's own abort.
 
 Call composition supplies a bounded recent conversation as an explicit initial
 argument, derived solely from the standing root and its host-owned voice sessions.

@@ -8,6 +8,14 @@ export type ToolResult = Extract<WireMessage, { role: "tool" }>
 export type FeedEntry = Readonly<{ kind: "message"; id: string; message: WireMessage; time?: string }>
   | Readonly<{ kind: "day"; id: string; label: string }>
 
+/** The one time an entry of the feed stands at, whatever it is: a chip at its session's or recording's own beginning,
+ * a message at its admission. Days are told and stamps are written from this alone, so a chip and a message are
+ * ordered and dated by one law and a day's label never lands between entries of the same day. */
+export const entryTime = (message: WireMessage & Readonly<{ time?: string }>): string | undefined => {
+  const time = message.session?.began ?? message.recording?.began ?? message.time
+  return time !== undefined && Number.isFinite(Date.parse(time)) ? time : undefined
+}
+
 const dayKey = (date: Date): string => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
 const startOfDay = (date: Date): number => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
 
@@ -44,7 +52,7 @@ export function feedRows(messages: WireConversation["messages"], now = new Date(
   let day: string | undefined
   for (const message of messages) {
     if (!stands(message, spoken)) continue
-    const time = message.time !== undefined && Number.isFinite(Date.parse(message.time)) ? message.time : undefined
+    const time = entryTime(message)
     if (time !== undefined) {
       const date = new Date(time), key = dayKey(date)
       if (key !== day) { day = key; rows.push({ kind: "day", id: key, label: dayLabel(date, now) }) }
@@ -135,7 +143,7 @@ export function streamRows(messages: WireConversation["messages"], busy: boolean
     const shown = stands(message)
     const calls = message.role === "assistant" && !message.session ? message.calls ?? [] : []
     if (!shown && calls.length === 0) continue
-    const time = message.time !== undefined && Number.isFinite(Date.parse(message.time)) ? message.time : undefined
+    const time = entryTime(message)
     if (time !== undefined) {
       const date = new Date(time), key = dayKey(date)
       if (key !== day) { day = key; rows.push({ kind: "day", id: key, label: dayLabel(date, now) }) }

@@ -1,4 +1,10 @@
 import { parseJson } from "../../../utils/parse-json.cjs"
+import { throwIfAborted } from "./abort.ts"
+
+/** A preview's failure written for the person who opened the file. Every other error is a fault of ours: the viewer
+ * says it to the log and shows a sentence, never an exception's name (2026-09-20, Pixel 9: the document read
+ * "TypeError: undefined is not a function", and the log held nothing). */
+export class PreviewError extends Error {}
 
 /** Stored strings are values, not JSON quoting for the reader to interpret. */
 export function fileText(bytes: Uint8Array, mediaType: string, truncated: boolean): Readonly<{ text: string; prose: boolean }> {
@@ -15,7 +21,7 @@ export function fileText(bytes: Uint8Array, mediaType: string, truncated: boolea
 /** One bounded authenticated read for every attachment consumer. */
 export async function fileBytes(request: typeof fetch, uri: string, signal: AbortSignal, limit: number, partial = false): Promise<{ bytes: Uint8Array; truncated: boolean }> {
   const response = await request(uri, { signal })
-  if (!response.ok) throw new Error(`Could not load the file (HTTP ${response.status}). Close the viewer and retry.`)
+  if (!response.ok) throw new PreviewError(`Could not load the file (HTTP ${response.status}). Close the viewer and retry.`)
   const reader = response.body?.getReader()
   if (!reader) throw new Error("The file response has no readable body")
   const chunks: Uint8Array[] = []
@@ -25,7 +31,7 @@ export async function fileBytes(request: typeof fetch, uri: string, signal: Abor
       const chunk = await reader.read()
       if (chunk.done) break
       if (size + chunk.value.length > limit) {
-        if (!partial) throw new Error(`This file exceeds the ${limit / 1024 / 1024} MiB preview limit. Download it to view it.`)
+        if (!partial) throw new PreviewError(`This file exceeds the ${limit / 1024 / 1024} MiB preview limit. Download it to view it.`)
         chunks.push(chunk.value.subarray(0, limit - size))
         size = limit
         truncated = true
@@ -35,7 +41,7 @@ export async function fileBytes(request: typeof fetch, uri: string, signal: Abor
       size += chunk.value.length
     }
   } finally { await reader.cancel() }
-  signal.throwIfAborted()
+  throwIfAborted(signal)
   const bytes = new Uint8Array(size)
   let at = 0
   for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.length }

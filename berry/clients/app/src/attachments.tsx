@@ -7,7 +7,7 @@ import { clientEnvironment } from "./client-environment"
 import type { WirePart } from "../../../server/wire.ts"
 import { useKeydown } from "./dom.ts"
 import { color, font, themedStyles } from "./theme"
-import { fileBytes, fileText } from "./file-preview.ts"
+import { fileBytes, fileText, PreviewError } from "./file-preview.ts"
 import { renderMarkdown } from "./prose.ts"
 import { ProseView } from "./prose-view"
 import { DocumentFrame } from "./document-frame"
@@ -110,6 +110,14 @@ export const Gallery = ({ entries, onOpen }: Readonly<{ entries: readonly MediaE
   )
 }
 
+/** A preview that failed says so twice: the fault whole to the log, which on a phone is kept in logs/phone.log, and a
+ * sentence to the person. Only a sentence written for them reaches the screen; an error of ours never does, where the
+ * viewer printed String(error) as the document and logged nothing (2026-09-20, Pixel 9). */
+const previewFailure = (entry: MediaEntry, error: unknown): string => {
+  console.warn(`attachment preview failed: ${entry.mediaType} ${entry.address}: ${error instanceof Error ? `${error.name}: ${error.message}\n${error.stack ?? ""}` : String(error)}`)
+  return error instanceof PreviewError ? error.message : "This file could not be shown here. Download it to open it."
+}
+
 const TextMedia = ({ entry, binary = false }: Readonly<{ entry: MediaEntry; binary?: boolean }>) => {
   const [document, setDocument] = useState({ text: "Loading…", prose: false })
   useEffect(() => {
@@ -122,7 +130,7 @@ const TextMedia = ({ entry, binary = false }: Readonly<{ entry: MediaEntry; bina
         ? { text: `No formatted preview is available for ${entry.mediaType}. Download the file to open it in a compatible app.\n\nFile bytes (hex):\n${Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join(" ")}`, prose: false }
         : fileText(bytes, entry.mediaType, truncated)
       if (!controller.signal.aborted) setDocument({ ...result, text: result.text + (truncated ? "\n\nPreview limited. Download the complete file." : "") })
-    })().catch(error => { if (!controller.signal.aborted) setDocument({ text: String(error), prose: false }) }).finally(() => clearTimeout(timer))
+    })().catch(error => { if (!controller.signal.aborted) setDocument({ text: previewFailure(entry, error), prose: false }) }).finally(() => clearTimeout(timer))
     return () => { clearTimeout(timer); controller.abort() }
   }, [entry.uri, entry.mediaType, binary])
   const html = useMemo(() => document.prose ? renderMarkdown(document.text, { resolve: () => undefined, inline: new Set(), linked: new Set(), screens: false }) : undefined, [document])
@@ -138,7 +146,7 @@ const PdfMedia = ({ entry }: Readonly<{ entry: MediaEntry }>) => {
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)])
     void fileBytes(clientEnvironment.request, entry.uri, signal, 32 * 1024 * 1024)
       .then(result => { if (!controller.signal.aborted) setBytes(result.bytes) })
-      .catch(error => { if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Could not load PDF") })
+      .catch(error => { if (!controller.signal.aborted) setError(previewFailure(entry, error)) })
     return () => controller.abort()
   }, [entry.uri])
   const html = useMemo(() => bytes ? pdfDocument(bytes) : undefined, [bytes])

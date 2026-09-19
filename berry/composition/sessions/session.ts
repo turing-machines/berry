@@ -2,7 +2,7 @@ import type { Address } from "../../memory/address.ts"
 import type { Memory } from "../../memory/memory.ts"
 import type { SessionView } from "../../machine.ts"
 import { contextDescriptorAt } from "../../processor/context-descriptor.ts"
-import { decodeContent, readEvent, type InputOptions } from "../../processor/record.ts"
+import { decodeContent, readEvent, type Event, type InputOptions } from "../../processor/record.ts"
 import type { InputContent } from "../../processor/processor.ts"
 import { decodeJson, isJsonObject, type Json } from "../../utils/json.ts"
 import { parseJson } from "../../utils/parse-json.cjs"
@@ -12,8 +12,9 @@ import type { EndingContext } from "./ending-context.ts"
 import type { SessionKind } from "../../world/session.ts"
 export type { SessionKind } from "../../world/session.ts"
 
-/** What a session ended with: words, for a program that generates; data, for one that classifies. */
-export type Ending = Readonly<{ words?: string; data?: Json }>
+/** What a session ended with: words, for a program that generates; data, for one that classifies; and beside a
+ * task's words, what the completion check could not confirm of them when it admitted them all the same. */
+export type Ending = Readonly<{ words?: string; data?: Json; unconfirmed?: readonly string[] }>
 
 /** The world as a session sees it: enough to be launched, to wait, to be read and to be spoken to. */
 export type SessionWorld = Pick<World, "sessions" | "sessionsView" | "launch" | "subscribe" | "acceptTo" | "identityOf" | "publish" | "head" | "interrupt">
@@ -117,8 +118,9 @@ export abstract class BaseSession implements Session {
 
   ending(): Ending | undefined {
     if (this.status() !== "terminal") return undefined
-    const words = this.words()
-    return words === undefined ? {} : { words }
+    const words = this.words(), head = this.head()
+    const unconfirmed = head === undefined ? undefined : returnAt(this.memory, head)?.unconfirmed
+    return { ...(words === undefined ? {} : { words }), ...(unconfirmed === undefined ? {} : { unconfirmed }) }
   }
 
   /** The words the session returned, once it has ended; nothing before or without any. */
@@ -135,23 +137,27 @@ export abstract class BaseSession implements Session {
   }
 }
 
-/** The words a returned computation ended with, or nothing when it ended without any. */
-export const returnedWords = (memory: Memory, head: Address): string | undefined => {
+/** The return a computation ended with, within reach of its head. */
+const returnAt = (memory: Memory, head: Address): Extract<Event, { kind: "return" }> | undefined => {
   let cursor: Address | undefined = head
   for (let steps = 0; cursor !== undefined && steps < 256; steps++) {
     const event = readEvent(memory, cursor)
-    if (event.kind === "return") {
-      const block = memory.get(event.value)
-      if (block === undefined) return undefined
-      try {
-        const text = decodeContent(block).flatMap(part => part.kind === "text" ? [part.text] : []).join("\n").trim()
-        return text === "" ? undefined : text
-      } catch { return undefined }
-    }
+    if (event.kind === "return") return event
     if (event.kind === "origin" || event.kind === "frame") return undefined
     cursor = "predecessor" in event ? event.predecessor : undefined
   }
   return undefined
+}
+
+/** The words a returned computation ended with, or nothing when it ended without any. */
+export const returnedWords = (memory: Memory, head: Address): string | undefined => {
+  const returned = returnAt(memory, head)
+  const block = returned === undefined ? undefined : memory.get(returned.value)
+  if (block === undefined) return undefined
+  try {
+    const text = decodeContent(block).flatMap(part => part.kind === "text" ? [part.text] : []).join("\n").trim()
+    return text === "" ? undefined : text
+  } catch { return undefined }
 }
 
 /** The argument a session was launched with, as JSON, read from its origin; nothing when it is not an object. */

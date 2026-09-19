@@ -499,6 +499,17 @@ real seed (`scripts/sessions-model-eval.ts`): a request in the chat becomes a
 task whose result comes back as one line with a link, two requests become two
 tasks, a later request about the finished work continues it, and a request in
 a call becomes a task the call speaks; only the web is stubbed.
+`npm run eval:sessions:completion` (`EVAL_SCENARIOS=completion`, `EVAL_RUNS=3`
+for three trips each) plays the completion check's trips in the same harness,
+one task on the living model with the chat scripted and the real file tools
+over a workspace of the trip's own: three parts of which the last is a write,
+a write that fails once, a page that never answers, work that cannot finish
+inside a task, a refinement and a question about progress heard mid-work. Each
+trip is judged by what the person would see, one task session, one ending,
+every part evidenced in the workspace, no ending delivered as done that is
+not, and the table it prints counts the checks, what they held back and the
+task's generations; the same command under `BERRY_COMPLETION=off` prints the
+table without the check, and the difference is what the check did and cost.
 
 `npm run eval:sessions` plays many sessions of every kind at once with
 scripted models under seeds that replay exactly (`scripts/sessions-eval.ts`,
@@ -1038,20 +1049,23 @@ started a new task instead. The classifier is asked before the machine's line is
 taken, bounded by `BERRY_ROUTING_CLASSIFY_MS`, 20 s, and a classification that fails
 leaves the request a task of its own; a request that names `continues` asks
 nothing: a running session so named takes the words at once, an ended one goes
-on as the launch with `continues` always did. `completion` is asked when a task returns, before its ending is
-delivered (`composition/completion.ts`, at `TaskSession.onEnded`): the machine reads the task's line, and the lines
-it continues, into bounded facts, the request, the words heard, the return, what was made, the last calls with
-their outcomes, the processes left running and how each link's target stands, and the program's questions are of
-evidence alone, `covered`, `claimed`, `failed`, `unfinished`, `unanswered`. Done is `covered` at
-`BERRY_COMPLETION_THRESHOLD`, 0.7, or over and every other question under it, and the ending is delivered as
-ever; otherwise it is held back and the findings, in the words of the program's own criteria with the facts they
-were read from, enter the task's line as a machine value (`origin.via: host:completion`), so the task goes on in a
-continuation whose return is checked in its turn. The last of `BERRY_COMPLETION_CHECKS`, 2, holds nothing back
-and delivers the ending with `unconfirmed`, which the chat and the voice are told to say plainly; a classification
-that fails or runs past `BERRY_COMPLETION_CLASSIFY_MS`, 20 s, delivers as ever, the record alone says what was
-held, so a restart repeats nothing, and `BERRY_COMPLETION=off` leaves the check out of a run. The log says
-`completion.check` with the facts as the classifier read them, then `completion.pass`, `completion.refuse` or
-`completion.unconfirmed` with the answers and the time taken. Every call is read against its tool's schema at one door, the Processor's admission of a generation, whatever the
+on as the launch with `continues` always did. `completion` is asked when a task would return, before the return is
+admitted (`composition/completion.ts`, at the composition's model door, after the pages a return links are
+published): the machine reads the task's line, and the lines it continues, into bounded facts, the request, the
+words heard, the return, what was made, the last calls with their outcomes, the processes left running and how each
+link's target stands, and the program's questions are of evidence alone, `covered`, `claimed`, `failed`,
+`unfinished`, `unanswered`. Done is `covered` at `BERRY_COMPLETION_THRESHOLD`, 0.7, or over and every other question
+under it: the return is admitted, the session ends and its ending is delivered as ever. Otherwise the return is
+refused as a generation is, a rejection of cause `unfinished_work` whose reason is the findings, in the words of the
+program's own criteria with the facts they were read from, and the same session generates again on the same line:
+one task, one session. The checks a line has spent are its rejections of that cause, so a restart counts from where
+it was; the last of `BERRY_COMPLETION_CHECKS`, 2, refuses nothing and admits the return with `unconfirmed` beside
+it in the record, which the ending carries and the chat and the voice are told to say plainly. A return under a
+result schema is a value and passes unread, and a frame's last generation is never refused. A classification that
+fails or runs past `BERRY_COMPLETION_CLASSIFY_MS`, 5 s, since it stands inside a step, admits as ever, and
+`BERRY_COMPLETION=off` leaves the check out of a run. The log says `completion.check` with the facts as the
+classifier read them, then `completion.pass`, `completion.refuse` or `completion.unconfirmed` with the answers and
+the time taken. Every call is read against its tool's schema at one door, the Processor's admission of a generation, whatever the
 tool: a program of the seed, one of the machine's own, or a connection's (an MCP server's), since every one of them
 carries a schema. The arguments are read as the tool will read them, a text parameter given as a reference read
 through to its words; a field the schema both requires and gives a default is filled with it (`withSchemaDefaults`:

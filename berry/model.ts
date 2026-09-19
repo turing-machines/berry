@@ -85,6 +85,10 @@ export type Generation = Readonly<{
    * addresses of the Blocks it stored for them (a page published from the link that names its workspace path), which
    * the words may name though no window showed them. */
   made?: readonly string[]
+  /** What the machine could not confirm of these words and admits all the same, never a model's or an adapter's to
+   * set: the findings of a task's last completion check, which refuses no more. A return keeps them beside it in the
+   * record, so the ending that follows says them to the line that asked, in this life of the process or the next. */
+  unconfirmed?: readonly string[]
 }>
 
 export type MessagePart =

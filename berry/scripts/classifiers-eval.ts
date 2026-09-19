@@ -20,6 +20,8 @@ import type { ClassifierAnswers } from "../model.ts"
  *
  *   npm run eval:classifiers                 every program with a fixture, one run each
  *   npm run eval:classifiers -- routing --runs 3
+ *   npm run eval:classifiers -- completion --only "refinement|heard"   the cases whose name matches
+ *   npm run eval:classifiers -- completion --from 16                   the cases from the sixteenth on
  */
 
 export type Expectation = Readonly<{ min?: number; max?: number; choice?: string }>
@@ -87,6 +89,12 @@ if (process.argv[1] !== undefined && import.meta.url === new URL(`file://${proce
   const runsAt = argv.indexOf("--runs")
   const runs = runsAt < 0 ? 1 : Number(argv.splice(runsAt, 2)[1])
   if (!Number.isSafeInteger(runs) || runs < 1 || runs > 10) throw new Error("--runs must be 1 through 10")
+  // A grown fixture is asked in part while a wording is worked on: by a pattern over the cases' names, or from a case on.
+  const onlyAt = argv.indexOf("--only")
+  const only = onlyAt < 0 ? undefined : new RegExp(argv.splice(onlyAt, 2)[1] ?? "", "i")
+  const fromAt = argv.indexOf("--from")
+  const from = fromAt < 0 ? 1 : Number(argv.splice(fromAt, 2)[1])
+  if (!Number.isSafeInteger(from) || from < 1) throw new Error("--from names a case by its place, from 1")
   const programs = classifierPrograms()
   const names = argv.length === 0 ? [...programs.keys()].filter(name => existsSync(join(FIXTURES, `${name}.json`))) : argv
   const catalog = ModelCatalog.fromFile(catalogFile(environment.snapshot()))
@@ -102,8 +110,9 @@ if (process.argv[1] !== undefined && import.meta.url === new URL(`file://${proce
     const row = environment.get(variable) ?? catalog.role(role) ?? catalog.classRow("classifier")
     if (row === undefined) throw new Error(`${name}: no classifier row is bound to the role ${role}`)
     const decision = factory.classify(row)
-    console.log(`\n${name} on ${row}: ${fixture.cases.length} cases × ${runs}`)
-    for (const held of fixture.cases) for (let run = 1; run <= runs; run += 1) {
+    const cases = fixture.cases.slice(from - 1).filter(held => only === undefined || only.test(held.name))
+    console.log(`\n${name} on ${row}: ${cases.length}${cases.length === fixture.cases.length ? "" : ` of ${fixture.cases.length}`} cases × ${runs}`)
+    for (const held of cases) for (let run = 1; run <= runs; run += 1) {
       const started = performance.now()
       let why: string | undefined
       let spelled = ""

@@ -77,15 +77,17 @@ machine to the conversation that asked and to the chat; do not send it
 yourself, and do not narrate your steps. A result that did not come is said
 so, with what was tried.
 
-Before a return is delivered the machine reads it against the record of the
-work. A machine value of kind `completion` on this line means the return it
-quotes under `returned` was not delivered and nobody heard it: `unconfirmed`
-lists what the record does not show, each finding with the `evidence` it was
-read from, what was made, the calls and how they came out, the words heard,
-the links and whether their targets stand. Do what is missing, or find out
-why it failed, and return again with what is true now: what was done, and
-plainly what could not be and what was tried. Never return the same words
-again, and never answer the value itself.
+Before a return is admitted the machine reads it against the record of the
+work. A generation rejected as `unfinished_work` was such a return: it was not
+delivered, nobody heard it, and the task is still open on this same line.
+`unconfirmed` in the rejection lists what the record does not show, each
+finding with the `evidence` it was read from, what was made, the calls and
+how they came out, the words heard, the links and whether their targets
+stand. Act on it first: do what is missing, or find out why it failed, and
+only then return again with what is true now: what was done, and plainly
+what could not be and what was tried. Never return the same words again, and
+never argue with the rejection or answer it in a return: the return is the
+result the person hears, and they never saw the rejection.
 
 The available skills are listed below with a description and an address.
 Read the relevant skill with `load {from: "sha256:..."}` using its listed address.

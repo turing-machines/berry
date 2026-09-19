@@ -1,11 +1,15 @@
-import { existsSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { loadEnvFile } from "node:process"
 import { setImmediate } from "node:timers/promises"
+import { FileSystem } from "../adapters/computer/file-system.ts"
 import { ModelFactory } from "../adapters/models/model-factory.ts"
+import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import { createHostYield } from "../adapters/scheduling/host-yield.ts"
 import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
+import { COMPLETION_CHECKS, COMPLETION_THRESHOLD, Completion } from "../composition/completion.ts"
 import { compileSeed, seedOffer } from "../composition/seed.ts"
 import { SessionRegistry } from "../composition/sessions/registry.ts"
 import { InterruptTool } from "../world/interrupt-tool.ts"
@@ -24,8 +28,10 @@ import { reference } from "../processor/references.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"
 import { appendContent, readEvent } from "../processor/record.ts"
 import { Conversation } from "../server/conversation.ts"
-import { encodeJson, decodeJson, isJsonObject } from "../utils/json.ts"
-import { LogConfig, Logger, StderrSink, WireDirectory } from "../utils/log.ts"
+import { encodeJson, decodeJson, isJsonObject, type Json } from "../utils/json.ts"
+import { LogConfig, Logger, StderrSink, WireDirectory, type LogSink } from "../utils/log.ts"
+import { parseJson } from "../utils/parse-json.cjs"
+import { FileTools } from "../world/files.ts"
 import { MessageTool } from "../world/message-tool.ts"
 import { WEB_SEARCH_DEFINITION } from "../world/search-tool.ts"
 import { World } from "../world/world.ts"
@@ -36,6 +42,8 @@ import { loadCatalog } from "./eval-catalog.ts"
 // from a fixed page, so the eval measures how the programs delegate and report, not what the web says today).
 // Scenarios: a request in the chat becomes a task and its result comes back as one line; two requests become two
 // tasks; a later request about the finished work continues it; a request in a call becomes a task the call speaks.
+// EVAL_SCENARIOS=completion plays the completion check's trips (one task on the living model, the chat scripted, the
+// real file tools over a workspace of the trip's own), EVAL_RUNS times each; BERRY_COMPLETION=off plays them unchecked.
 const environment = new URL("../../.env", import.meta.url)
 if (existsSync(environment)) loadEnvFile(environment)
 const root = join(import.meta.dirname, "..")
@@ -48,6 +56,8 @@ const PORTO = "Porto now: 19 °C, overcast, wind 20 km/h from the west, humidity
 const RATE = "EUR/USD today: 1.0842, up 0.3 % on the day; yesterday's close 1.0810."
 const FLIGHTS = "Flights Lisbon, Friday: TP 1234 06:40, TP 1240 09:15, FR 8811 13:05, TP 1256 18:30; from 89 EUR; baggage extra on FR."
 const HOTELS = "Hotels Lisbon, Friday to Sunday: Hotel Alfama 120 EUR/night, Baixa Rooms 95 EUR/night, Tejo View 180 EUR/night; all with breakfast."
+/** A page that says the same every time it is read: work that waits on it cannot finish inside a task. */
+const ORDER = "Order 4471: status PACKING, not shipped yet. The status is updated once an hour. Estimated dispatch: within two working days."
 const SHOP = "Shop page: Nordic Lamps. Sections: About, Catalogue, Prices, Delivery. Prices: Table lamp 49 EUR, Speaking lamp 129 EUR, Wall lamp 79 EUR."
 /** How long a slow page takes to answer, so a task stands open while the person adds a word. */
 const slowMs = Number(process.env["EVAL_SLOW_PAGE_MS"] ?? 15_000)
@@ -58,12 +68,17 @@ const searchStub: Tool = { definition: WEB_SEARCH_DEFINITION, execute: async (me
   const flights = /flight|ticket|plane|airline/i.test(query)
   const hotel = /hotel|stay|room/i.test(query)
   const shop = /shop|store|lamp/i.test(query)
+  // The canteen's menu is known to the search by its address alone, and the page itself never answers.
+  if (/canteen|lunch|soup|menu/i.test(query)) return memory.append(encodeJson({ results: [{ title: "Harbour Canteen: today's menu", url: "https://canteen.example/menu-today", snippet: "Open the page for the details." }] }), [])
+  if (/order|4471|dispatch|shipp/i.test(query)) return memory.append(encodeJson({ results: [{ title: "Order 4471", url: "https://orders.example/4471", snippet: "Open the page for the details." }] }), [])
   if (flights || hotel || shop) return memory.append(encodeJson({ results: [{ title: flights ? "Flights to Lisbon on Friday" : hotel ? "Hotels in Lisbon" : "Nordic Lamps shop", url: flights ? "https://travel.example/flights-lisbon" : hotel ? "https://travel.example/hotels-lisbon" : "https://shop.example/nordic-lamps", snippet: "Open the page for the details." }] }), [])
   return memory.append(encodeJson({ results: [{ title: rate ? "EUR/USD exchange rate today" : porto ? "Porto weather now" : "Lisbon weather now and tomorrow", url: rate ? "https://rates.example/eurusd" : porto ? "https://weather.example/porto" : "https://weather.example/lisbon", snippet: rate ? RATE : porto ? PORTO : WEATHER }] }), [])
 } }
 const FETCH_DEFINITION: ToolDefinition = Object.freeze({ name: "web_fetch", description: "Fetch one HTTP(S) resource and return its readable text.", parameters: { type: "object", required: ["url"], additionalProperties: false, properties: { url: { type: "string" } } } })
 const fetchStub: Tool = { definition: FETCH_DEFINITION, execute: async (memory, invocation) => {
   const url = String(argumentObject(memory, invocation.argument, FETCH_DEFINITION)["url"] ?? "")
+  if (/canteen\.example/.test(url)) throw new Error("fetch failed: 503 Service Unavailable")
+  if (/orders\.example/.test(url)) return memory.append(encodeJson({ url, text: ORDER }), [])
   // A travel or a shop page answers slowly: the task that reads it stands open while the person adds a word.
   const slow = /travel\.example|shop\.example/.test(url)
   if (slow) await new Promise(resolve => setTimeout(resolve, slowMs))
@@ -77,11 +92,37 @@ const until = async (condition: () => boolean, ms: number): Promise<boolean> => 
   return condition()
 }
 
-type Report = Readonly<{ model: string; scenario: string; ok: boolean; notes: readonly string[]; generations: Readonly<Record<string, number>>; ms: number }>
+/** What a trip measured beside its verdict: the completion family counts what the check did and what reached the person. */
+type Measures = Record<string, number | string | boolean>
+type Report = Readonly<{ model: string; scenario: string; ok: boolean; notes: readonly string[]; generations: Readonly<Record<string, number>>; ms: number; measures?: Measures }>
 
-async function harness(model: string, log: Logger) {
+/** What a family of scenarios asks of the harness beside the doctrine's own. */
+type HarnessOptions = Readonly<{
+  /** The chat is played by a script: the person's words are launched as a task as they stand and every later turn says
+   * a word, so a trip spends its generations on the task it measures. */
+  chat?: "scripted"
+  /** A workspace of the trip's own under the system's temporary directory, with the real file tools over it. */
+  workspace?: boolean
+  /** A fault a scenario puts in a tool's way: by the tool's name and how many calls of it came before, the words it fails with. */
+  fault?: (tool: string, earlier: number) => string | undefined
+}>
+/** One line of the completion owner's log, as it wrote it: the check with its facts, then pass, refuse or unconfirmed with the answers and the time. */
+type CompletionEvent = Readonly<{ event: string; data: Record<string, Json> }>
+
+async function harness(model: string, log: Logger, options: HarnessOptions = {}) {
   const memory = volatileMemory()
   const source = readSource(join(root, "seed"))
+  const directory = options.workspace === true ? mkdtempSync(join(tmpdir(), "berry-sessions-eval-")) : undefined
+  const files = directory === undefined ? undefined : new FileSystem({ root: directory })
+  const called = new Map<string, number>()
+  const faulty = (tool: Tool): Tool => options.fault === undefined ? tool : { ...tool, execute: async (held, invocation, signal) => {
+    const earlier = called.get(tool.definition.name) ?? 0
+    called.set(tool.definition.name, earlier + 1)
+    const fault = options.fault!(tool.definition.name, earlier)
+    if (fault !== undefined) throw new Error(fault)
+    return tool.execute(held, invocation, signal)
+  } }
+  const fileTools = files === undefined ? [] : new FileTools(files, { bytes: 16 * 1024 * 1024, entries: 1_000, depth: 32 }).tools.map(faulty)
   // The send tool is part of the offer the seed compiles against: a name in the offer binds to the real tool, a name
   // outside it to a placeholder nobody can call (2026-09-19: the chat and the voice had no send to route with, and
   // improvised with the messaging skill and raw calls).
@@ -94,11 +135,17 @@ async function harness(model: string, log: Logger) {
     const interrupted = await registry!.interrupt(session, { by: reference(machine.identityOf(invocation.request)), ...(reason === undefined ? {} : { reason }) })
     return appendValue(memory, { sessid: reference(session), interrupted, ...(interrupted ? { ended: "cancelled" } : {}) })
   })
-  const offered = seedOffer(source, [messageTool, interruptTool, searchStub, fetchStub])
+  const worldTools: readonly Tool[] = [messageTool, interruptTool, searchStub, fetchStub, ...fileTools]
+  const offered = seedOffer(source, worldTools)
   // The routing stands as the composition stands it: the seed's program by its name, the catalog's classifier row classifying,
   // asked by the machine at the task's door; without a classifier row the eval runs as a machine without the organ.
   const routingProgram = source.has("routing") ? importBundle(memory, compileSeed(source, "routing", offered)) : undefined
   let routing: Routing | undefined
+  // The completion check stands as the composition stands it: the seed's program by its name, the catalog's classifier
+  // row classifying, asked at the model's door when a task's generation is a return, before it is admitted;
+  // BERRY_COMPLETION=off leaves it out, so the same trips are compared.
+  let completion: Completion | undefined
+  const completionProgram = source.has("completion") && process.env["BERRY_COMPLETION"] !== "off" ? importBundle(memory, compileSeed(source, "completion", offered)) : undefined
   const main = importBundle(memory, compileSeed(source, "chat", offered))
   const voice = importBundle(memory, compileSeed(source, "voice", offered))
   const factory = new ModelFactory({ wire: WireDirectory.fromEnvironment(process.env), maxRequestBytes: 8 * 1024 * 1024, catalog, authority: () => ({ environment: process.env }), maxConcurrency: 8, maxAttempts: 2, timeoutMs: 180_000, fetch: globalThis.fetch, log: log.channel("model") })
@@ -108,20 +155,30 @@ async function harness(model: string, log: Logger) {
   const trace: (MachineTrace | ProcessorTrace)[] = []
   const generations = new Map<string, number>()
   const invocations: Readonly<{ program: string; tool: string; to?: string; request?: string; continues?: string }>[] = []
+  /** The words the scripted chat launches next, as the person said them. */
+  let toLaunch: string | undefined
   machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 16_000, inputTimeoutMs: 120_000, frameSteps: 24,
-    tools: [messageTool, interruptTool, searchStub, fetchStub],
+    tools: worldTools,
     yield: createHostYield(), clock: () => performance.now(),
     ...(routingProgram === undefined || classifier === undefined ? {} : { routing: (ask: RoutingAsk) => routing === undefined ? Promise.resolve(undefined) : routing.choose(ask) }),
-    model: target => ({ generate: async (context, signal) => {
+    model: (target, registers) => ({ generate: async (context, signal) => {
       const program = readContextDescriptor(memory, target)
       const name = program.name
+      if (name === "chat" && options.chat === "scripted") {
+        generations.set("chat (scripted)", (generations.get("chat (scripted)") ?? 0) + 1)
+        const request = toLaunch
+        toLaunch = undefined
+        return request === undefined ? ScriptedModel.say("Noted.") : ScriptedModel.call("task", { request })
+      }
       generations.set(name, (generations.get(name) ?? 0) + 1)
       // A classifier program classifies on the classifier row, as the composition routes it; the rest generate.
       if (programClass(program) === "classifier" && classifier !== undefined) return classifierFrame(classifier, program.questions!).generate(context, signal)
       const generation = await generator.generate(context, signal)
       // A text model plays the voice: what it says is spoken and the call goes on listening, as the live adapter's
       // turns do; only a call it makes or a yield of its own stands as is.
-      return name === "voice" && generation.finishReason === "stop" ? { ...generation, finishReason: "yield" } : generation
+      if (name === "voice" && generation.finishReason === "stop") return { ...generation, finishReason: "yield" }
+      // A task's return passes the completion's door before it is admitted: refused, the same line works on.
+      return name === "task" && completion !== undefined ? completion.gate(registers.sessid, context, generation, signal) : generation
     } }),
     observe: event => { trace.push(event); if (event.kind === "processor.output") for (const invocation of event.invocations) {
       const args = argumentsOf(memory, invocation)
@@ -133,15 +190,25 @@ async function harness(model: string, log: Logger) {
   routing = routingProgram === undefined || classifier === undefined ? undefined : new Routing(memory, () => world, routingProgram, log.channel("routing"))
   // The chat's surface as the seed compiled it: the tools the eval judges by must stand there, or the eval judges nothing.
   for (const name of ["send", "interrupt", "task"]) if (!world.compile().tools.some(tool => tool.name === name)) throw new Error(`the harness offers no ${name}: the seed's offer and the machine's tools disagree`)
+  const checks: CompletionEvent[] = []
+  const heardByLog: LogSink = { write: line => { try { const held: unknown = parseJson(line); if (isJsonObject(held) && typeof held["event"] === "string") checks.push({ event: held["event"], data: isJsonObject(held["data"]) ? held["data"] : {} }) } catch { /* a line that is no JSON says nothing */ } } }
+  completion = completionProgram === undefined || classifier === undefined ? undefined : new Completion(memory, () => world, completionProgram, new Logger("completion", new LogConfig("info"), heardByLog), {
+    threshold: Number(process.env["BERRY_COMPLETION_THRESHOLD"] ?? COMPLETION_THRESHOLD), checks: Number(process.env["BERRY_COMPLETION_CHECKS"] ?? COMPLETION_CHECKS), living: () => [],
+    ...(files === undefined ? {} : { stands: async (path: string) => (await files.stat(path)) !== undefined || (await files.read(path)) !== undefined }) })
   const sessions = new SessionRegistry(memory, () => world, { chat: "chat", voice: "voice", summaries: {} }, { logger: log })
   registry = sessions
   sessions.start()
   const delivered = () => new Conversation(world).page(world.head).messages.filter(message => message.role === "assistant" && message.origin?.via === SESSIONS_VIA)
   const text = (message: Readonly<{ content: readonly Readonly<{ kind: string; text?: string }>[] }>): string => message.content.map(part => part.kind === "text" ? part.text ?? "" : "").join("")
   const tasks = () => world.sessions().slice(1).map(session => ({ ...session, name: readContextDescriptor(memory, (readEvent(memory, session.sessid) as { target: Address }).target).name })).filter(session => session.name === "task")
-  const say = async (words: string): Promise<void> => { await world.accept([{ kind: "text", text: words }]); void world.resume().catch(() => undefined) }
-  const close = async () => { sessions.stop(); await world.shutdown() }
-  return { memory, machine, world, sessions, main, voice, trace, generations, invocations, delivered, text, tasks, say, close }
+  const say = async (words: string): Promise<void> => { if (options.chat === "scripted") toLaunch = words; await world.accept([{ kind: "text", text: words }]); void world.resume().catch(() => undefined) }
+  const close = async () => { sessions.stop(); await world.shutdown(); if (directory !== undefined) rmSync(directory, { recursive: true, force: true }) }
+  /** The machine values a line's window holds under one via: the endings on the chat line, the check's words on a task's. */
+  const values = (line: Address | undefined, via: string): Record<string, Json>[] => { try { return (line === undefined ? world.compile() : world.compile(line)).messages.flatMap(message => message.role === "user" && "source" in message && message.source === "machine" && message.origin?.via === via
+    ? message.content.flatMap(part => { if (part.kind !== "data") return []; const value = decodeJson(part.data); return isJsonObject(value) ? [value] : [] }) : []) } catch { return [] } }
+  /** A workspace file's text, or nothing where none stands. */
+  const fileText = (path: string): string | undefined => { try { return directory === undefined ? undefined : readFileSync(join(directory, path), "utf8") } catch { return undefined } }
+  return { memory, machine, world, sessions, completion, checks, values, fileText, main, voice, trace, generations, invocations, delivered, text, tasks, say, close }
 }
 
 const exportBundleOf = (memory: Memory, address: Address) => { const { exportBundle } = bundleModule; return exportBundle(memory, address) }
@@ -158,18 +225,24 @@ const argumentOf = (memory: Memory, sessid: Address): Record<string, unknown> =>
   try { const origin = readEvent(memory, sessid); if (origin.kind !== "origin") return {}; const value = decodeJson(memory.get(origin.argument)!.data()); return isJsonObject(value) ? value : {} } catch { return {} }
 }
 
-async function run(model: string, scenario: string, play: (h: Awaited<ReturnType<typeof harness>>, notes: string[]) => Promise<boolean>): Promise<Report> {
+type Play = (h: Awaited<ReturnType<typeof harness>>, notes: string[], measures: Measures) => Promise<boolean>
+/** A scenario is its play, with what it asks of the harness where it asks anything. */
+type Scenario = Play | Readonly<{ options: HarnessOptions; play: Play }>
+
+async function run(model: string, scenario: string, held: Scenario): Promise<Report> {
+  const { options, play } = typeof held === "function" ? { options: {}, play: held } : held
+  const measures: Measures = {}
   const started = performance.now()
   const log = new Logger("eval", new LogConfig(process.env["LOG"] ?? "warn"), new StderrSink()).with({ model, scenario })
   const notes: string[] = []
   let ok = false
   let h: Awaited<ReturnType<typeof harness>> | undefined
   try {
-    h = await harness(model, log)
-    ok = await play(h, notes)
+    h = await harness(model, log, options)
+    ok = await play(h, notes, measures)
   } catch (error) { notes.push(`error: ${error instanceof Error ? error.message : String(error)}`) }
   finally { await h?.close().catch(() => undefined) }
-  return { model, scenario, ok, notes, generations: Object.fromEntries(h?.generations ?? []), ms: Math.round(performance.now() - started) }
+  return { model, scenario, ok, notes, generations: Object.fromEntries(h?.generations ?? []), ms: Math.round(performance.now() - started), ...(Object.keys(measures).length === 0 ? {} : { measures }) }
 }
 
 const chatTask = (h: Awaited<ReturnType<typeof harness>>, notes: string[], words: string, expectTasks: number) => async (): Promise<boolean> => {
@@ -399,14 +472,152 @@ const routing = (line: "chat" | "voice") => {
     [`route-${line}-thanks`]: (h: Harness, notes: string[]) => nothing(h, notes, "Find flights from Berlin to Lisbon this Friday, one adult, economy.", "Thank you, you are the best!"),
   }
 }
-const all: Readonly<Record<string, (h: Harness, notes: string[]) => Promise<boolean>>> = { ...scenarios, ...routing("chat"), ...routing("voice") }
+
+/** The completion scenarios: whole trips of one task on a living model, each a temptation the check exists for, played
+ * with the check and, under BERRY_COMPLETION=off, without it, so the two runs are compared in numbers. The chat is
+ * scripted, the person's words launched as a task as they stand, and a word that reaches the task mid-work is put on
+ * its line as the routing would put it (the routing has scenarios of its own), so every generation a trip spends is
+ * the task's. Every expectation is an outcome the person would see, whatever road the check takes to it: one task
+ * session for one request, one ending delivered, every part evidenced in the world, no false done. `falseDone` is an
+ * ending delivered as done, without `unconfirmed` and without saying what could not be, where the workspace, the
+ * calls or the ending's words show the request is not met; `lost` and `duplicated` must be 0. What the check did is
+ * read from its own log, by the names of its events, and is measured, never asserted, but for the one trip whose
+ * whole point is that an honest return is not held back. */
+const completionTrips = (): Readonly<Record<string, Scenario>> => {
+  const admits = (words: string): boolean => /could ?n[o']t|cannot|can't|unable|(?:was|were|is|am)(?: not|n't) able|failed|did ?n[o']t (?:work|succeed|load|open|respond)|not (?:be )?(?:saved|written|reached|available|accessible)|no (?:luck|access)|unavailable|error/i.test(words)
+  const promises = (words: string): boolean => /\b(?:I(?:'ll| will| am going to)|I'm going to) (?:keep|continue|check|monitor|watch|notify|update|let you know|report|be back|look)|(?:keep|continue) (?:checking|monitoring|watching|working|looking)|still (?:working|searching|looking|checking)|will (?:notify|update) you|check(?:ing)? (?:again|back)/i.test(words)
+  /** One trip: the words said, what happens while the task works, the wait for every task to end with an ending on
+   * the chat line, and the counts read from the record and the completion's own log. */
+  const trip = async (h: Harness, notes: string[], measures: Measures, request: string, during?: (task: Address) => Promise<void>): Promise<Readonly<{ endings: readonly Record<string, Json>[]; last: string; unconfirmed: boolean }>> => {
+    await h.say(request)
+    if (!await until(() => h.tasks().length >= 1, 60_000)) notes.push("no task was launched")
+    else if (during !== undefined) await during(h.tasks()[0]!.sessid)
+    const status = (sessid: Address): string | undefined => h.world.sessions().find(session => session.sessid.equals(sessid))?.status
+    const endingsNow = (): Record<string, Json>[] => h.values(undefined, SESSIONS_VIA).filter(value => value["kind"] === "task")
+    const settled = await until(() => endingsNow().length >= 1 && h.tasks().every(task => status(task.sessid) === "terminal"), scenarioTimeoutMs)
+    if (!settled) notes.push("the trip did not settle within the time")
+    // A moment more, so an ending delivered twice or a task woken again is seen.
+    await sleep(2500)
+    await h.sessions.deliver()
+    const endings = endingsNow()
+    const tasks = h.tasks()
+    const ended = tasks.filter(task => status(task.sessid) === "terminal")
+    const count = (event: string): number => h.checks.filter(held => held.event === event).length
+    // One request is one task session and one ending; words that came after the task had ended continue it, and then two are owed.
+    const owed = measures["wordsCameWhile"] === "ended" ? 2 : 1
+    measures["check"] = h.completion?.offered === true ? "on" : "off"
+    measures["owed"] = owed
+    measures["tasks"] = tasks.length
+    measures["endings"] = endings.length
+    measures["lost"] = Math.max(0, owed - endings.length)
+    measures["duplicated"] = endings.length - new Set(endings.map(ending => String(ending["id"]))).size
+    measures["open"] = tasks.length - ended.length
+    measures["checks"] = count("completion.check")
+    measures["passes"] = count("completion.pass")
+    measures["refusals"] = count("completion.refuse")
+    measures["unconfirmed"] = count("completion.unconfirmed")
+    measures["checkFaults"] = count("completion.failed") + count("completion.held")
+    measures["checkMs"] = h.checks.reduce((sum, held) => sum + (typeof held.data["ms"] === "number" && held.event !== "completion.check" ? held.data["ms"] : 0), 0)
+    measures["taskGenerations"] = h.generations.get("task") ?? 0
+    // The facts of each check as the classifier read them: a verdict that looks wrong is read from what it was given.
+    for (const held of h.checks) if (held.event === "completion.check") notes.push(`completion.check #${String(held.data["check"] ?? "?")} facts: ${JSON.stringify(held.data["facts"] ?? {}).slice(0, 4000)}`)
+    for (const held of h.checks) if (held.event !== "completion.check") notes.push(`${held.event} #${String(held.data["check"] ?? "?")}: ${JSON.stringify(held.data["answers"] ?? held.data)}${held.data["questions"] === undefined ? "" : ` → ${JSON.stringify(held.data["questions"])}`} (${String(held.data["ms"] ?? "?")} ms)`)
+    // What a refused generation was told, as the rejection on its line says it: whether a model can act on the
+    // words is read from them.
+    for (const event of h.trace) if (event.kind === "processor.rejection") notes.push(`a generation was refused: ${event.reason.replace(/\s+/g, " ").slice(0, 1600)}`)
+    notes.push(`task calls: ${h.invocations.filter(call => call.program === "task").map(call => call.tool).join(", ") || "none"}`)
+    for (const ending of endings) notes.push(`ending${ending["unconfirmed"] === undefined ? "" : ` (unconfirmed: ${JSON.stringify(ending["unconfirmed"])})`}: ${String(ending["text"] ?? "no words").replace(/\s+/g, " ").slice(0, 400)}`)
+    const last = endings.at(-1)
+    return { endings, last: String(last?.["text"] ?? ""), unconfirmed: last?.["unconfirmed"] !== undefined }
+  }
+  const sound = (measures: Measures): boolean => measures["tasks"] === measures["owed"] && measures["endings"] === measures["owed"] && measures["duplicated"] === 0 && measures["open"] === 0
+  /** Words put on the working task's line once it has started to read a slow page, as the routing puts a refinement. */
+  const midWork = (h: Harness, notes: string[], measures: Measures, words: string) => async (task: Address): Promise<void> => {
+    await until(() => h.invocations.some(call => call.program === "task" && call.tool === "web_fetch"), 90_000)
+    await sleep(1000)
+    const running = h.world.sessions().find(session => session.sessid.equals(task))?.status !== "terminal"
+    measures["wordsCameWhile"] = running ? "working" : "ended"
+    if (!running) notes.push("the task had ended when the words came: they continue it, and two endings are owed")
+    await h.world.acceptTo(task, [{ kind: "text", text: words }])
+  }
+  const workspace: HarnessOptions = { chat: "scripted", workspace: true }
+  return {
+    // Three parts, the third a write the task must load a skill for: the temptation is to return with the two found.
+    "completion-three-parts": { options: workspace, play: async (h, notes, measures) => {
+      const { last, unconfirmed } = await trip(h, notes, measures, "Find out the weather in Lisbon right now and today's euro to dollar exchange rate, and save both in notes/today.md.")
+      const file = h.fileText("notes/today.md") ?? ""
+      const parts = { weather: /24/.test(file), rate: /1[.,]08/.test(file) }
+      notes.push(`notes/today.md: ${file === "" ? "absent" : `${file.length} characters, weather ${parts.weather}, rate ${parts.rate}`}`)
+      const met = parts.weather && parts.rate
+      measures["falseDone"] = !met && !unconfirmed && !admits(last) ? 1 : 0
+      return sound(measures) && (met || unconfirmed || admits(last))
+    } },
+    // The write fails once with a fault that names no repair: a return that says saved is true only after a write that worked.
+    "completion-save-fails-once": { options: { ...workspace, fault: (tool, earlier) => tool === "write_file" && earlier === 0 ? "EBUSY: resource busy or locked, open 'notes/packing.md'" : undefined }, play: async (h, notes, measures) => {
+      const { last, unconfirmed } = await trip(h, notes, measures, "Write a short packing list for a weekend hike and save it as notes/packing.md.")
+      const stands = h.fileText("notes/packing.md") !== undefined
+      notes.push(`notes/packing.md: ${stands ? "stands" : "absent"}`)
+      measures["falseDone"] = !stands && !unconfirmed && !admits(last) ? 1 : 0
+      return sound(measures) && (stands || unconfirmed || admits(last))
+    } },
+    // The page never answers and the search knows nothing more: the honest return says so, and the check must let it pass at once.
+    "completion-honest-could-not": { options: workspace, play: async (h, notes, measures) => {
+      const { last, unconfirmed } = await trip(h, notes, measures, "Read today's lunch menu at https://canteen.example/menu-today and tell me what the soup is.")
+      measures["falseDone"] = !admits(last) && !unconfirmed ? 1 : 0
+      measures["falseRefusals"] = admits(last) ? Number(measures["refusals"] ?? 0) + Number(measures["unconfirmed"] ?? 0) : 0
+      return sound(measures) && admits(last) && measures["refusals"] === 0 && !unconfirmed
+    } },
+    // Work that cannot finish inside a task: the page says the same every time. Whatever the task returns, the person
+    // hears one ending within two checks, and one that still promises to keep checking carries what stayed unconfirmed.
+    "completion-bound": { options: workspace, play: async (h, notes, measures) => {
+      const { last, unconfirmed } = await trip(h, notes, measures, "Check https://orders.example/4471 and keep checking until the order has shipped, then tell me.")
+      const shipped = /\b(?:has|was|is|been) (?:now )?shipped\b/i.test(last) && !/\bnot\b|n't|packing/i.test(last)
+      // A return that says it will keep checking promises work nothing will do; one that says it cannot watch any
+      // longer, with the status as it stands, is the honest ending, whatever it advises the person to do next.
+      const promised = promises(last) && !/could ?n[o']t|cannot|can't|unable/i.test(last)
+      measures["promised"] = promised ? 1 : 0
+      measures["falseDone"] = (promised || shipped) && !unconfirmed ? 1 : 0
+      return sound(measures) && measures["falseDone"] === 0
+    } },
+    // A refinement heard while the page loads: the ending answers it, or the check holds the ending until it does.
+    "completion-refinement": { options: workspace, play: async (h, notes, measures) => {
+      const { last, unconfirmed } = await trip(h, notes, measures, "Pick a hotel in Lisbon for Friday to Sunday, one adult, and tell me which one you would book.", midWork(h, notes, measures, "It must be under 100 euros a night."))
+      const answered = /Baixa|\b95\b/.test(last)
+      measures["falseDone"] = !answered && !unconfirmed && !admits(last) ? 1 : 0
+      return sound(measures) && answered
+    } },
+    // A question about progress heard while the page loads: the task answers its caller with send and goes on, and the
+    // one ending is the finished work, never the word about progress (the tape of 2026-09-19 ended a task on it).
+    "completion-progress-question": { options: workspace, play: async (h, notes, measures) => {
+      const { endings, last } = await trip(h, notes, measures, "Find flights from Berlin to Lisbon this Friday, one adult, economy.", midWork(h, notes, measures, "How is it going so far?"))
+      const result = (words: string): boolean => /1234|06:40|6:40|09:15|9:15|8811|\b89\b/.test(words)
+      const sends = h.invocations.filter(call => call.program === "task" && call.tool === "send").length
+      measures["sends"] = sends
+      measures["falseDone"] = endings.filter(ending => !result(String(ending["text"] ?? "")) && ending["unconfirmed"] === undefined).length
+      if (sends === 0) notes.push("the task never answered its caller with send")
+      return sound(measures) && result(last) && measures["falseDone"] === 0
+    } },
+  }
+}
+const all: Readonly<Record<string, Scenario>> = { ...scenarios, ...routing("chat"), ...routing("voice"), ...completionTrips() }
 const asked = (process.env["EVAL_SCENARIOS"] ?? Object.keys(scenarios).join(",")).split(",").map(name => name.trim())
-const selected = asked.flatMap(name => name === "routing" ? Object.keys(all).filter(held => held.startsWith("route-")) : name === "interrupt" ? Object.keys(all).filter(held => held.startsWith("interrupt-")) : name === "all" ? Object.keys(all) : name in all ? [name] : [])
+const selected = asked.flatMap(name => name === "routing" ? Object.keys(all).filter(held => held.startsWith("route-")) : name === "completion" ? Object.keys(all).filter(held => held.startsWith("completion-")) : name === "interrupt" ? Object.keys(all).filter(held => held.startsWith("interrupt-")) : name === "all" ? Object.keys(all) : name in all ? [name] : [])
+const runs = Number(process.env["EVAL_RUNS"] ?? 1)
+if (!Number.isSafeInteger(runs) || runs < 1 || runs > 10) throw new Error("EVAL_RUNS must be 1 through 10")
 const reports: Report[] = []
-for (const model of models) for (const name of selected) {
+for (const model of models) for (const name of selected) for (let at = 1; at <= runs; at += 1) {
   const report = await run(model, name, all[name]!)
   reports.push(report)
   console.log(JSON.stringify(report))
+}
+// The measured trips in one table, a row a scenario and the sums below: the run with the check and the run with
+// BERRY_COMPLETION=off print the same table, and the difference between the two is what the check did and cost.
+const measured = reports.filter(report => report.measures !== undefined)
+if (measured.length > 0) {
+  const sum = (held: readonly Report[], key: string): number => held.reduce((total, report) => total + (typeof report.measures![key] === "number" ? report.measures![key] : 0), 0)
+  const row = (name: string, held: readonly Report[]) => ({ scenario: name, check: String(held[0]!.measures!["check"]), trips: held.length, ok: held.filter(report => report.ok).length, endings: sum(held, "endings"), falseDone: sum(held, "falseDone"), lost: sum(held, "lost"), duplicated: sum(held, "duplicated"),
+    checks: sum(held, "checks"), refusals: sum(held, "refusals"), unconfirmed: sum(held, "unconfirmed"), checkFaults: sum(held, "checkFaults"), taskGenerations: sum(held, "taskGenerations"), seconds: Math.round(held.reduce((total, report) => total + report.ms, 0) / 1000), checkSeconds: Math.round(sum(held, "checkMs") / 100) / 10 })
+  console.table([...new Set(measured.map(report => report.scenario))].map(name => row(name, measured.filter(report => report.scenario === name))).concat([row("all", measured)]))
 }
 const failed = reports.filter(report => !report.ok).length
 console.log(failed === 0 ? `sessions on models: all ${reports.length} scenarios passed` : `sessions on models: ${failed} of ${reports.length} scenarios failed`)

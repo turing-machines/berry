@@ -120,6 +120,11 @@ for (const file of ["machine.ts", "model.ts", "clients/desktop/main.cjs", "clien
   if (/\bJSON\s*\.\s*parse\s*\(/.test(source(file)) || /\bresponse\s*\.\s*json\s*\(/.test(source(file))) violations.push(`${file} bypasses the shared JSON parser`)
   if (imports(file).some((specifier) => specifier === "jsonrepair" || specifier.startsWith("jsonrepair/"))) violations.push(`${file} bypasses the shared JSON repair owner`)
 }
+// The phone's AbortSignal is React Native's abort-controller polyfill: no throwIfAborted, no reason. Node and a browser
+// have both, so a test passes and the phone shows "TypeError: undefined is not a function" (2026-09-20, Pixel 9).
+for (const file of files("clients/app/src").filter(file => file !== "clients/app/src/abort.ts")) {
+  if (/\.\s*throwIfAborted\s*\(/.test(source(file))) violations.push(`${file} calls signal.throwIfAborted, which the phone's runtime lacks; use throwIfAborted(signal) of clients/app/src/abort.ts`)
+}
 
 for (const file of files("compiler")) {
   if (file === "compiler/link.ts") permit(file, (specifier) => specifier.startsWith("../memory/"))

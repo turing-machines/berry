@@ -67,6 +67,20 @@ test("a session chip stays visible while the tool work around it does not", () =
   assert.deepEqual(feedRows(messages).map(row => [row.kind, row.id]), [["message", "launch"]])
 })
 
+test("every entry of the feed stands at its own time: a chip that begins a day is under that day's label, never before it", () => {
+  const session = { sessid: "a".repeat(64), head: "b".repeat(64), name: "voice", kind: "voice" as const, status: "terminal" as const, busy: false, began: "2026-03-02T12:10:00.000Z", ended: "2026-03-02T12:12:00.000Z" }
+  const messages: WireConversation["messages"] = [
+    { id: "evening", role: "user", content: [{ kind: "text", text: "Good night" }], time: "2026-03-01T12:00:00.000Z" },
+    // Midday times, so the days are the same in every time zone a test runs in.
+    // The chip carries the clock of the last observation before it, which was the evening's; its own beginning is the next day.
+    { id: "call", role: "user", source: "machine", content: [], session, time: "2026-03-01T12:00:05.000Z" },
+    { id: "morning", role: "user", content: [{ kind: "text", text: "Good morning" }], time: "2026-03-02T13:00:00.000Z" },
+  ]
+  const rows = feedRows(messages, new Date("2026-03-02T14:00:00.000Z"))
+  assert.deepEqual(rows.map(row => row.kind === "day" ? `day:${row.label}` : row.id), ["day:Yesterday", "evening", "day:Today", "call", "morning"])
+  assert.equal(rows.find(row => row.kind === "message" && row.id === "call")?.kind === "message" && (rows.find(row => row.id === "call") as { time?: string }).time, session.began, "and its stamp is its own beginning")
+})
+
 test("a session's work reads as plain words, one line per call under the day it happened, never a field of JSON", () => {
   const messages: WireConversation["messages"] = [
     { id: "user", role: "user", content: [{ kind: "text", text: "Look at the clip" }] },

@@ -471,7 +471,7 @@ export class Processor {
     // the frame is not asked again, so the arrival is recorded before the return as evidence.
     if (generation.finishReason === "stop" && (!unread || compiled.lastGeneration)) {
       const value = appendContent(this.#memory, content)
-      const completed = appendEvent(this.#memory, { kind: "return", predecessor: head, value, ...continuation, ...(notes === undefined ? {} : { notes }), ...(generation.usage === undefined ? {} : { usage: generation.usage }) })
+      const completed = appendEvent(this.#memory, { kind: "return", predecessor: head, value, ...continuation, ...(notes === undefined ? {} : { notes }), ...(generation.usage === undefined ? {} : { usage: generation.usage }), ...(generation.unconfirmed === undefined ? {} : { unconfirmed: generation.unconfirmed }) })
       this.#observe?.({ kind: "processor.return", address: completed.toString(), value: value.toString() })
       this.#observe?.({ kind: "processor.step.end", before: before.head.toString(), after: completed.toString() })
       return completed

@@ -58,7 +58,7 @@ import { AlgorithmicCompaction, ClassifierCompaction, SummaryCompaction } from "
 import { Attention } from "./attention.ts"
 import { Speaking } from "./speaking.ts"
 import { Routing } from "./routing.ts"
-import { COMPLETION_CHECKS, COMPLETION_THRESHOLD, Completion } from "./completion.ts"
+import { COMPLETION_CHECKS, COMPLETION_CLASSIFY_MS, COMPLETION_THRESHOLD, Completion } from "./completion.ts"
 import { SessionRegistry } from "./sessions/registry.ts"
 import type { SessionKind } from "../world/session.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
@@ -154,7 +154,7 @@ class Runtime {
   readonly speaking: Speaking
   /** The routing owner: where a request for work goes, a session the line launched or one of its own, classified by the seed's routing program. */
   readonly routing: Routing
-  /** The completion owner: a task's return read against the record of its work before its ending is delivered, classified by the seed's completion program. */
+  /** The completion owner: a task's return read against the record of its work before it is admitted, classified by the seed's completion program. */
   readonly completion: Completion
   readonly #factory: Pick<ModelFactory, "create"> & Partial<LiveModels> & Partial<Pick<ModelFactory, "classify">>
   readonly #catalog: ModelCatalog
@@ -474,8 +474,13 @@ class Runtime {
             calls: generation.items.flatMap(item => item.kind === "call" ? [item.tool] : []), finish: generation.finishReason,
             ...(generation.usage === undefined ? {} : { usage: generation.usage }) })
           // Words that end a turn publish the pages they link before they are admitted; a call's words were spoken,
-          // so nothing of them is rewritten or refused.
-          return live === undefined ? this.pages.publish(guardGeneration(redactor, generation)) : guardGeneration(redactor, generation)
+          // so nothing of them is rewritten or refused. A task session's own line passes the completion check next,
+          // each refusing by itself and in this order: a return that links a page that does not stand is refused for
+          // that, and the check reads the links as the screens they became. The chat, a call, the machine's own
+          // sessions and every frame below a session's line are no task's return and are never asked about.
+          if (live !== undefined) return guardGeneration(redactor, generation)
+          const published = await this.pages.publish(guardGeneration(redactor, generation))
+          return registers.frame === undefined && this.#registry.kindOf(registers.sessid) === "task" ? this.completion.gate(registers.sessid, context, published, signal) : published
         } }
       },
       // The shown part of a result: above the receipt's inline bound with its own escaping, so an inline stream is never cut a second time.
@@ -560,14 +565,15 @@ class Runtime {
       // ask 20 s), and a classification that runs out speaks the words, so a tight bound only speaks over the people.
       { tickMs: this.environment.integer("BERRY_SPEAKING_TICK_MS", 4000), holdMs: this.environment.integer("BERRY_SPEAKING_HOLD_MS", 90_000), threshold: Number(this.environment.get("BERRY_SPEAKING_THRESHOLD") ?? "0.5"), timeoutMs: this.environment.integer("BERRY_SPEAKING_CLASSIFY_MS", 25_000) })
     // The completion check stands where the seed has the program and the catalog binds a classifier row to it, and
-    // BERRY_COMPLETION=off leaves it out for a run, so the same work is compared with the check and without it.
+    // BERRY_COMPLETION=off leaves it out for a run, so the same work is compared with the check and without it. It
+    // is asked at the model's door above, never by the sessions owner: a task that ended is delivered, no more.
     this.completion = new Completion(memory, () => this.world, own.completion !== undefined && !this.#withheld.has(own.completion.toString()) && this.environment.get("BERRY_COMPLETION") !== "off" ? own.completion : undefined, this.logger.channel("completion"),
-      { threshold: Number(this.environment.get("BERRY_COMPLETION_THRESHOLD") ?? String(COMPLETION_THRESHOLD)), checks: this.environment.integer("BERRY_COMPLETION_CHECKS", COMPLETION_CHECKS), timeoutMs: this.environment.integer("BERRY_COMPLETION_CLASSIFY_MS", 20_000),
+      { threshold: Number(this.environment.get("BERRY_COMPLETION_THRESHOLD") ?? String(COMPLETION_THRESHOLD)), checks: this.environment.integer("BERRY_COMPLETION_CHECKS", COMPLETION_CHECKS), timeoutMs: this.environment.integer("BERRY_COMPLETION_CLASSIFY_MS", COMPLETION_CLASSIFY_MS),
         living: () => this.#computerTools.living, stands: async path => (await files.stat?.(path)) !== undefined || (await files.read(path)) !== undefined })
     // Every session is one of the registry's kinds by its program, and every ending goes where its kind says: a task's
     // words to the line that asked and the chat, a call's transcript to its summary, a summary's words to the chat, a
     // classification's answers to whoever asked. A recording that ends with words in it asks the registry for its summary.
-    this.#registry = new SessionRegistry(memory, () => this.world, { chat: "chat", voice: "voice", summaries: { ...(own.voiceSummary === undefined ? {} : { voice: own.voiceSummary }), ...(own.recordingSummary === undefined ? {} : { recording: own.recordingSummary }) } }, { speaking: this.speaking, completion: this.completion, logger: this.logger })
+    this.#registry = new SessionRegistry(memory, () => this.world, { chat: "chat", voice: "voice", summaries: { ...(own.voiceSummary === undefined ? {} : { voice: own.voiceSummary }), ...(own.recordingSummary === undefined ? {} : { recording: own.recordingSummary }) } }, { speaking: this.speaking, logger: this.logger })
     this.#recorders = new Recorders(this.recordings, services.speech, address => this.world.read(address), () => new Date().toISOString(), this.logger, ending => this.#registry.summarize("recording", ending))
     // Attention stands where the seed has the program and the catalog binds a classifier row to it.
     this.attention = new Attention(memory, () => this.world, own.attention !== undefined && !this.#withheld.has(own.attention.toString()) ? own.attention : undefined, this.logger.channel("attention"))
