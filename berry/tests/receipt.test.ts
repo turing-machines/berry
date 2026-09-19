@@ -10,7 +10,7 @@ import { encodeUtf8 } from "../utils/utf8.ts"
 test("process receipts preserve stream edges across cold Bundle replay within one Unicode byte allowance", () => {
   const memory = volatileMemory()
   const stdout = encodeUtf8("🙂".repeat(INLINE_BYTES))
-  const stderr = encodeUtf8("Ж".repeat(INLINE_BYTES))
+  const stderr = encodeUtf8("Ω".repeat(INLINE_BYTES))
   const root = observed(memory, "request:0", {
     state: "exited", truncated: false, delivered: { stdout: stdout.length, stderr: stderr.length },
     events: [{ kind: "stdout", bytes: stdout }, { kind: "stderr", bytes: stderr }, { kind: "exit", code: 7, signal: null }],

@@ -48,11 +48,11 @@ test("transcription and owner decisions use distinct Cloud routes; audio overrid
     calls.push(String(url))
     assert.equal(options?.redirect, "error")
     assert.equal(new Headers(options?.headers).get("authorization"), "Bearer account")
-    return Response.json(String(url).endsWith("identify") ? { label: "unknown", revision: "none", reason: "not_enrolled" } : { model: observation.model, samples: 16000, text: "Привет." })
+    return Response.json(String(url).endsWith("identify") ? { label: "unknown", revision: "none", reason: "not_enrolled" } : { model: observation.model, samples: 16000, text: "Hello." })
   }
   const access = { default: { mode: "cloud" as const, gateway, token: "account" } }
   const services = new Services(access, catalog, fetch)
-  assert.equal((await services.transcription!.transcribe(new Uint8Array(32000))).text, "Привет.")
+  assert.equal((await services.transcription!.transcribe(new Uint8Array(32000))).text, "Hello.")
   assert.equal((await services.ownerVoice!.identify(new Uint8Array(32000))).label, "unknown")
   assert.deepEqual(calls, [`${gateway}/audio/transcribe`, `${gateway}/audio/identify`])
   const overridden = new Services({ ...access, audio: { mode: "self-host", endpoint: "http://localhost:8610/v1/features" } }, catalog, fetch)
@@ -124,9 +124,9 @@ test("a speech stream carries sound in order and settles every utterance before 
     ready(wire)
     wire.on("message", (data, binary) => {
       if (binary || JSON.parse(data.toString()).type !== "close") return
-      wire.send(JSON.stringify({ type: "utterance", sequence: 0, start: 1_600, end: 48_000, text: "Привет.", model: observation.model, owner: { label: "unknown", revision: "none", reason: "not_enrolled" } }))
+      wire.send(JSON.stringify({ type: "utterance", sequence: 0, start: 1_600, end: 48_000, text: "Hello.", model: observation.model, owner: { label: "unknown", revision: "none", reason: "not_enrolled" } }))
       wire.send(JSON.stringify({ type: "dropped", sequence: 1, start: 50_000, end: 90_000, reason: "transcription_failed" }))
-      wire.send(JSON.stringify({ type: "utterance", sequence: 2, start: 90_000, end: 96_000, text: "Да", model: observation.model }))
+      wire.send(JSON.stringify({ type: "utterance", sequence: 2, start: 90_000, end: 96_000, text: "Yes", model: observation.model }))
       wire.send(JSON.stringify({ type: "ended" }))
       wire.close()
     })
@@ -144,7 +144,7 @@ test("a speech stream carries sound in order and settles every utterance before 
   stream.input(new Uint8Array(2)) // Sound after close is not carried.
   await heard.ended()
   assert.deepEqual(heard.events.map(event => event.kind), ["utterance", "dropped", "utterance", "end"])
-  assert.deepEqual(heard.events[0], { kind: "utterance", utterance: { sequence: 0, start: 1_600, end: 48_000, text: "Привет.", model: observation.model, owner: { label: "unknown", revision: "none", reason: "not_enrolled" } } })
+  assert.deepEqual(heard.events[0], { kind: "utterance", utterance: { sequence: 0, start: 1_600, end: 48_000, text: "Hello.", model: observation.model, owner: { label: "unknown", revision: "none", reason: "not_enrolled" } } })
   assert.deepEqual(heard.events[1], { kind: "dropped", sequence: 1, start: 50_000, end: 90_000, reason: "transcription_failed" })
   assert.deepEqual(heard.events[3], { kind: "end" })
   assert.equal(Buffer.concat(endpoint.received).length, 38_400)

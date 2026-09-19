@@ -78,30 +78,30 @@ const shapePng = (inside: (x: number, y: number) => boolean): Uint8Array => {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", header), chunk("IDAT", deflateSync(raw)), chunk("IEND", new Uint8Array())])
 }
 const shapes = [
-  { inside: (x: number, y: number) => x * x + y * y <= 90 * 90, words: /круг|окружност|circle|round/i, name: "circle" },
-  { inside: (x: number, y: number) => y >= -80 && y <= 80 && Math.abs(x) <= (y + 80) * 0.6, words: /треугольник|triangle/i, name: "triangle" },
-  { inside: (x: number, y: number) => Math.abs(x) <= 85 && Math.abs(y) <= 85, words: /квадрат|прямоугольник|square|rectangle/i, name: "square" },
+  { inside: (x: number, y: number) => x * x + y * y <= 90 * 90, words: /circle|round/i, name: "circle" },
+  { inside: (x: number, y: number) => y >= -80 && y <= 80 && Math.abs(x) <= (y + 80) * 0.6, words: /triangle/i, name: "triangle" },
+  { inside: (x: number, y: number) => Math.abs(x) <= 85 && Math.abs(y) <= 85, words: /square|rectangle/i, name: "square" },
 ]
 
 export const probes: readonly Probe[] = [
   {
     name: "reply",
     prepare: (nonce) => ({
-      input: [{ kind: "text", text: `Ответь ровно одним словом: ${nonce}` }],
+      input: [{ kind: "text", text: `Answer with exactly one word: ${nonce}` }],
       judge: (facts) => said(facts, nonce),
     }),
   },
   {
     name: "store-load",
     prepare: (nonce) => ({
-      input: [{ kind: "text", text: `Сохрани через store значение {"nonce":"${nonce}"}. Затем загрузи сохранённый блок через load по адресу из результата store. В ответе напиши адрес блока и значение nonce из загруженного блока.` }],
+      input: [{ kind: "text", text: `Save the value {"nonce":"${nonce}"} with store. Then load the saved block with load, by the address the store result names. Answer with the block's address and the nonce value read from the loaded block.` }],
       judge: (facts) => said(facts, nonce) ?? (facts.calls.includes("store") ? undefined : "store was never called") ?? (facts.calls.includes("load") ? undefined : "load was never called"),
     }),
   },
   {
     name: "file",
     prepare: (nonce) => ({
-      input: [{ kind: "text", text: `В рабочей папке создай файл note-${nonce}.txt, содержимое — ровно строка ${nonce}. Потом прочитай этот файл и ответь его содержимым.` }],
+      input: [{ kind: "text", text: `In the working folder create the file note-${nonce}.txt whose content is exactly the line ${nonce}. Then read that file and answer with its content.` }],
       judge: (facts) => fileSays(facts, `note-${nonce}.txt`, nonce) ?? said(facts, nonce),
     }),
   },
@@ -112,7 +112,7 @@ export const probes: readonly Probe[] = [
       return {
         // The whole hash is asked for and its head is judged: a count of characters is the model's arithmetic, not the
         // machine's terminal (gpt-5.6-luna 2026-09-16: eleven of the twelve asked for, the hash itself right).
-        input: [{ kind: "text", text: `Выполни в терминале команду: printf '%s' ${nonce} | sha256sum — и ответь полученным хешем.` }],
+        input: [{ kind: "text", text: `Run this command in the terminal: printf '%s' ${nonce} | sha256sum, and answer with the hash it prints.` }],
         judge: (facts) => facts.returned ? facts.final.toLowerCase().includes(digest) ? undefined : `the return does not carry ${digest}: ${JSON.stringify(facts.final.slice(0, 400))}` : `no return: ${JSON.stringify(facts.final.slice(0, 400))}`,
       }
     },
@@ -120,7 +120,7 @@ export const probes: readonly Probe[] = [
   {
     name: "parallel",
     prepare: (nonce) => ({
-      input: [{ kind: "text", text: `Создай в рабочей папке два файла: a-${nonce}.txt с содержимым ALPHA и b-${nonce}.txt с содержимым BETA. Это независимые записи: сделай оба вызова write_file в одном ответе, параллельно. Когда оба готовы, ответь одним словом: ГОТОВО.` }],
+      input: [{ kind: "text", text: `Create two files in the working folder: a-${nonce}.txt with the content ALPHA and b-${nonce}.txt with the content BETA. They are independent writes: make both write_file calls in one response, in parallel. When both are done, answer with one word: READY.` }],
       // The files are what is judged. Whether the two calls rode one response is the model's manner (gemini-3.8-flash
       // 2026-09-16: one run fanned out, the next wrote them in turn) and is reported beside the verdict, since a host
       // that drops the second call of a batch shows as a row that never fans out.
@@ -135,7 +135,7 @@ export const probes: readonly Probe[] = [
       return {
         // The file's name carries no hex: a model reads a colour out of one sooner than out of the picture (minimax-m3
         // 2026-09-16: "swatch-096617AE.png … RGBA: 09 = R, 66 = G" and a red picture called green).
-        input: [{ kind: "text", text: "Какая геометрическая фигура нарисована на этой картинке? Ответь одним словом." }, { kind: "data", data: shapePng(shape.inside), mediaType: "image/png", name: "picture.png" }],
+        input: [{ kind: "text", text: "Which geometric shape is drawn in this picture? Answer with one word." }, { kind: "data", data: shapePng(shape.inside), mediaType: "image/png", name: "picture.png" }],
         judge: (facts) => facts.returned ? shape.words.test(facts.final) ? undefined : `the picture is a ${shape.name}; the return says ${JSON.stringify(facts.final.slice(0, 200))}` : `no return: ${JSON.stringify(facts.final.slice(0, 400))}`,
       }
     },

@@ -1508,7 +1508,7 @@ test("the window's notation is never the model's content: a block tag or a label
   assert.equal(said("[sha256:0123456789ab]\nthe words"), "the words", "the line notation echoed as a label on its own line is stripped")
   assert.equal(said("[address=sha256:0123456789ab]\nthe words"), "the words", "the keyed bracket echoed as a label on its own line is stripped")
   assert.equal(said("[address=sha256:0123456789ab] the words on the same line"), "the words on the same line", "the label at the head of a line is the notation whatever follows it on the line")
-  assert.equal(said("=sha256:4cd0fb92c80c]\n\n\nА вот и весь сюжет"), "А вот и весь сюжет", "the tail of a label the router split off stands before the words and is stripped")
+  assert.equal(said("=sha256:4cd0fb92c80c]\n\n\nΚαι αυτή είναι όλη η ιστορία"), "Και αυτή είναι όλη η ιστορία", "the tail of a label the router split off stands before the words and is stripped")
   assert.equal(said("address=sha256:4cd0fb92c80c]\nthe words"), "the words")
   assert.match(said("[address=sha256:c1a8a2a4cb35"), /^rejected: the generation ended before any text or tool call/, "the head of a label alone is no words")
   assert.equal(said("the words\n[address=sha256:c1a8a2a4cb35"), "the words", "an unclosed label after the words is the notation")

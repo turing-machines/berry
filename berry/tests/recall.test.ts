@@ -175,7 +175,7 @@ test("recall reads source content in one call and grants no edges to reference-l
 test("large recall hits return exact UTF-8 passages inside one shared byte budget", async () => {
   const f = graph()
   const before = "Unrelated introductory material. ".repeat(300)
-  const passage = "Решение ночного совещания 🦉: перенести запуск на пятницу. ".repeat(40)
+  const passage = "Απόφαση της νυχτερινής σύσκεψης 🦉: η κυκλοφορία μεταφέρεται στην Παρασκευή. ".repeat(40)
   const content = before + passage + " trailing context".repeat(100)
   const address = f.memory.append(Buffer.from(content), [])
   const small = f.memory.append(Buffer.from("Another complete useful historical fact."), [])
@@ -186,13 +186,13 @@ test("large recall hits return exact UTF-8 passages inside one shared byte budge
       { address: small.toString(), preview: "preview", score: 0.8, start: 0, end: f.memory.get(small)!.data().length },
     ],
   }) }, budget)
-  const result = await tool.execute(f.memory, { request: address, slot: 0, tool: appendValue(f.memory, tool.definition), argument: appendValue(f.memory, { query: "ночное совещание" }) })
+  const result = await tool.execute(f.memory, { request: address, slot: 0, tool: appendValue(f.memory, tool.definition), argument: appendValue(f.memory, { query: "νυχτερινή σύσκεψη" }) })
   assert.ok(f.memory.get(result)!.data().length <= budget)
   const value = jsonObject(decodeJson(f.memory.get(result)!.data()), "receipt")
   const hits = (value.hits as readonly unknown[]).map(hit => jsonObject(hit, "hit"))
   assert.equal(hits.length, 2)
   assert.equal(hits[0]!.complete, false)
-  assert.match(hits[0]!.content as string, /Решение ночного совещания 🦉/)
+  assert.match(hits[0]!.content as string, /Απόφαση της νυχτερινής σύσκεψης 🦉/)
   assert.doesNotMatch(hits[0]!.content as string, /\uFFFD|Unrelated/)
   assert.equal(Buffer.from(content).subarray(hits[0]!.startByte as number, hits[0]!.endByte as number).toString(), hits[0]!.content)
   assert.equal(hits[1]!.content, "Another complete useful historical fact.")

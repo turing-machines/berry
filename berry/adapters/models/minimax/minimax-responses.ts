@@ -5,8 +5,8 @@ import { JsonToolValues } from "../json-tool-values.ts"
 
 /** The router files the reply's first token under reasoning when the model's closing tag rides in that token: the
  * reasoning ends with a sentence and, glued to its full stop, the head of the reply, and the visible words begin
- * mid-word (desktop 2026-09-16, the Cloud's receipts: "…any tool calls.При" + "вет! Чем могу помочь?", "…directly by
- * URL.You" + "Tube загружен", "…no tools needed.Привет" + "! Чем могу помочь?"). A sentence end glued to a capitalized
+ * mid-word (desktop 2026-09-16, the Cloud's receipts: "…any tool calls.Hel" + "lo! How can I help?", "…directly by
+ * URL.You" + "Tube is loaded", "…no tools needed.Hello" + "! How can I help?", in whatever script the reply is written). A sentence end glued to a capitalized
  * fragment is never prose; it is the reply's head, and the words get it back wherever they begin, at a letter or at
  * the punctuation that followed the token. A code, capitals and digits together, is a head as well (catalog eval
  * 2026-09-16: "…with that content directly.58F" + "0A7C6", the nonce read back cut to five characters), while a

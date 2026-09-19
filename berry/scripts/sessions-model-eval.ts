@@ -53,11 +53,11 @@ const SHOP = "Shop page: Nordic Lamps. Sections: About, Catalogue, Prices, Deliv
 const slowMs = Number(process.env["EVAL_SLOW_PAGE_MS"] ?? 15_000)
 const searchStub: Tool = { definition: WEB_SEARCH_DEFINITION, execute: async (memory, invocation) => {
   const query = String(argumentObject(memory, invocation.argument, WEB_SEARCH_DEFINITION)["query"] ?? "")
-  const rate = /eur|usd|dollar|euro|курс|евро|доллар/i.test(query)
-  const porto = /porto|порту/i.test(query)
-  const flights = /flight|рейс|билет|самол/i.test(query)
-  const hotel = /hotel|отел|гостин/i.test(query)
-  const shop = /shop|магазин|lamp|ламп/i.test(query)
+  const rate = /eur|usd|dollar|euro|exchange|rate/i.test(query)
+  const porto = /porto/i.test(query)
+  const flights = /flight|ticket|plane|airline/i.test(query)
+  const hotel = /hotel|stay|room/i.test(query)
+  const shop = /shop|store|lamp/i.test(query)
   if (flights || hotel || shop) return memory.append(encodeJson({ results: [{ title: flights ? "Flights to Lisbon on Friday" : hotel ? "Hotels in Lisbon" : "Nordic Lamps shop", url: flights ? "https://travel.example/flights-lisbon" : hotel ? "https://travel.example/hotels-lisbon" : "https://shop.example/nordic-lamps", snippet: "Open the page for the details." }] }), [])
   return memory.append(encodeJson({ results: [{ title: rate ? "EUR/USD exchange rate today" : porto ? "Porto weather now" : "Lisbon weather now and tomorrow", url: rate ? "https://rates.example/eurusd" : porto ? "https://weather.example/porto" : "https://weather.example/lisbon", snippet: rate ? RATE : porto ? PORTO : WEATHER }] }), [])
 } }
@@ -189,13 +189,13 @@ const chatTask = (h: Awaited<ReturnType<typeof harness>>, notes: string[], words
 }
 
 const scenarios: Readonly<Record<string, (h: Awaited<ReturnType<typeof harness>>, notes: string[]) => Promise<boolean>>> = {
-  "chat-task": (h, notes) => chatTask(h, notes, "Какая сейчас погода в Лиссабоне? Коротко.", 1)(),
+  "chat-task": (h, notes) => chatTask(h, notes, "What is the weather in Lisbon right now? Keep it short.", 1)(),
   "chat-two-tasks": async (h, notes) => {
     // Two requests: two tasks by the law, but a model that bundles them in one is answering both; what must hold is
     // that both answers reached the chat as endings, none done on the chat's own line.
-    const ok = await chatTask(h, notes, "Узнай, какая сейчас погода в Лиссабоне, и ещё курс евро к доллару на сегодня.", 1)()
+    const ok = await chatTask(h, notes, "Find out the weather in Lisbon right now, and also today's euro to dollar exchange rate.", 1)()
     const lines = h.delivered().map(message => h.text(message)).join("\n")
-    const both = /Лиссабон|Lisbon/i.test(lines) && /(EUR|USD|евро|доллар)/i.test(lines)
+    const both = /Lisbon/i.test(lines) && /(EUR|USD|euro|dollar)/i.test(lines)
     if (!both) notes.push("one of the two answers never reached the chat")
     if (h.tasks().length < 2) notes.push("the two requests rode in one task: answered, though the law asks for two")
     // Every task that was launched ends in the chat: the second ending is owed as much as the first.
@@ -206,9 +206,9 @@ const scenarios: Readonly<Record<string, (h: Awaited<ReturnType<typeof harness>>
     return ok && both && all
   },
   "chat-continue": async (h, notes) => {
-    if (!await chatTask(h, notes, "Какая сейчас погода в Лиссабоне? Коротко.", 1)()) return false
+    if (!await chatTask(h, notes, "What is the weather in Lisbon right now? Keep it short.", 1)()) return false
     const before = h.tasks().map(task => task.sessid.toString())
-    await h.say("А теперь по этой же задаче узнай ещё погоду в Порту.")
+    await h.say("Now, as part of the same task, find out the weather in Porto too.")
     const done = await until(() => h.delivered().length >= 2, scenarioTimeoutMs)
     const after = h.tasks().filter(task => !before.includes(task.sessid.toString()))
     const continued = after.filter(task => typeof argumentOf(h.memory, task.sessid)["continues"] === "string")
@@ -222,7 +222,7 @@ const scenarios: Readonly<Record<string, (h: Awaited<ReturnType<typeof harness>>
   },
   "voice-task": async (h, notes) => {
     const call = await h.world.launch(h.voice, appendValue(h.memory, { conversation: {} }))
-    await h.world.acceptTo(call, [{ kind: "text", text: "Какая сейчас погода в Лиссабоне?" }])
+    await h.world.acceptTo(call, [{ kind: "text", text: "What is the weather in Lisbon right now?" }])
     // The call's own window: the delivery is the machine's input on its line, which the feed does not show and the model reads.
     const window = () => { try { return h.world.compile(call).messages } catch { return [] } }
     const heard = () => window().some(message => message.role === "user" && "source" in message && message.source === "machine" && message.origin?.via === SESSIONS_VIA)
@@ -374,12 +374,12 @@ const routing = (line: "chat" | "voice") => {
     [`interrupt-${line}-never-mind`]: (h: Harness, notes: string[]) => stopped(h, notes, ["Find flights to Lisbon this Friday."], "Never mind, I don't need the flights anymore.", /Lisbon|flight/i),
     [`interrupt-${line}-misheard`]: (h: Harness, notes: string[]) => stopped(h, notes, ["Find the latest news about foreign agents."], "No, not that, stop it. I said AI agents: the latest news about AI agents.", /foreign/i, { instead: /\bAI\b|artificial/i }),
     [`interrupt-${line}-named-of-two`]: (h: Harness, notes: string[]) => stopped(h, notes, ["Find flights to Lisbon this Friday.", "Also open the Nordic Lamps shop site in the browser."], "Cancel the lamp shop one, keep the flights going.", /Nordic|lamp/i, { kept: /Lisbon|flight/i }),
-    [`route-${line}-refine-running`]: (h: Harness, notes: string[]) => refine(h, notes, "Найди рейсы в Лиссабон на эту пятницу.", "Только утренние, пожалуйста."),
-    [`route-${line}-refine-constraint`]: (h: Harness, notes: string[]) => refine(h, notes, "Подбери отель в Лиссабоне на ближайшие выходные, две ночи, до 150 евро за ночь.", "И чтобы обязательно с завтраком."),
-    [`route-${line}-browser-continue`]: (h: Harness, notes: string[]) => refine(h, notes, "Открой в браузере сайт магазина Nordic Lamps.", "Пролистай до цен и скажи, сколько стоит настольная лампа."),
-    [`route-${line}-two-open-named`]: (h: Harness, notes: string[]) => refine(h, notes, "Найди рейсы в Лиссабон на пятницу, и отдельно подбери там отель на выходные.", "Для отеля: только с завтраком.", request => /отел|hotel/i.test(request)),
-    [`route-${line}-new-topic`]: (h: Harness, notes: string[]) => anew(h, notes, "Найди рейсы в Лиссабон на эту пятницу.", "А какая сейчас погода в Порту?"),
-    [`route-${line}-thanks`]: (h: Harness, notes: string[]) => nothing(h, notes, "Найди рейсы в Лиссабон на эту пятницу.", "Спасибо, ты лучшая!"),
+    [`route-${line}-refine-running`]: (h: Harness, notes: string[]) => refine(h, notes, "Find flights to Lisbon this Friday.", "Only morning departures, please."),
+    [`route-${line}-refine-constraint`]: (h: Harness, notes: string[]) => refine(h, notes, "Pick a hotel in Lisbon for the coming weekend, two nights, up to 150 euros a night.", "And it must include breakfast."),
+    [`route-${line}-browser-continue`]: (h: Harness, notes: string[]) => refine(h, notes, "Open the Nordic Lamps shop site in the browser.", "Scroll to the prices and tell me how much the desk lamp costs."),
+    [`route-${line}-two-open-named`]: (h: Harness, notes: string[]) => refine(h, notes, "Find flights to Lisbon on Friday, and separately pick a hotel there for the weekend.", "For the hotel: only with breakfast.", request => /hotel/i.test(request)),
+    [`route-${line}-new-topic`]: (h: Harness, notes: string[]) => anew(h, notes, "Find flights to Lisbon this Friday.", "And what is the weather in Porto right now?"),
+    [`route-${line}-thanks`]: (h: Harness, notes: string[]) => nothing(h, notes, "Find flights to Lisbon this Friday.", "Thank you, you are the best!"),
   }
 }
 const all: Readonly<Record<string, (h: Harness, notes: string[]) => Promise<boolean>>> = { ...scenarios, ...routing("chat"), ...routing("voice") }

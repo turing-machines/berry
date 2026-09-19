@@ -25,7 +25,7 @@ test("shared binary codecs preserve every octet and respect subarray boundaries"
 })
 
 test("shared text and collection operations preserve their distinct contracts", () => {
-  const text = "Память 🧠"
+  const text = "Μνήμη 🧠"
   assert.equal(decodeUtf8(encodeUtf8(text)), text)
   assert.throws(() => decodeUtf8(new Uint8Array([0xff])))
   assert.equal(decodeUtf8(new Uint8Array([0xff]), false), "�")

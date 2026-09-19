@@ -74,9 +74,9 @@ test("a recording session opens one captured recording, appends every settled ut
   assert.equal(shown.count, 0)
   recording.input(new Uint8Array(640))
   assert.equal(f.streams.heard, 640)
-  f.streams.listener!(utterance(0, "Первое слово.", { label: "owner", revision: "r1", model: "sha256:" + "a".repeat(64), policy: "p".repeat(64), similarity: 0.9 }))
+  f.streams.listener!(utterance(0, "First words.", { label: "owner", revision: "r1", model: "sha256:" + "a".repeat(64), policy: "p".repeat(64), similarity: 0.9 }))
   f.streams.listener!({ kind: "dropped", sequence: 1, start: 16_000, end: 30_000, reason: "inference_unavailable" })
-  f.streams.listener!(utterance(2, "Второе.", { label: "unknown", revision: "none", reason: "not_offered" }))
+  f.streams.listener!(utterance(2, "Second.", { label: "unknown", revision: "none", reason: "not_offered" }))
   f.streams.listener!(utterance(3, "   "))
   await until(() => f.manifest(recording.id).count === 3)
   const feed = new Conversation(f.world).page(f.world.head, [], {}, recordingsAt(f.world))
@@ -85,7 +85,7 @@ test("a recording session opens one captured recording, appends every settled ut
   assert.equal(chips[0]!.recording!.count, 3)
   const closing = recording.close()
   assert.equal(f.streams.closed, 1)
-  f.streams.listener!(utterance(4, "Последнее.", undefined))
+  f.streams.listener!(utterance(4, "The last one.", undefined))
   f.streams.listener!({ kind: "end" })
   assert.equal(await closing, true)
   assert.equal(f.recorders.active, false)
@@ -98,7 +98,7 @@ test("a recording session opens one captured recording, appends every settled ut
   assert.equal(f.summaries[0]!.source.toString(), done.head, "a closed recording with words asks for its summary on its closed snapshot")
   assert.equal(f.summaries[0]!.began, "2026-09-17T12:00:00.000Z")
   assert.equal(f.summaries[0]!.link, `recording:sha256:${done.head}`, "the link the summary opens with names the closed snapshot")
-  assert.deepEqual(f.summaries[0]!.transcript, ["0:00 you: Первое слово.", "0:01–0:02 [not heard: inference_unavailable]", "0:02 unknown voice: Второе.", "0:04 unknown voice: Последнее."], "with the transcript as lines, so the routine loads no chunk")
+  assert.deepEqual(f.summaries[0]!.transcript, ["0:00 you: First words.", "0:01–0:02 [not heard: inference_unavailable]", "0:02 unknown voice: Second.", "0:04 unknown voice: The last one."], "with the transcript as lines, so the routine loads no chunk")
   const listed = recordingsAt(f.world)
   assert.equal(resolveRecording(f.world, listed, done.id)?.id, done.id, "by id")
   assert.equal(resolveRecording(f.world, listed, `sha256:${done.head}`)?.id, done.id, "by the snapshot the summary names")
@@ -107,16 +107,16 @@ test("a recording session opens one captured recording, appends every settled ut
   assert.throws(() => recording.input(new Uint8Array(2)), /closed/)
   const page = transcriptPage(f.world, done)
   assert.deepEqual(page.messages.map(message => [message.content[0]?.kind === "text" ? message.content[0].text : null, message.speaker, message.gap?.reason, message.time]), [
-    ["Первое слово.", "owner", undefined, "2026-09-17T12:00:00.000Z"],
+    ["First words.", "owner", undefined, "2026-09-17T12:00:00.000Z"],
     [null, undefined, "inference_unavailable", "2026-09-17T12:00:01.000Z"],
-    ["Второе.", "unknown", undefined, "2026-09-17T12:00:02.000Z"],
-    ["Последнее.", undefined, undefined, "2026-09-17T12:00:04.000Z"],
+    ["Second.", "unknown", undefined, "2026-09-17T12:00:02.000Z"],
+    ["The last one.", undefined, undefined, "2026-09-17T12:00:04.000Z"],
   ])
   assert.equal(page.older, undefined)
   const newest = transcriptPage(f.world, done, { limit: 2 })
-  assert.deepEqual(newest.messages.map(message => message.content[0]?.kind === "text" ? message.content[0].text : null), ["Второе.", "Последнее."])
+  assert.deepEqual(newest.messages.map(message => message.content[0]?.kind === "text" ? message.content[0].text : null), ["Second.", "The last one."])
   const older = transcriptPage(f.world, done, { limit: 2, before: Address.parse(newest.older!) })
-  assert.deepEqual(older.messages.map(message => message.content[0]?.kind === "text" ? message.content[0].text : "[gap]"), ["Первое слово.", "[gap]"])
+  assert.deepEqual(older.messages.map(message => message.content[0]?.kind === "text" ? message.content[0].text : "[gap]"), ["First words.", "[gap]"])
   assert.equal(older.older, undefined)
   const since = transcriptPage(f.world, done, { since: Address.parse(newest.messages[0]!.id) })
   assert.deepEqual(since.messages.map(message => message.id), newest.messages.map(message => message.id), "since reads the chunk named and what followed it")

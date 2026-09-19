@@ -231,7 +231,7 @@ test("the machine routes a request at the task's door: words that go on with a r
     if (turn.name === "chat") {
       const heard = words(turn.context)
       // The chat asks for work as it comes, by the one verb: the machine decides where each request lives.
-      if (/Only morning|Только утренние/.test(heard) && !/asked-morning/.test(heard)) return ScriptedModel.call("task", { request: "Only morning departures, please. asked-morning" })
+      if (/Only morning/.test(heard) && !/asked-morning/.test(heard)) return ScriptedModel.call("task", { request: "Only morning departures, please. asked-morning" })
       if (/weather in Porto/.test(heard) && !/asked-porto/.test(heard)) return ScriptedModel.call("task", { request: "What is the weather in Porto? asked-porto" })
       if (/Add the baggage/.test(heard) && !/asked-baggage/.test(heard)) return ScriptedModel.call("task", { request: "Add the baggage prices too. asked-baggage" })
       if (launched(turn.context).length === 0) return f.launch("Find flights to Lisbon this Friday")

@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs"
+import { execFileSync } from "node:child_process"
 import { dirname, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -208,6 +209,24 @@ const absent = [
 for (const file of absent) if (existsSync(resolve(root, file))) violations.push(`${file} is a retired legacy mechanism`)
 if (existsSync(resolve(root, "model"))) violations.push("model/ is retired; the shared contract is model.ts")
 if (existsSync(resolve(root, "spec"))) violations.push("spec is retired")
+
+// The code is written in English, with invented examples: no tracked source, seed, script, test or fixture holds
+// Cyrillic, a person's own words least of all. A test of text in another script uses one nobody here writes in. The
+// business documents under cloud/docs/economics are the company's prose, not code, and the bench's recorded runs are
+// data. The range is spelled by code points, so this file holds none either.
+{
+  const tracked = (directory: string): readonly string[] => {
+    try { return execFileSync("git", ["ls-files"], { cwd: resolve(root, directory), encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\n").filter(Boolean) } catch { return [] }
+  }
+  const cyrillic = /[\u0400-\u04FF]/
+  const written = /\.(ts|tsx|cjs|mjs|js|json|ya?ml|md|py|sh|html|css)$/
+  for (const [directory, skip] of [["", /^(cloud\/|bench\/webarena-verified\/(results|runs)\/)/], ["cloud", /^docs\/economics\/.*\.md$/]] as const) {
+    for (const file of tracked(directory)) {
+      if (!written.test(file) || skip.test(file) || !existsSync(resolve(root, directory, file))) continue
+      if (cyrillic.test(readFileSync(resolve(root, directory, file), "utf8"))) violations.push(`${directory === "" ? "" : `${directory}/`}${file} holds Cyrillic: the code is English, its examples invented`)
+    }
+  }
+}
 
 // The runtime never reads the bench, the research or the results: the eval oracle cannot reach a live decision.
 for (const file of ["machine.ts", "model.ts", ...["memory", "processor", "world", "composition", "adapters", "compiler", "server"].flatMap(files)]) {
