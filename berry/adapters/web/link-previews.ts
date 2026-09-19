@@ -26,12 +26,22 @@ export function pageMetadata(html: string): { title: string; description: string
     image: meta.get("og:image") ?? meta.get("twitter:image") ?? "" }
 }
 
-/** A small per-machine presentation cache. No cookies, graph writes or third-party client requests. */
+/** A page's picture as a card carries it. A share picture of 1200 by 630 weighs 300 KB to 1 MB as a rule, so a bound of
+ * 256 KB showed the cards of news sites without their pictures (aiweekly.co's 337 KB, 2026-09-19); nothing here can
+ * scale a picture down, so the bound is what such pictures weigh. */
+const IMAGE_BYTES = 1024 * 1024
+const AT_WORK = 4
+const WAITING = 32
+
+/** A small per-machine presentation cache. No cookies, graph writes or third-party client requests. At most four pages
+ * are read at once and the rest wait their turn: a message with five links used to show its fifth card bare, the
+ * read refused rather than queued. */
 export class WebLinkPreviews implements LinkPreviews {
   readonly #http: PublicReader
   readonly #oembed: OEmbedMetadata
   readonly #cache = new Map<string, { expires: number; value: Promise<WireLinkPreview | null> }>()
   #active = 0
+  readonly #waiting: (() => void)[] = []
   constructor(http: PublicReader) { this.#http = http; this.#oembed = new OEmbedMetadata(http) }
 
   read(raw: string): Promise<WireLinkPreview | null> {
@@ -44,20 +54,29 @@ export class WebLinkPreviews implements LinkPreviews {
     } catch { return Promise.resolve(null) }
     const held = this.#cache.get(url.href)
     if (held && held.expires > Date.now()) return held.value
-    if (this.#active >= 4) return Promise.resolve(null)
-    this.#active++
-    const value = this.#read(url).catch(() => null).then(result => {
+    if (this.#active >= AT_WORK && this.#waiting.length >= WAITING) return Promise.resolve(null)
+    const value: Promise<WireLinkPreview | null> = this.#turn().then(() => this.#read(url).finally(() => this.#done())).catch(() => null).then(result => {
       if (!result && this.#cache.get(url.href)?.value === value) this.#cache.delete(url.href)
       return result
-    }).finally(() => { this.#active-- })
+    })
     this.#cache.delete(url.href)
     while (this.#cache.size >= 32) this.#cache.delete(this.#cache.keys().next().value!)
     this.#cache.set(url.href, { value, expires: Date.now() + 10 * 60_000 })
     return value
   }
 
+  /** A place among the pages being read: at once while there is one, otherwise when a reader hands its place on. */
+  #turn(): Promise<void> {
+    if (this.#active < AT_WORK) { this.#active++; return Promise.resolve() }
+    return new Promise(resolve => this.#waiting.push(resolve))
+  }
+  #done(): void {
+    const next = this.#waiting.shift()
+    if (next) next(); else this.#active--
+  }
+
   async #read(url: URL): Promise<WireLinkPreview | null> {
-    const signal = AbortSignal.timeout(8_000)
+    const signal = AbortSignal.timeout(12_000)
     let metadata: PreviewMetadata | undefined
     let base = url.href
     try { metadata = await this.#oembed.read(url, signal) } catch { /* Ordinary page metadata remains a fallback. */ }
@@ -71,7 +90,7 @@ export class WebLinkPreviews implements LinkPreviews {
     let image: string | undefined
     if (metadata.image) {
       try {
-        const resource = await this.#http.read(new URL(metadata.image, base), 256 * 1024, signal)
+        const resource = await this.#http.read(new URL(metadata.image, base), IMAGE_BYTES, signal)
         const type = imageType(resource.bytes)
         if (resource.complete && type && ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(type)) image = dataUrl({ data: resource.bytes, mediaType: type })
       } catch { /* A missing thumbnail does not discard useful page metadata. */ }

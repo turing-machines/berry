@@ -13,7 +13,7 @@ export class Api {
   readonly linkPreview: PreviewLoader = {
     ready: previews.ready,
     peek: url => previews.peek(url),
-    read: url => previews.read(url, address => this.#request(`/link-preview?url=${encodeURIComponent(address)}`, undefined, AbortSignal.timeout(10_000))),
+    read: url => previews.read(url, address => this.#request(`/link-preview?url=${encodeURIComponent(address)}`, undefined, AbortSignal.timeout(15_000))),
   }
 
   readonly #recording: string | undefined

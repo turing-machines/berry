@@ -63,7 +63,7 @@ test("reset fences in-flight reads, restoration and already started disk writes"
   let restore!: (value: string) => void
   const starting = new PreviewCache({ read: () => new Promise(resolve => { restore = resolve }), write: value => storage.write(value) }, () => DAY)
   const clearing = starting.clear()
-  restore(JSON.stringify({ version: 1, entries: [{ url, updated: DAY, preview: card }] }))
+  restore(JSON.stringify({ version: 2, entries: [{ url, updated: DAY, preview: card }] }))
   await clearing
   assert.equal(starting.peek(url), null)
 
@@ -84,7 +84,7 @@ test("reset fences in-flight reads, restoration and already started disk writes"
 
 test("cache corruption, unavailable storage and unsafe persisted image URLs cannot break previews", async () => {
   const storage = new Storage()
-  for (const value of ["{", "null", JSON.stringify({ version: 1, entries: [{ url, updated: DAY, preview: { ...card, image: "https://tracker.example/image" } }] })]) {
+  for (const value of ["{", "null", JSON.stringify({ version: 2, entries: [{ url, updated: DAY, preview: { ...card, image: "https://tracker.example/image" } }] })]) {
     storage.value = value
     const cache = new PreviewCache(storage, () => DAY)
     await cache.ready

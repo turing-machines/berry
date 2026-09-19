@@ -68,10 +68,16 @@ test("preview limits preserve titles when thumbnails fail and bound parallel wor
   const gate = new Promise<void>(resolve => { release = resolve })
   let calls = 0
   const busy = new WebLinkPreviews({ read: async url => { calls++; await gate; return { url: url.href, type: "text/plain", complete: true, bytes: new Uint8Array() } } })
-  const pending = [1, 2, 3, 4].map(n => busy.read(`https://example.org/${n}`))
-  assert.equal(await busy.read("https://example.org/5"), null)
-  assert.equal(calls, 4)
+  const pending = [1, 2, 3, 4, 5].map(n => busy.read(`https://example.org/${n}`))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(calls, 4) // Four pages are read at once; the fifth waits its turn and is read, never refused.
   release(); await Promise.all(pending)
+  assert.equal(calls, 5)
+  // A share picture of ordinary weight is carried: 300 KB was dropped under the older bound of 256 KB.
+  const png = new Uint8Array(300 * 1024); png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  const pictured = new WebLinkPreviews({ read: async url => url.pathname === "/image" ? { url: url.href, type: "image/png", complete: true, bytes: png }
+    : { url: url.href, type: "text/html", complete: true, bytes: new TextEncoder().encode('<title>Pictured</title><meta property="og:image" content="/image">') } })
+  assert.match((await pictured.read("https://example.org/"))?.image ?? "", /^data:image\/png;base64,/)
 })
 
 test("automatic previews refuse local, mapped, special-use and metadata-service addresses", async () => {
