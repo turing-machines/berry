@@ -141,6 +141,10 @@ test("an answer's link publishes a workspace page end to end: refused while the 
   const site = await fetch(`${base}/site/${listed[0]!.address}/harbour.css`)
   assert.equal(await site.text(), "h1{color:teal}")
   assert.match(site.headers.get("content-security-policy") ?? "", /^sandbox /)
+  // The frame that shows a site is sandboxed into an opaque origin, so its own fetch says Origin: null: a site's bytes
+  // answer it, the address being the capability, and no other door does.
+  assert.equal((await fetch(`${base}/site/${listed[0]!.address}/harbour.css`, { headers: { origin: "null" } })).status, 200)
+  assert.equal((await fetch(`${base}/screens`, { headers: { origin: "null" } })).status, 403)
   const looked = await fetch(`${base}/workspace/harbour/index.html`, { redirect: "manual" })
   assert.equal(looked.status, 302)
   assert.match(looked.headers.get("location") ?? "", /^\.\.\/\.\.\/site\/[0-9a-f]{64}\/$/, "the way there is relative, so a door under a prefix keeps it")

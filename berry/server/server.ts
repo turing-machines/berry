@@ -485,6 +485,11 @@ export class BerryServer {
     access.lifetime?.addEventListener("abort", revoke, { once: true })
     response.once("close", () => access.lifetime?.removeEventListener("abort", revoke))
     const url = new URL(request.url ?? "/", "http://berry")
+    // The origin rule of this door, spelled once: a request that names an origin names one of ours, except a GET of
+    // a site's bytes. A site is shown in a frame sandboxed without allow-same-origin, so its origin is opaque and a
+    // fetch of its own says Origin: null; the content address in the path is the capability there, and an edge that
+    // stands before this door admits the same bytes by a capability of its own in the path, never by a cookie, which
+    // such a frame does not have (2026-09-20: a published site stood unstyled on a phone behind the Cloud's session).
     if (!this.#originAllowed(request.headers.origin) && !(request.method === "GET" && url.pathname.startsWith("/site/"))) {
       fault(response, 403, "origin_forbidden")
       return
