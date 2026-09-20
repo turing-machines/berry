@@ -12,7 +12,10 @@ export const STREAM_IDLE = "stream_idle"
 export const cutCauses: Readonly<Record<string, string>> = {
   max_output_tokens: "the output limit cut this generation",
   [GENERATION_WALL]: "the clock's reserve cut this generation whole, hidden reasoning, words and arguments alike, so the return still fits before the deadline",
-  [STREAM_IDLE]: "the stream stopped making progress within its idle bound",
+  // The idle wall counts the wire's bytes, keep-alives included, so its fall is a dead connection and says nothing of
+  // what was being written; the words used to blame the generation's length (2026-09-19: four generations cut while
+  // the provider wrote an argument were each told to say less).
+  [STREAM_IDLE]: "the provider's connection went silent, no bytes within the idle bound: nothing was wrong with what was being written",
 }
 
 /** A call whose argument text did not arrive whole: it delivers no argument, since a cut argument repairs into a
@@ -53,6 +56,6 @@ export const cutWords = (facts: Readonly<{ cut: string | undefined; calling: num
   const loss = lost.map(item => `${item.tool !== "" ? item.tool : "a tool"} at ${item.argument.length} characters of its argument`).join(", ")
   const channel = cut !== "max_output_tokens" || visible || calling > 0 || lost.length > 0 ? ""
     : `, all of it hidden reasoning${typeof facts.outputTokens === "number" ? ` (${facts.outputTokens} tokens)` : ""}, nothing visible said: decide in a few sentences, then act, the call or the words`
-  const road = channel !== "" ? "" : lost.length > 0 ? "; reuse the retained draft where useful and make the next call shorter with the tools this frame holds" : calling > 0 ? "; make a call shorter with the tools this frame holds" : `${typeof facts.reasoningTokens === "number" && facts.reasoningTokens > 0 ? ` after ${facts.reasoningTokens} tokens of hidden reasoning` : ""}; say less, or write the content in parts`
+  const road = channel !== "" ? "" : cut === STREAM_IDLE && lost.length === 0 ? "; generate it again as it was" : lost.length > 0 ? "; reuse the retained draft where useful and make the next call shorter with the tools this frame holds" : calling > 0 ? "; make a call shorter with the tools this frame holds" : `${typeof facts.reasoningTokens === "number" && facts.reasoningTokens > 0 ? ` after ${facts.reasoningTokens} tokens of hidden reasoning` : ""}; say less, or write the content in parts`
   return `${cause ?? "a tool call's argument text did not arrive whole (status completed)"}${calling > 0 ? ` after ${calling} complete call${calling === 1 ? "" : "s"}, which ${calling === 1 ? "is" : "are"} made` : ""}${lost.length === 0 ? "" : `; the call to ${loss} was not executed; its received argument text is retained as a bounded draft`}${channel}${road}`
 }

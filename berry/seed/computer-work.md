@@ -95,8 +95,11 @@ and include evidence links; search snippets alone may omit essential qualificati
    Publish an image in your answer as ![caption](sha256:<its file address>), and
    other files as [filename.ext](sha256:<its file address>). Glass shows the image
    inline and the remaining linked files as tiles, without duplicating images.
-   Use the file address, not a command receipt. A workspace path alone does not
-   import its bytes; never invent attachment:// URLs. Load screen-work for apps.
+   Use the file address, not a command receipt. In the words that end a turn a
+   link to a workspace path, [filename.ext](notes/filename.ext), is spelled by the
+   machine as that file's address, and a path where no file stands refuses the
+   turn; elsewhere a workspace path imports no bytes. Never invent attachment://
+   URLs. Load screen-work for apps.
    A partial read clips only your view: the file and write_file {path,from} still
    contain all bytes. A parser error is not evidence that the file was truncated.
    The newest two pictures ride whole, an older one stands as a stub that names it, and `load`
